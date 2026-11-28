@@ -45,6 +45,7 @@ pub fn analyse(signal: &Signal, settings: &Settings) -> Report {
         .map(|index| signal.channel(index))
         .collect();
     let mut movement = MovementBuilder::new(&channel_samples, rate, pair);
+    let foreground = crate::foreground::foreground(&channel_samples, rate);
 
     let mut channel_inputs = Vec::with_capacity(signal.channels);
     let mut channel_band_powers = Vec::with_capacity(signal.channels);
@@ -225,6 +226,7 @@ pub fn analyse(signal: &Signal, settings: &Settings) -> Report {
         events,
         space,
         movement: movement.finish(),
+        foreground,
         over_time,
     }
 }

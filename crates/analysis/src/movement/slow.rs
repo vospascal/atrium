@@ -8,9 +8,9 @@
 //! every statistic, so each level series is floored 60 dB under its own
 //! loudest frame.
 
-use super::short_time::{for_each_frame, frame_count};
 use crate::bands::octaves_from_63;
 use crate::report::{SlowBand, SlowMovement};
+use crate::short_time::{for_each_frame, frame_count};
 use crate::statistics::{correlation, mean, power_decibels, standard_deviation};
 
 /// The frame and the hop (s).

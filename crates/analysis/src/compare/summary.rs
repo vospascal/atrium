@@ -7,12 +7,14 @@
 use std::fmt::Write;
 
 use super::comparison::{
-    ClassDifference, Comparison, Difference, Differences, Place, TextureClass,
+    ClassDifference, Comparison, Difference, Differences, Place, Ratio, TextureClass,
 };
 use super::file_colour;
 use super::level::LEVEL_NOTICEABLE_DECIBELS;
 use super::space::WIDTH_NOTICEABLE;
 use super::texture::CONVERGED_DECIBELS;
+use crate::notes::{nearest_midi, note_name};
+use crate::report::{OctaveLead, StrikeBeat};
 use crate::summary::{frequency_label, rate_label};
 
 /// The group's name, then the measure's, then the values.
@@ -78,6 +80,7 @@ pub fn comparison_summary(comparison: &Comparison) -> String {
     write_events(&mut text, comparison);
     write_space(&mut text, comparison);
     write_movement(&mut text, comparison);
+    write_foreground(&mut text, comparison);
     write_over_time(&mut text, comparison);
     text
 }
@@ -980,6 +983,292 @@ fn write_movement(text: &mut String, comparison: &Comparison) {
             }
         );
     }
+}
+
+fn write_foreground(text: &mut String, comparison: &Comparison) {
+    let others = &comparison.others;
+    type Pick = fn(&Differences) -> Option<Difference>;
+    let strike_rows: [(&str, &str, Pick, usize); 4] = [
+        (
+            "foreground",
+            "struck notes per minute",
+            |other| Some(other.foreground.strikes.per_minute),
+            1,
+        ),
+        (
+            "",
+            "  gap median (s)",
+            |other| other.foreground.strikes.gap_median_seconds,
+            2,
+        ),
+        (
+            "",
+            "  ring median (s, -20 dB)",
+            |other| other.foreground.strikes.ring_median_seconds,
+            2,
+        ),
+        (
+            "",
+            "  over what sounded (dB)",
+            |other| other.foreground.strikes.prominence_median_decibels,
+            1,
+        ),
+    ];
+    for (group, measure, pick, digits) in strike_rows {
+        if others.iter().all(|other| pick(other).is_none()) {
+            continue;
+        }
+        row(
+            text,
+            group,
+            measure,
+            others,
+            &|other| pick(other).map(|found| (found, false)),
+            digits,
+        );
+    }
+    let note = |hertz: f64| format!("{} {hertz:.0}", note_name(nearest_midi(hertz)));
+    let semitones = |ratio: f64| format!("{:+.1}", 12.0 * ratio.log2());
+    ratio_row(
+        text,
+        "  median note (semitones)",
+        others,
+        |other| other.foreground.strikes.frequency_median_hertz,
+        &note,
+        &semitones,
+    );
+    let beat = |found: &Option<StrikeBeat>| {
+        found.as_ref().map_or("no steady beat".to_owned(), |beat| {
+            format!(
+                "a beat every {:.3} s ({:.0} a minute), coherence {:.2}",
+                beat.period_seconds,
+                60.0 / beat.period_seconds,
+                beat.coherence
+            )
+        })
+    };
+    if let Some(first) = others.first() {
+        let _ = writeln!(
+            text,
+            "{:<GROUP$}{:<MEASURE$}ref: {}",
+            "",
+            "  beat",
+            beat(&first.foreground.strikes.reference_beat)
+        );
+    }
+    for (index, other) in others.iter().enumerate() {
+        let _ = writeln!(
+            text,
+            "{:<GROUP$}{:<MEASURE$}{}: {}",
+            "",
+            "",
+            index + 1,
+            beat(&other.foreground.strikes.other_beat)
+        );
+    }
+
+    row(
+        text,
+        "",
+        "noise swells per minute",
+        others,
+        &|other| Some((other.foreground.noise_swells.per_minute, false)),
+        1,
+    );
+    let hertz = |hertz: f64| format!("{hertz:.0}");
+    let times = |ratio: f64| format!("x{ratio:.2}");
+    ratio_row(
+        text,
+        "  low edge median (Hz)",
+        others,
+        |other| other.foreground.noise_swells.low_median_hertz,
+        &hertz,
+        &times,
+    );
+    ratio_row(
+        text,
+        "  high edge median (Hz)",
+        others,
+        |other| other.foreground.noise_swells.high_median_hertz,
+        &hertz,
+        &times,
+    );
+    let swell_rows: [(&str, Pick, usize); 3] = [
+        (
+            "  rise median (s)",
+            |other| other.foreground.noise_swells.rise_median_seconds,
+            1,
+        ),
+        (
+            "  fall median (s)",
+            |other| other.foreground.noise_swells.fall_median_seconds,
+            1,
+        ),
+        (
+            "  height over the bed (dB)",
+            |other| other.foreground.noise_swells.height_median_decibels,
+            1,
+        ),
+    ];
+    for (measure, pick, digits) in swell_rows {
+        if others.iter().all(|other| pick(other).is_none()) {
+            continue;
+        }
+        row(
+            text,
+            "",
+            measure,
+            others,
+            &|other| pick(other).map(|found| (found, false)),
+            digits,
+        );
+    }
+
+    let mut octaves: Vec<i32> = others
+        .iter()
+        .flat_map(|other| other.foreground.leading_notes.iter())
+        .map(|lead| lead.octave)
+        .collect();
+    octaves.sort_unstable();
+    octaves.dedup();
+    if octaves.is_empty() {
+        let _ = writeln!(
+            text,
+            "{:<GROUP$}{:<MEASURE$}none: no file has an octave from C2 to B7 that holds tones",
+            "", "leading notes"
+        );
+        return;
+    }
+    let _ = writeln!(
+        text,
+        "{:<GROUP$}leading notes: the note loudest most often in each octave and its share of the 4 s frames;",
+        ""
+    );
+    let _ = writeln!(
+        text,
+        "{:<GROUP$}diff: the share's difference when the same note leads, \"other\" when another does",
+        ""
+    );
+    let side = |other: &Differences, octave: i32, reference: bool| {
+        other
+            .foreground
+            .leading_notes
+            .iter()
+            .find(|found| found.octave == octave)
+            .and_then(|found| {
+                if reference {
+                    found.reference.clone()
+                } else {
+                    found.other.clone()
+                }
+            })
+    };
+    let lead =
+        |found: &Option<OctaveLead>| found.as_ref().and_then(|lead| lead.notes.first().copied());
+    for octave in &octaves {
+        let reference = others
+            .iter()
+            .find_map(|other| lead(&side(other, *octave, true)));
+        let cell = |found: Option<crate::report::LeadingNote>| {
+            found.map_or("-".to_owned(), |note| {
+                format!(
+                    "{} {:.0}%",
+                    note_name(i32::from(note.midi)),
+                    100.0 * note.share
+                )
+            })
+        };
+        let mut line = format!(
+            "{:<GROUP$}{:<MEASURE$}{:>VALUE$}",
+            "",
+            format!("  leads C{octave}-B{octave}"),
+            cell(reference)
+        );
+        for other in others {
+            let found = lead(&side(other, *octave, false));
+            let change = match (reference, found) {
+                (Some(one), Some(two)) if one.midi == two.midi => {
+                    format!("{:+.0}%", 100.0 * (two.share - one.share))
+                }
+                (Some(_), Some(_)) => "other".to_owned(),
+                _ => "-".to_owned(),
+            };
+            let _ = write!(line, "{:>VALUE$}{change:>DIFFERENCE$}", cell(found));
+        }
+        let _ = writeln!(text, "{}", line.trim_end());
+    }
+    let columns: Vec<String> = octaves.iter().map(|octave| format!("C{octave}")).collect();
+    let level = |found: Option<OctaveLead>| found.map(|lead| lead.relative_decibels.median);
+    let reference: Vec<Option<f64>> = octaves
+        .iter()
+        .map(|octave| {
+            others
+                .iter()
+                .find_map(|other| level(side(other, *octave, true)))
+        })
+        .collect();
+    let rows: Vec<CurveRow> = others
+        .iter()
+        .map(|other| {
+            let values: Vec<Option<f64>> = octaves
+                .iter()
+                .map(|octave| level(side(other, *octave, false)))
+                .collect();
+            let differences = octaves
+                .iter()
+                .map(|octave| {
+                    other
+                        .foreground
+                        .leading_notes
+                        .iter()
+                        .find(|found| found.octave == *octave)
+                        .and_then(|found| found.relative_decibels_median)
+                        .map(|found| found.difference)
+                })
+                .collect();
+            (values, differences)
+        })
+        .collect();
+    let _ = writeln!(
+        text,
+        "{:<GROUP$}each octave's median level against its own file (dB), C2 for C2-B2 and so on:",
+        ""
+    );
+    curve(text, "octave dB", &columns, 7, &rows, &reference, 1);
+}
+
+/// A measure compared as a ratio: the reference's value, each file's, and
+/// in the difference column `change` of the file's over the reference's.
+/// No row when no file has it, as for the onsets' intervals.
+fn ratio_row(
+    text: &mut String,
+    measure: &str,
+    others: &[Differences],
+    pick: fn(&Differences) -> Option<Ratio>,
+    value: &dyn Fn(f64) -> String,
+    change: &dyn Fn(f64) -> String,
+) {
+    let Some(reference) = others.iter().find_map(pick) else {
+        return;
+    };
+    let reference = value(reference.reference);
+    let mut line = format!("{:<GROUP$}{measure:<MEASURE$}{reference:>VALUE$}", "");
+    for other in others {
+        match pick(other) {
+            Some(found) => {
+                let _ = write!(
+                    line,
+                    "{:>VALUE$}{:>DIFFERENCE$}",
+                    value(found.other),
+                    found.ratio.map_or("-".to_owned(), change)
+                );
+            }
+            None => {
+                let _ = write!(line, "{:>VALUE$}{:>DIFFERENCE$}", "-", "-");
+            }
+        }
+    }
+    let _ = writeln!(text, "{}", line.trim_end());
 }
 
 fn write_over_time(text: &mut String, comparison: &Comparison) {

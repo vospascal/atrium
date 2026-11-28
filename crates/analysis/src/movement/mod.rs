@@ -16,7 +16,6 @@ mod beats;
 mod lines;
 mod partials;
 mod pulse;
-mod short_time;
 mod slow;
 mod swells;
 

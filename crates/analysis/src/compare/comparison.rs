@@ -7,10 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::report::{LevelUnit, Pulse};
+use crate::report::{LevelUnit, OctaveLead, Pulse, StrikeBeat};
 
 /// The layout of [`Comparison`] this crate writes.
-pub(crate) const COMPARISON_VERSION: u32 = 2;
+pub(crate) const COMPARISON_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Comparison {
@@ -73,6 +73,7 @@ pub struct Differences {
     /// Both files two channels only.
     pub space: Option<SpaceDifferences>,
     pub movement: MovementDifferences,
+    pub foreground: ForegroundDifferences,
     pub over_time: OverTimeDifferences,
 }
 
@@ -416,4 +417,62 @@ pub struct PulseDifferences {
     pub depth: Option<Difference>,
     pub rise_seconds: Option<Difference>,
     pub decay_seconds: Option<Difference>,
+}
+
+/// What stands out over the bed, compared: struck notes and swells of noise
+/// as medians over each file's (a minute for their rates, so files of
+/// different lengths compare), and the leading notes octave by octave.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ForegroundDifferences {
+    pub strikes: StrikeDifferences,
+    pub noise_swells: NoiseSwellDifferences,
+    /// Every octave either file reports, lowest first.
+    pub leading_notes: Vec<OctaveLeadDifference>,
+}
+
+/// Medians over each file's strikes. None unless both files have them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StrikeDifferences {
+    pub per_minute: Difference,
+    /// From one strike to the next (s).
+    pub gap_median_seconds: Option<Difference>,
+    /// The time to fall 20 dB (s).
+    pub ring_median_seconds: Option<Difference>,
+    /// How far they rise over what sounded at their pitch the second
+    /// before (dB).
+    pub prominence_median_decibels: Option<Difference>,
+    /// Their strongest partials' frequency (Hz).
+    pub frequency_median_hertz: Option<Ratio>,
+    pub reference_beat: Option<StrikeBeat>,
+    pub other_beat: Option<StrikeBeat>,
+    /// None unless both keep a beat.
+    pub beat_period_seconds: Option<Difference>,
+}
+
+/// Medians over each file's swells of noise. None unless both files have
+/// them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NoiseSwellDifferences {
+    pub per_minute: Difference,
+    /// The edges of the third octaves a swell fills (Hz).
+    pub low_median_hertz: Option<Ratio>,
+    pub high_median_hertz: Option<Ratio>,
+    pub rise_median_seconds: Option<Difference>,
+    pub fall_median_seconds: Option<Difference>,
+    /// Over the band's level around it (dB).
+    pub height_median_decibels: Option<Difference>,
+}
+
+/// One octave in either file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OctaveLeadDifference {
+    /// In scientific pitch: 4 is C4 to B4.
+    pub octave: i32,
+    /// Each file's leading notes in the octave; None where the file does not
+    /// report it (it holds no tones there).
+    pub reference: Option<OctaveLead>,
+    pub other: Option<OctaveLead>,
+    /// The octave's median level against its own file (dB). None unless
+    /// both report the octave.
+    pub relative_decibels_median: Option<Difference>,
 }

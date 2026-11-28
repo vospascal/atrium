@@ -438,3 +438,219 @@ fn a_tone_against_its_pulsed_twin() {
     assert!((found.rate_hertz - 4.0).abs() < 0.01, "{found:?}");
     assert!(pulse.rate_hertz.is_none());
 }
+
+/// Add to `signal` a ping at `frequency` Hz of peak `amplitude` from
+/// `start` s, falling 20 dB in `ring` s, with a 3 ms raised-cosine attack.
+fn add_ping(signal: &mut [f32], frequency: f64, amplitude: f64, start: f64, ring: f64) {
+    let rate = RATE as f64;
+    let attack = 0.003;
+    let first = (start * rate).round() as usize;
+    for (index, sample) in signal.iter_mut().enumerate().skip(first) {
+        let since = (index - first) as f64 / rate;
+        let envelope = if since < attack {
+            0.5 - 0.5 * (std::f64::consts::PI * since / attack).cos()
+        } else {
+            1.0
+        };
+        let decay = 10f64.powf(-since / ring);
+        *sample +=
+            (amplitude * envelope * decay * (std::f64::consts::TAU * frequency * since).sin())
+                as f32;
+    }
+}
+
+/// 26 s of a quiet 220 Hz pad (A3) with pings every `gap` s from 1 s to
+/// 24 s, cycling through C5, E5 and G5 (so a note returns no sooner than
+/// 1.5 s, after its one-second history), each ringing 20 dB in 0.3 s.
+fn pings_over_a_pad(gap: f64) -> Vec<f32> {
+    let notes = [523.25, 659.26, 783.99];
+    let mut signal = crate::test_signals::sine(220.0, 0.05, 26.0);
+    let pings = ((24.0 - 1.0) / gap).round() as usize + 1;
+    for index in 0..pings {
+        let start = 1.0 + index as f64 * gap;
+        add_ping(&mut signal, notes[index % notes.len()], 0.05, start, 0.3);
+    }
+    signal
+}
+
+/// Pings every 0.5 s (47 of them) against itself and against pings every
+/// 1.0 s (24), both over the same pad in 26 s files.
+///
+/// Against itself: every foreground difference 0, the strikes' frequency
+/// ratio 1, the beats the same, each octave's leads the same on both sides.
+///
+/// Against the sparser train: 47 against 24 strikes in 26 s, 108.5 against
+/// 55.4 a minute (−53.1); gaps 0.5 against 1.0 s; beats of 0.5 and 1.0 s
+/// (strikes every second cohere at 1, 2, 3 … Hz, and the beat is the slowest);
+/// both ring 0.3 s. Both trains' median note is E5 (47 strikes: 16 C5, 16
+/// E5, 15 G5; 24: eight each), so the ratio is 1. Neither has a swell of
+/// noise. The pad's A3 leads octave 3 in both.
+#[test]
+fn pings_against_half_as_many() {
+    let dense = report(&pings_over_a_pad(0.5), 1, None);
+    let sparse = report(&pings_over_a_pad(1.0), 1, None);
+    let comparison = compare(
+        &compared("dense", &dense, None),
+        &[
+            compared("dense", &dense, None),
+            compared("sparse", &sparse, None),
+        ],
+    );
+
+    let itself = &comparison.others[0].foreground;
+    let strikes = &itself.strikes;
+    assert_eq!(strikes.per_minute.difference, 0.0);
+    for found in [
+        strikes.gap_median_seconds,
+        strikes.ring_median_seconds,
+        strikes.prominence_median_decibels,
+        strikes.beat_period_seconds,
+    ] {
+        assert_eq!(found.expect("both have it").difference, 0.0, "{strikes:?}");
+    }
+    assert_eq!(strikes.frequency_median_hertz.unwrap().ratio, Some(1.0));
+    assert_eq!(strikes.reference_beat, strikes.other_beat);
+    assert_eq!(itself.noise_swells.per_minute.difference, 0.0);
+    assert!(!itself.leading_notes.is_empty());
+    for octave in &itself.leading_notes {
+        assert_eq!(octave.reference, octave.other, "{octave:?}");
+        assert_eq!(octave.relative_decibels_median.unwrap().difference, 0.0);
+    }
+
+    let against = &comparison.others[1].foreground;
+    let strikes = &against.strikes;
+    let expected = (24.0 - 47.0) / 26.0 * 60.0;
+    assert!(
+        (strikes.per_minute.difference - expected).abs() < 0.01,
+        "{strikes:?}"
+    );
+    let gap = strikes.gap_median_seconds.expect("both have gaps");
+    assert!((gap.reference - 0.5).abs() <= 0.02, "{gap:?}");
+    assert!((gap.difference - 0.5).abs() <= 0.02, "{gap:?}");
+    let beat = strikes.beat_period_seconds.expect("both keep a beat");
+    assert!((beat.reference - 0.5).abs() <= 0.01, "{beat:?}");
+    assert!((beat.other - 1.0).abs() <= 0.02, "{beat:?}");
+    let ring = strikes.ring_median_seconds.expect("both ring");
+    assert!((ring.reference - 0.3).abs() <= 0.05, "{ring:?}");
+    assert!(ring.difference.abs() <= 0.05, "{ring:?}");
+    let frequency = strikes.frequency_median_hertz.expect("both strike");
+    assert!((frequency.reference - 659.26).abs() <= 2.0, "{frequency:?}");
+    assert!(
+        (frequency.ratio.unwrap() - 1.0).abs() <= 0.005,
+        "{frequency:?}"
+    );
+    let swells = &against.noise_swells;
+    assert_eq!(swells.per_minute.difference, 0.0);
+    assert!(swells.low_median_hertz.is_none() && swells.rise_median_seconds.is_none());
+    let third = against
+        .leading_notes
+        .iter()
+        .find(|octave| octave.octave == 3)
+        .expect("the pad's octave");
+    for side in [&third.reference, &third.other] {
+        let lead = side.as_ref().expect("both hold the pad").notes[0];
+        assert_eq!(crate::notes::note_name(i32::from(lead.midi)), "A3");
+    }
+
+    let text = comparison_summary(&comparison);
+    for wanted in [
+        "struck notes per minute",
+        "ref: a beat every 0.50",
+        "s (120 a minute)",
+        "2: a beat every 1.00",
+        "s (60 a minute)",
+        "leads C3-B3",
+    ] {
+        assert!(text.contains(wanted), "{wanted}:\n{text}");
+    }
+    let alone = crate::summary("dense", &dense);
+    for wanted in [
+        "47 notes struck and ringing out",
+        "notes C5 to G5",
+        "commonest 16 C5, 16 E5, 15 G5",
+        "a beat every 0.50",
+        "s (120 /min)",
+        "none: no swell of noise",
+    ] {
+        assert!(alone.contains(wanted), "{wanted}:\n{alone}");
+    }
+}
+
+/// Three swells of white noise 12 dB over a white bed (in every band),
+/// rising over 2 s and falling over 3 s, peaking at 10, 20 and 30 s of a
+/// 40 s file, against itself and against the bed alone. Against itself:
+/// every swell difference 0, the edges' ratios 1. Against the bed: 4.5
+/// swells a minute against none, and no medians to compare. The swells
+/// fill every third octave from the 500 Hz band (lower edge 10^2.65 = 446.7 Hz) to the
+/// 16 kHz band (upper edge 17.8 kHz), base-ten edges.
+#[test]
+fn swells_of_noise_against_none() {
+    let mut noise = Noise::new(31);
+    let bed = noise.white(0.01, 40.0);
+    let layer = noise.white(0.04, 40.0);
+    let swelling: Vec<f32> = bed
+        .iter()
+        .zip(&layer)
+        .enumerate()
+        .map(|(index, (bed_sample, layer_sample))| {
+            let time = index as f64 / RATE as f64;
+            let gain: f64 = [10.0, 20.0, 30.0]
+                .iter()
+                .map(|peak| {
+                    let offset = time - peak;
+                    if (-2.0..=0.0).contains(&offset) {
+                        (1.0 + (std::f64::consts::PI * offset / 2.0).cos()) / 2.0
+                    } else if offset > 0.0 && offset <= 3.0 {
+                        (1.0 + (std::f64::consts::PI * offset / 3.0).cos()) / 2.0
+                    } else {
+                        0.0
+                    }
+                })
+                .sum();
+            bed_sample + (gain * *layer_sample as f64) as f32
+        })
+        .collect();
+    let swells = report(&swelling, 1, None);
+    let steady = report(&bed, 1, None);
+    let comparison = compare(
+        &compared("swells", &swells, None),
+        &[
+            compared("swells", &swells, None),
+            compared("bed", &steady, None),
+        ],
+    );
+
+    let itself = &comparison.others[0].foreground.noise_swells;
+    assert_eq!(itself.per_minute.difference, 0.0);
+    for found in [itself.low_median_hertz, itself.high_median_hertz] {
+        assert_eq!(found.expect("both swell").ratio, Some(1.0), "{itself:?}");
+    }
+    for found in [
+        itself.rise_median_seconds,
+        itself.fall_median_seconds,
+        itself.height_median_decibels,
+    ] {
+        assert_eq!(found.expect("both swell").difference, 0.0, "{itself:?}");
+    }
+
+    let against = &comparison.others[1].foreground.noise_swells;
+    assert!(
+        (against.per_minute.reference - 4.5).abs() < 1e-9,
+        "{against:?}"
+    );
+    assert_eq!(against.per_minute.other, 0.0);
+    assert!(against.low_median_hertz.is_none() && against.high_median_hertz.is_none());
+    assert!(against.rise_median_seconds.is_none() && against.height_median_decibels.is_none());
+    let low = itself.low_median_hertz.unwrap().reference;
+    let high = itself.high_median_hertz.unwrap().reference;
+    assert!((low - 446.7).abs() < 1.0, "{low}");
+    assert!((high - 17_782.8).abs() < 1.0, "{high}");
+
+    let text = comparison_summary(&comparison);
+    assert!(text.contains("noise swells per minute"), "{text}");
+    let alone = crate::summary("swells", &swells);
+    assert!(
+        alone.contains("3 swells of noise in a band, typically 447 Hz to 17.8 kHz"),
+        "{alone}"
+    );
+}

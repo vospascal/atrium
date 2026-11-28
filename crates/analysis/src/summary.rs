@@ -6,7 +6,9 @@
 
 use std::fmt::Write;
 
-use crate::report::{Movement, Report, Subband};
+use crate::notes::{nearest_midi, note_name};
+use crate::report::{Movement, Report, Spread, Subband};
+use crate::statistics::quantile;
 
 /// Labels are this wide, so every row's values start in the same column.
 const LABEL: usize = 12;
@@ -16,6 +18,12 @@ const SHOWN_SUBBANDS: [f64; 4] = [125.0, 500.0, 2000.0, 8000.0];
 
 /// The partials the movement rows show (the report keeps up to 12).
 const SHOWN_PARTIALS: usize = 6;
+
+/// The commonest struck notes the foreground rows name.
+const SHOWN_STRUCK_NOTES: usize = 4;
+
+/// A ratio within a quarter tone (50 cents) of a named interval is named.
+const INTERVAL_TOLERANCE_CENTS: f64 = 50.0;
 
 /// The summary of `report`, under `heading` (the file and how it was made).
 pub fn summary(heading: &str, report: &Report) -> String {
@@ -137,6 +145,7 @@ pub fn summary(heading: &str, report: &Report) -> String {
 
     write_space(&mut text, report);
     write_movement(&mut text, report);
+    write_foreground(&mut text, report);
     write_strip(&mut text, report);
     text
 }
@@ -400,6 +409,213 @@ fn write_movement(text: &mut String, report: &Report) {
     let _ = writeln!(text, "{:<LABEL$}{pulse}", "pulse");
 }
 
+fn write_foreground(text: &mut String, report: &Report) {
+    let foreground = &report.foreground;
+    let strikes = &foreground.strikes;
+    if strikes.count == 0 {
+        let _ = writeln!(
+            text,
+            "{:<LABEL$}none: no tone struck and ringing out, 150 Hz-6 kHz",
+            "struck"
+        );
+    } else {
+        let _ = writeln!(
+            text,
+            "{:<LABEL$}{} notes struck and ringing out, {:.1} /min | gap between them {} | ring (time to fall 20 dB) {}",
+            "struck",
+            strikes.count,
+            strikes.per_minute,
+            spread_words(strikes.gap_seconds, 2, "s"),
+            spread_words(strikes.ring_seconds, 2, "s")
+        );
+        let midis: Vec<i32> = strikes
+            .strikes
+            .iter()
+            .map(|strike| nearest_midi(strike.frequency_hertz))
+            .collect();
+        // The middle of them, p10 to p90: one stray strike far off does not
+        // set the range.
+        let range = match strikes.frequency_hertz {
+            Some(spread) => {
+                let (lowest, highest) = (nearest_midi(spread.p10), nearest_midi(spread.p90));
+                if lowest == highest {
+                    note_name(lowest)
+                } else {
+                    format!("{} to {} (p10-p90)", note_name(lowest), note_name(highest))
+                }
+            }
+            None => "-".to_owned(),
+        };
+        let mut counts: Vec<(i32, usize)> = Vec::new();
+        for midi in &midis {
+            match counts.iter_mut().find(|(counted, _)| counted == midi) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((*midi, 1)),
+            }
+        }
+        counts.sort_by(|first, second| second.1.cmp(&first.1).then(first.0.cmp(&second.0)));
+        let commonest: Vec<String> = counts
+            .iter()
+            .take(SHOWN_STRUCK_NOTES)
+            .map(|(midi, count)| format!("{count} {}", note_name(*midi)))
+            .collect();
+        let _ = writeln!(
+            text,
+            "{:>LABEL$}rise over what sounded at their pitch in the second before: {} | notes {range}; commonest {}",
+            "",
+            spread_words(strikes.prominence_decibels, 1, "dB"),
+            commonest.join(", ")
+        );
+        let beat = match &strikes.beat {
+            Some(beat) => format!(
+                "a beat every {:.3} s ({:.0} /min), coherence {:.2} (1 = every strike on it)",
+                beat.period_seconds,
+                60.0 / beat.period_seconds,
+                beat.coherence
+            ),
+            None => "no steady beat from 0.2 to 3 s".to_owned(),
+        };
+        let with_partials: Vec<_> = strikes
+            .strikes
+            .iter()
+            .filter(|strike| !strike.partials.is_empty())
+            .collect();
+        let ratios: Vec<f64> = with_partials
+            .iter()
+            .map(|strike| strike.partials[0].frequency_hertz / strike.frequency_hertz)
+            .collect();
+        let levels: Vec<f64> = with_partials
+            .iter()
+            .map(|strike| strike.partials[0].relative_decibels)
+            .collect();
+        let partials = match (quantile(&ratios, 0.5), quantile(&levels, 0.5)) {
+            (Some(ratio), Some(level)) => format!(
+                "{} of {} carry partials, the strongest typically {}, {:.0} dB under",
+                with_partials.len(),
+                strikes.strikes.len(),
+                interval_words(ratio),
+                -level
+            ),
+            _ => "none carries partials".to_owned(),
+        };
+        let _ = writeln!(text, "{:>LABEL$}{beat} | {partials}", "");
+    }
+
+    let swells = &foreground.noise_swells;
+    if swells.count == 0 {
+        let _ = writeln!(
+            text,
+            "{:<LABEL$}none: no swell of noise in a band, 500 Hz-16 kHz",
+            "noise"
+        );
+    } else {
+        let edge = |value: fn(&crate::report::NoiseSwell) -> f64| {
+            let edges: Vec<f64> = swells.swells.iter().map(value).collect();
+            quantile(&edges, 0.5).map_or("-".to_owned(), hertz_words)
+        };
+        let _ = writeln!(
+            text,
+            "{:<LABEL$}{} swells of noise in a band, typically {} to {} (median edges) | gap between them {}",
+            "noise",
+            swells.count,
+            edge(|swell| swell.low_hertz),
+            edge(|swell| swell.high_hertz),
+            spread_words(swells.gap_seconds, 1, "s")
+        );
+        let _ = writeln!(
+            text,
+            "{:>LABEL$}rise {} | fall {} | height over the bed {}",
+            "",
+            spread_words(swells.rise_seconds, 1, "s"),
+            spread_words(swells.fall_seconds, 1, "s"),
+            spread_words(swells.height_decibels, 1, "dB")
+        );
+    }
+
+    let octaves = &foreground.leading_notes;
+    if octaves.is_empty() {
+        let _ = writeln!(
+            text,
+            "{:<LABEL$}none: no octave from C2 to B7 holds tones",
+            "leading"
+        );
+        return;
+    }
+    let _ = writeln!(
+        text,
+        "{:<LABEL$}per octave, over 4 s frames: its level against the file (median, p10, p90), how often its loudest note changes, the notes loudest most often",
+        "leading"
+    );
+    let _ = writeln!(
+        text,
+        "{:>LABEL$}{:>9}{:>7}{:>7}{:>13}   share of frames",
+        "octave", "level dB", "p10", "p90", "changes /min"
+    );
+    for octave in octaves {
+        let notes: Vec<String> = octave
+            .notes
+            .iter()
+            .map(|note| {
+                format!(
+                    "{} {:.0} %",
+                    note_name(i32::from(note.midi)),
+                    100.0 * note.share
+                )
+            })
+            .collect();
+        let _ = writeln!(
+            text,
+            "{:>LABEL$}{:>9.1}{:>7.1}{:>7.1}{:>13.1}   {}",
+            format!("C{0}-B{0}", octave.octave),
+            octave.relative_decibels.median,
+            octave.relative_decibels.p10,
+            octave.relative_decibels.p90,
+            octave.changes_per_minute,
+            notes.join(", ")
+        );
+    }
+}
+
+/// "median 3.43 s, p10-p90 1.71-8.56 s", or "-" when there is none.
+fn spread_words(spread: Option<Spread>, digits: usize, unit: &str) -> String {
+    spread.map_or("-".to_owned(), |spread| {
+        format!(
+            "median {:.digits$} {unit}, p10-p90 {:.digits$}-{:.digits$} {unit}",
+            spread.median, spread.p10, spread.p90
+        )
+    })
+}
+
+/// 562 Hz, 1.8 kHz: a frequency in prose.
+fn hertz_words(hertz: f64) -> String {
+    if hertz < 1000.0 {
+        format!("{hertz:.0} Hz")
+    } else {
+        format!("{:.1} kHz", hertz / 1000.0)
+    }
+}
+
+/// A partial's frequency over its strike's in plain words: "an octave up"
+/// near 2, "an octave and a fifth up" near 3, "a fifth up" near 1.5 (and
+/// "down" under 1), otherwise the ratio, "x2.76".
+fn interval_words(ratio: f64) -> String {
+    let (size, direction) = if ratio >= 1.0 {
+        (ratio, "up")
+    } else {
+        (1.0 / ratio, "down")
+    };
+    for (interval, name) in [
+        (2.0, "an octave"),
+        (3.0, "an octave and a fifth"),
+        (1.5, "a fifth"),
+    ] {
+        if (1200.0 * (size / interval).log2()).abs() <= INTERVAL_TOLERANCE_CENTS {
+            return format!("{name} {direction}");
+        }
+    }
+    format!("x{ratio:.2}")
+}
+
 fn write_strip(text: &mut String, report: &Report) {
     let strip = &report.over_time.strip;
     let step = strip
@@ -484,6 +700,19 @@ mod tests {
         assert_eq!(frequency_label(8844.0), "8k84");
     }
 
+    /// Within a quarter tone of 2, 3 and 1.5 a ratio is named; 2.76 (a
+    /// bell's minor-third-and-octave partial) is not.
+    #[test]
+    fn intervals_are_named_in_plain_words() {
+        assert_eq!(interval_words(2.0), "an octave up");
+        assert_eq!(interval_words(2.05), "an octave up");
+        assert_eq!(interval_words(2.99), "an octave and a fifth up");
+        assert_eq!(interval_words(1.5), "a fifth up");
+        assert_eq!(interval_words(0.5), "an octave down");
+        assert_eq!(interval_words(2.76), "x2.76");
+        assert_eq!(interval_words(2.07), "x2.07");
+    }
+
     /// Two files of different lengths and channels give summaries whose
     /// rows line up: the same labels in the same order, each value row as
     /// long as its counterpart.
@@ -530,6 +759,9 @@ mod tests {
         assert!(second.contains("IACC"));
         assert!(first.contains("none: one channel"));
         assert!(first.contains("pulse"));
+        for label in ["struck", "noise", "leading"] {
+            assert!(first.lines().any(|line| line.starts_with(label)), "{label}");
+        }
         assert!(first.lines().count() <= 52, "one screen:\n{first}");
         assert!(second.lines().count() <= 52, "one screen:\n{second}");
     }

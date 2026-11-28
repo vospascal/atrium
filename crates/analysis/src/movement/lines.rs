@@ -15,7 +15,7 @@
 //! 20 dB under its strongest line, and stops half-way to a neighbour. A
 //! partial more than 60 dB under the whole file is dropped.
 
-use super::short_time::{for_each_frame, frame_count};
+use crate::short_time::{for_each_frame, frame_count};
 
 /// The frame length (s): 0.0625 Hz bins.
 const FRAME_SECONDS: f64 = 16.0;

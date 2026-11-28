@@ -35,8 +35,8 @@ live.push(&block, clock_sample);       // what the output played, from that cloc
 let columns = live.take_columns();     // 50 ms each: spectrum, LAeq and LAF, onset, width, ILD
 ```
 
-`report` serialises to JSON (`report_version: 2`; 2 added `movement`), which the comparison reads back as it is;
-`Comparison` serialises to JSON too (`comparison_version: 2`; 2 added `movement`), and `Cut` (`cut_version: 1`). The
+`report` serialises to JSON (`report_version: 3`; 2 added `movement`, 3 `foreground`), which the comparison reads back as it is;
+`Comparison` serialises to JSON too (`comparison_version: 3`; 2 added `movement`, 3 `foreground`), and `Cut` (`cut_version: 1`). The
 binary that decodes files, reads a render's sidecar and writes all three is `src/bin/analyse.rs`;
 see run.md, "Analyse a file". The cutter's is `src/bin/cut.rs` ("Cut a recording"), and the
 draft preset it writes is the engine's (`atrium::config::draft_preset`): this crate knows no
@@ -67,6 +67,9 @@ engine they measure, and every one is tested against a signal whose answer is kn
 | | Each octave's level movement, its slope over 0.01–0.5 Hz, co-movement, centroid against level | 1 s frames; the slope as in Voss and Clarke 1975 |
 | | Swells: rise, decay, skew of the level's change | Ours: topographic prominence ≥ 3 dB on a 2 s smoothed level |
 | | Pulse 1–50 Hz: rate, depth, 10–90 % rise, 90–10 % decay | Ours: the power envelope's strongest rate, folded into its average cycle |
+| Foreground | Struck notes: when, frequency, partials, prominence, ring; gaps; a steady beat | Ours: 85 ms frames, 150 Hz–6 kHz; a peak 8 dB over the largest level of its bins 1.0 to 0.15 s before, rising 8 dB over its neighbours' rise; the ring to −20 dB from a fitted line; the beat by a Rayleigh test, 1/3–5 Hz, p < 0.01 |
+| | Noise swells: band, rise, fall, height over the bed, flatness; gaps | Ours: per third octave 500 Hz–16 kHz, the 1 s smoothed level over its 30 s median, a run over 1.5 dB reaching 6 dB for 1 s; adjacent bands joined; kept when the band's flatness says noise |
+| | Leading notes per octave C2–B7: the notes loudest most often, how often that changes, the octave's level | Ours: 4 s Hann frames every 2 s, notes ±50 cents against A4 = 440 Hz; an octave reported when its loudest note holds on average a quarter of its power |
 
 ## Layout
 
@@ -87,13 +90,16 @@ src/
   movement/        how tones and noise move: mod.rs (MovementBuilder: samples first, then each
                    channel's spectrum, then the report), one file per measure: lines.rs (lines,
                    clusters, widths), baseband.rs (a band at 400 Hz, complex), partials.rs (level,
-                   pitch, interaural), beats.rs, slow.rs, swells.rs, pulse.rs; short_time.rs
-                   (Hann frames)
+                   pitch, interaural), beats.rs, slow.rs, swells.rs, pulse.rs
+  foreground/      what stands out over the bed, on the channels' mean: mod.rs, one file per
+                   measure: strikes.rs, noise_swells.rs, leading.rs
+  notes.rs         note names (C4, A#4) for the summaries
+  short_time.rs    power spectra of Hann frames, one at a time
   over_time.rs     the series the strip and the picture draw
   summary.rs       the one-screen text
   compare/         the comparison: mod.rs (Compared, compare), comparison.rs (the serde types),
                    one file per group (level, colour, texture, events, space, movement,
-                   over_time),
+                   foreground, over_time),
                    summary.rs (its one-screen text), tests.rs (the acceptance checks)
   cut/             the cutter: mod.rs (cut, the steps in order), record.rs (the serde types),
                    one file per step: band.rs, bed.rs, events.rs, criterion.rs, edges.rs,
@@ -225,6 +231,58 @@ docs/tone-and-noise-movement.md; the definitions are in each file's header.
 - **Movement runs on every analysis, not behind a flag.** It adds about 20 % (6.3 s for three
   minutes of stereo at 48 kHz, from 5.2 s); the engine's own tests call `analyse` on short
   renders, where it costs less.
+- **The foreground measures replace hand scans that were wrong twice.** While Astral Ambience
+  "Calm" was rebuilt as a recipe, its tings and swooshes were measured with throwaway scripts: a
+  band's level over its running median, an event where it rose 6 dB. That scan split one ringing
+  ting into several and counted the pad's shimmer, so it reported runs of one to six pings
+  0.1–0.7 s apart and "no steady beat" (a phase coherence of 0.34 against 0.15 by chance), and a
+  spectrum taken after minus before said the tings held "nothing above 700 Hz". The recipe was
+  built on that and heard as wrong. Measured properly, the same clip has 22 tings in two minutes,
+  every one on a grid of 0.857 s (70 a minute, coherence 0.92 to 0.99), most with an octave above
+  them 15–25 dB under. Each rule below exists because the simpler one failed on that clip.
+- **A strike is judged against the loudest its bin was in the second before, not its median or
+  its level just before.** A pad of detuned voices beats: a bin fades and comes back by 10 dB
+  within 0.1 s, several times a second. Coming back reaches the previous second's maximum; a
+  strike goes 8 dB over it. The cost: a note struck again within a second, no louder, is not
+  seen.
+- **A strike must rise alone: its 8 dB are counted over the rise of the bins around it.** A
+  swoosh lifts every bin of its band 12 dB in a second, and each bin of noise jumps about on its
+  own, so the first rule alone found 43 "strikes" in Calm's four swooshes. Requiring a tone
+  12 dB over its neighbours was tried first and still let 2 through in three synthetic swooshes;
+  it would also hide a strike among a pad's neighbouring notes. Two doubtful strikes of 22 remain
+  on Calm, 48 and 60 dB under the file, at a swoosh's start.
+- **A strike is not overtaken by 6 dB in the half second after it.** A note fading in from
+  silence also rises 8 dB in 0.15 s, at its very start, since dB grow fastest from nothing; five
+  beating voices give that start a local peak. Our own render read one as a strike 45 dB under
+  the file, the only one off the beat. "Not overtaken at all" was tried first and cost three of
+  Calm's real tings, whose note the pad takes up within the half second.
+- **A candidate 20 dB over its neighbours is a tone whatever they did.** Over silence the only
+  thing in a strike's neighbouring bins is its own spill, which "rises" 140 dB out of nothing;
+  without this, every ping in the tests over silence was refused.
+- **A strike's time is its steepest rise in amplitude, not in dB.** In dB the steepest rise is
+  the first frame the onset touches, half a window early, and earlier the quieter the bed:
+  32–43 ms in the tests. A Hann frame's amplitude grows fastest when the onset passes its centre:
+  2.5 ms.
+- **The ring is the strike's own decay, not its tail.** The fitted line stops 30 dB under the
+  peak or 3 dB over what sounded before. Calm's tings fall 20 dB in 0.23–0.77 s and are heard to
+  "echo out": the echo is a reverb tail under that, which this does not measure.
+- **The beat is a Rayleigh test over every rate from 1/3 to 5 Hz, and the lowest peak within
+  20 % of the best is reported.** Strikes every 0.5 s cohere at 2 Hz and at 4 Hz alike; and the
+  grid point just under 2 Hz still reads 0.93 of the peak, so "the lowest rate" without "peak"
+  gave 0.5045 s. It was 10 % until one stray strike among fifteen on a grid of 0.857 s halved
+  the beat reported: the grid's own rate reads 13/15 = 0.87 of twice that rate, which the stray
+  happened to fit.
+- **A swell of noise reads a flatness of 0.56, not 1, and it is taken per third octave.** One
+  frame's bins of noise are exponentially distributed, whose geometric mean lies exp(−γ) under
+  the arithmetic. Over a swell's whole band as one, noise with a tilted spectrum read 0.25–0.29
+  (Calm's swooshes, 1.8–17.8 kHz), hard on the gate; the median of its third octaves reads
+  0.46–0.54. The gate is 0.3; a band of the pad's harmonics swelling read 0.24.
+- **An octave has a leading note only when that note holds a quarter of its power.** Noise has a
+  "loudest note" too, and in white noise it is the top one, whose band is 1.89 times as wide in
+  hertz as the bottom one's; its share of the octave is 0.09–0.14.
+- **The foreground is measured on the channels' mean.** What stands out in one ear stands out in
+  the mean, at most 6 dB lower, and every measure here is relative. Per ear would double the cost
+  and give two lists to reconcile.
 
 ## The comparison
 
@@ -243,6 +301,7 @@ listening says which is better.
 | Events | Onsets per minute, interval median, 10 % and 90 % | Differences and the rate's ratio |
 | Space | Two two-channel files: IACC, envelope coherence, ILD spread per octave; width | Differences; width marked beyond 0.075, the JND of IACC (Cox, Davies & Lam 1993) |
 | Movement | Partials as a whole: count, and medians of lines, width, level and pitch wander; partials detuned between the ears; partials at the same pitch one to one; binaural beats; each octave's movement and slope; swells a minute, their rise and decay; the pulse | Differences; the medians and the one-to-one pairs explained below |
+| Foreground | Struck notes a minute and the medians of their gaps, ring and prominence; their median frequency; each file's beat; noise swells a minute, the medians of their band's edges, rise, fall and height; per octave either file reports, each file's leading notes and the octave's median level | Differences; frequencies as ratios (the strikes' as semitones in the summary), as two pieces seldom strike the same notes |
 | Over time | The 25 ms LAF series and the width per 100 ms frame | Distributions (L95 … L5; width exceeded 90, 50, 10 %), and for two files on one timeline the largest difference and when |
 
 The picture overlays, on one set of axes per panel: the third-octave colour and the difference
@@ -424,6 +483,21 @@ reads it both ways: every 100 ms width and ILD identical, every 3 s LAeq identic
 - **Lines need 16 s frames to separate voices a few tenths of a hertz apart**; a file under 40 s
   gets shorter frames (four of them) and coarser lines.
 - **The pulse covers 1–50 Hz.** Slower movement is the swells'; faster is roughness and pitch.
+- **The foreground's thresholds were set on one piece** (Astral Ambience "Calm") and on signals
+  with known answers: 8 dB over the last second, 20 dB over the neighbours, 6 dB and 1 s for a
+  swell, a flatness of 0.3, a dominance of 0.25. Bells, plucked strings, waves and gusts in other
+  recordings may need them revisited.
+- **Struck notes miss** a note struck again within a second no louder than before, a strike on a
+  note the pad holds louder, and a strike in the file's first 0.3 s. A strike's tail is not
+  measured, and the one ring time says little for a decay in two stages (a quick fall, then a
+  long tail): Calm's and our rebuild's read 0.27 and 0.55 s while their levels after the strike,
+  taken every 0.2 s by hand, lie within 3 dB of each other for 4 s. A measure of the level one
+  and three seconds after the strike would say it.
+- **A noise swell needs the 30 s around it to be mostly bed**: its baseline is a median. Bands
+  under 500 Hz are left out.
+- **Leading notes are read against A4 = 440 Hz**: a piece tuned more than 50 cents off reads as
+  the neighbouring notes.
+- **The foreground has no picture panel and is not in the live stream.**
 
 - **The scatter floor's margin was set on one pair of white-noise takes** (SNR within 1.2 dB
   below to 3.4 dB above the floor, so 3 dB of margin). Takes of a recorded wind or rain whose

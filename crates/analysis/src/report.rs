@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The layout of [`Report`] this crate writes. A report JSON with another
 /// `report_version` is not this layout, and `analyse --compare` refuses it.
-pub const REPORT_VERSION: u32 = 2;
+pub const REPORT_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Report {
@@ -24,6 +24,7 @@ pub struct Report {
     /// None for one channel.
     pub space: Option<Space>,
     pub movement: Movement,
+    pub foreground: Foreground,
     pub over_time: OverTime,
 }
 
@@ -382,4 +383,126 @@ pub struct Segment {
     pub onsets: usize,
     /// The mean width of the segment's frames, for a pair.
     pub width: Option<f64>,
+}
+
+/// What stands out over the bed: notes struck and ringing out, swells of
+/// noise in a band, and the note that leads in each octave.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Foreground {
+    pub strikes: Strikes,
+    pub noise_swells: NoiseSwells,
+    /// The octaves C2–B2 up to C7–B7 that hold tones, lowest first.
+    pub leading_notes: Vec<OctaveLead>,
+}
+
+/// A median with the 10th and 90th percentiles around it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spread {
+    pub median: f64,
+    pub p10: f64,
+    pub p90: f64,
+}
+
+/// Struck notes: tones that begin at once and ring out, such as a bell, a
+/// plucked string or a ping, found even far under a sustained sound.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Strikes {
+    /// All that were found, also beyond those listed.
+    pub count: usize,
+    pub per_minute: f64,
+    /// In order of time, at most 400.
+    pub strikes: Vec<Strike>,
+    /// From one strike to the next (s). None under two strikes.
+    pub gap_seconds: Option<Spread>,
+    /// Over the strikes whose ring could be measured.
+    pub ring_seconds: Option<Spread>,
+    pub prominence_decibels: Option<Spread>,
+    pub frequency_hertz: Option<Spread>,
+    /// None unless the strikes keep a steady beat.
+    pub beat: Option<StrikeBeat>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Strike {
+    /// When it is struck (s from the file's start).
+    pub time_seconds: f64,
+    /// Its strongest partial.
+    pub frequency_hertz: f64,
+    /// That partial at its peak against the file's mean power (dB).
+    pub relative_decibels: f64,
+    /// How far it rises over what sounded at its frequency in the second
+    /// before (dB).
+    pub prominence_decibels: f64,
+    /// How long it takes to fall 20 dB (s), from a line fitted to its decay.
+    /// None when another sound covers the decay too soon.
+    pub ring_seconds: Option<f64>,
+    /// Its other partials, struck at the same moment, strongest first, at
+    /// most 4.
+    pub partials: Vec<StrikePartial>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StrikePartial {
+    pub frequency_hertz: f64,
+    /// Against the strike's strongest partial (dB, 0 or less).
+    pub relative_decibels: f64,
+}
+
+/// A steady beat the strikes keep.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StrikeBeat {
+    pub period_seconds: f64,
+    /// |mean of exp(2πi·time/period)| over the strikes: 1 when every strike
+    /// falls on the beat, about 1/√count by chance.
+    pub coherence: f64,
+}
+
+/// Swells of noise in a band: a hush, a swoosh, a wave, a gust.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NoiseSwells {
+    pub count: usize,
+    /// In order of time, at most 200.
+    pub swells: Vec<NoiseSwell>,
+    pub rise_seconds: Option<Spread>,
+    pub fall_seconds: Option<Spread>,
+    pub height_decibels: Option<Spread>,
+    /// From one swell's peak to the next (s).
+    pub gap_seconds: Option<Spread>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NoiseSwell {
+    pub start_seconds: f64,
+    pub peak_seconds: f64,
+    pub end_seconds: f64,
+    /// The edges of the third-octave bands it fills.
+    pub low_hertz: f64,
+    pub high_hertz: f64,
+    /// Its peak over the band's level around it (dB).
+    pub height_decibels: f64,
+    /// The spectral flatness of its band at the peak (geometric over
+    /// arithmetic mean of one frame's power): about 0.56 for noise, near 0
+    /// for a tone.
+    pub flatness: f64,
+}
+
+/// One octave from C to B and the note that leads in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OctaveLead {
+    /// In scientific pitch: 4 is C4 to B4.
+    pub octave: i32,
+    /// The octave's level against the whole file, per 4 s frame (dB).
+    pub relative_decibels: Spread,
+    /// The notes that are loudest most often, most often first, at most 3.
+    pub notes: Vec<LeadingNote>,
+    /// How often the loudest note changes.
+    pub changes_per_minute: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LeadingNote {
+    /// The MIDI note number: 60 is C4, 69 is A4 (440 Hz).
+    pub midi: u8,
+    /// The share of frames in which it is the octave's loudest, 0 to 1.
+    pub share: f64,
 }

@@ -4,12 +4,13 @@
 //!
 //! - `comparison`: the types the comparison JSON holds
 //! - one file per group: `level`, `colour`, `texture`, `events`, `space`,
-//!   `movement`, `over_time`
+//!   `movement`, `foreground`, `over_time`
 //! - `summary`: the one-screen text
 
 mod colour;
 mod comparison;
 mod events;
+mod foreground;
 mod level;
 mod movement;
 mod over_time;
@@ -22,11 +23,12 @@ mod tests;
 
 pub use comparison::{
     AbsoluteLevels, BandDifference, BeatLists, ClassDifference, ColourDifferences, Comparison,
-    Difference, Differences, EventDifferences, FileFacts, LevelDifferences, Moment,
-    MovementDifferences, OctaveDifference, OffsetDifference, OverTimeDifferences,
-    PartialDifference, PartialsDifferences, PercentileDifference, Place, PulseDifferences,
-    RateDifference, Ratio, SlowBandDifference, SlowDifferences, SpaceDifferences, SwellDifferences,
-    TextureClass, TextureDifferences,
+    Difference, Differences, EventDifferences, FileFacts, ForegroundDifferences, LevelDifferences,
+    Moment, MovementDifferences, NoiseSwellDifferences, OctaveDifference, OctaveLeadDifference,
+    OffsetDifference, OverTimeDifferences, PartialDifference, PartialsDifferences,
+    PercentileDifference, Place, PulseDifferences, RateDifference, Ratio, SlowBandDifference,
+    SlowDifferences, SpaceDifferences, StrikeDifferences, SwellDifferences, TextureClass,
+    TextureDifferences,
 };
 pub use summary::comparison_summary;
 
@@ -99,6 +101,7 @@ fn differences(reference: &Compared, other: &Compared) -> Differences {
         events: events::compare(first, second),
         space: space::compare(first, second),
         movement: movement::compare(first, second),
+        foreground: foreground::compare(first, second),
         over_time: over_time::compare(first, second, lines_up),
     }
 }
