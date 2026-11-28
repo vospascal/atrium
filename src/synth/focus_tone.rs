@@ -32,7 +32,7 @@
 use std::f32::consts::PI;
 
 use atrium_core::commands::SynthParam;
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::{EmitterKind, SoundSource};
 use atrium_core::types::Vec3;
 
@@ -252,20 +252,12 @@ impl FocusToneSource {
         self.pitch_hz = self.settings.pitch_hz;
         self.line_gains = self.target_gains();
     }
-}
 
-impl SoundSource for FocusToneSource {
-    fn next_sample(&mut self, sample_rate: f32) -> f32 {
-        self.next_mixed(sample_rate, &mut LayerMix::untouched())
-    }
-
-    /// One layer per line of the stack, the named pitch first, then each octave below it.
-    fn layer_count(&self) -> usize {
-        line_count(self.settings.pitch_hz, self.settings.floor_hz)
-    }
-
-    #[inline]
-    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+    /// Advance one sample: each line of the stack before the mix (0 for a
+    /// line not sounding), and the onset their sum is multiplied by after it.
+    /// Always inlined, so `next_mixed` compiles to the one function it was.
+    #[inline(always)]
+    fn next_lines(&mut self, sample_rate: f32) -> ([f32; MOST_LINES], f32) {
         if self.sample_rate_cached != sample_rate {
             self.sample_rate_cached = sample_rate;
             self.retune(sample_rate);
@@ -289,7 +281,6 @@ impl SoundSource for FocusToneSource {
             let frequency_hz = self.pitch_hz as f64 / (1u32 << index) as f64;
             *phase = (*phase + frequency_hz * seconds).fract();
         }
-        let sample = mix.sum(0, &lines);
 
         let onset = if self.onset_elapsed_seconds < ONSET_SECONDS {
             0.5 - 0.5 * (std::f64::consts::PI * self.onset_elapsed_seconds / ONSET_SECONDS).cos()
@@ -299,7 +290,45 @@ impl SoundSource for FocusToneSource {
         self.onset_elapsed_seconds = (self.onset_elapsed_seconds + seconds).min(ONSET_SECONDS);
         self.rotation_phase =
             (self.rotation_phase + seconds / self.settings.rotation_period_seconds as f64).fract();
-        sample * onset
+        (lines, onset)
+    }
+}
+
+impl SoundSource for FocusToneSource {
+    fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        self.next_mixed(sample_rate, &mut LayerMix::untouched())
+    }
+
+    /// One layer per line of the stack, the named pitch first, then each octave below it.
+    fn layer_count(&self) -> usize {
+        line_count(self.settings.pitch_hz, self.settings.floor_hz)
+    }
+
+    #[inline]
+    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+        let (lines, onset) = self.next_lines(sample_rate);
+        mix.sum(0, &lines) * onset
+    }
+
+    /// Its lines meet in a gain only: the onset.
+    fn layers_separable(&self) -> bool {
+        true
+    }
+
+    /// Each line weighed, then times the onset. Every line of the stack is
+    /// written, as `next_mixed` sums every one.
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        let (layers, onset) = self.next_lines(sample_rate);
+        mix.weigh(0, &layers, stems);
+        for stem in &mut stems[..MOST_LINES] {
+            *stem *= onset;
+        }
+        true
     }
 
     fn position(&self) -> Vec3 {

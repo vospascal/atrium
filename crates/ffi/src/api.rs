@@ -169,10 +169,16 @@ pub struct SourceDescription {
     /// is mixed; none for a sound that is one stream. Telemetry's
     /// `SourceSignal::layer_rms` measures them in the same order.
     pub layers: Vec<SoundLayer>,
+    /// Whether its layers can be told apart, so each can be given a place of
+    /// its own (`Engine::set_source_layer_place`): a recipe, a wind, the
+    /// waves; not the river, whose layers meet in its output filters, nor a
+    /// recording.
+    pub layers_separable: bool,
 }
 
-/// One layer of a sound and how it is mixed: `Engine::set_source_layer`
-/// changes it.
+/// One layer of a sound: how it is mixed (`Engine::set_source_layer`), where
+/// it is heard (`Engine::set_source_layer_place`) and how it is drawn
+/// (`Engine::set_source_layer_color`).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SoundLayer {
     /// What the scene file calls it, and what `set_source_layer` takes:
@@ -186,6 +192,16 @@ pub struct SoundLayer {
     pub solo: bool,
     /// Not heard, unless soloed.
     pub mute: bool,
+    /// Where it is heard when placed apart from its sound: metres from the
+    /// sound's `position`, along the same axes (x east, y north, z up), to
+    /// the centimetre. Moving the sound moves it too. `None` while it sounds
+    /// where its sound is.
+    pub offset: Option<Position>,
+    /// UI colour as `#rrggbb`, never empty: its own if the scene gives it
+    /// one, else its sound's `color` turned round the colour wheel (layer i
+    /// of n by 360° · i / n, keeping saturation and lightness; the first
+    /// layer the sound's colour itself).
+    pub color: String,
 }
 
 impl From<atrium::config::LayerDescription> for SoundLayer {
@@ -196,6 +212,8 @@ impl From<atrium::config::LayerDescription> for SoundLayer {
             level_db: layer.setting.level_db,
             solo: layer.setting.solo,
             mute: layer.setting.mute,
+            offset: layer.place.map(|place| place.offset.into()),
+            color: layer.color,
         }
     }
 }
@@ -334,6 +352,7 @@ impl From<atrium::config::SourceDescription> for SourceDescription {
                 })
                 .collect(),
             layers: source.layers.into_iter().map(Into::into).collect(),
+            layers_separable: source.layers_separable,
         }
     }
 }
@@ -560,6 +579,10 @@ pub enum EngineError {
     HeadTracking(String),
     /// Every voice of the engine is taken, so no further sound can play.
     NoFreeVoice,
+    /// The scene's 16 placed layers are all in use, by this sound or others,
+    /// so no further layer can be placed apart until one is taken back to
+    /// its sound or its sound is removed.
+    NoFreeLayerVoice,
 }
 
 impl std::fmt::Display for EngineError {
@@ -575,6 +598,11 @@ impl std::fmt::Display for EngineError {
                 write!(formatter, "head tracking could not start: {reason}")
             }
             Self::NoFreeVoice => write!(formatter, "every voice is taken"),
+            Self::NoFreeLayerVoice => write!(
+                formatter,
+                "the scene's {} placed layers are all in use",
+                atrium_core::telemetry::LAYER_VOICES
+            ),
         }
     }
 }

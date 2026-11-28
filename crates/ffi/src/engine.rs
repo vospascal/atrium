@@ -34,7 +34,7 @@ mod weather;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use atrium::audio::distance::DistanceModel;
-use atrium::config::{BuildResult, SceneConfig, SoundBuilder};
+use atrium::config::{BuildResult, LayerVoices, NoFreeLayerVoice, SceneConfig, SoundBuilder};
 use atrium::head_tracking::{HeadTracking, Placement, Pose};
 use atrium::plan::Planner;
 use atrium_core::commands::Command;
@@ -165,6 +165,7 @@ impl Engine {
         Ok(Arc::new(Self {
             scene: Mutex::new(Live {
                 description: playing.description,
+                layer_voices: playing.layer_voices,
                 document,
                 muted: Default::default(),
                 probe: atrium_core::probe::Probe::WHOLE,
@@ -229,6 +230,8 @@ struct Playing {
     sounds: SoundBuilder,
     distance: DistanceModel,
     description: SceneDescription,
+    /// The layer voices its sounds' placed layers hold.
+    layer_voices: LayerVoices,
     /// Where the scene puts the listener in the world of its place.
     listener: Pose,
 }
@@ -283,6 +286,7 @@ impl Playing {
             planner: built.planner,
             sounds: built.sounds,
             distance,
+            layer_voices: LayerVoices::of(&built.description),
             description: built.description.into(),
             listener,
         })
@@ -301,6 +305,11 @@ fn sound_in(description: &mut SceneDescription, slot: u16) -> Option<&mut Source
 /// Both change together, under one lock, so they cannot disagree.
 struct Live {
     description: SceneDescription,
+    /// Which layer of which sound holds each of the scene's layer voices:
+    /// the one place the main thread asks which are free. Kept with the
+    /// description, under its lock, and changed with it by every call that
+    /// places a layer, builds a sound or takes one out.
+    layer_voices: LayerVoices,
     /// The scene file as loaded, with every edit since.
     document: SceneConfig,
     /// The voices the listener silenced, so a sound built again stays silent.
@@ -327,6 +336,16 @@ impl Live {
             .id
             .clone();
         self.document.sounds.get_mut(&EntityId::new(&id).ok()?)
+    }
+}
+
+/// What a sound that could not be built says to the app: every layer voice
+/// held is an error of its own, so the app can say what to do about it.
+fn build_failed(error: Box<dyn std::error::Error>) -> EngineError {
+    if error.downcast_ref::<NoFreeLayerVoice>().is_some() {
+        EngineError::NoFreeLayerVoice
+    } else {
+        EngineError::Scene(error.to_string())
     }
 }
 

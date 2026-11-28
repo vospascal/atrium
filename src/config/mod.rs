@@ -15,6 +15,7 @@ mod description;
 mod draft;
 mod environment;
 mod lab;
+mod layer_voices;
 mod parse;
 mod presets;
 mod scene;
@@ -29,12 +30,13 @@ mod build_tests;
 
 pub use build::BuildResult;
 pub use description::{
-    LayerDescription, SceneDescription, SceneSummary, SoundSummary, SourceDescription,
-    SpeakerDescription, TakeDescription,
+    is_color_code, turned_layer_color, LayerDescription, SceneDescription, SceneSummary,
+    SoundSummary, SourceDescription, SpeakerDescription, TakeDescription,
 };
 pub use draft::{draft_preset, Draft};
 pub use environment::EnvironmentSummary;
 pub use lab::soft_wind_of;
+pub use layer_voices::{LayerVoices, NoFreeLayerVoice};
 pub use presets::{list_presets, read_preset, PresetSummary};
 pub use scene::{
     Atmosphere, AtmosphereConfig, Band, ListenerConfig, SceneConfig, SceneKind, WeatherConfig,

@@ -183,9 +183,9 @@ drum:
                         (
                             "plop".to_string(),
                             Layer {
-                                level: 0.0,
                                 solo: true,
-                                mute: true
+                                mute: true,
+                                ..Layer::default()
                             }
                         ),
                     ]
@@ -258,6 +258,64 @@ drum:
                 "`{absent}` was not in the file and must not appear:\n{written}"
             );
         }
+    }
+
+    /// A layer placed apart and drawn in its own colour reads both, a layer
+    /// that says neither has neither, and both come back from a save as
+    /// they were written: `pings` 2 m west and 0.5 m south of the pad,
+    /// `swoosh` 1.2 m east, 2.6 m south and 0.6 m up.
+    #[test]
+    fn a_layers_place_and_colour_read_default_to_none_and_come_back() {
+        let pad = "\
+pad:
+  sound:
+    preset: sources/recipes/calm-2.yaml
+    layers:
+      chords: { level: -3 }
+      pings: { place: [-2.0, -0.5, 0.0], color: \"#4fc3f7\" }
+      swoosh: { place: [1.2, -2.6, 0.6] }
+  place: [0.0, 2.0, 1.2]
+";
+        let sounds = read(pad).expect("the pad reads");
+        let (_, entity) = sounds.iter().next().expect("the pad");
+        let layers = &entity.sound.layers;
+        assert_eq!(layers["chords"].place, None);
+        assert_eq!(layers["chords"].color, None);
+        assert_eq!(
+            layers["pings"].place,
+            Some(Place {
+                x: -2.0,
+                y: -0.5,
+                z: 0.0
+            })
+        );
+        assert_eq!(layers["pings"].color.as_deref(), Some("#4fc3f7"));
+        assert!(layers["pings"].is_mixed_as_made());
+        assert!(!layers["pings"].is_as_made(), "its place is worth writing");
+        assert_eq!(
+            layers["swoosh"].place,
+            Some(Place {
+                x: 1.2,
+                y: -2.6,
+                z: 0.6
+            })
+        );
+        assert_eq!(layers["swoosh"].color, None);
+
+        let written = serde_yaml::to_string(&sounds).expect("it writes");
+        assert_eq!(read(&written).expect("it reads again"), sounds);
+        let chords = written
+            .split("chords:")
+            .nth(1)
+            .and_then(|rest| rest.split("pings:").next())
+            .expect("the chords are written");
+        assert!(
+            !chords.contains("place") && !chords.contains("color"),
+            "nothing written for a place or colour left out:\n{written}"
+        );
+
+        let misspelt = pad.replace("color:", "colour:");
+        assert!(read(&misspelt).is_err(), "`colour` is not a layer's key");
     }
 
     #[test]

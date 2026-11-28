@@ -7,6 +7,10 @@
 use crate::speaker::{ChannelMode, RenderMode};
 
 pub const MAX_SOURCES: usize = 16;
+/// Voices a scene keeps for layers given a place of their own
+/// (`crate::layer_place`), shared by all its sources: beside each source's
+/// own voice and second voice, a renderer keeps state for this many more.
+pub const LAYER_VOICES: usize = 16;
 pub const MAX_CHANNELS: usize = 8;
 
 /// Short-time measurement of a source's rendered mono signal, before spatial effects.

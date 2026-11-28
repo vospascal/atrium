@@ -1,14 +1,15 @@
 //! The scene's sounds: adding, copying, naming, silencing and removing one,
 //! and building one again in its voice.
 
-use atrium::config::{name_and_color, read_preset, SoundBuilder};
+use atrium::config::{is_color_code, name_and_color, read_preset, SoundBuilder};
 use atrium::engine::edit::SceneEdit;
 use atrium_core::commands::Command;
 use atrium_core::telemetry::MAX_SOURCES;
 use atrium_world::{Entity, EntityId, Moves, Shape, Sound, When};
 
 use super::edits::Edits;
-use super::{finite, lock, sound_in, Engine, Live};
+use super::layers::color_layers;
+use super::{build_failed, finite, lock, sound_in, Engine, Live};
 use crate::api::{EngineError, Position, SourceDescription};
 
 /// How far east of its original a copy stands (m).
@@ -38,7 +39,10 @@ impl Engine {
     /// Add a copy of the sound in `slot`, named as a copy, and report it: at
     /// `position`, where it was dropped, or else a metre east of the
     /// original. Everything else about it is the same: its kind, level,
-    /// shape, rests and weather. Like `add_sound`, this takes a moment.
+    /// shape, rests, weather and layers, each placed layer at the same offset
+    /// from it, in a layer voice of its own. With too few layer voices free
+    /// for its placed layers it is refused (`EngineError::NoFreeLayerVoice`)
+    /// and nothing is added. Like `add_sound`, this takes a moment.
     pub fn duplicate_sound(
         &self,
         slot: u16,
@@ -69,8 +73,9 @@ impl Engine {
 
     /// Show the sound in `slot` as `name`, in `color` (`#rrggbb`) and under
     /// `group` in a list. An empty name goes back to its id, no colour to its
-    /// voice's own, and no group to none. Nothing heard changes. A colour
-    /// that is not `#rrggbb` changes nothing.
+    /// voice's own, and no group to none. Its layers without a colour of
+    /// their own are turned from the new colour. Nothing heard changes. A
+    /// colour that is not `#rrggbb` changes nothing.
     pub fn set_source_identity(
         &self,
         slot: u16,
@@ -78,7 +83,7 @@ impl Engine {
         color: Option<String>,
         group: Option<String>,
     ) -> Result<(), EngineError> {
-        if color.as_deref().is_some_and(|color| !is_color(color)) {
+        if color.as_deref().is_some_and(|color| !is_color_code(color)) {
             return Ok(());
         }
         let wanted = |text: Option<String>| {
@@ -102,14 +107,16 @@ impl Engine {
         if let Some(source) = sound_in(&mut scene.description, slot) {
             source.name = name;
             source.color = color;
-            source.group = entity.group;
+            source.group = entity.group.clone();
+            color_layers(source, &entity);
         }
         Ok(())
     }
 
     /// Take the sound in `slot` out of the scene. Its voice falls silent and
-    /// is free for the next sound added; `scene()` no longer lists it. A slot
-    /// that holds no sound changes nothing.
+    /// is free for the next sound added, and so are the layer voices of its
+    /// placed layers; `scene()` no longer lists it. A slot that holds no
+    /// sound changes nothing.
     pub fn remove_sound(&self, slot: u16) -> Result<(), EngineError> {
         let mut edits = lock(&self.edits);
         let mut scene = lock(&self.scene);
@@ -163,10 +170,11 @@ impl Engine {
         else {
             return Ok(());
         };
+        // Its placed layers keep the voices they hold.
         let mut built = self
             .sounds()
-            .build(&id, &entity, slot as usize)
-            .map_err(|error| EngineError::Scene(error.to_string()))?;
+            .build_among(&id, &entity, slot as usize, &scene.layer_voices)
+            .map_err(build_failed)?;
         if scene.muted.contains(&slot) {
             built.source.set_muted(true);
         }
@@ -181,6 +189,7 @@ impl Engine {
         // After the new voice is on its way, so no utterance reaches the old one.
         self.planner()
             .add_voice(slot as usize, id.as_str(), rhythm, follows);
+        scene.layer_voices.record(slot, &built.description.layers);
         if let Some(source) = sound_in(&mut scene.description, slot) {
             *source = built.description.into();
         }
@@ -193,6 +202,7 @@ impl Engine {
         let mut edits = lock(&self.edits);
         self.end_audition(&mut edits)?;
         let mut scene = lock(&self.scene);
+        scene.layer_voices.forget_given_back();
         let id = EntityId::unused(
             wanted,
             scene
@@ -210,7 +220,8 @@ impl Engine {
         Ok(added)
     }
 
-    /// Build `entity` as `id` in the lowest free voice and start it.
+    /// Build `entity` as `id` in the lowest free voice and start it, its
+    /// placed layers in the lowest free layer voices.
     pub(super) fn play_added(
         &self,
         edits: &mut Edits,
@@ -229,8 +240,8 @@ impl Engine {
             .ok_or(EngineError::NoFreeVoice)?;
         let built = self
             .sounds()
-            .build(id, entity, slot)
-            .map_err(|error| EngineError::Scene(error.to_string()))?;
+            .build_among(id, entity, slot, &scene.layer_voices)
+            .map_err(build_failed)?;
         edits.send(SceneEdit::AddSource {
             slot: slot as u16,
             source: built.source,
@@ -239,6 +250,9 @@ impl Engine {
         })?;
         self.planner()
             .add_voice(slot, id.as_str(), built.rhythm, built.follows);
+        scene
+            .layer_voices
+            .record(slot as u16, &built.description.layers);
         let added: SourceDescription = built.description.into();
         scene.description.sources.push(added.clone());
         Ok(added)
@@ -260,6 +274,7 @@ impl Engine {
             .description
             .sources
             .retain(|source| source.slot != slot);
+        scene.layer_voices.give_back_sound(slot);
         scene.muted.remove(&slot);
         Ok(())
     }
@@ -289,11 +304,4 @@ impl Engine {
             moves: Moves::Still,
         }
     }
-}
-
-/// Whether `color` is written `#rrggbb`.
-fn is_color(color: &str) -> bool {
-    color.len() == 7
-        && color.starts_with('#')
-        && color[1..].chars().all(|digit| digit.is_ascii_hexdigit())
 }

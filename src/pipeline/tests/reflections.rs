@@ -62,6 +62,7 @@ fn reflection_energy_bounded_by_direct() {
             layout: &layout,
             environment: &environment,
             measurement_mode: false,
+            layer_voices: &[],
         };
         render_pipeline(&mut pipeline, &mut sources, &rp, &mut buffer);
         buffer

@@ -99,6 +99,13 @@ impl AudioScene {
                 source.tick(dt);
             }
         }
+        // A sound with layers placed apart makes this block ahead, for its
+        // own voice and its layers' voices; then the layer voices whose layer
+        // has faded back into its sound are free again.
+        for source in &mut self.sources {
+            source.begin_block(num_frames, self.sample_rate);
+        }
+        self.release_silent_layer_voices();
         #[cfg(feature = "memprof")]
         self.memprof.record_stage(MemStage::SourceTick);
 
@@ -159,6 +166,7 @@ impl AudioScene {
                 layout: &self.speaker_layout,
                 environment: &self.environment,
                 measurement_mode: self.measurement_mode,
+                layer_voices: &self.layer_voices,
             };
             render_pipeline(pipeline, &mut self.sources, &params, output);
         }

@@ -64,6 +64,7 @@ fn assert_mode_channel_output(
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp, &mut buffer);
 

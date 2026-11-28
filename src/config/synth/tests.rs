@@ -133,6 +133,7 @@ fn storm_wind_controls_parse_and_build_as_a_field() {
         Vec3::ZERO,
         45,
         &[],
+        &[],
         &NormalizationConfig::default(),
         1.0,
         40.0,
@@ -176,6 +177,7 @@ fn canopy_wind_controls_parse_and_build_as_a_field() {
         1.0,
         Vec3::ZERO,
         42,
+        &[],
         &[],
         &NormalizationConfig::default(),
         1.0,
@@ -259,6 +261,7 @@ fn soft_wind_controls_parse_and_build_as_a_field() {
         Vec3::ZERO,
         46,
         &[],
+        &[],
         &NormalizationConfig::default(),
         1.0,
         40.0,
@@ -305,6 +308,7 @@ fn river_controls_parse_and_build_as_an_object() {
         Vec3::ZERO,
         47,
         &[],
+        &[],
         &NormalizationConfig::default(),
         1.0,
         40.0,
@@ -329,6 +333,7 @@ fn field_wind_builds_as_a_field_emitter() {
         1.0,
         Vec3::ZERO,
         42,
+        &[],
         &[],
         &NormalizationConfig::default(),
         1.0,
@@ -393,6 +398,7 @@ fn silent_synth_source_is_a_build_error() {
         Vec3::ZERO,
         1,
         &[],
+        &[],
         &NormalizationConfig::default(),
         1.0,
         40.0,
@@ -419,6 +425,7 @@ fn thunder_is_silent_until_the_plan_strikes_it() {
         source.spread,
         Vec3::ZERO,
         7,
+        &[],
         &[],
         &NormalizationConfig::default(),
         1.0,
@@ -484,6 +491,7 @@ fn focus_tone_is_calibrated_like_the_other_generators() {
             source.spread,
             Vec3::ZERO,
             11,
+            &[],
             &[],
             &normalization,
             1.0,
@@ -576,6 +584,7 @@ fn a_binaural_beat_builds_as_one_sound_with_a_voice_for_each_ear() {
         source.spread,
         Vec3::ZERO,
         11,
+        &[],
         &[],
         &NormalizationConfig::default(),
         1.0,
@@ -705,6 +714,7 @@ fn every_noise_colour_is_heard_at_fifty_decibels_a() {
             Vec3::ZERO,
             11,
             &[],
+            &[],
             &normalization,
             1.0,
             40.0,
@@ -781,4 +791,58 @@ fn a_recipe_with_a_wrong_note_is_refused_by_name() {
         "sources/recipes/calm.yaml"
     )))
     .is_ok());
+}
+
+/// A recipe built with a layer placed (the scene builder's path) has it
+/// placed from the first sample, with no cross-fade from its sound: with
+/// its other layers muted and its chords placed, its own voice is silent
+/// from the first block on and the chords' voice is not.
+#[test]
+fn a_recipe_built_with_a_layer_placed_plays_it_there_from_the_first_sample() {
+    use atrium_core::layer_place::LayerPlace;
+    use atrium_core::layers::LayerSetting;
+
+    let source: SynthSourceDef =
+        serde_yaml::from_str(&std::fs::read_to_string("sources/recipes/calm.yaml").unwrap())
+            .unwrap();
+    let muted = LayerSetting {
+        mute: true,
+        ..LayerSetting::UNTOUCHED
+    };
+    let place = LayerPlace {
+        voice: 6,
+        offset: Vec3::new(-3.0, 0.0, 0.0),
+    };
+    let mut built = build_one_synth_source(
+        &source.spec,
+        source.reference_spl,
+        DirectivityPattern::Omni,
+        source.spread,
+        Vec3::ZERO,
+        11,
+        &[(1, muted), (2, muted), (3, muted)],
+        &[(0, place)],
+        &NormalizationConfig::default(),
+        1.0,
+        40.0,
+    )
+    .expect("it builds");
+    let sound = built.source.as_mut();
+    assert!(sound.layers_separable());
+    assert_eq!(sound.layer_place(0), Some(place));
+    let sample_rate = 48_000.0;
+    let mut chords = 0.0f64;
+    // Four seconds: the first chord's notes swell in over 2-6 s.
+    for _ in 0..375 {
+        sound.begin_block(512, sample_rate);
+        for _ in 0..512 {
+            assert_eq!(sound.next_sample(sample_rate), 0.0);
+        }
+        let voice = sound.layer_voice(0).expect("placed");
+        assert_eq!(voice.position(), Vec3::new(-3.0, 0.0, 0.0));
+        for _ in 0..512 {
+            chords += (voice.next_sample(sample_rate) as f64).powi(2);
+        }
+    }
+    assert!(chords > 0.0);
 }

@@ -112,6 +112,7 @@ impl Engine {
         // Dropping the old stream stops it, now that the new one plays.
         drop(std::mem::replace(&mut *lock(&self.output), playing.output));
         scene.description = playing.description;
+        scene.layer_voices = playing.layer_voices;
         scene.document = document;
         scene.muted = muted;
         scene.output = output;

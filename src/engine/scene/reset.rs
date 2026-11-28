@@ -1,5 +1,5 @@
-//! `ResetScene`: back to the listener, gain, air, render mode, channels and
-//! source motion the scene was built with.
+//! `ResetScene`: back to the listener, gain, air, render mode, channels,
+//! source motion and layer places the scene was built with.
 
 use super::AudioScene;
 
@@ -22,5 +22,6 @@ impl AudioScene {
             source.set_orbit_angle(0.0);
             source.set_muted(false);
         }
+        self.restore_built_layer_places();
     }
 }

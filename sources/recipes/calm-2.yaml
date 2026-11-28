@@ -1,0 +1,71 @@
+# Recipe: Calm 2, Calm (sources/recipes/calm.yaml) with its events as the
+# analyser measures the original's (crates/recipe/README.md, after round 6):
+# Astral Ambience "Calm | Serene Meditative Music for Late Nights"
+# (https://www.youtube.com/watch?v=caAVbyTCptw), 31:00-33:00. The chords and
+# the voice are Calm's, unchanged. The tings fall on a beat of 0.857 s (70 a
+# minute) in phrases of four, 2 to 5 beats apart with rests of 10 to 25
+# beats; each is a short strike carrying its octave 24 dB under, then a tail
+# 14 dB under the strike's peak that lingers 6-10 s to fall 20 dB and
+# wavers, two voices 8 cents apart beating. The swooshes fill about
+# 1.8-17.8 kHz falling 6 dB an octave, rising in about 2 s and falling in
+# about 4 s.
+#
+# Tuned with `analyse --compare` against the clip, both through Atrium on
+# headphones (the clip / this): the beat 0.857 s / 0.857 s; a strike's peak
+# against the whole file -3.5 to -8.6 / -3.5 to -6.7 dB; its level in the 4 s
+# after, every 0.2 s, -9 -8 -12 -13 -11 ... -19 / -6 -10 -11 -11 -12 ... -17
+# dB; swooshes 2.0 / 2.0 a minute, rising 2.0 / 2.0 s, falling 4.1 / 4.1 s,
+# 14.2 / 14.6 dB over the bed, up to 17.8 kHz in both. Not matched: fewer of
+# its strikes are found (7 a minute against 11), those on notes the pad
+# holds. The level is a quiet listening level, chosen, not measured.
+
+name: Calm 2
+group: Recipes
+about: >-
+  Calm again, the same two chords, D and C, rocking slowly back and forth
+  over the same shimmering voices, but with its pings and swooshes following
+  the measured original more closely than Calm does. The tings fall on a
+  steady beat of 70 a minute, in phrases of four a few beats apart and then
+  a longer rest, each on a note of the chord sounding. Each is a short,
+  clear strike carrying a quiet octave above it, followed by a long tail of
+  the same note that lingers for seconds and wavers gently, two voices a
+  few cents apart beating against each other. Now and then a hush of noise
+  swells and fades, reaching all the way to the top of the spectrum and
+  softer the higher it goes. It begins once on A minor 7, as the clip does,
+  and never plays the same way twice.
+synth: recipe
+chords:
+  - { name: Am7, colour_level: -10, notes: [A2, E3, G3, C4], colour: [C5, D5] }
+  - { name: D, colour_level: -20, notes: [D2, A2, D3, A3, D4], colour: [E4, F4, D5, E5] }
+  - { name: C, colour_level: -6, notes: [G2, C3, G3, C4], colour: [D4, F4, C5, G5] }
+start: Am7
+change: { Am7: { D: 1 }, D: { C: 1 }, C: { D: 1 } }
+hold: { Am7: 12 s, D: 12..14 s, C: 10..12 s }
+swell: { in: 2..6 s, out: 5..24 s, stagger: 0..3 s }   # notes bloom one by one
+pings:                    # the clip's tings, as measured after round 6
+  - range: [C4, D5]          # chord tones; a note fitting twice (C4 and C5) takes either
+    beat: 0.857 s            # 70 a minute: the clip's tings all fall on it
+    run: 4                   # phrases of four ...
+    gap: 2..5 beats          # ... 2 to 5 beats apart ...
+    every: 10..25 beats      # ... then a rest
+    ring: 0.15..0.35 s       # the strike alone: 20 dB down; the tail takes over
+    level: 2                 # a strike's peak 3.5-7 dB under the whole, as the clip's
+    octave: -24              # its octave, 15-25 dB under in the clip
+    tail: { level: -14, ring: 6..10 s, detune: 8 cents }   # lingering, wavering
+swoosh:                   # a swell of noise reaching to the top of the spectrum
+  every: 11..30 s
+  rise: 1.6..3.1 s
+  fall: 3.6..6.4 s         # measured over the bed it reads 4.1 s, as the clip's
+  band: 2200..17800 Hz
+  colour: brown            # falling 6 dB an octave, as the clip's
+  level: -27.5             # 14.6 dB over the bed in its band (the clip 14.2)
+voice:
+  voices: 5                # spread across ±27 cents: a wide note, not two lines
+  detune: 27 cents
+  drift: 2..11 cents       # the clip's notes wander 2-11 cents ...
+  drift_over: 0.5..3 s     # ... and keep moving: the shimmer
+  wander: 8                # each note rising and falling on its own (dB)
+  wander_over: 8..20 s
+  brightness: 0.3
+  cutoff: 400 Hz           # warm: the clip's pad falls away steeply above about 400 Hz
+reference_spl: 55.0        # dB SPL at 1 m: a quiet listening level, chosen

@@ -383,6 +383,7 @@ impl Rig {
             layout: &self.layout,
             environment: &self.environment,
             measurement_mode: self.measurement_mode,
+            layer_voices: &[],
         }
     }
 

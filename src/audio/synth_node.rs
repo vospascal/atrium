@@ -4,10 +4,17 @@
 //! samples and know nothing about SPL calibration, directivity, spread, or
 //! muting. `SynthNode` wraps one and gives it the same scene-facing surface
 //! as the sample-playing `TestNode`, so the pipeline treats both identically.
+//!
+//! A generator whose layers can be told apart may have some of them heard
+//! from places of their own (`placed_layers`): the node then makes each
+//! block ahead and shares it between its own voice and one voice per placed
+//! layer. With no layer placed it makes each sample as it is asked, exactly
+//! as before.
 
 use crate::audio::mute_fade::MuteFade;
 use crate::audio::signal_meter::SignalMeter;
 use atrium_core::directivity::DirectivityPattern;
+use atrium_core::layer_place::LayerPlace;
 use atrium_core::layers::{LayerMix, LayerSetting, MOST_LAYERS};
 use atrium_core::source::SoundSource;
 use atrium_core::telemetry::SourceSignal;
@@ -43,11 +50,16 @@ pub struct SynthNode {
     /// layers: this voice is layer 0 and the second layer 1, which is set to
     /// what this mix leaves of it.
     layer_mix: LayerMix,
+    /// Its layers' voices of their own, for a generator whose layers can be
+    /// told apart: made here with their buffers, never on the audio thread.
+    /// `None` for any other generator, which sounds whole.
+    placed_layers: Option<PlacedLayers>,
 }
 
 impl SynthNode {
     pub fn new(generator: Box<dyn SoundSource>, position: Vec3) -> Self {
-        Self {
+        let mut node = Self {
+            placed_layers: None,
             generator,
             amplitude: 0.5,
             unit_amplitude: 0.0,
@@ -62,7 +74,15 @@ impl SynthNode {
             signal_meter: None,
             second_voice: None,
             layer_mix: LayerMix::untouched(),
+        };
+        if node.generator.layers_separable() {
+            // Room for every layer a generator may come to have, not only
+            // those it has now: a focus tone gains a line when its pitch or
+            // floor changes, and a line without room would fall silent while
+            // another of its layers is placed.
+            node.placed_layers = Some(PlacedLayers::new(MOST_LAYERS, node.sound_shape()));
         }
+        node
     }
 
     /// Give it `generator` as a second voice, calibrated, placed and shaped
@@ -85,7 +105,32 @@ impl SynthNode {
     /// sound built with its layers already set: no glide from 0 dB.
     pub(crate) fn settle_layers(&mut self) {
         self.layer_mix.settle();
+        if let Some(placed) = &mut self.placed_layers {
+            placed.settle();
+        }
         self.also_second_voice(SynthNode::settle_layers);
+    }
+
+    /// What its placed layers take from it: where it is now, and how it
+    /// radiates.
+    fn sound_shape(&self) -> SoundShape {
+        SoundShape {
+            position: self.position(),
+            pattern: self.pattern,
+            spread: self.spread,
+            ref_distance: self.ref_dist,
+            orientation: self.orientation(),
+            muted: self.muted.is_muted(),
+            active: self.is_active(),
+        }
+    }
+
+    /// Hand its shape on to its placed layers, after anything that changes it.
+    fn reshape_placed_layers(&mut self) {
+        let shape = self.sound_shape();
+        if let Some(placed) = &mut self.placed_layers {
+            placed.reshape(shape);
+        }
     }
 
     /// Do `change` to the second voice, if it has one.
@@ -102,6 +147,10 @@ impl SynthNode {
 
 impl SoundSource for SynthNode {
     fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        // A block made ahead: the share of it heard at its own place.
+        if let Some(sample) = self.placed_layers.as_mut().and_then(PlacedLayers::next_own) {
+            return sample;
+        }
         // Always advance the generator so envelopes/gust cycles keep evolving
         // while muted — unmuting resumes mid-weather instead of restarting.
         self.layer_mix.advance(sample_rate);
@@ -199,6 +248,68 @@ impl SoundSource for SynthNode {
             .map(|voice| voice as &mut dyn SoundSource)
     }
 
+    fn layers_separable(&self) -> bool {
+        self.placed_layers.is_some()
+    }
+
+    /// A layer of a generator that cannot tell its layers apart, or one it
+    /// does not have, keeps sounding with the sound.
+    fn set_layer_place(&mut self, layer: usize, place: Option<LayerPlace>) {
+        if let Some(placed) = &mut self.placed_layers {
+            placed.set_place(layer, place);
+        }
+        self.reshape_placed_layers();
+    }
+
+    fn layer_place(&self, layer: usize) -> Option<LayerPlace> {
+        self.placed_layers.as_ref()?.place(layer)
+    }
+
+    fn layer_voice(&mut self, layer: usize) -> Option<&mut dyn SoundSource> {
+        self.placed_layers
+            .as_mut()?
+            .voice(layer)
+            .map(|voice| voice as &mut dyn SoundSource)
+    }
+
+    /// While a layer sounds from a voice of its own, make the whole block
+    /// now: per sample, the generator's stems (each after its level and the
+    /// generator's own gains) times the amplitude and the mute fade, shared
+    /// between the layer voices and its own. The meter hears the sound
+    /// whole, as it does unplaced.
+    fn begin_block(&mut self, frames: usize, sample_rate: f32) {
+        let made_ahead = self
+            .placed_layers
+            .as_mut()
+            .is_some_and(|placed| placed.begin(frames));
+        if !made_ahead {
+            return;
+        }
+        self.reshape_placed_layers();
+        let Some(placed) = &mut self.placed_layers else {
+            return;
+        };
+        let step = cross_fade_step(sample_rate);
+        let count = placed.layer_count();
+        let mut stems = [0.0f32; MOST_LAYERS];
+        for frame in 0..frames {
+            self.layer_mix.advance(sample_rate);
+            self.generator
+                .next_stems(sample_rate, &mut self.layer_mix, &mut stems);
+            let unmuted = self.muted.next_gain(sample_rate);
+            let gain = self.amplitude * unmuted;
+            for stem in &mut stems[..count] {
+                *stem *= gain;
+            }
+            let whole = placed.share(frame, &stems[..count], step);
+            if unmuted != 0.0 {
+                if let Some(meter) = &mut self.signal_meter {
+                    meter.push(whole, sample_rate);
+                }
+            }
+        }
+    }
+
     fn emitter_kind(&self) -> atrium_core::source::EmitterKind {
         self.emitter_kind
             .unwrap_or_else(|| self.generator.emitter_kind())
@@ -241,11 +352,13 @@ impl SoundSource for SynthNode {
         }
         self.muted.set(muted);
         self.also_second_voice(|voice| voice.set_muted(muted));
+        self.reshape_placed_layers();
     }
 
     fn set_position(&mut self, position: Vec3) {
         self.position = position;
         self.also_second_voice(|voice| voice.set_position(position));
+        self.reshape_placed_layers();
     }
 
     fn spread(&self) -> f32 {
@@ -255,6 +368,7 @@ impl SoundSource for SynthNode {
     fn set_spread(&mut self, spread: f32) {
         self.spread = spread;
         self.also_second_voice(|voice| voice.set_spread(spread));
+        self.reshape_placed_layers();
     }
 
     fn arc_degrees(&self) -> f32 {
@@ -279,11 +393,13 @@ impl SoundSource for SynthNode {
     fn set_directivity(&mut self, pattern: DirectivityPattern) {
         self.pattern = pattern;
         self.also_second_voice(|voice| voice.set_directivity(pattern));
+        self.reshape_placed_layers();
     }
 
     fn set_facing(&mut self, yaw: f32) {
         self.facing = Some(yaw);
         self.also_second_voice(|voice| voice.set_facing(yaw));
+        self.reshape_placed_layers();
     }
 
     fn set_synth_param(&mut self, param: atrium_core::commands::SynthParam, value: f32) {
@@ -296,8 +412,15 @@ impl SoundSource for SynthNode {
     }
 }
 
+mod placed_layers;
+
+use placed_layers::{cross_fade_step, PlacedLayers, SoundShape};
+
 #[cfg(test)]
 mod layer_checks;
+
+#[cfg(test)]
+mod placed_layer_checks;
 
 #[cfg(test)]
 mod tests {

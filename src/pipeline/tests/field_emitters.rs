@@ -47,6 +47,7 @@ fn field_emitter_bypasses_position_and_room_acoustics() {
             layout: &layout,
             environment: &environment,
             measurement_mode: true,
+            layer_voices: &[],
         };
         render_pipeline(&mut pipeline, &mut sources, &render_params, &mut output);
         output

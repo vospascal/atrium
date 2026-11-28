@@ -14,6 +14,7 @@ Kotlin can reach is declared here:
   file, with its size and whether the sky is open (`PlaceChoice`).
 - `Engine`: load a scene and play it, or start an empty one of a kind (`Engine::new_scene`). Its
   methods are `scene()`, `outputs()`, `set_output`, `set_scene_kind`, `set_place`, `set_source_layer`,
+  `set_source_layer_place`, `set_source_layer_color`,
   `set_volume`, `set_source_position`, `set_source_facing`, `set_source_beam`,
   `set_source_muted`, `set_source_level`, `set_source_gap`, `set_source_bout`, `set_take_chance`, `audition`, `audition_take`,
   `add_sound`, `remove_sound`, `save_scene`, `weather`, `set_weather`, `conditions`, `planned`, `set_head_tracker`, `latest_telemetry()`, `analysis()` and `analysis_scale()`;
@@ -142,6 +143,25 @@ runs Cargo itself. There is nothing to build here by hand.
   scene's seed and the sound's id. `set_source_gap`, `set_source_bout` and `set_take_chance`
   change the plan, not the audio thread, and are heard within half a second. A sound added or
   built again joins the plan from now.
+- **A layer's place is an offset from its sound, and holds one of the scene's 16 layer voices.**
+  `set_source_layer_place` writes the layer's `place` in the scene file and sends
+  `Command::layer_place`; `SoundLayer::offset` reports it, `None` while the layer sounds where its
+  sound is. The voices are shared by all the scene's sounds, so which one a layer holds is kept in
+  one table on `Live` (`atrium::config::LayerVoices`), under the description's lock, and every
+  call that places a layer, builds a sound again (`set_source_ambient`, a gap that changes the way
+  of playing, undo's `Rebuilt`), adds, copies or removes one changes it there. The voice is not in
+  `SoundLayer`: the app never needs it, and a second copy of it would be a second idea of what is
+  free. A layer being moved keeps its voice (a new voice switches at once, without the 10 ms
+  cross-fade), a sound built again keeps its layers' voices, and a voice given back is chosen last
+  within the same call, because it is still fading out of its old layer. Undo takes back every
+  layer a version gives back, across all its sounds, before it places any, so a version that fit
+  in 16 always fits again. A copy that finds too few voices free fails whole with
+  `NoFreeLayerVoice`, adding nothing.
+- **A layer's colour is resolved here, never empty.** `SoundLayer::color` is the layer's own
+  `color` or its sound's turned to a hue of its own (`atrium::config::turned_layer_color`: the
+  first layer the sound's colour, layer i of n turned by 360° · i / n keeping saturation and
+  lightness, a grey's lightness turned instead), so the app draws what it is given and never
+  derives a colour itself. A new colour for the sound turns every layer without its own from it.
 - **There is no solo.** The engine only knows muted or not, and the app's first layer list had
   an `S` that muted every other layer. Tried on 2026-11-20, that read as the opposite of what
   it did, so each layer now has one ear that silences that layer and nothing else.
@@ -263,6 +283,10 @@ runs Cargo itself. There is nothing to build here by hand.
   plays without stream errors. Heavier scenes have not been tried in a debug build. Run Gradle with
   `-PreleaseBuild=true` for an optimised build. That flag also builds the other desktop
   platforms, which needs their cross toolchains.
+- **A placed layer is heard as a point, even of an ambient sound.** A recipe is ambient as made;
+  its chords stay all round while a placed layer sounds from its offset as a point (the engine's
+  layer voices have no ambient kind). Whether that is what Pascal wants of an ambient sound's
+  layers has not been asked.
 - **Nine tests are ignored by default.** Run them with
   `cargo test -p atrium-ffi -- --ignored --test-threads=1`. One at a time, because two of them
   bind the tracker's port, and all but one open the output device.

@@ -33,7 +33,7 @@ fn layers_come_back_from_the_scene_file_and_render_the_same() {
         Layer {
             level: 3.5,
             solo: true,
-            mute: false,
+            ..Layer::default()
         },
     );
     let directory = std::env::temp_dir().join(format!("atrium-layers-{}", std::process::id()));

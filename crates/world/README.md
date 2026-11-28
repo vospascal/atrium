@@ -1,7 +1,7 @@
 # atrium-world
 
 The sounds of a scene as entities. An entity is one sound: an id, and the parts that say
-what it is (`Sound`), how it fills the air (`Shape`), where it is (`Place`), when it sounds
+what it is (`Sound`, with its `Layer`s), how it fills the air (`Shape`), where it is (`Place`), when it sounds
 (`When`), what it follows (`Follow`) and whether it travels (`Moves`). `Entities` is the set a scene holds, and is what the `sounds:` section
 of a scene file reads into and writes from.
 
@@ -32,6 +32,14 @@ presence: { level: -6 } }`, each with a `level` in dB against the layer as made,
 `mute`, and only what differs from as made is written. Which keys a sound has is the engine's
 to say (`docs/sessions-and-layers-plan.md`); a change of layers alone is `Change::Layers`, played
 without building the sound again.
+
+A layer may also have a `place` and a `color`: `layers: { pings: { place: [-2.0, -0.5, 0.0],
+color: "#4fc3f7" } }`. The place is an offset in metres from its sound's `place`, along the same
+axes (x east, y north, z up), so moving the sound moves it; left out, the layer sounds where its
+sound is. The colour is `#rrggbb`; left out, the engine draws the layer in its sound's colour turned to
+a hue of its own (`atrium::config::turned_layer_color`). A change of places alone is `Change::LayerPlaces` and of colours alone
+`Change::LayerColors`, each played without building the sound again; `Change::Layers` now means
+the mix (level, solo, mute) alone.
 
 Only `sound` and `place` are required. A part left out is the plain case: the preset's own
 level and shape, standing still, and the id shown as the name.
@@ -95,6 +103,20 @@ This is version 1, the foundation. It changes nothing you hear. The design it fo
 - **The crate does not read the preset.** Whether `audio:` may replace a preset's sound
   depends on what is inside the preset file, so that check stays with the engine, which
   opens it. The crate only refuses a sound that names neither a preset nor a recording.
+- **A layer's place is an offset from its sound, not a place in the scene.** Pascal's model is
+  Photoshop's: a sound is the folder of its layers, so dragging the sound drags its layers, and
+  dragging a layer moves only it. An absolute place would have made every move of a sound a
+  write to each of its layers, and undo would have had to keep them in step. The engine does the
+  same sum (`atrium_core::layer_place`), so the file and what is heard agree by construction.
+- **`Change::Layers` is the mix alone; places and colours are changes of their own.** Before
+  layers had places, any difference in `sound.layers` was a `Layers` change and re-sent every
+  layer's level. Folded in, a dragged layer would have re-sent the mix, and a new colour, which is
+  heard nowhere, would have gone to the audio thread. Kept apart, each change does only its own
+  work, as `Moved` and `Identity` already did for a sound.
+- **The crate does not check that a layer can be placed.** Whether a generator's layers can be
+  told apart is the engine's to know (the river's cannot: they meet in its output filters), so
+  the engine refuses a place it cannot play, naming the sound and the layer, as it refuses an
+  unknown layer key.
 - **There is no reader for the layout before entities.** The 13 scenes in the repository
   were converted in the same change, and an engine test
   (`every_repository_scene_reads_and_names_its_sounds`) fails by name if one is left behind.
@@ -126,7 +148,8 @@ a private directory and the planning gets a `state.rs`.
   components this version makes room for.
 - **A generator cannot orbit.** The engine refuses `moves: orbit` on a generator preset, as
   it did before entities.
-- **`size`, `level` and `facing` are not range-checked.** The engine uses them as given.
+- **`size`, `level` and `facing` are not range-checked.** The engine uses them as given; nor
+  is a layer's `place`, which may put a layer outside the room.
 - **`facing` is a compass bearing, the engine's heading is not.** A scene file says 0 for north
   and 90 for east, as its comments always have. The engine counts radians the other way round
   from east, and converts when it builds the sound.

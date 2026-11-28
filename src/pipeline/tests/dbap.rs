@@ -49,6 +49,7 @@ fn dbap_nearest_speaker_loudest() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp, &mut buffer);
 
@@ -117,6 +118,7 @@ fn dbap_differs_from_world_locked() {
             layout: &layout,
             environment: &environment,
             measurement_mode: false,
+            layer_voices: &[],
         };
         render_pipeline(pipeline, &mut sources, &rp, &mut buffer);
         buffer

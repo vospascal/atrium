@@ -194,6 +194,7 @@ fn per_channel_energy(layout: &SpeakerLayout, channels: usize, source: Vec3) -> 
         layout,
         environment: &environment,
         measurement_mode: true,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &render_params, &mut output);
     (0..channels)

@@ -12,6 +12,7 @@ use super::description::{
     beam_half_angle, SceneDescription, SourceDescription, SpeakerDescription,
 };
 use super::environment::{build_wall_materials, EnvironmentConfig};
+use super::layer_voices::LayerVoices;
 use super::parse::{arr_to_vec3, load_yaml, parse_distance_model, parse_render_mode};
 use super::scene::{AtriumConfig, SceneConfig};
 use super::sound_builder::SoundBuilder;
@@ -250,6 +251,7 @@ impl SceneConfig {
                     arc: meta.arc,
                     facing: node.orientation(),
                     layers: meta.layers.clone(),
+                    layers_separable: meta.layers_separable,
                 })
                 .collect(),
             speakers: speaker_layout
@@ -293,7 +295,7 @@ impl SceneConfig {
         };
 
         let source_count = sources.len();
-        let scene = AudioScene {
+        let mut scene = AudioScene {
             initial_listener_pos: listener_pos,
             initial_listener_yaw: self.listener.yaw_degrees.to_radians(),
             initial_master_gain: self.master_gain,
@@ -337,7 +339,10 @@ impl SceneConfig {
             spectral_profiles,
             source_amplitudes,
             perceptual_states: Vec::new(),
+            layer_voices: [None; atrium_core::telemetry::LAYER_VOICES],
+            built_layer_places: [None; atrium_core::telemetry::LAYER_VOICES],
         };
+        scene.keep_built_layer_places();
 
         let source_names: Vec<String> = source_metas.iter().map(|m| m.name.clone()).collect();
 
@@ -404,9 +409,12 @@ impl SceneConfig {
         let mut source_amplitudes = Vec::<f32>::new();
         let mut rhythms = Vec::new();
         let mut follows = Vec::new();
+        // The scene's layer voices, taken lowest first in scene order.
+        let mut layer_voices = LayerVoices::default();
 
         for (slot, (id, entity)) in self.sounds.iter().enumerate() {
-            let (built, meta) = builder.build_parts(id, entity, slot, |_| Ok(()))?;
+            let (built, meta) = builder.build_parts(id, entity, slot, &layer_voices, |_| Ok(()))?;
+            layer_voices.record(slot as u16, &meta.layers);
             println!(
                 "  {} → SPL={:.0} dB, amplitude={:.4}, ref_dist={:.2}m, audible={:.2}m",
                 meta.name, meta.spl, built.amplitude, built.ref_dist, built.audible_radius,

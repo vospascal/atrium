@@ -575,7 +575,8 @@ mod tests {
             distance_model: &distance_model,
             layout: &layout,
             environment: &environment,
-            measurement_mode: true, // linear signal for accurate analysis
+            measurement_mode: true, // linear signal for accurate analysis,
+            layer_voices: &[],
         };
 
         let init_ctx = MixContext {
@@ -647,6 +648,7 @@ mod tests {
             layout: &layout,
             environment: &environment,
             measurement_mode: true,
+            layer_voices: &[],
         };
 
         let init_ctx = MixContext {
@@ -699,6 +701,7 @@ mod tests {
             layout: &layout,
             environment: &environment,
             measurement_mode: true,
+            layer_voices: &[],
         };
 
         let init_ctx = MixContext {
@@ -751,6 +754,7 @@ mod tests {
             layout: &layout,
             environment: &environment,
             measurement_mode: true,
+            layer_voices: &[],
         };
 
         let init_ctx = MixContext {
@@ -818,6 +822,7 @@ mod tests {
             layout: &layout,
             environment: &environment,
             measurement_mode: true,
+            layer_voices: &[],
         };
 
         // Render impulse (first buffer)

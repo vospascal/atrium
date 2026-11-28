@@ -3,8 +3,8 @@
 //! Undo restores an earlier version of a scene, and the engine has to turn
 //! the version playing into that one without stopping. This says, sound by
 //! sound, the smallest thing that does it: a sound to add or take out, a
-//! move, a new level, beam, size or arc, a new name, or, when nothing smaller fits,
-//! building the sound again. Working it out needs no engine, so it is tested
+//! move, a new level, layer mix, layer place, beam, size or arc, a new name or
+//! layer colour, or, when nothing smaller fits, building the sound again. Working it out needs no engine, so it is tested
 //! on its own.
 
 use std::collections::BTreeMap;
@@ -25,11 +25,25 @@ pub enum Change {
     Moved { id: EntityId, place: Place },
     /// Its level differs, and the scene sets one.
     Level { id: EntityId, level: f32 },
-    /// How its layers are mixed differs: every layer is set as `layers` has
-    /// it, and one left out as made.
+    /// How its layers are mixed (level, solo, mute) differs: every layer is
+    /// mixed as `layers` has it, and one left out as made. Their places and
+    /// colours are [`Change::LayerPlaces`] and [`Change::LayerColors`].
     Layers {
         id: EntityId,
         layers: BTreeMap<String, Layer>,
+    },
+    /// Where its layers are heard differs: each layer in `places` is placed
+    /// apart, at that offset from the sound, and every other layer sounds
+    /// where the sound is. Played as moves, without building the sound again.
+    LayerPlaces {
+        id: EntityId,
+        places: BTreeMap<String, Place>,
+    },
+    /// The colours its layers are drawn in differ: each layer in `colors` in
+    /// that `#rrggbb`, every other in its default shade. Nothing heard.
+    LayerColors {
+        id: EntityId,
+        colors: BTreeMap<String, String>,
     },
     /// Its beam differs, and the scene sets both its width and what is heard
     /// behind it.
@@ -116,10 +130,24 @@ fn changes_of_one(id: &EntityId, now: &Entity, wanted: &Entity) -> Vec<Change> {
             level,
         });
     }
-    if now.sound.layers != wanted.sound.layers {
+    if mixes(&now.sound.layers) != mixes(&wanted.sound.layers) {
         found.push(Change::Layers {
             id: id.clone(),
             layers: wanted.sound.layers.clone(),
+        });
+    }
+    let wanted_places = places(&wanted.sound.layers);
+    if places(&now.sound.layers) != wanted_places {
+        found.push(Change::LayerPlaces {
+            id: id.clone(),
+            places: wanted_places,
+        });
+    }
+    let wanted_colors = colors(&wanted.sound.layers);
+    if colors(&now.sound.layers) != wanted_colors {
+        found.push(Change::LayerColors {
+            id: id.clone(),
+            colors: wanted_colors,
         });
     }
     if (now.shape.width, now.shape.behind) != (wanted.shape.width, wanted.shape.behind) {
@@ -171,6 +199,31 @@ fn changes_of_one(id: &EntityId, now: &Entity, wanted: &Entity) -> Vec<Change> {
         });
     }
     found
+}
+
+/// How each layer mixed otherwise than as made is mixed: level, solo, mute.
+fn mixes(layers: &BTreeMap<String, Layer>) -> Vec<(&str, f32, bool, bool)> {
+    layers
+        .iter()
+        .filter(|(_, layer)| !layer.is_mixed_as_made())
+        .map(|(key, layer)| (key.as_str(), layer.level, layer.solo, layer.mute))
+        .collect()
+}
+
+/// Each layer placed apart from its sound, and where.
+fn places(layers: &BTreeMap<String, Layer>) -> BTreeMap<String, Place> {
+    layers
+        .iter()
+        .filter_map(|(key, layer)| Some((key.clone(), layer.place?)))
+        .collect()
+}
+
+/// Each layer given a colour of its own, and which.
+fn colors(layers: &BTreeMap<String, Layer>) -> BTreeMap<String, String> {
+    layers
+        .iter()
+        .filter_map(|(key, layer)| Some((key.clone(), layer.color.clone()?)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -309,6 +362,81 @@ mod tests {
                     name: Some("Robin in the hedge".into()),
                     color: None,
                     group: None
+                },
+            ]
+        );
+    }
+
+    /// A layer placed apart, moved, given a colour or taken back to its
+    /// sound is each a change of its own, played without building the sound
+    /// again: the mix is not re-sent for a place, nor a place for a colour.
+    /// `pings` placed at (−2, −0.5, 0) and coloured `#4fc3f7`, then moved to
+    /// (−1, 0, 0) with its colour cleared, then taken back with its mix
+    /// changed to −6 dB.
+    #[test]
+    fn a_layers_place_and_colour_change_live() {
+        let recipe = "sources/recipes/calm-2.yaml";
+        let before = scene(vec![("pad", sound(recipe, 0.0))]);
+        let mut placed = sound(recipe, 0.0);
+        let at = |x, y| Place { x, y, z: 0.0 };
+        placed.sound.layers.insert(
+            "pings".into(),
+            Layer {
+                place: Some(at(-2.0, -0.5)),
+                color: Some("#4fc3f7".into()),
+                ..Layer::default()
+            },
+        );
+        let placed_scene = scene(vec![("pad", placed.clone())]);
+        assert_eq!(
+            changes(&before, &placed_scene),
+            vec![
+                Change::LayerPlaces {
+                    id: id("pad"),
+                    places: BTreeMap::from([("pings".to_string(), at(-2.0, -0.5))])
+                },
+                Change::LayerColors {
+                    id: id("pad"),
+                    colors: BTreeMap::from([("pings".to_string(), "#4fc3f7".to_string())])
+                },
+            ]
+        );
+
+        let mut moved = placed.clone();
+        let pings = moved.sound.layers.get_mut("pings").expect("pings");
+        pings.place = Some(at(-1.0, 0.0));
+        pings.color = None;
+        assert_eq!(
+            changes(&placed_scene, &scene(vec![("pad", moved)])),
+            vec![
+                Change::LayerPlaces {
+                    id: id("pad"),
+                    places: BTreeMap::from([("pings".to_string(), at(-1.0, 0.0))])
+                },
+                Change::LayerColors {
+                    id: id("pad"),
+                    colors: BTreeMap::new()
+                },
+            ]
+        );
+
+        let mut back = sound(recipe, 0.0);
+        let quieter = Layer {
+            level: -6.0,
+            color: Some("#4fc3f7".into()),
+            ..Layer::default()
+        };
+        back.sound.layers.insert("pings".into(), quieter.clone());
+        assert_eq!(
+            changes(&placed_scene, &scene(vec![("pad", back)])),
+            vec![
+                Change::Layers {
+                    id: id("pad"),
+                    layers: BTreeMap::from([("pings".to_string(), quieter)])
+                },
+                Change::LayerPlaces {
+                    id: id("pad"),
+                    places: BTreeMap::new()
                 },
             ]
         );

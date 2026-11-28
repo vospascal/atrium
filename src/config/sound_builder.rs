@@ -10,7 +10,11 @@ use atrium_world::{Entity, EntityId, Moves, Place};
 use super::built_source::{
     build_one_source, build_one_synth_source, source_color, BuiltSource, SourceMeta,
 };
-use super::description::{beam_half_angle, LayerDescription, SourceDescription, TakeDescription};
+use super::description::{
+    beam_half_angle, is_color_code, turned_layer_color, LayerDescription, SourceDescription,
+    TakeDescription,
+};
+use super::layer_voices::{LayerVoices, NoFreeLayerVoice};
 use super::parse::arr_to_vec3;
 use super::scene::NormalizationConfig;
 use super::source::{display_name, resolve, ResolvedSound, ResolvedSource};
@@ -58,15 +62,40 @@ impl SoundBuilder {
         }
     }
 
-    /// Build `entity` for the voice `slot`. Decodes its recording or measures
-    /// its generator, so it takes time and belongs off the audio thread.
+    /// Build `entity` for the voice `slot`, heard outside the scene's own
+    /// sounds: an audition or the lab. Its layers take none of the scene's
+    /// layer voices, so one it places is refused; a scene's sound is built
+    /// with [`Self::build_among`]. Decodes its recording or measures its
+    /// generator, so it takes time and belongs off the audio thread.
     pub fn build(
         &self,
         id: &EntityId,
         entity: &Entity,
         slot: usize,
     ) -> Result<BuiltSound, Box<dyn std::error::Error>> {
-        self.build_with(id, entity, slot, |_| Ok(()))
+        if let Some(key) = placed_layer(entity) {
+            return Err(format!(
+                "sound `{id}` layer `{key}`: a sound heard outside the scene places no layer"
+            )
+            .into());
+        }
+        self.build_with(id, entity, slot, &LayerVoices::default(), |_| Ok(()))
+    }
+
+    /// Build `entity` as one of the scene's sounds, for the voice `slot`,
+    /// while the scene's sounds hold the layer voices `voices` has: each
+    /// layer it places keeps the voice it holds (a sound built again in its
+    /// slot), else takes the lowest free one. Every voice held fails with a
+    /// [`NoFreeLayerVoice`]. What it holds then is in its description's
+    /// layers, for [`LayerVoices::record`]. Takes time, like [`Self::build`].
+    pub fn build_among(
+        &self,
+        id: &EntityId,
+        entity: &Entity,
+        slot: usize,
+        voices: &LayerVoices,
+    ) -> Result<BuiltSound, Box<dyn std::error::Error>> {
+        self.build_with(id, entity, slot, voices, |_| Ok(()))
     }
 
     /// Build only take `take` of `entity`, to hear it on its own: it is
@@ -80,7 +109,7 @@ impl SoundBuilder {
         take: usize,
         slot: usize,
     ) -> Result<BuiltSound, Box<dyn std::error::Error>> {
-        self.build_with(id, entity, slot, |resolved| {
+        self.build_with(id, entity, slot, &LayerVoices::default(), |resolved| {
             let ResolvedSound::Sample { takes, rests } = &mut resolved.sound else {
                 return Err(format!("sound `{id}` has no takes").into());
             };
@@ -110,9 +139,10 @@ impl SoundBuilder {
         id: &EntityId,
         entity: &Entity,
         slot: usize,
+        voices: &LayerVoices,
         adjust: impl FnOnce(&mut ResolvedSource) -> Result<(), Box<dyn std::error::Error>>,
     ) -> Result<BuiltSound, Box<dyn std::error::Error>> {
-        let (built, meta) = self.build_parts(id, entity, slot, adjust)?;
+        let (built, meta) = self.build_parts(id, entity, slot, voices, adjust)?;
         let description = SourceDescription {
             id: meta.id,
             slot: slot as u16,
@@ -134,6 +164,7 @@ impl SoundBuilder {
             arc: meta.arc,
             facing: built.source.orientation(),
             layers: meta.layers,
+            layers_separable: meta.layers_separable,
         };
         Ok(BuiltSound {
             source: built.source,
@@ -171,6 +202,7 @@ impl SoundBuilder {
         id: &EntityId,
         entity: &Entity,
         slot: usize,
+        voices: &LayerVoices,
         adjust: impl FnOnce(&mut ResolvedSource) -> Result<(), Box<dyn std::error::Error>>,
     ) -> Result<(BuiltSource, SourceMeta), Box<dyn std::error::Error>> {
         // Merge the preset (if any) with what the entity changes.
@@ -201,6 +233,33 @@ impl SoundBuilder {
             }
             .into());
         }
+        if let Some((key, color)) = entity.sound.layers.iter().find_map(|(key, layer)| {
+            layer
+                .color
+                .as_deref()
+                .filter(|color| !is_color_code(color))
+                .map(|color| (key, color))
+        }) {
+            return Err(
+                format!("sound `{id}` layer `{key}`: colour `{color}` is not #rrggbb").into(),
+            );
+        }
+        // The layers it places apart, each in one of the scene's layer
+        // voices, chosen before the costly part of the build.
+        let wanted_places: Vec<(usize, Vec3)> = layer_names
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (key, _))| {
+                let place = entity.sound.layers.get(key)?.place?;
+                Some((index, Vec3::new(place.x, place.y, place.z)))
+            })
+            .collect();
+        let places = voices
+            .places_for(slot as u16, &wanted_places)
+            .map_err(|layer| NoFreeLayerVoice {
+                sound: id.to_string(),
+                layer: layer_names[layer].0.clone(),
+            })?;
         let (orbit_radius, orbit_speed) = match entity.moves {
             Moves::Still => (0.0, 0.0),
             Moves::Orbit { radius, speed } => (radius, speed),
@@ -252,6 +311,7 @@ impl SoundBuilder {
                     // statistically identical, multiple synths decorrelate.
                     1000 + slot as u64,
                     &layer_settings,
+                    &places,
                     &self.normalization,
                     self.reference_distance,
                     self.max_distance,
@@ -260,6 +320,14 @@ impl SoundBuilder {
         };
 
         let mut built = built;
+        let layers_separable = built.source.layers_separable();
+        if let (false, Some(&(layer, _))) = (layers_separable, places.first()) {
+            return Err(format!(
+                "sound `{id}` layer `{}` has a place, but its layers cannot be placed apart yet",
+                layer_names[layer].0
+            )
+            .into());
+        }
         // Takes to follow with activity or level: a recording, or a generator
         // the plan tells when to sound. Settings: any generator.
         let has_takes =
@@ -302,6 +370,8 @@ impl SoundBuilder {
             }
         }
 
+        let color = source_color(entity, slot);
+        let layer_count = layer_names.len();
         let synth_kind = match &resolved.sound {
             ResolvedSound::Synth { spec } => Some(spec.kind_name().to_string()),
             ResolvedSound::Sample { .. } => None,
@@ -333,7 +403,7 @@ impl SoundBuilder {
             },
             group: entity.group.clone(),
             name: display_name(id, entity),
-            color: source_color(entity, slot),
+            color: color.clone(),
             spl: resolved.reference_spl,
             ref_dist: built.ref_dist,
             amplitude: built.amplitude,
@@ -350,19 +420,37 @@ impl SoundBuilder {
             emitter_kind: built.source.emitter_kind(),
             layers: layer_names
                 .into_iter()
-                .map(|(key, name)| LayerDescription {
-                    setting: entity
-                        .sound
-                        .layers
-                        .get(&key)
-                        .map_or(LayerSetting::UNTOUCHED, layer_setting),
-                    key,
-                    name,
+                .enumerate()
+                .map(|(index, (key, name))| {
+                    let layer = entity.sound.layers.get(&key);
+                    LayerDescription {
+                        setting: layer.map_or(LayerSetting::UNTOUCHED, layer_setting),
+                        place: places
+                            .iter()
+                            .find(|(placed, _)| *placed == index)
+                            .map(|(_, place)| *place),
+                        color: layer
+                            .and_then(|layer| layer.color.clone())
+                            .unwrap_or_else(|| turned_layer_color(&color, index, layer_count)),
+                        key,
+                        name,
+                    }
                 })
                 .collect(),
+            layers_separable,
         };
         Ok((built, meta))
     }
+}
+
+/// The key of the first layer `entity` places apart from it, if any.
+fn placed_layer(entity: &Entity) -> Option<&str> {
+    entity
+        .sound
+        .layers
+        .iter()
+        .find(|(_, layer)| layer.place.is_some())
+        .map(|(key, _)| key.as_str())
 }
 
 /// How the engine mixes a layer the scene file sets as `layer`: its level

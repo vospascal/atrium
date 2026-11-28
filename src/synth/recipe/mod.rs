@@ -10,15 +10,15 @@
 //! asks the planner for the next chord when its time comes, which allocates
 //! nothing.
 
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::{EmitterKind, SoundSource};
 use atrium_core::types::Vec3;
 use atrium_recipe::{
-    ChordEvent, PingEvent, PingPlanner, Pings, Planner, Recipe, Span, Swoosh, SwooshEvent,
-    SwooshPlanner, Voice, MOST_NOTES, MOST_VOICES,
+    ChordEvent, PingEvent, PingPlanner, Pings, Planner, Recipe, Span, Swoosh, SwooshColour,
+    SwooshEvent, SwooshPlanner, Voice, MOST_NOTES, MOST_VOICES,
 };
 
-use super::noise::Rng;
+use super::noise::{OnePoleLP, Rng};
 
 /// The layers it hands its sound over in, as a scene names them: the chords
 /// and their colour always, then pings and swoosh when the recipe has them,
@@ -38,10 +38,19 @@ pub fn layers(recipe: &Recipe) -> Vec<&'static str> {
     keys
 }
 
-/// Pings ringing at once, of every kind. One rings for four `ring`s (80 dB
-/// down), so two kinds ringing 1–4 s, each every 5 s or more, keep about six
-/// going; past twelve the quietest gives way.
+/// Pings ringing at once, of every kind. One without a tail rings for four
+/// `ring`s (80 dB down), so two kinds ringing 1–4 s, each every 5 s or more,
+/// keep about six going. One with a tail lasts three tail rings (60 dB
+/// down): tails of up to 10 s to −20 dB are 30 s to −60 dB, and Calm 2's
+/// phrases (four strikes 2–5 beats apart, then 10–25 beats' rest: 28 beats,
+/// 24 s, on average) strike about 10 a minute, so about 5 linger at once;
+/// its busiest stretch (gaps of 2 and rests of 10 beats, 4 strikes every
+/// 13.7 s) keeps at most 10. Past twelve the quietest gives way.
 const MOST_PINGS: usize = 12;
+/// Within this share of a range's ends a note counts as inside it: a note
+/// moved by octaves (D3 · 4) and the range's end written as a name (D5) are
+/// the same pitch computed two ways.
+const RANGE_TOLERANCE: f64 = 1e-9;
 /// A ping's strike (s): instant to the ear, no click.
 const PING_ATTACK: f64 = 0.003;
 
@@ -188,30 +197,88 @@ struct Turn {
 }
 
 /// A ping ringing: its note, its phase, how long since its strike and how
-/// fast it dies. A pure tone: Calm's tings add nothing above 700 Hz.
+/// fast it dies. The strike is a sine, with its octave when the kind has one;
+/// the tail, when it has one, two equal sines on the note and a few cents
+/// above it, beating.
 #[derive(Clone, Copy, Debug, Default)]
 struct Ping {
     active: bool,
-    /// Its kind's level.
+    /// Its kind's level: the strike's peak amplitude.
     amplitude: f32,
     frequency: f64,
     phase: f64,
     age: f64,
     ring: f64,
+    /// Its second harmonic against the note (amplitude); 0 for a pure tone.
+    octave_gain: f32,
+    /// Each tail voice's amplitude against the strike's peak; 0 without a
+    /// tail.
+    tail_gain: f32,
+    tail_ring: f64,
+    /// The detuned tail voice: its frequency against the note, and its phase.
+    tail_ratio: f64,
+    tail_phase: f64,
 }
 
 impl Ping {
-    /// Its level now: a raised-cosine strike, then 20 dB down every `ring`
-    /// seconds.
-    fn level(&self) -> f32 {
-        let strike = if self.age < PING_ATTACK {
+    /// The strike's level now and the tail's, each from 1 at its start: a
+    /// raised-cosine attack shared by both, then 20 dB down every `ring`
+    /// (strike) or `tail_ring` (tail) seconds.
+    fn levels(&self) -> (f32, f32) {
+        let attack = if self.age < PING_ATTACK {
             0.5 - 0.5 * (std::f64::consts::PI * self.age / PING_ATTACK).cos()
         } else {
             1.0
         };
-        let decay = (-std::f64::consts::LN_10 * self.age / self.ring).exp();
-        (strike * decay) as f32
+        let fall = |ring: f64| (attack * (-std::f64::consts::LN_10 * self.age / ring).exp()) as f32;
+        let tail = if self.tail_gain > 0.0 {
+            fall(self.tail_ring)
+        } else {
+            0.0
+        };
+        (fall(self.ring), tail)
     }
+
+    /// How loud it is now against its own peak, strike and tail: which ping
+    /// gives way when every place is taken.
+    fn loudness(&self) -> f32 {
+        let (strike, tail) = self.levels();
+        strike + std::f32::consts::SQRT_2 * self.tail_gain * tail
+    }
+
+    /// Gone once the strike is 80 dB down (four rings, as it always was) and
+    /// the tail, if any, 60 dB down (three tail rings).
+    fn over(&self) -> bool {
+        self.age > 4.0 * self.ring && (self.tail_gain <= 0.0 || self.age > 3.0 * self.tail_ring)
+    }
+}
+
+/// The octave in which a ping sounds `frequency`, a note of the chord: of
+/// the octaves of it inside `[low, high]`, the one `choice` (0 to 1) picks,
+/// lowest first. When no octave fits (a range under an octave wide, the note
+/// falling between its ends), the octave just under `low`, as the voice has
+/// always done.
+fn ping_octave(frequency: f64, low: f64, high: f64, choice: f64) -> f64 {
+    let (low, high) = (
+        low * (1.0 - RANGE_TOLERANCE),
+        high * (1.0 + RANGE_TOLERANCE),
+    );
+    let mut lowest = frequency;
+    while lowest < low {
+        lowest *= 2.0;
+    }
+    while lowest * 0.5 >= low {
+        lowest *= 0.5;
+    }
+    if lowest > high {
+        return lowest * 0.5;
+    }
+    let mut fitting = 1;
+    while lowest * 2f64.powi(fitting) <= high {
+        fitting += 1;
+    }
+    let pick = ((choice * fitting as f64) as i32).min(fitting - 1);
+    lowest * 2f64.powi(pick)
 }
 
 /// A swoosh swelling: its turn.
@@ -297,6 +364,10 @@ pub struct RecipeSource {
     /// The swoosh's band: a high-pass and a low-pass, and the rate tuned for.
     band: [LowPass; 2],
     band_rate: f32,
+    /// A brown swoosh's tilt (6 dB an octave down), and the noise's scale to
+    /// RMS 1 within the band for its colour at that rate.
+    tilt: OnePoleLP,
+    swoosh_scale: f32,
     planner: Planner,
     upcoming: ChordEvent,
     sounding: [Sounding; MOST_SOUNDING],
@@ -352,6 +423,8 @@ impl RecipeSource {
             swelling: Swelling::default(),
             band: [LowPass::default(); 2],
             band_rate: 0.0,
+            tilt: OnePoleLP::new(1000.0, 48_000.0),
+            swoosh_scale: 0.0,
             master_gain: if master_gain.is_finite() {
                 master_gain.max(0.0)
             } else {
@@ -514,19 +587,29 @@ impl RecipeSource {
             return;
         }
         let pick = ((due.choice * sounding.count as f64) as usize).min(sounding.count - 1);
-        let mut frequency = sounding.notes[pick].frequency;
-        while frequency < pings.low_hertz {
-            frequency *= 2.0;
-        }
-        while frequency > pings.high_hertz {
-            frequency *= 0.5;
-        }
+        let frequency = ping_octave(
+            sounding.notes[pick].frequency,
+            pings.low_hertz,
+            pings.high_hertz,
+            due.octave_choice,
+        );
         let place = (0..MOST_PINGS)
             .min_by(|&a, &b| {
-                let level = |ping: &Ping| if ping.active { ping.level() } else { -1.0 };
+                let level = |ping: &Ping| if ping.active { ping.loudness() } else { -1.0 };
                 level(&self.ringing[a]).total_cmp(&level(&self.ringing[b]))
             })
             .unwrap_or(0);
+        // The tail's two voices of amplitude a beat; over the beat they hold
+        // a power of a² (a²/2 each), against the strike's sine at its peak,
+        // A²/2. So a = A · 10^(level/20) / √2.
+        let (tail_gain, tail_ring, tail_ratio) = match (pings.tail, due.tail_ring) {
+            (Some(tail), Some(ring)) => (
+                10f32.powf(tail.level_db as f32 / 20.0) * std::f32::consts::FRAC_1_SQRT_2,
+                ring,
+                2f64.powf(tail.detune_cents / 1200.0),
+            ),
+            _ => (0.0, 1.0, 1.0),
+        };
         self.ringing[place] = Ping {
             active: true,
             amplitude: VOICE_AMPLITUDE * 10f32.powf(pings.level_db as f32 / 20.0),
@@ -534,6 +617,16 @@ impl RecipeSource {
             phase: 0.0,
             age: 0.0,
             ring: due.ring,
+            octave_gain: pings
+                .octave_db
+                .map_or(0.0, |octave| 10f32.powf(octave as f32 / 20.0)),
+            tail_gain,
+            tail_ring,
+            tail_ratio,
+            // Half a cycle off the note's: the two tail voices cancel at the
+            // strike, so its peak is the strike's own, and the tail swells in
+            // over a quarter of its beat.
+            tail_phase: 0.5,
         };
     }
 
@@ -549,11 +642,21 @@ impl RecipeSource {
         }
         let mut sum = 0.0;
         for ping in self.ringing.iter_mut().filter(|ping| ping.active) {
-            sum += ping.amplitude * ping.level() * read(&self.sine, ping.phase);
+            let (strike, tail) = ping.levels();
+            let note = read(&self.sine, ping.phase);
+            let mut sample = strike * note;
+            if ping.octave_gain > 0.0 {
+                sample += strike * ping.octave_gain * read(&self.sine, (2.0 * ping.phase).fract());
+            }
+            if ping.tail_gain > 0.0 {
+                sample += tail * ping.tail_gain * (note + read(&self.sine, ping.tail_phase));
+                ping.tail_phase =
+                    (ping.tail_phase + ping.frequency * ping.tail_ratio * step).fract();
+            }
+            sum += ping.amplitude * sample;
             ping.phase = (ping.phase + ping.frequency * step).fract();
             ping.age += step;
-            // 80 dB down: gone.
-            if ping.age > 4.0 * ping.ring {
+            if ping.over() {
                 ping.active = false;
             }
         }
@@ -579,12 +682,14 @@ impl RecipeSource {
             self.band_rate = sample_rate;
             self.band[0].tune_high_pass(swoosh.low_hertz, sample_rate);
             self.band[1].tune(swoosh.high_hertz, sample_rate);
+            let tilt_corner = brown_tilt_corner(&swoosh);
+            self.tilt.set_cutoff(tilt_corner as f32, sample_rate);
+            self.swoosh_scale = swoosh_scale(&swoosh, sample_rate as f64) as f32;
         }
-        // Uniform noise of RMS 1/√3, made RMS 1 within the band whatever the
-        // rate: the band holds (high − low) / (rate / 2) of its power.
-        let scale =
-            (3.0 * 0.5 * sample_rate as f64 / (swoosh.high_hertz - swoosh.low_hertz)).sqrt() as f32;
-        let noise = self.noise.next_bipolar() * scale;
+        let mut noise = self.noise.next_bipolar() * self.swoosh_scale;
+        if swoosh.colour == SwooshColour::Brown {
+            noise = self.tilt.process(noise);
+        }
         let above_low = self.band[0].process(noise);
         let banded = self.band[1].process(above_low);
         if !self.swelling.active {
@@ -596,6 +701,54 @@ impl RecipeSource {
         }
         banded * level * VOICE_AMPLITUDE * 10f32.powf(swoosh.level_db as f32 / 20.0)
     }
+}
+
+/// A brown swoosh's one-pole low-pass corner: an octave under its band's low
+/// edge, so across the band its power per hertz, ∝ 1/(1 + (f/corner)²), is
+/// within 1 dB of 1/f² (an octave's power falls 2.6 dB from the low edge to
+/// the next octave, 3.0 dB for 1/f²). At the edge itself the first octave
+/// would fall only 1.7 dB.
+fn brown_tilt_corner(swoosh: &Swoosh) -> f64 {
+    0.5 * swoosh.low_hertz
+}
+
+/// The noise's scale to an RMS of 1 within the swoosh's band, whatever its
+/// colour and the rate, so its `level` means the same for white and brown.
+/// The band runs from its low edge to its high one or 0.45 of the rate,
+/// where the band's low-pass is held (the same clamp as [`LowPass::tune`]).
+///
+/// Uniform noise in [−1, 1] has a power of 1/3, spread evenly over
+/// ω = 0 … π (radians per sample). White: the band holds
+/// (ω_high − ω_low) / π of it, so scale² = 3π / (ω_high − ω_low), which is
+/// 3 · (rate / 2) / (high − low).
+///
+/// Brown: the tilt is a one-pole low-pass y += α (x − y), β = 1 − α =
+/// e^(−2π corner / rate), whose power gain is α² / (1 + β² − 2β cos ω). Its
+/// integral is ∫ dω / (1 + β² − 2β cos ω) = 2 / (1 − β²) · atan(K tan(ω/2)),
+/// K = (1 + β) / (1 − β) (`pole_ratio`), so the band holds
+/// α² · 2 / (1 − β²) · [atan(K tan(ω/2))] from ω_low to ω_high, over π, of the
+/// noise's power, and scale² = 3π (1 − β²) / (2 α² [atan(K tan(ω/2))]).
+/// (With β = 0 this is white's: K = 1 and the bracket (ω_high − ω_low) / 2.)
+/// This is the digital filter's own response: near the top it falls less
+/// than the analogue 1/(1 + (f/corner)²) (at 17.8 kHz with a 900 Hz corner,
+/// 2.5 dB less at 44.1 kHz, 2.1 dB at 48 kHz), and the band's share is
+/// computed for what it does.
+fn swoosh_scale(swoosh: &Swoosh, sample_rate: f64) -> f64 {
+    let top = swoosh.high_hertz.min(0.45 * sample_rate);
+    let bottom = swoosh.low_hertz.min(top);
+    let radians = |hertz: f64| std::f64::consts::TAU * hertz / sample_rate;
+    let (omega_low, omega_high) = (radians(bottom), radians(top));
+    let share = match swoosh.colour {
+        SwooshColour::White => omega_high - omega_low,
+        SwooshColour::Brown => {
+            let beta = (-radians(brown_tilt_corner(swoosh))).exp();
+            let alpha = 1.0 - beta;
+            let pole_ratio = (1.0 + beta) / (1.0 - beta);
+            let integral = |omega: f64| (pole_ratio * (0.5 * omega).tan()).atan();
+            alpha * alpha * 2.0 / (1.0 - beta * beta) * (integral(omega_high) - integral(omega_low))
+        }
+    };
+    (3.0 * std::f64::consts::PI / share.max(f64::MIN_POSITIVE)).sqrt()
 }
 
 /// One cycle of the timbre: harmonics 1 to 8 at k^−(2 − brightness), so 0 is
@@ -637,7 +790,28 @@ impl SoundSource for RecipeSource {
         2 + usize::from(!self.pings.is_empty()) + usize::from(self.swoosh.is_some())
     }
 
+    /// The sum of its stems, in layer order: one code path for the whole
+    /// sound and for its layers placed apart.
     fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+        let mut stems = [0.0f32; MOST_LAYERS];
+        self.next_stems(sample_rate, mix, &mut stems);
+        stems[..self.layer_count()]
+            .iter()
+            .fold(0.0, |sum, stem| sum + stem)
+    }
+
+    /// Its layers end in gains (the onset and the master gain), so each is
+    /// heard as it is weighed times those.
+    fn layers_separable(&self) -> bool {
+        true
+    }
+
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
         while self.time >= self.upcoming.at {
             let turn = self.upcoming;
             self.upcoming = self.planner.next().expect("a planner never ends");
@@ -712,7 +886,12 @@ impl SoundSource for RecipeSource {
             count += 1;
         }
         self.time += step;
-        mix.sum(0, &all[..count]) * onset * self.master_gain
+        mix.weigh(0, &all[..count], &mut stems[..count]);
+        let gain = onset * self.master_gain;
+        for stem in &mut stems[..count] {
+            *stem *= gain;
+        }
+        true
     }
 
     fn position(&self) -> Vec3 {

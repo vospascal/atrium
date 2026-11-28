@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use atrium_core::directivity::DirectivityPattern;
+use atrium_core::layer_place::LayerPlace;
 use atrium_core::layers::LayerSetting;
 use atrium_core::source::EmitterKind;
 use atrium_core::telemetry::MAX_SOURCES;
@@ -99,15 +100,109 @@ pub struct SourceDescription {
     /// Its layers, in the order the generator hands them over, each as it
     /// is mixed; none for a sound that is one stream.
     pub layers: Vec<LayerDescription>,
+    /// Whether its layers can be told apart, so that each can be given a
+    /// place of its own (`SoundSource::layers_separable`).
+    pub layers_separable: bool,
 }
 
 /// One layer of a sound: the key a scene file names it by, the name a UI
-/// shows, and how it is mixed.
+/// shows, how it is mixed, where it is heard and how it is drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayerDescription {
     pub key: String,
     pub name: String,
     pub setting: LayerSetting,
+    /// The layer voice it sounds from and its offset from the sound (m),
+    /// when it is placed apart; `None` while it sounds where its sound is.
+    pub place: Option<LayerPlace>,
+    /// UI colour as `#rrggbb`: its own, else its sound's turned to a hue of
+    /// its own ([`turned_layer_color`]).
+    pub color: String,
+}
+
+/// The colour layer `index` of a sound's `count` layers is drawn in when the
+/// scene gives it none: the sound's colour `sound_color` (`#rrggbb`) turned
+/// round the colour wheel, so that each layer has a hue of its own and the
+/// layers are told apart on light paper and dark. The first is the sound's
+/// colour itself.
+///
+/// The colour is taken to hue, saturation and lightness (HSL): with each
+/// channel c / 255 and M, m the largest and smallest of the three,
+/// L = (M + m) / 2, S = (M − m) / (1 − |2L − 1|), and the hue H (degrees)
+/// 60 · ((g − b) / (M − m) mod 6) when red is largest,
+/// 60 · ((b − r) / (M − m) + 2) when green is, and
+/// 60 · ((r − g) / (M − m) + 4) when blue is. Layer `index` turns the hue
+/// by 360° · index / count and keeps S and L. Back:
+/// C = (1 − |2L − 1|) · S, X = C · (1 − |(H / 60) mod 2 − 1|), m = L − C / 2,
+/// and (C, X, 0), (X, C, 0), (0, C, X), (0, X, C), (X, 0, C), (C, 0, X) for
+/// the six sixty-degree sectors of H from 0°, each plus m, times 255,
+/// rounded.
+///
+/// A grey (red, green and blue equal) has no hue to turn: its lightness is
+/// turned instead, L + index / count wrapped into 0..1, so its layers are
+/// evenly spaced greys (black and three layers: black, `#555555`,
+/// `#aaaaaa`). A sound colour that is not `#rrggbb` is given back as it is.
+pub fn turned_layer_color(sound_color: &str, index: usize, count: usize) -> String {
+    let Some(channels) = color_channels(sound_color) else {
+        return sound_color.to_owned();
+    };
+    let turn = if count > 1 {
+        (index % count) as f32 / count as f32
+    } else {
+        0.0
+    };
+    if turn == 0.0 {
+        return sound_color.to_owned();
+    }
+    let [red, green, blue] = channels.map(|channel| channel / 255.0);
+    let largest = red.max(green).max(blue);
+    let smallest = red.min(green).min(blue);
+    let lightness = (largest + smallest) / 2.0;
+    let spread = largest - smallest;
+    if spread == 0.0 {
+        let grey = ((lightness + turn).fract() * 255.0).round() as u8;
+        return format!("#{grey:02x}{grey:02x}{grey:02x}");
+    }
+    let saturation = spread / (1.0 - (2.0 * lightness - 1.0).abs());
+    let sector = if largest == red {
+        ((green - blue) / spread).rem_euclid(6.0)
+    } else if largest == green {
+        (blue - red) / spread + 2.0
+    } else {
+        (red - green) / spread + 4.0
+    };
+    let hue = (sector * 60.0 + 360.0 * turn).rem_euclid(360.0);
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let second = chroma * (1.0 - ((hue / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let floor = lightness - chroma / 2.0;
+    let [red, green, blue] = match (hue / 60.0) as u8 {
+        0 => [chroma, second, 0.0],
+        1 => [second, chroma, 0.0],
+        2 => [0.0, chroma, second],
+        3 => [0.0, second, chroma],
+        4 => [second, 0.0, chroma],
+        _ => [chroma, 0.0, second],
+    }
+    .map(|channel| ((channel + floor) * 255.0).round().clamp(0.0, 255.0) as u8);
+    format!("#{red:02x}{green:02x}{blue:02x}")
+}
+
+/// Whether `color` is written `#rrggbb`, as every colour in a scene file is.
+pub fn is_color_code(color: &str) -> bool {
+    color_channels(color).is_some()
+}
+
+fn color_channels(color: &str) -> Option<[f32; 3]> {
+    let digits = color.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.chars().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |at: usize| {
+        u8::from_str_radix(&digits[at..at + 2], 16)
+            .ok()
+            .map(f32::from)
+    };
+    Some([channel(0)?, channel(2)?, channel(4)?])
 }
 
 /// One take of a sound: its name, and how often it is chosen next to the
@@ -220,6 +315,60 @@ mod tests {
             beam_half_angle(EmitterKind::Object, DirectivityPattern::cardioid()),
             Some(FRAC_PI_2)
         );
+    }
+
+    /// Each layer turns the sound's hue by 360° · index / count and keeps its
+    /// saturation and lightness. `#ff6b35` is r = 1, g = 107/255 = 0.41961,
+    /// b = 53/255 = 0.20784: L = (1 + 0.20784) / 2 = 0.60392, S = 0.79216 /
+    /// (1 − 0.20784) = 1, H = 60 · (0.41961 − 0.20784) / 0.79216 = 16.04°.
+    /// So C = 0.79216 and m = 0.20784 for every layer, and four layers are a
+    /// quarter turn apart:
+    /// - 106.04°: X = C · (1 − |1.7673 − 1|) = 0.18433, (X, C, 0) + m =
+    ///   (0.39217, 1, 0.20784) → 100, 255, 53 = `#64ff35`;
+    /// - 196.04°: X = C · (1 − |1.2673 − 1|) = 0.58042, (0, X, C) + m =
+    ///   (0.20784, 0.78826, 1) → 53, 201, 255 = `#35c9ff`;
+    /// - 286.04°: X = C · (1 − |0.7673 − 1|) = 0.60782, (X, 0, C) + m =
+    ///   (0.81566, 0.20784, 1) → 208, 53, 255 = `#d035ff`.
+    ///
+    /// `#336699` (H = 210°, S = 0.5, L = 0.4: C = 0.4, m = 0.2) in three:
+    /// 330° gives (C, 0, X) + m with X = 0.4 · (1 − |1.5 − 1|) = 0.2, so
+    /// 0.6, 0.2, 0.4 → `#993366`; 90° gives (X, C, 0) + m, X = 0.2, so 0.4,
+    /// 0.6, 0.2 → `#669933`. Black in three has no hue: its lightness turns,
+    /// 0, 1/3, 2/3 → 0, 85, 170.
+    #[test]
+    fn each_layer_turns_its_sounds_colour_to_a_hue_of_its_own() {
+        let pad: Vec<String> = (0..4)
+            .map(|index| turned_layer_color("#ff6b35", index, 4))
+            .collect();
+        assert_eq!(pad, ["#ff6b35", "#64ff35", "#35c9ff", "#d035ff"]);
+        let blue: Vec<String> = (0..3)
+            .map(|index| turned_layer_color("#336699", index, 3))
+            .collect();
+        assert_eq!(blue, ["#336699", "#993366", "#669933"]);
+        let greys: Vec<String> = (0..3)
+            .map(|index| turned_layer_color("#000000", index, 3))
+            .collect();
+        assert_eq!(greys, ["#000000", "#555555", "#aaaaaa"]);
+        assert_eq!(
+            turned_layer_color("#ffffff", 0, 2),
+            "#ffffff",
+            "the first layer is the sound's colour, even white"
+        );
+        assert_eq!(turned_layer_color("#ffffff", 1, 2), "#808080");
+        assert_eq!(
+            turned_layer_color("#336699", 0, 1),
+            "#336699",
+            "one layer: the sound's"
+        );
+        assert_eq!(
+            turned_layer_color("red", 1, 2),
+            "red",
+            "not #rrggbb: as it is"
+        );
+        assert!(is_color_code("#4fC3f7"));
+        for refused in ["4fc3f7", "#4fc3f", "#4fc3f7a", "#4fc3g7", "", "blue"] {
+            assert!(!is_color_code(refused), "{refused}");
+        }
     }
 
     #[test]

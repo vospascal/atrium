@@ -77,6 +77,7 @@ fn reflective_room_produces_reverb_tail_open_field_does_not() {
                 layout: &layout,
                 environment: &environment,
                 measurement_mode: false,
+                layer_voices: &[],
             };
             render_pipeline(&mut pipeline, &mut sources, &rp, &mut buf);
             if b >= 3 {
@@ -153,6 +154,7 @@ fn stereo_ambisonics_produces_reverb_tail() {
             layout: &layout,
             environment: &environment,
             measurement_mode: false,
+            layer_voices: &[],
         };
         render_pipeline(&mut pipeline, &mut sources, &rp, &mut buf);
         if b >= 3 {

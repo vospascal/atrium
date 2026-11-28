@@ -68,9 +68,14 @@ pub struct Sound {
     pub layers: BTreeMap<String, Layer>,
 }
 
-/// How one layer of a sound is mixed, where it differs from the layer as
-/// the generator makes it.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+/// How one layer of a sound is mixed, where it is heard and how it is drawn,
+/// where it differs from the layer as the generator makes it.
+///
+/// ```yaml
+/// layers:
+///   pings: { place: [-2.0, -0.5, 0.0], color: "#4fc3f7" }
+/// ```
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layer {
     /// dB against the layer as made; 0 leaves it as made.
@@ -82,12 +87,28 @@ pub struct Layer {
     /// Not heard, unless soloed.
     #[serde(default, skip_serializing_if = "is_false")]
     pub mute: bool,
+    /// Where it is heard when placed apart from its sound: an offset in
+    /// metres from the sound's `place`, along the same axes (x east, y
+    /// north, z up). Moving the sound moves it too. Left out, it sounds
+    /// where its sound is. Only a sound whose layers can be told apart can
+    /// place one; the engine refuses it on any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// UI colour as `#rrggbb`. Left out, a shade of its sound's colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 impl Layer {
     /// Whether it leaves the layer as made, so a file need not mention it.
     pub fn is_as_made(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether it is mixed as made: its level, solo and mute untouched,
+    /// whatever its place and colour.
+    pub fn is_mixed_as_made(&self) -> bool {
+        self.level == 0.0 && !self.solo && !self.mute
     }
 }
 

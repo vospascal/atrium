@@ -62,8 +62,10 @@ pub(super) struct SourceMeta {
     pub(super) orbit_speed: f32,
     pub(super) synth_kind: Option<String>,
     pub(super) emitter_kind: EmitterKind,
-    /// Its layers as mixed; none for a sound that is one stream.
+    /// Its layers as mixed and placed; none for a sound that is one stream.
     pub(super) layers: Vec<super::description::LayerDescription>,
+    /// Whether its layers can be placed apart.
+    pub(super) layers_separable: bool,
 }
 
 // ── Single-source builder (shared by scene build + live add) ────────────────
@@ -221,6 +223,7 @@ pub(super) fn build_one_synth_source(
     position: Vec3,
     default_seed: u64,
     layers: &[(usize, atrium_core::layers::LayerSetting)],
+    places: &[(usize, atrium_core::layer_place::LayerPlace)],
     normalization: &NormalizationConfig,
     global_ref_dist: f32,
     max_distance: f32,
@@ -290,6 +293,12 @@ pub(super) fn build_one_synth_source(
     // against its calibrated level.
     for &(layer, setting) in layers {
         atrium_core::source::SoundSource::set_layer(&mut node, layer, setting);
+    }
+    // And the places it gives some of them, heard there from the first
+    // sample too. The preview measured the sound whole, so placing a layer
+    // leaves its level as calibrated.
+    for &(layer, place) in places {
+        atrium_core::source::SoundSource::set_layer_place(&mut node, layer, Some(place));
     }
     node.settle_layers();
 

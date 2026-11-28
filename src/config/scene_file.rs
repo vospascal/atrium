@@ -163,6 +163,40 @@ mod tests {
         );
     }
 
+    /// A layer's place and colour come back from a save, written as a
+    /// sound's place is, on one line: the spread Calm 2's pings at
+    /// [-2.0, -0.5, 0.0] from the pad, and a colour given to them here.
+    #[test]
+    fn a_layers_place_and_colour_survive_a_save() {
+        let mut scene: SceneConfig =
+            load_yaml("scenes/recipe-calm-2-spread.yaml").expect("the spread recipe");
+        let pad = atrium_world::EntityId::new("pad").expect("an id");
+        let entity = scene.sounds.get_mut(&pad).expect("the pad");
+        entity
+            .sound
+            .layers
+            .get_mut("pings")
+            .expect("the pings are placed")
+            .color = Some("#4fc3f7".into());
+        let text = scene.to_file_text().expect("it writes");
+        assert!(
+            text.contains("pings:\n          place: [-2.0, -0.5, 0.0]\n          color: '#4fc3f7'"),
+            "{text}"
+        );
+        let again: SceneConfig = serde_yaml::from_str(&text).expect("it reads");
+        assert_eq!(again.sounds, scene.sounds);
+        let layers = &again.sounds.get(&pad).expect("the pad").sound.layers;
+        assert_eq!(layers.len(), 3, "the chords are left out, as in the file");
+        assert_eq!(
+            layers["swoosh"].place,
+            Some(atrium_world::Place {
+                x: 1.2,
+                y: -2.6,
+                z: 0.6
+            })
+        );
+    }
+
     /// A hand-written file keeps its comments: it is never saved over. A
     /// file the editor wrote is.
     #[test]

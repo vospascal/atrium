@@ -12,7 +12,7 @@
 use std::f32::consts::TAU;
 
 use atrium_core::commands::SynthParam;
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::{EmitterKind, SoundSource};
 
 use atrium_core::types::Vec3;
@@ -22,6 +22,8 @@ use super::noise::{white_noise_density_scale, OnePoleHP, OnePoleLP, PinkNoiseFul
 
 const DEBRIS_RING_SIZE: usize = 8192;
 const DEBRIS_RING_MASK: usize = DEBRIS_RING_SIZE - 1;
+/// Its layers: pressure, roar, shear, tearing, debris and structure.
+const LAYERS: usize = 6;
 
 /// Diffuse strong-wind field with bounded instantaneous speed in m/s.
 pub struct StormWindSource {
@@ -270,20 +272,13 @@ impl StormWindSource {
         }
         output
     }
-}
 
-impl SoundSource for StormWindSource {
-    fn next_sample(&mut self, sample_rate: f32) -> f32 {
-        self.next_mixed(sample_rate, &mut LayerMix::untouched())
-    }
-
-    /// Six layers, in this order: pressure, roar, shear, tearing, debris and structure.
-    fn layer_count(&self) -> usize {
-        6
-    }
-
-    #[inline]
-    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+    /// Advance one sample: its six layers before the mix, and the speed
+    /// gain and buffet gain their sum is multiplied by after it (then the
+    /// master gain).
+    /// Always inlined, so `next_mixed` compiles to the one function it was.
+    #[inline(always)]
+    fn next_layers(&mut self, sample_rate: f32) -> ([f32; LAYERS], f32, f32) {
         if self.sample_rate_cached != sample_rate {
             self.sample_rate_cached = sample_rate;
             self.retune(sample_rate);
@@ -339,17 +334,14 @@ impl SoundSource for StormWindSource {
         let shear_motion = (0.30 + 1.35 * storm_norm.powf(1.3) + spectral_response).max(0.0);
         let tearing_motion =
             (0.05 + 1.85 * storm_norm * storm_norm + 1.5 * spectral_response).max(0.0);
-        let texture = mix.sum(
-            0,
-            &[
-                self.pressure_gain * pressure * pressure_motion,
-                self.roar_gain * roar * (0.62 + 0.68 * state.activity),
-                self.shear_gain * shear * shear_motion,
-                self.tear_gain * tear * tearing_motion,
-                debris,
-                structure,
-            ],
-        );
+        let layers = [
+            self.pressure_gain * pressure * pressure_motion,
+            self.roar_gain * roar * (0.62 + 0.68 * state.activity),
+            self.shear_gain * shear * shear_motion,
+            self.tear_gain * tear * tearing_motion,
+            debris,
+            structure,
+        ];
 
         let speed_gain = if state.speed <= 0.0 {
             0.0
@@ -359,7 +351,46 @@ impl SoundSource for StormWindSource {
         let buffet_db = state.eddy * self.turbulence_depth * state.activity * 7.0
             + positive_eddy * self.turbulence_depth * 2.0;
         let buffet_gain = 10.0_f32.powf(buffet_db / 20.0);
-        texture * speed_gain * buffet_gain * self.master_gain
+        (layers, speed_gain, buffet_gain)
+    }
+}
+
+impl SoundSource for StormWindSource {
+    fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        self.next_mixed(sample_rate, &mut LayerMix::untouched())
+    }
+
+    /// Six layers, in this order: pressure, roar, shear, tearing, debris and structure.
+    fn layer_count(&self) -> usize {
+        LAYERS
+    }
+
+    #[inline]
+    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+        let (layers, speed_gain, buffet_gain) = self.next_layers(sample_rate);
+        mix.sum(0, &layers) * speed_gain * buffet_gain * self.master_gain
+    }
+
+    /// Its layers meet in gains only: the speed gain, the buffet gain and the master
+    /// gain.
+    fn layers_separable(&self) -> bool {
+        true
+    }
+
+    /// Each layer weighed, then times the speed gain, the buffet gain and the master
+    /// gain in that order, as `next_mixed` multiplies their sum.
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        let (layers, speed_gain, buffet_gain) = self.next_layers(sample_rate);
+        mix.weigh(0, &layers, stems);
+        for stem in &mut stems[..LAYERS] {
+            *stem = *stem * speed_gain * buffet_gain * self.master_gain;
+        }
+        true
     }
 
     fn position(&self) -> Vec3 {

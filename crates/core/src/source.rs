@@ -1,5 +1,6 @@
 use crate::directivity::DirectivityPattern;
-use crate::layers::{LayerMix, LayerSetting};
+use crate::layer_place::LayerPlace;
+use crate::layers::{LayerMix, LayerSetting, MOST_LAYERS};
 use crate::listener::Listener;
 use crate::telemetry::SourceSignal;
 use crate::types::Vec3;
@@ -132,6 +133,54 @@ pub trait SoundSource: Send {
     fn second_voice(&mut self) -> Option<&mut dyn SoundSource> {
         None
     }
+
+    /// Whether its layers can be told apart: whether [`Self::next_stems`]
+    /// hands them over one by one, so each can be given a place of its own.
+    /// False, the default, for a source whose layers meet in something that
+    /// is not a gain (a filter over their sum), or that is one stream.
+    fn layers_separable(&self) -> bool {
+        false
+    }
+
+    /// The next sample's layers one by one instead of summed: each weighed
+    /// by `mix` (`LayerMix::weigh`) and then by whatever the source does to
+    /// its sum, so they add up to what [`Self::next_mixed`] gives. Layer `n`
+    /// goes to `stems[n]`, for as many as [`Self::layer_count`]. Returns
+    /// whether it did; false, the default, writes nothing: "my layers cannot
+    /// be told apart".
+    fn next_stems(
+        &mut self,
+        _sample_rate: f32,
+        _mix: &mut LayerMix,
+        _stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        false
+    }
+
+    /// Give layer `layer` a place of its own, or take it back to the sound
+    /// with `None` (`crate::layer_place`). Default: no-op, for a source that
+    /// sounds whole.
+    fn set_layer_place(&mut self, _layer: usize, _place: Option<LayerPlace>) {}
+
+    /// The place layer `layer` has been given, if any.
+    fn layer_place(&self, _layer: usize) -> Option<LayerPlace> {
+        None
+    }
+
+    /// The voice layer `layer` sounds from while it has a place of its own,
+    /// and while it fades out of one: a point at the source's position plus
+    /// the layer's offset, rendered by the scene's layer voice it was given.
+    /// `None`, the default, while the layer sounds with the source.
+    fn layer_voice(&mut self, _layer: usize) -> Option<&mut dyn SoundSource> {
+        None
+    }
+
+    /// Called once per block, after [`Self::tick`] and before any voice is
+    /// rendered: `frames` samples at `sample_rate` are about to be asked of
+    /// each of its voices. A source whose layers sound from voices of their
+    /// own makes the block's samples for all of them here. Default: no-op,
+    /// for a source that makes each sample when it is asked.
+    fn begin_block(&mut self, _frames: usize, _sample_rate: f32) {}
     /// Spatial interpretation of this source. Existing sources remain point-like
     /// objects unless they explicitly opt into field rendering.
     fn emitter_kind(&self) -> EmitterKind {
@@ -314,6 +363,27 @@ mod tests {
             "only a loop has a playhead"
         );
         assert_eq!(source.orbit_center().distance_to(source.position()), 0.0);
+        assert!(!source.layers_separable(), "one stream");
+        assert_eq!(source.layer_place(0), None);
+    }
+
+    /// A source whose layers cannot be told apart hands over no stems,
+    /// ignores a place, and has no voice for a layer.
+    #[test]
+    fn a_source_of_one_stream_cannot_place_a_layer() {
+        let mut source = StillSource;
+        let mut stems = [7.0; MOST_LAYERS];
+        assert!(!source.next_stems(48_000.0, &mut LayerMix::untouched(), &mut stems));
+        assert_eq!(stems, [7.0; MOST_LAYERS], "nothing written");
+        source.set_layer_place(
+            0,
+            Some(LayerPlace {
+                voice: 0,
+                offset: Vec3::new(1.0, 0.0, 0.0),
+            }),
+        );
+        assert_eq!(source.layer_place(0), None);
+        assert!(source.layer_voice(0).is_none());
     }
 
     /// A source placed in the world sounds from its place wherever the

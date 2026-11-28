@@ -45,7 +45,7 @@ mod violet;
 mod white;
 
 use atrium_core::commands::SynthParam;
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::{EmitterKind, SoundSource};
 use atrium_core::types::Vec3;
 use serde::Deserialize;
@@ -128,6 +128,33 @@ impl NoiseColourSource {
             glide_coefficient: 1.0,
         }
     }
+
+    /// Advance one sample: its layers before the mix (only as many as the
+    /// colour has are its own), and the onset their sum is
+    /// multiplied by after it, with the master gain before it.
+    /// Always inlined, so `next_mixed` compiles to the one function it was.
+    #[inline(always)]
+    fn next_layers(&mut self, sample_rate: f32) -> ([f32; dispatch::MOST_LAYERS], f32) {
+        if self.sample_rate_cached != sample_rate {
+            self.sample_rate_cached = sample_rate;
+            self.glide_coefficient = 1.0 - (-1.0 / (GAIN_GLIDE_SECONDS * sample_rate)).exp();
+        }
+        self.gain += (self.master_gain - self.gain) * self.glide_coefficient;
+        if (self.master_gain - self.gain).abs() < GAIN_SNAP {
+            self.gain = self.master_gain;
+        }
+
+        let layers = self.generator.next_layers(sample_rate);
+
+        let onset = if self.onset_elapsed_seconds < ONSET_SECONDS {
+            0.5 - 0.5 * (std::f64::consts::PI * self.onset_elapsed_seconds / ONSET_SECONDS).cos()
+        } else {
+            1.0
+        } as f32;
+        self.onset_elapsed_seconds =
+            (self.onset_elapsed_seconds + 1.0 / sample_rate as f64).min(ONSET_SECONDS);
+        (layers, onset)
+    }
 }
 
 fn clamped_gain(gain: f32) -> f32 {
@@ -146,26 +173,35 @@ impl SoundSource for NoiseColourSource {
 
     #[inline]
     fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
-        if self.sample_rate_cached != sample_rate {
-            self.sample_rate_cached = sample_rate;
-            self.glide_coefficient = 1.0 - (-1.0 / (GAIN_GLIDE_SECONDS * sample_rate)).exp();
-        }
-        self.gain += (self.master_gain - self.gain) * self.glide_coefficient;
-        if (self.master_gain - self.gain).abs() < GAIN_SNAP {
-            self.gain = self.master_gain;
-        }
+        let (layers, onset) = self.next_layers(sample_rate);
+        mix.sum(0, &layers[..self.generator.layer_count()]) * self.gain * onset
+    }
 
-        let layers = self.generator.next_layers(sample_rate);
-        let sample = mix.sum(0, &layers[..self.generator.layer_count()]);
+    /// Orange's two layers meet in gains only (the master gain and the
+    /// onset); every other colour is one stream.
+    fn layers_separable(&self) -> bool {
+        self.generator.layer_count() > 1
+    }
 
-        let onset = if self.onset_elapsed_seconds < ONSET_SECONDS {
-            0.5 - 0.5 * (std::f64::consts::PI * self.onset_elapsed_seconds / ONSET_SECONDS).cos()
-        } else {
-            1.0
-        } as f32;
-        self.onset_elapsed_seconds =
-            (self.onset_elapsed_seconds + 1.0 / sample_rate as f64).min(ONSET_SECONDS);
-        sample * self.gain * onset
+    /// Orange's layers each weighed, then times the master gain and the
+    /// onset in that order. Any other colour has none to hand over: it
+    /// writes nothing and does not advance.
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        if !self.layers_separable() {
+            return false;
+        }
+        let (layers, onset) = self.next_layers(sample_rate);
+        let count = self.generator.layer_count();
+        mix.weigh(0, &layers[..count], stems);
+        for stem in &mut stems[..count] {
+            *stem = *stem * self.gain * onset;
+        }
+        true
     }
 
     fn position(&self) -> Vec3 {

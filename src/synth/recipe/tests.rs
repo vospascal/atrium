@@ -319,3 +319,194 @@ fn each_kind_of_ping_rings_in_its_range_at_its_level() {
     let difference = 20.0 * (high / low).log10();
     assert!((difference + 12.0).abs() < 0.5, "{difference} dB");
 }
+
+/// A mix that leaves only the events: the chords and their colour muted.
+fn only_the_events() -> LayerMix {
+    let mut mix = LayerMix::untouched();
+    let muted = LayerSetting {
+        mute: true,
+        ..LayerSetting::UNTOUCHED
+    };
+    mix.set(CHORDS_LAYER, muted);
+    mix.set(COLOUR_LAYER, muted);
+    mix.settle();
+    mix
+}
+
+/// A still chord of A3 under one kind of ping at A4: its range, A4 to G5,
+/// holds A once. The first ping strikes 6 s in, the next at 12 s.
+fn a4_ping(settings: &str) -> RecipeSource {
+    source(
+        &format!(
+            "chords: [{{ name: A, notes: [A3] }}]\nhold: 100 s\n\
+             voice: {{ voices: 1, drift: 0, wander: 0, brightness: 0 }}\n\
+             pings: [{{ range: [A4, G5], every: 6 s, run: 1, level: 0{settings} }}]"
+        ),
+        1,
+    )
+}
+
+/// A chord of D3 alone and a range of C4 to D5: D fits as D4 (293.66 Hz) and
+/// as D5 (587.33 Hz). Thirty single pings 2 s apart, each 0.3 s to fall
+/// 20 dB: every one is one or the other (10 times louder than the other in
+/// its first 0.2 s), and both occur.
+#[test]
+fn a_note_fitting_twice_sounds_in_either_octave() {
+    let mut pad = source(
+        "chords: [{ name: D, notes: [D3] }]\nhold: 100 s\n\
+         voice: { voices: 1, drift: 0, wander: 0, brightness: 0 }\n\
+         pings: [{ range: [C4, D5], every: 2 s, run: 1, ring: 0.3 s, level: 0 }]",
+        1,
+    );
+    let mut mix = only_the_events();
+    let samples = render(62.0, RATE, |rate| pad.next_mixed(rate, &mut mix));
+    let (mut lower, mut higher) = (0, 0);
+    for strike in 1..=30 {
+        let at = 2.0 * strike as f32;
+        let struck = stretch(&samples, at, at + 0.2);
+        let d4 = amplitude_at(struck, RATE, 293.665);
+        let d5 = amplitude_at(struck, RATE, D5);
+        if d4 > 10.0 * d5 {
+            lower += 1;
+        } else if d5 > 10.0 * d4 {
+            higher += 1;
+        }
+    }
+    assert_eq!(lower + higher, 30, "{lower} at D4, {higher} at D5");
+    assert!(lower >= 3 && higher >= 3, "{lower} at D4, {higher} at D5");
+}
+
+/// `octave: -20`: just after the strike, 880 Hz stands 20 dB (within 1)
+/// under 440 Hz, both following the strike's envelope; without it the
+/// octave is more than 50 dB under (a pure tone).
+#[test]
+fn the_octave_sounds_at_its_level_under_the_note() {
+    let octave_db = |settings: &str| {
+        let mut pad = a4_ping(settings);
+        let mut mix = only_the_events();
+        let samples = render(7.0, RATE, |rate| pad.next_mixed(rate, &mut mix));
+        let struck = stretch(&samples, 6.0, 6.5);
+        20.0 * (amplitude_at(struck, RATE, 880.0) / amplitude_at(struck, RATE, 440.0)).log10()
+    };
+    let with = octave_db(", ring: 2 s, octave: -20");
+    assert!((with + 20.0).abs() < 1.0, "{with} dB");
+    let without = octave_db(", ring: 2 s");
+    assert!(without < -50.0, "{without} dB");
+}
+
+/// A strike falling 20 dB in 0.3 s and `tail: { level: -12, ring: 8 s,
+/// detune: 8 cents }`. The strike's peak is a sine of amplitude A (level 0:
+/// `VOICE_AMPLITUDE`), power A²/2. Two seconds on, the strike is 133 dB down
+/// and gone; the tail's power over a second around it (about two of its
+/// beats) is 10^(−12/10) · A²/2 falling 20 dB every 8 s: −12 − 20 · 2/8 =
+/// −17 dB against the strike's peak (within 2). Without a tail: nothing.
+/// And the tail wavers: its two equal voices beat at 440 · (2^(8/1200) − 1)
+/// = 2.04 Hz, so between 2 and 4 s its level over 50 ms steps swings by more
+/// than 10 dB (a step on a null of the beat is about 20 dB under one on its
+/// crest).
+#[test]
+fn the_tail_lingers_at_its_level_and_wavers() {
+    let peak_power = (VOICE_AMPLITUDE as f64).powi(2) / 2.0;
+    let render_ping = |settings: &str| {
+        let mut pad = a4_ping(settings);
+        let mut mix = only_the_events();
+        render(11.0, RATE, |rate| pad.next_mixed(rate, &mut mix))
+    };
+    let tailed = render_ping(", ring: 0.3 s, tail: { level: -12, ring: 8 s, detune: 8 cents }");
+    let level_db = |from, to| {
+        10.0 * (root_mean_square(stretch(&tailed, from, to)).powi(2) / peak_power).log10()
+    };
+    let lingering = level_db(7.5, 8.5);
+    assert!((lingering + 17.0).abs() < 2.0, "{lingering} dB");
+    let plain = render_ping(", ring: 0.3 s");
+    let silent = 10.0 * (root_mean_square(stretch(&plain, 7.5, 8.5)).powi(2) / peak_power).log10();
+    assert!(silent < -60.0, "{silent} dB");
+    let steps: Vec<f64> = (0..40)
+        .map(|step| {
+            let from = 8.0 + 0.05 * step as f32;
+            level_db(from, from + 0.05)
+        })
+        .collect();
+    let loudest = steps.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let quietest = steps.iter().cloned().fold(f64::INFINITY, f64::min);
+    assert!(loudest - quietest > 10.0, "{loudest} {quietest}");
+}
+
+/// The same swoosh in 500–16 000 Hz, white and brown, at its peak. White:
+/// the octave 2–4 kHz holds half the power of 4–8 kHz, −3 dB (within 1).
+/// Brown: power per hertz ∝ 1/f² gives an octave's power ∝ 1/f, so 2–4 kHz
+/// holds twice 4–8 kHz, +3 dB (within 1); its tilt's corner, 250 Hz, makes
+/// it 250 · (atan 16 − atan 8) / (250 · (atan 32 − atan 16)) = +2.98 dB. And
+/// both have the same RMS (within 1 dB): the level means the same.
+/// (In 1000–8000 Hz the octaves would sit under the band's skirts: 4–8 kHz
+/// loses about a quarter of its power to the 8 kHz low-pass, and white reads
+/// −1.9 dB; octaves clear of both edges read what the colour says.)
+#[test]
+fn a_brown_swoosh_falls_six_decibels_an_octave_at_the_same_level() {
+    let measure = |colour: &str| {
+        let mut pad = source(
+            &format!(
+                "chords: [{{ name: D, notes: [D3] }}]\nhold: 100 s\n\
+                 swoosh: {{ every: 5 s, rise: 1 s, fall: 1 s, band: 500..16000 Hz, \
+                 colour: {colour}, level: 0 }}"
+            ),
+            1,
+        );
+        let mut mix = only_the_events();
+        let samples = render(7.0, RATE, |rate| pad.next_mixed(rate, &mut mix));
+        let peak = stretch(&samples, 5.6, 6.4);
+        let spectrum = crate::synth::test_support::averaged_power_spectrum(peak);
+        let octave = |low, high| crate::synth::test_support::band_power(&spectrum, RATE, low, high);
+        let tilt = 10.0 * (octave(2000.0, 4000.0) / octave(4000.0, 8000.0)).log10();
+        (tilt, root_mean_square(peak))
+    };
+    let (white_tilt, white_level) = measure("white");
+    let (brown_tilt, brown_level) = measure("brown");
+    assert!((white_tilt + 3.0).abs() < 1.0, "white {white_tilt} dB");
+    assert!((brown_tilt - 3.0).abs() < 1.0, "brown {brown_tilt} dB");
+    let difference = 20.0 * (brown_level / white_level).log10();
+    assert!(difference.abs() < 1.0, "{difference} dB");
+}
+
+/// Two octaves fit and the choice picks between them, lowest first; one
+/// fits and it is taken; none fits and the octave just under the range's
+/// low end is taken, as before. D3 (146.83 Hz) into C4–D5 is D4 or D5 (D5
+/// equal to D3 · 4 within rounding); into E4–C5, a range under an octave
+/// missing D, D4.
+#[test]
+fn a_pings_octave_is_one_that_fits() {
+    let note = |semitones_from_a4: f64| 440.0 * 2f64.powf(semitones_from_a4 / 12.0);
+    let (d3, c4, e4, c5, d5) = (note(-19.0), note(-9.0), note(-5.0), note(3.0), note(5.0));
+    assert!((ping_octave(d3, c4, d5, 0.2) - 293.665).abs() < 0.01);
+    assert!((ping_octave(d3, c4, d5, 0.7) - D5).abs() < 0.01);
+    assert!((ping_octave(d3, e4, c5, 0.7) - 293.665).abs() < 0.01);
+    assert!((ping_octave(d3, 440.0, 880.0, 0.9) - D5).abs() < 0.01);
+}
+
+/// Its stems added up in layer order are `next_mixed` of a second recipe made
+/// alike, bit for bit over 10 s at 48 kHz: `next_mixed` is that sum, one
+/// code path. All four layers sound: a chord with colour, pings every
+/// second or so, a swoosh every second; each stem carries power.
+#[test]
+fn its_stems_add_up_to_the_whole() {
+    let yaml = "chords: [{ name: D, notes: [D3, A3], colour: [E4] }]\nhold: 100 s\n\
+                pings: [{ every: 1 s }]\nswoosh: { every: 1 s, rise: 0.3 s, fall: 0.3 s }\n";
+    let mut stemmed = source(yaml, 5);
+    let mut whole = source(yaml, 5);
+    assert!(stemmed.layers_separable());
+    assert_eq!(stemmed.layer_count(), 4);
+    let mut stem_mix = LayerMix::untouched();
+    let mut whole_mix = LayerMix::untouched();
+    let mut stems = [0.0f32; MOST_LAYERS];
+    let mut powers = [0.0f64; 4];
+    for _ in 0..(10.0 * RATE) as usize {
+        assert!(stemmed.next_stems(RATE, &mut stem_mix, &mut stems));
+        let added = stems[..4].iter().fold(0.0f32, |sum, stem| sum + stem);
+        let expected = whole.next_mixed(RATE, &mut whole_mix);
+        assert_eq!(added.to_bits(), expected.to_bits());
+        for (power, stem) in powers.iter_mut().zip(&stems) {
+            *power += (*stem as f64).powi(2);
+        }
+    }
+    assert!(powers.iter().all(|&power| power > 0.0), "{powers:?}");
+}

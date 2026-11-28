@@ -11,7 +11,7 @@
 mod driver;
 
 use atrium_core::commands::SynthParam;
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::{EmitterKind, SoundSource};
 
 use atrium_core::types::Vec3;
@@ -19,6 +19,9 @@ use atrium_core::types::Vec3;
 use super::noise::{white_noise_density_scale, OnePoleHP, OnePoleLP, PinkNoiseFull, Rng};
 use super::wind_behaviour::WindBehaviour;
 pub(crate) use driver::WindDriver;
+
+/// Its layers: low, body, mid, presence and air.
+const LAYERS: usize = 5;
 
 /// Open-field wind signal. Spatial diffuseness is supplied by the pipeline
 /// (`pipeline::renderers::field::FieldRenderer`, and on headphones the
@@ -183,20 +186,13 @@ impl FieldWindSource {
             .set_cutoff(10_000.0_f32.min(sample_rate * 0.45), sample_rate);
         self.white_noise_scale = white_noise_density_scale(sample_rate);
     }
-}
 
-impl SoundSource for FieldWindSource {
-    fn next_sample(&mut self, sample_rate: f32) -> f32 {
-        self.next_mixed(sample_rate, &mut LayerMix::untouched())
-    }
-
-    /// Five layers, in this order: low, body, mid, presence and air.
-    fn layer_count(&self) -> usize {
-        5
-    }
-
-    #[inline]
-    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+    /// Advance one sample: its five layers before the mix, and the eddy
+    /// gain and speed gain their sum is multiplied by after it (then the
+    /// master gain).
+    /// Always inlined, so `next_mixed` compiles to the one function it was.
+    #[inline(always)]
+    fn next_layers(&mut self, sample_rate: f32) -> ([f32; LAYERS], f32, f32) {
         if self.sample_rate_cached != sample_rate {
             self.sample_rate_cached = sample_rate;
             self.retune(sample_rate);
@@ -250,16 +246,13 @@ impl SoundSource for FieldWindSource {
                 .process(self.air_rng.next_bipolar() * self.white_noise_scale),
         );
 
-        let texture = mix.sum(
-            0,
-            &[
-                self.low_gain * low * (0.90 + 0.10 * state.activity),
-                self.body_gain * body * (0.68 + 0.48 * state.activity),
-                self.mid_gain * mid * (0.25 + 1.00 * brightness),
-                self.presence_gain * presence * (0.10 + 1.35 * brightness.powf(1.4)),
-                self.air_gain * air * (0.03 + 1.55 * brightness * brightness),
-            ],
-        );
+        let layers = [
+            self.low_gain * low * (0.90 + 0.10 * state.activity),
+            self.body_gain * body * (0.68 + 0.48 * state.activity),
+            self.mid_gain * mid * (0.25 + 1.00 * brightness),
+            self.presence_gain * presence * (0.10 + 1.35 * brightness.powf(1.4)),
+            self.air_gain * air * (0.03 + 1.55 * brightness * brightness),
+        ];
 
         // Airflow is the central driver: it controls both spectral character
         // above and pressure here. A quadratic pressure curve gives useful
@@ -269,7 +262,46 @@ impl SoundSource for FieldWindSource {
         } else {
             (state.speed / 8.0).powi(2).min(10.0)
         };
-        texture * eddy_gain * speed_gain * self.master_gain
+        (layers, eddy_gain, speed_gain)
+    }
+}
+
+impl SoundSource for FieldWindSource {
+    fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        self.next_mixed(sample_rate, &mut LayerMix::untouched())
+    }
+
+    /// Five layers, in this order: low, body, mid, presence and air.
+    fn layer_count(&self) -> usize {
+        LAYERS
+    }
+
+    #[inline]
+    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+        let (layers, eddy_gain, speed_gain) = self.next_layers(sample_rate);
+        mix.sum(0, &layers) * eddy_gain * speed_gain * self.master_gain
+    }
+
+    /// Its layers meet in gains only: the eddy gain, the speed gain and the master
+    /// gain.
+    fn layers_separable(&self) -> bool {
+        true
+    }
+
+    /// Each layer weighed, then times the eddy gain, the speed gain and the master
+    /// gain in that order, as `next_mixed` multiplies their sum.
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        let (layers, eddy_gain, speed_gain) = self.next_layers(sample_rate);
+        mix.weigh(0, &layers, stems);
+        for stem in &mut stems[..LAYERS] {
+            *stem = *stem * eddy_gain * speed_gain * self.master_gain;
+        }
+        true
     }
 
     fn position(&self) -> Vec3 {

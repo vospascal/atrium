@@ -52,6 +52,7 @@ fn speaker_mask_zeroes_masked_channels() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp, &mut buffer);
 
@@ -113,6 +114,7 @@ fn vbap_mask_zeroes_masked_channels() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp, &mut buffer);
 
@@ -163,6 +165,7 @@ fn ambisonics_all_speakers_active() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp, &mut buffer);
 
@@ -210,6 +213,7 @@ fn ambisonics_differs_from_vbap() {
             layout: &layout,
             environment: &environment,
             measurement_mode: false,
+            layer_voices: &[],
         };
         render_pipeline(pipeline, &mut sources, &rp, &mut buffer);
         buffer
@@ -274,6 +278,7 @@ fn hrtf_no_bleed_to_surround_channels() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp, &mut buffer);
 
@@ -332,6 +337,7 @@ fn vbap_fdn_no_bleed_beyond_channels() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp, &mut buffer);
 
@@ -395,6 +401,7 @@ fn vbap_lfe_has_signal_in_5_1() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp, &mut buffer);
 

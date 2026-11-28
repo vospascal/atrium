@@ -129,8 +129,11 @@ fn heap_operations_during(
 /// and turns (head tracking does this 25 times a second), sources move and
 /// change level, an ambient sound's arc is dragged wider and narrower (its
 /// filters are designed beside the audio thread and handed over), loops are
-/// brought into step, a sound's layers are faded, soloed and muted, and now
-/// and then the output or the weather changes.
+/// brought into step, a sound's layers are faded, soloed and muted, a layer
+/// is given a place of its own, moved and taken back (on a recipe, the first
+/// sound of its scenes, whose layers can be placed: its pings and its
+/// colour; elsewhere ignored), and now and then the output or the weather
+/// changes.
 fn push_live_commands(producer: &mut rtrb::Producer<Command>, callback: usize) {
     let phase = callback as f32 * 0.05;
     let mut commands = vec![
@@ -152,7 +155,29 @@ fn push_live_commands(producer: &mut rtrb::Producer<Command>, callback: usize) {
             degrees: (90.0 + 60.0 * (phase * 0.5).sin()).round(),
         },
     ];
+    let pings_at = |voice: u8, offset: Vec3| {
+        Command::layer_place(
+            0,
+            2,
+            Some(atrium_core::layer_place::LayerPlace { voice, offset }),
+        )
+    };
     match callback % 40 {
+        3 => {
+            commands.push(pings_at(0, Vec3::new(-4.0, 0.0, 0.0)));
+            commands.push(Command::layer_place(
+                0,
+                1,
+                Some(atrium_core::layer_place::LayerPlace {
+                    voice: 15,
+                    offset: Vec3::new(0.0, 3.0, 0.0),
+                }),
+            ));
+        }
+        // Dragged: a new offset each callback.
+        21..=24 => commands.push(pings_at(0, Vec3::new(-4.0, phase.sin(), 0.0))),
+        27 => commands.push(Command::layer_place(0, 2, None)),
+        33 => commands.push(Command::layer_place(0, 1, None)),
         5 => commands.push(Command::SetChannelMode {
             mode: ChannelMode::Stereo,
         }),
@@ -300,6 +325,12 @@ fn audio_callback_never_touches_the_heap() {
         ("scenes/binaural-beat-test.yaml", None),
         // A recipe: its planner asked for the next chord on the audio thread.
         ("scenes/recipe-calm.yaml", None),
+        // And one whose pings strike on a beat with an octave and a tail,
+        // and whose swoosh is brown.
+        ("scenes/recipe-calm-2.yaml", None),
+        // And Calm 2 with three of its layers placed apart from the scene
+        // file, each heard from a layer voice of its own.
+        ("scenes/recipe-calm-2-spread.yaml", None),
     ] {
         violations.extend(violations_in(path, arc_degrees));
     }

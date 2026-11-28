@@ -48,6 +48,7 @@ fn world_locked_gains_independent_of_listener() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp_a, &mut buf_a);
 
@@ -66,6 +67,7 @@ fn world_locked_gains_independent_of_listener() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp_b, &mut buf_b);
 
@@ -129,6 +131,7 @@ fn world_locked_nearest_speaker_highest_gain() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     render_pipeline(&mut pipeline, &mut sources, &rp, &mut buffer);
 
@@ -215,6 +218,7 @@ fn world_locked_air_absorption_differs_by_distance() {
         layout: &layout,
         environment: &environment,
         measurement_mode: false,
+        layer_voices: &[],
     };
     // The far speaker is 15 m away: the sound needs 2099 samples to arrive
     // there, so the first 2048-frame buffer is still silent on that channel.

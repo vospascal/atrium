@@ -6,6 +6,7 @@
 //! - `reset`: back to the state the scene was built with
 //! - `step`: loops brought onto one playhead
 //! - `edits`: sounds swapped into and out of the fixed pool
+//! - `layer_voices`: which layer of which sound each layer voice plays
 //! - `render`: one buffer of audio
 //!
 //! Nothing in here allocates, frees or takes a lock.
@@ -13,6 +14,7 @@
 mod channels;
 mod commands;
 mod edits;
+mod layer_voices;
 mod render;
 mod reset;
 mod step;
@@ -28,11 +30,12 @@ use crate::pipeline::environment::Environment;
 use crate::pipeline::mix_stage::MixContext;
 use crate::pipeline::perceptual::{PerceptualLayer, SourcePerceptualState};
 use crate::pipeline::RenderPipeline;
+use atrium_core::layer_place::LayerVoiceOwner;
 use atrium_core::listener::Listener;
 use atrium_core::probe::Probe;
 use atrium_core::source::SoundSource;
 use atrium_core::speaker::{ChannelMode, RenderMode, SpeakerLayout};
-use atrium_core::telemetry::TelemetryFrame;
+use atrium_core::telemetry::{TelemetryFrame, LAYER_VOICES};
 use atrium_core::types::Vec3;
 
 /// Snapshot of per-source initial state for scene reset.
@@ -121,6 +124,15 @@ pub struct AudioScene {
     pub perceptual_layer: PerceptualLayer,
     /// Reusable buffer for per-source perceptual states (avoids per-frame allocation).
     pub perceptual_states: Vec<SourcePerceptualState>,
+    // ── Layers placed apart ──
+    /// Which layer of which source each of the scene's layer voices plays,
+    /// kept until the layer has faded back into its sound. The main thread
+    /// chooses the voice (`atrium_core::layer_place::lowest_free_layer_voice`);
+    /// this only keeps what `Command::SetSourceLayerPlace` says.
+    pub(crate) layer_voices: [Option<LayerVoiceOwner>; LAYER_VOICES],
+    /// The layer voices and offsets the scene was built with, for
+    /// `ResetScene` to put back.
+    pub(crate) built_layer_places: [Option<(LayerVoiceOwner, Vec3)>; LAYER_VOICES],
 }
 
 impl AudioScene {

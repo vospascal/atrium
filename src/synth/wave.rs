@@ -10,11 +10,14 @@
 use std::f32::consts::TAU;
 
 use atrium_core::commands::SynthParam;
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::SoundSource;
 use atrium_core::types::Vec3;
 
 use super::noise::{white_noise_density_scale, BrownNoise, OnePoleLP, PinkNoise, Rng};
+
+/// Its layers: roar, hiss and crash.
+const LAYERS: usize = 3;
 
 /// Corner of the breaker-wash lowpass on the crash white noise.
 const CRASH_LOWPASS_HZ: f32 = 1_400.0;
@@ -107,35 +110,12 @@ impl WaveSource {
         let x = (self.crash_pos as f32 - mid) / sigma;
         (-0.5 * x * x).exp()
     }
-}
 
-impl SoundSource for WaveSource {
-    /// What changes while it plays; any other setting is not one it has.
-    fn set_synth_param(&mut self, param: SynthParam, value: f32) {
-        // `f32::clamp` passes NaN through, and one NaN would turn every later
-        // sample into NaN: keep the previous value instead.
-        if !value.is_finite() {
-            return;
-        }
-        match param {
-            SynthParam::WavePeriod => self.period = value.max(1.0),
-            SynthParam::CrashChance => self.crash_prob = value.clamp(0.0, 1.0),
-            SynthParam::MasterGain => self.master_gain = value.clamp(0.0, 2.0),
-            _ => {}
-        }
-    }
-
-    fn next_sample(&mut self, sample_rate: f32) -> f32 {
-        self.next_mixed(sample_rate, &mut LayerMix::untouched())
-    }
-
-    /// Three layers, in this order: roar, hiss and crash.
-    fn layer_count(&self) -> usize {
-        3
-    }
-
-    #[inline]
-    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+    /// Advance one sample: its three layers before the mix, whose sum is
+    /// then multiplied by the master gain.
+    /// Always inlined, so `next_mixed` compiles to the one function it was.
+    #[inline(always)]
+    fn next_layers(&mut self, sample_rate: f32) -> [f32; LAYERS] {
         if self.sample_rate_cached != sample_rate {
             self.sample_rate_cached = sample_rate;
             self.retune(sample_rate);
@@ -169,17 +149,66 @@ impl SoundSource for WaveSource {
         let hiss = self.pink.next_sample(sample_rate);
 
         // 4. Mix: noise bed modulated by swell + crash layer
-        let sample = mix.sum(
-            0,
-            &[
-                self.roar_level * roar * swell,
-                self.hiss_level * hiss * swell,
-                self.crash_gain * crash,
-            ],
-        ) * self.master_gain;
+        let layers = [
+            self.roar_level * roar * swell,
+            self.hiss_level * hiss * swell,
+            self.crash_gain * crash,
+        ];
 
         self.t = self.t.wrapping_add(1);
-        sample
+        layers
+    }
+}
+
+impl SoundSource for WaveSource {
+    /// What changes while it plays; any other setting is not one it has.
+    fn set_synth_param(&mut self, param: SynthParam, value: f32) {
+        // `f32::clamp` passes NaN through, and one NaN would turn every later
+        // sample into NaN: keep the previous value instead.
+        if !value.is_finite() {
+            return;
+        }
+        match param {
+            SynthParam::WavePeriod => self.period = value.max(1.0),
+            SynthParam::CrashChance => self.crash_prob = value.clamp(0.0, 1.0),
+            SynthParam::MasterGain => self.master_gain = value.clamp(0.0, 2.0),
+            _ => {}
+        }
+    }
+
+    fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        self.next_mixed(sample_rate, &mut LayerMix::untouched())
+    }
+
+    /// Three layers, in this order: roar, hiss and crash.
+    fn layer_count(&self) -> usize {
+        LAYERS
+    }
+
+    #[inline]
+    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+        let layers = self.next_layers(sample_rate);
+        mix.sum(0, &layers) * self.master_gain
+    }
+
+    /// Its layers meet in a gain only: the master gain.
+    fn layers_separable(&self) -> bool {
+        true
+    }
+
+    /// Each layer weighed, then times the master gain.
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        let layers = self.next_layers(sample_rate);
+        mix.weigh(0, &layers, stems);
+        for stem in &mut stems[..LAYERS] {
+            *stem *= self.master_gain;
+        }
+        true
     }
 
     fn position(&self) -> Vec3 {

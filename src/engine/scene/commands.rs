@@ -123,6 +123,12 @@ impl AudioScene {
                         source.set_layer(layer as usize, setting);
                     }
                 }
+                Command::SetSourceLayerPlace {
+                    index,
+                    layer,
+                    voice,
+                    offset,
+                } => self.place_layer(index as usize, layer as usize, voice, offset),
                 Command::PlayInStep { anchor, slots } => self.play_in_step(anchor, slots),
                 Command::ResetScene => self.reset_to_initial_state(),
             }

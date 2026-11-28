@@ -4,8 +4,10 @@
 //! stages); `render_pipeline` runs one buffer through it. The per-mode
 //! definitions that fill a `RenderPipeline` live in `builders`.
 
+use atrium_core::layer_place::LayerVoiceOwner;
 use atrium_core::probe::Probe;
 use atrium_core::speaker::SpeakerLayout;
+use atrium_core::telemetry::LAYER_VOICES;
 
 use super::environment::Environment;
 use super::mix_stage::{MixContext, MixStage};
@@ -23,8 +25,10 @@ use crate::audio::distance::DistanceModel;
 
 /// Largest callback, in frames, that renders without growing a buffer. Output
 /// devices ask for 64 to 4096 frames; a larger request still renders
-/// correctly but allocates once, in that callback.
-const LARGEST_EXPECTED_CALLBACK_FRAMES: usize = 8192;
+/// correctly but allocates once, in that callback. A sound with layers
+/// placed apart makes a block ahead into buffers this long, and renders a
+/// larger block whole, at its own place (`crate::audio::synth_node`).
+pub(crate) const LARGEST_EXPECTED_CALLBACK_FRAMES: usize = 8192;
 
 /// A complete render pipeline for one mode.
 pub struct RenderPipeline {
@@ -131,8 +135,8 @@ impl RenderPipeline {
     }
 
     /// Ensure topology matches current source count and layout: room for
-    /// every source's own voice and a second voice of each
-    /// ([`voice_count`]).
+    /// every source's own voice, a second voice of each, and the scene's
+    /// layer voices ([`voice_count`]).
     pub fn ensure_topology(
         &mut self,
         source_count: usize,
@@ -163,12 +167,15 @@ impl RenderPipeline {
 // Pipeline render dispatch
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// How many voices `source_count` sources can sound with: each its own, and
-/// a second one each (`SoundSource::second_voice`). Source `i`'s own voice
-/// keeps the renderer's per-source state `i`, its second voice
-/// `source_count + i`, so a source swapped into a slot finds both ready.
+/// How many voices `source_count` sources can sound with: each its own, a
+/// second one each (`SoundSource::second_voice`), and the scene's
+/// [`LAYER_VOICES`] for layers given a place of their own
+/// (`SoundSource::layer_voice`). Source `i`'s own voice keeps the renderer's
+/// per-source state `i`, its second voice `source_count + i`, so a source
+/// swapped into a slot finds both ready; layer voice `n` keeps
+/// `2 · source_count + n`, whichever layer of whichever source it plays.
 pub(super) fn voice_count(source_count: usize) -> usize {
-    2 * source_count
+    2 * source_count + LAYER_VOICES
 }
 
 /// Scene-level parameters for rendering a single buffer.
@@ -182,6 +189,10 @@ pub struct RenderParams<'a> {
     pub environment: &'a Environment,
     /// Bypass soft clipping and gain clamping for acoustic measurement.
     pub measurement_mode: bool,
+    /// Which layer of which source each of the scene's layer voices plays
+    /// (`AudioScene::layer_voices`); empty, or `None` for a voice nobody
+    /// plays, renders none.
+    pub layer_voices: &'a [Option<LayerVoiceOwner>],
 }
 
 /// Render one buffer through the active pipeline.
@@ -266,12 +277,29 @@ pub fn render_pipeline(
     }
 
     // Per-voice pipeline: every source's own voice, then the second voices
-    // of those that have one, each rendered as a source of its own.
+    // of those that have one, then the layers given places of their own,
+    // each rendered as a source of its own.
     for i in 0..voice_count(source_count) {
         let source: &mut dyn atrium_core::source::SoundSource = if i < source_count {
             sources[i].as_mut()
-        } else {
+        } else if i < 2 * source_count {
             match sources[i - source_count].second_voice() {
+                Some(voice) => voice,
+                None => continue,
+            }
+        } else {
+            let Some(owner) = params
+                .layer_voices
+                .get(i - 2 * source_count)
+                .copied()
+                .flatten()
+            else {
+                continue;
+            };
+            match sources
+                .get_mut(owner.source as usize)
+                .and_then(|source| source.layer_voice(owner.layer as usize))
+            {
                 Some(voice) => voice,
                 None => continue,
             }

@@ -18,6 +18,7 @@ use atrium::head_tracking::Pose;
 use atrium_world::{changes, Change, Entities};
 
 use super::edits::Edits;
+use super::layers::color_layers;
 use super::{lock, sound_in, Engine, Live};
 use crate::api::{EditHistory, EngineError};
 
@@ -108,6 +109,7 @@ impl Engine {
             return self.play_place(&mut edits, &mut scene, document);
         }
         let found = changes(&scene.document.sounds, &version.sounds);
+        scene.layer_voices.forget_given_back();
         // First, so a sound built again is built as it was.
         scene.document.sounds = version.sounds;
         let new_kind = scene.document.kind != version.kind;
@@ -141,6 +143,21 @@ impl Engine {
             };
             self.play_listener(&mut scene, pose)?;
             scene.document.listener = version.listener;
+        }
+        // Layers taken back before any is placed, so the voices a version
+        // gives back are free for the layers it places.
+        for change in &found {
+            if let Change::LayerPlaces { id, places } = change {
+                let slot = scene
+                    .description
+                    .sources
+                    .iter()
+                    .find(|source| source.id == id.as_str())
+                    .map(|source| source.slot);
+                if let Some(slot) = slot {
+                    self.take_back_layers_not_in(&mut scene, slot, places)?;
+                }
+            }
         }
         for change in found {
             self.play_change(&mut edits, &mut scene, change)?;
@@ -202,6 +219,23 @@ impl Engine {
                     self.play_layers(scene, slot, &layers)?;
                 }
             }
+            Change::LayerPlaces { id, places } => {
+                if let Some(slot) = slot_of(scene, &id) {
+                    self.play_layer_places(scene, slot, &places)?;
+                }
+            }
+            // The scene file already holds the wanted colours; they are only
+            // shown.
+            Change::LayerColors { id, .. } => {
+                let (Some(slot), Some(entity)) =
+                    (slot_of(scene, &id), scene.document.sounds.get(&id).cloned())
+                else {
+                    return Ok(());
+                };
+                if let Some(source) = sound_in(&mut scene.description, slot) {
+                    color_layers(source, &entity);
+                }
+            }
             Change::Beam { id, width, behind } => {
                 if let Some(slot) = slot_of(scene, &id) {
                     self.play_beam(scene, slot, width, behind)?;
@@ -229,12 +263,13 @@ impl Engine {
                 else {
                     return Ok(());
                 };
-                let (name, color) = name_and_color(&id, entity, slot as usize);
-                let group = entity.group.clone();
+                let entity = entity.clone();
+                let (name, color) = name_and_color(&id, &entity, slot as usize);
                 if let Some(source) = sound_in(&mut scene.description, slot) {
                     source.name = name;
                     source.color = color;
-                    source.group = group;
+                    source.group = entity.group.clone();
+                    color_layers(source, &entity);
                 }
             }
         }

@@ -92,6 +92,20 @@ pub enum Command {
         setting: crate::layers::LayerSetting,
     },
 
+    /// Give layer `layer` of source `index` a place of its own
+    /// (`crate::layer_place`): heard from the scene's layer voice `voice`,
+    /// `offset` metres from the sound's position. `voice`
+    /// [`BACK_TO_THE_SOUND`](crate::layer_place::BACK_TO_THE_SOUND) takes it
+    /// back to its sound; a voice the scene does not have is ignored. The
+    /// layer cross-fades to its new voice, so placing it, moving it and
+    /// taking it back never click. Make one with [`Command::layer_place`].
+    SetSourceLayerPlace {
+        index: u16,
+        layer: u8,
+        voice: u8,
+        offset: Vec3,
+    },
+
     /// Bring loops onto one playhead: every voice in `slots` (bit `n` is
     /// voice `n`) that has a playhead jumps to where the `anchor` voice's is,
     /// dipping out and back in so it does not click. All are moved in the
@@ -101,6 +115,27 @@ pub enum Command {
 
     /// Reset the scene to its initial state (positions, orbits, gains, etc.).
     ResetScene,
+}
+
+impl Command {
+    /// The command that gives layer `layer` of source `index` the place
+    /// `place`, or takes it back to its sound with `None`.
+    pub fn layer_place(
+        index: u16,
+        layer: u8,
+        place: Option<crate::layer_place::LayerPlace>,
+    ) -> Self {
+        let (voice, offset) = match place {
+            Some(place) => (place.voice, place.offset),
+            None => (crate::layer_place::BACK_TO_THE_SOUND, Vec3::ZERO),
+        };
+        Command::SetSourceLayerPlace {
+            index,
+            layer,
+            voice,
+            offset,
+        }
+    }
 }
 
 /// A live-tunable procedural-synth parameter. A `SoundSource` interprets only
@@ -285,5 +320,29 @@ mod tests {
     #[test]
     fn a_command_stays_as_small_as_a_pose() {
         assert_eq!(std::mem::size_of::<Command>(), 20);
+    }
+
+    /// A place goes into a command and comes back out as asked; `None` is
+    /// the sentinel voice, read back as "back to the sound".
+    #[test]
+    fn a_layer_place_survives_its_command() {
+        use crate::layer_place::LayerPlace;
+        let place = LayerPlace {
+            voice: 3,
+            offset: Vec3::new(-4.0, 1.0, 0.0),
+        };
+        for asked in [Some(place), None] {
+            let Command::SetSourceLayerPlace {
+                index,
+                layer,
+                voice,
+                offset,
+            } = Command::layer_place(7, 2, asked)
+            else {
+                panic!("a layer place command");
+            };
+            assert_eq!((index, layer), (7, 2));
+            assert_eq!(LayerPlace::requested(voice, offset), Some(asked));
+        }
     }
 }

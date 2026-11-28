@@ -68,6 +68,72 @@ each step depends on the render mode.
 in the room gets the same speaker feed. `vbap` and `ambisonics` are rendered for
 one listening position.
 
+### Voices
+
+The renderer works on voices, not sources. With `N` source slots it keeps
+state for `2N + 16` voices (`voice_count` in `src/pipeline/render.rs`): each
+source's own voice `0..N`, a second voice each `N..2N` (the right ear of a
+binaural beat), and the scene's 16 layer voices `2N..2N + 16`
+(`LAYER_VOICES`). A voice nobody plays costs memory (most of all an HRTF
+convolver set each) and no time.
+
+A layer voice plays one layer of a generated sound from a place of its own,
+its sound's position plus an offset (`atrium_core::layer_place`): a recipe's
+pings to the left while its chords stay ahead. One generator makes the
+whole sound; it hands its layers over one by one (`SoundSource::next_stems`),
+and its node (`src/audio/synth_node/placed_layers.rs`)
+makes each block ahead, before the pipeline runs, into buffers made with the
+node for the largest block the engine renders without allocating (8192
+frames). Its own voice plays the layers without a place, each placed layer's
+voice its own. The audio thread keeps which layer of which source holds
+which layer voice (`AudioScene::layer_voices`); the main thread chooses the
+voice (`lowest_free_layer_voice`) and says so with
+`Command::SetSourceLayerPlace`.
+
+A generator can hand its layers over when they meet in gains only: the
+recipe, the focus tone, the soft, field, canopy and storm winds, rain, the
+waves, the wisp and orange noise (`layers_separable`; the checks in
+`src/audio/synth_node/layer_checks.rs` list them). Rain v2 and the river
+cannot yet: a filter runs over the sum of their layers (rain v2's output
+low-pass; the river's output filters), so a layer is not told apart from the
+others until that filter runs once per layer. Thunder is one stream, and a
+binaural beat's two layers are its two voices already.
+
+Decisions that look wrong and are right:
+
+- **Nothing is made ahead while nothing is placed.** A node whose layers all
+  sound with it makes each sample when the renderer asks, as before, to the
+  bit; only a branch was added. Making blocks ahead for every sound would
+  have been one path, and would have cost every sound a copy for the sake of
+  a few.
+- **A generator's whole sound is not the sum of its stems**, except the
+  recipe's. Its `next_mixed` sums the weighed layers and then multiplies by
+  its gains, `(a + b + c)·g`, as it did before it had stems; its stems are
+  each multiplied, `a·g + b·g + c·g`, which rounds otherwise (some 1e-7 of
+  the peak). Making the whole the sum of the stems would have changed the
+  bits of every scene that places nothing, which the fingerprints in
+  `layer_checks.rs` pin. Both come from one private function that advances
+  the generator and returns its layers and gains, so the two cannot drift
+  apart, and switching from one to the other while it plays continues the
+  sound.
+- **The cross-fade is linear, not equal-power.** A layer moving between its
+  sound and its own voice is the same signal in both, not two unrelated
+  ones, so its two shares must add up to 1: the voices together are then the
+  sound whole, which the tests check (the render of the whole is the render
+  of the placed layer alone plus the rest, to rounding).
+- **A layer taken back keeps its voice for one more block.** Its 10 ms fade
+  ends inside one block, so a voice freed as soon as the fade was made would
+  never have been rendered with it, and the layer would have been cut. Seen
+  in the design of the release order, before any test ran.
+- **A placed layer is always a point**, also when its sound is ambient:
+  giving it a place is the purpose.
+- **The command spends a voice number on "back to the sound"** (255), not an
+  `Option`: the `Option`'s tag would push the command past the 20 bytes every
+  command in the ring is held to.
+- **A block larger than the buffers plays the sound whole**, at its own
+  place, rather than reading past the buffers or allocating; the placed
+  layer jumps back for that block. No device asks for one.
+
 ## Listening to one part
 
 A rendered scene is a sum: direct sound, first reflections, late reverb and

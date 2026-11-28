@@ -173,15 +173,34 @@ impl LayerMix {
     pub fn sum(&mut self, first_layer: usize, layers: &[f32]) -> f32 {
         let mut sum = 0.0;
         for (offset, &sample) in layers.iter().enumerate() {
-            let layer = (first_layer + offset).min(MOST_LAYERS - 1);
-            let weighed = sample * self.weights[layer];
-            if self.meter_step > 0.0 {
-                let power = &mut self.powers[layer];
-                *power += (weighed * weighed - *power) * self.meter_step;
-            }
-            sum += weighed;
+            sum += self.weigh_one(first_layer + offset, sample);
         }
         sum
+    }
+
+    /// Each of `layers`, the first being layer `first_layer`, multiplied by
+    /// its weight and metered exactly as [`Self::sum`] does, written to
+    /// `stems` instead of added up: for a generator that hands its layers
+    /// over one by one, so each can sound from a place of its own. Added up
+    /// in order from the first, the stems are the same bits as `sum`.
+    /// Writes as many as both slices hold.
+    #[inline]
+    pub fn weigh(&mut self, first_layer: usize, layers: &[f32], stems: &mut [f32]) {
+        for (offset, (&sample, stem)) in layers.iter().zip(stems.iter_mut()).enumerate() {
+            *stem = self.weigh_one(first_layer + offset, sample);
+        }
+    }
+
+    /// `sample` of layer `layer` times its weight, its power metered.
+    #[inline]
+    fn weigh_one(&mut self, layer: usize, sample: f32) -> f32 {
+        let layer = layer.min(MOST_LAYERS - 1);
+        let weighed = sample * self.weights[layer];
+        if self.meter_step > 0.0 {
+            let power = &mut self.powers[layer];
+            *power += (weighed * weighed - *power) * self.meter_step;
+        }
+        weighed
     }
 
     /// The weight layer `layer` is multiplied by now.
@@ -267,6 +286,55 @@ mod tests {
         assert!(!mix.heard(0).mute && mix.heard(1).mute && mix.heard(2).mute);
         mix.settle();
         assert_eq!(mix.sum(0, &[1.0, 1.0, 1.0]), 1.0);
+    }
+
+    /// Weighed one by one, the stems added up in order from the first are
+    /// `sum`'s bits, gliding, at −6 dB and soloed alike, and each layer's
+    /// meter reads the same, because the same weighed samples feed them.
+    /// −6 dB on layer 1 is 10^(−6/20) = 0.501187 once settled (100 ms is ten
+    /// glide time constants), so its stem is that share of its sample.
+    #[test]
+    fn stems_add_up_to_the_sum_and_meter_the_same() {
+        let mut summed = LayerMix::untouched();
+        let mut weighed = LayerMix::untouched();
+        for mix in [&mut summed, &mut weighed] {
+            mix.set(
+                1,
+                LayerSetting {
+                    level_db: -6.0,
+                    ..LayerSetting::UNTOUCHED
+                },
+            );
+        }
+        let mut stems = [0.0f32; MOST_LAYERS];
+        for step in 0..9_600 {
+            let phase = step as f32 * 0.013;
+            let layers = [phase.sin(), 0.5 * (3.0 * phase).cos(), 1e-3 * phase, -0.25];
+            if step == 4_800 {
+                for mix in [&mut summed, &mut weighed] {
+                    mix.set(
+                        3,
+                        LayerSetting {
+                            solo: true,
+                            ..LayerSetting::UNTOUCHED
+                        },
+                    );
+                }
+            }
+            summed.advance(48_000.0);
+            weighed.advance(48_000.0);
+            let sum = summed.sum(0, &layers);
+            weighed.weigh(0, &layers, &mut stems);
+            let added = stems[..4].iter().fold(0.0f32, |total, stem| total + stem);
+            assert_eq!(added.to_bits(), sum.to_bits(), "step {step}");
+            assert_eq!(summed.powers(), weighed.powers(), "step {step}");
+            if step == 4_799 {
+                assert!((stems[1] - 0.501_187 * layers[1]).abs() < 1e-6);
+            }
+        }
+        // Soloed, layer 3 alone is heard 100 ms on: the others weigh 0.
+        assert_eq!(stems[..3], [0.0; 3]);
+        assert_eq!(stems[3], -0.25);
     }
 
     /// A level beyond the range is clamped, one that is not a number is

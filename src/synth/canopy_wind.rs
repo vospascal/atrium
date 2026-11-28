@@ -14,7 +14,7 @@
 use std::f32::consts::TAU;
 
 use atrium_core::commands::SynthParam;
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::{EmitterKind, SoundSource};
 
 use atrium_core::types::Vec3;
@@ -24,6 +24,8 @@ use super::noise::{white_noise_density_scale, OnePoleHP, OnePoleLP, PinkNoiseFul
 
 const CONTACT_RING_SIZE: usize = 4096;
 const CONTACT_RING_MASK: usize = CONTACT_RING_SIZE - 1;
+/// Its layers: body, leaves, dry leaves, leaf contacts and branches.
+const LAYERS: usize = 5;
 
 /// A diffuse vegetation field driven by bounded wind speed in metres/second.
 pub struct CanopyWindSource {
@@ -255,20 +257,13 @@ impl CanopyWindSource {
         }
         output
     }
-}
 
-impl SoundSource for CanopyWindSource {
-    fn next_sample(&mut self, sample_rate: f32) -> f32 {
-        self.next_mixed(sample_rate, &mut LayerMix::untouched())
-    }
-
-    /// Five layers, in this order: body, leaves, dry leaves, leaf contacts and branches.
-    fn layer_count(&self) -> usize {
-        5
-    }
-
-    #[inline]
-    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+    /// Advance one sample: its five layers before the mix, and the speed
+    /// gain and eddy gain their sum is multiplied by after it (then the
+    /// master gain).
+    /// Always inlined, so `next_mixed` compiles to the one function it was.
+    #[inline(always)]
+    fn next_layers(&mut self, sample_rate: f32) -> ([f32; LAYERS], f32, f32) {
         if self.sample_rate_cached != sample_rate {
             self.sample_rate_cached = sample_rate;
             self.retune(sample_rate);
@@ -323,16 +318,13 @@ impl SoundSource for CanopyWindSource {
             * (0.65 + 0.35 * speed_at_canopy.min(1.0))
             + spectral_response)
             .max(0.0);
-        let texture = mix.sum(
-            0,
-            &[
-                self.body_gain * body * (0.30 + 0.70 * foliage),
-                self.rustle_gain * foliage * leaf * leaf_motion,
-                self.rustle_gain * foliage * dryness * dry * (0.10 + 0.32 * leaf_motion),
-                self.contact_gain * contact,
-                branch,
-            ],
-        );
+        let layers = [
+            self.body_gain * body * (0.30 + 0.70 * foliage),
+            self.rustle_gain * foliage * leaf * leaf_motion,
+            self.rustle_gain * foliage * dryness * dry * (0.10 + 0.32 * leaf_motion),
+            self.contact_gain * contact,
+            branch,
+        ];
 
         let speed_gain = if state.speed <= 0.0 {
             0.0
@@ -341,7 +333,46 @@ impl SoundSource for CanopyWindSource {
         };
         let eddy_db = state.eddy * self.turbulence_depth * state.activity * 3.0;
         let eddy_gain = 10.0_f32.powf(eddy_db / 20.0);
-        texture * speed_gain * eddy_gain * self.master_gain
+        (layers, speed_gain, eddy_gain)
+    }
+}
+
+impl SoundSource for CanopyWindSource {
+    fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        self.next_mixed(sample_rate, &mut LayerMix::untouched())
+    }
+
+    /// Five layers, in this order: body, leaves, dry leaves, leaf contacts and branches.
+    fn layer_count(&self) -> usize {
+        LAYERS
+    }
+
+    #[inline]
+    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+        let (layers, speed_gain, eddy_gain) = self.next_layers(sample_rate);
+        mix.sum(0, &layers) * speed_gain * eddy_gain * self.master_gain
+    }
+
+    /// Its layers meet in gains only: the speed gain, the eddy gain and the master
+    /// gain.
+    fn layers_separable(&self) -> bool {
+        true
+    }
+
+    /// Each layer weighed, then times the speed gain, the eddy gain and the master
+    /// gain in that order, as `next_mixed` multiplies their sum.
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        let (layers, speed_gain, eddy_gain) = self.next_layers(sample_rate);
+        mix.weigh(0, &layers, stems);
+        for stem in &mut stems[..LAYERS] {
+            *stem = *stem * speed_gain * eddy_gain * self.master_gain;
+        }
+        true
     }
 
     fn position(&self) -> Vec3 {

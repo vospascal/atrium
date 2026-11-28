@@ -35,6 +35,8 @@ impl AudioScene {
                             *amp = amplitude;
                         }
                         self.retire(displaced);
+                        self.free_layer_voices_of(slot);
+                        self.claim_layer_voices_of(slot);
                     } else {
                         self.retire(source);
                     }
@@ -47,6 +49,7 @@ impl AudioScene {
                             *amp = 0.0;
                         }
                         self.retire(displaced);
+                        self.free_layer_voices_of(slot);
                     } else {
                         self.retire(filler);
                     }

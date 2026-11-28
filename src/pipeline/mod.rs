@@ -68,4 +68,5 @@ mod render;
 mod tests;
 
 pub use builders::{build_all_pipelines, PipelineParams};
+pub(crate) use render::LARGEST_EXPECTED_CALLBACK_FRAMES;
 pub use render::{render_pipeline, RenderParams, RenderPipeline};

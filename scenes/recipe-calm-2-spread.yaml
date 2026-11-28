@@ -1,0 +1,93 @@
+# Recipe: Calm 2 with its layers placed apart: scenes/recipe-calm-2.yaml,
+# whose chords stay where the sound is, ahead on the front wall, while its
+# colour is heard above them, its pings ahead to the left and its swooshes
+# behind to the right and higher. The same piece, the same level as a whole;
+# only where its parts come from differs. Each place is an offset from the
+# sound's place [0, 2, 1.2] (x east, y north, z up, as `place:` on a sound),
+# and every layer stays inside the room (rooms/atrium_6x4.yaml: x -3..3,
+# y -2..2, z 0..3, around the listener at [0, 0, 1.2] facing north):
+#   chords  where the sound is        [0.0, 2.0, 1.2]  ahead
+#   colour  [0.0, 0.0, 1.5] -> [0.0, 2.0, 2.7]  ahead, 1.5 m up
+#   pings   [-2.0, -0.5, 0.0] -> [-2.0, 1.5, 1.2]  ahead-left
+#   swoosh  [1.2, -2.6, 0.6] -> [1.2, -0.6, 1.8]  behind-right, higher
+# Heard beside the recipe all round:
+#   cargo run --release -- scenes/recipe-calm-2-spread.yaml --headphones
+#   cargo run --release -- scenes/recipe-calm-2.yaml --headphones
+
+title: "recipe: Calm 2, spread"
+
+kind: listening
+
+atrium: rooms/atrium_6x4.yaml
+
+listener:
+  position: [0.0, 0.0, 1.2]
+  yaw_degrees: 90.0
+
+master_gain: 1.0
+
+distance_model:
+  model: inverse
+  ref_distance: 1.0
+  max_distance: 40.0
+  rolloff: 1.0
+
+speakers:
+  layout: '5.1'
+  render_mode: vbap
+  positions:
+    fl: [-3.0, 2.0, 0.0]
+    fr: [3.0, 2.0, 0.0]
+    c: [0.0, 2.0, 0.0]
+    rl: [-3.0, -2.0, 0.0]
+    rr: [3.0, -2.0, 0.0]
+  dbap_rolloff_db: 6.0
+
+normalization:
+  target_rms: 0.1
+  spl_reference: 94.0
+  spl_threshold: 0.0
+
+sounds:
+  pad:
+    name: "Calm 2"
+    group: Recipes
+    sound:
+      preset: sources/recipes/calm-2.yaml
+      level: 55.0
+      layers:
+        # The chords are left out: they stay where the sound is.
+        colour: { place: [0.0, 0.0, 1.5] }      # above the chords
+        pings: { place: [-2.0, -0.5, 0.0] }     # ahead-left
+        swoosh: { place: [1.2, -2.6, 0.6] }     # behind-right, higher
+    place: [0.0, 2.0, 1.2]
+
+  # The original's faint hiss above 2 kHz, about 45 dB under the whole in
+  # 4-12 kHz: pink noise, flat in third octaves (blue rose 9-24 dB too bright
+  # above 8 kHz, where the original's hiss falls away).
+  air:
+    name: Air
+    group: Bed
+    sound:
+      preset: sources/noise/pink.yaml
+      level: 17.9
+    place: [0.0, 2.0, 1.2]
+
+  # The original's rumble under 60 Hz, about 28 dB under the whole: brown
+  # noise, whose power is mostly below 60 Hz.
+  rumble:
+    name: Rumble
+    group: Bed
+    sound:
+      preset: sources/noise/brown.yaml
+      level: 29.8
+    place: [0.0, 2.0, 1.2]
+
+hrtf: assets/hrtf/default.sofa
+
+weather:
+  story: held
+  wind: 0.0
+  rain: 0.0
+  storm: 0.0
+  daylight: 1.0

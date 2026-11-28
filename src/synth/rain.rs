@@ -11,13 +11,16 @@
 // scene's FdnReverb processor handles reverberation with proper room geometry.
 
 use atrium_core::commands::SynthParam;
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::SoundSource;
 use atrium_core::types::Vec3;
 
 use std::f32::consts::TAU;
 
 use super::noise::{white_noise_density_scale, BrownNoise, OnePoleHP, OnePoleLP, PinkNoise, Rng};
+
+/// Its layers: hiss, rumble and drops.
+const LAYERS: usize = 3;
 
 const RING_SIZE: usize = 8192;
 const RING_MASK: usize = RING_SIZE - 1;
@@ -192,36 +195,14 @@ impl RainSource {
             }
         }
     }
-}
 
-impl SoundSource for RainSource {
-    /// What changes while it plays; any other setting is not one it has.
-    fn set_synth_param(&mut self, param: SynthParam, value: f32) {
-        // `f32::clamp` passes NaN through, and one NaN would turn every later
-        // sample into NaN: keep the previous value instead.
-        if !value.is_finite() {
-            return;
-        }
-        match param {
-            SynthParam::Intensity => self.intensity = value.clamp(0.0, 1.0),
-            SynthParam::DropRate => self.drop_rate = value.max(0.0),
-            SynthParam::DripRate => self.drip_rate = value.max(0.0),
-            SynthParam::MasterGain => self.master_gain = value.clamp(0.0, 2.0),
-            _ => {}
-        }
-    }
-
-    fn next_sample(&mut self, sample_rate: f32) -> f32 {
-        self.next_mixed(sample_rate, &mut LayerMix::untouched())
-    }
-
-    /// Three layers, in this order: hiss, rumble and drops (impacts, bubbles and drips share one buffer).
-    fn layer_count(&self) -> usize {
-        3
-    }
-
-    #[inline]
-    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+    /// Advance one sample: its three layers before the mix, whose sum is
+    /// then multiplied by the master gain. The drops that begin now are
+    /// written into the ring for the samples after this one; they do not
+    /// touch this sample's layers.
+    /// Always inlined, so `next_mixed` compiles to the one function it was.
+    #[inline(always)]
+    fn next_layers(&mut self, sample_rate: f32) -> [f32; LAYERS] {
         if self.sample_rate_cached != sample_rate {
             self.sample_rate_cached = sample_rate;
             self.env_smooth = (-TAU * RING_SMOOTHING_CORNER_HZ / sample_rate).exp();
@@ -245,7 +226,7 @@ impl SoundSource for RainSource {
             self.env_state = 0.0;
         }
 
-        let sample = mix.sum(0, &[hiss, rumble, self.env_state]);
+        let layers = [hiss, rumble, self.env_state];
 
         // 3. Stochastic raindrop impacts
         if self.rng.next_f32() < drop_rate / sample_rate {
@@ -278,7 +259,60 @@ impl SoundSource for RainSource {
         // 5. Advance ring position
         self.ring_idx = (self.ring_idx + 1) & RING_MASK;
 
-        sample * self.master_gain
+        layers
+    }
+}
+
+impl SoundSource for RainSource {
+    /// What changes while it plays; any other setting is not one it has.
+    fn set_synth_param(&mut self, param: SynthParam, value: f32) {
+        // `f32::clamp` passes NaN through, and one NaN would turn every later
+        // sample into NaN: keep the previous value instead.
+        if !value.is_finite() {
+            return;
+        }
+        match param {
+            SynthParam::Intensity => self.intensity = value.clamp(0.0, 1.0),
+            SynthParam::DropRate => self.drop_rate = value.max(0.0),
+            SynthParam::DripRate => self.drip_rate = value.max(0.0),
+            SynthParam::MasterGain => self.master_gain = value.clamp(0.0, 2.0),
+            _ => {}
+        }
+    }
+
+    fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        self.next_mixed(sample_rate, &mut LayerMix::untouched())
+    }
+
+    /// Three layers, in this order: hiss, rumble and drops (impacts, bubbles and drips share one buffer).
+    fn layer_count(&self) -> usize {
+        LAYERS
+    }
+
+    #[inline]
+    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+        let layers = self.next_layers(sample_rate);
+        mix.sum(0, &layers) * self.master_gain
+    }
+
+    /// Its layers meet in a gain only: the master gain.
+    fn layers_separable(&self) -> bool {
+        true
+    }
+
+    /// Each layer weighed, then times the master gain.
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        let layers = self.next_layers(sample_rate);
+        mix.weigh(0, &layers, stems);
+        for stem in &mut stems[..LAYERS] {
+            *stem *= self.master_gain;
+        }
+        true
     }
 
     fn position(&self) -> Vec3 {

@@ -10,13 +10,16 @@
 //! callback size cannot affect the generated signal.
 
 use atrium_core::commands::SynthParam;
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::{EmitterKind, SoundSource};
 
 use atrium_core::types::Vec3;
 
 use super::field_wind::WindDriver;
 use super::noise::{white_noise_density_scale, OnePoleHP, OnePoleLP, PinkNoiseFull, Rng};
+
+/// Its layers: low, body, mid, presence and air.
+const LAYERS: usize = 5;
 
 /// A diffuse, bright soft-wind field with restrained level modulation.
 ///
@@ -195,20 +198,13 @@ impl SoftWindSource {
             .set_cutoff(10_000.0_f32.min(sample_rate * 0.45), sample_rate);
         self.white_noise_scale = white_noise_density_scale(sample_rate);
     }
-}
 
-impl SoundSource for SoftWindSource {
-    fn next_sample(&mut self, sample_rate: f32) -> f32 {
-        self.next_mixed(sample_rate, &mut LayerMix::untouched())
-    }
-
-    /// Five layers, in this order: low, body, mid, presence and air.
-    fn layer_count(&self) -> usize {
-        5
-    }
-
-    #[inline]
-    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+    /// Advance one sample: its five layers before the mix, and the level
+    /// gain their sum is multiplied by after it (then the master gain).
+    /// `None` while the air is still: nothing sounds and nothing is mixed.
+    /// Always inlined, so `next_mixed` compiles to the one function it was.
+    #[inline(always)]
+    fn next_layers(&mut self, sample_rate: f32) -> Option<([f32; LAYERS], f32)> {
         if self.sample_rate_cached != sample_rate {
             self.sample_rate_cached = sample_rate;
             self.retune(sample_rate);
@@ -222,7 +218,7 @@ impl SoundSource for SoftWindSource {
             self.rise_bias,
         );
         if state.speed <= 0.0 {
-            return 0.0;
+            return None;
         }
 
         let speed_norm = (state.speed / 5.0).clamp(0.0, 1.5);
@@ -262,16 +258,13 @@ impl SoundSource for SoftWindSource {
             ),
         );
 
-        let texture = mix.sum(
-            0,
-            &[
-                self.low_gain * low,
-                self.body_gain * body * (0.94 + 0.06 * state.weather),
-                self.mid_gain * mid * (0.62 + 0.42 * brightness),
-                self.presence_gain * presence * (0.24 + 1.00 * brightness.powf(1.20)),
-                self.air_gain * air * (0.16 + 0.90 * brightness.powf(1.45)),
-            ],
-        );
+        let layers = [
+            self.low_gain * low,
+            self.body_gain * body * (0.94 + 0.06 * state.weather),
+            self.mid_gain * mid * (0.62 + 0.42 * brightness),
+            self.presence_gain * presence * (0.24 + 1.00 * brightness.powf(1.20)),
+            self.air_gain * air * (0.16 + 0.90 * brightness.powf(1.45)),
+        ];
 
         // The level floor stays high. These independent contributions are in
         // decibels so their depths remain perceptually meaningful.
@@ -279,7 +272,50 @@ impl SoundSource for SoftWindSource {
             + state.gust * 3.4
             + state.eddy * self.turbulence_depth * 1.65;
         let level_gain = 10.0_f32.powf(level_db / 20.0);
-        texture * level_gain * self.master_gain
+        Some((layers, level_gain))
+    }
+}
+
+impl SoundSource for SoftWindSource {
+    fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        self.next_mixed(sample_rate, &mut LayerMix::untouched())
+    }
+
+    /// Five layers, in this order: low, body, mid, presence and air.
+    fn layer_count(&self) -> usize {
+        LAYERS
+    }
+
+    #[inline]
+    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+        let Some((layers, level_gain)) = self.next_layers(sample_rate) else {
+            return 0.0;
+        };
+        mix.sum(0, &layers) * level_gain * self.master_gain
+    }
+
+    /// Its layers meet in gains only (the level gain and the master gain).
+    fn layers_separable(&self) -> bool {
+        true
+    }
+
+    /// Each layer weighed, then times the level gain and the master gain in
+    /// that order, as `next_mixed` multiplies their sum.
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        let Some((layers, level_gain)) = self.next_layers(sample_rate) else {
+            stems[..LAYERS].fill(0.0);
+            return true;
+        };
+        mix.weigh(0, &layers, stems);
+        for stem in &mut stems[..LAYERS] {
+            *stem = *stem * level_gain * self.master_gain;
+        }
+        true
     }
 
     fn position(&self) -> Vec3 {

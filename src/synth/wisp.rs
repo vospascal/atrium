@@ -29,11 +29,14 @@
 use std::f32::consts::TAU;
 
 use atrium_core::commands::SynthParam;
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::SoundSource;
 use atrium_core::types::Vec3;
 
 use super::noise::{white_noise_density_scale, OnePoleHP, OnePoleLP, Rng};
+
+/// Its layers: wings and hum.
+const LAYERS: usize = 2;
 
 /// Low cut of the wing-noise band (Hz).
 const WING_HIGHPASS_HZ: f32 = 700.0;
@@ -159,36 +162,12 @@ impl WispSource {
         let height = self.min_height + (self.max_height - self.min_height) * self.rng.next_f32();
         self.target = Vec3::new(radius * angle.cos(), radius * angle.sin(), height);
     }
-}
 
-impl SoundSource for WispSource {
-    /// What changes while it plays; any other setting is not one it has.
-    fn set_synth_param(&mut self, param: SynthParam, value: f32) {
-        // `f32::clamp` passes NaN through, and one NaN would turn every later
-        // sample into NaN: keep the previous value instead.
-        if !value.is_finite() {
-            return;
-        }
-        match param {
-            SynthParam::MaxSpeed => self.max_speed = value.clamp(0.1, 30.0),
-            SynthParam::HoverTimeMin => self.hover_time_min = value.clamp(0.0, self.hover_time_max),
-            SynthParam::HoverTimeMax => self.hover_time_max = value.max(self.hover_time_min),
-            SynthParam::MasterGain => self.master_gain = value.clamp(0.0, 2.0),
-            _ => {}
-        }
-    }
-
-    fn next_sample(&mut self, sample_rate: f32) -> f32 {
-        self.next_mixed(sample_rate, &mut LayerMix::untouched())
-    }
-
-    /// Two layers, in this order: wings and hum.
-    fn layer_count(&self) -> usize {
-        2
-    }
-
-    #[inline]
-    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+    /// Advance one sample: its two layers before the mix, whose sum the
+    /// master gain then multiplies.
+    /// Always inlined, so `next_mixed` compiles to the one function it was.
+    #[inline(always)]
+    fn next_layers(&mut self, sample_rate: f32) -> [f32; LAYERS] {
         if self.sample_rate_cached != sample_rate {
             // The lowpasses follow the speed and are retuned every sample
             // below; the fixed low cut and the noise density follow the rate.
@@ -225,14 +204,63 @@ impl SoundSource for WispSource {
             hum += (self.wing_phase * harmonic as f32).sin() / harmonic as f32;
         }
 
-        self.master_gain
-            * mix.sum(
-                0,
-                &[
-                    self.wing_gain * wings,
-                    self.hum_gain * hum * (0.4 + 0.6 * speed_fraction),
-                ],
-            )
+        [
+            self.wing_gain * wings,
+            self.hum_gain * hum * (0.4 + 0.6 * speed_fraction),
+        ]
+    }
+}
+
+impl SoundSource for WispSource {
+    /// What changes while it plays; any other setting is not one it has.
+    fn set_synth_param(&mut self, param: SynthParam, value: f32) {
+        // `f32::clamp` passes NaN through, and one NaN would turn every later
+        // sample into NaN: keep the previous value instead.
+        if !value.is_finite() {
+            return;
+        }
+        match param {
+            SynthParam::MaxSpeed => self.max_speed = value.clamp(0.1, 30.0),
+            SynthParam::HoverTimeMin => self.hover_time_min = value.clamp(0.0, self.hover_time_max),
+            SynthParam::HoverTimeMax => self.hover_time_max = value.max(self.hover_time_min),
+            SynthParam::MasterGain => self.master_gain = value.clamp(0.0, 2.0),
+            _ => {}
+        }
+    }
+
+    fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        self.next_mixed(sample_rate, &mut LayerMix::untouched())
+    }
+
+    /// Two layers, in this order: wings and hum.
+    fn layer_count(&self) -> usize {
+        LAYERS
+    }
+
+    #[inline]
+    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+        let layers = self.next_layers(sample_rate);
+        self.master_gain * mix.sum(0, &layers)
+    }
+
+    /// Its layers meet in a gain only: the master gain.
+    fn layers_separable(&self) -> bool {
+        true
+    }
+
+    /// Each layer weighed, then multiplied by the master gain.
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        let layers = self.next_layers(sample_rate);
+        mix.weigh(0, &layers, stems);
+        for stem in &mut stems[..LAYERS] {
+            *stem *= self.master_gain;
+        }
+        true
     }
 
     fn position(&self) -> Vec3 {

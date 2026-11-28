@@ -2,7 +2,7 @@
 //! `docs/sessions-and-layers-plan.md` ("How we know it is right") that need
 //! no scene.
 
-use atrium_core::layers::{LayerMix, LayerSetting};
+use atrium_core::layers::{LayerMix, LayerSetting, MOST_LAYERS};
 use atrium_core::source::SoundSource;
 use atrium_core::types::Vec3;
 
@@ -53,8 +53,8 @@ fn focus_tone() -> FocusToneSource {
 /// commit 28aed92 with its uncommitted work). Orange noise was made with its
 /// layers; its fingerprint is of its first three seconds as made
 /// (2026-11-23).
-type Made = Box<dyn Fn() -> Box<dyn SoundSource>>;
-fn layered() -> Vec<(&'static str, usize, u64, Made)> {
+pub(super) type Made = Box<dyn Fn() -> Box<dyn SoundSource>>;
+pub(super) fn layered() -> Vec<(&'static str, usize, u64, Made)> {
     let place = Vec3::ZERO;
     vec![
         (
@@ -341,4 +341,182 @@ fn a_binaural_beats_layers_are_its_ears() {
     beat.set_layer(1, SOLO);
     beat.settle_layers();
     assert_eq!(beat.next_sample(SAMPLE_RATE), 0.0);
+}
+
+/// The layered generators that hand their layers over one by one
+/// (`SoundSource::next_stems`): those whose layers meet in gains only. Rain
+/// v2 and the river are not among them: a filter runs over the sum of their
+/// layers.
+pub(super) const SEPARABLE: [&str; 9] = [
+    "focus tone",
+    "soft wind",
+    "field wind",
+    "canopy wind",
+    "storm wind",
+    "rain",
+    "waves",
+    "orange noise",
+    "wisp",
+];
+
+/// Layers silent at a separable generator's default settings over its first
+/// five seconds, with the reason: their stems are excused from carrying
+/// power, and must not, so the excuse stays true.
+pub(super) const SILENT_AT_DEFAULTS: [(&str, usize, &str); 2] = [
+    (
+        "storm wind",
+        5,
+        "the structure groans at most about once in 50 s at 10 to 22 m/s with \
+         the default structure level of 0.05 (0.05 × (0.01 + 0.6 × storm²) a \
+         second above 13 m/s, storm ≤ 0.82), and not in the first 5 s of this seed",
+    ),
+    (
+        "canopy wind",
+        4,
+        "a branch creaks at most about once in 15 s at 2 to 9 m/s with the default \
+     branch level of 0.12 (0.12 × (0.02 + 1.2 × bend²) a second, bend ≤ 0.67), \
+     and not in the first 5 s of this seed",
+    ),
+];
+
+/// The separable generators of [`layered`], each with its layer count.
+pub(super) fn separable() -> Vec<(&'static str, usize, Made)> {
+    layered()
+        .into_iter()
+        .filter(|(name, ..)| SEPARABLE.contains(name))
+        .map(|(name, layers, _, made)| (name, layers, made))
+        .collect()
+}
+
+const STEM_SECONDS: f32 = 5.0;
+
+/// Its stems added up in layer order, from 0.
+fn added(stems: &[f32; MOST_LAYERS], layers: usize) -> f32 {
+    stems[..layers].iter().fold(0.0, |sum, stem| sum + stem)
+}
+
+/// Every separable generator's stems, added up in layer order, are
+/// `next_mixed` of a second one made alike, over 5 s at 48 kHz, within 1e-6
+/// of the signal's peak: untouched, and with its last layer at −6 dB. Not
+/// to the bit: `next_mixed` multiplies the sum of the weighed layers by the
+/// generator's gains, `(a + b + c)·g`, where the stems are each multiplied
+/// first, `a·g + b·g + c·g`, which rounds otherwise. Every stem carries
+/// power, but a layer named in [`SILENT_AT_DEFAULTS`]. Prints, per
+/// generator, the largest difference against the peak.
+#[test]
+fn stems_add_up_to_the_mixed_sound() {
+    for (name, layers, made) in separable() {
+        for last_layer_db in [0.0, -6.0] {
+            let (mut stemmed, mut whole) = (made(), made());
+            let (mut stem_mix, mut whole_mix) = (LayerMix::untouched(), LayerMix::untouched());
+            for mix in [&mut stem_mix, &mut whole_mix] {
+                mix.set(layers - 1, at(last_layer_db));
+                mix.settle();
+            }
+            let mut stems = [0.0f32; MOST_LAYERS];
+            let mut powers = [0.0f64; MOST_LAYERS];
+            let (mut peak, mut largest) = (0.0f32, 0.0f32);
+            for _ in 0..(STEM_SECONDS * SAMPLE_RATE) as usize {
+                stem_mix.advance(SAMPLE_RATE);
+                whole_mix.advance(SAMPLE_RATE);
+                assert!(stemmed.next_stems(SAMPLE_RATE, &mut stem_mix, &mut stems));
+                let expected = whole.next_mixed(SAMPLE_RATE, &mut whole_mix);
+                peak = peak.max(expected.abs());
+                largest = largest.max((added(&stems, layers) - expected).abs());
+                for (power, stem) in powers.iter_mut().zip(&stems[..layers]) {
+                    *power += (*stem as f64).powi(2);
+                }
+            }
+            println!(
+                "{name}, last layer at {last_layer_db} dB: stems off the mixed sound by \
+                 {largest:e} at most, {:.2e} of its peak {peak:.4}",
+                largest / peak
+            );
+            assert!(peak > 0.0, "{name}: silent");
+            assert!(largest <= 1e-6 * peak, "{name}: {largest} against {peak}");
+            for (layer, &power) in powers[..layers].iter().enumerate() {
+                let excused = SILENT_AT_DEFAULTS
+                    .iter()
+                    .any(|&(silent, silent_layer, _)| silent == name && silent_layer == layer);
+                assert_eq!(power == 0.0, excused, "{name} layer {layer}: power {power}");
+            }
+        }
+    }
+}
+
+/// A separable generator played whole for 1 s, then by its stems (a layer
+/// placed while it plays): from the switch on, its stems added up are the
+/// continued `next_mixed` of a twin within 1e-6 of the twin's peak, so the
+/// two paths advance it alike and the switch makes no jump. The first
+/// second, both whole, is the same bits. Prints, per generator, the largest
+/// difference after the switch.
+#[test]
+fn switching_to_stems_while_playing_continues_the_sound() {
+    let switch = SAMPLE_RATE as usize;
+    for (name, layers, made) in separable() {
+        let (mut switched, mut whole) = (made(), made());
+        let (mut switched_mix, mut whole_mix) = (LayerMix::untouched(), LayerMix::untouched());
+        let mut stems = [0.0f32; MOST_LAYERS];
+        let (mut peak, mut largest) = (0.0f32, 0.0f32);
+        for sample in 0..(STEM_SECONDS * SAMPLE_RATE) as usize {
+            switched_mix.advance(SAMPLE_RATE);
+            whole_mix.advance(SAMPLE_RATE);
+            let expected = whole.next_mixed(SAMPLE_RATE, &mut whole_mix);
+            peak = peak.max(expected.abs());
+            if sample < switch {
+                let played = switched.next_mixed(SAMPLE_RATE, &mut switched_mix);
+                assert_eq!(played.to_bits(), expected.to_bits(), "{name}");
+            } else {
+                assert!(switched.next_stems(SAMPLE_RATE, &mut switched_mix, &mut stems));
+                largest = largest.max((added(&stems, layers) - expected).abs());
+            }
+        }
+        println!(
+            "{name}: after the switch to stems, off the whole by {largest:e} at most, \
+             {:.2e} of its peak {peak:.4}",
+            largest / peak
+        );
+        assert!(largest <= 1e-6 * peak, "{name}: {largest} against {peak}");
+    }
+}
+
+/// `layers_separable` is true for exactly the generators whose `next_stems`
+/// hands their layers over, and false, with `next_stems` writing nothing,
+/// for every other: rain v2 and the river (a filter over their sum),
+/// thunder (one stream), and a noise colour with one layer. So neither side
+/// can be forgotten when a generator is added.
+#[test]
+fn separable_is_exactly_the_generators_with_stems() {
+    let mut others: Vec<(&str, Box<dyn SoundSource>)> = layered()
+        .into_iter()
+        .map(|(name, _, _, made)| (name, made()))
+        .collect();
+    others.push((
+        "thunder",
+        Box::new(crate::synth::thunder::ThunderSource::new(Vec3::ZERO, SEED)),
+    ));
+    others.push((
+        "pink noise",
+        Box::new(NoiseColourSource::new(
+            Vec3::ZERO,
+            NoiseColourSettings {
+                colour: NoiseColour::Pink,
+                master_gain: 1.0,
+            },
+            SEED,
+        )),
+    ));
+    for (name, mut generator) in others {
+        let expected = SEPARABLE.contains(&name);
+        assert_eq!(generator.layers_separable(), expected, "{name}");
+        let mut stems = [f32::NAN; MOST_LAYERS];
+        let handed = generator.next_stems(SAMPLE_RATE, &mut LayerMix::untouched(), &mut stems);
+        assert_eq!(handed, expected, "{name}");
+        if !expected {
+            assert!(stems.iter().all(|stem| stem.is_nan()), "{name} wrote stems");
+        }
+    }
+    for name in ["rain v2", "river"] {
+        assert!(!SEPARABLE.contains(&name));
+    }
 }
