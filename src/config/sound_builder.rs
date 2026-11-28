@@ -432,6 +432,7 @@ impl SoundBuilder {
                         color: layer
                             .and_then(|layer| layer.color.clone())
                             .unwrap_or_else(|| turned_layer_color(&color, index, layer_count)),
+                        own_color: layer.is_some_and(|layer| layer.color.is_some()),
                         key,
                         name,
                     }

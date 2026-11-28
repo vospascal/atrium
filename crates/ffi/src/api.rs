@@ -202,6 +202,10 @@ pub struct SoundLayer {
     /// of n by 360° · i / n, keeping saturation and lightness; the first
     /// layer the sound's colour itself).
     pub color: String,
+    /// Whether `color` is its own (`set_source_layer_color` with a colour),
+    /// not the turned default: the default can equal a colour a UI offers,
+    /// so the colour alone does not say which was chosen.
+    pub own_color: bool,
 }
 
 impl From<atrium::config::LayerDescription> for SoundLayer {
@@ -214,6 +218,7 @@ impl From<atrium::config::LayerDescription> for SoundLayer {
             mute: layer.setting.mute,
             offset: layer.place.map(|place| place.offset.into()),
             color: layer.color,
+            own_color: layer.own_color,
         }
     }
 }

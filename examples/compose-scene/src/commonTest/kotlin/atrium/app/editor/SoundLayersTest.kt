@@ -1,8 +1,11 @@
 package atrium.app.editor
 
 import atrium.engine.Position
+import atrium.engine.SoundLayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class SoundLayersTest {
     /** A layer's fader runs evenly in dB from −60 to +12, 0 dB five sixths along, and sets half dBs. */
@@ -35,5 +38,19 @@ class SoundLayersTest {
         assertEquals("1.5 m above its sound", heightFromItsSound(1.5f))
         assertEquals("0.6 m below its sound", heightFromItsSound(-.6f))
         assertEquals("At its sound's height", heightFromItsSound(.01f))
+    }
+
+    /**
+     * A swatch shows as chosen only for a colour the layer has as its own. A sound's first layer
+     * is drawn by default in its sound's colour, #ff6b35, which is also a swatch: that swatch is
+     * not chosen then, the default is. Given #ff6b35 as its own, the swatch is chosen.
+     */
+    @Test
+    fun aSwatchIsChosenOnlyForALayersOwnColour() {
+        val byDefault = SoundLayer("chords", "chords", 0f, false, false, null, "#ff6b35", false)
+        assertFalse(swatchChosen(byDefault, "#ff6b35"))
+        val chosen = byDefault.copy(ownColor = true)
+        assertTrue(swatchChosen(chosen, "#FF6B35"))
+        assertFalse(swatchChosen(chosen, "#ffc107"))
     }
 }

@@ -110,6 +110,12 @@ fn placed_layers_take_the_scenes_voices_lowest_first_in_scene_order() {
         .map(|layer| layer.color.as_str())
         .collect();
     assert_eq!(colors, ["#ff6b35", "#64ff35", "#35c9ff", "#4fc3f7"]);
+    let own: Vec<bool> = built.sources[0]
+        .layers
+        .iter()
+        .map(|layer| layer.own_color)
+        .collect();
+    assert_eq!(own, [false, false, false, true]);
     assert_eq!(built.sources[0].color, "#ff6b35");
     assert_eq!(
         turned_layer_color("#ff6b35", 3, 4),

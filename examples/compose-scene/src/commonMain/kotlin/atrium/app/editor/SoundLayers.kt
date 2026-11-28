@@ -135,7 +135,7 @@ internal fun LayerInspector(session: Session, sound: SourceDescription, layer: S
     val ring = Foreground
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         LayerColors.forEach { color ->
-            val chosen = color.equals(layer.color, ignoreCase = true)
+            val chosen = swatchChosen(layer, color)
             Canvas(Modifier.size(20.dp).clickable(role = Role.RadioButton) { session.colorLayer(sound, layer, color) }) {
                 drawCircle(parseColor(color), size.minDimension / 2f - if (chosen) 3.dp.toPx() else 1.dp.toPx())
                 if (chosen) drawCircle(ring, size.minDimension / 2f - .8.dp.toPx(), style = Stroke(1.4.dp.toPx()))
@@ -143,7 +143,7 @@ internal fun LayerInspector(session: Session, sound: SourceDescription, layer: S
         }
     }
     Spacer(Modifier.height(8.dp))
-    SmallChip("Its default colour") { session.colorLayer(sound, layer, null) }
+    SmallChip("Its default colour", selected = !layer.ownColor) { session.colorLayer(sound, layer, null) }
     Spacer(Modifier.height(22.dp))
 }
 
@@ -199,3 +199,11 @@ private fun LayerFader(session: Session, sound: SourceDescription, layer: SoundL
         modifier = Modifier.fillMaxWidth(),
     )
 }
+
+/**
+ * Whether the swatch [color] shows as the colour chosen for [layer]: only when the layer has a
+ * colour of its own and it is this one. A default can equal a swatch (a sound's first layer is
+ * drawn in its sound's colour), and then "Its default colour" is what was chosen, not the swatch.
+ */
+internal fun swatchChosen(layer: SoundLayer, color: String): Boolean =
+    layer.ownColor && color.equals(layer.color, ignoreCase = true)

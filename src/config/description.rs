@@ -118,6 +118,11 @@ pub struct LayerDescription {
     /// UI colour as `#rrggbb`: its own, else its sound's turned to a hue of
     /// its own ([`turned_layer_color`]).
     pub color: String,
+    /// Whether `color` is the layer's own, as the scene gives it, and not
+    /// its sound's turned: a UI marks which it is, and a default can equal
+    /// a colour that could have been chosen (the first layer's is its
+    /// sound's colour).
+    pub own_color: bool,
 }
 
 /// The colour layer `index` of a sound's `count` layers is drawn in when the

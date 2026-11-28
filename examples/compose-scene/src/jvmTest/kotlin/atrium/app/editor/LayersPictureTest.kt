@@ -46,7 +46,7 @@ class LayersPictureTest {
     private val wind = sound("wind", "Soft wind", "Weather", "#ef5350")
     private val rain = sound(
         "rain", "Rain on leaves", "Weather/Rain", "#ffc107",
-        listOf(SoundLayer("hiss", "hiss", 0f, false, false, null, "#ffca28"), SoundLayer("drops", "drops", -6f, false, true, null, "#ffe69c")),
+        listOf(SoundLayer("hiss", "hiss", 0f, false, false, null, "#ffca28", false), SoundLayer("drops", "drops", -6f, false, true, null, "#ffe69c", false)),
     )
     private val downpour = sound("downpour", "Downpour on the glass roof", "Weather/Rain/Heavy", "#4fc3f7")
     private val robin = sound("robin", "Robin", "Creatures/Birds", "#66bb6a")

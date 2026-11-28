@@ -212,7 +212,7 @@ class InkTest {
         description(1, spl = spl, kind = kind).let { built -> built.copy(sources = built.sources.map { it.copy(layers = layers.toList(), layersSeparable = true) }) }
 
     private fun layer(key: String, color: String, offset: Position? = null, mute: Boolean = false, solo: Boolean = false) =
-        SoundLayer(key, key, 0f, solo, mute, offset, color)
+        SoundLayer(key, key, 0f, solo, mute, offset, color, false)
 
     /** The sound's own formula, as [plumesFor] had it for one plume: 20 dB SPL faint, 65 dense. */
     private fun soundStrength(level: Float) = ((level - 20f) / 45f).coerceIn(.06f, 1f)

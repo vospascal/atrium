@@ -23,7 +23,7 @@ class LayerMarkersTest {
     private val foreground = Color.Black
 
     private fun layer(key: String, offset: Position? = null, mute: Boolean = false, solo: Boolean = false, color: String = "#4fc3f7") =
-        SoundLayer(key, key, 0f, solo, mute, offset, color)
+        SoundLayer(key, key, 0f, solo, mute, offset, color, false)
 
     private fun sound(id: String, slot: Int, layers: List<SoundLayer>) = SourceDescription(
         id, slot.toUShort(), 360f, -60f, id, null, "#ff6b35", Position(0f, 0f, 0f), 65f, 1f, EmitterKind.OBJECT, null, 0f, 360f,

@@ -94,10 +94,10 @@ class LayerPlacesPictureTest {
         "pad", 0u, 360f, -60f, "Calm 2", "Recipes", "#ff6b35", Position(0f, 2f, 1.2f), 55f, 1f, EmitterKind.OBJECT, null, 0f, 360f,
         Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(),
         listOf(
-            SoundLayer("chords", "chords", 0f, false, false, null, "#ff6b35"),
-            SoundLayer("colour", "colour", 0f, false, false, Position(0f, 0f, 1.5f), "#ff9d75"),
-            SoundLayer("pings", "pings", 0f, false, false, Position(-2f, -.5f, 0f), "#ffc107"),
-            SoundLayer("swoosh", "swoosh", -3f, false, false, Position(1.2f, -2.6f, .6f), "#ce93d8"),
+            SoundLayer("chords", "chords", 0f, false, false, null, "#ff6b35", false),
+            SoundLayer("colour", "colour", 0f, false, false, Position(0f, 0f, 1.5f), "#ff9d75", false),
+            SoundLayer("pings", "pings", 0f, false, false, Position(-2f, -.5f, 0f), "#ffc107", false),
+            SoundLayer("swoosh", "swoosh", -3f, false, false, Position(1.2f, -2.6f, .6f), "#ce93d8", false),
         ),
         true,
     )
@@ -108,7 +108,7 @@ class LayerPlacesPictureTest {
     private val river = SourceDescription(
         "river", 2u, 360f, -60f, "River", "Water", "#26c6da", Position(-4f, -3f, 0f), 50f, 1f, EmitterKind.OBJECT, null, 0f, 360f,
         Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(),
-        listOf(SoundLayer("rush", "rush", 0f, false, false, null, "#26c6da"), SoundLayer("babble", "babble", 0f, false, false, null, "#7dd9e6")),
+        listOf(SoundLayer("rush", "rush", 0f, false, false, null, "#26c6da", false), SoundLayer("babble", "babble", 0f, false, false, null, "#7dd9e6", false)),
         false,
     )
     private val described = SceneDescription(SceneKind.LISTENING, null, 6f, 4f, 20f, 50f, listener, listOf(calm, air, river), emptyList())

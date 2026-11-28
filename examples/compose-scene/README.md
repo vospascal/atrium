@@ -248,7 +248,9 @@ dragged from there; a placed layer says where it is in a few words ("2.1 m W · 
 recording) says so in one line instead. A layer selected on its own, in the layers list or on the
 map, has an inspector of its own: its level, its place (where it is from its sound and how far
 above or below it, with Place apart or Back to the sound) and its colour, the same ten swatches
-as a sound's and **Its default colour**, which goes back to the colour the engine gives it: its
+as a sound's and **Its default colour**, which goes back to the colour the engine gives it (a
+swatch shows as chosen only for a colour the layer has as its own, `SoundLayer.ownColor`, since a
+default can equal a swatch: a sound's first layer is drawn in its sound's colour): its
 sound's colour turned round the colour wheel by 360° · i / n for layer i of n, so each layer of a
 sound has a hue of its own. Its
 height is shown and not set, as a sound's is. Each of these is one step to undo ("Place layer ·
@@ -288,13 +290,11 @@ program argument.
 
 - **Layers placed apart are verified by tests and rendered pictures, not by hand.** The map's
   drag of a layer is tested with synthetic pointer events over the drawn map and an engine that
-  records the calls; no one has yet dragged a layer in the running app or listened to one moved.
+  records the calls; Pascal dragged layers and folders in the running app on 2026-11-29 and all of
+  it worked.
   A layer placed apart of an ambient sound is heard, and drawn, as a point at its place, not all
   round. The river's and rain v2's layers cannot be placed apart (their layers meet in filters,
-  not gains), and a recording has none. Which of the ten swatches a layer shows as chosen is read
-  from its colour, so a layer still in its default colour shows the swatch of that colour as chosen
-  when it is one of the ten (a sound's first layer, whose default is the sound's colour): the
-  description does not say whether a colour is the layer's own. A layer's height above its sound
+  not gains), and a recording has none. A layer's height above its sound
   is kept from the scene file and by drags; the app does not set it.
 - **A quiet layer is drawn louder than it is heard, on purpose.** Drawn at its share of the
   sound's power, a layer took 10·log10 p off its sound's level and released p of its ink: in

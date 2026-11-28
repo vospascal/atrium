@@ -274,12 +274,13 @@ impl Engine {
 pub(super) fn color_layers(source: &mut SourceDescription, entity: &Entity) {
     let count = source.layers.len();
     for (index, layer) in source.layers.iter_mut().enumerate() {
-        layer.color = entity
+        let own = entity
             .sound
             .layers
             .get(&layer.key)
-            .and_then(|own| own.color.clone())
-            .unwrap_or_else(|| turned_layer_color(&source.color, index, count));
+            .and_then(|own| own.color.clone());
+        layer.own_color = own.is_some();
+        layer.color = own.unwrap_or_else(|| turned_layer_color(&source.color, index, count));
     }
 }
 
@@ -632,12 +633,17 @@ mod tests {
             colors(&engine),
             ["#ff6b35", "#64ff35", "#35c9ff", "#d035ff"]
         );
+        let pings_own = |engine: &Engine| layers_of(engine, pad.slot)[2].own_color;
+        assert!(layers_of(&engine, pad.slot)
+            .iter()
+            .all(|layer| !layer.own_color));
 
         engine.remember("Colour".into());
         engine
             .set_source_layer_color(pad.slot, "pings".into(), Some("#4fc3f7".into()))
             .expect("coloured");
         assert_eq!(colors(&engine)[2], "#4fc3f7");
+        assert!(pings_own(&engine));
         assert_eq!(
             kept_layer(&engine, pad.slot, "pings").and_then(|layer| layer.color),
             Some("#4fc3f7".into())
@@ -652,12 +658,15 @@ mod tests {
             .set_source_layer_color(pad.slot, "pings".into(), None)
             .expect("cleared");
         assert_eq!(colors(&engine)[2], "#35c9ff");
+        assert!(!pings_own(&engine));
         assert_eq!(kept_layer(&engine, pad.slot, "pings"), None);
 
         assert!(engine.undo().expect("undo"));
         assert_eq!(colors(&engine)[2], "#4fc3f7");
+        assert!(pings_own(&engine));
         assert!(engine.undo().expect("undo"));
         assert_eq!(colors(&engine)[2], "#35c9ff");
+        assert!(!pings_own(&engine));
         assert!(engine.redo().expect("redo"));
         assert_eq!(colors(&engine)[2], "#4fc3f7");
 

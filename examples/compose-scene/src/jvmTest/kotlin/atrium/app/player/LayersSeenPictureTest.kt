@@ -138,10 +138,10 @@ class LayersSeenPictureTest {
             "pad", 0u, 360f, -60f, "Calm 2", "Recipes", "#ff6b35", soundAt, 55f, 1f, EmitterKind.FIELD, null, 0f, 360f,
             Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(),
             listOf(
-                SoundLayer("chords", "chords", 0f, false, false, null, layerColors[0]),
-                SoundLayer("colour", "colour", 0f, false, false, Position(0f, 0f, 1.5f), layerColors[1]),
-                SoundLayer("pings", "pings", 0f, false, false, Position(-2f, -.5f, 0f), layerColors[2]),
-                SoundLayer("swoosh", "swoosh", 0f, false, false, Position(1.2f, -2.6f, .6f), layerColors[3]),
+                SoundLayer("chords", "chords", 0f, false, false, null, layerColors[0], false),
+                SoundLayer("colour", "colour", 0f, false, false, Position(0f, 0f, 1.5f), layerColors[1], false),
+                SoundLayer("pings", "pings", 0f, false, false, Position(-2f, -.5f, 0f), layerColors[2], false),
+                SoundLayer("swoosh", "swoosh", 0f, false, false, Position(1.2f, -2.6f, .6f), layerColors[3], false),
             ),
             true,
         )
