@@ -20,11 +20,32 @@ internal fun pickMarker(markers: List<Marker>, view: TopDown, at: Offset, densit
     return index?.let { markers[it] }
 }
 
-/** What a click at [at] in [view] lands on: the listener at [listenerAt], a sound's id, or null for the ground. */
-internal fun clickedAt(view: TopDown, at: Offset, density: Float, markers: List<Marker>, listenerAt: Point): String? {
+/**
+ * Where [layer] is drawn and picked in [view]: at its place, or, when that is on its sound's dot
+ * (a layer straight above or below its sound, which a map from above cannot tell apart), just
+ * above the dot for a layer above its sound and just below for one beneath, so the sound and the
+ * layer can each be seen and picked.
+ */
+internal fun layerOnScreen(layer: LayerMarker, view: TopDown, density: Float): Offset {
+    val at = view.toScreen(layer.offset)
+    val sound = view.toScreen(layer.anchor)
+    if ((at - sound).getDistance() >= StackedWithin * density) return at
+    return Offset(sound.x, sound.y + (if (layer.up < 0f) StackedLift else -StackedLift) * density)
+}
+
+/** The placed layer a pointer at [at] in [view] picks among [layers], if any: they are small, so it has to be nearer. */
+internal fun pickLayer(layers: List<LayerMarker>, view: TopDown, at: Offset, density: Float): LayerMarker? =
+    nearestWithin(layers.map { layerOnScreen(it, view, density) }, at, LayerPickRadius * density)?.let { layers[it] }
+
+/**
+ * What a click at [at] in [view] lands on: the listener at [listenerAt], a placed layer's id
+ * ([layerId]), a sound's id, or null for the ground.
+ */
+internal fun clickedAt(view: TopDown, at: Offset, density: Float, markers: List<Marker>, layers: List<LayerMarker>, listenerAt: Point): String? {
     val onListener = (view.toScreen(listenerAt) - at).getDistance() <= PickRadius * density
     // The listener lies on top: a sound over it, or an ambient one anchored at it, never hides it.
-    return if (onListener) ListenerId else pickMarker(markers, view, at, density)?.id
+    // A layer is drawn over the sounds, so it is picked before them.
+    return if (onListener) ListenerId else (pickLayer(layers, view, at, density)?.id ?: pickMarker(markers, view, at, density)?.id)
 }
 
 /** What a drag takes hold of where it starts. */
@@ -41,19 +62,23 @@ internal sealed interface Grab {
     /** A sound: the drag moves it, with every other selected sound. */
     data class Sound(val marker: Marker) : Grab
 
+    /** A placed layer: the drag moves it alone, away from or toward its sound. */
+    data class Layer(val marker: LayerMarker) : Grab
+
     /** Empty ground: the drag moves the view. */
     data object Ground : Grab
 }
 
 /**
- * What a drag that starts at [at] in [view] takes hold of, with [selection] selected and the
- * listener at [listenerAt] facing [listenerFacing].
+ * What a drag that starts at [at] in [view] takes hold of among the sounds' [markers] and the
+ * placed [layers], with [selection] selected and the listener at [listenerAt] facing [listenerFacing].
  */
 internal fun grabAt(
     view: TopDown,
     at: Offset,
     density: Float,
     markers: List<Marker>,
+    layers: List<LayerMarker>,
     selection: Selection,
     listenerAt: Point,
     listenerFacing: Float,
@@ -72,6 +97,7 @@ internal fun grabAt(
     }
     // The listener before any sound, as it is drawn: on top.
     if ((listenerOnScreen - at).getDistance() <= PickRadius * density) return Grab.Listener
+    pickLayer(layers, view, at, density)?.let { return Grab.Layer(it) }
     return pickMarker(markers, view, at, density)?.let { Grab.Sound(it) } ?: Grab.Ground
 }
 
@@ -94,6 +120,15 @@ private const val ZoomPerNotch = 1.12f
 
 /** How close to a sound a click or the start of a drag has to be (dp). */
 private const val PickRadius = 20f
+
+/** A layer drawn nearer its sound's dot than this is drawn above or below the dot instead (dp). */
+private const val StackedWithin = 10f
+
+/** How far above or below its sound's dot such a layer is drawn (dp): clear of the sound's pick and its name. */
+private const val StackedLift = 22f
+
+/** How close to a placed layer a click or the start of a drag has to be (dp): less than a sound, so a layer on its sound leaves the sound around it to be picked. */
+private const val LayerPickRadius = 12f
 
 /** How close to a facing handle a drag has to start to grab it (dp). */
 private const val HandleRadius = 16f

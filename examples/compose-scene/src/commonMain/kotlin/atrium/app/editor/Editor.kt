@@ -53,7 +53,7 @@ import atrium.app.ui.PlayerTheme
 import atrium.app.ui.ScrollArea
 import atrium.app.session.Session
 import atrium.app.ui.Splitter
-import atrium.app.ink.plumesFor
+import atrium.app.ink.inksFor
 
 /**
  * The editor for the playing scene, in the player's paper style. In a wide
@@ -114,11 +114,11 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
             // loop's quiet stretches and a voice resting between takes draw nothing; and nothing while paused,
             // when the last report would otherwise keep showing what sounded before the pause.
             val resting = session.telemetry?.sources.orEmpty().filter { it.take == null }.map { it.slot }.toSet()
-            val strengths = plumesFor(scene, session.description, session.telemetry).mapIndexed { index, plume ->
+            val strengths = inksFor(scene, session.description, session.telemetry).mapIndexed { index, ink ->
                 when {
                     session.paused -> 0f
                     session.description?.sources?.getOrNull(index)?.slot in resting -> 0f
-                    else -> plume.signal?.strength ?: plume.strength
+                    else -> ink.plume.signal?.strength ?: ink.plume.strength
                 }
             }
             val sounds = session.description?.sources.orEmpty()
@@ -131,6 +131,9 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                 picked = Selection()
             }
             val duplicateChosen: () -> Unit = { session.duplicate(chosen) { ids -> picked = Selection(ids) } }
+            // How the Layers panel shows this scene's folders, kept while the app runs.
+            val folders = workspace.layersOf(scene.path)
+            val newFolder = { makeFolder(folders, sounds, selection) }
             val playInStepChosen: (() -> Unit)? = inStep(selection, sounds)?.let { step -> { session.playInStep(step.anchor, step.joining) } }
             val heardAlone = rememberUpdatedState(chosen.map { it.id }.toSet())
             BoxWithConstraints(
@@ -184,13 +187,13 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                                                 panel = Panel.Layers
                                             })
                                             Panel.History -> HistoryPanel(session)
-                                            else -> Layers(session, strengths, selection, onSelection)
+                                            else -> Layers(session, strengths, selection, onSelection, folders, onTyping = { typing = it })
                                         }
                                         Spacer(Modifier.height(24.dp))
                                     }
                                     if (list == Panel.Layers) {
                                         Rule()
-                                        LayerActions(canChange = chosen.isNotEmpty(), onAdd = { panel = Panel.Library }, onDuplicate = duplicateChosen, onPlayInStep = playInStepChosen, onDelete = deleteChosen)
+                                        LayerActions(canChange = chosen.isNotEmpty(), onNewFolder = newFolder, onAdd = { panel = Panel.Library }, onDuplicate = duplicateChosen, onPlayInStep = playInStepChosen, onDelete = deleteChosen)
                                     }
                                 }
                                 Splitter(acrossWidth = true) { workspace.leftWidth += it }
@@ -215,11 +218,11 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                         when (panel) {
                             Panel.Layers -> {
                                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                                    Layers(session, strengths, selection, onSelection)
+                                    Layers(session, strengths, selection, onSelection, folders, onTyping = { typing = it })
                                     Spacer(Modifier.height(24.dp))
                                 }
                                 Rule()
-                                LayerActions(canChange = chosen.isNotEmpty(), onAdd = { panel = Panel.Library }, onDuplicate = duplicateChosen, onPlayInStep = playInStepChosen, onDelete = deleteChosen)
+                                LayerActions(canChange = chosen.isNotEmpty(), onNewFolder = newFolder, onAdd = { panel = Panel.Library }, onDuplicate = duplicateChosen, onPlayInStep = playInStepChosen, onDelete = deleteChosen)
                             }
                             Panel.Library -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                                 Library(session, workspace, carry, onTyping = { typing = it }, onAdded = { id ->

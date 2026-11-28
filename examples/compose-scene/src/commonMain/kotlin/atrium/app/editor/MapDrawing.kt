@@ -6,8 +6,14 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.sp
 import atrium.engine.Position
@@ -225,12 +231,65 @@ private fun DrawScope.drawName(marker: Marker, at: Offset, colors: PlayerColors,
         TextStyle(color = if (marker.silent) colors.muted else colors.foreground, fontSize = 13.sp),
     )
     val left = at + Offset(density * (if (selected) 16f else 11f), -name.size.height / 2f)
-    drawText(name, topLeft = left)
+    drawEdgedText(name, left, colors)
     if (marker.height > HeightWorthSaying) {
         val height = text.measure("${oneDecimal(marker.height)} m up", TextStyle(color = colors.muted, fontSize = 11.sp))
-        drawText(height, topLeft = left + Offset(0f, name.size.height.toFloat() - density * 1f))
+        drawEdgedText(height, left + Offset(0f, name.size.height.toFloat() - density * 1f), colors)
     }
 }
+
+/** The thin line that joins a placed layer drawn at [at] to its sound's marker at [anchor], drawn under both. */
+internal fun DrawScope.drawLayerLink(at: Offset, anchor: Offset, layer: LayerMarker) {
+    drawLine(layer.color.copy(alpha = if (layer.silent) .25f else .5f), anchor, at, strokeWidth = density * 1f)
+}
+
+/**
+ * A placed layer drawn at [at]: a dot smaller than a sound's, ringed while selected, hollow while
+ * not heard, with its name beside it in smaller type and, like a sound, its height when it is up
+ * off the ground and not at its sound's height, on one line. The name goes on the side away from its sound ([anchor], on
+ * screen), so it does not run into the sound's own name; it is edged in the backdrop colour, so a
+ * line passing under it does not cross it out.
+ */
+internal fun DrawScope.drawLayerPoint(at: Offset, anchor: Offset, layer: LayerMarker, colors: PlayerColors, text: TextMeasurer, selected: Boolean) {
+    if (selected) drawCircle(colors.foreground, density * 8f, at, style = Stroke(width = density * 1.4f))
+    if (layer.silent) {
+        drawCircle(colors.backdrop, density * LayerDot, at)
+        drawCircle(layer.color, density * LayerDot, at, style = Stroke(width = density * 1.3f))
+    } else {
+        drawCircle(colors.backdrop, density * (LayerDot + 1.2f), at)
+        drawCircle(layer.color, density * LayerDot, at)
+    }
+    fun label(nameColor: Color, heightColor: Color) = text.measure(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = nameColor, fontSize = 12.sp)) { append(layer.name) }
+            if (layer.height > HeightWorthSaying && kotlin.math.abs(layer.up) > HeightWorthSaying) withStyle(SpanStyle(color = heightColor, fontSize = 11.sp)) { append("  ${oneDecimal(layer.height)} m up") }
+        },
+    )
+    val measured = label(if (layer.silent) colors.muted else colors.foreground, colors.muted)
+    val gap = density * (if (selected) 12f else 8f)
+    val leftward = at.x < anchor.x - density * LabelSideWithin
+    val topLeft = Offset(if (leftward) at.x - gap - measured.size.width else at.x + gap, at.y - measured.size.height / 2f)
+    drawEdgedText(measured, topLeft, colors, edge = label(colors.backdrop, colors.backdrop))
+}
+
+/**
+ * A label edged in the backdrop colour, so a line or a ring under it does not run through its
+ * letters. [edge] is the label laid out in the backdrop colour, for one whose spans carry their
+ * own colours.
+ */
+internal fun DrawScope.drawEdgedText(measured: TextLayoutResult, topLeft: Offset, colors: PlayerColors, edge: TextLayoutResult = measured) {
+    drawText(edge, colors.backdrop, topLeft, drawStyle = Stroke(width = density * LabelEdge, join = StrokeJoin.Round))
+    drawText(measured, topLeft = topLeft)
+}
+
+/** How wide the backdrop edge round a map label is (dp): enough to fill the gaps between its letters. */
+private const val LabelEdge = 5f
+
+/** A layer more than this to the left of its sound on screen has its name on its left (dp). */
+private const val LabelSideWithin = 3f
+
+/** A placed layer's dot (dp): smaller than a sound's 6. */
+private const val LayerDot = 4f
 
 /** The selected sound's distance and bearing, on a dashed line from the listener. */
 internal fun DrawScope.drawBearingLine(centre: Offset, at: Offset, offset: Point, colors: PlayerColors, text: TextMeasurer) {

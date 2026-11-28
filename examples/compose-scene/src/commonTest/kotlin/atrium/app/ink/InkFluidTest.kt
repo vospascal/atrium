@@ -103,4 +103,38 @@ class InkFluidTest {
         assertEquals(3, InkLayer.Veil.dyeDetail(1727f, 68))
         assertEquals(2, InkLayer.Cover.dyeDetail(1727f, 112))
     }
+
+    /**
+     * A sound drawn as its four layers rising from one spot, each with a quarter of its power,
+     * releases about the ink it did as one plume, not four times as much; each layer is drawn a
+     * little fainter than the whole (6 dB less) so the total is a little under.
+     */
+    @Test
+    fun layersRisingFromOneSpotReleaseAboutWhatTheirSoundDid() {
+        val whole = water().apply { run(3f) { listOf(east) } }.totalInk()
+        val quarter = east.copy(strength = 1f - 6f / 45f, share = .25f)
+        val layered = water().apply { run(3f) { List(4) { quarter } } }.totalInk()
+        assertTrue(layered in whole * .6f..whole * 1.05f, "four layers released $layered against the sound's $whole")
+        val unshared = water().apply { run(3f) { List(4) { quarter.copy(share = 1f) } } }.totalInk()
+        assertTrue(unshared > whole * 2f, "without the share they would release $unshared")
+    }
+
+    /** The water takes every plume of 16 sounds drawn layer by layer, not only the first 16. */
+    @Test
+    fun theWaterTakesEveryLayerOfSixteenSounds() {
+        val water = water()
+        val plumes = List(80) { index -> if (index == 79) east else east.copy(strength = 0f) }
+        water.run(.5f) { plumes }
+        assertTrue(water.totalInk() > 0f, "the 80th plume released ink")
+    }
+
+    /** A wind of five layers sharing its five inlets releases about the ink the wind did as one fan. */
+    @Test
+    fun layersTakingTurnsAtAFanReleaseWhatTheFanDid() {
+        fun fluid() = InkFluid(36, 36, reach = 13f, detail = 1, layer = InkLayer.Veil)
+        val fan = east.copy(extent = PlumeExtent.Fan)
+        val whole = fluid().apply { run(3f) { listOf(fan) } }.totalInk()
+        val layered = fluid().apply { run(3f) { List(5) { fan.copy(share = .2f, turn = it, turns = 5) } } }.totalInk()
+        assertTrue(layered in whole * .75f..whole * 1.25f, "five layers released $layered against the wind's $whole")
+    }
 }

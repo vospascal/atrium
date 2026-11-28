@@ -33,7 +33,7 @@ import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.session.Session
 import atrium.app.ui.Wordmark
-import atrium.app.ink.plumesFor
+import atrium.app.ink.inksFor
 
 internal enum class PlayerView(val label: String, val inkStyle: InkStyle? = null) {
     Zen2("Zen 2", InkStyle.Layered),
@@ -57,7 +57,8 @@ internal fun NowPlaying(
     val telemetry = if (active) session.telemetry else null
     // Pausing cuts off the sources while the pigment already in the water can fade.
     val playing = active && session.engine != null
-    val plumes = plumesFor(scene, description, telemetry)
+    val inks = inksFor(scene, description, telemetry)
+    val plumes = inks.flatMap { it.plumes }
 
     Box(Modifier.fillMaxSize()) {
         val style = view.inkStyle
@@ -74,7 +75,7 @@ internal fun NowPlaying(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (view == PlayerView.Map) {
                     SceneMap(
-                        scene, description, telemetry, plumes,
+                        telemetry, inks,
                         Modifier.fillMaxSize().padding(top = 120.dp, bottom = 260.dp),
                     )
                 }

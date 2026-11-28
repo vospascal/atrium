@@ -2,7 +2,11 @@ package atrium.app.editor
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,37 +14,142 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import atrium.engine.SoundLayer
 import atrium.engine.SourceDescription
+import atrium.engine.SourceSignal
+import atrium.app.ui.Backdrop
 import atrium.app.ui.Foreground
 import atrium.app.ui.Hairline
 import atrium.app.ink.LocalInkTint
 import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
+import atrium.app.session.LayerMix
 import atrium.app.session.Session
+import atrium.app.session.outlineOf
 import atrium.app.ui.listRow
 import atrium.app.ink.parseColor
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
- * The sounds of the playing scene as layers, in their groups. The ear in
- * front of a layer silences it and brings it back, the way the eye in a layer
- * list hides a layer; a group's ear does it for the whole group. A click
- * selects a layer, and with Shift or ⌘ held adds it to the others.
+ * How the Layers panel shows one scene's tree, kept by [Workspace.layersOf]: which folders are
+ * [folded] (by [LayerFolder.key]), which sounds show their layers ([openSounds], by id), the
+ * folders [made] here that may hold nothing yet, the folder last [clicked] (where New folder
+ * goes, see [newFolderParent]) and the one whose name is being typed ([renaming]).
+ */
+@Stable
+internal class LayerTreeState {
+    var folded by mutableStateOf(emptySet<String>())
+        private set
+    var openSounds by mutableStateOf(emptySet<String>())
+        private set
+    var made by mutableStateOf(emptyList<List<String>>())
+        private set
+    var clicked by mutableStateOf<List<String>?>(null)
+    var renaming by mutableStateOf<List<String>?>(null)
+
+    fun toggleFolded(key: String) {
+        folded = if (key in folded) folded - key else folded + key
+    }
+
+    fun toggleOpen(id: String) {
+        openSounds = if (id in openSounds) openSounds - id else openSounds + id
+    }
+
+    /** Make an empty folder at [path], open the folders around it, and start typing its name. */
+    fun make(path: List<String>) {
+        made = made + listOf(path)
+        folded = folded - (1 until path.size).map { path.take(it).joinToString("/") }.toSet()
+        renaming = path
+    }
+
+    /** After [move]: what was folded, made or last clicked goes with its folder. */
+    fun moved(move: FolderMove) {
+        made = movedFolders(made, move)
+        folded = folded.mapNotNull { key ->
+            if (key.isEmpty()) return@mapNotNull key
+            val path = folderPath(key)
+            (move.applyTo(path) ?: path).takeIf { it.isNotEmpty() }?.joinToString("/")
+        }.toSet()
+        clicked = clicked?.let { move.applyTo(it) ?: it }?.takeIf { it.isNotEmpty() }
+        renaming = null
+    }
+}
+
+/**
+ * Make a folder with New folder: inside the folder last clicked while its sounds are what is
+ * selected, otherwise at the top. It holds nothing until a sound is dragged into it, so it lives
+ * only in the app until then; its name is ready to be typed.
+ */
+internal fun makeFolder(state: LayerTreeState, sounds: List<SourceDescription>, selection: Selection) {
+    val tree = layerTree(sounds, { it.group }, state.made)
+    state.make(newFolderPath(tree, newFolderParent(tree, state.clicked, selection) { it.id }))
+}
+
+/**
+ * Each of a sound's [count] layers as its meter in the Layers panel shows it, 0 to 1, on the
+ * scale of the layer's sub-lane in the tracks: nothing while the sound is [silent] (paused,
+ * silenced or resting between takes), and nothing for a layer [signal] does not report.
+ */
+internal fun layerMeters(count: Int, signal: SourceSignal?, silent: Boolean): List<Float> =
+    List(count) { index -> if (silent) 0f else signal?.layerRms?.getOrNull(index)?.let(::outlineOf) ?: 0f }
+
+/**
+ * The sounds of the playing scene as layers, in their folders (see [layerTree]). The ear in
+ * front of a layer silences it and brings it back, the way the eye in a layer list hides a
+ * layer; a folder's ear does it for everything under it. A click selects a layer, and with
+ * Shift or ⌘ held adds it to the others; a click on a folder's name selects everything under it.
+ * A click on one of a sound's own layers selects that layer alone (see [Selection]).
+ * Folders fold with the triangle, and a sound with layers of its own unfolds to them. A row
+ * dragged onto a folder moves it there, and a folder's heading dragged onto another moves the
+ * folder; a double click on a folder's name renames it.
  *
- * [strengths] is how strongly each sound reaches the listener right now, from
- * 0 to 1, in the order the scene lists its sounds.
+ * [strengths] is how strongly each sound reaches the listener right now, from 0 to 1, in the
+ * order the scene lists its sounds. [onTyping] tells the editor while a folder's name is typed,
+ * so a space typed there stays a space.
  */
 @Composable
 internal fun Layers(
@@ -48,80 +157,455 @@ internal fun Layers(
     strengths: List<Float>,
     selection: Selection,
     onSelection: (Selection) -> Unit,
+    state: LayerTreeState,
+    onTyping: (Boolean) -> Unit,
 ) {
     val sounds = session.description?.sources.orEmpty()
-    val keys = remember { HeldKeys() }
+    val voices = session.telemetry?.sources.orEmpty()
     val mix = session.mix
-    var row = 0
-    groupedInSceneOrder(sounds.withIndex().toList()) { it.value.group }.forEach { (group, members) ->
-        val ids = members.map { it.value.id }
-        Row(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 14.dp, top = 12.dp, bottom = 1.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Ear(hearing = !mix.muted.containsAll(ids), Muted, size = CompactEar) { session.mix(mix.toggleMuteAll(ids)) }
-            Spacer(Modifier.width(6.dp))
-            PaperText(group.uppercase(), 11, Muted, FontWeight.SemiBold, spacing = 1.5f, singleLine = true)
-        }
-        members.forEach { (index, sound) ->
-            LayerRow(
-                row++,
-                sound,
-                strength = if (mix.silences(sound.id)) 0f else strengths.getOrElse(index) { 0f },
-                hearing = !mix.silences(sound.id),
-                selected = sound.id in selection,
-                onEar = { session.mix(mix.toggleMute(sound.id)) },
-                onSelect = { onSelection(selection.clickedInList(sound.id, keys.adding)) },
-                modifier = keys.watch,
+    val meters = sounds.associate { sound ->
+        val voice = voices.firstOrNull { it.slot == sound.slot }
+        // As the sound's own meter: nothing while paused, silenced or resting between takes.
+        val silent = session.paused || mix.silences(sound.id) || voice?.take == null
+        sound.id to layerMeters(sound.layers.size, voice?.signal, silent)
+    }
+    LayerTreeList(
+        sounds, strengths, meters, mix, selection, state,
+        onSelection = onSelection,
+        onMix = { session.mix(it) },
+        onLayerMute = { sound, layer -> session.layer(sound, layer, layer.levelDb, layer.solo, !layer.mute) },
+        onRegroup = session::regroup,
+        onTyping = onTyping,
+    )
+}
+
+/**
+ * The tree of [Layers] from what it shows: [layerLevels] are each sound's [layerMeters] by its
+ * id. Every change goes out through the callbacks; [onRegroup] gets the new groups a drag or a
+ * rename gives, as one step with its label.
+ */
+@Composable
+internal fun LayerTreeList(
+    sounds: List<SourceDescription>,
+    strengths: List<Float>,
+    layerLevels: Map<String, List<Float>>,
+    mix: LayerMix,
+    selection: Selection,
+    state: LayerTreeState,
+    onSelection: (Selection) -> Unit,
+    onMix: (LayerMix) -> Unit,
+    onLayerMute: (SourceDescription, SoundLayer) -> Unit,
+    onRegroup: (label: String, changes: List<Pair<SourceDescription, String?>>) -> Unit,
+    onTyping: (Boolean) -> Unit,
+) {
+    val keys = remember { HeldKeys() }
+    val carry = remember { Carry<LayerDrag>() }
+    val tree = layerTree(sounds, { it.group }, state.made)
+    val lines = layerLines(tree, state.folded, state.openSounds, { it.id }, { it.layers.size })
+    val strengthOf = sounds.withIndex().associate { (index, sound) -> sound.id to strengths.getOrElse(index) { 0f } }
+    // Where each line lies in the window, by its place in [lines], so a drag can say where it would land.
+    val placed = remember { mutableStateMapOf<Int, Rect>() }
+    val doubleClick = LocalViewConfiguration.current.doubleTapTimeoutMillis
+    var lastClick by remember { mutableStateOf<Pair<List<String>, TimeMark>?>(null) }
+
+    fun drop(dragged: LayerDrag, over: LayerFolder<SourceDescription>) {
+        when (dragged) {
+            is LayerDrag.Sounds -> onRegroup(
+                "Move to folder · ${if (over.path.isEmpty()) UngroupedLayers else over.name}",
+                droppedInto(sounds.filter { it.id in dragged.ids }, { it.group }, over.path),
             )
+            is LayerDrag.Folder -> {
+                val move = folderDropped(dragged.path, over.path) ?: return
+                onRegroup("Move folder · ${dragged.path.last()}", regrouped(sounds, { it.group }, move))
+                state.moved(move)
+            }
+        }
+    }
+
+    fun rename(folder: LayerFolder<SourceDescription>, name: String) {
+        state.renaming = null
+        val move = folderRenamed(folder.path, name) ?: return
+        onRegroup("Rename folder · ${folder.name}", regrouped(sounds, { it.group }, move))
+        state.moved(move)
+    }
+
+    fun clickFolder(folder: LayerFolder<SourceDescription>, held: List<String>) {
+        val previous = lastClick
+        val again = previous != null && previous.first == folder.path && previous.second.elapsedNow().inWholeMilliseconds < doubleClick
+        lastClick = folder.path to TimeSource.Monotonic.markNow()
+        // The first click of a double click has selected the folder already; the second names it.
+        if (again && !keys.adding && !folder.other) {
+            state.renaming = folder.path
+            lastClick = null
+            return
+        }
+        onSelection(selection.clickedFolder(held, keys.adding))
+        state.clicked = if (folder.other) null else folder.path
+    }
+
+    // In the narrowest panel the meters give way, so a name three folders deep still reads.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth < NarrowPanel) NarrowColumns else WideColumns
+        Column(Modifier.fillMaxWidth()) {
+            var row = 0
+            lines.forEachIndexed { index, line ->
+                val target = Modifier
+                    .onGloballyPositioned { placed[index] = it.boundsInRoot() }
+                    .carryTarget(carry) { dragged, _ -> drop(dragged, line.dropInto) }
+                when (line) {
+                    is FolderLine -> {
+                        val folder = line.folder
+                        val held = folder.sounds.map { it.id }
+                        val renaming = !folder.other && state.renaming == folder.path
+                        if (line.depth == 0) Spacer(Modifier.height(8.dp))
+                        FolderHeading(
+                            line,
+                            columns,
+                            hearing = held.isEmpty() || !mix.muted.containsAll(held),
+                            selected = selection.holdsAll(held) || (held.isEmpty() && selection.ids.isEmpty() && state.clicked == folder.path),
+                            renaming = renaming,
+                            onEar = { onMix(mix.toggleMuteAll(held)) },
+                            onFold = { state.toggleFolded(folder.key) },
+                            onClick = { clickFolder(folder, held) },
+                            onRename = { rename(folder, it) },
+                            onStopRenaming = { state.renaming = null },
+                            onTyping = onTyping,
+                            modifier = keys.watch.then(target)
+                                .then(if (folder.other || renaming) Modifier else Modifier.carrySource(carry, LayerDrag.Folder(folder.path))),
+                        )
+                    }
+                    is SoundLine -> {
+                        val sound = line.sound
+                        val carried = selection.grabbed(sound.id).ids.filter { it != ListenerId }
+                        SoundRow(
+                            row++,
+                            line,
+                            columns,
+                            strength = if (mix.silences(sound.id)) 0f else strengthOf[sound.id] ?: 0f,
+                            hearing = !mix.silences(sound.id),
+                            selected = sound.id in selection,
+                            onEar = { onMix(mix.toggleMute(sound.id)) },
+                            onFold = { state.toggleOpen(sound.id) },
+                            onSelect = { onSelection(selection.clickedInList(sound.id, keys.adding)) },
+                            modifier = keys.watch.then(target)
+                                .carrySource(carry, LayerDrag.Sounds(carried, if (carried.size == 1) sound.name else "${carried.size} sounds")),
+                        )
+                    }
+                    is SoundLayerLine -> {
+                        val layer = line.sound.layers[line.index]
+                        val id = layerId(line.sound.id, layer.key)
+                        LayerOfSoundRow(
+                            row++,
+                            line.depth,
+                            columns,
+                            layer,
+                            level = layerLevels[line.sound.id]?.getOrNull(line.index) ?: 0f,
+                            selected = id in selection,
+                            onEar = { onLayerMute(line.sound, layer) },
+                            onSelect = { onSelection(selection.clickedInList(id, keys.adding)) },
+                            modifier = keys.watch.then(target),
+                        )
+                    }
+                    is EmptyFolderLine -> PaperText(
+                        "Empty. Drag a sound here to keep it: a folder with no sounds is not saved.",
+                        12,
+                        Muted,
+                        modifier = target.fillMaxWidth().padding(start = RowStart + CompactEar + EarGap + columns.indent * line.depth + FoldBox + 4.dp, end = 14.dp, top = 2.dp, bottom = 4.dp),
+                    )
+                }
+            }
+            // While something is dragged, a strip under the tree takes it out of every folder.
+            if (carry.item != null) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .onGloballyPositioned { placed[TopLevelStrip] = it.boundsInRoot() }
+                        .carryTarget(carry) { dragged, _ -> drop(dragged, tree) }
+                        .padding(start = 12.dp, end = 14.dp, top = 10.dp, bottom = 4.dp)
+                        .border(1.dp, Hairline, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    PaperText("Top level, in no folder", 12, Muted, singleLine = true)
+                }
+            }
+            CarryGhost(carry) { dragged, _ ->
+                val over = placed.entries
+                    .firstOrNull { (index, bounds) -> (index == TopLevelStrip || index < lines.size) && bounds.contains(carry.at) }
+                    ?.let { (index, _) -> if (index == TopLevelStrip) tree else lines[index].dropInto }
+                val acts = over != null && (dragged !is LayerDrag.Folder || folderDropped(dragged.path, over.path) != null)
+                Box(Modifier.background(if (acts) Foreground else Backdrop, RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    PaperText(dropLabel(dragged, over), 14, if (acts) Backdrop else Foreground, FontWeight.SemiBold, singleLine = true)
+                }
+            }
         }
     }
 }
 
+/**
+ * A folder's heading: its ear, the triangle that folds it, and its name, a top folder's in
+ * small capitals as the groups were headed and a folder inside another in plain words; folded,
+ * how many sounds it holds. While [renaming], the name is typed in place: Return or leaving
+ * keeps it, Escape does not, and a name that cannot be a folder's says why under it.
+ */
 @Composable
-private fun LayerRow(
+private fun FolderHeading(
+    line: FolderLine<SourceDescription>,
+    columns: TreeColumns,
+    hearing: Boolean,
+    selected: Boolean,
+    renaming: Boolean,
+    onEar: () -> Unit,
+    onFold: () -> Unit,
+    onClick: () -> Unit,
+    onRename: (String) -> Unit,
+    onStopRenaming: () -> Unit,
+    onTyping: (Boolean) -> Unit,
+    modifier: Modifier,
+) {
+    val folder = line.folder
+    val top = line.depth == 0
+    var refusal by remember(renaming) { mutableStateOf<String?>(null) }
+    Row(
+        modifier.fillMaxWidth()
+            .listRow(0, selected)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = RowStart, end = 14.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ear(hearing, Muted, size = CompactEar, onClick = onEar)
+        Spacer(Modifier.width(EarGap + columns.indent * line.depth))
+        FoldButton(open = !line.folded, onClick = onFold)
+        Spacer(Modifier.width(4.dp))
+        if (renaming) {
+            FolderNameField(
+                folder.name,
+                onKeep = { name, leaving ->
+                    val refused = folderNameRefusal(folder.path, name)
+                    when {
+                        refused == null -> onRename(name)
+                        leaving -> onStopRenaming()
+                        else -> refusal = refused
+                    }
+                    refused == null || leaving
+                },
+                onCancel = onStopRenaming,
+                onTyping = onTyping,
+                modifier = Modifier.weight(1f),
+            )
+        } else if (top) {
+            PaperText(folder.name.uppercase(), 11, Muted, FontWeight.SemiBold, spacing = 1.5f, singleLine = true, modifier = Modifier.weight(1f))
+        } else {
+            PaperText(folder.name, 13, Foreground, FontWeight.SemiBold, singleLine = true, modifier = Modifier.weight(1f))
+        }
+        if (line.folded) {
+            Spacer(Modifier.width(8.dp))
+            PaperText(folder.sounds.size.toString(), 11, Muted)
+        }
+    }
+    refusal?.let { reason ->
+        PaperText(
+            reason,
+            12,
+            Muted,
+            modifier = Modifier.fillMaxWidth().padding(start = RowStart + CompactEar + EarGap + columns.indent * line.depth + FoldBox + 4.dp, end = 14.dp, bottom = 2.dp),
+        )
+    }
+}
+
+/**
+ * A folder's name typed in place, all of it selected at first. [onKeep] gets it on Return, or
+ * with leaving when the field is left, and says whether that ended the typing.
+ */
+@Composable
+private fun FolderNameField(
+    name: String,
+    onKeep: (name: String, leaving: Boolean) -> Boolean,
+    onCancel: () -> Unit,
+    onTyping: (Boolean) -> Unit,
+    modifier: Modifier,
+) {
+    var text by remember { mutableStateOf(TextFieldValue(name, TextRange(0, name.length))) }
+    val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    val typing by rememberUpdatedState(onTyping)
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Leaving the panel while typing must not leave the editor's keys switched off.
+    DisposableEffect(Unit) { onDispose { typing(false) } }
+    BasicTextField(
+        text,
+        onValueChange = { text = it },
+        singleLine = true,
+        textStyle = TextStyle(color = Foreground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+        cursorBrush = SolidColor(Foreground),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            // Kept now: the field going away after must not keep it a second time.
+            done = onKeep(text.text, false)
+        }),
+        modifier = modifier
+            .focusRequester(focus)
+            .onFocusChanged {
+                if (focused && !it.isFocused && !done) {
+                    done = true
+                    onKeep(text.text, true)
+                }
+                focused = it.isFocused
+                typing(it.isFocused)
+            }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || event.key != Key.Escape) return@onPreviewKeyEvent false
+                done = true
+                onCancel()
+                true
+            },
+    )
+}
+
+/** A sound's row: its ear, the triangle that unfolds its layers when it has any, its colour, its name and how strongly it is heard. */
+@Composable
+private fun SoundRow(
     row: Int,
-    sound: SourceDescription,
+    line: SoundLine<SourceDescription>,
+    columns: TreeColumns,
     strength: Float,
     hearing: Boolean,
     selected: Boolean,
     onEar: () -> Unit,
+    onFold: () -> Unit,
     onSelect: () -> Unit,
     modifier: Modifier,
 ) {
+    val sound = line.sound
     val ink = LocalInkTint.current ?: parseColor(sound.color)
     Row(
         modifier.fillMaxWidth()
             .listRow(row, selected)
             .clickable(role = Role.Button, onClick = onSelect)
-            .padding(start = 12.dp, end = 14.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = RowStart, end = 14.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Ear(hearing, Foreground, size = CompactEar, onClick = onEar)
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(EarGap + columns.indent * line.depth))
+        val open = line.open
+        if (open != null) FoldButton(open, onFold) else Spacer(Modifier.width(FoldBox))
+        Spacer(Modifier.width(4.dp))
         Canvas(Modifier.size(8.dp)) { drawCircle(ink.copy(alpha = if (hearing) 1f else .35f)) }
         Spacer(Modifier.width(8.dp))
         PaperText(sound.name, 15, if (hearing) Foreground else Muted, singleLine = true, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))
-        Meter(strength, Modifier.width(56.dp).height(10.dp))
+        Meter(strength, Modifier.width(columns.meter).height(10.dp))
     }
 }
+
+/**
+ * One layer of a sound, under it: its ear (the layer's mute, as M in the inspector), its colour
+ * where its sound's stands, its name, a mark when it has a place of its own, and its own level.
+ * A click selects it alone.
+ */
+@Composable
+private fun LayerOfSoundRow(
+    row: Int,
+    depth: Int,
+    columns: TreeColumns,
+    layer: SoundLayer,
+    level: Float,
+    selected: Boolean,
+    onEar: () -> Unit,
+    onSelect: () -> Unit,
+    modifier: Modifier,
+) {
+    val hearing = !layer.mute
+    val ink = LocalInkTint.current ?: parseColor(layer.color)
+    Row(
+        modifier.fillMaxWidth()
+            .listRow(row, selected)
+            .clickable(role = Role.Button, onClick = onSelect)
+            .padding(start = RowStart, end = 14.dp, top = 1.dp, bottom = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ear(hearing, Foreground, size = CompactEar, onClick = onEar)
+        Spacer(Modifier.width(EarGap + columns.indent * depth + FoldBox + 4.dp))
+        Canvas(Modifier.size(8.dp)) { drawCircle(ink.copy(alpha = if (hearing) 1f else .35f)) }
+        Spacer(Modifier.width(8.dp))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            PaperText(layer.name, 13, if (hearing) Foreground else Muted, singleLine = true, modifier = Modifier.weight(1f, fill = false))
+            if (layer.offset != null) {
+                Spacer(Modifier.width(6.dp))
+                PlacedMark(Muted)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Meter(if (hearing || layer.solo) level else 0f, Modifier.width(columns.meter * .7f).height(8.dp))
+    }
+}
+
+/**
+ * The mark of a layer with a place of its own: a small dot joined by a line to a ring, as the
+ * map draws a placed layer joined to its sound.
+ */
+@Composable
+private fun PlacedMark(color: Color) {
+    Canvas(Modifier.size(12.dp)) {
+        val stroke = 1.2.dp.toPx()
+        val from = Offset(size.width * .2f, size.height * .8f)
+        val to = Offset(size.width * .72f, size.height * .28f)
+        drawLine(color, from, to, stroke, StrokeCap.Round)
+        drawCircle(color, 1.6.dp.toPx(), from)
+        drawCircle(color, 2.4.dp.toPx(), to, style = Stroke(stroke))
+    }
+}
+
+/** The triangle that folds a folder, or a sound's layers, with room around it to be hit. */
+@Composable
+private fun FoldButton(open: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(FoldBox).clickable(role = Role.Button, onClickLabel = if (open) "Fold" else "Open", onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { FoldMark(open) }
+}
+
+/** Where a row starts, the gap after its ear, and the triangle's place. */
+private val RowStart = 12.dp
+private val EarGap = 4.dp
+private val FoldBox = 14.dp
+
+/** How far each level of folders steps in, and how long a sound's meter is; a layer's is seven tenths of it. */
+private data class TreeColumns(val indent: Dp, val meter: Dp)
+
+private val WideColumns = TreeColumns(indent = 12.dp, meter = 56.dp)
+
+/** Below [NarrowPanel] the levels step in less and the meters are shorter, so a name three folders deep still reads. */
+private val NarrowColumns = TreeColumns(indent = 8.dp, meter = 28.dp)
+private val NarrowPanel = 260.dp
+
+/** Where [LayerTreeList] keeps the strip under the tree among its lines' places. */
+private const val TopLevelStrip = -1
 
 /** The ear in front of a layer and a group, small enough for a dense list but still easy to hit. */
 private val CompactEar = 22.dp
 
 /**
- * The bar under the layers, where a layer list keeps its actions: add a sound
- * from the library, duplicate the selected layers, play the selected loops in
- * step when [onPlayInStep] is given (two or more of them loop), and delete them.
+ * The bar under the layers, where a layer list keeps its actions: make a new
+ * folder, add a sound from the library, duplicate the selected layers, play the
+ * selected loops in step when [onPlayInStep] is given (two or more of them
+ * loop), and delete them.
  */
 @Composable
-internal fun LayerActions(canChange: Boolean, onAdd: () -> Unit, onDuplicate: () -> Unit, onPlayInStep: (() -> Unit)?, onDelete: () -> Unit) {
+internal fun LayerActions(
+    canChange: Boolean,
+    onNewFolder: () -> Unit,
+    onAdd: () -> Unit,
+    onDuplicate: () -> Unit,
+    onPlayInStep: (() -> Unit)?,
+    onDelete: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(Modifier.weight(1f))
+        ActionIcon(Foreground, onNewFolder) { color -> newFolder(color) }
+        Spacer(Modifier.width(6.dp))
         ActionIcon(Foreground, onAdd) { color -> plus(color) }
         Spacer(Modifier.width(6.dp))
         ActionIcon(if (canChange) Foreground else Hairline, onClick = { if (canChange) onDuplicate() }) { color -> copies(color) }
@@ -141,6 +625,25 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.plus(color: Color) 
     val stroke = 1.8.dp.toPx()
     drawLine(color, Offset(size.width / 2, size.height * .12f), Offset(size.width / 2, size.height * .88f), stroke, StrokeCap.Round)
     drawLine(color, Offset(size.width * .12f, size.height / 2), Offset(size.width * .88f, size.height / 2), stroke, StrokeCap.Round)
+}
+
+/** A folder with a tab on its back and a small plus on its front: a new folder. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.newFolder(color: Color) {
+    val stroke = 1.6.dp.toPx()
+    val w = size.width
+    val h = size.height
+    val folder = Path().apply {
+        moveTo(w * .06f, h * .18f)
+        lineTo(w * .38f, h * .18f)
+        lineTo(w * .48f, h * .30f)
+        lineTo(w * .94f, h * .30f)
+        lineTo(w * .94f, h * .86f)
+        lineTo(w * .06f, h * .86f)
+        close()
+    }
+    drawPath(folder, color, style = Stroke(stroke))
+    drawLine(color, Offset(w * .5f, h * .45f), Offset(w * .5f, h * .73f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * .36f, h * .59f), Offset(w * .64f, h * .59f), stroke, StrokeCap.Round)
 }
 
 /** Two sheets, one over the other: a copy. */
@@ -225,10 +728,6 @@ private fun Meter(strength: Float, modifier: Modifier) {
         }
     }
 }
-
-/** The sounds of a scene in their groups, each group where its first sound stands in the scene. */
-internal fun <T> groupedInSceneOrder(sounds: List<T>, groupOf: (T) -> String?): List<Pair<String, List<T>>> =
-    sounds.groupBy { groupOf(it) ?: UngroupedLayers }.toList()
 
 /** The heading for sounds whose scene gives them no group. */
 internal const val UngroupedLayers = "Other"

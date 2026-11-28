@@ -2,6 +2,8 @@ package atrium.app.editor
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class SelectionTest {
     private fun of(vararg ids: String) = Selection(ids.toSet())
@@ -60,5 +62,46 @@ class SelectionTest {
         assertEquals("robin", of("robin").single)
         assertEquals(null, of("robin", "frog").single)
         assertEquals(null, Selection().single)
+    }
+
+    private val pings = layerId("calm", "pings")
+
+    @Test
+    fun aLayerIdNamesItsSoundAndKeyAndIsNeverASoundsId() {
+        assertEquals(LayerKey("calm", "pings"), layerKeyOf(pings))
+        assertEquals(LayerKey("calm-2", "octave-1"), layerKeyOf(layerId("calm-2", "octave-1")))
+        assertEquals(null, layerKeyOf("calm"))
+        assertEquals(null, layerKeyOf(ListenerId))
+    }
+
+    /** A plain click on a layer selects it alone; a click on its sound then selects the sound. */
+    @Test
+    fun aClickOnALayerSelectsItAloneAndOnItsSoundTheSound() {
+        val layer = of("robin", "wind").clicked(pings, adding = false)
+        assertEquals(of(pings), layer)
+        assertEquals(LayerKey("calm", "pings"), layer.layer)
+        assertEquals(of("calm"), layer.clicked("calm", adding = false))
+        assertEquals(null, of("calm").layer)
+    }
+
+    /** Shift or ⌘ do not gather layers: a layer is placed and coloured by itself, as the listener is moved by itself. */
+    @Test
+    fun withShiftALayerIsStillSelectedAlone() {
+        assertEquals(of(pings), of("robin", "frog").clicked(pings, adding = true))
+        assertEquals(of("robin"), of(pings).clicked("robin", adding = true))
+        assertEquals(of(layerId("calm", "swoosh")), of(pings).clicked(layerId("calm", "swoosh"), adding = true))
+        assertEquals(of("robin", "frog"), of(pings).clickedFolder(listOf("robin", "frog"), adding = true), "a folder added to a layer lets go of the layer")
+        assertEquals(Selection(), of(pings).clickedInList(pings, adding = false), "a click on the only selected row lets go")
+    }
+
+    /** A layer selected draws its sound as selected; a sound's layers stay in the selection while their sound is in the scene. */
+    @Test
+    fun aSelectedLayerHighlightsItsSoundAndGoesWithIt() {
+        assertTrue(of(pings).highlights("calm"))
+        assertFalse(of(pings).highlights("robin"))
+        assertTrue(of("calm").highlights("calm"))
+        assertEquals(of(pings), of(pings).among(listOf("calm", "robin")))
+        assertEquals(Selection(), of(pings).among(listOf("robin")))
+        assertEquals(of(pings), of(pings).grabbed(pings))
     }
 }

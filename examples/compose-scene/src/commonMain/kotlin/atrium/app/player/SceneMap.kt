@@ -14,8 +14,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
 import atrium.engine.HeadTrackingStatus
 import atrium.engine.RenderMode
-import atrium.engine.SceneDescription
-import atrium.engine.SceneFile
 import atrium.engine.Telemetry
 import kotlin.math.PI
 import kotlin.math.abs
@@ -26,12 +24,46 @@ import kotlin.math.sin
 import atrium.app.ink.LocalInkTint
 import atrium.app.ui.LocalPlayerColors
 import atrium.app.ink.Plume
+import atrium.app.ink.SoundInk
+import androidx.compose.ui.graphics.Color
 import atrium.app.Point
 import atrium.app.bearingLabel
-import atrium.app.toPoint
 
-/** A pin on the map, relative to the listener (m). */
-private data class Pin(val name: String, val offset: Point, val plume: Plume)
+/** What a [Pin] stands for, which decides how it is drawn. */
+internal enum class PinKind {
+    /** A sound drawn as one plume: a pin, its name and a halo as strong as it, faint when silent. */
+    Sound,
+
+    /** A sound drawn layer by layer: its pin and name, its layers' halos in place of its own. */
+    Layered,
+
+    /** A layer placed apart: a small pin and name at its place, joined to its sound's pin. */
+    PlacedLayer,
+
+    /** A layer without a place: only a halo, at its sound's pin. */
+    LayerHalo,
+}
+
+/** A pin on the map, relative to the listener (m); a placed layer's is joined to its sound's pin at [joinedTo]. */
+internal data class Pin(val name: String, val offset: Point, val plume: Plume, val kind: PinKind = PinKind.Sound, val joinedTo: Point? = null)
+
+/**
+ * The pins for [inks], each in its plume's colour or in [tint]. A sound drawn layer by layer
+ * keeps its pin and name with no halo of its own: each layer without a place is a halo at it, in
+ * the layer's colour and as strong as the layer, and each placed layer a small pin at its place,
+ * joined to its sound's.
+ */
+internal fun pinsFor(inks: List<SoundInk>, tint: Color?): List<Pin> = inks.flatMap { sound ->
+    fun inked(plume: Plume) = if (tint == null) plume else plume.copy(color = tint)
+    if (sound.layers.isEmpty()) return@flatMap listOf(Pin(sound.name, sound.offset, inked(sound.plume)))
+    listOf(Pin(sound.name, sound.offset, inked(sound.plume), PinKind.Layered)) + sound.layers.map { layer ->
+        if (layer.placed) {
+            Pin(layer.name, layer.offset, inked(layer.plume), PinKind.PlacedLayer, joinedTo = sound.offset)
+        } else {
+            Pin(layer.name, sound.offset, inked(layer.plume), PinKind.LayerHalo)
+        }
+    }
+}
 
 /** How far the listener's facing wedge reaches (dp), and how wide it opens to each side. */
 private const val FacingReach = 56f
@@ -41,36 +73,23 @@ private const val FacingSteps = 12
 /**
  * The scene from above at an angle, centred on the listener: every sound as
  * a pin in its ink color, raised to its height, with a halo as strong as its
- * plume. Positions are live while the scene plays.
+ * plume, or, for a sound drawn layer by layer, a halo for each of its layers
+ * ([pinsFor]). Positions are live while the scene plays.
  *
  * The wedge at the centre is where the listener faces, as the engine reports
  * it. It turns with the head, and darkens, while a head tracker is sending.
  */
 @Composable
 internal fun SceneMap(
-    scene: SceneFile,
-    description: SceneDescription?,
     telemetry: Telemetry?,
-    plumes: List<Plume>,
+    inks: List<SoundInk>,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalPlayerColors.current
     val tint = LocalInkTint.current
     val text = rememberTextMeasurer()
-    // One pin per plume: the sounds the scene has now while it plays, the file's own before.
-    val pins = plumes.mapIndexedNotNull { index, plume ->
-        val ink = if (tint == null) plume else plume.copy(color = tint)
-        if (description == null) {
-            val sound = scene.sounds.getOrNull(index) ?: return@mapIndexedNotNull null
-            return@mapIndexedNotNull Pin(sound.name, sound.offsetFromListener.toPoint(), ink)
-        }
-        val built = description.sources.getOrNull(index) ?: return@mapIndexedNotNull null
-        val at = telemetry?.sources?.firstOrNull { it.slot == built.slot }?.position ?: built.position
-        val listener = description.listener
-        Pin(built.name, Point(at.x - listener.x, at.y - listener.y, at.z - listener.z), ink)
-    }
-    // Half the side of the square shown, with room around the farthest sound.
-    val half = (pins.maxOfOrNull { max(abs(it.offset.x), abs(it.offset.y)) } ?: 10f) * 1.2f + 4f
+    val pins = pinsFor(inks, tint)
+    val half = mapHalfSide(pins)
 
     Canvas(modifier) {
         val projection = Projection(size, half * 2, half * 2)
@@ -120,25 +139,48 @@ internal fun SceneMap(
             }
         }
 
-        pins.sortedByDescending { it.offset.x + it.offset.y }.forEach { pin ->
-            val ground = at(pin.offset.x, pin.offset.y)
-            val height = at(pin.offset.x, pin.offset.y, max(0f, pin.offset.z))
-            val halo = density * (18f + 30f * pin.plume.strength)
-            drawCircle(
-                Brush.radialGradient(
-                    0f to pin.plume.color.copy(alpha = .45f * pin.plume.strength + .1f),
-                    1f to pin.plume.color.copy(alpha = 0f),
-                    center = ground,
-                    radius = halo,
-                ),
-                halo,
-                ground,
+        // The lines that join placed layers to their sounds, under every pin and name.
+        pins.forEach { pin ->
+            val sound = pin.joinedTo ?: return@forEach
+            drawLine(
+                pin.plume.color.copy(alpha = .55f),
+                at(sound.x, sound.y, max(0f, sound.z)),
+                at(pin.offset.x, pin.offset.y, max(0f, pin.offset.z)),
+                strokeWidth = density * 1f,
             )
-            if (height != ground) drawLine(pin.plume.color, ground, height, strokeWidth = density * 1.2f)
-            drawCircle(pin.plume.color, density * 5f, height)
-            val label = text.measure(pin.name, TextStyle(color = colors.foreground, fontSize = 13.sp))
-            drawText(label, topLeft = height + Offset(density * 9f, -label.size.height / 2f))
         }
+        // Back to front; halos before the pin they gather at, so the pin and its name stay on top.
+        pins.sortedWith(compareByDescending<Pin> { it.offset.x + it.offset.y }.thenBy { if (it.kind == PinKind.LayerHalo) 0 else 1 })
+            .forEach { pin ->
+                val ground = at(pin.offset.x, pin.offset.y)
+                val height = at(pin.offset.x, pin.offset.y, max(0f, pin.offset.z))
+                val small = pin.kind == PinKind.PlacedLayer
+                val strength = if (pin.kind == PinKind.Layered) 0f else pin.plume.strength
+                val halo = density * (if (small) 12f + 22f * strength else 18f + 30f * strength)
+                // A sound's halo stays faint while it is silent; a layer's goes with its level.
+                val floor = if (pin.kind == PinKind.Sound) .1f else 0f
+                if (strength > 0f || floor > 0f) {
+                    drawCircle(
+                        Brush.radialGradient(
+                            0f to pin.plume.color.copy(alpha = .45f * strength + floor),
+                            1f to pin.plume.color.copy(alpha = 0f),
+                            center = ground,
+                            radius = halo,
+                        ),
+                        halo,
+                        ground,
+                    )
+                }
+                if (pin.kind == PinKind.LayerHalo) return@forEach
+                if (height != ground) drawLine(pin.plume.color, ground, height, strokeWidth = density * 1.2f)
+                drawCircle(pin.plume.color, density * (if (small) 3.5f else 5f), height)
+                val label = text.measure(pin.name, TextStyle(color = if (small) colors.muted else colors.foreground, fontSize = if (small) 11.sp else 13.sp))
+                // A placed layer's name on the side away from its sound, so the two names do not meet.
+                val sound = pin.joinedTo?.let { at(it.x, it.y, max(0f, it.z)) }
+                val leftward = sound != null && height.x < sound.x - density * 3f
+                val gap = density * (if (small) 7f else 9f)
+                drawText(label, topLeft = Offset(if (leftward) height.x - gap - label.size.width else height.x + gap, height.y - label.size.height / 2f))
+            }
     }
 }
 
@@ -153,8 +195,20 @@ internal fun headTrackingNote(live: Telemetry): String? = when (live.headTrackin
         if (live.output.renderMode == RenderMode.HRTF) "Head tracking is off · switch it on in Settings" else null
 }
 
-/** A grid line every 5, 10 or 20 m, so a map shows about ten of them. */
+/**
+ * Half the side of the square the map shows (m): room around the farthest pin, a third of its
+ * distance and a metre more, and at least 3 m. A room-sized scene fills the map, so a layer
+ * placed 2 m from its sound is seen apart from it (with a fixed 4 m margin, a 6 × 4 m room took
+ * up a fifth of the map's width).
+ */
+internal fun mapHalfSide(pins: List<Pin>): Float {
+    val farthest = pins.maxOfOrNull { max(abs(it.offset.x), abs(it.offset.y)) } ?: 10f
+    return max(3f, farthest * 1.3f + 1f)
+}
+
+/** A grid line every 1, 5, 10 or 20 m, so a map shows about ten of them. */
 private fun gridStep(half: Float) = when {
+    half <= 6f -> 1f
     half <= 25f -> 5f
     half <= 50f -> 10f
     else -> 20f

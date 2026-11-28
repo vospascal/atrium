@@ -1,7 +1,13 @@
 package atrium.app.editor
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -9,12 +15,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import atrium.app.Point
+import atrium.app.bearingLabel
+import atrium.app.ink.LocalInkTint
+import atrium.app.ink.parseColor
 import atrium.app.session.Session
+import atrium.app.ui.Foreground
 import atrium.app.ui.Muted
 import atrium.app.ui.PaperLevel
 import atrium.app.ui.PaperText
 import atrium.app.ui.SmallChip
+import atrium.engine.Position
 import atrium.engine.SoundLayer
 import atrium.engine.SourceDescription
 import kotlin.math.roundToInt
@@ -44,21 +59,133 @@ internal fun layerLevelLabel(levelDb: Float): String {
 
 /**
  * A sound's layers as faders, each with its solo and mute: 0 dB is the layer as its generator makes
- * it, so a sound with every fader at 0 sounds as it did before. Nothing for a sound of one stream.
+ * it, so a sound with every fader at 0 sounds as it did before. Under each fader, where its sound
+ * lets its layers be placed apart, the layer can be given a place of its own or taken back.
+ * Nothing for a sound of one stream.
  */
 @Composable
 internal fun LayersPart(session: Session, sound: SourceDescription) {
     if (sound.layers.isEmpty()) return
     Spacer(Modifier.height(10.dp))
     PaperText("Layers", 15)
-    sound.layers.forEach { layer -> LayerFader(session, sound, layer) }
+    PaperText(
+        if (sound.layersSeparable) "Click a layer in the layers list for its colour." else "Its layers cannot be placed apart yet. Click one in the layers list for its colour.",
+        14,
+        Muted,
+    )
+    sound.layers.forEach { layer ->
+        LayerFader(session, sound, layer, layer.name, coloured = true)
+        if (sound.layersSeparable) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val offset = layer.offset
+                if (offset == null) {
+                    SmallChip("Place apart") { session.placeLayer(sound, layer, firstPlaceApart(sound.layers)) }
+                } else {
+                    SmallChip("Back to the sound") { session.placeLayer(sound, layer, null) }
+                    PaperText(placeInShort(offset), 13, Muted, singleLine = true)
+                }
+            }
+            // Room before the next layer, so each chip reads as its own layer's.
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+    session.layerFailure?.let { PaperText(it, 14, Muted, modifier = Modifier.padding(top = 6.dp)) }
 }
 
+/**
+ * One layer selected alone: what it is and whose, its level, its place, and its colour. Its
+ * height above or below its sound is shown and not set here, as a sound's is: a layer keeps it
+ * when it is dragged on the map.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LayerFader(session: Session, sound: SourceDescription, layer: SoundLayer) {
+internal fun LayerInspector(session: Session, sound: SourceDescription, layer: SoundLayer) {
+    val ink = LocalInkTint.current ?: parseColor(layer.color)
+    Row(Modifier.padding(top = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(14.dp)) { drawCircle(ink) }
+        Spacer(Modifier.width(10.dp))
+        PaperText(layer.name, 26, weight = FontWeight.Bold)
+    }
+    PaperText("A layer of ${sound.name}.", 14, Muted)
+
+    Part("Sound")
+    LayerFader(session, sound, layer, "Level", coloured = false)
+
+    Part("Place")
+    val offset = layer.offset
+    when {
+        !sound.layersSeparable -> PaperText("The layers of ${sound.name} cannot be placed apart yet: it is heard where its sound is.", 14, Muted)
+        offset == null -> {
+            PaperText("Where its sound is", 15)
+            PaperText("Place apart gives it a place of its own a metre from its sound; drag it on the map from there.", 14, Muted)
+            Spacer(Modifier.height(8.dp))
+            ToolButton("Place apart") { session.placeLayer(sound, layer, firstPlaceApart(sound.layers)) }
+        }
+        else -> {
+            PaperText(fromItsSound(offset), 15)
+            PaperText(heightFromItsSound(offset.z), 14, Muted)
+            PaperText("It moves with its sound. Drag it on the map, or nudge it with the arrow keys, to move it alone.", 14, Muted)
+            Spacer(Modifier.height(8.dp))
+            ToolButton("Back to the sound") { session.placeLayer(sound, layer, null) }
+        }
+    }
+    session.layerFailure?.let { PaperText(it, 14, Muted, modifier = Modifier.padding(top = 6.dp)) }
+
+    Part("Colour")
+    val ring = Foreground
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LayerColors.forEach { color ->
+            val chosen = color.equals(layer.color, ignoreCase = true)
+            Canvas(Modifier.size(20.dp).clickable(role = Role.RadioButton) { session.colorLayer(sound, layer, color) }) {
+                drawCircle(parseColor(color), size.minDimension / 2f - if (chosen) 3.dp.toPx() else 1.dp.toPx())
+                if (chosen) drawCircle(ring, size.minDimension / 2f - .8.dp.toPx(), style = Stroke(1.4.dp.toPx()))
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    SmallChip("Its default colour") { session.colorLayer(sound, layer, null) }
+    Spacer(Modifier.height(22.dp))
+}
+
+/**
+ * "2.1 m · 256° W of its sound": how far a layer placed [offset] from its sound is from it over
+ * the ground, and which way; "Over its sound" for one straight above or below it.
+ */
+internal fun fromItsSound(offset: Position): String =
+    if (Point(offset.x, offset.y).groundDistanceTo(Point(0f, 0f)) < SameSpot) "Over its sound" else "${awayLabel(Point(offset.x, offset.y))} of its sound"
+
+/** "2.1 m W · 0.6 m up", "1.5 m up", "On its sound": where a layer placed [offset] from its sound is, in a few words. */
+internal fun placeInShort(offset: Position): String {
+    val ground = Point(offset.x, offset.y).groundDistanceTo(Point(0f, 0f))
+    val parts = listOfNotNull(
+        if (ground >= SameSpot) "${oneDecimal(ground)} m ${bearingLabel(Position(offset.x, offset.y, 0f)).substringAfter(' ')}" else null,
+        when {
+            offset.z >= SameSpot -> "${oneDecimal(offset.z)} m up"
+            offset.z <= -SameSpot -> "${oneDecimal(-offset.z)} m down"
+            else -> null
+        },
+    )
+    return parts.joinToString(" · ").ifEmpty { "On its sound" }
+}
+
+/** Nearer than this a layer counts as on its sound, over the ground or in height (m). */
+private const val SameSpot = .05f
+
+/** "0.5 m above its sound", "1.2 m below its sound", or "At its sound's height", for a layer [up] metres above it. */
+internal fun heightFromItsSound(up: Float): String = when {
+    up >= SameSpot -> "${oneDecimal(up)} m above its sound"
+    up <= -SameSpot -> "${oneDecimal(-up)} m below its sound"
+    else -> "At its sound's height"
+}
+
+/** A layer's fader under [label], with its level, S and M; [coloured] puts its colour in front of the label. */
+@Composable
+private fun LayerFader(session: Session, sound: SourceDescription, layer: SoundLayer, label: String, coloured: Boolean) {
+    val ink = LocalInkTint.current ?: parseColor(layer.color)
     Spacer(Modifier.height(6.dp))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        PaperText(layer.name, 14, modifier = Modifier.weight(1f))
+        if (coloured) Canvas(Modifier.size(8.dp)) { drawCircle(ink) }
+        PaperText(label, 14, modifier = Modifier.weight(1f))
         PaperText(layerLevelLabel(layer.levelDb), 13, Muted)
         Spacer(Modifier.width(2.dp))
         SmallChip("S", selected = layer.solo) { session.layer(sound, layer, layer.levelDb, !layer.solo, layer.mute) }

@@ -22,7 +22,24 @@ It has two faces that share one running engine.
   The source's short-time level controls density in both. Low frequencies drive the slow,
   broad layer and high frequencies bring out finer detail. The layers share the midrange.
   When a source falls silent or is muted, it stops releasing ink and the remaining ink fades.
-  **3D Map** shows the sounds around the listener. Prev, Play and Next move through the scenes.
+  A sound with layers of its own (a recipe's chords, colour, pings and swoosh; a wind's bands)
+  releases each layer as ink of its own, in the layer's colour and as dense as that layer is
+  heard, so a ping flashes and a swoosh swells. A layer placed apart rises from its own place;
+  the others rise from their sound's and mix there. A layer's share of the sound's power is
+  p = (layer RMS ÷ sound RMS)², from the engine's measurement, and it is drawn at half its
+  distance in dB from the whole: the sound's level + 5·log10 p through the sound's own formula, so
+  a layer 30 dB under its sound is drawn 15 dB under. A sound whose one layer holds all of it
+  looks as it did as one plume, and a muted or silent layer releases nothing. A layer placed apart
+  releases its own ink in full; the layers rising from their sound's place share its ink by
+  amplitude (√p over the sum of theirs), so together they release what the sound did. Those take
+  turns at its inlets, so a wind drawn layer by layer costs the water what the wind did. Without a
+  colour of its own, each layer of a sound is the sound's colour turned to a hue of its own (the
+  engine decides it), so the four layers of a recipe are four hues a quarter turn apart.
+  **3D Map** shows the sounds around the listener: each as a pin with a halo as strong as it is
+  heard; a sound with layers has a halo for each layer at its pin, and a small pin, joined to its
+  own, for each layer placed apart. It frames the farthest pin with a third of its distance and a
+  metre to spare, at least 3 m, so a room-sized scene fills it. Prev, Play and Next move through
+  the scenes.
 - **Scenes** lists every scene in `scenes/`. Each cover is a still of that scene's own ink, drawn
   from its file, so nothing has to be painted by hand. A mini player sits above the tabs.
 - **Settings** has the appearance (Auto, Light or Dark), the ink (Color or Monochrome), the
@@ -56,10 +73,30 @@ between launches. Lists scroll with a thin bar, have every other row shaded, lig
 pointer, and mark the selected row with a bar on its left. These come from `Chrome.kt`, so a new
 panel or list gets them by using it.
 
-- **Layers** are the sounds of the scene in their groups. The ear in front of a layer silences
-  it and brings it back, like the eye in a picture editor's layer list; a group's ear does it
-  for the whole group. The line shows how strongly each layer reaches you. The bar underneath
-  has the actions: plus opens the library, and the bin deletes the selected layer.
+- **Layers** are the sounds of the scene in their folders, like a picture editor's layer list.
+  A folder is a sound's group, read as a path: `group: Weather/Rain` puts the sound in Rain
+  inside Weather (spaces round a name and empty pieces are dropped); a sound with no group is
+  under Other. A folder stands where the first sound under it stands in the scene. The ear in
+  front of a layer silences it and brings it back, like the eye in a picture editor; a folder's
+  ear does it for everything under it, subfolders too. The line shows how strongly each layer
+  reaches you. The triangle folds a folder, and a folded one says how many sounds it holds;
+  which are folded is kept per scene until the app closes. A sound with layers of its own (a
+  wind's bands, rain's hiss and drops) unfolds to them with its triangle, each with its own
+  level and an ear that mutes it, as M does in the inspector, and its colour in front of its
+  name; a small mark after the name, a dot joined to a ring, says the layer has a place of its
+  own. A click on a layer selects it alone (Shift or ⌘ make no difference: a layer is placed and
+  coloured by itself, as the listener is moved by itself), and a click on its sound selects the
+  sound. Layers are not dragged between folders: they go where their sound goes. A click on a folder's name selects
+  every sound under it (with Shift or ⌘, adds them), so dragging one of them on the map moves
+  the folder; a click on a sound selects it alone. Drag a sound's row onto a folder, or onto any
+  row in it, to put it there (with others selected, they go too); drag a folder's heading onto
+  another to move it inside, with everything it holds, or onto Other or the strip that appears
+  under the tree to make it a top folder. A folder cannot go into itself. A double click on a
+  folder's name renames it for every sound under it: a name a folder beside it has puts them
+  together, an empty name lets go of the folder (what it held goes up a level), and a name with
+  "/" is refused. Each of these is one step to undo. The bar underneath has the actions: the
+  folder makes a new folder (inside the folder last clicked, while its sounds are what is
+  selected, else at the top), plus opens the library, and the bin deletes the selected layer.
 - **Library** lists the presets in `sources/` in the folders they lie in there: Creatures,
   Weather, Water, Fire, Music and Tones on top, a sub-folder (Creatures › Birds, Tones ›
   Solfeggio) inside its folder. Each folder shows how many presets it holds, starts folded, and
@@ -154,7 +191,17 @@ panel or list gets them by using it.
   round the listener; one from an arc as bands as wide as its arc, on the side its anchor lies
   on, and moving the anchor moves the arc, which is heard as well as drawn. The selected sound shows its
   distance and bearing on a dashed line, and a focused one has a handle at the end of its facing
-  line: drag it to turn the sound.
+  line: drag it to turn the sound. A layer placed apart from its sound is a smaller dot of its own
+  at its sound's place plus its offset, joined to its sound by a thin line, with its name on the
+  side away from its sound (and its height when it is not at its sound's). It is black and white
+  like a sound, and in its own colour while it or its sound is selected; selecting one of a
+  sound's layers draws the sound in its colour too, and a layer with no place has no dot, so
+  selecting it rings its sound. Click a layer's dot to select it, drag it to move it alone (it
+  keeps its height above or below its sound), nudge it with the arrow keys; drag its sound and
+  it goes along, drawn from where the sound is as it moves. A layer straight above or below its
+  sound, which a map from above cannot show apart, is drawn just above its sound's dot (below
+  for one beneath it), so each can be seen and picked. Map labels are edged in the paper colour,
+  so a line passing under one does not cross it out.
 - **The inspector** shows the selected sound in a fixed order: its level, which can be set; its
   shape, first whether it is a **Point** or **Ambient** (heard everywhere at its level, with no
   distance or echo; any sound can be either, and switching starts it over), then for an ambient
@@ -191,8 +238,23 @@ play from another voice. The place is saved in the scene file (`environment:`, n
 and undone like any edit.
 
 **A sound's layers** are in the inspector under its level, as faders from −60 to +12 dB with
-**S** (solo) and **M** (mute) each. 0 dB is the layer as its generator makes it, so a sound with
-every fader at 0 sounds as before. They are saved with the scene and undone like any edit.
+**S** (solo) and **M** (mute) each, each with its colour in front of its name. 0 dB is the layer
+as its generator makes it, so a sound with every fader at 0 sounds as before. Under each fader,
+for a sound whose layers can be told apart (a recipe, the winds, waves, rain, wisp, focus tone,
+orange noise), **Place apart** gives the layer a place of its own, a metre east of its sound (or
+north, west or south, the first where none of its layers stands), drawn on the map at once to be
+dragged from there; a placed layer says where it is in a few words ("2.1 m W · 0.6 m up") and has
+**Back to the sound**. A sound whose layers cannot be placed apart (the river, rain v2, a
+recording) says so in one line instead. A layer selected on its own, in the layers list or on the
+map, has an inspector of its own: its level, its place (where it is from its sound and how far
+above or below it, with Place apart or Back to the sound) and its colour, the same ten swatches
+as a sound's and **Its default colour**, which goes back to the colour the engine gives it: its
+sound's colour turned round the colour wheel by 360° · i / n for layer i of n, so each layer of a
+sound has a hue of its own. Its
+height is shown and not set, as a sound's is. Each of these is one step to undo ("Place layer ·
+pings", "Move layer · pings" for a whole drag, "Layer back to its sound · pings", "Colour layer ·
+pings") and is saved with the scene. When the engine refuses a place (all 16 of the scene's layer
+voices are in use) the inspector says so in plain words and nothing changes.
 
 ## Layout
 
@@ -223,6 +285,43 @@ program argument.
 ```
 
 ## Known gaps
+
+- **Layers placed apart are verified by tests and rendered pictures, not by hand.** The map's
+  drag of a layer is tested with synthetic pointer events over the drawn map and an engine that
+  records the calls; no one has yet dragged a layer in the running app or listened to one moved.
+  A layer placed apart of an ambient sound is heard, and drawn, as a point at its place, not all
+  round. The river's and rain v2's layers cannot be placed apart (their layers meet in filters,
+  not gains), and a recording has none. Which of the ten swatches a layer shows as chosen is read
+  from its colour, so a layer still in its default colour shows the swatch of that colour as chosen
+  when it is one of the ten (a sound's first layer, whose default is the sound's colour): the
+  description does not say whether a colour is the layer's own. A layer's height above its sound
+  is kept from the scene file and by drags; the app does not set it.
+- **A quiet layer is drawn louder than it is heard, on purpose.** Drawn at its share of the
+  sound's power, a layer took 10·log10 p off its sound's level and released p of its ink: in
+  Calm 2 the colour notes (10 to 20 dB under the chords), the pings (5 dB under at a strike) and
+  the swoosh (24 dB under at its peak) released 1/20 to 1/1000 of the chords' ink, and in the
+  player only the chords' orange was seen (2026-11-29, `LayersSeenPictureTest` and a replay of a
+  real render's telemetry). Halving the dB distance and giving a placed layer its ink in full made
+  every layer seen at its place. Alone that drew a layer 35 to 40 dB under its sound, which is not
+  heard, at about a third of the sound's density: the pings' blue and the colour's green ran on
+  while only the chords sounded. So a layer fades from sight between 24 and 36 dB under its sound
+  (`seenShare`): Calm 2's swoosh, 24 dB under at its peak, is drawn in full, and what is not heard
+  is not seen.
+- **A sound drawn layer by layer costs the ink a spring a layer.** Measured by `InkCostTest`
+  (a Zen 2 step, both layers, at a 1200 dp window, on this desktop): the recipe spread 3.9 ms with
+  each sound one plume and 4.2 ms layer by layer (a placed layer releasing its ink in full costs no
+  more than one releasing a share: the springs are the same); eight point sounds of five layers each 4.7 ms
+  and 8.5 ms; four winds of five layers 7.0 ms and 7.3 ms, as their layers share the winds' inlets.
+  Not measured on a device.
+
+- **Folders are a convention on a sound's `group` text, not a structure in the scene file.**
+  Nesting is "/" in that text, so a folder has no place, order, level or colour of its own, and
+  a folder with no sounds has nowhere to be kept: one made with New folder lives only in the app
+  (it says so) until a sound is dragged into it, and is gone when the app closes. Moving a sound
+  into a folder writes its colour into the scene file as well, as the inspector's group field
+  does, because the engine sets name, colour and group together. Which folders are folded is
+  kept per scene file while the app runs, not between launches; a scene saved under a new name
+  starts with every folder open again.
 
 - **A new place is a gap in the sound.** A place cannot change while a scene plays (its room's
   pipelines are built with it), so the scene is built again, which takes as long as opening it.

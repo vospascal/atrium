@@ -34,17 +34,21 @@ import atrium.app.player.label
 /**
  * What is selected, in the same order for every sound: what it is, how it
  * fills the air, where it is, when it plays, whether it travels. With nothing
- * selected it shows the scene itself, and with several what can be done to
- * them together.
+ * selected it shows the scene itself, with several what can be done to
+ * them together, and with one layer of a sound that layer ([LayerInspector]).
  */
 @Composable
 internal fun Inspector(session: Session, scene: SceneFile, selection: Selection, modifier: Modifier = Modifier) {
     val sounds = session.description?.sources.orEmpty()
     val chosen = sounds.filter { it.id in selection }
+    val picked = selection.layer
+    val layerOf = picked?.let { sounds.firstOrNull { sound -> sound.id == it.sound } }
+    val layer = layerOf?.layers?.firstOrNull { it.key == picked.key }
     Column(modifier.padding(horizontal = 22.dp)) {
         when {
             chosen.size > 1 -> SeveralInspector(session, chosen, inStep(selection, sounds))
             chosen.size == 1 -> SoundInspector(session, chosen.single())
+            layerOf != null && layer != null -> LayerInspector(session, layerOf, layer)
             selection.single == ListenerId -> ListenerInspector(session)
             else -> SceneInspector(session, scene, sounds.size)
         }
@@ -219,8 +223,9 @@ private fun PlacePart(session: Session, current: String?) {
     session.placeFailure?.let { PaperText(it, 14, Muted) }
 }
 
+/** A part's heading in the inspector, in small capitals with room above it. */
 @Composable
-private fun Part(title: String) {
+internal fun Part(title: String) {
     Spacer(Modifier.height(24.dp))
     PaperText(title.uppercase(), 13, Muted, FontWeight.SemiBold, spacing = 2f)
     Spacer(Modifier.height(8.dp))

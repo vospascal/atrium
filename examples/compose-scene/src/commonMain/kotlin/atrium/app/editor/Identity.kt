@@ -39,7 +39,8 @@ import atrium.app.ink.parseColor
  * What a sound is called and how a list shows it: its name and its group, each written in
  * place, and its colour picked from swatches. Nothing here changes what is heard. A name or
  * group is kept when Return is pressed or the field is left; an empty name goes back to the
- * sound's id.
+ * sound's id. The group is written whole, as the folders the Layers panel puts the sound in
+ * with "/" between them ("Weather/Rain"; see [folderPath]).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

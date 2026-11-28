@@ -96,8 +96,8 @@ private fun layerLevelsOf(source: SourceTelemetry): List<Float> {
     return if (layers.size < 2) emptyList() else layers.map(::outlineOf)
 }
 
-/** An RMS as an outline's height, 0 to 1: 36 dB below the calibrated level up to it; silence is 0. */
-private fun outlineOf(rms: Float): Float {
+/** An RMS as an outline's height, or a layer's meter in the Layers panel, 0 to 1: 36 dB below the calibrated level up to it; silence is 0. */
+internal fun outlineOf(rms: Float): Float {
     if (rms <= 0f) return 0f
     return ((20f * log10(rms) + 36f) / 36f).coerceIn(.08f, 1f)
 }

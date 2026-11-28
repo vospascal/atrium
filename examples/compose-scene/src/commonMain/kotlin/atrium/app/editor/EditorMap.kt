@@ -60,7 +60,10 @@ import atrium.app.ink.parseColor
  * it to move it and every other selected sound with it, click the ground to
  * select nothing. The listener lies on top of every sound, so it can always be
  * picked. Hold Alt while dragging and copies land where the drag ends.
- * A sound is black and white until it is selected. Its circle, or
+ * A sound is black and white until it or one of its layers is selected. A
+ * layer placed apart from its sound is a smaller dot of its own, joined to its
+ * sound by a thin line: click it to select it alone, drag it to move it alone,
+ * nudge it with the arrow keys; dragging its sound carries it along. Its circle, or
  * its wedge when it is focused, is how far its level carries, and a ring
  * travels outward while it is heard. An ambient sound is bands arriving from
  * the side its anchor lies on, and can be grabbed near that anchor. The
@@ -93,12 +96,20 @@ internal fun EditorMap(
     var dragged by remember(session.engine) { mutableStateOf<Dragged?>(null) }
     var turned by remember(session.engine) { mutableStateOf<Turned?>(null) }
     val echo = remember(session.engine) { DragEcho() }
+    var heldLayer by remember(session.engine) { mutableStateOf<HeldLayer?>(null) }
+    val layerEcho = remember(session.engine) { DragEcho() }
 
     // Hand a dragged sound back to telemetry once the engine reports it where it was dropped.
     LaunchedEffect(telemetry) {
         val held = dragged?.takeIf { !it.copying } ?: return@LaunchedEffect
         val reported = telemetry?.sources?.firstOrNull { it.slot == held.lead }?.position ?: return@LaunchedEffect
         if (echo.accepts(Point(reported.x - origin.x, reported.y - origin.y))) dragged = null
+    }
+    // Hand a dragged layer back to the scene once its description has the layer where it was let go.
+    LaunchedEffect(description, telemetry) {
+        val held = heldLayer ?: return@LaunchedEffect
+        val reported = description?.sources?.firstOrNull { it.slot == held.slot }?.layers?.firstOrNull { it.key == held.key }?.offset
+        if (layerEcho.accepts(reported?.let { Point(it.x, it.y) } ?: Point(Float.NaN, Float.NaN))) heldLayer = null
     }
 
     val markers = description?.sources.orEmpty().mapIndexed { index, sound ->
@@ -112,8 +123,8 @@ internal fun EditorMap(
             sound.name,
             held ?: Point(at.x - origin.x, at.y - origin.y),
             height = at.z,
-            // Black and white until it is selected; then its own ink.
-            if (sound.id in selection) tint ?: parseColor(sound.color) else colors.foreground,
+            // Black and white until it, or one of its layers, is selected; then its own ink.
+            if (selection.highlights(sound.id)) tint ?: parseColor(sound.color) else colors.foreground,
             reach = reachOf(sound.spl, sound.referenceDistance),
             ambient = sound.emitterKind == EmitterKind.FIELD,
             beamHalfAngle = sound.beamHalfAngle,
@@ -125,6 +136,10 @@ internal fun EditorMap(
             sounding = live == null || live.take != null,
         )
     }
+    // Placed layers, each at its sound's marker as drawn now plus its offset, so they follow a sound that moves.
+    val layerMarkers = layerMarkers(description?.sources.orEmpty(), markers, heldLayer, selection, colors.foreground, tint)
+    // A layer that has no place is drawn as its sound: selecting it rings its sound.
+    val ringed = selection.layer?.takeIf { picked -> layerMarkers.none { it.id == layerId(picked.sound, picked.key) } }?.sound
     // Sized by where sounds were placed, so the view holds still while one is dragged or moves by itself.
     val reach = reachFor(description?.sources.orEmpty().map { Point(it.position.x - origin.x, it.position.y - origin.y) })
     // Zoomed and panned by the listener; a new scene starts showing all of it.
@@ -132,6 +147,9 @@ internal fun EditorMap(
     val framing = rememberUpdatedState(frame)
     val focus = remember { FocusRequester() }
     val current = rememberUpdatedState(markers)
+    val currentLayers = rememberUpdatedState(layerMarkers)
+    // The gesture handlers outlive a composition: they read the scene as it is now from here.
+    val currentDescription = rememberUpdatedState(description)
     val select = rememberUpdatedState(onSelection)
     val chosen = rememberUpdatedState(selection)
     val keys = remember { HeldKeys() }
@@ -152,8 +170,23 @@ internal fun EditorMap(
     // Whether a drag that began on empty ground is moving the view.
     var panning by remember { mutableStateOf(false) }
 
-    /** Move the selected sounds, or the listener, over the ground by [step] metres. */
+    /** The sound and the layer of it [picked] names, while the scene has them. */
+    fun layerOf(picked: LayerKey): Pair<atrium.engine.SourceDescription, atrium.engine.SoundLayer>? {
+        val sound = currentDescription.value?.sources?.firstOrNull { it.id == picked.sound } ?: return null
+        return sound.layers.firstOrNull { it.key == picked.key }?.let { sound to it }
+    }
+
+    /** Move the selected sounds, the selected placed layer, or the listener, over the ground by [step] metres. */
     fun nudge(step: Point): Boolean {
+        val pickedLayer = chosen.value.layer
+        if (pickedLayer != null) {
+            val (sound, layer) = layerOf(pickedLayer) ?: return false
+            // A layer with no place goes where its sound goes: the arrow keys leave it be.
+            val offset = layer.offset ?: return false
+            session.placeLayer(sound, layer, Position(offset.x + step.x, offset.y + step.y, offset.z))
+            session.placed()
+            return true
+        }
         if (chosen.value.single == ListenerId) {
             session.moveListener(Position(listener.x + step.x, listener.y + step.y, listener.z))
             session.placed()
@@ -207,7 +240,7 @@ internal fun EditorMap(
                 detectTapGestures { at ->
                     focus.requestFocus()
                     val view = framing.value.view(size, reach)
-                    select.value(chosen.value.clicked(clickedAt(view, at, density, current.value, listenerNow.value.first), keys.adding))
+                    select.value(chosen.value.clicked(clickedAt(view, at, density, current.value, currentLayers.value, listenerNow.value.first), keys.adding))
                 }
             }
             .pointerInput(session.engine, reach) {
@@ -222,10 +255,11 @@ internal fun EditorMap(
                         heldListener = null
                         turned = null
                         if (dragged?.copying == true) dragged = null
+                        heldLayer = null
                         val top = framing.value.view(size, reach)
                         view = top
                         val (listenerOffset, listenerFacing) = listenerNow.value
-                        when (val grab = grabAt(top, at, density, current.value, chosen.value, listenerOffset, listenerFacing)) {
+                        when (val grab = grabAt(top, at, density, current.value, currentLayers.value, chosen.value, listenerOffset, listenerFacing)) {
                             is Grab.Facing -> turned = Turned(grab.marker.slot, grab.marker.facing)
                             Grab.ListenerFacing -> heldListener = HeldListener(listenerOffset, listenerFacing, turning = true)
                             Grab.Listener -> {
@@ -241,6 +275,16 @@ internal fun EditorMap(
                                 val copying = keys.copying
                                 if (!copying) echo.move()
                                 dragged = Dragged(marker.slot, places, places, copying)
+                            }
+                            is Grab.Layer -> {
+                                val marker = grab.marker
+                                val layer = layerOf(LayerKey(marker.sound, marker.key))?.second
+                                val offset = layer?.offset
+                                if (offset != null) {
+                                    select.value(Selection(setOf(marker.id)))
+                                    layerEcho.move()
+                                    heldLayer = HeldLayer(marker.slot, marker.key, offset)
+                                }
                             }
                             Grab.Ground -> panning = true
                         }
@@ -276,6 +320,18 @@ internal fun EditorMap(
                             }
                             return@detectDragGestures
                         }
+                        val holdingLayer = heldLayer
+                        if (holdingLayer != null && top != null) {
+                            val sound = current.value.firstOrNull { it.slot == holdingLayer.slot }
+                            val picked = currentDescription.value?.sources?.firstOrNull { it.slot == holdingLayer.slot }
+                            val layer = picked?.layers?.firstOrNull { it.key == holdingLayer.key }
+                            if (sound != null && picked != null && layer != null) {
+                                val offset = layerOffsetFor(top.toWorld(change.position), sound.offset, holdingLayer.offset.z)
+                                heldLayer = holdingLayer.copy(offset = offset)
+                                session.placeLayer(picked, layer, offset)
+                            }
+                            return@detectDragGestures
+                        }
                         val held = dragged
                         if (held != null && top != null) {
                             val moved = held.movedTo(top.toWorld(change.position))
@@ -284,6 +340,7 @@ internal fun EditorMap(
                         }
                     },
                     onDragEnd = {
+                        heldLayer?.let { layerEcho.release(Point(it.offset.x, it.offset.y)) }
                         dragged?.let { held ->
                             if (held.copying) {
                                 // The copies land where the drag ended, and are what is selected after.
@@ -300,6 +357,7 @@ internal fun EditorMap(
                         session.placed()
                     },
                     onDragCancel = {
+                        heldLayer?.let { layerEcho.release(Point(it.offset.x, it.offset.y)) }
                         dragged?.let { held -> if (held.copying) dragged = null else echo.release(held.offsets.getValue(held.lead)) }
                         heldListener = null
                         turned = null
@@ -324,7 +382,7 @@ internal fun EditorMap(
         if (session.shows(ScenePart.WindOnMap)) session.weather?.let { drawWind(it.windFrom, colors, text) }
 
         // Ambient washes first, so points and wedges stay readable on top of them.
-        markers.filter { it.ambient }.forEach { drawAmbient(it, listenerAt, view, colors, text, it.id in selection, beat) }
+        markers.filter { it.ambient }.forEach { drawAmbient(it, listenerAt, view, colors, text, it.id in selection || it.id == ringed, beat) }
         // Reaches under every point, so a small sound inside a large one can still be seen and picked.
         markers.filterNot { it.ambient }.sortedByDescending { it.reach }.forEach { drawReach(view.toScreen(it.offset), it, view, beat, it.id in selection) }
 
@@ -337,13 +395,19 @@ internal fun EditorMap(
             drawSpeaker(view.toScreen(offset), centre, speaker.name, speaker.channel in inUse, level, colors, text)
         }
 
+        // The lines to placed layers under every dot, so a sound's dot covers where its lines start.
+        layerMarkers.forEach { drawLayerLink(layerOnScreen(it, view, density), view.toScreen(it.anchor), it) }
+
         markers.filterNot { it.ambient }.forEach { marker ->
             val at = view.toScreen(marker.offset)
             // The bearing and the facing handle belong to one sound; with several selected they would crowd the map.
             if (marker.id == selection.single) drawBearingLine(centre, at, Point(marker.offset.x - listenerAt.x, marker.offset.y - listenerAt.y), colors, text)
             if (marker.id == selection.single && marker.turnable) drawFacingHandle(at, marker, colors)
-            drawPoint(at, marker, colors, text, marker.id in selection)
+            drawPoint(at, marker, colors, text, marker.id in selection || marker.id == ringed)
         }
+
+        // Placed layers over the sounds, as they are picked first.
+        layerMarkers.forEach { drawLayerPoint(layerOnScreen(it, view, density), view.toScreen(it.anchor), it, colors, text, it.id in selection) }
 
         // The listener last of all that can be picked, so it is never under a sound.
         drawListener(centre, listenerHeading.takeIf { liveFacing != null || heldListener != null }, colors, selection.single == ListenerId)

@@ -14,8 +14,11 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import atrium.app.Point
 
-/** The most sounds released into the water: the engine's source pool. */
-internal const val MaxPlumes = 16
+/**
+ * The most plumes released into the water: the engine's 16 sounds, each one plume or, drawn layer
+ * by layer, one a layer (a recipe has four, a wind five). Plumes past it are not drawn.
+ */
+internal const val MaxPlumes = 128
 
 internal enum class InkLayer(
     val cellsAcross: Int,
@@ -166,8 +169,12 @@ internal class InkFluid(
                 PlumeExtent.Surround -> SurroundAngles
             }
             val parts = angles?.size ?: 1
+            // A layer that takes turns uses only its own inlets of its sound's, and releases its
+            // whole share from them.
+            val own = (0 until parts).filter { plume.releasesFrom(it, parts) }
+            val weight = plume.share * parts / own.size
             var plumeWater = 0f
-            for (part in 0 until parts) {
+            for (part in own) {
                 val angle = bearing + (angles?.get(part) ?: 0f)
                 val heading = when (extent) {
                     PlumeExtent.Point -> angle + layer.sway * sin(clock * .92f + slot * 1.5f)
@@ -179,7 +186,7 @@ internal class InkFluid(
                         angle + drift + .2f * sin(clock * .45f + part * .8f)
                     }
                 }
-                plumeWater += spring(firstSpring + part, slot + part * .41f, plume, angle, heading + layer.turn, 1f / parts, dt)
+                plumeWater += spring(firstSpring + part, slot + part * .41f, plume, angle, heading + layer.turn, 1f / parts, weight, dt)
             }
             when {
                 !throughFlow -> released += plumeWater
@@ -216,9 +223,13 @@ internal class InkFluid(
         fadeDye(dt)
     }
 
-    /** One source's spring: ink, inward push, and the drag of its motion. Returns the water it adds. */
+    /**
+     * One source's spring: ink, inward push, and the drag of its motion. [share] is the spring's
+     * part of its plume's shape (1 for a point, a fifth for one inlet of a fan), [weight] how much
+     * of that the plume releases from it. Returns the water it adds.
+     */
     private fun spring(
-        index: Int, phase: Float, plume: Plume, angle: Float, heading: Float, share: Float, dt: Float,
+        index: Int, phase: Float, plume: Plume, angle: Float, heading: Float, share: Float, weight: Float, dt: Float,
     ): Float {
         val directionX = cos(angle)
         val directionY = sin(angle)
@@ -278,7 +289,7 @@ internal class InkFluid(
             val puff = .5f + .5f * sin(clock * 1.9f + phase * 2.3f) * sin(clock * .73f + phase * 1.1f)
             .15f + .85f * puff * puff
         }
-        val ink = InkRate * strength * share * supply * dt
+        val ink = InkRate * strength * share * weight * supply * dt
         val color = plume.color
         val core = DyeCore * layer.core * when {
             surround -> 3.4f
@@ -291,7 +302,7 @@ internal class InkFluid(
             green[cell] += color.green * ink * weight
             blue[cell] += color.blue * ink * weight
         }
-        val water = SpringFlow * strength * share
+        val water = SpringFlow * strength * share * weight
         splatWanted(springX, springY, radius, water)
         return water
     }

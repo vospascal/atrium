@@ -361,6 +361,22 @@ internal class Session(private val store: SettingsStore) {
         unsaved = true
     }
 
+    /** Counts regroupings, so that each is its own step however soon the next follows. */
+    private var regroupings = 0
+
+    /**
+     * Put each sound of [changes] under its new group (null for none), keeping its name and
+     * colour, as one step called [label]: a sound dragged into a folder, a folder moved or renamed.
+     */
+    fun regroup(label: String, changes: List<Pair<SourceDescription, String?>>) {
+        val running = engine ?: return
+        if (changes.isEmpty()) return
+        step(label, "regroup:${++regroupings}")
+        changes.forEach { (sound, group) -> command { setSourceIdentity(sound.slot, sound.name, sound.color, group) } }
+        description = running.scene()
+        unsaved = true
+    }
+
     /** Build a sound with [adding], off the UI thread, and tell [onAdded] its id once it sounds. */
     private fun build(onAdded: (id: String) -> Unit, adding: Engine.() -> SourceDescription) {
         val running = engine ?: return
@@ -476,6 +492,58 @@ internal class Session(private val store: SettingsStore) {
         val running = engine ?: return
         step("Layer · ${sound.name} · ${layer.name}", "layer:${sound.slot}:${layer.key}")
         runCatching { running.setSourceLayer(sound.slot, layer.key, levelDb, solo, mute) }
+        description = running.scene()
+        unsaved = true
+    }
+
+    /** Why the last layer placed apart or taken back did not move; null once one does. */
+    var layerFailure by mutableStateOf<String?>(null)
+        private set
+
+    /** Counts placings and returns of layers, so that each is its own step however soon the next follows. */
+    private var layerPlacings = 0
+
+    /**
+     * Give [layer] of [sound] a place of its own, [offset] metres from the sound (x east, y north,
+     * z up), move it there when it has one, or take it back to the sound with null. Placing it and
+     * taking it back are a step each; moving it is one step for as long as it is dragged, and
+     * the scene's description is read again by [placed] after, as a sound's move is.
+     * A refusal (every layer voice in use, or a sound whose layers cannot be told apart) leaves
+     * the scene as it was and says why in [layerFailure].
+     */
+    fun placeLayer(sound: SourceDescription, layer: SoundLayer, offset: Position?) {
+        val running = engine ?: return
+        val placing = layer.offset == null
+        if (offset == null && placing) return
+        when {
+            offset == null -> step("Layer back to its sound · ${layer.name}", "layer-place:${++layerPlacings}")
+            placing -> step("Place layer · ${layer.name}", "layer-place:${++layerPlacings}")
+            else -> step("Move layer · ${layer.name}", "layer-move:${sound.slot}:${layer.key}")
+        }
+        layerFailure = try {
+            running.setSourceLayerPlace(sound.slot, layer.key, offset)
+            null
+        } catch (_: EngineException.CommandQueueFull) {
+            // As any command: the next one catches up.
+            null
+        } catch (_: EngineException.NoFreeLayerVoice) {
+            "Every one of the scene's layer voices is in use: take a placed layer back to its sound first."
+        } catch (refused: EngineException.Scene) {
+            if (sound.layersSeparable) refused.message else "The layers of ${sound.name} cannot be placed apart yet."
+        } catch (refused: EngineException) {
+            refused.message
+        }
+        if (layerFailure != null) return
+        unsaved = true
+        // Placed or taken back, it is drawn where it now is at once; a move is read back when it ends.
+        if (placing || offset == null) description = running.scene()
+    }
+
+    /** Draw [layer] of [sound] in [color] (`#rrggbb`), or in its default colour (its sound's turned to a hue of its own) with null. Nothing heard changes. */
+    fun colorLayer(sound: SourceDescription, layer: SoundLayer, color: String?) {
+        val running = engine ?: return
+        step("Colour layer · ${layer.name}", "layer-color:${sound.slot}:${layer.key}")
+        runCatching { running.setSourceLayerColor(sound.slot, layer.key, color) }
         description = running.scene()
         unsaved = true
     }

@@ -4,8 +4,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import atrium.app.editor.UngroupedLayers
-import atrium.app.editor.groupedInSceneOrder
 
 class LayerMixTest {
     private val meadow = listOf("wind", "frogs", "birds")
@@ -46,13 +44,5 @@ class LayerMixTest {
         val some = LayerMix().toggleMute("frogs").toggleMuteAll(creatures)
         assertEquals(creatures, meadow.filter(some::silences), "a half-muted group is muted whole first")
         assertEquals(emptyList(), meadow.filter(some.toggleMuteAll(creatures)::silences))
-    }
-
-    @Test
-    fun groupsKeepTheOrderOfTheScene() {
-        val sounds = listOf("wind" to "Weather", "frogs" to "Creatures", "rain" to "Weather", "drum" to null)
-        val groups = groupedInSceneOrder(sounds) { it.second }
-        assertEquals(listOf("Weather", "Creatures", UngroupedLayers), groups.map { it.first })
-        assertEquals(listOf("wind", "rain"), groups.first().second.map { it.first })
     }
 }

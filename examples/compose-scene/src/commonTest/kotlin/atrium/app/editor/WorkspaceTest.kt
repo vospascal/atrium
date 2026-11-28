@@ -45,6 +45,18 @@ class WorkspaceTest {
         assertEquals(BottomTab.Tracks, Workspace(store).bottomTab, "an unknown tab falls back to Tracks")
     }
 
+    /** The Layers panel's folders are each scene's own, the same when the scene is opened again, and never written to the store. */
+    @Test
+    fun layerFoldersAreKeptPerSceneWhileTheAppRuns() {
+        val store = Memory()
+        val workspace = Workspace(store)
+        workspace.layersOf("scenes/meadow.yaml").toggleFolded("Weather")
+        assertEquals(setOf("Weather"), workspace.layersOf("scenes/meadow.yaml").folded)
+        assertEquals(emptySet(), workspace.layersOf("scenes/shore.yaml").folded)
+        assertTrue(store.values.keys.none { "layer" in it }, "nothing of it is kept between launches")
+        assertEquals(emptySet(), Workspace(store).layersOf("scenes/meadow.yaml").folded)
+    }
+
     /** Tab hides every panel while any shows, and shows them all when none does. */
     @Test
     fun tabHidesAllOrShowsAll() {

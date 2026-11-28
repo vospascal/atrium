@@ -151,9 +151,9 @@ private fun FolderHeading(folder: PresetFolder, depth: Int, open: Boolean, onTog
     }
 }
 
-/** A small triangle: pointing right while folded, down while open. */
+/** A small triangle: pointing right while folded, down while open. The library's folders and the Layers panel's share it. */
 @Composable
-private fun FoldMark(open: Boolean) {
+internal fun FoldMark(open: Boolean) {
     val ink = Muted
     Canvas(Modifier.size(FoldMarkSize)) {
         val path = Path().apply {

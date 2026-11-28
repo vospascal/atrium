@@ -12,7 +12,8 @@ import atrium.app.SettingsStore
  * How the editor's panels are laid out: which show, how big each is, and
  * which of the library's folders are open. Kept in [store] and restored at
  * the next launch, the way an editor keeps its workspace. Sizes stay inside
- * sensible limits however far a border is dragged.
+ * sensible limits however far a border is dragged. The Layers panel's
+ * folders are kept per scene, and only while the app runs ([layersOf]).
  */
 @Stable
 internal class Workspace(private val store: SettingsStore) {
@@ -35,6 +36,17 @@ internal class Workspace(private val store: SettingsStore) {
     fun toggleLibraryFolder(path: String) {
         libraryOpen = if (path in libraryOpen) libraryOpen - path else libraryOpen + path
     }
+
+    /**
+     * How the Layers panel shows each scene's folders, by the scene's file: which are folded,
+     * which sounds show their layers, and the folders made there that hold nothing yet. It belongs
+     * to a scene rather than to the layout, so unlike the rest it is kept only until the app
+     * closes, as the tracks keep their folded sounds.
+     */
+    private val sceneLayers = mutableMapOf<String, LayerTreeState>()
+
+    /** How the Layers panel shows the scene in the file at [scene]; the same each time it is opened again while the app runs. */
+    fun layersOf(scene: String): LayerTreeState = sceneLayers.getOrPut(scene) { LayerTreeState() }
 
     /** Whether any panel shows. */
     val anyShown: Boolean get() = leftShown || rightShown || bottomShown
