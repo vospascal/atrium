@@ -53,6 +53,15 @@ pub(crate) enum SpanDef {
 }
 
 impl SpanDef {
+    /// Whether it is text written in `unit` (`2..5 beats`): for a field that
+    /// takes more than one unit, which one to read it in.
+    pub(crate) fn is_written_in(&self, unit: &str) -> bool {
+        match self {
+            SpanDef::Number(_) => false,
+            SpanDef::Text(text) => text.trim().ends_with(unit),
+        }
+    }
+
     /// The span, in `unit` (`s`, `cents`, `dB`), never below `least`.
     pub(crate) fn resolve(&self, field: &str, unit: &str, least: f64) -> Result<Span, RecipeError> {
         let span = match self {

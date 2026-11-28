@@ -17,7 +17,9 @@ mod random;
 mod span;
 
 pub use api::{Chord, Recipe, RecipeDef, Voice, MOST_NOTES, MOST_VOICES};
-pub use events::{PingEvent, PingPlanner, Pings, Swoosh, SwooshEvent, SwooshPlanner};
+pub use events::{
+    PingEvent, PingPlanner, Pings, Swoosh, SwooshColour, SwooshEvent, SwooshPlanner, Tail,
+};
 pub use planner::{ChordEvent, Planner};
 pub use span::Span;
 

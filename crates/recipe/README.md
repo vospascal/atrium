@@ -23,7 +23,16 @@ colour_level: -10          # dB under the chord; a chord may set its own
 pings:                     # one or more kinds, each planned on its own
   - { range: [C4, A4], every: 5..12 s, ring: 1.5..3 s, level: -9 }   # lower
   - { range: [C5, G5], every: 9..20 s, ring: 2..4 s, level: -14 }    # higher, cleaner
+  - range: [C4, F5]        # or on a beat, in phrases (Calm 2)
+    beat: 0.857 s          # every strike on a whole beat counted from 0
+    run: 4
+    gap: 2..5 beats        # in beats once there is a beat (seconds still allowed)
+    every: 10..25 beats
+    ring: 0.25..0.75 s     # the strike
+    octave: -20            # its second harmonic, dB under the note; none when left out
+    tail: { level: -12, ring: 6..10 s, detune: 8 cents }   # none when left out
 swoosh: { every: 15..40 s, rise: 1.5..5.5 s, fall: 1.5..5 s, band: 1500..4000 Hz, level: -32 }
+                           # colour: brown falls 6 dB an octave across the band; white when left out
 tuning: A = 440 Hz
 voice: { voices: 2, detune: 27 cents, drift: 2..11 cents, wander: 4, wander_over: 20..40 s, brightness: 0.3 }
 ```
@@ -63,9 +72,11 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
   the ping's time and moves it by octaves into the range, so pings always belong to the
   harmony and follow its changes without the recipe naming notes twice. Calm's tings are
   exactly that: E4 to D5, each a note of the chord under it.
-- **A ping is a pure tone.** It began as a small bell (a partial at 2.76 times, dying twice
-  as fast); measured against the clip, that partial stood 21 dB out of the 1.5–4 kHz band
-  where Calm's tings add nothing above 700 Hz. Removed.
+- **A ping is a pure tone unless it says `octave`.** It began as a small bell (a partial at
+  2.76 times, dying twice as fast); measured against the clip, that partial stood 21 dB out
+  of the 1.5–4 kHz band where Calm's tings add nothing above 700 Hz. Removed. The octave is a
+  different partial: a harmonic, which the clip's tings were later measured to carry 15–25 dB
+  under (after round 6).
 - **Events plan from their own seeds** (the recipe's seed mixed with a constant per event and
   per kind of ping), so adding pings to a recipe leaves its chords, and its other pings,
   exactly as they were.
@@ -78,6 +89,31 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
   heard as too close together and too short: "pingggg, 5 s later, if it fits the flow, it
   can ping again or not". The scan behind it counted onsets 6 dB over a 4 s median, which
   splits one ringing ting into several and finds the pad's shimmer too; ears decide here.
+- **A beat's grid counts from 0, not from a kind's first ping.** Two kinds on the same beat
+  then stay in step with each other; counted from each one's first ping they would sit a
+  fraction of a beat apart. A strike drawn closer than a beat to the last moves to one beat
+  after it, so a beat is also the shortest time between strikes.
+- **`2..5 beats` gives 2 and 5 half as often as 3 and 4.** Beats are turned into seconds and
+  the drawn time rounded to the grid: the ends own half a beat of the range each, the middle
+  numbers a whole one. Rounding to the grid is then one rule for seconds and beats alike; an
+  even draw of whole numbers would need a span that knows whole numbers, for one field.
+- **The octave of a ping is the planner's draw, not the voice's.** A draw in the voice
+  would come from the chords' stream and move their drift and wander whenever a ping struck
+  (`events_leave_the_chords_as_they_were`). It is drawn only when the range spans an octave,
+  the only case a note can fit twice, so a kind whose range holds every note once (both of
+  Calm's) keeps the stream, and the times, it always had; the tail's ring likewise only with
+  a tail.
+- **A tail's `level` is against the strike's peak, and is two voices together.** It is what
+  the analyser measures: the lingering note's power over its beat against the strike at its
+  top. Each voice is then 3 dB under the level. The tail begins with the strike (the same
+  3 ms attack, no gap as the strike dies), its detuned voice half a cycle off, so the two
+  cancel at the strike and its peak is the strike's own; a ping is gone when the strike is
+  80 dB down (four rings, as before) and the tail 60 dB (three tail rings).
+- **A brown swoosh's tilt has its corner an octave under the band.** A one-pole low-pass
+  falls 6 dB an octave only well above its corner; at the band's edge the first octave would
+  fall 1.7 dB in power instead of 3, an octave under it 2.6. The noise is scaled by the
+  filter's own band share (the digital response, not the analogue formula), so a swoosh's
+  `level` is its RMS within the band for white and brown alike.
 - **Layout opt-out.** One crate of six small files (`api.rs` the types and checking,
   `events.rs` the pings and swooshes, `note.rs`, `span.rs`, `planner.rs`, `random.rs`); no `gpu.rs` or adapters, which nothing
   would fill (AGENTS.md: no placeholder files).
@@ -85,7 +121,8 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
 ## Known gaps
 
 - Built: the chord layer of `docs/recipe-design.md` (chords, change, hold, swell, colour,
-  tuning, the voice's settings) and two events, pings and swooshes. Not built: other layers
+  tuning, the voice's settings) and two events, pings (on a beat if given, in either octave
+  where a note fits twice, with an octave and a tail) and swooshes (white or brown). Not built: other layers
   (sub, air, arpeggios, a register cloud, a harmonic tone, a returning chord), per-note placement and ear detunes,
   follows of conditions, a script.
 - The voice's drift and wander are decided in the engine's voice, not here: they are
@@ -141,6 +178,28 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
     and A4, the clearest falling 20 dB in about 2 s; no steady beat in their times (the best
     period's phase coherence 0.34 against 0.15 by chance). Both kinds stand 6–9 dB over their
     band, as the clip's do. Pascal: "not the same, but very good".
+  - After round 6, measured properly (`analyse`'s foreground group, built from these scans:
+    `crates/analysis/README.md`). Three things above are wrong and not yet put right in the
+    recipe. The clip's tings do keep a beat: 22 in two minutes, every one on a grid of 0.857 s
+    (70 a minute). They are not pure: most carry an octave 15–25 dB under. And they are short
+    and loud, falling 20 dB in 0.23–0.77 s at 4–6 dB under the whole file for a moment (ours
+    13–20 dB under, ringing 1.5–4 s); the "echo out" is a tail under that, not the ring. The
+    clip's swooshes reach 17.8 kHz (ours 8.9 kHz). The top notes do match: octave 5 led by C5
+    68 % and D5 27 % at −22.3 dB, ours 73 % and 27 % at −22.7 dB.
+  - Round 7, Calm 2 (`sources/recipes/calm-2.yaml`; Calm itself left as it was heard). Pings
+    gained a `beat`, gaps in beats, a choice of octave, an `octave` partial and a `tail`; the
+    swoosh a `colour`. The beat positions of the clip's tings (1 6 8 11, 27 29 33 37,
+    47 49 54 56, 79 81 86 88, 113 118 122 126) are phrases of four, 2 to 5 beats apart, 10 to
+    25 beats of rest between. A ting's level at its pitch, looked at by hand every 0.2 s,
+    falls about 9 dB at once and then lingers 10 to 20 dB under the peak for over 4 s, wavering:
+    the "echo out". Tuned with `analyse --compare`, the clip against Calm 2, both through
+    Atrium: beat 0.857 s in both (coherence 0.92 and 1.00); a strike's peak 3.5–8.6 against
+    3.5–6.7 dB under the whole file; the level after a strike, every 0.2 s, −9 −8 −12 −13 −11
+    … −19 against −6 −10 −11 −11 −12 … −17 dB; swooshes 2.0 a minute in both, rising 2.0 s
+    and falling 4.1 s in both, 14.2 against 14.6 dB over the bed, to 17.8 kHz in both. Not
+    matched: 7 strikes a minute found against 11 (ours on notes the pad holds are not seen),
+    and the analyser's one ring time reads 0.55 against 0.27 s, a number that says little
+    for a decay in two stages. Not yet heard by Pascal.
   - Still off (round 3): the bed is steady where the original's swells; the air too bright
     above 8 kHz; no 1 Hz beating; the other chord's notes fall silent where the original keeps
     them 20–30 dB under. Below 40 Hz the original rendered as two points loses some 20 dB
