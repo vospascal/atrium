@@ -199,7 +199,7 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
     and falling 4.1 s in both, 14.2 against 14.6 dB over the bed, to 17.8 kHz in both. Not
     matched: 7 strikes a minute found against 11 (ours on notes the pad holds are not seen),
     and the analyser's one ring time reads 0.55 against 0.27 s, a number that says little
-    for a decay in two stages. Not yet heard by Pascal.
+    for a decay in two stages. Pascal, 2026-11-29: "sounded good!"
   - Still off (round 3): the bed is steady where the original's swells; the air too bright
     above 8 kHz; no 1 Hz beating; the other chord's notes fall silent where the original keeps
     them 20–30 dB under. Below 40 Hz the original rendered as two points loses some 20 dB
