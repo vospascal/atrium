@@ -248,8 +248,10 @@ whole: { level: moves 12 dB, swells: { up: about 12 s, down: about 14 s } }
 
 - Built so far: chords, change, hold, swell (with a stagger), per-chord colour levels, the
   chorus voice with drift, wander and a cutoff, and two kinds of events, pings (struck notes
-  of the chord sounding, ringing out, of one or more kinds such as lower and higher) and swooshes (a swell of noise in a band). What the
-  comparisons with Calm found: `crates/recipe/README.md`.
+  of the chord sounding, ringing out, of one or more kinds such as lower and higher; on a beat
+  if given, in either octave where a note fits twice, with an octave over the note and a
+  lingering tail of two beating voices) and swooshes (a swell of noise in a band, white or
+  brown). What the comparisons with Calm found: `crates/recipe/README.md`.
 
 - The syntax: the YAML above is for reading; the real form is decided when building, with
   the app's controls in mind.
