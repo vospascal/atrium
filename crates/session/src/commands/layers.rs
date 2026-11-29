@@ -26,7 +26,6 @@ impl Engine {
         solo: bool,
         mute: bool,
     ) -> Result<(), EngineError> {
-        number("level_db", level_db)?;
         let level = rounded(
             level_db.clamp(LAYER_LEVEL_RANGE_DB.0, LAYER_LEVEL_RANGE_DB.1),
             10.0,
@@ -69,25 +68,14 @@ impl Engine {
         layer: &str,
         place: Option<Position>,
     ) -> Result<(), EngineError> {
-        let offset = place
-            .map(|offset| point("place", offset))
-            .transpose()?
-            .map(|offset| Position {
-                x: rounded(offset.x, 100.0),
-                y: rounded(offset.y, 100.0),
-                z: rounded(offset.z, 100.0),
-            });
+        let offset = place.map(|offset| Position {
+            x: rounded(offset.x, 100.0),
+            y: rounded(offset.y, 100.0),
+            z: rounded(offset.z, 100.0),
+        });
         let mut scene = lock(&self.scene);
         let slot = scene.slot_of(sound)?;
         let index = layer_index(&mut scene, slot, layer)?;
-        if let Some(source) = sound_in(&mut scene.description, slot) {
-            if offset.is_some() && !source.layers_separable {
-                return Err(EngineError::Refused(format!(
-                    "the layers of {} cannot be placed apart yet",
-                    source.name
-                )));
-            }
-        }
         scene.layer_voices.forget_given_back();
         // Heard first: with no voice free, the scene file is left as it was.
         self.play_layer_place(&mut scene, slot, index, offset)?;
@@ -112,9 +100,6 @@ impl Engine {
         layer: &str,
         color_code: Option<&str>,
     ) -> Result<(), EngineError> {
-        if let Some(code) = color_code {
-            color("color", code)?;
-        }
         let mut scene = lock(&self.scene);
         let slot = scene.slot_of(sound)?;
         layer_index(&mut scene, slot, layer)?;
@@ -128,6 +113,76 @@ impl Engine {
             color_layers(source, &entity);
         }
         Ok(())
+    }
+}
+
+impl Engine {
+    /// Whether `layer.mix` can run: the level is a number, and the sound has
+    /// the layer.
+    pub(super) fn check_layer_mix(
+        &self,
+        sound: &str,
+        layer: &str,
+        level_db: f32,
+    ) -> Result<(), EngineError> {
+        number("level_db", level_db)?;
+        self.check_layer(sound, layer)
+    }
+
+    /// Whether `layer.place` can run: the offset is in the world, the sound
+    /// has the layer, and to place it apart the sound's layers can be told
+    /// apart and one of the scene's layer voices is free (or this layer
+    /// holds one already, and moves).
+    pub(super) fn check_layer_place(
+        &self,
+        sound: &str,
+        layer: &str,
+        place: Option<Position>,
+    ) -> Result<(), EngineError> {
+        if let Some(offset) = place {
+            point("place", offset)?;
+        }
+        let mut scene = lock(&self.scene);
+        let slot = scene.slot_of(sound)?;
+        let index = layer_index(&mut scene, slot, layer)?;
+        if place.is_none() {
+            return Ok(());
+        }
+        if let Some(source) = sound_in(&mut scene.description, slot) {
+            if !source.layers_separable {
+                return Err(EngineError::Refused(format!(
+                    "the layers of {} cannot be placed apart yet",
+                    source.name
+                )));
+            }
+        }
+        scene
+            .layer_voices
+            .choose(slot, index)
+            .map(drop)
+            .ok_or(EngineError::NoFreeLayerVoice)
+    }
+
+    /// Whether `layer.color` can run: the colour is `#rrggbb`, and the sound
+    /// has the layer.
+    pub(super) fn check_layer_color(
+        &self,
+        sound: &str,
+        layer: &str,
+        color_code: Option<&str>,
+    ) -> Result<(), EngineError> {
+        if let Some(code) = color_code {
+            color("color", code)?;
+        }
+        self.check_layer(sound, layer)
+    }
+
+    /// Whether a command that names `layer` of `sound` can run: the scene has
+    /// the sound and it has the layer.
+    fn check_layer(&self, sound: &str, layer: &str) -> Result<(), EngineError> {
+        let mut scene = lock(&self.scene);
+        let slot = scene.slot_of(sound)?;
+        layer_index(&mut scene, slot, layer).map(drop)
     }
 }
 
@@ -185,7 +240,9 @@ mod tests {
 
     use super::*;
     use crate::api::SoundLayer;
-    use crate::engine::test_support::{play_for, quiet, redo, run, stepped, undo, BLOCK_SECONDS};
+    use crate::engine::test_support::{
+        play_for, quiet, redo, refused_alike, run, stepped, undo, BLOCK_SECONDS,
+    };
     use crate::Command;
 
     fn at(x: f32, y: f32, z: f32) -> Position {
@@ -387,10 +444,8 @@ mod tests {
 
         let full = engine.scene();
         let full_file = lock(&engine.scene).document.sounds.clone();
-        assert!(matches!(
-            engine.execute(duplicate(pad)),
-            Err(EngineError::NoFreeLayerVoice)
-        ));
+        let none_free = "the scene's 16 placed layers are all in use";
+        assert_eq!(refused_alike(&engine, duplicate(pad)), none_free);
         assert_eq!(engine.scene(), full, "no copy added");
         assert_eq!(lock(&engine.scene).document.sounds, full_file);
 
@@ -406,10 +461,18 @@ mod tests {
         play_for(&engine, BLOCK_SECONDS);
         let with_fifth = engine.scene();
         let file_with_fifth = lock(&engine.scene).document.sounds.clone();
-        assert!(matches!(
-            engine.execute(place(&fifth, "chords", Some(at(0.0, 0.0, 1.0)))),
-            Err(EngineError::NoFreeLayerVoice)
-        ));
+        assert_eq!(
+            refused_alike(&engine, place(&fifth, "chords", Some(at(0.0, 0.0, 1.0)))),
+            none_free
+        );
+        // A layer that holds a voice moves, and one taken back is not placed:
+        // neither needs a free voice.
+        assert!(
+            engine
+                .check(&place(pad, "pings", Some(at(0.0, 0.0, 1.0))))
+                .enabled
+        );
+        assert!(engine.check(&place(&fifth, "chords", None)).enabled);
         assert_eq!(engine.scene(), with_fifth, "nothing changed");
         assert_eq!(lock(&engine.scene).document.sounds, file_with_fifth);
 
@@ -432,10 +495,10 @@ mod tests {
                 .expect("the river")
                 .layers_separable
         );
-        assert!(matches!(
-            engine.execute(place(&river, "spray", Some(at(1.0, 0.0, 0.0)))),
-            Err(EngineError::Refused(reason)) if reason.contains("cannot be placed apart")
-        ));
+        assert!(
+            refused_alike(&engine, place(&river, "spray", Some(at(1.0, 0.0, 0.0))))
+                .contains("cannot be placed apart")
+        );
 
         let removed = copies[1].clone();
         run(

@@ -113,45 +113,53 @@ internal fun Wordmark() = PaperText("ATRIUM", AtriumType.Wordmark, weight = Font
 
 /**
  * A choice chip: filled when [selected]. Anything reading the window gets [label] as its name,
- * or [name] where the label alone would not tell it from another chip's.
+ * or [name] where the label alone would not tell it from another chip's. A chip that is not
+ * [enabled] is drawn in the disabled colours and says why in [hint] (see [Hint]).
  */
 @Composable
-internal fun Chip(label: String, selected: Boolean, name: String? = null, onClick: () -> Unit) {
+internal fun Chip(label: String, selected: Boolean, name: String? = null, enabled: Boolean = true, hint: String? = null, onClick: () -> Unit) {
     val tokens = AtriumTokens.current
     val shape = RoundedCornerShape(AtriumShape.Pill)
-    Box(
-        Modifier.border(1.dp, if (selected) tokens.controlFill else tokens.controlOutline, shape)
-            .background(if (selected) tokens.controlFill else tokens.surface, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { this.selected = selected }
-            .node(name = name)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-    ) {
-        PaperText(label, AtriumType.Body, if (selected) tokens.onControlFill else tokens.text)
+    Hint(hint) {
+        Box(
+            Modifier.border(1.dp, if (!enabled) tokens.textDisabled else if (selected) tokens.controlFill else tokens.controlOutline, shape)
+                .background(if (selected && enabled) tokens.controlFill else tokens.surface, shape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .semantics { this.selected = selected }
+                .node(name = name)
+                .hinted(hint)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            PaperText(label, AtriumType.Body, if (!enabled) tokens.textDisabled else if (selected) tokens.onControlFill else tokens.text)
+        }
     }
 }
 
 /**
- * A compact choice chip, for a bar of small actions: filled when [selected], faint when not [enabled].
- * [name] says which one it is where the label alone does not (the S and M of each layer).
+ * A compact choice chip, for a bar of small actions: filled when [selected], faint when not [enabled],
+ * and then [hint] says why (see [Hint]). [name] says which one it is where the label alone does not
+ * (the S and M of each layer).
  */
 @Composable
-internal fun SmallChip(label: String, selected: Boolean = false, enabled: Boolean = true, name: String? = null, onClick: () -> Unit) {
+internal fun SmallChip(label: String, selected: Boolean = false, enabled: Boolean = true, name: String? = null, hint: String? = null, onClick: () -> Unit) {
     val tokens = AtriumTokens.current
     val shape = RoundedCornerShape(AtriumShape.Pill)
-    Box(
-        Modifier.border(1.dp, if (selected) tokens.controlFill else tokens.controlOutline, shape)
-            .background(if (selected) tokens.controlFill else tokens.surface, shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { this.selected = selected }
-            .node(name = name)
-            .padding(horizontal = 10.dp, vertical = 3.dp),
-    ) {
-        PaperText(label, AtriumType.Label, when {
-            selected -> tokens.onControlFill
-            enabled -> tokens.text
-            else -> tokens.textMuted
-        }, singleLine = true)
+    Hint(hint) {
+        Box(
+            Modifier.border(1.dp, if (!enabled) tokens.textDisabled else if (selected) tokens.controlFill else tokens.controlOutline, shape)
+                .background(if (selected && enabled) tokens.controlFill else tokens.surface, shape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .semantics { this.selected = selected }
+                .node(name = name)
+                .hinted(hint)
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+        ) {
+            PaperText(label, AtriumType.Label, when {
+                !enabled -> tokens.textDisabled
+                selected -> tokens.onControlFill
+                else -> tokens.text
+            }, singleLine = true)
+        }
     }
 }
 

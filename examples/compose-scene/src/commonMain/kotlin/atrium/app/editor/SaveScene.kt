@@ -1,5 +1,7 @@
 package atrium.app.editor
 
+import atrium.app.ui.hinted
+import atrium.app.ui.Hint
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
@@ -141,19 +143,23 @@ internal fun SaveAsDialog(scene: SceneFile, session: Session, onDone: () -> Unit
 /**
  * A button in a tool bar: a label in a thin frame. [strong] fills it, for the
  * one action a bar or a dialog is for. [name] is what anything reading the window calls it
- * where the label is a symbol or carries one ("❚❚  Pause", "−").
+ * where the label is a symbol or carries one ("❚❚  Pause", "−"). [hint] is said beside it when the
+ * pointer rests on it: what it would do, or when it is not [enabled] why not (see [Hint]).
  */
 @Composable
-internal fun ToolButton(label: String, strong: Boolean = false, enabled: Boolean = true, name: String? = null, onClick: () -> Unit) {
+internal fun ToolButton(label: String, strong: Boolean = false, enabled: Boolean = true, name: String? = null, hint: String? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(AtriumShape.Control)
     val ink = if (enabled) AtriumTokens.current.text else AtriumTokens.current.textDisabled
-    Box(
-        Modifier.border(1.dp, ink, shape)
-            .background(if (strong && enabled) AtriumTokens.current.controlFill else AtriumTokens.current.surface, shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .node(name = name)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        PaperText(label, AtriumType.Body, if (strong && enabled) AtriumTokens.current.onControlFill else ink, FontWeight.SemiBold, singleLine = true)
+    Hint(hint) {
+        Box(
+            Modifier.border(1.dp, ink, shape)
+                .background(if (strong && enabled) AtriumTokens.current.controlFill else AtriumTokens.current.surface, shape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .node(name = name)
+                .hinted(hint)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            PaperText(label, AtriumType.Body, if (strong && enabled) AtriumTokens.current.onControlFill else ink, FontWeight.SemiBold, singleLine = true)
+        }
     }
 }

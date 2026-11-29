@@ -377,9 +377,10 @@ mod tests {
                 Query::LoudnessMap { .. } => 13,
                 Query::AnalysisColumns => 14,
                 Query::AnalysisScale => 15,
-                Query::LabState => 16,
-                Query::LabRecording => 17,
-                Query::LabRun => 18,
+                Query::CommandCheck { .. } => 16,
+                Query::LabState => 17,
+                Query::LabRecording => 18,
+                Query::LabRun => 19,
             }
         }
         let engine = stepped("scenes/frog.yaml");
@@ -402,6 +403,6 @@ mod tests {
             }
         }
         seen.sort_unstable();
-        assert_eq!(seen, (0..19).collect::<Vec<_>>(), "every query, once");
+        assert_eq!(seen, (0..20).collect::<Vec<_>>(), "every query, once");
     }
 }

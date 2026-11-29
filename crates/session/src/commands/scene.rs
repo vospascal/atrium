@@ -33,9 +33,6 @@ impl Engine {
     /// voices than before. A place that does not build is refused, and the
     /// scene plays on where it was.
     pub(super) fn scene_place(&self, place: Option<String>) -> Result<(), EngineError> {
-        if let Some(place) = &place {
-            named("place", place, MOST_PATH_CHARS)?;
-        }
         let mut edits = lock(&self.edits);
         let mut scene = lock(&self.scene);
         if scene.document.environment == place {
@@ -53,16 +50,6 @@ impl Engine {
     /// bearing from 0 to 360. A listening session has no weather and refuses
     /// it.
     pub(super) fn scene_weather(&self, weather: Weather) -> Result<(), EngineError> {
-        for (field, band) in [
-            ("wind", weather.wind),
-            ("rain", weather.rain),
-            ("storm", weather.storm),
-            ("daylight", weather.daylight),
-        ] {
-            number(&format!("{field}.low"), band.low)?;
-            number(&format!("{field}.high"), band.high)?;
-        }
-        number("wind_from", weather.wind_from)?;
         let story: atrium::plan::Story = weather.story.into();
         let in_file = |band: Band| {
             let (low, high) = (band.low.clamp(0.0, 1.0), band.high.clamp(0.0, 1.0));
@@ -82,9 +69,6 @@ impl Engine {
             wind_from: rounded(weather.wind_from.rem_euclid(360.0), 1.0) % 360.0,
         };
         let mut scene = lock(&self.scene);
-        if scene.document.kind == SceneKind::Listening {
-            return refuse("a listening session has no weather");
-        }
         let before = scene.document.weather.replace(weather);
         let played = self.play_weather(&scene.document);
         if played.is_err() {
@@ -97,12 +81,6 @@ impl Engine {
     /// of weather in a minute, a time-lapse, while every sound still plays
     /// at its own pace.
     pub(super) fn scene_weather_speed(&self, speed: f32) -> Result<(), EngineError> {
-        let speed = number("speed", speed)?;
-        if !(speed > 0.0 && speed <= FASTEST_WEATHER) {
-            return refuse(format!(
-                "`speed` must be more than 0 and at most {FASTEST_WEATHER}, not {speed}"
-            ));
-        }
         self.planner().set_weather_speed(speed as f64);
         Ok(())
     }
@@ -118,14 +96,9 @@ impl Engine {
         temperature_c: f32,
         humidity_pct: f32,
     ) -> Result<(), EngineError> {
-        number("temperature_c", temperature_c)?;
-        number("humidity_pct", humidity_pct)?;
         let temperature = rounded(temperature_c.clamp(COLDEST, WARMEST), 2.0);
         let humidity = rounded(humidity_pct.clamp(0.0, 100.0), 1.0);
         let mut scene = lock(&self.scene);
-        if scene.document.kind == SceneKind::Listening {
-            return refuse("a listening session keeps standard air");
-        }
         scene
             .document
             .set_air(temperature, humidity)
@@ -143,8 +116,6 @@ impl Engine {
     /// hand-written scene keeps its comments and is refused, so it is saved
     /// under a new name.
     pub(super) fn scene_save(&self, path: &str, title: &str) -> Result<(), EngineError> {
-        named("path", path, MOST_PATH_CHARS)?;
-        short("title", title, MOST_NAME_CHARS)?;
         let mut scene = lock(&self.scene);
         let title = title.trim();
         if !title.is_empty() {
@@ -161,6 +132,74 @@ impl Engine {
             .store(false, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
+
+    /// Whether the scene is a listening session, which has no weather and
+    /// keeps standard air.
+    fn is_listening(&self) -> bool {
+        lock(&self.scene).document.kind == SceneKind::Listening
+    }
+
+    /// Whether `scene.weather` can run: every number is one, and the scene
+    /// has weather.
+    pub(super) fn check_weather(&self, weather: &Weather) -> Result<(), EngineError> {
+        for (field, band) in [
+            ("wind", weather.wind),
+            ("rain", weather.rain),
+            ("storm", weather.storm),
+            ("daylight", weather.daylight),
+        ] {
+            number(&format!("{field}.low"), band.low)?;
+            number(&format!("{field}.high"), band.high)?;
+        }
+        number("wind_from", weather.wind_from)?;
+        if self.is_listening() {
+            return refuse("a listening session has no weather");
+        }
+        Ok(())
+    }
+
+    /// Whether `scene.atmosphere` can run: both are numbers, and the scene
+    /// has air of its own.
+    pub(super) fn check_atmosphere(
+        &self,
+        temperature_c: f32,
+        humidity_pct: f32,
+    ) -> Result<(), EngineError> {
+        number("temperature_c", temperature_c)?;
+        number("humidity_pct", humidity_pct)?;
+        if self.is_listening() {
+            return refuse("a listening session keeps standard air");
+        }
+        Ok(())
+    }
+}
+
+/// Whether `scene.place` can run: a place has a name.
+pub(super) fn check_place(place: Option<&str>) -> Result<(), EngineError> {
+    match place {
+        Some(place) => named("place", place, MOST_PATH_CHARS).map(drop),
+        None => Ok(()),
+    }
+}
+
+/// Whether `scene.weather_speed` can run: the speed is a number the weather
+/// can run at.
+pub(super) fn check_weather_speed(speed: f32) -> Result<(), EngineError> {
+    let speed = number("speed", speed)?;
+    if !(speed > 0.0 && speed <= FASTEST_WEATHER) {
+        return refuse(format!(
+            "`speed` must be more than 0 and at most {FASTEST_WEATHER}, not {speed}"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `scene.save` can run: the path and title are texts of a sensible
+/// length. A hand-written file at the path is only found when it is
+/// written.
+pub(super) fn check_save(path: &str, title: &str) -> Result<(), EngineError> {
+    named("path", path, MOST_PATH_CHARS)?;
+    short("title", title, MOST_NAME_CHARS).map(drop)
 }
 
 #[cfg(test)]

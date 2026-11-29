@@ -5,6 +5,7 @@ import androidx.compose.runtime.setValue
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateOf
+import atrium.engine.Availability
 import atrium.engine.Command
 import atrium.engine.Document
 import atrium.engine.EditHistory
@@ -154,9 +155,13 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
     /** What the output sounded like over the last ten minutes, for the analysis under the map. */
     val analysis = AnalysisHistory()
 
-    /** What the listener silenced or asked to hear alone; forgotten when the scene changes. */
-    var mix by mutableStateOf(LayerMix())
-        private set
+    /**
+     * What the held S key is doing, while it is held: the sounds heard alone, and the sounds that were
+     * muted before it began, to be muted again when it lets go. The engine owns every mute (a sound's
+     * [SourceDescription.muted]); this is the one thing about silence it does not: the engine has one
+     * switch for a sound, and hearing alone borrows it, so what to give back is remembered here.
+     */
+    private var hearingAlone: HearingAlone? = null
 
     /** Whether the playing scene was changed since it was opened or last saved, as the engine says after every edit. */
     var unsaved by mutableStateOf(false)
@@ -176,6 +181,31 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
 
     /** What the hand is doing, so that an edit is named for the drag it belongs to; the controls announce it. */
     val gestures = Gestures()
+
+    /** The checks of the controls, kept until the scene, its steps or the engine change. */
+    private val checked = HashMap<Command, Availability>()
+    private var checkedDescription: SceneDescription? = null
+    private var checkedHistory: EditHistory? = null
+    private var checkedEngine: Engine? = null
+
+    /**
+     * Whether [command] can run now, as the engine's own check says, with the reason when it cannot: a
+     * control draws itself disabled with that reason instead of failing with a refusal. The answer is kept
+     * until the scene's description, its steps or the engine change, which is when the answers can differ,
+     * so a control may ask while it is drawn without asking the engine every frame.
+     */
+    fun can(command: Command): Availability {
+        val running = engine ?: return Availability(false, "Nothing is playing")
+        val now = description
+        val steps = history
+        if (now !== checkedDescription || steps !== checkedHistory || running !== checkedEngine) {
+            checked.clear()
+            checkedDescription = now
+            checkedHistory = steps
+            checkedEngine = running
+        }
+        return checked.getOrPut(command) { running.check(command) }
+    }
 
     /** Why the engine last refused an edit or a command, in words fit to show; null once one is accepted. */
     var refusal by mutableStateOf<String?>(null)
@@ -211,19 +241,41 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
     /** Whether [scene] is the one asked for: starting, playing, or failed to start. */
     fun isActive(scene: SceneFile) = request?.scene?.path == scene.path
 
-    /** Make [next] the layer mix, telling the engine about every sound that falls silent or returns. */
-    fun mix(next: LayerMix) {
-        val before = mix
-        mix = next
-        description?.sources?.forEach { sound ->
-            val silent = next.silences(sound.id)
-            if (silent != before.silences(sound.id)) tell(Command.SoundMute(sound.id, silent))
-        }
+    /**
+     * Silence [sounds], or let them all sound again when every one is muted already, as a folder's ear
+     * does. The mute is the engine's: it keeps it through undo and rebuilds, and the ears read it back
+     * from the scene's description.
+     */
+    fun toggleMute(sounds: List<SourceDescription>) {
+        val running = engine ?: return
+        if (sounds.isEmpty()) return
+        val muted = !sounds.all { it.muted }
+        sounds.filter { it.muted != muted }.forEach { tell(Command.SoundMute(it.id, muted)) }
+        description = running.scene()
     }
 
-    /** Hear only the sounds [ids] for as long as a key is held; none lets every layer sound as its ear says. */
+    /** Hear only the sounds [ids] for as long as a key is held; none gives every sound back as its ear says. */
     fun hearAlone(ids: Set<String>) {
-        if (mix.alone != ids) mix(mix.hearingAlone(ids))
+        val running = engine ?: return
+        val sounds = description?.sources ?: return
+        val before = hearingAlone
+        if (ids.isEmpty()) {
+            hearingAlone = null
+            before ?: return
+            sounds.forEach { setMuted(it, it.id in before.mutedBefore) }
+        } else if (before?.ids != ids) {
+            val held = before ?: HearingAlone(emptySet(), sounds.filter { it.muted }.map { it.id }.toSet())
+            hearingAlone = held.copy(ids = ids)
+            sounds.forEach { setMuted(it, it.id !in ids) }
+        } else {
+            return
+        }
+        description = running.scene()
+    }
+
+    /** Tell the engine to mute [sound], or let it sound, when it is not so already. */
+    private fun setMuted(sound: SourceDescription, muted: Boolean) {
+        if (sound.muted != muted) tell(Command.SoundMute(sound.id, muted))
     }
 
     /** Set the level of the sound [soundId], in dB SPL at 1 m. */
@@ -570,15 +622,15 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
         }
 
     /**
-     * Take [sounds] out of the playing scene, as one step. Each is also dropped from the layer mix
-     * first, so that removing a layer that was heard alone lets the others sound again.
+     * Take [sounds] out of the playing scene, as one step. Each is also dropped from what is heard
+     * alone first, so that removing a layer that was heard alone lets the others sound again.
      */
     fun remove(sounds: List<SourceDescription>) {
         val running = engine ?: return
         if (sounds.isEmpty()) return
         val gesture = gestures.batch("remove")
         sounds.forEach { sound ->
-            mix(mix.without(sound.id))
+            forgetHearingAlone(sound.id)
             edit(running, Command.SoundRemove(sound.id), gesture, describing = false)
         }
         description = running.scene()
@@ -632,6 +684,8 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
         building.launch {
             val travel = if (by < 0) Command.EditUndo(Document.SCENE) else Command.EditRedo(Document.SCENE)
             for (step in 1..kotlin.math.abs(by)) {
+                // Past the end of the steps is not a failure: there is nothing more to go to.
+                if (!running.check(travel).enabled) break
                 val moved = try {
                     running.execute(travel).changed
                 } catch (refused: EngineException) {
@@ -657,7 +711,11 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
     fun syncWithEngine() {
         val running = engine ?: return
         if (gestures.isOpen) return
-        refresh(running)
+        // Only a change is taken over, so what depends on the description (the checks of the controls)
+        // is worked out again when the scene changed and not four times a second.
+        history = running.history(Document.SCENE).takeIf { it != history } ?: history
+        unsaved = running.unsaved()
+        description = running.scene().takeIf { it != description } ?: description
         weather = running.weather()
     }
 
@@ -666,9 +724,16 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
         description = engine?.scene() ?: return
     }
 
-    /** A new scene starts with every layer sounding. */
-    internal fun forgetMix() {
-        mix = LayerMix()
+    /** A new scene starts with nothing heard alone. */
+    internal fun forgetHearingAlone() {
+        hearingAlone = null
+    }
+
+    /** [soundId] is taken out of the scene: nothing waits for it to be heard alone or given back. */
+    private fun forgetHearingAlone(soundId: String) {
+        val held = hearingAlone ?: return
+        val ids = held.ids - soundId
+        if (ids.isEmpty()) hearAlone(emptySet()) else hearingAlone = held.copy(ids = ids, mutedBefore = held.mutedBefore - soundId)
     }
 
     /** Play on [output] from now on: the scene that plays, and every scene started after it. */
@@ -748,6 +813,9 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
         if (describing) description = running.scene()
     }
 }
+
+/** What the held S key is doing: the sounds heard [ids] alone, and the ones that were [mutedBefore] it began. */
+private data class HearingAlone(val ids: Set<String>, val mutedBefore: Set<String>)
 
 /** A rest asked for while a handle is dragged, with the gesture it belongs to. */
 private data class WantedGap(val soundId: String, val shortest: Float, val longest: Float, val gesture: String?)

@@ -2,7 +2,7 @@
 //! each take's chance.
 
 use super::validate::{number, refuse, MOST_SECONDS};
-use crate::api::{Bout, EngineError, Gap};
+use crate::api::{Bout, EngineError, Gap, SourceDescription};
 use crate::engine::{lock, rounded, sound_in, Engine};
 
 /// The largest chance a take can be given next to its others.
@@ -25,13 +25,6 @@ impl Engine {
         shortest: f32,
         longest: f32,
     ) -> Result<(), EngineError> {
-        number("shortest", shortest)?;
-        number("longest", longest)?;
-        if shortest < 0.0 || longest < shortest || longest > MOST_SECONDS {
-            return refuse(format!(
-                "a gap runs from `shortest` to `longest` seconds, from 0 to {MOST_SECONDS}: not {shortest} to {longest}"
-            ));
-        }
         let (shortest, longest) = (rounded(shortest, 10.0), rounded(longest, 10.0));
         let mut edits = lock(&self.edits);
         let mut scene = lock(&self.scene);
@@ -39,12 +32,6 @@ impl Engine {
         let Some(source) = sound_in(&mut scene.description, slot) else {
             return Ok(());
         };
-        if source.takes.is_empty() {
-            return refuse(format!(
-                "{} has no takes, so it has no rests between them",
-                source.name
-            ));
-        }
         let loops_now = source.gap.is_none();
         let loops_after = longest == 0.0 && source.takes.len() == 1;
         let Some(entity) = scene.entity_in(slot) else {
@@ -83,22 +70,11 @@ impl Engine {
         fewest: u32,
         most: u32,
     ) -> Result<(), EngineError> {
-        if fewest < 1 || most < fewest {
-            return refuse(format!(
-                "a bout runs from `fewest` to `most` times, from 1: not {fewest} to {most}"
-            ));
-        }
         let mut scene = lock(&self.scene);
         let slot = scene.slot_of(sound)?;
         let Some(source) = sound_in(&mut scene.description, slot) else {
             return Ok(());
         };
-        if source.gap.is_none() {
-            return refuse(format!(
-                "{} plays all the time, so it has no takes to repeat",
-                source.name
-            ));
-        }
         self.planner().set_bout(slot as usize, fewest, most);
         source.bout = Bout { fewest, most };
         if let Some(entity) = scene.entity_in(slot) {
@@ -117,45 +93,13 @@ impl Engine {
         take: &str,
         chance: f32,
     ) -> Result<(), EngineError> {
-        number("chance", chance)?;
-        if !(0.0..=MOST_CHANCE).contains(&chance) {
-            return refuse(format!(
-                "`chance` must be from 0 to {MOST_CHANCE}, not {chance}"
-            ));
-        }
         let chance = rounded(chance, 10.0);
         let mut scene = lock(&self.scene);
         let slot = scene.slot_of(sound)?;
         let Some(source) = sound_in(&mut scene.description, slot) else {
             return Ok(());
         };
-        let Some(index) = source.takes.iter().position(|known| known.name == take) else {
-            let names: Vec<&str> = source
-                .takes
-                .iter()
-                .map(|known| known.name.as_str())
-                .collect();
-            return refuse(if names.is_empty() {
-                format!("{} has no takes", source.name)
-            } else {
-                format!(
-                    "{} has no take `{take}`; its takes are {}",
-                    source.name,
-                    names.join(", ")
-                )
-            });
-        };
-        let others_can_be_chosen = source
-            .takes
-            .iter()
-            .enumerate()
-            .any(|(other, known)| other != index && known.chance > 0.0);
-        if chance == 0.0 && !others_can_be_chosen {
-            return refuse(format!(
-                "`{take}` is the last take of {} that can be chosen, so it cannot be set to 0",
-                source.name
-            ));
-        }
+        let index = take_index(source, take)?;
         self.planner().set_chance(slot as usize, index, chance);
         source.takes[index].chance = chance;
         if let Some(entity) = scene.entity_in(slot) {
@@ -165,10 +109,134 @@ impl Engine {
     }
 }
 
+/// Where the take `take` is among the takes of `source`; a refusal naming
+/// the takes it has for a name it has none for.
+pub(super) fn take_index(source: &SourceDescription, take: &str) -> Result<usize, EngineError> {
+    source
+        .takes
+        .iter()
+        .position(|known| known.name == take)
+        .ok_or_else(|| {
+            let names: Vec<&str> = source
+                .takes
+                .iter()
+                .map(|known| known.name.as_str())
+                .collect();
+            EngineError::Refused(if names.is_empty() {
+                format!("{} has no takes", source.name)
+            } else {
+                format!(
+                    "{} has no take `{take}`; its takes are {}",
+                    source.name,
+                    names.join(", ")
+                )
+            })
+        })
+}
+
+impl Engine {
+    /// Whether `sound.gap` can run: the gap runs forwards between numbers,
+    /// and the sound has takes to rest between.
+    pub(super) fn check_gap(
+        &self,
+        sound: &str,
+        shortest: f32,
+        longest: f32,
+    ) -> Result<(), EngineError> {
+        number("shortest", shortest)?;
+        number("longest", longest)?;
+        if shortest < 0.0 || longest < shortest || longest > MOST_SECONDS {
+            return refuse(format!(
+                "a gap runs from `shortest` to `longest` seconds, from 0 to {MOST_SECONDS}: not {shortest} to {longest}"
+            ));
+        }
+        self.with_sound(sound, |source| {
+            if source.takes.is_empty() {
+                return refuse(format!(
+                    "{} has no takes, so it has no rests between them",
+                    source.name
+                ));
+            }
+            Ok(())
+        })
+    }
+
+    /// Whether `sound.bout` can run: the bout runs forwards from 1, and the
+    /// sound rests between takes, so has takes to repeat.
+    pub(super) fn check_bout(
+        &self,
+        sound: &str,
+        fewest: u32,
+        most: u32,
+    ) -> Result<(), EngineError> {
+        if fewest < 1 || most < fewest {
+            return refuse(format!(
+                "a bout runs from `fewest` to `most` times, from 1: not {fewest} to {most}"
+            ));
+        }
+        self.with_sound(sound, |source| {
+            if source.gap.is_none() {
+                return refuse(format!(
+                    "{} plays all the time, so it has no takes to repeat",
+                    source.name
+                ));
+            }
+            Ok(())
+        })
+    }
+
+    /// Whether `take.chance` can run: the chance is a number in range, the
+    /// sound has the take, and setting it to 0 would not leave the sound with
+    /// no take it can choose.
+    pub(super) fn check_chance(
+        &self,
+        sound: &str,
+        take: &str,
+        chance: f32,
+    ) -> Result<(), EngineError> {
+        number("chance", chance)?;
+        if !(0.0..=MOST_CHANCE).contains(&chance) {
+            return refuse(format!(
+                "`chance` must be from 0 to {MOST_CHANCE}, not {chance}"
+            ));
+        }
+        let chance = rounded(chance, 10.0);
+        self.with_sound(sound, |source| {
+            let index = take_index(source, take)?;
+            let others_can_be_chosen = source
+                .takes
+                .iter()
+                .enumerate()
+                .any(|(other, known)| other != index && known.chance > 0.0);
+            if chance == 0.0 && !others_can_be_chosen {
+                return refuse(format!(
+                    "`{take}` is the last take of {} that can be chosen, so it cannot be set to 0",
+                    source.name
+                ));
+            }
+            Ok(())
+        })
+    }
+
+    /// Ask `check` about the sound `sound` as the scene describes it now.
+    pub(super) fn with_sound(
+        &self,
+        sound: &str,
+        check: impl FnOnce(&SourceDescription) -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
+        let mut scene = lock(&self.scene);
+        let slot = scene.slot_of(sound)?;
+        match sound_in(&mut scene.description, slot) {
+            Some(source) => check(source),
+            None => Ok(()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::api::{Bout, EngineError, Gap};
-    use crate::engine::test_support::{quiet, run, stepped, telemetry_when};
+    use crate::engine::test_support::{quiet, refused_alike, run, stepped, telemetry_when};
     use crate::Command;
     use atrium::config::SceneConfig;
 
@@ -280,10 +348,7 @@ mod tests {
             "kept to a tenth of a second"
         );
         assert!(
-            matches!(
-                engine.execute(gap("frogs", 3.0, 1.0)),
-                Err(EngineError::Refused(_))
-            ),
+            refused_alike(&engine, gap("frogs", 3.0, 1.0)).contains("`shortest` to `longest`"),
             "a backwards gap is refused"
         );
         assert_eq!(gap_of("frogs").map(|gap| gap.longest), Some(2.0));
@@ -313,15 +378,15 @@ mod tests {
             take: take.into(),
             chance,
         };
-        let mut last_refused = false;
-        for take in &takes {
-            last_refused = engine.execute(chance(take, 0.0)).is_err();
+        let (last, others) = takes.split_last().expect("takes");
+        for take in others {
+            run(&engine, chance(take, 0.0));
         }
-        assert!(last_refused, "the last take that can be chosen refuses 0");
-        assert!(matches!(
-            engine.execute(chance("no such take", 1.0)),
-            Err(EngineError::Refused(reason)) if reason.contains("its takes are")
-        ));
+        assert!(
+            refused_alike(&engine, chance(last, 0.0)).contains("is the last take"),
+            "the last take that can be chosen refuses 0"
+        );
+        assert!(refused_alike(&engine, chance("no such take", 1.0)).contains("its takes are"));
         let chances: Vec<f32> = engine
             .scene()
             .sources

@@ -245,7 +245,8 @@ orange noise), **Place apart** gives the layer a place of its own, a metre east 
 north, west or south, the first where none of its layers stands), drawn on the map at once to be
 dragged from there; a placed layer says where it is in a few words ("2.1 m W · 0.6 m up") and has
 **Back to the sound**. A sound whose layers cannot be placed apart (the river, rain v2, a
-recording) says so in one line instead. A layer selected on its own, in the layers list or on the
+recording) says so in one line, and its Place apart is disabled with the engine's reason (hover
+it); so is every Place apart while all 16 layer voices are in use. A layer selected on its own, in the layers list or on the
 map, has an inspector of its own: its level, its place (where it is from its sound and how far
 above or below it, with Place apart or Back to the sound) and its colour, the same ten swatches
 as a sound's and **Its default colour**, which goes back to the colour the engine gives it (a
@@ -282,10 +283,40 @@ method over them in Kotlin. `Session` keeps what a panel does (`level`, `move`, 
   `engine.history(Document.SCENE)` (the lab's mixer has its own, `Document.LAB`), steps named by the
   engine ("Sound level · Frogs"); `Session` reads them, and `engine.unsaved()`, after every edit.
   A new scene starts saved; a change undone to where it was is saved again.
-- **The engine keeps what the listener silenced**, by sound id, through undo, a new place and a
-  rebuilt sound; the app only sends a mute when the layer mix changes.
+- **Mutes are the engine's.** The engine keeps what the listener silenced, by sound id, through
+  undo, a new place and a rebuilt sound, and says it in the scene's description
+  (`SourceDescription.muted`). The ears, the map, the meters and the loudness map read it from there
+  and the app keeps no mute of its own, so one made over the control channel (`sound.mute`) shows on
+  the ear within a quarter second, when the app next takes over what the engine says
+  (`Session.syncWithEngine`). An ear sends `Command.SoundMute` and reads the description again; a
+  folder's ear mutes everything under it, or lets it all sound when all are muted. The one thing
+  the app still remembers is **hearing alone** (hold S): the engine has one switch for a sound, so
+  hearing a selection alone borrows it (the others are muted through the engine, and even a muted
+  sound in the selection is let sound), and `Session` keeps which sounds were muted before it began
+  so letting go gives them back. A mute made over the channel while S is held is overwritten when
+  S is let go.
+- **Controls ask the engine whether they can work.** `Session.can(command)` is `engine.check(command)`,
+  kept until the scene's description, its steps or the engine change (an equal description is not a
+  change), so a control may ask as it is drawn. A control that cannot work is drawn in the disabled
+  colours (`textDisabled`) and says why: the engine's reason is the node's state description (what
+  `ui.inspect` reports as `state.detail`, and what a screen reader reads) and, on the desktop, a
+  tooltip when the pointer rests on it (`Hint`, `TooltipArea`). On iOS there is no tooltip and no
+  long press yet: the reason is the state description only, which VoiceOver reads. The controls
+  that ask: **Undo** and **Redo** (enabled they say the step: "Undo Sound level · Frogs"; disabled,
+  "there is nothing to undo"), **Add** and **Preview** in the library and **Duplicate** in the layers
+  bar ("all 16 voices are in use"), **Place apart** of each layer ("the scene's 16 placed layers are
+  all in use", "the layers of River cannot be placed apart yet"), **All the time** and **Now and then**
+  of a sound with no takes ("Pink noise has no takes, so it has no rests between them"), and the
+  *never* ring of a take's chance when it is the last that can be chosen. The weather and the air
+  are not drawn in a listening session at all (`SceneParts`), so they are never disabled there; the
+  engine's check answers for them to an agent (`a listening session has no weather`). There is no
+  rule for Save: saving a scene with nothing unsaved is allowed (to a new name, say), so it stays
+  enabled.
 - **Errors:** `EngineException.Refused` (a command that was wrong, nothing changed) and `Internal`
-  (a bug, the scene put back) are kept in `Session.refusal` and shown in the top bar; a full queue
+  (a bug, the scene put back) are kept in `Session.refusal` and shown in the top bar; a control
+  does not send what the engine's check refuses, so what reaches `refusal` is what a check could not
+  foresee (a preset file that will not decode, a scene that will not build in a new place, a
+  race). A full queue
   (`CommandQueueFull`) is dropped, as the next command catches up. Adding, duplicating, ambient,
   placing and auditioning say theirs where they always did (`libraryFailure`, `placeFailure`,
   `layerFailure`). Commands that build a sound (add, duplicate, ambient, a new place, undo and redo
@@ -497,9 +528,7 @@ is whether Compose consumed it. After any input the handler draws three frames b
 
 - **The control channel's gaps.** The player's 3D map is not published as nodes (it is a drawing, and
   its pins carry no sound id yet); some canvases are still nameless buttons (the chance steps of a take,
-  the two-handle ranges, the timeline and the tracks' lanes). A mute made over the channel
-  (`sound.mute`) is the engine's and the ears do not show it: they show the mutes made in the app
-  (`Session.mix`). `ATRIUM_SILENT` sets the volume just after an engine starts, so a scene with sound
+  the two-handle ranges, the timeline and the tracks' lanes). `ATRIUM_SILENT` sets the volume just after an engine starts, so a scene with sound
   can be heard for a few milliseconds first (the standby has no sound). A hidden or fully covered window
   may not draw frames by itself; the handler draws its own, and a screenshot of the window is still
   drawn. The channel opens the default sound device for the standby (silence). No authentication beyond

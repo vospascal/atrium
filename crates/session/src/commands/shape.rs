@@ -23,7 +23,6 @@ impl Engine {
     /// −60 to 140, to a tenth of a dB. `scene()` reports the new level from
     /// then on.
     pub(super) fn sound_level(&self, sound: &str, level_db: f32) -> Result<(), EngineError> {
-        let level_db = number_within("level_db", level_db, LEVEL_RANGE_DB.0, LEVEL_RANGE_DB.1)?;
         let mut scene = lock(&self.scene);
         let slot = scene.slot_of(sound)?;
         let level = rounded(level_db, 10.0);
@@ -41,7 +40,6 @@ impl Engine {
         sound: &str,
         position: Position,
     ) -> Result<(), EngineError> {
-        let position = point("position", position)?;
         let mut scene = lock(&self.scene);
         let slot = scene.slot_of(sound)?;
         self.play_position(&mut scene, slot, position)?;
@@ -63,8 +61,6 @@ impl Engine {
         width: f32,
         behind: f32,
     ) -> Result<(), EngineError> {
-        number("width", width)?;
-        number("behind", behind)?;
         let width = rounded(width.clamp(MIN_WIDTH, ALL_ROUND), 1.0);
         let behind = rounded(behind.clamp(SILENT_BEHIND_DB, 0.0), 1.0);
         let mut scene = lock(&self.scene);
@@ -82,7 +78,6 @@ impl Engine {
     /// feeds none. `scene()` reports it from then on. A field ignores its
     /// size.
     pub(super) fn sound_size(&self, sound: &str, size: f32) -> Result<(), EngineError> {
-        number("size", size)?;
         let size = rounded(size.clamp(0.0, 1.0), 100.0);
         let mut scene = lock(&self.scene);
         let slot = scene.slot_of(sound)?;
@@ -101,7 +96,6 @@ impl Engine {
     /// ignores it. On headphones a new width is heard once its filters are
     /// designed, a fraction of a second later.
     pub(super) fn sound_arc(&self, sound: &str, degrees: f32) -> Result<(), EngineError> {
-        number("degrees", degrees)?;
         let degrees = degrees
             .clamp(NARROWEST_ARC_DEGREES, ALL_ROUND_DEGREES)
             .round();
@@ -141,7 +135,6 @@ impl Engine {
     /// length and height are ignored. A direction with no length over the
     /// ground is refused.
     pub(super) fn sound_facing(&self, sound: &str, facing: Position) -> Result<(), EngineError> {
-        let facing = direction("facing", facing)?;
         let mut scene = lock(&self.scene);
         let slot = scene.slot_of(sound)?;
         let yaw = facing.y.atan2(facing.x);
@@ -149,6 +142,58 @@ impl Engine {
             entity.shape.facing = Some(rounded(bearing_for_heading(yaw), 1.0) % 360.0);
         }
         self.play_facing(&mut scene, slot, yaw)
+    }
+
+    /// Whether `sound.level` can run: the sound is the scene's and the level
+    /// is a number a sound can be set to.
+    pub(super) fn check_level(&self, sound: &str, level_db: f32) -> Result<(), EngineError> {
+        number_within("level_db", level_db, LEVEL_RANGE_DB.0, LEVEL_RANGE_DB.1)?;
+        self.check_sound(sound)
+    }
+
+    /// Whether `sound.position` can run: the sound is the scene's and the
+    /// position is in the world.
+    pub(super) fn check_position(
+        &self,
+        sound: &str,
+        position: Position,
+    ) -> Result<(), EngineError> {
+        point("position", position)?;
+        self.check_sound(sound)
+    }
+
+    /// Whether `sound.beam` can run: the sound is the scene's and both
+    /// numbers are numbers.
+    pub(super) fn check_beam(
+        &self,
+        sound: &str,
+        width: f32,
+        behind: f32,
+    ) -> Result<(), EngineError> {
+        number("width", width)?;
+        number("behind", behind)?;
+        self.check_sound(sound)
+    }
+
+    /// Whether `sound.size` can run: the sound is the scene's and the size is
+    /// a number.
+    pub(super) fn check_size(&self, sound: &str, size: f32) -> Result<(), EngineError> {
+        number("size", size)?;
+        self.check_sound(sound)
+    }
+
+    /// Whether `sound.arc` can run: the sound is the scene's and the arc is a
+    /// number.
+    pub(super) fn check_arc(&self, sound: &str, degrees: f32) -> Result<(), EngineError> {
+        number("degrees", degrees)?;
+        self.check_sound(sound)
+    }
+
+    /// Whether `sound.facing` can run: the sound is the scene's and the
+    /// direction points somewhere over the ground.
+    pub(super) fn check_facing(&self, sound: &str, facing: Position) -> Result<(), EngineError> {
+        direction("facing", facing)?;
+        self.check_sound(sound)
     }
 
     /// Changes the level of `sound` the way `sound_level` does and then

@@ -1,6 +1,5 @@
 package atrium.app.editor
 
-import atrium.app.session.LayerMix
 import atrium.engine.SourceSignal
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -135,15 +134,6 @@ class LayerTreeTest {
         assertTrue(added.holdsAll(weather))
         assertTrue(!Selection(setOf("wind", "rain")).holdsAll(weather), "a folder shows selected only when all of it is")
         assertTrue(!Selection().holdsAll(emptyList()), "an empty folder is not selected by selecting nothing")
-    }
-
-    /** A folder's ear mutes everything under it, and brings it all back. */
-    @Test
-    fun aFoldersEarMutesItsWholeBranch() {
-        val weather = ids(tree().folderAt(listOf("Weather")))!!
-        val muted = LayerMix().toggleMuteAll(weather)
-        assertEquals(listOf("wind", "rain", "heavy"), scene.map { it.id }.filter(muted::silences))
-        assertEquals(emptyList(), scene.map { it.id }.filter(muted.toggleMuteAll(weather)::silences))
     }
 
     /** Moving Rain into Creatures takes Heavy with it; the top level takes it out of Weather. */

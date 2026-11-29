@@ -169,8 +169,14 @@ impl Engine {
     }
 
     /// The scene as it is now: as built, with every level set since.
+    /// Each sound says whether the listener muted it.
     pub fn scene(&self) -> SceneDescription {
-        lock(&self.scene).description.clone()
+        let live = lock(&self.scene);
+        let mut description = live.description.clone();
+        for source in &mut description.sources {
+            source.muted = live.muted.contains(&source.id);
+        }
+        description
     }
 }
 
@@ -448,6 +454,53 @@ pub(crate) struct Live {
 }
 
 impl Live {
+    /// The lowest voice no sound plays from, or `EngineError::NoFreeVoice`.
+    /// The audition voice is the last, so a scene of sixteen sounds has
+    /// none.
+    pub(crate) fn free_voice(&self) -> Result<usize, EngineError> {
+        (0..MAX_SOURCES)
+            .find(|slot| {
+                self.description
+                    .sources
+                    .iter()
+                    .all(|source| source.slot as usize != *slot)
+            })
+            .ok_or(EngineError::NoFreeVoice)
+    }
+
+    /// Whether a copy of the sound `id` can be added: a voice is free, and
+    /// so are as many layer voices as the sound's layers placed apart need.
+    /// The same rule the builder applies when the copy is built
+    /// (`LayerVoices::places_for`), asked without building.
+    pub(crate) fn copy_fits(&self, id: &str) -> Result<(), EngineError> {
+        let slot = self.slot_of(id)?;
+        let copy_slot = self.free_voice()?;
+        let placed: Vec<(usize, atrium_core::types::Vec3)> = self
+            .description
+            .sources
+            .iter()
+            .find(|source| source.slot == slot)
+            .map(|source| {
+                source
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, layer)| {
+                        let offset = layer.offset?;
+                        Some((
+                            index,
+                            atrium_core::types::Vec3::new(offset.x, offset.y, offset.z),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.layer_voices
+            .places_for(copy_slot as u16, &placed)
+            .map(drop)
+            .map_err(|_| EngineError::NoFreeLayerVoice)
+    }
+
     /// The voice the sound `id` plays from, or a refusal that names the
     /// scene's sounds.
     pub(crate) fn slot_of(&self, id: &str) -> Result<u16, EngineError> {

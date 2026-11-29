@@ -91,6 +91,17 @@ impl<T: Clone + PartialEq> History<T> {
         None
     }
 
+    /// Whether an undo from `current` has a step to go back: one that left a
+    /// version other than `current`, as `undo` finds it.
+    pub(crate) fn can_undo(&self, current: &T) -> bool {
+        self.past.iter().any(|step| step.version != *current)
+    }
+
+    /// Whether there is a step to redo.
+    pub(crate) fn can_redo(&self) -> bool {
+        !self.future.is_empty()
+    }
+
     /// The step to go forward again from `current`, and the version it led
     /// to, which can be undone again. Ends any gesture.
     pub(crate) fn redo(&mut self, current: T) -> Option<(String, T)> {
@@ -124,6 +135,20 @@ mod tests {
 
     #[test]
     fn undo_and_redo_walk_back_and_forth() {
+        let mut history = History::default();
+        history.remember("Move robin", 1);
+        assert!(history.can_undo(&2));
+        assert!(
+            !history.can_undo(&1),
+            "a step that changed nothing is passed over"
+        );
+        assert!(!history.can_redo());
+        history.undo(2);
+        assert!(history.can_redo());
+    }
+
+    #[test]
+    fn undo_and_redo_walk_back_and_forth_in_order() {
         let mut history = History::default();
         history.remember("Move robin", 1);
         history.remember("Louder", 2);

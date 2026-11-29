@@ -5,6 +5,7 @@
 //! beside it, one per area.
 
 use super::edit::Direction;
+use super::{lab, listener, output, scene, transport};
 use crate::api::EngineError;
 use crate::command::Command;
 use crate::engine::Engine;
@@ -344,5 +345,131 @@ pub(super) fn dispatch(command: Command) -> Dispatch {
         Command::TestPanic { sound, level_db } => Dispatch::of("Test panic", Edit, move |engine| {
             engine.test_panic(&sound, level_db)
         }),
+    }
+}
+
+/// Whether `command` can run now, or why it is refused: the one place
+/// that decides. `Engine::execute` asks it before the body runs, and
+/// `Engine::check` asks it and stops there, so the reason a control shows
+/// is the reason `execute` gives. It reads the session and changes nothing.
+///
+/// Every command checks what its parameters say (numbers are numbers, in
+/// range; texts not empty or endless) and what the session's state allows
+/// (the sound, layer or take it names exists; a voice is free; there is a
+/// step to undo). A failure that only running the command can find, such as
+/// a file that does not decode or a command ring that is full, is not here.
+pub(super) fn can_run(engine: &Engine, command: &Command) -> Result<(), EngineError> {
+    match command {
+        Command::TransportPause { .. } => Ok(()),
+        Command::TransportSeek { seconds } => transport::check_seek(*seconds),
+        Command::TransportPlayInStep { anchor, sounds } => {
+            engine.check_play_in_step(anchor, sounds)
+        }
+
+        Command::SceneKindSet { .. } => Ok(()),
+        Command::ScenePlace { place } => scene::check_place(place.as_deref()),
+        Command::SceneWeather { weather } => engine.check_weather(weather),
+        Command::SceneWeatherSpeed { speed } => scene::check_weather_speed(*speed),
+        Command::SceneAtmosphere {
+            temperature_c,
+            humidity_pct,
+        } => engine.check_atmosphere(*temperature_c, *humidity_pct),
+        Command::SceneSave { path, title } => scene::check_save(path, title),
+
+        Command::SoundAdd { preset, position } => engine.check_add(preset, *position),
+        Command::SoundDuplicate { sound, position } => engine.check_duplicate(sound, *position),
+        Command::SoundIdentity {
+            sound,
+            name,
+            color,
+            group,
+        } => engine.check_identity(sound, name, color.as_deref(), group.as_deref()),
+        Command::SoundRemove { sound }
+        | Command::SoundMute { sound, .. }
+        | Command::SoundAmbient { sound, .. } => engine.check_sound(sound),
+
+        Command::SoundLevel { sound, level_db } => engine.check_level(sound, *level_db),
+        Command::SoundPosition { sound, position } => engine.check_position(sound, *position),
+        Command::SoundBeam {
+            sound,
+            width,
+            behind,
+        } => engine.check_beam(sound, *width, *behind),
+        Command::SoundSize { sound, size } => engine.check_size(sound, *size),
+        Command::SoundArc { sound, degrees } => engine.check_arc(sound, *degrees),
+        Command::SoundFacing { sound, facing } => engine.check_facing(sound, *facing),
+
+        Command::LayerMix {
+            sound,
+            layer,
+            level_db,
+            ..
+        } => engine.check_layer_mix(sound, layer, *level_db),
+        Command::LayerPlace {
+            sound,
+            layer,
+            place,
+        } => engine.check_layer_place(sound, layer, *place),
+        Command::LayerColor {
+            sound,
+            layer,
+            color,
+        } => engine.check_layer_color(sound, layer, color.as_deref()),
+
+        Command::SoundGap {
+            sound,
+            shortest,
+            longest,
+        } => engine.check_gap(sound, *shortest, *longest),
+        Command::SoundBout {
+            sound,
+            fewest,
+            most,
+        } => engine.check_bout(sound, *fewest, *most),
+        Command::TakeChance {
+            sound,
+            take,
+            chance,
+        } => engine.check_chance(sound, take, *chance),
+
+        Command::ListenerPosition { position } => listener::check_listener_position(*position),
+        Command::ListenerFacing { facing } => listener::check_listener_facing(*facing),
+        Command::ListenerHeadTracker { tracker } => listener::check_head_tracker(*tracker),
+        Command::ListenerHead { yaw_degrees } => listener::check_head(*yaw_degrees),
+
+        Command::OutputSelect { output } => engine.check_output(*output),
+        Command::OutputVolume { volume } => output::check_volume(*volume),
+        Command::OutputProbe { .. } => Ok(()),
+
+        Command::AuditionPreset { preset } => engine.check_audition_preset(preset.as_deref()),
+        Command::AuditionTake { sound, take } => engine.check_audition_take(sound, take.as_deref()),
+
+        Command::LabOpenRecording { file } => lab::check_lab_open_recording(file),
+        Command::LabGeneratorRun { .. } => Ok(()),
+        Command::LabMarkPassage { passage } => engine.check_lab_mark_passage(passage),
+        Command::LabPlay { playing } => {
+            if *playing {
+                engine.require_lab_playable()
+            } else {
+                Ok(())
+            }
+        }
+        Command::LabLooping { .. } | Command::LabHear { .. } | Command::LabRunFreely { .. } => {
+            Ok(())
+        }
+        Command::LabReplay | Command::LabMatchLevels => engine.require_lab_playable(),
+        Command::LabFaderSet { fader } => lab::check_lab_fader(fader),
+        Command::LabSettingSet { name, value } => engine.check_lab_setting(name, *value),
+        Command::LabHoldLevelMatch { .. } => Ok(()),
+        Command::LabPinNote { text } => lab::check_lab_note(text),
+        Command::LabQuestion { question } => lab::check_lab_text("question", question),
+        Command::LabVerdict { verdict } => lab::check_lab_text("verdict", verdict),
+        Command::LabSave | Command::LabReopen => Ok(()),
+
+        Command::EditUndo { document } => engine.check_travel(*document, Direction::Back),
+        Command::EditRedo { document } => engine.check_travel(*document, Direction::Forward),
+
+        #[cfg(test)]
+        Command::TestPanic { sound, level_db } => engine.check_level(sound, *level_db),
     }
 }

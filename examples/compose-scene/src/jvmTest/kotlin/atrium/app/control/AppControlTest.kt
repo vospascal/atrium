@@ -83,6 +83,46 @@ class AppControlTest {
         assertEquals(true, ear.state.muted)
     }
 
+    /** A mute made through the engine, as the control channel's `engine.execute` makes one, shows on the ear after the app syncs; the app keeps no mute of its own. */
+    @Test
+    fun aMuteMadeThroughTheEngineShowsOnTheEar() = withFixture { fixture ->
+        fixture.engine.execute(Command.SoundMute("rain", true))
+        assertEquals(false, fixture.inspect("panel.layers").single { it.id == "layers.row.rain" }.state.muted, "the panel has not looked yet")
+        fixture.app.session.syncWithEngine()
+        val nodes = fixture.inspect("panel.layers")
+        assertEquals(true, nodes.single { it.id == "layers.row.rain" }.state.muted)
+        assertEquals(false, nodes.single { it.id == "layers.row.frog" }.state.muted)
+        // The app's own click still goes the same way, and undoes it.
+        fixture.ask("ui.click", """{"target":"Mute Rain"}""")
+        assertTrue(fixture.engine.calls.contains(Command.SoundMute("rain", false) to null), "calls: ${fixture.engine.calls}")
+        assertEquals(false, fixture.inspect("panel.layers").single { it.id == "layers.row.rain" }.state.muted)
+    }
+
+    /** Undo is disabled with nothing to undo and the node carries the engine's reason; after an edit it is enabled and names the step. */
+    @Test
+    fun undoIsDisabledWithTheEnginesReasonAndNamesTheStepOnceThereIsOne() = withFixture { fixture ->
+        val undo = fixture.inspect("panel.topbar").single { it.id == "button.undo" }
+        assertEquals(false, undo.enabled)
+        assertEquals("there is nothing to undo", undo.state.detail)
+        fixture.app.session.level("frog", 40f)
+        val after = fixture.inspect("panel.topbar").single { it.id == "button.undo" }
+        assertEquals(true, after.enabled)
+        assertEquals("Undo step 1", after.state.detail)
+    }
+
+    /** Duplicate is disabled with the engine's reason when no voice is free, and the node carries it. */
+    @Test
+    fun duplicateIsDisabledWhenTheEngineSaysNoVoiceIsFree() = withFixture { fixture ->
+        fixture.ask("ui.click", """{"target":"robin","role":"pin"}""")
+        val before = fixture.inspect("panel.layers").single { it.id == "layers.action.duplicate" }
+        assertEquals(true, before.enabled)
+        fixture.engine.unavailable = { if (it is Command.SoundDuplicate) "all 16 voices are in use" else null }
+        fixture.app.session.description = fixture.engine.scene().copy(temperatureC = 21f)
+        val after = fixture.inspect("panel.layers").single { it.id == "layers.action.duplicate" }
+        assertEquals(false, after.enabled)
+        assertEquals("all 16 voices are in use", after.state.detail)
+    }
+
     /** A click on a pin goes through the map's own hit test, and selects the sound: its row is selected after. */
     @Test
     fun clickingAPinSelectsTheSound() = withFixture { fixture ->
@@ -107,6 +147,8 @@ class AppControlTest {
     /** ⌘Z reaches the editor's key handler and undoes: the session asks the engine to undo the scene. */
     @Test
     fun aKeyIsHandledByTheFocusedEditor() = withFixture { fixture ->
+        // With nothing to undo the key does nothing (the engine says so); after an edit it undoes it.
+        fixture.app.session.level("frog", 40f)
         val reply = fixture.ask("ui.key", """{"key":"Z","modifiers":["meta"]}""")
         assertEquals(true, reply["handled"])
         assertEquals(listOf("meta"), reply["modifiers"])

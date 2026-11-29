@@ -30,7 +30,6 @@ import atrium.app.SettingsStore
 import atrium.app.ink.LocalInkTint
 import atrium.app.ink.inksFor
 import atrium.app.player.SceneMap
-import atrium.app.session.LayerMix
 import atrium.app.session.Session
 import atrium.app.ui.Appearance
 import atrium.engine.Bout
@@ -110,15 +109,17 @@ class LayerPlacesPictureTest {
             SoundLayer("swoosh", "swoosh", -3f, false, false, Position(1.2f, -2.6f, .6f), "#ce93d8", false),
         ),
         true,
+        false,
     )
     private val air = SourceDescription(
         "air", 1u, 360f, -60f, "Air", "Bed", "#4fc3f7", Position(3.5f, -2.5f, 1.2f), 18f, 1f, EmitterKind.OBJECT, null, 0f, 360f,
-        Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), emptyList(), false,
+        Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), emptyList(), false, false,
     )
     private val river = SourceDescription(
         "river", 2u, 360f, -60f, "River", "Water", "#26c6da", Position(-4f, -3f, 0f), 50f, 1f, EmitterKind.OBJECT, null, 0f, 360f,
         Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(),
         listOf(SoundLayer("rush", "rush", 0f, false, false, null, "#26c6da", false), SoundLayer("babble", "babble", 0f, false, false, null, "#7dd9e6", false)),
+        false,
         false,
     )
     private val described = SceneDescription(SceneKind.LISTENING, null, 6f, 4f, 20f, 50f, listener, listOf(calm, air, river), emptyList())
@@ -168,11 +169,10 @@ class LayerPlacesPictureTest {
                 listOf(calm, air, river),
                 strengths = listOf(.7f, .2f, .5f),
                 layerLevels = mapOf("pad" to listOf(.5f, .45f, .9f, .6f), "river" to listOf(.6f, .5f)),
-                mix = LayerMix(),
                 selection = selection,
                 state = state,
                 onSelection = onSelection,
-                onMix = {},
+                onMute = {},
                 onLayerMute = { _, _ -> },
                 onRegroup = { },
                 onTyping = {},

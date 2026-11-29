@@ -174,3 +174,59 @@ fn a_request_without_a_socket_is_answered_as_on_the_channel() {
     assert_eq!(failed.extra["step"], json!(3));
     assert_eq!(failed.extra["results"].as_array().map(Vec::len), Some(2));
 }
+
+/// `engine.check` and the `command.check` query answer whether a command can
+/// run and why not, with the reason `engine.execute` of it gives, and a file
+/// outside the roots is disabled as it is refused; nothing is run.
+#[test]
+fn a_check_over_the_channel_gives_the_reason_execute_gives() {
+    let engine = stepped("scenes/frog.yaml");
+    let roots = Roots::new(None, None).expect("roots");
+    let unknown = json!({"command": "sound.level", "params": {"sound": "nobody", "level_db": 40}});
+
+    let checked = engine
+        .request(&roots, "engine.check", json!({"command": unknown}))
+        .expect("answered");
+    let refused = engine
+        .request(&roots, "engine.execute", json!({"command": unknown}))
+        .expect_err("a sound that is not there");
+    assert_eq!(checked["enabled"], json!(false));
+    assert_eq!(checked["reason"], json!(refused.message));
+
+    let by_query = engine
+        .request(
+            &roots,
+            "engine.query",
+            json!({"query": {"query": "command.check", "params": {"command": unknown}}}),
+        )
+        .expect("answered");
+    assert_eq!(by_query, checked, "the query is the same answer");
+
+    let runs = engine
+        .request(
+            &roots,
+            "engine.check",
+            json!({"command": {"command": "sound.level", "params": {"sound": "frogs", "level_db": 40}}}),
+        )
+        .expect("answered");
+    assert_eq!(runs, json!({"enabled": true, "reason": null}));
+    assert!(
+        engine.history(crate::Document::Scene).undoable.is_empty(),
+        "checking ran nothing"
+    );
+
+    let outside = engine
+        .request(
+            &roots,
+            "engine.check",
+            json!({"command": {"command": "scene.save", "params": {"path": "/etc/atrium.yaml", "title": ""}}}),
+        )
+        .expect("answered");
+    assert_eq!(outside["enabled"], json!(false));
+    assert!(
+        outside["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("write root")),
+        "{outside}"
+    );
+}

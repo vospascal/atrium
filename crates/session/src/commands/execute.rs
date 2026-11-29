@@ -8,8 +8,8 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use super::dispatch::{dispatch, Body, CommandKind, Dispatch, Reported};
-use crate::api::{EditHistory, EngineError};
+use super::dispatch::{can_run, dispatch, Body, CommandKind, Dispatch, Reported};
+use crate::api::{Availability, EditHistory, EngineError};
 use crate::command::{Command, Document, Outcome};
 use crate::engine::undo::Version;
 use crate::engine::{lock, Engine};
@@ -52,6 +52,17 @@ impl Engine {
         self.run(command, Some(gesture))
     }
 
+    /// Whether `command` can run now, and if not, why, without running it or
+    /// changing anything. The reason is what `execute` would refuse with:
+    /// both ask the same check, so they cannot differ. A control that
+    /// depends on it asks again when the state it depends on changes (the
+    /// scene, the selection, the history), not every frame. What only
+    /// running a command can find (a file that will not decode, a full
+    /// command ring) is not foreseen, and `execute` still refuses it.
+    pub fn check(&self, command: &Command) -> Availability {
+        Availability::of(can_run(self, command))
+    }
+
     /// The steps that can be undone and redone in `document`, by name.
     pub fn history(&self, document: Document) -> EditHistory {
         match document {
@@ -84,16 +95,18 @@ impl Engine {
 impl Engine {
     fn run(&self, command: Command, gesture: Option<String>) -> Result<Outcome, EngineError> {
         let named = self.named_in(&command);
+        let checked = command.clone();
         let Dispatch { label, kind, body } = dispatch(command);
         let label = match named {
             Some(named) => format!("{label} · {named}"),
             None => label.to_owned(),
         };
         match kind {
-            CommandKind::Edit => self.run_scene_edit(&label, body, gesture),
-            CommandKind::LabEdit => self.run_lab_edit(&label, body, gesture),
-            CommandKind::Travel => self.run_travel(body),
+            CommandKind::Edit => self.run_scene_edit(&label, &checked, body, gesture),
+            CommandKind::LabEdit => self.run_lab_edit(&label, &checked, body, gesture),
+            CommandKind::Travel => self.run_travel(&checked, body),
             CommandKind::Listener => {
+                can_run(self, &checked)?;
                 let reported = self.guarded(body)?;
                 Ok(Outcome {
                     changed: false,
@@ -105,6 +118,7 @@ impl Engine {
                 // A file is written from the scene as it stands, and what it
                 // holds is noted as saved: no edit may come between.
                 let _exclusive = lock(&self.execution);
+                can_run(self, &checked)?;
                 let reported = self.guarded(body)?;
                 Ok(Outcome {
                     changed: false,
@@ -162,10 +176,12 @@ impl Engine {
     fn run_scene_edit(
         &self,
         label: &str,
+        command: &Command,
         body: Body,
         gesture: Option<String>,
     ) -> Result<Outcome, EngineError> {
         let _exclusive = lock(&self.execution);
+        can_run(self, command)?;
         let before = Version::of(&lock(&self.scene));
         match self.guarded(body) {
             Ok(reported) => {
@@ -206,10 +222,12 @@ impl Engine {
     fn run_lab_edit(
         &self,
         label: &str,
+        command: &Command,
         body: Body,
         gesture: Option<String>,
     ) -> Result<Outcome, EngineError> {
         let _exclusive = lock(&self.execution);
+        can_run(self, command)?;
         let before = lock(&self.lab).mix();
         match self.guarded(body) {
             Ok(reported) => {
@@ -240,8 +258,9 @@ impl Engine {
     }
 
     /// An undo or a redo: moves a document along its history.
-    fn run_travel(&self, body: Body) -> Result<Outcome, EngineError> {
+    fn run_travel(&self, command: &Command, body: Body) -> Result<Outcome, EngineError> {
         let _exclusive = lock(&self.execution);
+        can_run(self, command)?;
         let before = Version::of(&lock(&self.scene));
         match self.guarded(body) {
             Ok(reported) => Ok(Outcome {

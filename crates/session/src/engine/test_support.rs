@@ -56,26 +56,70 @@ pub(crate) fn quiet(engine: &Engine) {
     run(engine, Command::OutputVolume { volume: 0.0 });
 }
 
-/// Undo the scene's last step; whether there was one.
+/// Undo the scene's last step; whether there was one. With none the
+/// command is refused, which reads as no.
 pub(crate) fn undo(engine: &Engine) -> bool {
-    run(
+    travel(
         engine,
         Command::EditUndo {
             document: Document::Scene,
         },
     )
-    .changed
 }
 
 /// Redo the scene's last undone step; whether there was one.
 pub(crate) fn redo(engine: &Engine) -> bool {
-    run(
+    travel(
         engine,
         Command::EditRedo {
             document: Document::Scene,
         },
     )
-    .changed
+}
+
+/// Whether an undo or a redo went anywhere: a refusal is a step that is not
+/// there, and any other failure is a bug.
+pub(crate) fn travel(engine: &Engine, command: Command) -> bool {
+    match engine.execute(command.clone()) {
+        Ok(outcome) => outcome.changed,
+        Err(crate::EngineError::Refused(_)) => false,
+        Err(error) => panic!("{command:?} failed: {error}"),
+    }
+}
+
+/// What the scene is: its document and what is described of it, to compare
+/// before and after.
+pub(crate) fn scene_state(engine: &Engine) -> (super::undo::Version, crate::api::SceneDescription) {
+    let scene = super::lock(&engine.scene);
+    (super::undo::Version::of(&scene), scene.description.clone())
+}
+
+/// Hold `command`, which the engine's state refuses, to what `check` promises:
+/// it says the command is disabled, with the reason `execute` then refuses
+/// with word for word, and neither changes the scene. Returns the reason.
+pub(crate) fn refused_alike(engine: &Engine, command: Command) -> String {
+    let before = scene_state(engine);
+    let availability = engine.check(&command);
+    assert_eq!(
+        scene_state(engine),
+        before,
+        "{command:?}: check changed the scene"
+    );
+    assert!(!availability.enabled, "{command:?} should be disabled");
+    let refusal = engine
+        .execute(command.clone())
+        .expect_err("a disabled command is refused");
+    assert_eq!(
+        availability.reason.as_deref(),
+        Some(refusal.to_string().as_str()),
+        "{command:?}: check and execute gave different reasons"
+    );
+    assert_eq!(
+        scene_state(engine),
+        before,
+        "{command:?}: the refusal changed the scene"
+    );
+    refusal.to_string()
 }
 
 /// Move a stepped engine on `seconds`, discarding what it rendered.

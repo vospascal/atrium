@@ -140,7 +140,7 @@ internal fun EditorMap(
             size = sound.size,
             arc = sound.arc,
             strength = strengths.getOrElse(index) { 0f },
-            silent = session.mix.silences(sound.id),
+            silent = sound.muted,
             sounding = live == null || live.take != null,
         )
     }
@@ -215,11 +215,11 @@ internal fun EditorMap(
 
     val view = frame.view(size, reach)
     val only = description?.sources?.firstOrNull { it.id == selection.single }
-    // Worked out again when a sound, the mix or the view changes: not at every point of a drag,
+    // Worked out again when a sound, its mute or the view changes: not at every point of a drag,
     // during which the scene's description stands still.
     // The loudest band is the loudest sound shown at 1 m, so the colours hold still while the map is moved.
-    val loudest = loudestBandTop((only?.let(::listOf) ?: description?.sources.orEmpty().filterNot { session.mix.silences(it.id) }).maxOfOrNull { it.spl } ?: 0f)
-    val loudness = remember(loud, description, session.mix, frame, size, reach, only?.id) {
+    val loudest = loudestBandTop((only?.let(::listOf) ?: description?.sources.orEmpty().filterNot { it.muted }).maxOfOrNull { it.spl } ?: 0f)
+    val loudness = remember(loud, description, frame, size, reach, only?.id) {
         if (!loud) null else loudnessPatch(view, size, origin, listener.z)?.let { session.loudness(it.from, it.to, it.columns, it.rows, only?.id) }
     }
 

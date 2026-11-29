@@ -124,11 +124,13 @@ mod tests {
     /// The sounds as a UI shows them, by id and without their voices, which
     /// a new place may hand out again, each where it stands from the
     /// listener: the scene file places both in the place, and a place puts
-    /// the scene where its own middle is.
+    /// the scene where its own middle is. Without whether the listener
+    /// muted them: that is not in the file.
     fn sounds_by_id(scene: &SceneDescription) -> Vec<crate::api::SourceDescription> {
         let mut sources = scene.sources.clone();
         for source in &mut sources {
             source.slot = 0;
+            source.muted = false;
             source.color = String::new();
             source.position.x = rounded(source.position.x - scene.listener.x, 1000.0);
             source.position.y = rounded(source.position.y - scene.listener.y, 1000.0);

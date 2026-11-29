@@ -75,8 +75,9 @@ import atrium.engine.SourceDescription
 import atrium.engine.SourceSignal
 import atrium.app.ink.LocalInkTint
 import atrium.app.ui.PaperText
+import atrium.app.ui.Hint
+import atrium.app.ui.hinted
 import atrium.app.ui.node
-import atrium.app.session.LayerMix
 import atrium.app.session.Session
 import atrium.app.session.outlineOf
 import atrium.app.ui.listRow
@@ -172,17 +173,16 @@ internal fun Layers(
 ) {
     val sounds = session.description?.sources.orEmpty()
     val voices = session.telemetry?.sources.orEmpty()
-    val mix = session.mix
     val meters = sounds.associate { sound ->
         val voice = voices.firstOrNull { it.sound == sound.id }
         // As the sound's own meter: nothing while paused, silenced or resting between takes.
-        val silent = session.paused || mix.silences(sound.id) || voice?.take == null
+        val silent = session.paused || sound.muted || voice?.take == null
         sound.id to layerMeters(sound.layers.size, voice?.signal, silent)
     }
     LayerTreeList(
-        sounds, strengths, meters, mix, selection, state,
+        sounds, strengths, meters, selection, state,
         onSelection = onSelection,
-        onMix = { session.mix(it) },
+        onMute = session::toggleMute,
         onLayerMute = { sound, layer -> session.layer(sound, layer, layer.levelDb, layer.solo, !layer.mute) },
         onRegroup = session::regroup,
         onTyping = onTyping,
@@ -199,11 +199,10 @@ internal fun LayerTreeList(
     sounds: List<SourceDescription>,
     strengths: List<Float>,
     layerLevels: Map<String, List<Float>>,
-    mix: LayerMix,
     selection: Selection,
     state: LayerTreeState,
     onSelection: (Selection) -> Unit,
-    onMix: (LayerMix) -> Unit,
+    onMute: (List<SourceDescription>) -> Unit,
     onLayerMute: (SourceDescription, SoundLayer) -> Unit,
     onRegroup: (changes: List<Pair<SourceDescription, String?>>) -> Unit,
     onTyping: (Boolean) -> Unit,
@@ -268,10 +267,10 @@ internal fun LayerTreeList(
                         FolderHeading(
                             line,
                             columns,
-                            hearing = held.isEmpty() || !mix.muted.containsAll(held),
+                            hearing = folder.sounds.isEmpty() || !folder.sounds.all { it.muted },
                             selected = selection.holdsAll(held) || (held.isEmpty() && selection.ids.isEmpty() && state.clicked == folder.path),
                             renaming = renaming,
-                            onEar = { onMix(mix.toggleMuteAll(held)) },
+                            onEar = { onMute(folder.sounds) },
                             onFold = { state.toggleFolded(folder.key) },
                             onClick = { clickFolder(folder, held) },
                             onRename = { rename(folder, it) },
@@ -288,10 +287,10 @@ internal fun LayerTreeList(
                             row++,
                             line,
                             columns,
-                            strength = if (mix.silences(sound.id)) 0f else strengthOf[sound.id] ?: 0f,
-                            hearing = !mix.silences(sound.id),
+                            strength = if (sound.muted) 0f else strengthOf[sound.id] ?: 0f,
+                            hearing = !sound.muted,
                             selected = sound.id in selection,
-                            onEar = { onMix(mix.toggleMute(sound.id)) },
+                            onEar = { onMute(listOf(sound)) },
                             onFold = { state.toggleOpen(sound.id) },
                             onSelect = { onSelection(selection.clickedInList(sound.id, keys.adding)) },
                             modifier = keys.watch.then(target)
@@ -607,11 +606,13 @@ private const val TopLevelStrip = -1
  * The bar under the layers, where a layer list keeps its actions: make a new
  * folder, add a sound from the library, duplicate the selected layers, play the
  * selected loops in step when [onPlayInStep] is given (two or more of them
- * loop), and delete them.
+ * loop), and delete them. When the selection cannot be duplicated, [duplicateRefusal] is the engine's
+ * reason (every voice in use, say), which Duplicate shows.
  */
 @Composable
 internal fun LayerActions(
     canChange: Boolean,
+    duplicateRefusal: String?,
     onNewFolder: () -> Unit,
     onAdd: () -> Unit,
     onDuplicate: () -> Unit,
@@ -627,7 +628,7 @@ internal fun LayerActions(
         Spacer(Modifier.width(6.dp))
         ActionIcon("Add sound", onClick = onAdd) { color -> plus(color) }
         Spacer(Modifier.width(6.dp))
-        ActionIcon("Duplicate", enabled = canChange, onClick = onDuplicate) { color -> copies(color) }
+        ActionIcon("Duplicate", enabled = canChange && duplicateRefusal == null, hint = duplicateRefusal, onClick = onDuplicate) { color -> copies(color) }
         Spacer(Modifier.width(6.dp))
         ActionIcon("Play in step", enabled = onPlayInStep != null, onClick = { onPlayInStep?.invoke() }) { color -> inStep(color) }
         Spacer(Modifier.width(6.dp))
@@ -635,11 +636,16 @@ internal fun LayerActions(
     }
 }
 
-/** An icon in the bar under the layers: [name] says what it does, and a disabled one is faint and does nothing. */
+/**
+ * An icon in the bar under the layers: [name] says what it does, and a disabled one is faint and does
+ * nothing; [hint] says why it is disabled, where the engine has a reason.
+ */
 @Composable
-private fun ActionIcon(name: String, enabled: Boolean = true, onClick: () -> Unit, draw: androidx.compose.ui.graphics.drawscope.DrawScope.(Color) -> Unit) {
+private fun ActionIcon(name: String, enabled: Boolean = true, hint: String? = null, onClick: () -> Unit, draw: androidx.compose.ui.graphics.drawscope.DrawScope.(Color) -> Unit) {
     val color = if (enabled) AtriumTokens.current.text else AtriumTokens.current.textDisabled
-    Canvas(Modifier.size(AtriumSize.ActionIcon).clickable(enabled = enabled, role = Role.Button, onClick = onClick).node(id = "layers.action." + name.lowercase().replace(' ', '-'), name = name).padding(8.dp)) { draw(color) }
+    Hint(hint) {
+        Canvas(Modifier.size(AtriumSize.ActionIcon).clickable(enabled = enabled, role = Role.Button, onClick = onClick).node(id = "layers.action." + name.lowercase().replace(' ', '-'), name = name).hinted(hint).padding(8.dp)) { draw(color) }
+    }
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.plus(color: Color) {

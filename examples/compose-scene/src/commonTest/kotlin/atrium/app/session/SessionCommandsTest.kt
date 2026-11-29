@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 class SessionCommandsTest {
     private fun sound(id: String, slot: UShort) = SourceDescription(
         id, slot, 360f, -60f, id.replaceFirstChar { it.uppercase() }, null, "#ff6b35", Position(0f, 0f, 0f), 65f, 1f, EmitterKind.OBJECT, null,
-        0f, 360f, Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), emptyList(), false,
+        0f, 360f, Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), emptyList(), false, false,
     )
 
     private val frog = sound("frog", 3u)
@@ -101,14 +101,89 @@ class SessionCommandsTest {
         assertNotNull(engine.calls.first().second)
     }
 
-    /** What is silenced goes to the engine by id when the mix changes, once; the engine keeps it through undo and rebuilds. */
+    /** An ear sends the engine the mute by id, and the mute is read back from the engine's description: pressed again it lets the sound back. */
     @Test
-    fun theMixSilencesSoundsByIdAndSendsNothingTwice() {
+    fun anEarMutesBySoundIdAndTheMuteIsTheEngines() {
         val engine = RecordingEngine(described)
         val session = session(engine)
-        session.mix(LayerMix().toggleMute("frog"))
-        session.mix(LayerMix().toggleMute("frog"))
+        session.toggleMute(listOf(frog))
         assertEquals(listOf<Pair<Command, String?>>(Command.SoundMute("frog", true) to null), engine.calls)
+        assertEquals(listOf(true, false), session.description!!.sources.map { it.muted })
+        session.toggleMute(session.description!!.sources.filter { it.id == "frog" })
+        assertEquals(Command.SoundMute("frog", false), engine.calls.last().first)
+        assertEquals(listOf(false, false), session.description!!.sources.map { it.muted })
+    }
+
+    /** A folder's ear mutes the whole branch, a half-muted one first, and brings it all back when all are muted. */
+    @Test
+    fun aFoldersEarMutesItsWholeBranch() {
+        val engine = RecordingEngine(described.copy(sources = listOf(frog.copy(muted = true), robin)))
+        val session = session(engine)
+        session.toggleMute(session.description!!.sources)
+        assertEquals(listOf(Command.SoundMute("robin", true)), engine.calls.map { it.first }, "only the one that was not muted is told")
+        assertEquals(listOf(true, true), session.description!!.sources.map { it.muted })
+        session.toggleMute(session.description!!.sources)
+        assertEquals(listOf(false, false), session.description!!.sources.map { it.muted })
+    }
+
+    /** Hearing alone silences the rest and lets even a muted one sound; letting go gives the ears back as they were. */
+    @Test
+    fun hearingAloneBorrowsTheMuteAndGivesItBack() {
+        val engine = RecordingEngine(described.copy(sources = listOf(frog.copy(muted = true), robin)))
+        val session = session(engine)
+        session.hearAlone(setOf("frog"))
+        assertEquals(listOf(false, true), session.description!!.sources.map { it.muted }, "the frog sounds, the robin is silenced")
+        session.hearAlone(setOf("frog"))
+        assertEquals(2, engine.calls.size, "the same sounds again send nothing")
+        session.hearAlone(emptySet())
+        assertEquals(listOf(true, false), session.description!!.sources.map { it.muted }, "the frog's own ear is back")
+        session.hearAlone(emptySet())
+        assertEquals(4, engine.calls.size, "nothing is heard alone, so nothing is told")
+    }
+
+    /** Taking away a sound that was heard alone lets the others sound again, as its ear would have. */
+    @Test
+    fun removingTheSoundHeardAloneGivesTheOthersBack() {
+        val engine = RecordingEngine(described)
+        val session = session(engine)
+        session.hearAlone(setOf("frog"))
+        assertEquals(listOf(false, true), session.description!!.sources.map { it.muted })
+        session.remove(listOf(frog))
+        assertTrue(engine.calls.contains(Command.SoundMute("robin", false) to null), "the robin sounds again: ${engine.calls}")
+    }
+
+    /** A mute made another way, as the control channel's `engine.execute` does, shows once the app takes over what the engine says. */
+    @Test
+    fun aMuteMadeElsewhereShowsAfterTheSync() {
+        val engine = RecordingEngine(described)
+        val session = session(engine)
+        engine.execute(Command.SoundMute("robin", true))
+        assertEquals(listOf(false, false), session.description!!.sources.map { it.muted }, "not before it looks")
+        session.syncWithEngine()
+        assertEquals(listOf(false, true), session.description!!.sources.map { it.muted })
+    }
+
+    /** A control asks the engine whether its command can run, and the answer, with its reason, is kept until the scene or its steps change. */
+    @Test
+    fun aControlAsksTheEngineAndTheAnswerIsKeptUntilTheSceneChanges() {
+        val engine = RecordingEngine(described)
+        val session = session(engine)
+        session.history = engine.history(atrium.engine.Document.SCENE)
+        val undo = Command.EditUndo(atrium.engine.Document.SCENE)
+        assertEquals(atrium.engine.Availability(false, "there is nothing to undo"), session.can(undo))
+        session.level("frog", 50f)
+        assertEquals(atrium.engine.Availability(true, null), session.can(undo), "a step now: asked again")
+
+        val add = Command.SoundAdd("sources/creatures/frog.yaml", null)
+        engine.unavailable = { if (it == add) "all 16 voices are in use" else null }
+        assertEquals(atrium.engine.Availability(false, "all 16 voices are in use"), session.can(add))
+        engine.unavailable = { null }
+        assertEquals(false, session.can(add).enabled, "kept: nothing the answer depends on has changed")
+        // Taking over an equal description changes nothing; one that differs is a changed scene.
+        session.description = engine.scene()
+        assertEquals(false, session.can(add).enabled, "the scene is the same, so the answer is kept")
+        session.description = engine.scene().copy(temperatureC = 21f)
+        assertEquals(true, session.can(add).enabled, "asked again after the scene changed")
     }
 
     /** The steps and whether the scene is unsaved are the engine's, read after each edit. */

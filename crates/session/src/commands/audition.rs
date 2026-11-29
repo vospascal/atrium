@@ -5,7 +5,8 @@ use atrium::config::read_preset;
 use atrium::engine::edit::SceneEdit;
 use atrium_world::{EntityId, Moves};
 
-use super::validate::{named, refuse, MOST_PATH_CHARS};
+use super::rhythm::take_index;
+use super::validate::{named, MOST_PATH_CHARS};
 use crate::api::EngineError;
 use crate::engine::shape::ALL_ROUND;
 use crate::engine::{lock, Engine, AUDITION_SLOT};
@@ -22,17 +23,12 @@ impl Engine {
     /// Building the sound decodes its recording or measures its generator, so
     /// this takes a moment. Keep it off a UI thread.
     pub(super) fn audition_preset(&self, preset: Option<&str>) -> Result<(), EngineError> {
-        if let Some(preset) = preset {
-            named("preset", preset, MOST_PATH_CHARS)?;
-        }
         let mut edits = lock(&self.edits);
         self.end_audition(&mut edits)?;
         let Some(preset) = preset else {
             return Ok(());
         };
-        if self.audition_voice_taken() {
-            return Err(EngineError::NoFreeVoice);
-        }
+        self.require_audition_voice()?;
         let id = EntityId::unused("audition", []);
         // Heard two metres away, a kind as loud as thunder would hurt: a
         // preview is never louder than a raised voice.
@@ -74,9 +70,7 @@ impl Engine {
         let Some(take) = take else {
             return Ok(());
         };
-        if self.audition_voice_taken() {
-            return Err(EngineError::NoFreeVoice);
-        }
+        self.require_audition_voice()?;
         let scene = lock(&self.scene);
         let slot = scene.slot_of(sound)?;
         let Some(source) = scene
@@ -87,22 +81,7 @@ impl Engine {
         else {
             return Ok(());
         };
-        let Some(index) = source.takes.iter().position(|known| known.name == take) else {
-            let names: Vec<&str> = source
-                .takes
-                .iter()
-                .map(|known| known.name.as_str())
-                .collect();
-            return refuse(if names.is_empty() {
-                format!("{} has no takes", source.name)
-            } else {
-                format!(
-                    "{} has no take `{take}`; its takes are {}",
-                    source.name,
-                    names.join(", ")
-                )
-            });
-        };
+        let index = take_index(source, take)?;
         let id =
             EntityId::new(&source.id).map_err(|error| EngineError::Scene(error.to_string()))?;
         let Some(mut entity) = scene
@@ -130,5 +109,31 @@ impl Engine {
         })?;
         edits.auditioned = true;
         Ok(())
+    }
+}
+
+impl Engine {
+    /// Whether `audition.preset` can run: the preset has a name, and to play
+    /// it the audition voice is free.
+    pub(super) fn check_audition_preset(&self, preset: Option<&str>) -> Result<(), EngineError> {
+        let Some(preset) = preset else {
+            return Ok(());
+        };
+        named("preset", preset, MOST_PATH_CHARS)?;
+        self.require_audition_voice()
+    }
+
+    /// Whether `audition.take` can run: to play a take the audition voice is
+    /// free, the scene has the sound, and the sound has the take.
+    pub(super) fn check_audition_take(
+        &self,
+        sound: &str,
+        take: Option<&str>,
+    ) -> Result<(), EngineError> {
+        let Some(take) = take else {
+            return Ok(());
+        };
+        self.require_audition_voice()?;
+        self.with_sound(sound, |source| take_index(source, take).map(drop))
     }
 }

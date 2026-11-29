@@ -25,7 +25,7 @@ class LayerPlaceTest {
     private val pings = SoundLayer("pings", "pings", 0f, false, false, null, "#ffc107", false)
     private val calm = SourceDescription(
         "calm", 2u, 360f, -60f, "Calm 2", null, "#ff6b35", Position(0f, 0f, 0f), 65f, 1f, EmitterKind.OBJECT, null, 0f, 360f,
-        Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), listOf(pings), true,
+        Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), listOf(pings), true, false,
     )
     private val described = SceneDescription(SceneKind.NATURE, null, 60f, 60f, 20f, 50f, Position(0f, 0f, 0f), listOf(calm), emptyList())
 

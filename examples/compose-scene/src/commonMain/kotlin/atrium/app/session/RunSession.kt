@@ -42,7 +42,7 @@ internal fun RunSession(session: Session, control: AgentControl?) {
             return@LaunchedEffect
         }
         try {
-            session.forgetMix()
+            session.forgetHearingAlone()
             session.tracks.clear()
             session.analysis.restart(running.analysisScale())
             session.unsaved = running.unsaved()

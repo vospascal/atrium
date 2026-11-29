@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import atrium.engine.Command
 import atrium.engine.SceneFile
 import atrium.app.ink.LocalInkTint
 import atrium.app.ui.Look
@@ -137,6 +138,8 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                 session.remove(chosen)
                 picked = Selection()
             }
+            // Duplicate asks the engine for each chosen sound: with every voice in use it says so.
+            val duplicateRefusal = chosen.firstNotNullOfOrNull { session.can(Command.SoundDuplicate(it.id, null)).reason }
             val duplicateChosen: () -> Unit = { session.duplicate(chosen) { ids -> picked = Selection(ids) } }
             // How the Layers panel shows this scene's folders, kept while the app runs.
             val folders = workspace.layersOf(scene.path)
@@ -200,7 +203,7 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                                     }
                                     if (list == Panel.Layers) {
                                         Rule()
-                                        LayerActions(canChange = chosen.isNotEmpty(), onNewFolder = newFolder, onAdd = { panel = Panel.Library }, onDuplicate = duplicateChosen, onPlayInStep = playInStepChosen, onDelete = deleteChosen)
+                                        LayerActions(canChange = chosen.isNotEmpty(), duplicateRefusal = duplicateRefusal, onNewFolder = newFolder, onAdd = { panel = Panel.Library }, onDuplicate = duplicateChosen, onPlayInStep = playInStepChosen, onDelete = deleteChosen)
                                     }
                                 }
                                 Splitter(acrossWidth = true) { workspace.leftWidth += it }
@@ -229,7 +232,7 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                                     Spacer(Modifier.height(24.dp))
                                 }
                                 Rule()
-                                LayerActions(canChange = chosen.isNotEmpty(), onNewFolder = newFolder, onAdd = { panel = Panel.Library }, onDuplicate = duplicateChosen, onPlayInStep = playInStepChosen, onDelete = deleteChosen)
+                                LayerActions(canChange = chosen.isNotEmpty(), duplicateRefusal = duplicateRefusal, onNewFolder = newFolder, onAdd = { panel = Panel.Library }, onDuplicate = duplicateChosen, onPlayInStep = playInStepChosen, onDelete = deleteChosen)
                             }
                             Panel.Library -> Column(Modifier.weight(1f).panel("panel.library").verticalScroll(rememberScrollState())) {
                                 Library(session, workspace, carry, onTyping = { typing = it }, onAdded = { id ->

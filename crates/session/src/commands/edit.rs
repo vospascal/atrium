@@ -1,6 +1,7 @@
 //! Taking a document back along its history, and forward again.
 
 use super::dispatch::Reported;
+use super::validate::refuse;
 use crate::api::EngineError;
 use crate::command::Document;
 use crate::engine::undo::Version;
@@ -14,9 +15,46 @@ pub(super) enum Direction {
 }
 
 impl Engine {
-    /// Take `document` one step back or forward. Nothing to go to is not an
-    /// error: it reports no step. Bringing back a removed sound builds it
-    /// again, which takes a moment, like adding one.
+    /// Whether `document` has a step to go to in `direction`: the check of
+    /// `edit.undo` and `edit.redo`.
+    pub(super) fn check_travel(
+        &self,
+        document: Document,
+        direction: Direction,
+    ) -> Result<(), EngineError> {
+        let possible = match document {
+            Document::Scene => {
+                let current = Version::of(&lock(&self.scene));
+                let track = lock(&self.track);
+                match direction {
+                    Direction::Back => track.history.can_undo(&current),
+                    Direction::Forward => track.history.can_redo(),
+                }
+            }
+            Document::Lab => {
+                let lab = lock(&self.lab);
+                match direction {
+                    Direction::Back => lab.history.can_undo(&lab.mix()),
+                    Direction::Forward => lab.history.can_redo(),
+                }
+            }
+        };
+        if possible {
+            return Ok(());
+        }
+        let what = match direction {
+            Direction::Back => "undo",
+            Direction::Forward => "redo",
+        };
+        refuse(match document {
+            Document::Scene => format!("there is nothing to {what}"),
+            Document::Lab => format!("there is nothing to {what} in the lab's mixer"),
+        })
+    }
+
+    /// Take `document` one step back or forward, which `check_travel` has
+    /// found there is. Bringing back a removed sound builds it again, which
+    /// takes a moment, like adding one.
     pub(super) fn edit_travel(
         &self,
         document: Document,

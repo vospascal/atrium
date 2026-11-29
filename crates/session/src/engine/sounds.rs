@@ -3,7 +3,6 @@
 
 use atrium::config::SoundBuilder;
 use atrium::engine::edit::SceneEdit;
-use atrium_core::telemetry::MAX_SOURCES;
 use atrium_world::{Entity, EntityId, Moves, Shape, Sound, When};
 
 use super::edits::Edits;
@@ -69,15 +68,7 @@ impl Engine {
         id: &EntityId,
         entity: &Entity,
     ) -> Result<SourceDescription, EngineError> {
-        let slot = (0..MAX_SOURCES)
-            .find(|slot| {
-                scene
-                    .description
-                    .sources
-                    .iter()
-                    .all(|source| source.slot as usize != *slot)
-            })
-            .ok_or(EngineError::NoFreeVoice)?;
+        let slot = scene.free_voice()?;
         let mut built = self
             .sounds()
             .build_among(id, entity, slot, &scene.layer_voices)

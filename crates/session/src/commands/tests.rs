@@ -10,10 +10,11 @@ use atrium_world::EntityId;
 use crate::api::{Band, SceneDescription, Story, Weather};
 use crate::engine::lab::records::{LabCandidate, LabFader, LabLayer, LabPassage};
 use crate::engine::test_support::{
-    play_for, quiet, redo, run, stepped, stepped_scene, undo, BLOCK_SECONDS,
+    play_for, quiet, redo, refused_alike, run, scene_state, stepped, stepped_scene, travel, undo,
+    BLOCK_SECONDS,
 };
 use crate::engine::undo::Version;
-use crate::engine::{lock, Engine};
+use crate::engine::Engine;
 use crate::output::{ChannelMode, Output, RenderMode};
 use crate::{Command, Document, EngineError, Position, SceneKind};
 
@@ -461,16 +462,14 @@ fn a_command_is_named_and_a_command_that_changes_nothing_leaves_no_step() {
             document: Document::Scene,
         },
     );
-    let outcome = run(
-        &engine,
-        Command::EditUndo {
-            document: Document::Scene,
-        },
-    );
-    assert_eq!(
-        (outcome.changed, outcome.step),
-        (false, None),
-        "nothing to undo is no error and no change"
+    assert!(
+        matches!(
+            engine.execute(Command::EditUndo {
+                document: Document::Scene,
+            }),
+            Err(EngineError::Refused(reason)) if reason == "there is nothing to undo"
+        ),
+        "nothing to undo is refused, and changes nothing"
     );
 
     let created = run(
@@ -627,19 +626,19 @@ fn the_labs_mixer_has_its_own_history() {
     assert!(engine.history(Document::Scene).undoable.is_empty());
 
     let lab_undo = || {
-        run(
+        travel(
             &engine,
             Command::EditUndo {
                 document: Document::Lab,
             },
         )
     };
-    assert!(lab_undo().changed);
+    assert!(lab_undo());
     assert_eq!(level_of(&engine), -3.0);
     assert!(!engine.lab_state().mix[1].solo);
-    assert!(lab_undo().changed);
+    assert!(lab_undo());
     assert_eq!(level_of(&engine), 0.0, "before the first call of the drag");
-    assert!(!lab_undo().changed);
+    assert!(!lab_undo(), "nothing more to undo");
     let redone = run(
         &engine,
         Command::EditRedo {
@@ -748,8 +747,7 @@ fn unsaved_follows_the_saved_version() {
 /// What the scene is: its document and what is described of it, to compare
 /// before and after.
 fn state(engine: &Engine) -> (Version, SceneDescription) {
-    let scene = lock(&engine.scene);
-    (Version::of(&scene), scene.description.clone())
+    scene_state(engine)
 }
 
 /// A command that panics half way, after it changed a level, leaves the
@@ -904,6 +902,152 @@ fn a_refused_command_changes_nothing() {
             mute: false,
         },
         "has no layers",
+    );
+}
+
+/// `check` answers what `execute` would, without running anything: a
+/// command that can run is enabled with no reason, and each kind of state
+/// that refuses one is disabled with the reason `execute` then gives, word
+/// for word, and nothing in the scene changes. (No free voice and no free
+/// layer voice are held by the audition and layer-voice tests, which have
+/// the scenes that fill them.)
+#[test]
+fn check_says_what_execute_says_and_changes_nothing() {
+    let engine = stepped("scenes/frog.yaml");
+    quiet(&engine);
+    let level = |sound: &str, level_db: f32| Command::SoundLevel {
+        sound: sound.into(),
+        level_db,
+    };
+    let enabled = engine.check(&level("frogs", 50.0));
+    assert_eq!((enabled.enabled, enabled.reason), (true, None));
+    assert_eq!(
+        refused_alike(&engine, level("toad", 50.0)),
+        "there is no sound `toad` in the scene; its sounds are frogs"
+    );
+    assert_eq!(
+        refused_alike(&engine, level("frogs", f32::NAN)),
+        "`level_db` must be a number, not NaN"
+    );
+
+    // Nothing to undo or redo, in the scene and in the lab.
+    let step = |document, undo: bool| {
+        if undo {
+            Command::EditUndo { document }
+        } else {
+            Command::EditRedo { document }
+        }
+    };
+    assert_eq!(
+        refused_alike(&engine, step(Document::Scene, true)),
+        "there is nothing to undo"
+    );
+    assert_eq!(
+        refused_alike(&engine, step(Document::Scene, false)),
+        "there is nothing to redo"
+    );
+    assert_eq!(
+        refused_alike(&engine, step(Document::Lab, true)),
+        "there is nothing to undo in the lab's mixer"
+    );
+    run(&engine, level("frogs", 50.0));
+    assert!(engine.check(&step(Document::Scene, true)).enabled);
+    run(&engine, step(Document::Scene, true));
+    assert!(
+        !engine.check(&step(Document::Scene, true)).enabled,
+        "undone, there is nothing more to undo"
+    );
+    assert!(engine.check(&step(Document::Scene, false)).enabled);
+
+    // The lab, with no recording open and no passage marked.
+    let passage = LabPassage {
+        name: "Gust".into(),
+        reference_from: 1.0,
+        reference_to: 3.0,
+        generator_cue: 0.0,
+    };
+    assert_eq!(
+        refused_alike(&engine, Command::LabMarkPassage { passage }),
+        "open a recording before marking a passage"
+    );
+    assert_eq!(
+        refused_alike(&engine, Command::LabPlay { playing: true }),
+        "mark a passage before playing it"
+    );
+    assert!(
+        engine.check(&Command::LabPlay { playing: false }).enabled,
+        "pausing needs no passage"
+    );
+    assert!(refused_alike(
+        &engine,
+        Command::LabSettingSet {
+            name: "no such setting".into(),
+            value: 1.0
+        }
+    )
+    .contains("has no setting"));
+
+    // A sound that loops has no takes to repeat.
+    run(
+        &engine,
+        Command::SoundGap {
+            sound: "frogs".into(),
+            shortest: 0.0,
+            longest: 0.0,
+        },
+    );
+    assert!(refused_alike(
+        &engine,
+        Command::SoundBout {
+            sound: "frogs".into(),
+            fewest: 1,
+            most: 2
+        }
+    )
+    .contains("plays all the time"));
+
+    // A listening session has no weather and keeps standard air; a generator
+    // in it has no takes.
+    let listening = stepped_scene(SceneKind::Listening);
+    quiet(&listening);
+    assert_eq!(
+        refused_alike(&listening, Command::SceneWeather { weather: weather() }),
+        "a listening session has no weather"
+    );
+    assert_eq!(
+        refused_alike(
+            &listening,
+            Command::SceneAtmosphere {
+                temperature_c: 20.0,
+                humidity_pct: 50.0
+            }
+        ),
+        "a listening session keeps standard air"
+    );
+    let noise = run(
+        &listening,
+        Command::SoundAdd {
+            preset: "sources/noise/pink.yaml".into(),
+            position: None,
+        },
+    )
+    .created
+    .expect("pink noise");
+    play_for(&listening, BLOCK_SECONDS);
+    assert!(refused_alike(
+        &listening,
+        Command::SoundGap {
+            sound: noise,
+            shortest: 1.0,
+            longest: 2.0
+        }
+    )
+    .contains("has no takes, so it has no rests"));
+    // The nature scene takes the weather the listening one refuses.
+    assert!(
+        engine
+            .check(&Command::SceneWeather { weather: weather() })
+            .enabled
     );
 }
 
@@ -1497,12 +1641,25 @@ fn sweep(engine: &Engine, sound: &str, layer: &str, take: &str) {
         for command in hostile(&example) {
             let before = state(engine);
             sent += 1;
+            let availability = engine.check(&command);
+            assert_eq!(
+                state(engine),
+                before,
+                "{command:?}: check changed the scene"
+            );
             match engine.execute(command.clone()) {
                 Err(EngineError::Internal(reason)) => {
                     panic!("{command:?} panicked: {reason}")
                 }
-                Err(_) => {
+                Err(error) => {
                     refused += 1;
+                    if !availability.enabled {
+                        assert_eq!(
+                            availability.reason.as_deref(),
+                            Some(error.to_string().as_str()),
+                            "{command:?}: check and execute gave different reasons"
+                        );
+                    }
                     assert_eq!(
                         state(engine),
                         before,

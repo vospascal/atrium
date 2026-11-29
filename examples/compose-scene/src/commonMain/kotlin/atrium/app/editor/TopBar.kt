@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import atrium.engine.Command
+import atrium.engine.Document
 import atrium.engine.SceneFile
 import atrium.app.ui.PanelSide
 import atrium.app.ui.PanelToggle
@@ -76,10 +78,13 @@ internal fun TopBar(
             Spacer(Modifier.width(16.dp))
         }
         session.history?.let { history ->
-            // Undo and redo, named by the step they take back or again.
-            ToolButton("Undo", enabled = history.undoable.isNotEmpty(), onClick = session::undo)
+            // Undo and redo ask the engine whether there is a step to go to; each says which step it
+            // takes ("Undo Sound level · Frogs"), or when there is none the engine's reason.
+            val undo = session.can(Command.EditUndo(Document.SCENE))
+            val redo = session.can(Command.EditRedo(Document.SCENE))
+            ToolButton("Undo", enabled = undo.enabled, hint = undo.reason ?: history.undoable.lastOrNull()?.let { "Undo $it" }, onClick = session::undo)
             Spacer(Modifier.width(4.dp))
-            ToolButton("Redo", enabled = history.redoable.isNotEmpty(), onClick = session::redo)
+            ToolButton("Redo", enabled = redo.enabled, hint = redo.reason ?: history.redoable.firstOrNull()?.let { "Redo $it" }, onClick = session::redo)
             Spacer(Modifier.width(16.dp))
         }
         if (scene != null && session.engine != null) {

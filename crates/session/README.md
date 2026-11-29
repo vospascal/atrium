@@ -23,7 +23,8 @@ Kotlin can reach is declared here:
   `loudness()`, `latest_telemetry()`, `analysis()`, `analysis_scale()`, `history(document)`,
   `unsaved()`, and the lab's `lab_state()`, `lab_recording()` and `lab_run()`. And one **does**:
   `execute(command)`, with `execute_merged(command, gesture)` for a drag. Every action on a
-  session is a `Command`, below. Rust only (not UniFFI; the app calls the typed methods):
+  session is a `Command`, below. `check(command)` is the one more that only asks: whether
+  `execute` would run it, and if not why (`Availability`). Rust only (not UniFFI; the app calls the typed methods):
   `Engine::query(Query)` answers any query as JSON, `list_commands()` and `list_queries()` list
   every command and query with the JSON Schema of its parameters, `Engine::on_device` plays a
   prepared scene on the sound device, `Engine::stepped`, `advance` and `advance_frames` run a
@@ -57,8 +58,9 @@ src/query.rs          Query: the JSON index of the read-only methods, and Engine
 src/catalog.rs        list_commands, list_queries: ids, docs and parameters' JSON Schema
 src/commands/         private; what a command means
   execute.rs          around a body: checks, history, a panic put back, the outcome
-  dispatch.rs         the one exhaustive match: name in an undo list, kind, body
-  validate.rs         the checks every body starts with
+  dispatch.rs         the exhaustive matches: name in an undo list, kind, body; and `can_run`,
+                      the check of every command
+  validate.rs         the parameter checks the checks share
   <area>.rs           the bodies of one area: transport, scene, sounds, shape, layers,
                       rhythm, listener, output, audition, lab, edit
 src/engine/           state, building and playing (`play_` helpers), the queries
@@ -74,8 +76,13 @@ A command has a **kind**, which decides where `execute` keeps it:
 | `File` | reads or writes a file: `scene.save`, `lab.save`, `lab.reopen` | never; saving makes the scene saved |
 | `Travel` | `edit.undo`, `edit.redo`: moves a document along its history | not a step of it |
 
-`execute` checks the parameters first (the sound it names, numbers that are numbers and in range,
-texts that are not empty or endless) and refuses with a reason that says what to fix. It keeps the
+`execute` checks the command first (the sound it names, numbers that are numbers and in range,
+texts that are not empty or endless, and what the session's state allows) and refuses with a reason
+that says what to fix. That check is `can_run` in `dispatch.rs`, and `Engine::check(&command)` is the
+same call without the rest: it answers `Availability { enabled, reason }` and changes nothing, so
+a control can ask first and draw itself disabled with the reason the engine would refuse with. For an
+edit, `execute` asks it again inside the lock that keeps the command and its history step together,
+so nothing can come between the answer and the body. It keeps the
 document's version before an `Edit` or a `LabEdit`, runs the body under `catch_unwind`, and records
 a step named for the command only if the document differs afterwards. A body that fails half way,
 or panics, is taken back through the same `restore` an undo uses, so what is heard follows.
@@ -149,6 +156,49 @@ runs Cargo itself. There is nothing to build here by hand.
   about voices and not sounds: the app's tracks panel draws a lane for each of the engine's 16
   voices, the audition voice among them. Takes are named too (`take.chance`, `audition.take`),
   since a take's name is the key the scene file keeps its chance under.
+- **`check` and `execute` are one function, so the reason cannot differ.** The checks that sat at
+  the top of the bodies (parameters, the sound or layer or take a command names) and the state
+  conditions that sat in the middle of them moved into per-command `check_…` functions beside
+  each body, and `dispatch::can_run` is the one exhaustive `match` over them: a command added
+  without a check does not compile. Each says what a body no longer asks:
+  - `edit.undo` and `edit.redo`: there is a step to go to (`there is nothing to undo`; in the lab
+    `…in the lab's mixer`). It used to answer `changed: false` with no step. It is refused now, since
+    the check says it, and a step that changed nothing is passed over by `can_undo` as `undo` passes it.
+  - `sound.add`, `sound.duplicate`: a voice is free (`Live::free_voice`, which `play_added` uses too);
+    `sound.duplicate`: and so are as many layer voices as the sound's placed layers need
+    (`LayerVoices::places_for`, the rule the builder applies, asked without building).
+  - `layer.place`: the sound's layers can be placed apart, and a layer voice is free or the layer holds
+    one. `sound.gap`: the sound has takes. `sound.bout`: the sound rests between takes.
+    `take.chance`: the sound has the take, and 0 does not leave it with none that can be chosen.
+  - `scene.weather`, `scene.atmosphere`: the scene is not a listening session.
+  - `audition.preset`, `audition.take`, `lab.mark_passage`, `lab.play`, `lab.replay`,
+    `lab.match_levels`: the audition voice is free (`all 16 voices are in use`), and the lab: a
+    recording is open, the passage is a quarter second, a passage is marked, the setting is one the
+    lab changes.
+  - `transport.play_in_step`: the anchor loops. `output.select`: the output is one of `outputs()`.
+    `listener.head_tracker`: the tracker runs on this platform.
+  - Every command: its numbers, texts, colours and points (`validate.rs`), and the sound it names.
+  The body still looks the sound up (it needs the voice), and the lookups' refusals are the same
+  functions, so a check and a body that disagree is a bug the compiler cannot find but the
+  hostile sweep does: it asks `check` of every hostile command first, holds that it changes
+  nothing, and holds that whenever `check` says disabled `execute` refuses with the same words.
+  **What `check` does not foresee:** what only running finds: a preset or recording that does not
+  decode, an environment that does not build, a command ring that is full, a hand-written file
+  at a path `scene.save` is asked to replace, a rest an orbiting sound cannot take, and a
+  second voice for a copy when two are asked for one after the other. `execute` refuses those as
+  before.
+- **The audition voice is checked twice.** Audition and the lab take no execution lock, so a sound
+  added between `check` and the body could take the last voice. The body asks
+  `require_audition_voice` again under the edit ring's lock, where adding also allocates; the
+  same function gives the same words.
+- **A voice that is not free reads "all 16 voices are in use".** It was "every voice is taken";
+  the number is the engine's (`MAX_SOURCES`), so a tooltip needs no rewording.
+- **The scene description says which sounds are muted, and the engine is the only owner of a
+  mute.** `SourceDescription::muted` is filled in by `Engine::scene()` from `Live::muted`, the
+  listener's mutes by id, which already outlived undo, a rebuild and a new place. Before, a mute
+  made by a client other than the app (`sound.mute` over the control channel) changed what was heard
+  and no screen could tell; the app kept its own copy for its ears. `muted` is not in the scene
+  file or its history, and a lab that silences the rest of the scene for its voice does not set it.
 - **A refusal is an error that says what to fix, not a quiet `Ok`.** Before, a level that was not
   a number, a colour that was not `#rrggbb` or a sound that was not there did nothing and
   said so to nobody; an agent cannot tell that from success. Where a range is documented and
@@ -171,7 +221,7 @@ runs Cargo itself. There is nothing to build here by hand.
   `layer`), so `execute` reads them from the command's JSON form instead of a second match
   over every variant.
   An undo restores the scene's whole version, and `Live::muted` holds the listener's mutes by
-  id, so a sound an undo builds again, a rebuild (`sound.ambient`, a change of rests) and a
+  id (`scene()` says them in each sound's `muted`), so a sound an undo builds again, a rebuild (`sound.ambient`, a change of rests) and a
   new place all keep it silent without the app mutating again. `sound.remove` forgets the mute;
   an undo of that removal brings the sound back audible.
 - **A drag merges by name, not by time.** `execute_merged(command, gesture)` joins the newest
@@ -555,6 +605,7 @@ because the session names it and `control/` depends on the session, not the othe
 |---|---|---|
 | `engine.execute` | `command`: a command as JSON, `{"command": "sound.level", "params": {"sound": "frogs", "level_db": 50}}` | its `Outcome`: `changed`, `step`, `created` |
 | `engine.execute_merged` | `command` and `gesture`, a name: calls with the same gesture are one undo step | its `Outcome` |
+| `engine.check` | `command`: as for `engine.execute` | `{"enabled": true}`, or `{"enabled": false, "reason": …}` with the words `engine.execute` of it would refuse with (a file outside the roots too). Nothing is run |
 | `engine.script` | `steps`: a list of steps, `{"command": …, "params": …}`, `{"query": …}` or `{"advance": seconds}` | a list with each step's result: a command's `Outcome`, a query's answer, `{"advanced_seconds", "frames"}` |
 | `engine.query` | `query`: `{"query": "scene.describe"}` or with `params` | the query's answer, the record's own field names |
 | `engine.commands` | none | `{"commands": […], "queries": […]}`: every id, its kind, documentation and the JSON Schema of its parameters |
@@ -678,7 +729,7 @@ Decisions that look wrong and are right:
 
 `Query` (`query.rs`) is the JSON index of the read-only methods: one variant per method, ids
 dotted like the commands (`scene.describe`, `transport.planned`, `weather.conditions`,
-`loudness.map`, `analysis.columns`, `lab.state`), `Engine::query(query)` a thin exhaustive
+`loudness.map`, `analysis.columns`, `command.check`, `lab.state`), `Engine::query(query)` a thin exhaustive
 `match` that calls the typed method and gives its record as JSON. It is Rust only: Kotlin keeps
 calling the typed methods, and the records those return derive `serde::Serialize` for it.
 

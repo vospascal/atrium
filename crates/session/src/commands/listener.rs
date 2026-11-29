@@ -16,7 +16,6 @@ impl Engine {
     /// is heard from there at once; head tracking turns from there; the
     /// scene file keeps it.
     pub(super) fn listener_position(&self, position: Position) -> Result<(), EngineError> {
-        let position = point("position", position)?;
         let mut scene = lock(&self.scene);
         let pose = Pose {
             position: position.into(),
@@ -30,7 +29,6 @@ impl Engine {
     /// Turn the listener to face along `facing`, a direction over the
     /// ground, as a sound is turned. Head tracking turns from there.
     pub(super) fn listener_facing(&self, facing: Position) -> Result<(), EngineError> {
-        let facing = direction("facing", facing)?;
         let mut scene = lock(&self.scene);
         let pose = Pose {
             yaw: facing.y.atan2(facing.x),
@@ -48,11 +46,6 @@ impl Engine {
     /// document is written: the next turn, a tracker or a move of the listener
     /// replaces it.
     pub(super) fn listener_head(&self, yaw_degrees: f64) -> Result<(), EngineError> {
-        if !(yaw_degrees.is_finite() && yaw_degrees.abs() <= MOST_HEAD_DEGREES) {
-            return refuse(format!(
-                "`yaw_degrees` must be a number from -{MOST_HEAD_DEGREES} to {MOST_HEAD_DEGREES}, not {yaw_degrees}"
-            ));
-        }
         let pose = self.placement.get();
         let yaw =
             (pose.yaw as f64 + yaw_degrees.to_radians()).rem_euclid(std::f64::consts::TAU) as f32;
@@ -75,11 +68,6 @@ impl Engine {
         let Some(tracker) = tracker else {
             return Ok(());
         };
-        if !head_trackers().contains(&tracker) {
-            return Err(EngineError::HeadTracking(
-                "that tracker does not run on this platform".into(),
-            ));
-        }
         let started = atrium::head_tracking::start(
             tracker.into(),
             self.commands.clone(),
@@ -88,6 +76,38 @@ impl Engine {
         .map_err(|error| EngineError::HeadTracking(error.to_string()))?;
         *head_tracking = Some(started);
         Ok(())
+    }
+}
+
+/// Whether `listener.position` can run: the position is in the world.
+pub(super) fn check_listener_position(position: Position) -> Result<(), EngineError> {
+    point("position", position).map(drop)
+}
+
+/// Whether `listener.facing` can run: the direction points somewhere over
+/// the ground.
+pub(super) fn check_listener_facing(facing: Position) -> Result<(), EngineError> {
+    direction("facing", facing).map(drop)
+}
+
+/// Whether `listener.head` can run: the turn is a number a head can make.
+pub(super) fn check_head(yaw_degrees: f64) -> Result<(), EngineError> {
+    if !(yaw_degrees.is_finite() && yaw_degrees.abs() <= MOST_HEAD_DEGREES) {
+        return refuse(format!(
+            "`yaw_degrees` must be a number from -{MOST_HEAD_DEGREES} to {MOST_HEAD_DEGREES}, not {yaw_degrees}"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `listener.head_tracker` can run: the tracker is one this platform
+/// has. Whether its headphones answer is only known once it runs.
+pub(super) fn check_head_tracker(tracker: Option<HeadTracker>) -> Result<(), EngineError> {
+    match tracker {
+        Some(tracker) if !head_trackers().contains(&tracker) => Err(EngineError::HeadTracking(
+            "that tracker does not run on this platform".into(),
+        )),
+        _ => Ok(()),
     }
 }
 

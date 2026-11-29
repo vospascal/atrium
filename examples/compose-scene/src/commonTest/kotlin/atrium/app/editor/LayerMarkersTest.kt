@@ -27,7 +27,7 @@ class LayerMarkersTest {
 
     private fun sound(id: String, slot: Int, layers: List<SoundLayer>) = SourceDescription(
         id, slot.toUShort(), 360f, -60f, id, null, "#ff6b35", Position(0f, 0f, 0f), 65f, 1f, EmitterKind.OBJECT, null, 0f, 360f,
-        Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), layers, true,
+        Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), layers, true, false,
     )
 
     private fun marker(slot: Int, id: String, at: Point, height: Float = 1.5f, silent: Boolean = false) = Marker(

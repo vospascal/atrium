@@ -23,10 +23,6 @@ impl Engine {
         preset: &str,
         position: Option<Position>,
     ) -> Result<String, EngineError> {
-        named("preset", preset, MOST_PATH_CHARS)?;
-        let position = position
-            .map(|position| point("position", position))
-            .transpose()?;
         let summary = read_preset(preset).map_err(|error| EngineError::Scene(error.to_string()))?;
         let mut entity =
             self.sound_ahead(preset.to_owned(), Some(summary.name.clone()), summary.group);
@@ -48,9 +44,6 @@ impl Engine {
         sound: &str,
         position: Option<Position>,
     ) -> Result<String, EngineError> {
-        let position = position
-            .map(|position| point("position", position))
-            .transpose()?;
         let (id, mut entity) = {
             let mut scene = lock(&self.scene);
             let slot = scene.slot_of(sound)?;
@@ -88,13 +81,6 @@ impl Engine {
         color_code: Option<&str>,
         group: Option<&str>,
     ) -> Result<(), EngineError> {
-        short("name", name, MOST_NAME_CHARS)?;
-        if let Some(group) = group {
-            short("group", group, MOST_NAME_CHARS)?;
-        }
-        if let Some(code) = color_code {
-            color("color", code)?;
-        }
         let wanted = |text: Option<&str>| {
             text.map(|text| text.trim().to_owned())
                 .filter(|text| !text.is_empty())
@@ -149,6 +135,58 @@ impl Engine {
             scene.muted.remove(sound);
         }
         Ok(())
+    }
+
+    /// Whether `sound.add` can run: the preset has a name, the position is in
+    /// the world and a voice is free.
+    pub(super) fn check_add(
+        &self,
+        preset: &str,
+        position: Option<Position>,
+    ) -> Result<(), EngineError> {
+        named("preset", preset, MOST_PATH_CHARS)?;
+        if let Some(position) = position {
+            point("position", position)?;
+        }
+        lock(&self.scene).free_voice().map(drop)
+    }
+
+    /// Whether `sound.duplicate` can run: the sound is the scene's, the
+    /// position is in the world, a voice is free, and so are enough layer
+    /// voices for the layers the sound has placed apart.
+    pub(super) fn check_duplicate(
+        &self,
+        sound: &str,
+        position: Option<Position>,
+    ) -> Result<(), EngineError> {
+        if let Some(position) = position {
+            point("position", position)?;
+        }
+        lock(&self.scene).copy_fits(sound)
+    }
+
+    /// Whether `sound.identity` can run: the sound is the scene's, the texts
+    /// are short and the colour is `#rrggbb`.
+    pub(super) fn check_identity(
+        &self,
+        sound: &str,
+        name: &str,
+        color_code: Option<&str>,
+        group: Option<&str>,
+    ) -> Result<(), EngineError> {
+        short("name", name, MOST_NAME_CHARS)?;
+        if let Some(group) = group {
+            short("group", group, MOST_NAME_CHARS)?;
+        }
+        if let Some(code) = color_code {
+            color("color", code)?;
+        }
+        self.check_sound(sound)
+    }
+
+    /// Whether a command that names `sound` can run: the scene has it.
+    pub(super) fn check_sound(&self, sound: &str) -> Result<(), EngineError> {
+        lock(&self.scene).slot_of(sound).map(drop)
     }
 
     /// Add `entity` to the scene under an id like `wanted`, in the lowest
@@ -210,6 +248,44 @@ mod tests {
             }),
             Err(EngineError::Refused(reason)) if reason.contains("no sound `toads`")
         ));
+    }
+
+    /// The engine says which sounds are muted, in `scene()`, so a mute made
+    /// by any client is seen by every other: it is there after a mute, gone
+    /// after the next, kept through an undo that builds the sound again, and
+    /// not in the scene file or its history.
+    #[test]
+    fn scene_reports_what_the_listener_muted() {
+        let engine = stepped("scenes/frog.yaml");
+        quiet(&engine);
+        let muted = || engine.scene().sources[0].muted;
+        assert!(!muted());
+        let step = |muted| Command::SoundMute {
+            sound: "frogs".into(),
+            muted,
+        };
+        let outcome = run(&engine, step(true));
+        assert!(muted());
+        assert_eq!((outcome.changed, outcome.step), (false, None));
+        assert!(!engine.unsaved(), "a mute is not in the file");
+        assert!(engine.history(crate::Document::Scene).undoable.is_empty());
+        run(&engine, step(false));
+        assert!(!muted());
+        run(&engine, step(true));
+        run(
+            &engine,
+            Command::SoundLevel {
+                sound: "frogs".into(),
+                level_db: 50.0,
+            },
+        );
+        run(
+            &engine,
+            Command::EditUndo {
+                document: crate::Document::Scene,
+            },
+        );
+        assert!(muted(), "an undo leaves the mute as it was");
     }
 
     /// A mute is by id: it stays through the sound being taken out and put

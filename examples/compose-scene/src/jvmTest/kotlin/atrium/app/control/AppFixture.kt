@@ -56,6 +56,6 @@ internal class AppFixture : AutoCloseable {
 
     private fun sound(id: String, slot: Int, name: String, group: String, at: Position, layers: List<SoundLayer> = emptyList()) = SourceDescription(
         id, slot.toUShort(), 360f, -60f, name, group, "#ff6b35", at, 65f, 1f, EmitterKind.OBJECT, null, 0f, 360f, Position(1f, 0f, 0f),
-        listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), layers, layers.isNotEmpty(),
+        listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), layers, layers.isNotEmpty(), false,
     )
 }

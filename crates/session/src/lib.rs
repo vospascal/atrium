@@ -26,10 +26,10 @@ mod step;
 mod ui_control;
 
 pub use api::{
-    AnalysisColumn, AnalysisScale, Band, Bout, Conditions, EditHistory, EmitterKind, EngineError,
-    Follow, Gap, LoudnessMap, PlannedTake, Position, Probe, SceneDescription, SceneKind,
-    SoundLayer, SourceDescription, SourceSignal, SourceTelemetry, Speaker, Story, Take, Telemetry,
-    Weather,
+    AnalysisColumn, AnalysisScale, Availability, Band, Bout, Conditions, EditHistory, EmitterKind,
+    EngineError, Follow, Gap, LoudnessMap, PlannedTake, Position, Probe, SceneDescription,
+    SceneKind, SoundLayer, SourceDescription, SourceSignal, SourceTelemetry, Speaker, Story, Take,
+    Telemetry, Weather,
 };
 pub use catalog::{list_commands, list_queries, CommandInfo, QueryInfo};
 pub use command::{Command, Document, Outcome};

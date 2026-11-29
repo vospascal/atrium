@@ -33,6 +33,7 @@ import atrium.app.ui.PaperLevel
 import atrium.app.ui.PaperText
 import atrium.app.ui.node
 import atrium.app.ui.SmallChip
+import atrium.engine.Command
 import atrium.engine.Position
 import atrium.engine.SoundLayer
 import atrium.engine.SourceDescription
@@ -79,19 +80,19 @@ internal fun LayersPart(session: Session, sound: SourceDescription) {
     )
     sound.layers.forEach { layer ->
         LayerFader(session, sound, layer, layer.name, coloured = true)
-        if (sound.layersSeparable) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val offset = layer.offset
-                if (offset == null) {
-                    SmallChip("Place apart") { session.placeLayer(sound, layer, firstPlaceApart(sound.layers)) }
-                } else {
-                    SmallChip("Back to the sound") { session.placeLayer(sound, layer, null) }
-                    PaperText(placeInShort(offset), AtriumType.Caption, AtriumTokens.current.textMuted, singleLine = true)
-                }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val offset = layer.offset
+            if (offset == null) {
+                val apart = firstPlaceApart(sound.layers)
+                val can = session.can(Command.LayerPlace(sound.id, layer.key, apart))
+                SmallChip("Place apart", enabled = can.enabled, hint = can.reason) { session.placeLayer(sound, layer, apart) }
+            } else {
+                SmallChip("Back to the sound") { session.placeLayer(sound, layer, null) }
+                PaperText(placeInShort(offset), AtriumType.Caption, AtriumTokens.current.textMuted, singleLine = true)
             }
-            // Room before the next layer, so each chip reads as its own layer's.
-            Spacer(Modifier.height(10.dp))
         }
+        // Room before the next layer, so each chip reads as its own layer's.
+        Spacer(Modifier.height(10.dp))
     }
     session.layerFailure?.let { PaperText(it, AtriumType.Body, AtriumTokens.current.textMuted, modifier = Modifier.padding(top = 6.dp)) }
 }
@@ -118,12 +119,19 @@ internal fun LayerInspector(session: Session, sound: SourceDescription, layer: S
     Part("Place")
     val offset = layer.offset
     when {
-        !sound.layersSeparable -> PaperText("The layers of ${sound.name} cannot be placed apart yet: it is heard where its sound is.", AtriumType.Body, AtriumTokens.current.textMuted)
+        !sound.layersSeparable -> {
+            PaperText("The layers of ${sound.name} cannot be placed apart yet: it is heard where its sound is.", AtriumType.Body, AtriumTokens.current.textMuted)
+            Spacer(Modifier.height(8.dp))
+            val can = session.can(Command.LayerPlace(sound.id, layer.key, firstPlaceApart(sound.layers)))
+            ToolButton("Place apart", enabled = can.enabled, hint = can.reason) {}
+        }
         offset == null -> {
             PaperText("Where its sound is", AtriumType.BodyLarge)
             PaperText("Place apart gives it a place of its own a metre from its sound; drag it on the map from there.", AtriumType.Body, AtriumTokens.current.textMuted)
             Spacer(Modifier.height(8.dp))
-            ToolButton("Place apart") { session.placeLayer(sound, layer, firstPlaceApart(sound.layers)) }
+            val apart = firstPlaceApart(sound.layers)
+            val can = session.can(Command.LayerPlace(sound.id, layer.key, apart))
+            ToolButton("Place apart", enabled = can.enabled, hint = can.reason) { session.placeLayer(sound, layer, apart) }
         }
         else -> {
             PaperText(fromItsSound(offset), AtriumType.BodyLarge)

@@ -22,8 +22,14 @@ also run on iOS.
    into one `AtriumTokens` with a contrast test. Small–medium.
 2. **Each command says whether it can run now, and why not** (`enabled` with a reason, SoundCraft's
    `CommandSpec`), so the Inspector, Layers panel and shortcuts grey a control out with a tooltip
-   instead of failing with `Refused`. A test that every command is reachable from some control.
-   Small, in the session crate.
+   instead of failing with `Refused`. **Done 2026-11-29**: `Engine::check(command)` answers
+   `Availability {enabled, reason}` with no side effects, and `execute` runs the same check first, so
+   the reason is the one `execute` refuses with (`crates/session/README.md`, "The command layer"); over
+   the channel `engine.check` and the query `command.check`. The app's Undo, Redo, Add, Preview,
+   Duplicate, Place apart, rests and the last take's *never* ask it and are disabled with the reason
+   (`examples/compose-scene/README.md`, "How the app changes the engine"). Not done: a test that every
+   command is reachable from some control (many commands have no control by design: the agents'
+   own, the lab's).
 3. **The app checkable by an agent:** through the control channel (phase 5), `ui.screenshot`
    (offscreen, `ImageComposeScene`), `ui.inspect` (the map's pins, the layer rows and the panels
    as rects, so a click needs no pixel guessing), `ui.click`, `ui.key`; a script runner rendering

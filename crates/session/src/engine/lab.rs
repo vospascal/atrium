@@ -172,17 +172,7 @@ impl Engine {
     pub(crate) fn mark_lab_passage(&self, passage: &LabPassage) -> Result<(), EngineError> {
         {
             let mut lab = lock(&self.lab);
-            let Some(recording) = &lab.recording else {
-                return Err(lab_refusal("open a recording before marking a passage"));
-            };
-            let seconds = recording.seconds();
-            let from = (passage.reference_from as f64).clamp(0.0, seconds);
-            let to = (passage.reference_to as f64).clamp(0.0, seconds);
-            if to - from < SHORTEST_PASSAGE {
-                return Err(lab_refusal(
-                    "a passage needs its end at least a quarter second after its start",
-                ));
-            }
+            let (from, to) = lab.passage_bounds(passage)?;
             let name = match passage.name.trim() {
                 "" => "Passage".to_owned(),
                 name => name.to_owned(),
@@ -197,6 +187,39 @@ impl Engine {
             lab.cancel_match(&self.analysis);
         }
         self.place_lab_voice()
+    }
+
+    /// Whether the lab's voice can be put in place: a passage is marked and
+    /// the audition voice is free. What playing, replaying and matching ask
+    /// first when no voice is in place yet.
+    pub(crate) fn require_lab_voice(&self) -> Result<(), EngineError> {
+        self.require_audition_voice()?;
+        if !lock(&self.lab).has_passage() {
+            return Err(lab_refusal("mark a passage before playing it"));
+        }
+        Ok(())
+    }
+
+    /// Whether the lab can be played now: its voice is in place, or can be.
+    pub(crate) fn require_lab_playable(&self) -> Result<(), EngineError> {
+        if lock(&self.edits).lab_voice {
+            Ok(())
+        } else {
+            self.require_lab_voice()
+        }
+    }
+
+    /// Whether `passage` can be marked in the open recording.
+    pub(crate) fn require_passage(&self, passage: &LabPassage) -> Result<(), EngineError> {
+        lock(&self.lab).passage_bounds(passage).map(drop)
+    }
+
+    /// Whether the lab has a setting of that name to change.
+    pub(crate) fn require_lab_setting(&self, name: &str) -> Result<(), EngineError> {
+        match setting_named(name) {
+            Some(_) => Ok(()),
+            None => Err(unknown_lab_setting(name)),
+        }
     }
 
     /// Play the passage, the rest of the scene muted, or pause it there and
@@ -262,9 +285,7 @@ impl Engine {
     /// the lab does not know is refused.
     pub(crate) fn set_lab_setting(&self, name: &str, value: f32) -> Result<(), EngineError> {
         let Some(setting) = setting_named(name) else {
-            return Err(lab_refusal(&format!(
-                "the soft wind has no setting `{name}` the lab changes"
-            )));
+            return Err(unknown_lab_setting(name));
         };
         let timing = {
             let mut lab = lock(&self.lab);
@@ -436,9 +457,7 @@ impl Engine {
     /// audition voice, in place of whatever plays there; a voice of the lab
     /// already playing fades out first. Takes a moment.
     fn place_lab_voice(&self) -> Result<(), EngineError> {
-        if self.audition_voice_taken() {
-            return Err(EngineError::NoFreeVoice);
-        }
+        self.require_audition_voice()?;
         // Built before the edit ring is locked: the lab's state is read every
         // frame and asks the ring whether the voice is in place.
         let (parts, sample_rate) = {
@@ -769,6 +788,29 @@ impl Lab {
         self.after_working_change(Edit::Mixer, analysis)
     }
 
+    /// Where `passage` starts and ends in the open recording, in seconds,
+    /// or why it cannot be marked: no recording is open, or it would be
+    /// shorter than a quarter second.
+    fn passage_bounds(&self, passage: &LabPassage) -> Result<(f64, f64), EngineError> {
+        let Some(recording) = &self.recording else {
+            return Err(lab_refusal("open a recording before marking a passage"));
+        };
+        let seconds = recording.seconds();
+        let from = (passage.reference_from as f64).clamp(0.0, seconds);
+        let to = (passage.reference_to as f64).clamp(0.0, seconds);
+        if to - from < SHORTEST_PASSAGE {
+            return Err(lab_refusal(
+                "a passage needs its end at least a quarter second after its start",
+            ));
+        }
+        Ok((from, to))
+    }
+
+    /// Whether a recording is open with a passage marked in it.
+    fn has_passage(&self) -> bool {
+        self.recording.is_some() && self.passage.is_some()
+    }
+
     fn parts(&mut self) -> Option<Parts> {
         let recording = self.recording.as_ref()?;
         Some(Parts {
@@ -994,6 +1036,13 @@ impl Lab {
 /// A lab file that could not be read or written.
 fn lab_error(reason: &str) -> EngineError {
     EngineError::Scene(reason.to_owned())
+}
+
+/// A setting the lab does not change.
+fn unknown_lab_setting(name: &str) -> EngineError {
+    lab_refusal(&format!(
+        "the soft wind has no setting `{name}` the lab changes"
+    ))
 }
 
 /// A lab command that cannot be done in the lab's state, or with those

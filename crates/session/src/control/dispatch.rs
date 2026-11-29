@@ -65,8 +65,8 @@ impl From<String> for RequestFailure {
 }
 
 /// Every method, for the reply to one that is not.
-const METHODS: &str = "engine.execute, engine.execute_merged, engine.script, engine.query, \
-                       engine.commands, capture, ui.*";
+const METHODS: &str = "engine.execute, engine.execute_merged, engine.check, engine.script, \
+                       engine.query, engine.commands, capture, ui.*";
 
 /// How long `method` may take: the standard time, and for a capture its own
 /// length on top, since it cannot answer sooner.
@@ -94,6 +94,7 @@ pub(super) fn call(
     match method {
         "engine.execute" => execute(engine, roots, &params, false),
         "engine.execute_merged" => execute(engine, roots, &params, true),
+        "engine.check" => check(engine, roots, &params),
         "engine.script" => script(engine, roots, &params, stopped),
         "engine.query" => query(engine, &params),
         "engine.commands" => Ok(commands()),
@@ -151,6 +152,28 @@ fn execute(
         engine.execute(command)?
     };
     to_value(outcome)
+}
+
+/// `engine.check {command}`: whether the command can run now, and if not
+/// why, as `engine.execute` of it would answer: a file outside the roots is
+/// refused here as it is there. Nothing is run.
+fn check(engine: &Engine, roots: &Roots, params: &Value) -> Result<Value, RequestFailure> {
+    let command = match Step::from_json(required(params, "command")?.clone())? {
+        Step::Command(command) => command,
+        _ => {
+            return Err(RequestFailure::new(
+                "`command` is a command: {\"command\": id, \"params\": …}",
+            ))
+        }
+    };
+    let availability = match roots.check(&command) {
+        Ok(()) => engine.check(&command),
+        Err(refused) => crate::api::Availability {
+            enabled: false,
+            reason: Some(refused.to_string()),
+        },
+    };
+    to_value(availability)
 }
 
 /// `engine.query {query}`.

@@ -18,7 +18,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::{EngineError, Position};
-use crate::command::Document;
+use crate::command::{Command, Document};
 use crate::engine::Engine;
 
 /// Every read-only question about a session. Dotted lower case ids,
@@ -92,6 +92,11 @@ pub enum Query {
     /// the time a column covers.
     #[serde(rename = "analysis.scale")]
     AnalysisScale,
+    /// Whether `command` can run now, and if not, why: `{"enabled": true}`, or
+    /// `{"enabled": false, "reason": …}` with the text `execute` would refuse
+    /// with. Nothing is run and nothing changes.
+    #[serde(rename = "command.check")]
+    CommandCheck { command: Box<Command> },
     /// The generator lab as it is now.
     #[serde(rename = "lab.state")]
     LabState,
@@ -135,6 +140,7 @@ impl Engine {
             } => answer(self.loudness(from, to, columns, rows, only)?),
             Query::AnalysisColumns => answer(self.analysis()),
             Query::AnalysisScale => answer(self.analysis_scale()),
+            Query::CommandCheck { command } => answer(self.check(&command)),
             Query::LabState => answer(self.lab_state()),
             Query::LabRecording => answer(self.lab_recording()),
             Query::LabRun => answer(self.lab_run()),

@@ -17,19 +17,29 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether one of the scene's own sounds plays from the audition voice.
-    pub(crate) fn audition_voice_taken(&self) -> bool {
-        lock(&self.scene)
+    /// The audition voice is free to play from, or `EngineError::NoFreeVoice`
+    /// when one of the scene's own sounds plays from it. The commands that
+    /// use it ask this before they run (`Engine::check`) and again under the
+    /// edit ring's lock, since a sound can be added in between.
+    pub(crate) fn require_audition_voice(&self) -> Result<(), EngineError> {
+        let taken = lock(&self.scene)
             .description
             .sources
             .iter()
-            .any(|source| source.slot as usize == AUDITION_SLOT)
+            .any(|source| source.slot as usize == AUDITION_SLOT);
+        if taken {
+            Err(EngineError::NoFreeVoice)
+        } else {
+            Ok(())
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{play_for, quiet, run, stepped, BLOCK_FRAMES, SAMPLE_RATE};
+    use super::super::test_support::{
+        play_for, quiet, refused_alike, run, stepped, BLOCK_FRAMES, SAMPLE_RATE,
+    };
     use super::*;
     use crate::Command;
     use atrium_world::EntityId;
@@ -89,20 +99,37 @@ mod tests {
             last_is_planned(),
             "stopping nothing dropped the last robin's plan"
         );
-        assert!(matches!(
-            engine.execute(Command::AuditionPreset {
-                preset: Some("sources/creatures/frog.yaml".into())
-            }),
-            Err(EngineError::NoFreeVoice)
-        ));
+        let full = "all 16 voices are in use";
+        assert_eq!(
+            refused_alike(
+                &engine,
+                Command::AuditionPreset {
+                    preset: Some("sources/creatures/frog.yaml".into())
+                }
+            ),
+            full
+        );
         let take = engine.scene().sources[0].takes[0].name.clone();
-        assert!(matches!(
-            engine.execute(Command::AuditionTake {
-                sound: first,
-                take: Some(take)
-            }),
-            Err(EngineError::NoFreeVoice)
-        ));
+        assert_eq!(
+            refused_alike(
+                &engine,
+                Command::AuditionTake {
+                    sound: first,
+                    take: Some(take)
+                }
+            ),
+            full
+        );
+        assert_eq!(
+            refused_alike(
+                &engine,
+                Command::SoundAdd {
+                    preset: "sources/creatures/frog.yaml".into(),
+                    position: None
+                }
+            ),
+            full
+        );
         assert!(
             last_is_planned(),
             "a refused audition dropped the last robin's plan"

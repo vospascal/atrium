@@ -144,15 +144,16 @@ class LayersSeenPictureTest {
                 SoundLayer("swoosh", "swoosh", 0f, false, false, Position(1.2f, -2.6f, .6f), layerColors[3], false),
             ),
             true,
+            false,
         )
 
         private val air = SourceDescription(
             "air", 1u, 360f, -60f, "Air", "Bed", "#ffc107", soundAt, 17.9f, 1f, EmitterKind.FIELD, null, 0f, 360f,
-            Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), emptyList(), false,
+            Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), emptyList(), false, false,
         )
         private val rumble = SourceDescription(
             "rumble", 2u, 360f, -60f, "Rumble", "Bed", "#ce93d8", soundAt, 29.8f, 1f, EmitterKind.FIELD, null, 0f, 360f,
-            Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), emptyList(), false,
+            Position(1f, 0f, 0f), listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), emptyList(), false, false,
         )
 
         private val described =

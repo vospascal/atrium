@@ -3,6 +3,8 @@ package atrium.app.editor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
+import atrium.engine.Availability
+import atrium.engine.Command
 import atrium.app.ui.AtriumSpace
 
 import atrium.app.ui.AtriumShape
@@ -99,7 +101,7 @@ internal fun Library(
         PaperText("Nothing in the library matches “${query.trim()}”.", AtriumType.Body, AtriumTokens.current.textMuted, modifier = Modifier.padding(start = AtriumSpace.PanelGutter, end = AtriumSpace.PanelGutter, top = 14.dp))
     }
 
-    val rows = PresetRows(heard, carry, onHear = { preset ->
+    val rows = PresetRows(heard, session::can, carry, onHear = { preset ->
         heard = if (heard == preset.path) null else preset.path
         session.audition(heard)
     }, onAdd = { preset ->
@@ -225,6 +227,8 @@ private fun SearchField(query: String, onChange: (String) -> Unit, onTyping: (Bo
 /** How the presets of a folder are shown: the one being [heard], and what Preview and Add do. */
 private class PresetRows(
     val heard: String?,
+    /** Whether a command can run now, as the engine says: Preview and Add are greyed with its reason. */
+    val can: (Command) -> Availability,
     val carry: Carry<Preset>,
     val onHear: (Preset) -> Unit,
     val onAdd: (Preset) -> Unit,
@@ -239,6 +243,8 @@ private class PresetRows(
                 carry,
                 indent = Indent * depth,
                 heard = heard == preset.path,
+                preview = can(Command.AuditionPreset(preset.path)),
+                add = can(Command.SoundAdd(preset.path, null)),
                 onHear = { onHear(preset) },
                 onAdd = { onAdd(preset) },
             )
@@ -247,7 +253,17 @@ private class PresetRows(
 }
 
 @Composable
-private fun PresetRow(row: Int, preset: Preset, carry: Carry<Preset>, indent: Dp, heard: Boolean, onHear: () -> Unit, onAdd: () -> Unit) {
+private fun PresetRow(
+    row: Int,
+    preset: Preset,
+    carry: Carry<Preset>,
+    indent: Dp,
+    heard: Boolean,
+    preview: Availability,
+    add: Availability,
+    onHear: () -> Unit,
+    onAdd: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().listRow(row, selected = heard).padding(start = RowStart + indent, end = AtriumSpace.PanelGutter, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -270,10 +286,11 @@ private fun PresetRow(row: Int, preset: Preset, carry: Carry<Preset>, indent: Dp
                 PaperText(about, AtriumType.Caption, AtriumTokens.current.textMuted, modifier = Modifier.padding(top = 4.dp))
             }
         }
-        // Preview plays it just ahead of you without adding it; Add puts it in the scene.
-        ToolButton(if (heard) "Stop" else "Preview", strong = heard, onClick = onHear)
+        // Preview plays it just ahead of you without adding it; Add puts it in the scene. With every voice
+        // in use neither can: they say so, and stopping a preview that is playing still can.
+        ToolButton(if (heard) "Stop" else "Preview", strong = heard, enabled = heard || preview.enabled, hint = if (heard) null else preview.reason, onClick = onHear)
         Spacer(Modifier.width(6.dp))
-        ToolButton("Add", onClick = onAdd)
+        ToolButton("Add", enabled = add.enabled, hint = add.reason, onClick = onAdd)
     }
 }
 

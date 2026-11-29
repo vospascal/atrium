@@ -22,7 +22,6 @@ impl Engine {
     /// timeline: every sound and the weather are as they would be there, a
     /// take under way starts partway, and it plays on from that moment.
     pub(super) fn transport_seek(&self, seconds: f32) -> Result<(), EngineError> {
-        let seconds = number_within("seconds", seconds, 0.0, MOST_SECONDS)?;
         self.planner().seek(seconds as f64);
         lock(&self.analysis).seek();
         Ok(())
@@ -46,17 +45,41 @@ impl Engine {
         anchor: &str,
         sounds: &[String],
     ) -> Result<(), EngineError> {
-        let command = {
-            let scene = lock(&self.scene);
-            let anchor = scene.slot_of(anchor)?;
-            let slots = sounds
-                .iter()
-                .map(|sound| scene.slot_of(sound))
-                .collect::<Result<Vec<_>, _>>()?;
-            in_step_with(&scene.description, anchor, &slots)?
-        };
+        let command = self.play_in_step_command(anchor, sounds)?;
         self.command(command)
     }
+
+    /// The audio command that brings `sounds` onto `anchor`'s playhead, or
+    /// why it cannot be made. The body of `transport_play_in_step` and its
+    /// check are this one function.
+    fn play_in_step_command(
+        &self,
+        anchor: &str,
+        sounds: &[String],
+    ) -> Result<AudioCommand, EngineError> {
+        let scene = lock(&self.scene);
+        let anchor = scene.slot_of(anchor)?;
+        let slots = sounds
+            .iter()
+            .map(|sound| scene.slot_of(sound))
+            .collect::<Result<Vec<_>, _>>()?;
+        in_step_with(&scene.description, anchor, &slots)
+    }
+
+    /// Whether `transport.play_in_step` can run: the sounds are the
+    /// scene's and the anchor is a loop.
+    pub(super) fn check_play_in_step(
+        &self,
+        anchor: &str,
+        sounds: &[String],
+    ) -> Result<(), EngineError> {
+        self.play_in_step_command(anchor, sounds).map(drop)
+    }
+}
+
+/// Whether `transport.seek` can run: `seconds` is a time the scene has.
+pub(super) fn check_seek(seconds: f32) -> Result<(), EngineError> {
+    number_within("seconds", seconds, 0.0, MOST_SECONDS).map(drop)
 }
 
 /// The command that brings the loops of `slots` onto `anchor`'s playhead,

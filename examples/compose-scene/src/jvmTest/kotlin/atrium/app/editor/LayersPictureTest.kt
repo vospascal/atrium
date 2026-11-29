@@ -14,7 +14,6 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
-import atrium.app.session.LayerMix
 import atrium.app.ui.Appearance
 import atrium.engine.Bout
 import atrium.engine.EmitterKind
@@ -41,7 +40,7 @@ class LayersPictureTest {
 
     private fun sound(id: String, name: String, group: String?, color: String, layers: List<SoundLayer> = emptyList()) = SourceDescription(
         id, 0u, 360f, -60f, name, group, color, Position(0f, 0f, 0f), 65f, 1f, EmitterKind.OBJECT, null, 0f, 360f, Position(1f, 0f, 0f),
-        listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), layers, layers.isNotEmpty(),
+        listOf(Take("Take", 1f)), null, true, Bout(1u, 1u), emptyList(), layers, layers.isNotEmpty(), false,
     )
 
     private val wind = sound("wind", "Soft wind", "Weather", "#ef5350")
@@ -68,18 +67,17 @@ class LayersPictureTest {
     }
 
     @Composable
-    private fun Panel(state: LayerTreeState, selection: Selection, asked: Asked, appearance: Appearance = Appearance.Light, mix: LayerMix = LayerMix().toggleMute("drum")) {
+    private fun Panel(state: LayerTreeState, selection: Selection, asked: Asked, appearance: Appearance = Appearance.Light, muted: Set<String> = setOf("drum")) {
         AtriumTheme(appearance) {
             Column(Modifier.fillMaxSize().background(AtriumTokens.current.surface)) {
                 LayerTreeList(
-                    sounds,
+                    sounds.map { it.copy(muted = it.id in muted) },
                     strengths = listOf(.6f, .3f, .8f, .45f, .2f, 0f),
                     layerLevels = mapOf("rain" to listOf(.7f, .4f)),
-                    mix = mix,
                     selection = selection,
                     state = state,
                     onSelection = { asked.selections += it },
-                    onMix = {},
+                    onMute = {},
                     onLayerMute = { _, _ -> },
                     onRegroup = { changes -> asked.regroups += changes.map { (sound, group) -> sound.id to group } },
                     onTyping = {},
@@ -119,7 +117,7 @@ class LayersPictureTest {
         val asked = Asked()
         val state = state()
         // Nothing muted, so the drum's dot is drawn in its own colour and can be found.
-        ImageComposeScene(300 * 2, 520 * 2, Density(2f)) { Panel(state, Selection(), asked, mix = LayerMix()) }.closing { scene ->
+        ImageComposeScene(300 * 2, 520 * 2, Density(2f)) { Panel(state, Selection(), asked, muted = emptySet()) }.closing { scene ->
             val image = scene.render()
             // The Rain heading lies between the wind's row and the rain's, all three as tall.
             val heading = (rowOf(image, wind.color) + rowOf(image, rain.color)) / 2

@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import atrium.engine.Availability
+import atrium.engine.Command
 import atrium.engine.Gap
 import atrium.engine.SourceDescription
 import atrium.engine.SourceTelemetry
@@ -47,6 +49,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import atrium.app.ui.Chip
+import atrium.app.ui.Hint
+import atrium.app.ui.hinted
 import atrium.app.ui.PaperText
 import atrium.app.ui.node
 import atrium.app.ui.PlayIcon
@@ -64,18 +68,22 @@ import atrium.app.ui.listRow
  */
 @Composable
 internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTelemetry?) {
-    if (sound.takes.isEmpty()) {
-        PaperText("All the time", AtriumType.BodyLarge)
-        PaperText("Made fresh as it plays, so it never repeats.", AtriumType.Body, AtriumTokens.current.textMuted)
-        return
-    }
     val gap = sound.gap
     val resting = gap != null && gap.longest > 0f
+    // Each chip asks the engine whether the rest it would set can be: a generator has no takes to rest
+    // between, and says so in its reason.
+    val always = session.can(Command.SoundGap(sound.id, 0f, 0f))
+    val sometimes = session.can(Command.SoundGap(sound.id, DefaultGap.shortest, DefaultGap.longest))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Chip("All the time", selected = !resting) { session.gap(sound.id, 0f, 0f) }
-        Chip("Now and then", selected = resting) {
+        Chip("All the time", selected = !resting, enabled = always.enabled, hint = always.reason) { session.gap(sound.id, 0f, 0f) }
+        Chip("Now and then", selected = resting, enabled = sometimes.enabled, hint = sometimes.reason) {
             if (!resting) session.gap(sound.id, DefaultGap.shortest, DefaultGap.longest)
         }
+    }
+    if (sound.takes.isEmpty()) {
+        Spacer(Modifier.height(10.dp))
+        PaperText("Made fresh as it plays, so it never repeats.", AtriumType.Body, AtriumTokens.current.textMuted)
+        return
     }
     Spacer(Modifier.height(10.dp))
     if (resting) {
@@ -140,7 +148,7 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             PaperText("Chance", AtriumType.Label, AtriumTokens.current.textMuted, singleLine = true)
                             Spacer(Modifier.width(6.dp))
-                            ChanceSteps(take.chance) { session.chance(sound, index, it) }
+                            ChanceSteps(take.chance, never = session.can(Command.TakeChance(sound.id, take.name, 0f))) { session.chance(sound, index, it) }
                         }
                     }
                 }
@@ -321,17 +329,23 @@ private const val ChanceStepCount = 4
 
 /**
  * A take's chance as a row of steps: the filled ones are its chance. The ring
- * before them is never; pressing it stops the take being chosen at all.
+ * before them is never; pressing it stops the take being chosen at all, unless [never] says the
+ * engine will not (it is the last take that can be chosen), and then it is drawn disabled.
  */
 @Composable
-private fun ChanceSteps(chance: Float, onChange: (Float) -> Unit) {
+private fun ChanceSteps(chance: Float, never: Availability, onChange: (Float) -> Unit) {
     val ink = AtriumTokens.current.text
     val faint = AtriumTokens.current.rail
+    val disabled = AtriumTokens.current.textDisabled
     val steps = chance.roundToInt().coerceIn(0, ChanceStepCount)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Canvas(Modifier.size(24.dp).clickable(role = Role.Button) { onChange(0f) }.padding(6.dp)) {
-            drawCircle(if (steps == 0) ink else faint, size.minDimension / 2, style = Stroke(1.5.dp.toPx()))
-            if (steps == 0) drawLine(ink, Offset(0f, size.height), Offset(size.width, 0f), 1.5.dp.toPx())
+        // The last take that can be chosen cannot be set to never: the ring says so instead of failing.
+        Hint(never.reason) {
+            Canvas(Modifier.size(24.dp).clickable(enabled = never.enabled, role = Role.Button) { onChange(0f) }.node(name = "Never").hinted(never.reason).padding(6.dp)) {
+                val ring = if (never.enabled) (if (steps == 0) ink else faint) else disabled
+                drawCircle(ring, size.minDimension / 2, style = Stroke(1.5.dp.toPx()))
+                if (steps == 0) drawLine(ink, Offset(0f, size.height), Offset(size.width, 0f), 1.5.dp.toPx())
+            }
         }
         for (step in 1..ChanceStepCount) {
             Canvas(Modifier.size(width = 16.dp, height = 24.dp).clickable(role = Role.Button) { onChange(step.toFloat()) }.padding(horizontal = 2.dp, vertical = 7.dp)) {

@@ -43,6 +43,33 @@ impl From<Position> for Vec3 {
     }
 }
 
+/// Whether a command can run now, and if not, why: what `Engine::check`
+/// answers. The reason is the text `Engine::execute` would refuse with, in
+/// words fit to show beside a greyed control.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
+pub struct Availability {
+    /// Whether `execute` would run the command rather than refuse it.
+    pub enabled: bool,
+    /// Why not; none when it is enabled.
+    pub reason: Option<String>,
+}
+
+impl Availability {
+    /// What a command's check came to.
+    pub(crate) fn of(checked: Result<(), EngineError>) -> Self {
+        match checked {
+            Ok(()) => Self {
+                enabled: true,
+                reason: None,
+            },
+            Err(error) => Self {
+                enabled: false,
+                reason: Some(error.to_string()),
+            },
+        }
+    }
+}
+
 /// The steps a UI can undo and redo, by name.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct EditHistory {
@@ -196,6 +223,11 @@ pub struct SourceDescription {
     /// waves; not the river, whose layers meet in its output filters, nor a
     /// recording.
     pub layers_separable: bool,
+    /// Whether the listener silenced it (`Command::SoundMute`). The engine
+    /// owns this: `Engine::scene` says it from the mutes the listener holds,
+    /// so a mute made by any client is seen by every other. It is never
+    /// saved and never undone.
+    pub muted: bool,
 }
 
 /// One layer of a sound: how it is mixed (`Command::LayerMix`), where
@@ -381,6 +413,7 @@ impl From<atrium::config::SourceDescription> for SourceDescription {
                 .collect(),
             layers: source.layers.into_iter().map(Into::into).collect(),
             layers_separable: source.layers_separable,
+            muted: false,
         }
     }
 }
@@ -652,7 +685,11 @@ impl std::fmt::Display for EngineError {
             Self::HeadTracking(reason) => {
                 write!(formatter, "head tracking could not start: {reason}")
             }
-            Self::NoFreeVoice => write!(formatter, "every voice is taken"),
+            Self::NoFreeVoice => write!(
+                formatter,
+                "all {} voices are in use",
+                atrium_core::telemetry::MAX_SOURCES
+            ),
             Self::NoFreeLayerVoice => write!(
                 formatter,
                 "the scene's {} placed layers are all in use",
