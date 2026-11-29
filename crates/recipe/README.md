@@ -10,6 +10,7 @@ are in `docs/recipe-design.md` and `docs/ambient-recipes.md`.
 let recipe = serde_yaml::from_str::<RecipeDef>(yaml)?.resolve()?;   // checked, notes in Hz
 let mut planner = Planner::new(&recipe, seed);                      // the same seed, the same piece
 let turn = planner.next().unwrap();   // ChordEvent { chord, at, hold, swell_in, swell_out }
+                                      // (one chord: one turn, its hold infinite, then None)
 ```
 
 ```yaml
@@ -21,7 +22,7 @@ hold: 12..16 s             # or per chord: { D: 12..14 s, C: 10..12 s }
 swell: { in: 0.5..6 s, out: 5..24 s }
 colour_level: -10          # dB under the chord; a chord may set its own
 pings:                     # one or more kinds, each planned on its own
-  - { range: [C4, A4], every: 5..12 s, ring: 1.5..3 s, level: -9 }   # lower
+  - { range: [C4, A4], every: 5..12 s, ring: 1.5..3 s, level: -11..-7 }   # lower; a level may be a range, drawn per ping
   - { range: [C5, G5], every: 9..20 s, ring: 2..4 s, level: -14 }    # higher, cleaner
   - range: [C4, F5]        # or on a beat, in phrases (Calm 2)
     beat: 0.857 s          # every strike on a whole beat counted from 0
@@ -29,13 +30,25 @@ pings:                     # one or more kinds, each planned on its own
     gap: 2..5 beats        # in beats once there is a beat (seconds still allowed)
     every: 10..25 beats
     ring: 0.25..0.75 s     # the strike
-    octave: -20            # its second harmonic, dB under the note; none when left out
+    partials: [{ ratio: 2, level: -20 }]   # sines over the note, dB under it; none when left out
     tail: { level: -12, ring: 6..10 s, detune: 8 cents }   # none when left out
+  - notes: [D#4, E4, B4, B4, E5]   # or exactly one of these, whatever the chord (B4 twice as likely)
+    partials: [{ ratio: 5.40, level: -31 }]   # a struck bar's third mode
 swoosh: { every: 15..40 s, rise: 1.5..5.5 s, fall: 1.5..5 s, band: 1500..4000 Hz, level: -32 }
                            # colour: brown falls 6 dB an octave across the band; white when left out
+                           # pink falls 3 dB an octave: flat in third octaves
+pedal:                     # notes held from the first sample to the end; none when left out
+  notes: [E2]
+  level: 5                 # dB against one chord note at full
+  voice: { voices: 1, drift: 0..0.3 cents, wander: 0.6, brightness: 0, cutoff: 100 Hz }
+noise:                     # steady noises, each a layer named by its key; none when left out
+  - { name: hum, band: 150..213 Hz, colour: white, level: -15 }   # dB: its RMS against a chord note
+  - { name: air, band: 1500..8000 Hz, colour: pink, level: -42 }  # white when left out; level 0
 tuning: A = 440 Hz
 voice: { voices: 2, detune: 27 cents, drift: 2..11 cents, wander: 4, wander_over: 20..40 s, brightness: 0.3 }
 ```
+
+A recipe of one chord (`sources/recipes/it-wasnt-always-empty.yaml`) holds it for good.
 
 Notes are names in scientific pitch (`D3`, `Eb2`, `F#4`), with cents (`D3 +27c`), or
 frequencies (`528 Hz`). A value is a number or a range drawn anew each time (`12..16 s`);
@@ -46,6 +59,15 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
 
 ## Decisions that look wrong and are right
 
+- **One chord holds for good: the planner says so, with one turn whose hold is infinite and
+  nothing after it.** Before (until 2026-11-29), a recipe of one chord got a new turn of the
+  same chord every `hold` (14 s by default): the new turn swelled in with fresh phases over
+  the old one swelling out, and two copies of the same notes at unrelated phases interfere.
+  A held A3 (one voice, swells 2 s in and 4 s out, `hold: 6 s`) moved 9.9–11.4 dB per half
+  second over a minute, depending on the seed; "it wasn't always empty"'s pad, 3.3–3.8 dB
+  held against 5.3–7.0 dB turned. The same holds for any chord that nothing but itself can
+  follow (a table whose chances above 0 all lead back to it): once it arrives it holds. A
+  held turn draws no hold and no swell out, which it would never use.
 - **A chord's `hold` is the time to the next chord's arrival, not how long it sounds.** The
   next chord swells in while this one swells out, so they overlap for as long as the fades
   last. Calm's turns, measured as "the chord loudest", are 10–14 s apart while its fades
@@ -68,15 +90,64 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
 - **`MOST_NOTES` (12, colour notes included) is part of the contract.** The voice holds room
   for that many in each sounding chord, made before the audio thread runs; a recipe with
   more is refused here instead of cut there.
-- **A ping is told no note, only a range.** The voice takes a note of the chord sounding at
-  the ping's time and moves it by octaves into the range, so pings always belong to the
-  harmony and follow its changes without the recipe naming notes twice. Calm's tings are
-  exactly that: E4 to D5, each a note of the chord under it.
-- **A ping is a pure tone unless it says `octave`.** It began as a small bell (a partial at
-  2.76 times, dying twice as fast); measured against the clip, that partial stood 21 dB out
-  of the 1.5–4 kHz band where Calm's tings add nothing above 700 Hz. Removed. The octave is a
-  different partial: a harmonic, which the clip's tings were later measured to carry 15–25 dB
-  under (after round 6).
+- **A ping is told a range by default, and its own notes only when the music says so.** With
+  a range the voice takes a note of the chord sounding at the ping's time and moves it by
+  octaves into the range, so pings always belong to the harmony and follow its changes
+  without the recipe naming notes twice. Calm's tings are exactly that: E4 to D5, each a note
+  of the chord under it. The bells of "it wasn't always empty" are not: B4 most often, then
+  F#5, C#6 and E6, notes of the scale the held pad mostly does not sound (its chord is E3,
+  F#3 and colour). So a kind may give `notes` instead: each ping takes one exactly, by the
+  same draw (`choice`) a range uses, each place in the list an equal share, so a note written
+  twice is twice as likely. Both at once is refused (which would win?); neither keeps E4 to
+  D5. The list is held inline (at most `MOST_PING_NOTES`, 16), so the voice copies a kind
+  without allocating. A kind with notes draws no octave: the stream of a kind with a range is
+  untouched.
+- **A ping is a pure tone unless it lists `partials`, and `partials` replaced `octave`.** It
+  began as a small bell (a partial at 2.76 times, dying twice as fast); measured against
+  Calm's clip, that partial stood 21 dB out of the 1.5–4 kHz band where Calm's tings add
+  nothing above 700 Hz. Removed. Calm's tings were later measured to carry their octave 15–25
+  dB under (after round 6): an `octave` field. Then the bells of "it wasn't always empty"
+  carried a partial at 5.35–5.42 times their note, 31 dB under, and no 2.76 at all. A struck
+  bar's bending modes stand at 1, 2.756, 5.404 and 8.933 times; this is its third, alone. A
+  field per partial would not end, so one list says each partial's ratio and level, and the
+  octave is `{ ratio: 2, level: -24 }` in it (Calm 2 migrated, and renders bit for bit as
+  before: the same gain, and the same phase, see below). Each follows the strike's envelope
+  only, as the octave did; at most `MOST_PARTIALS`, 4 (a bar's three upper modes and an
+  octave; each costs every ringing ping a sine per sample); a level is at most 0 (under the
+  fundamental). A partial at or over the rate's Nyquist is silent, never folded down: C8's
+  5.40 is 22.6 kHz, heard at 48 kHz, gone at 44.1 kHz (where it would sound at 21.5 kHz).
+- **A partial's phase is the note's times its ratio, plus where the note's cycle began.** Read
+  as `ratio · phase` alone, wrapped, a 5.40 partial jumps 0.4 of a cycle every time the note's
+  phase wraps: a buzz, not a line. Each partial keeps `ratio` times the note's whole cycles so
+  far, less whole ones, as an offset, moved on when the note's phase wraps. For a whole ratio
+  that offset stays exactly 0, so the octave is computed as `2 · phase` exactly as before.
+- **A part's field that is not there is refused by name** (`pings[0].octave`): every part of
+  a recipe (a chord, the swell, a voice, a kind of ping, its partials and tail, the swoosh,
+  the pedal) collects the fields it does not have and refuses the first when the recipe is
+  resolved. Without it, `octave` left in a recipe after `partials` replaced it would have
+  been quietly ignored and the octave lost. Collected (a flattened map), not refused by serde's
+  `deny_unknown_fields`: the engine reads a preset through an untagged enum, which would turn
+  the error into "did not match any variant". The recipe's own top level cannot refuse
+  anything: it shares its map with the preset's fields (`name`, `about`, `reference_spl`).
+- **A pedal is a layer with a voice of its own, not a chord that never turns.** Notes held from
+  the first sample to the end (under the piece's common 4 s fade-in, which every layer shares:
+  it keeps the start click-free and the calibration preview honest), never turning, with its
+  own `voice` (the same settings as the chords': "it wasn't always empty"'s E2 is one still
+  voice, its pad three wandering ones), its own layer (`pedal`, after the colour, before the
+  pings) so a scene can place it apart, and its own random stream, so a recipe given a pedal
+  keeps its chords sample for sample. Its notes have their own room in the voice, made before
+  the audio thread runs: at most `MOST_PEDAL_NOTES`, 4 (the references' pedals are one note;
+  a root with its fifth and octaves fits), each up to `MOST_VOICES` voices, 24 oscillators
+  beside the chords' 3 × 12 × 6 = 216. More is refused at `pedal.notes`. A pedal's voice left
+  out is the default voice, as the chords' is: one rule for every `voice:`.
+- **A pedal's `level` is against one chord note at full, as a ping's and the swoosh's are.** A
+  chord note at full is one at the top of its swell, its level wander at its middle, its
+  voices sharing one amplitude evenly (each 1/voices of it), before the chords' cutoff and its
+  colour level; the pedal's voices share that amplitude times 10^(level/20) the same way. So a
+  pedal and a chord note of the same brightness stand `level` dB apart at their fundamentals,
+  whatever their numbers of voices; in power they do not: three voices at unrelated phases
+  hold a third of the power of one carrying their whole amplitude, 4.8 dB less. That is why
+  "it wasn't always empty"'s pedal, 8.8 dB over E3 in power, is written `level: 5`.
 - **Events plan from their own seeds** (the recipe's seed mixed with a constant per event and
   per kind of ping), so adding pings to a recipe leaves its chords, and its other pings,
   exactly as they were.
@@ -114,17 +185,70 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
   fall 1.7 dB in power instead of 3, an octave under it 2.6. The noise is scaled by the
   filter's own band share (the digital response, not the analogue formula), so a swoosh's
   `level` is its RMS within the band for white and brown alike.
-- **Layout opt-out.** One crate of six small files (`api.rs` the types and checking,
-  `events.rs` the pings and swooshes, `note.rs`, `span.rs`, `planner.rs`, `random.rs`); no `gpu.rs` or adapters, which nothing
+- **A noise layer's skirts are fourth order, 24 dB an octave; the swoosh's stay second
+  order.** The hum of "it wasn't always empty", measured as the floor between its lines,
+  falls 7 dB in the third octave over its 200 Hz peak: 21 dB an octave, where a second-order
+  edge gives 12. So each edge is a fourth-order Butterworth (two sections, Q 0.5412 and
+  1.3066): 3 dB down at the corner, 24.1 dB an octave beyond it (an analogue one's
+  1 / (1 + 2⁸); the bilinear map adds 0.6 dB an octave over a 2 kHz corner at 48 kHz). The
+  swoosh keeps its 12 dB: Calm 2 was heard and must render as it was. The clip's slope above
+  the hum is gentler again (about 15 dB an octave to 1 kHz), which one band cannot give
+  beside a steep peak: the recipe writes it as a second, broader noise (`body`). A band is at
+  least half an octave wide (`noise[0].band`): narrower, the two skirts overlap and the
+  layer's RMS no longer means its level (+0.9 dB at a third of an octave, +2.8 at a tenth).
+- **A noise's `level` is its RMS within its band against one chord note at full, as the
+  swoosh's.** The colour's power between the band's edges (before the skirts) is a chord
+  note's peak amplitude squared times 10^(level/10), so a hum and an air of the same level
+  hold the same power whatever their bands and colours (measured: white, pink and brown in
+  500–2000 Hz within 0.04 dB). The scale is worked out by hand per colour: white and brown as
+  the swoosh's always were, pink from Kellet's filter being P/ω within 0.04 dB (P read at the
+  band's middle; within 0.03 dB of the filter's exact integral). The skirts take 0.4–1.6 dB
+  from inside the edges and give about as much back outside, so the layer's whole RMS is the
+  level within −0.1 to +0.3 dB (white over two octaves +0.11, measured +0.06).
+- **A noise's `name` is its layer's key.** A scene sets its level, solo and mute or places
+  it apart (`sound.layers.hum`) like any layer, so the name is a plain key (lowercase
+  letters, digits, hyphens), unique, and none of the built-in keys (`chords`, `colour`,
+  `pedal`, `pings`, `swoosh`). The crate owns the list (`Recipe::layers`, the order the voice
+  hands its stems over in) and refuses a recipe whose layers in all exceed `MOST_LAYERS` (8,
+  the engine's, which the voice checks it against at compile time), at `noise`: with every
+  built-in layer, three noises fit. Before, the voice listed the keys as `&'static str`; a
+  name from a preset made them borrow from the recipe instead.
+- **One colour type for the swoosh and the noises (`NoiseColour`)**, so a swoosh may be pink
+  too. `SwooshColour` was renamed, not kept beside it. Pink is Paul Kellet's refined filter,
+  the same one `PinkNoiseFull` uses, now a filter of its own (`KelletPinkFilter`) both share.
+- **The bed of "it wasn't always empty" is in its recipe; Calm's stays in its scenes.** A
+  choice, not a rule. Calm's air and rumble were added to its scenes in round 2, before a
+  recipe could hold a noise, and they were heard and matched there. This piece's hum is part
+  of the music (Pascal missed it as "a layer"), and a noise in the recipe goes wherever the
+  recipe goes, levelled against its notes. Learnt the long way: the scene's pink air was
+  calibrated as a sound of its own, flat to 20 kHz, and the recipe's swells could not be
+  read over it (0.3 a minute found, against the clip's 4.3); with the air in the recipe,
+  falling above 8 kHz, the analyser finds 2.8 a minute again. The brown sub stays in the
+  scene: below 80 Hz it already matched.
+- **Layout opt-out.** One crate of seven small files (`api.rs` the types and checking,
+  `events.rs` the pings and swooshes, `noise.rs` the steady noises and the colour,
+  `note.rs`, `span.rs`, `planner.rs`, `random.rs`); no `gpu.rs` or adapters, which nothing
   would fill (AGENTS.md: no placeholder files).
 
 ## Known gaps
 
 - Built: the chord layer of `docs/recipe-design.md` (chords, change, hold, swell, colour,
-  tuning, the voice's settings) and two events, pings (on a beat if given, in either octave
-  where a note fits twice, with an octave and a tail) and swooshes (white or brown). Not built: other layers
-  (sub, air, arpeggios, a register cloud, a harmonic tone, a returning chord), per-note placement and ear detunes,
-  follows of conditions, a script.
+  tuning, the voice's settings; one chord held for good), a pedal with a voice of its own,
+  two events, pings (from the chord in a range or from a list of notes, on a beat if
+  given, in either octave where a note fits twice, with partials and a tail) and swooshes
+  (white, pink or brown), and steady noises in bands (a hum, an air, a sub could be one).
+  Not built: other layers (arpeggios, a register cloud, a harmonic tone, a returning chord),
+  a noise that moves (the clip's bed is steady; Calm's swells), per-note placement and ear detunes (the clip's G#3 is
+  0.58 Hz apart between the ears), follows of conditions, a script.
+- No level per colour note: one colour level per chord. "it wasn't always empty" wants G#3
+  and A3 about 10 dB under E3 and C#5 22 dB under; its 200 Hz cutoff happens to tilt one
+  colour level of −8 dB to within 2 dB of each, which will not hold for another piece.
+- No pure sine voice: brightness 0 is the softest timbre (harmonics at 1/k², the octave 12 dB
+  under the note). A pedal on E2 puts that octave on E3, the pad's strongest note; the pedal's
+  own 100 Hz cutoff takes it to 20 dB under. A cutoff also costs the note itself 1.7 dB, which
+  its level makes up.
+- The pedal's ripple is a wander (moves of 8–12 s), not the clip's regular 10.5 s cycle:
+  the format has no cycle yet.
 - The voice's drift and wander are decided in the engine's voice, not here: they are
   continuous modulation, read every 32 samples, not turns to plan. If they ever need to be
   planned ahead (seeking within a turn), they move here.
@@ -200,11 +324,85 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
     matched: 7 strikes a minute found against 11 (ours on notes the pad holds are not seen),
     and the analyser's one ring time reads 0.55 against 0.27 s, a number that says little
     for a decay in two stages. Pascal, 2026-11-29: "sounded good!"
-  - Still off (round 3): the bed is steady where the original's swells; the air too bright
-    above 8 kHz; no 1 Hz beating; the other chord's notes fall silent where the original keeps
-    them 20–30 dB under. Below 40 Hz the original rendered as two points loses some 20 dB
-    (the headphone path's known deep-bass loss for points, `docs/focus-tones.md`), not a
-    target.
+  - "it wasn't always empty", first version (`sources/recipes/it-wasnt-always-empty.yaml`,
+    2026-11-29; not yet heard): levels worked out from the clip's measurements, then one
+    render compared, not tuned. Both through Atrium on headphones, the render from 6 s on: the
+    whole holds as still (broadband level sd 0.5 against 0.6 dB); the octaves' median levels
+    C2 −1.0 / −1.3, C3 −6.3 / −6.5, C4 −20.1 / −18.1, C5 −36.1 / −32.4 dB (ours / the clip);
+    the leading notes E2 100 % / 100 %, E3 74 / 55 %, C#4 66 / 71 %, C#5 100 / 91 %; noise
+    swells 2.8 / 4.1 a minute, 8.6 / 8.1 dB over the bed. Off: the pedal 3 dB louder in the
+    right ear than the left (a steady pure tone heard all round; the clip's is identical in
+    both ears), the top too bright (pink air, +7 to +32 dB from 8 kHz up), the swooshes' low
+    edge read at 1.8 kHz against 2.8 and their rise and fall shorter than written.
+  - "it wasn't always empty", tuned (same day; not yet heard). The pedal placed apart as a
+    point straight ahead (`layers: { pedal: { place: [0, 0, 0] } }` in the scene): heard all
+    round, a steady pure tone came out 3 dB louder in one ear; as a point it is the same in
+    both, as the clip's, and `level: 8` puts E2 at 1.4 dB under the whole in both (a point
+    2 m away is 6 dB under the field it was). Bells: 14.8 a minute found against the clip's
+    10.7 fundamentals (its 26 count each bar partial apart: they arrive some 70 ms off their
+    note, ours with it); a tail 12 dB under the strike instead of 9. Swooshes widened and
+    lengthened to read as the clip's over the bed: 3.1 a minute, edges 2.8 / 14.1 kHz against
+    2.8 / 17.8, rise 4.4 / 5.2 s, fall 4.2 / 4.9 s. Pitch sd 3.0 / 3.6 cents with drift 3..9.
+    Still off: the air too bright from 8 kHz up (pink: a noise with a band would fix it), the
+    100–125 Hz band 8–13 dB low (the clip has soft notes in octave 2 the format cannot give a
+    level of their own), the bar partial struck with its note rather than 70 ms off.
+  - "it wasn't always empty", round 2 (Pascal: "the pings are brighter and change loudness a
+    bit more, and the harmonics are warmer", of the original). Measured, the clip's bells of
+    one note vary ±1.6 to ±4.4 dB strike to strike where ours varied ±0.2 to ±0.9, and its
+    higher ones sit higher (C#6 −28, E5 −29 dB under the whole; ours all about −36); its pad
+    holds 6 to 7 dB more at 630 Hz–1 kHz. A ping's `level` may now be a range, drawn per ping
+    (a fixed level draws nothing, so other recipes keep their streams): the bells now vary
+    ±1.7 to ±4.7 dB. The pad's cutoff from 200 to 300 Hz, its colour 1.5 dB lower, the pedal
+    and bells raised to keep the balance: every octave's level now within 1 dB of the clip's
+    (C2 −1.4 / −1.3, C3 −5.7 / −6.5, C4 −17.2 / −18.1, C5 −31.7 / −32.4), 630 Hz–1 kHz within
+    2 to 5 dB.
+  - "it wasn't always empty", round 3 (Pascal, beside the original: "it's the hummmmm in the
+    background, ours feels like it misses a layer"; not yet heard after). Measured as the
+    noise floor between the tonal lines (each third octave's median bin, 2 s frames, dB under
+    the whole file; `target/analysis-sketches/floor.py`): the original has a hum, a hump of
+    noise peaking in the 200 Hz third octave, steady (sd 1.1–1.4 dB a frame, as stationary
+    noise reads), not following the pad, decorrelated between the ears in the raw clip; ours
+    was 16–18 dB under it in 140–300 Hz. And an air flat in third octaves from 1.5 to 8 kHz
+    falling away above 9 kHz, where ours (pink noise in the scene) ran flat to 20 kHz. Built
+    the recipe's `noise:` and gave the piece three: `hum` (white, 150–213 Hz, −15 dB),
+    `body` (brown, 150–800 Hz, −30 dB, the gentler slope above the hump) and `air` (pink,
+    1.5–8 kHz, −42 dB), the scene's pink air removed. Floor, ours before / after / the clip
+    through Atrium (dB): 126 Hz −39.4 / −29.0 / −30.1, 158 −39.4 / −23.3 / −23.8, 200 −38.6 /
+    −21.1 / −20.1, 251 −43.3 / −26.0 / −27.1, 316 −44.8 / −31.8 / −31.8, 398 −48.6 / −38.0 /
+    −35.3, 501 −51.7 / −43.0 / −41.1, 631 −56.7 / −47.6 / −46.0, 794 −58.2 / −51.8 / −52.0,
+    1 kHz −57.7 / −56.7 / −56.1: 126 Hz–1.25 kHz within −2.7 to +1.1 dB. The air 1.6–8 kHz
+    −59.1 to −56.2, within 1 dB of the raw clip (through Atrium the clip reads 5–10 dB lower
+    at 1.25–2 and 6.3–8 kHz: its reference scene's two speakers). 10, 12.5, 16 kHz: −57.9,
+    −58.0, −58.4 before, −61.9, −63.7, −65.3 after, the clip −67.3, −81.0, −92.9: between
+    swells ours now falls as the clip's (the frames' tenth percentile −68.5, −80.1, −96.2);
+    what is left is the swoosh. The tonal balance held: each octave's median level C2 −1.4,
+    C3 −5.6, C4 −16.9, C5 −31.5 dB (before −1.4, −5.7, −17.2, −31.7; the clip −1.3, −6.5,
+    −18.1, −32.4); the tilt 100 Hz–10 kHz −6.77 against −7.75 dB an octave (before −6.20);
+    the RMS of the third-octave differences 7.0 dB (before 9.0). Swells found again: 2.8 a
+    minute rising 5.1 s and falling 4.8 s (the clip 4.3, 5.2, 4.9; before 0.3).
+  - Round 3, the air rebalanced (same day): the clip's 1.5–8 kHz is mostly its swells, its bed
+    between them falling away. Measured against the raw clip as the tenth and ninetieth
+    percentile of 2 s frames per third octave (`target/analysis-sketches/airswell.py`), bed /
+    swells: the steady `air` layer brown in 1.5–7 kHz at −49 dB (from pink 1.5–8 kHz at −42),
+    the swoosh pink in 1.6–8 kHz at −38 dB (from brown 3.6–17.8 kHz at −41). Now the bed reads
+    within 1–4 dB of the clip's from 1.6 to 10 kHz (8 kHz −72 / −76, 12.5 kHz −93 / −94) and
+    the swells within 1 dB in 2–6 kHz (−52 to −53 in both); colour RMS of band differences
+    4.6 dB (9.1 before the hum, 7.0 after it), tilt −7.3 / −7.75 dB an octave. Still off: the
+    swells at 12.5 and 16 kHz 8 and 17 dB over the clip's (a second-order skirt), the low edge
+    the analyser reads for them (1.4 / 2.8 kHz), each octave's level 1 dB loud (C3 −5.6 /
+    −6.5).
+  - Round 4, "still off", then "there is warmth missing" (2026-11-29): measured with the new
+    heard measures and parts (`analyse --compare … --parts --ab --match-colour`), the gap was
+    mostly **level**: ours plays at LAeq 35.0 against the original's 41.8 dB SPL, half as loud
+    (ISO 532-1: 1.42 against 2.68 sone). Every earlier round compared colour relative to each
+    file's whole, which cannot see that. At the lower level the noise layers fall towards
+    threshold first (noise part 500 Hz–1 kHz 74–91 % less loud, 3–4.4 kHz 92–94 %, against
+    about half for the whole), while the tones' colour is close (centroid 111 / 115 Hz,
+    sharpness 0.30 / 0.28 acum). With the level and the colour matched to the original (the
+    analyser's colour-matched copy, gains +5 to +10 dB from 63 Hz to 8 kHz, −11 dB at 25 Hz,
+    −2 dB at 16–20 kHz), Pascal: "good enough for now". So the next change, when this piece is
+    picked up again, is in level and colour, not in how it is made: about +7 dB, less sub below
+    40 Hz, less air above 12 kHz.
   - Still off before round 3: the tone (a buzzy 800 Hz–2.5 kHz, 13–19 dB too much, tilt −13 against −8.8 dB
     per octave), the space (width 0.74 against 0.96: one source, nearly mono in the bass),
     no air above 3 kHz or rumble below 60 Hz, no 1 Hz beating, and the other chord's notes

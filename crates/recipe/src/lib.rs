@@ -11,15 +11,20 @@
 
 mod api;
 mod events;
+mod noise;
 mod note;
 mod planner;
 mod random;
 mod span;
 
-pub use api::{Chord, Recipe, RecipeDef, Voice, MOST_NOTES, MOST_VOICES};
-pub use events::{
-    PingEvent, PingPlanner, Pings, Swoosh, SwooshColour, SwooshEvent, SwooshPlanner, Tail,
+pub use api::{
+    Chord, Pedal, Recipe, RecipeDef, Voice, MOST_LAYERS, MOST_NOTES, MOST_PEDAL_NOTES, MOST_VOICES,
 };
+pub use events::{
+    NoteList, Partial, PingEvent, PingNotes, PingPlanner, Pings, Swoosh, SwooshEvent,
+    SwooshPlanner, Tail, MOST_PARTIALS,
+};
+pub use noise::{Noise, NoiseColour};
 pub use planner::{ChordEvent, Planner};
 pub use span::Span;
 

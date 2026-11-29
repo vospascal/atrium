@@ -1,0 +1,79 @@
+# Recipe: it wasn't always empty, played by the recipe voice
+# (sources/recipes/it-wasnt-always-empty.yaml): a pedal on E2, a held pad,
+# bells, swells of air, and its steady hum and air (the recipe's noise
+# layers). Heard all round in the dry space, to set beside the original:
+#   cargo run --release -- scenes/recipe-it-wasnt-always-empty.yaml --headphones
+#   cargo run --release -- scenes/reference-it-wasnt-always-empty.yaml --headphones
+# The sub's level is a first guess, set from Calm's scene (whose bed was
+# matched to its original) by the difference in what this clip measures.
+# The air above it is in the recipe now, with the hum, matched by
+# measurement (the recipe's `noise:`); Calm's bed stays in its scenes.
+
+title: "recipe: it wasn't always empty"
+
+kind: listening
+
+atrium: rooms/atrium_6x4.yaml
+
+listener:
+  position: [0.0, 0.0, 1.2]
+  yaw_degrees: 90.0
+
+master_gain: 1.0
+
+distance_model:
+  model: inverse
+  ref_distance: 1.0
+  max_distance: 40.0
+  rolloff: 1.0
+
+speakers:
+  layout: '5.1'
+  render_mode: vbap
+  positions:
+    fl: [-3.0, 2.0, 0.0]
+    fr: [3.0, 2.0, 0.0]
+    c: [0.0, 2.0, 0.0]
+    rl: [-3.0, -2.0, 0.0]
+    rr: [3.0, -2.0, 0.0]
+  dbap_rolloff_db: 6.0
+
+normalization:
+  target_rms: 0.1
+  spl_reference: 94.0
+  spl_threshold: 0.0
+
+sounds:
+  pad:
+    name: "it wasn't always empty"
+    group: Recipes
+    sound:
+      preset: sources/recipes/it-wasnt-always-empty.yaml
+      level: 55.0
+      layers:
+        # The pedal as a point straight ahead: the clip's E2 is the same in
+        # both ears, where heard all round with the pad it came out 3 dB
+        # louder in the right ear (a steady sine through the field's
+        # decorrelation).
+        pedal: { place: [0.0, 0.0, 0.0] }
+    place: [0.0, 2.0, 1.2]
+
+  # The original's sub, broadband 20-60 Hz, 32 dB under the whole, steady:
+  # brown noise, whose power is mostly below 60 Hz. First guess: Calm's
+  # rumble (29.8) measured 28.2 dB under its whole; 3.8 dB less.
+  sub:
+    name: Sub
+    group: Bed
+    sound:
+      preset: sources/noise/brown.yaml
+      level: 26.0
+    place: [0.0, 2.0, 1.2]
+
+hrtf: assets/hrtf/default.sofa
+
+weather:
+  story: held
+  wind: 0.0
+  rain: 0.0
+  storm: 0.0
+  daylight: 1.0

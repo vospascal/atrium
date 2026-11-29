@@ -3,9 +3,11 @@
 
 use std::collections::BTreeMap;
 
+use serde::de::IgnoredAny;
 use serde::Deserialize;
 
-use crate::events::{Pings, PingsDef, Swoosh, SwooshDef};
+use crate::events::{level, Pings, PingsDef, Swoosh, SwooshDef};
+use crate::noise::{Noise, NoiseDef, BUILT_IN_LAYERS};
 use crate::note;
 use crate::span::{Span, SpanDef};
 use crate::RecipeError;
@@ -17,12 +19,27 @@ pub const MOST_NOTES: usize = 12;
 /// The most voices one note may have: what the engine's voice holds room for.
 pub const MOST_VOICES: usize = 6;
 
+/// The most notes a pedal may hold: what the engine's voice holds room for,
+/// apart from the chords' (so a pedal never takes a chord note's place).
+/// The references' pedals are one note each (E2, C2); four leave room for a
+/// root with its fifth and octaves.
+pub const MOST_PEDAL_NOTES: usize = 4;
+
+/// The most layers a recipe may hand its sound over in, built-in and noise
+/// together: the engine's `atrium_core::layers::MOST_LAYERS`, which the
+/// engine's voice checks this against when it is compiled. The built-in
+/// layers are at most five, so a recipe with all of them has room for three
+/// noises.
+pub const MOST_LAYERS: usize = 8;
+
 const DEFAULT_A4_HERTZ: f64 = 440.0;
 const DEFAULT_HOLD_SECONDS: f64 = 14.0;
 const DEFAULT_SWELL_IN_SECONDS: f64 = 3.0;
 const DEFAULT_SWELL_OUT_SECONDS: f64 = 8.0;
 /// Calm's colour notes sit about 10 dB under its chords.
 const DEFAULT_COLOUR_LEVEL_DB: f64 = -10.0;
+/// A pedal note as loud as a chord note at full, unless it says otherwise.
+const DEFAULT_PEDAL_LEVEL_DB: f64 = 0.0;
 /// One move of a voice's pitch drift: slow enough to be a living pitch, not
 /// a vibrato.
 const DEFAULT_DRIFT_SECONDS: (f64, f64) = (4.0, 12.0);
@@ -66,6 +83,47 @@ pub struct RecipeDef {
     /// A soft swell of noise now and then.
     #[serde(default)]
     swoosh: Option<SwooshDef>,
+    /// Notes held from the first sample to the end, under the chords.
+    #[serde(default)]
+    pedal: Option<PedalDef>,
+    /// Steady noises in bands, each a layer of its own.
+    #[serde(default)]
+    noise: Vec<NoiseDef>,
+}
+
+/// The fields a part of a recipe was given that it does not have, by name:
+/// each is refused when the recipe is resolved, naming it
+/// (`pings[0].octave`), instead of left unread. Collected rather than
+/// refused by serde (`deny_unknown_fields`), because the engine reads a
+/// preset through an untagged enum that would hide why it failed. The
+/// recipe's own top level cannot refuse them: it shares its map with the
+/// preset's fields (`name`, `about`, `reference_spl`, ...).
+pub(crate) type Unknown = BTreeMap<String, IgnoredAny>;
+
+/// The first field in `unknown`, refused by its place: `{field}.{name}`.
+pub(crate) fn refuse_unknown(unknown: &Unknown, field: &str) -> Result<(), RecipeError> {
+    match unknown.keys().next() {
+        None => Ok(()),
+        Some(name) => Err(RecipeError::new(
+            format!("{field}.{name}"),
+            format!("`{name}` is not a field of `{field}`"),
+        )),
+    }
+}
+
+/// `pedal: { notes: [E2], level: 9, voice: { voices: 1, ... } }`.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+struct PedalDef {
+    #[serde(default)]
+    notes: Vec<String>,
+    /// Against one chord note at full (dB); see [`Pedal::level_db`].
+    #[serde(default)]
+    level: Option<f64>,
+    /// Its own voice; the default voice when left out, as the chords'.
+    #[serde(default)]
+    voice: Option<VoiceDef>,
+    #[serde(flatten)]
+    unknown: Unknown,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -77,6 +135,8 @@ struct ChordDef {
     /// This chord's colour level, in place of the recipe's (dB).
     #[serde(default)]
     colour_level: Option<f64>,
+    #[serde(flatten)]
+    unknown: Unknown,
 }
 
 /// `alternate` (each chord in the order written, round again) or a table of
@@ -106,6 +166,8 @@ struct SwellDef {
     /// per note, so a chord blooms note by note instead of arriving whole.
     #[serde(default)]
     stagger: Option<SpanDef>,
+    #[serde(flatten)]
+    unknown: Unknown,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -135,6 +197,8 @@ struct VoiceDef {
     /// octave higher. None when left out.
     #[serde(default)]
     cutoff: Option<SpanDef>,
+    #[serde(flatten)]
+    unknown: Unknown,
 }
 
 /// One chord: its notes and its colour notes, in hertz.
@@ -164,6 +228,38 @@ impl Chord {
     /// else the recipe's.
     pub fn colour_level_db(&self) -> f64 {
         self.colour_level_db
+    }
+}
+
+/// Notes held from the first sample to the end, never turning with the
+/// chords, played by a voice of their own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pedal {
+    notes: Vec<f64>,
+    level_db: f64,
+    voice: Voice,
+}
+
+impl Pedal {
+    /// Its notes (Hz), at most [`MOST_PEDAL_NOTES`].
+    pub fn notes(&self) -> &[f64] {
+        &self.notes
+    }
+
+    /// Each note against one chord note at full (dB), as a ping's and the
+    /// swoosh's `level` are. A chord note at full is one at the top of its
+    /// swell with its level wander at its middle, its voices sharing an
+    /// amplitude evenly (each 1/voices of it), before the chords' cutoff
+    /// and its colour level; a pedal note's voices share that amplitude
+    /// times 10^(level/20) the same way, before the pedal's own cutoff. So a
+    /// pedal note and a chord note of the same brightness stand `level` dB
+    /// apart at their fundamentals, whatever their numbers of voices.
+    pub fn level_db(&self) -> f64 {
+        self.level_db
+    }
+
+    pub fn voice(&self) -> &Voice {
+        &self.voice
     }
 }
 
@@ -222,6 +318,8 @@ pub struct Recipe {
     voice: Voice,
     pings: Vec<Pings>,
     swoosh: Option<Swoosh>,
+    pedal: Option<Pedal>,
+    noises: Vec<Noise>,
 }
 
 /// How one chord follows another.
@@ -232,6 +330,25 @@ pub(crate) enum Change {
     /// For each chord, the chords that may follow and their running share of
     /// the chance (the last is 1).
     Table(Vec<Vec<(usize, f64)>>),
+}
+
+impl Change {
+    /// Whether nothing but `chord` itself can follow `chord`, of `chords`:
+    /// the only chord in order, or a row of chances whose every chord with a
+    /// chance above 0 is `chord`. Such a chord, once it arrives, holds.
+    pub(crate) fn leads_only_back(&self, chord: usize, chords: usize) -> bool {
+        match self {
+            Change::InOrder => chords == 1,
+            Change::Table(rows) => {
+                let mut before = 0.0;
+                rows[chord].iter().all(|&(next, running)| {
+                    let chance = running - before;
+                    before = running;
+                    chance <= 0.0 || next == chord
+                })
+            }
+        }
+    }
 }
 
 impl Recipe {
@@ -259,6 +376,35 @@ impl Recipe {
 
     pub fn swoosh(&self) -> Option<&Swoosh> {
         self.swoosh.as_ref()
+    }
+
+    pub fn pedal(&self) -> Option<&Pedal> {
+        self.pedal.as_ref()
+    }
+
+    /// Its steady noises, in the order written.
+    pub fn noises(&self) -> &[Noise] {
+        &self.noises
+    }
+
+    /// The layers it hands its sound over in, by the keys a scene names them
+    /// by, in the voice's order: the chords and their colour always, then
+    /// the pedal, the pings and the swoosh when it has them, then each noise
+    /// by its name, in the order written. At most [`MOST_LAYERS`].
+    pub fn layers(&self) -> Vec<&str> {
+        let [chords, colour, pedal, pings, swoosh] = BUILT_IN_LAYERS;
+        let mut keys = vec![chords, colour];
+        if self.pedal.is_some() {
+            keys.push(pedal);
+        }
+        if !self.pings.is_empty() {
+            keys.push(pings);
+        }
+        if self.swoosh.is_some() {
+            keys.push(swoosh);
+        }
+        keys.extend(self.noises.iter().map(Noise::name));
+        keys
     }
 }
 
@@ -289,6 +435,7 @@ impl RecipeDef {
         let mut chords = Vec::with_capacity(self.chords.len());
         for (index, chord) in self.chords.iter().enumerate() {
             let field = format!("chords[{index}]");
+            refuse_unknown(&chord.unknown, &field)?;
             let name = chord.name.trim();
             if name.is_empty() {
                 return Err(RecipeError::new(format!("{field}.name"), "is empty"));
@@ -417,6 +564,9 @@ impl RecipeDef {
         };
 
         let swell = self.swell.as_ref();
+        if let Some(swell) = swell {
+            refuse_unknown(&swell.unknown, "swell")?;
+        }
         let swell_in = match swell.and_then(|swell| swell.swell_in.as_ref()) {
             Some(span) => span.resolve("swell.in", "s", 0.0)?,
             None => Span::fixed(DEFAULT_SWELL_IN_SECONDS),
@@ -430,7 +580,13 @@ impl RecipeDef {
             None => Span::fixed(0.0),
         };
 
-        Ok(Recipe {
+        let mut noises: Vec<Noise> = Vec::with_capacity(self.noise.len());
+        for (index, noise) in self.noise.iter().enumerate() {
+            let resolved = noise.resolve(index, &noises)?;
+            noises.push(resolved);
+        }
+
+        let recipe = Recipe {
             chords,
             start,
             change,
@@ -442,7 +598,7 @@ impl RecipeDef {
             voice: self
                 .voice
                 .as_ref()
-                .map_or(Ok(Voice::default()), VoiceDef::resolve)?,
+                .map_or(Ok(Voice::default()), |voice| voice.resolve("voice"))?,
             pings: self
                 .pings
                 .iter()
@@ -450,19 +606,74 @@ impl RecipeDef {
                 .map(|(kind, pings)| pings.resolve(a4, kind))
                 .collect::<Result<_, _>>()?,
             swoosh: self.swoosh.as_ref().map(SwooshDef::resolve).transpose()?,
+            pedal: self
+                .pedal
+                .as_ref()
+                .map(|pedal| pedal.resolve(a4))
+                .transpose()?,
+            noises,
+        };
+        let layers = recipe.layers().len();
+        if layers > MOST_LAYERS {
+            let built_in = layers - recipe.noises.len();
+            return Err(RecipeError::new(
+                "noise",
+                format!(
+                    "has {} noises; with the recipe's {built_in} other layers at most {} fit \
+                     ({MOST_LAYERS} layers in all)",
+                    recipe.noises.len(),
+                    MOST_LAYERS - built_in
+                ),
+            ));
+        }
+        Ok(recipe)
+    }
+}
+
+impl PedalDef {
+    fn resolve(&self, a4: f64) -> Result<Pedal, RecipeError> {
+        refuse_unknown(&self.unknown, "pedal")?;
+        if self.notes.is_empty() {
+            return Err(RecipeError::new(
+                "pedal.notes",
+                "a pedal needs at least one note",
+            ));
+        }
+        if self.notes.len() > MOST_PEDAL_NOTES {
+            return Err(RecipeError::new(
+                "pedal.notes",
+                format!("has {} notes; at most {MOST_PEDAL_NOTES}", self.notes.len()),
+            ));
+        }
+        let notes = self
+            .notes
+            .iter()
+            .enumerate()
+            .map(|(at, text)| note::frequency(text, a4, &format!("pedal.notes[{at}]")))
+            .collect::<Result<_, _>>()?;
+        Ok(Pedal {
+            notes,
+            level_db: level(self.level, "pedal.level", DEFAULT_PEDAL_LEVEL_DB)?,
+            voice: self
+                .voice
+                .as_ref()
+                .map_or(Ok(Voice::default()), |voice| voice.resolve("pedal.voice"))?,
         })
     }
 }
 
 impl VoiceDef {
-    fn resolve(&self) -> Result<Voice, RecipeError> {
+    /// The voice, its fields named under `prefix` (`voice`, `pedal.voice`).
+    fn resolve(&self, prefix: &str) -> Result<Voice, RecipeError> {
+        refuse_unknown(&self.unknown, prefix)?;
+        let field = |name: &str| format!("{prefix}.{name}");
         let defaults = Voice::default();
         let voices = match self.voices {
             None => defaults.voices,
             Some(count) if (1..=MOST_VOICES).contains(&(count as usize)) => count as usize,
             Some(_) => {
                 return Err(RecipeError::new(
-                    "voice.voices",
+                    field("voices"),
                     format!("is 1 to {MOST_VOICES}"),
                 ))
             }
@@ -488,29 +699,29 @@ impl VoiceDef {
         };
         let brightness = self.brightness.unwrap_or(defaults.brightness);
         if !(0.0..=1.0).contains(&brightness) {
-            return Err(RecipeError::new("voice.brightness", "runs from 0 to 1"));
+            return Err(RecipeError::new(field("brightness"), "runs from 0 to 1"));
         }
         let cutoff_hertz = match &self.cutoff {
             None => None,
             Some(span) => {
-                let hertz = fixed(Some(span), "voice.cutoff", "Hz", 0.0)?;
+                let hertz = fixed(Some(span), &field("cutoff"), "Hz", 0.0)?;
                 if hertz < 20.0 {
-                    return Err(RecipeError::new("voice.cutoff", "is at least 20 Hz"));
+                    return Err(RecipeError::new(field("cutoff"), "is at least 20 Hz"));
                 }
                 Some(hertz)
             }
         };
         let drift_seconds = match &self.drift_over {
             Some(span) => positive(
-                span.resolve("voice.drift_over", "s", 0.0)?,
-                "voice.drift_over",
+                span.resolve(&field("drift_over"), "s", 0.0)?,
+                &field("drift_over"),
             )?,
             None => defaults.drift_seconds,
         };
         let wander_seconds = match &self.wander_over {
             Some(span) => positive(
-                span.resolve("voice.wander_over", "s", 0.0)?,
-                "voice.wander_over",
+                span.resolve(&field("wander_over"), "s", 0.0)?,
+                &field("wander_over"),
             )?,
             None => defaults.wander_seconds,
         };
@@ -518,18 +729,18 @@ impl VoiceDef {
             voices,
             detune_cents: fixed(
                 self.detune.as_ref(),
-                "voice.detune",
+                &field("detune"),
                 "cents",
                 defaults.detune_cents,
             )?,
             drift_cents: match &self.drift {
-                Some(span) => span.resolve("voice.drift", "cents", 0.0)?,
+                Some(span) => span.resolve(&field("drift"), "cents", 0.0)?,
                 None => defaults.drift_cents,
             },
             drift_seconds,
             wander_db: fixed(
                 self.wander.as_ref(),
-                "voice.wander",
+                &field("wander"),
                 "dB",
                 defaults.wander_db,
             )?,
@@ -629,5 +840,183 @@ voice: { voices: 2, detune: 27 cents, drift: 2..11 cents }
         assert_eq!(plain.change, Change::InOrder);
         assert_eq!(plain.hold[0], Span::fixed(14.0));
         assert_eq!(plain.voice(), &Voice::default());
+    }
+
+    /// `pedal: { notes: [E2], level: 9, voice: {...} }`: E2 at 82.41 Hz, 9 dB
+    /// over a chord note, one voice not detuned; left out, a pedal's voice
+    /// is the default voice and its level 0 dB. No pedal when not given.
+    #[test]
+    fn a_pedal_is_read_with_its_own_voice() {
+        let held = recipe(
+            "chords: [{ name: E, notes: [E3, F#3] }]\n\
+             pedal: { notes: [E2], level: 9, voice: { voices: 1, detune: 0 cents, \
+             drift: 0..0.3 cents, wander: 0.6, wander_over: 8..12 s, brightness: 0 } }",
+        )
+        .expect("valid");
+        let pedal = held.pedal().expect("a pedal");
+        assert_eq!(pedal.notes().len(), 1);
+        assert!(
+            (pedal.notes()[0] - 82.407).abs() < 0.01,
+            "{:?}",
+            pedal.notes()
+        );
+        assert_eq!(pedal.level_db(), 9.0);
+        assert_eq!(pedal.voice().voices, 1);
+        assert_eq!(pedal.voice().detune_cents, 0.0);
+        assert_eq!(pedal.voice().drift_cents.high(), 0.3);
+        assert_eq!(pedal.voice().wander_db, 0.6);
+        assert_eq!(pedal.voice().wander_seconds.low(), 8.0);
+        assert_eq!(pedal.voice().brightness, 0.0);
+        assert_eq!(
+            held.voice(),
+            &Voice::default(),
+            "the chords' voice is apart"
+        );
+        let plain = recipe("chords: [{ name: E, notes: [E3] }]\npedal: { notes: [E2, B2] }")
+            .expect("valid");
+        let pedal = plain.pedal().expect("a pedal");
+        assert_eq!((pedal.level_db(), pedal.voice()), (0.0, &Voice::default()));
+        assert!(recipe("chords: [{ name: E, notes: [E3] }]")
+            .unwrap()
+            .pedal()
+            .is_none());
+    }
+
+    #[test]
+    fn a_malformed_pedal_is_refused_by_field() {
+        let field = |pedal: &str| {
+            recipe(&format!(
+                "chords: [{{ name: E, notes: [E3] }}]\npedal: {pedal}"
+            ))
+            .unwrap_err()
+            .field
+        };
+        assert_eq!(field("{ notes: [] }"), "pedal.notes");
+        assert_eq!(field("{ level: 9 }"), "pedal.notes");
+        assert_eq!(field("{ notes: [E2, B2, E3, B3, E4] }"), "pedal.notes");
+        assert_eq!(field("{ notes: [E2, H2] }"), "pedal.notes[1]");
+        assert_eq!(field("{ notes: [E2], level: 13 }"), "pedal.level");
+        assert_eq!(
+            field("{ notes: [E2], voice: { voices: 7 } }"),
+            "pedal.voice.voices"
+        );
+        assert_eq!(
+            field("{ notes: [E2], voice: { brightness: 2 } }"),
+            "pedal.voice.brightness"
+        );
+        assert_eq!(field("{ notes: [E2], note: E2 }"), "pedal.note");
+        assert_eq!(
+            field("{ notes: [E2], voice: { wobble: 1 } }"),
+            "pedal.voice.wobble"
+        );
+    }
+
+    /// A part given a field it does not have is refused naming it, wherever
+    /// it is (the recipe's top level shares its map with the preset's own
+    /// fields, so a field it does not know is left to the preset).
+    #[test]
+    fn a_field_a_part_does_not_have_is_refused_by_name() {
+        let field = |yaml: &str| recipe(yaml).unwrap_err().field;
+        assert_eq!(
+            field("chords: [{ name: D, notes: [D3], colour_levl: -6 }]"),
+            "chords[0].colour_levl"
+        );
+        assert_eq!(
+            field("chords: [{ name: D, notes: [D3] }]\nvoice: { cutof: 400 Hz }"),
+            "voice.cutof"
+        );
+        assert_eq!(
+            field("chords: [{ name: D, notes: [D3] }]\nswell: { in: 1 s, stager: 2 s }"),
+            "swell.stager"
+        );
+        assert_eq!(
+            field(
+                "chords: [{ name: D, notes: [D3] }]\npings: [{}, { range: [C5, G5], octave: -24 }]"
+            ),
+            "pings[1].octave"
+        );
+        assert!(
+            recipe("chords: [{ name: D, notes: [D3] }]\nname: Calm\nreference_spl: 55").is_ok()
+        );
+        assert_eq!(
+            field("chords: [{ name: D, notes: [D3] }]\nnoise: [{ name: hum, band: 150..260 Hz, wander: 2 }]"),
+            "noise[0].wander"
+        );
+    }
+
+    /// The layers in the voice's order: chords, colour, pedal, pings, swoosh,
+    /// then the noises by name as written; a recipe without noises has none.
+    #[test]
+    fn noises_are_layers_after_the_built_in_ones_in_the_order_written() {
+        let noisy = recipe(
+            "chords: [{ name: E, notes: [E3] }]\n\
+             pedal: { notes: [E2] }\npings: [{}]\nswoosh: {}\n\
+             noise:\n\
+             - { name: hum, band: 150..260 Hz, level: -30 }\n\
+             - { name: air, band: 1500..9000 Hz, colour: pink, level: -40 }",
+        )
+        .expect("valid");
+        assert_eq!(
+            noisy.layers(),
+            ["chords", "colour", "pedal", "pings", "swoosh", "hum", "air"]
+        );
+        assert_eq!(noisy.noises()[1].name(), "air");
+        let plain = recipe("chords: [{ name: E, notes: [E3] }]").expect("valid");
+        assert_eq!(plain.layers(), ["chords", "colour"]);
+        assert!(plain.noises().is_empty());
+    }
+
+    /// Every layer counts towards `MOST_LAYERS` (8): with a pedal, pings and a
+    /// swoosh (five layers) three noises fit and a fourth is refused at
+    /// `noise`; with only the chords and colour, six fit and a seventh is
+    /// refused. A malformed noise is named by its place (`noise[1].band`).
+    #[test]
+    fn the_layers_in_all_fit_most_layers() {
+        let noises = |count: usize| -> String {
+            (0..count)
+                .map(|index| format!("  - {{ name: n{index}, band: 100..400 Hz }}\n"))
+                .collect()
+        };
+        let full = "chords: [{ name: E, notes: [E3] }]\npedal: { notes: [E2] }\n\
+                    pings: [{}]\nswoosh: {}\nnoise:\n";
+        assert_eq!(
+            recipe(&format!("{full}{}", noises(3)))
+                .unwrap()
+                .layers()
+                .len(),
+            MOST_LAYERS
+        );
+        assert_eq!(
+            recipe(&format!("{full}{}", noises(4))).unwrap_err().field,
+            "noise"
+        );
+        let bare = "chords: [{ name: E, notes: [E3] }]\nnoise:\n";
+        assert!(recipe(&format!("{bare}{}", noises(6))).is_ok());
+        assert_eq!(
+            recipe(&format!("{bare}{}", noises(7))).unwrap_err().field,
+            "noise"
+        );
+        assert_eq!(
+            recipe(&format!(
+                "{bare}  - {{ name: hum, band: 150..260 Hz }}\n  - {{ name: air, band: 9000..1500 Hz }}\n"
+            ))
+            .unwrap_err()
+            .field,
+            "noise[1].band"
+        );
+        assert_eq!(
+            recipe(&format!(
+                "{bare}  - {{ name: hum, band: 150..260 Hz }}\n  - {{ name: hum, band: 1500..9000 Hz }}\n"
+            ))
+            .unwrap_err()
+            .field,
+            "noise[1].name"
+        );
+        assert_eq!(
+            recipe(&format!("{bare}  - {{ name: pings, band: 150..260 Hz }}\n"))
+                .unwrap_err()
+                .field,
+            "noise[0].name"
+        );
     }
 }

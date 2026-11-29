@@ -479,3 +479,46 @@ fn set_cutoff_retunes_to_the_same_response_as_a_fresh_filter() {
         assert_eq!(retuned_high.process(input), fresh_high.process(input));
     }
 }
+
+/// `KelletPinkFilter::power_gain` is the filter's own response: times ω it
+/// is one constant, spread over 0.06 dB (−0.02 to +0.04 dB about its median;
+/// the published accuracy of the refined filter is ±0.05 dB), from 40 Hz to
+/// 0.45 of the rate at 44.1, 48 and 96 kHz: under 0.08 dB from highest to
+/// lowest. And it agrees with white noise run through the filter: the
+/// density at 1 kHz over the density at 4 kHz, +6.02 dB for two octaves of
+/// 1/f, read from 20 s of noise within 0.3 dB of what `power_gain` says.
+#[test]
+fn kellet_power_gain_is_pink_and_is_the_filters_own() {
+    for sample_rate in SAMPLE_RATES {
+        let rate = sample_rate as f64;
+        let at = |hertz: f64| {
+            let omega = std::f64::consts::TAU * hertz / rate;
+            10.0 * (KelletPinkFilter::power_gain(omega) * omega).log10()
+        };
+        let mut levels = Vec::new();
+        let mut hertz: f64 = 40.0;
+        while hertz <= 0.45 * rate {
+            levels.push(at(hertz));
+            hertz *= 1.05;
+        }
+        let highest = levels.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let lowest = levels.iter().cloned().fold(f64::INFINITY, f64::min);
+        assert!(
+            highest - lowest < 0.08,
+            "{sample_rate} Hz: power gain times ω spreads over {:.3} dB",
+            highest - lowest
+        );
+        let mut filter = KelletPinkFilter::default();
+        let mut rng = Rng::new(9);
+        let samples = render(20.0, sample_rate, |_| filter.process(rng.next_bipolar()));
+        let spectrum = averaged_power_spectrum(&samples);
+        let measured = band_density_db(&spectrum, sample_rate, 950.0, 1050.0)
+            - band_density_db(&spectrum, sample_rate, 3800.0, 4200.0);
+        let gain = |hertz: f64| KelletPinkFilter::power_gain(std::f64::consts::TAU * hertz / rate);
+        let expected = 10.0 * (gain(1000.0) / gain(4000.0)).log10();
+        assert!(
+            (measured - expected).abs() < 0.3,
+            "{sample_rate} Hz: {measured:.2} dB measured, {expected:.2} dB from power_gain"
+        );
+    }
+}

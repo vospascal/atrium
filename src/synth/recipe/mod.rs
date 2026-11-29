@@ -6,37 +6,29 @@
 //!
 //! What plays when is the planner's; this file only makes the sound. All
 //! storage is made in [`RecipeSource::new`]: the chords sounding at once, a
-//! wavetable for the timbre, and the notes' voices. The audio thread then
-//! asks the planner for the next chord when its time comes, which allocates
-//! nothing.
+//! wavetable for the timbre, the notes' voices, the pedal's and the noise
+//! layers'. The audio thread then asks the planner for the next chord when
+//! its time comes, which allocates nothing.
 
 use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::{EmitterKind, SoundSource};
 use atrium_core::types::Vec3;
 use atrium_recipe::{
-    ChordEvent, PingEvent, PingPlanner, Pings, Planner, Recipe, Span, Swoosh, SwooshColour,
-    SwooshEvent, SwooshPlanner, Voice, MOST_NOTES, MOST_VOICES,
+    ChordEvent, Noise, NoiseColour, PingEvent, PingNotes, PingPlanner, Pings, Planner, Recipe,
+    Span, Swoosh, SwooshEvent, SwooshPlanner, Voice, MOST_NOTES, MOST_PARTIALS, MOST_PEDAL_NOTES,
+    MOST_VOICES,
 };
 
-use super::noise::{OnePoleLP, Rng};
+use super::noise::{KelletPinkFilter, OnePoleLP, Rng};
 
 /// The layers it hands its sound over in, as a scene names them: the chords
-/// and their colour always, then pings and swoosh when the recipe has them,
-/// in that order (see [`layers`]).
+/// and their colour always, then the pedal, pings and swoosh when the recipe
+/// has them, then its noises, in that order (`Recipe::layers`).
 const CHORDS_LAYER: usize = 0;
 const COLOUR_LAYER: usize = 1;
 
-/// The layers of a recipe, by the keys a scene names them by.
-pub fn layers(recipe: &Recipe) -> Vec<&'static str> {
-    let mut keys = vec!["chords", "colour"];
-    if !recipe.pings().is_empty() {
-        keys.push("pings");
-    }
-    if recipe.swoosh().is_some() {
-        keys.push("swoosh");
-    }
-    keys
-}
+// A recipe the crate accepts never has more layers than a stem array holds.
+const _: () = assert!(atrium_recipe::MOST_LAYERS == MOST_LAYERS);
 
 /// Pings ringing at once, of every kind. One without a tail rings for four
 /// `ring`s (80 dB down), so two kinds ringing 1–4 s, each every 5 s or more,
@@ -45,7 +37,9 @@ pub fn layers(recipe: &Recipe) -> Vec<&'static str> {
 /// phrases (four strikes 2–5 beats apart, then 10–25 beats' rest: 28 beats,
 /// 24 s, on average) strike about 10 a minute, so about 5 linger at once;
 /// its busiest stretch (gaps of 2 and rests of 10 beats, 4 strikes every
-/// 13.7 s) keeps at most 10. Past twelve the quietest gives way.
+/// 13.7 s) keeps at most 10. The bells of "it wasn't always empty", about
+/// 11 a minute with tails of 10–20 s to −20 dB (30–60 s to −60 dB), keep
+/// about 8. Past twelve the quietest gives way: by then over 40 dB down.
 const MOST_PINGS: usize = 12;
 /// Within this share of a range's ends a note counts as inside it: a note
 /// moved by octaves (D3 · 4) and the range's end written as a name (D5) are
@@ -116,12 +110,22 @@ impl Wander {
     }
 }
 
-/// A two-pole filter (RBJ, Q = 1/√2: Butterworth, 12 dB per octave): a
-/// low-pass for the voice's `cutoff` (a warm pad, its harmonics above the
-/// corner rolled off), a high-pass and a low-pass for the swoosh's band. In
-/// f64: at a corner of a few hundred hertz and 96 kHz the poles sit close to 1.
+/// A second-order Butterworth's quality: 12 dB an octave, 3 dB down at the
+/// corner.
+const BUTTERWORTH: f64 = std::f64::consts::FRAC_1_SQRT_2;
+/// A fourth-order Butterworth as two second-order sections: their qualities,
+/// 1 / (2 cos(π/8)) = 0.5412 and 1 / (2 cos(3π/8)) = 1.3066. Together 3 dB
+/// down at the corner and 24 dB an octave beyond it.
+const FOURTH_ORDER_BUTTERWORTH: [f64; 2] = [0.541_196_100_146_197, 1.306_562_964_876_376_4];
+
+/// A two-pole filter (RBJ, bilinear with the corner prewarped): with
+/// [`BUTTERWORTH`] a low-pass for the voice's `cutoff` (a warm pad, its
+/// harmonics above the corner rolled off), a high-pass and a low-pass for
+/// the swoosh's band; two in a row with [`FOURTH_ORDER_BUTTERWORTH`] each
+/// edge of a noise layer's band. In f64: at a corner of a few hundred hertz
+/// and 96 kHz the poles sit close to 1.
 #[derive(Clone, Copy, Debug, Default)]
-struct LowPass {
+struct Biquad {
     b0: f64,
     b1: f64,
     b2: f64,
@@ -131,11 +135,11 @@ struct LowPass {
     z2: f64,
 }
 
-impl LowPass {
-    fn tune(&mut self, corner_hertz: f64, sample_rate: f32) {
+impl Biquad {
+    fn tune_low_pass(&mut self, corner_hertz: f64, sample_rate: f32, quality: f64) {
         let omega = std::f64::consts::TAU * corner_hertz.min(0.45 * sample_rate as f64)
             / sample_rate as f64;
-        let alpha = omega.sin() / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
+        let alpha = omega.sin() / (2.0 * quality);
         let cosine = omega.cos();
         let a0 = 1.0 + alpha;
         self.b0 = (1.0 - cosine) / 2.0 / a0;
@@ -145,10 +149,10 @@ impl LowPass {
         self.a2 = (1.0 - alpha) / a0;
     }
 
-    fn tune_high_pass(&mut self, corner_hertz: f64, sample_rate: f32) {
+    fn tune_high_pass(&mut self, corner_hertz: f64, sample_rate: f32, quality: f64) {
         let omega = std::f64::consts::TAU * corner_hertz.min(0.45 * sample_rate as f64)
             / sample_rate as f64;
-        let alpha = omega.sin() / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
+        let alpha = omega.sin() / (2.0 * quality);
         let cosine = omega.cos();
         let a0 = 1.0 + alpha;
         self.b0 = (1.0 + cosine) / 2.0 / a0;
@@ -197,9 +201,9 @@ struct Turn {
 }
 
 /// A ping ringing: its note, its phase, how long since its strike and how
-/// fast it dies. The strike is a sine, with its octave when the kind has one;
-/// the tail, when it has one, two equal sines on the note and a few cents
-/// above it, beating.
+/// fast it dies. The strike is a sine, with its partials when the kind has
+/// some; the tail, when it has one, two equal sines on the note and a few
+/// cents above it, beating.
 #[derive(Clone, Copy, Debug, Default)]
 struct Ping {
     active: bool,
@@ -209,8 +213,17 @@ struct Ping {
     phase: f64,
     age: f64,
     ring: f64,
-    /// Its second harmonic against the note (amplitude); 0 for a pure tone.
-    octave_gain: f32,
+    /// Its partials: how many, each one's frequency against the note's and
+    /// amplitude against the strike's.
+    partial_count: usize,
+    partial_ratios: [f64; MOST_PARTIALS],
+    partial_gains: [f32; MOST_PARTIALS],
+    /// Each partial's phase where the note's cycle begins: its ratio times
+    /// the note's whole cycles so far, in cycles, less whole ones. A
+    /// partial's phase is then `ratio · phase + offset`, continuous across
+    /// the note's wrap whatever the ratio (and exactly `2 · phase` for an
+    /// octave, whose offset stays 0).
+    partial_offsets: [f64; MOST_PARTIALS],
     /// Each tail voice's amplitude against the strike's peak; 0 without a
     /// tail.
     tail_gain: f32,
@@ -303,6 +316,268 @@ impl Swelling {
     }
 }
 
+/// A noise's colour within its band, applied to white noise: as it is
+/// (white), through Kellet's pink filter (pink), or through a one-pole
+/// low-pass an octave under the band (brown, [`brown_tilt_corner`]). A
+/// swoosh's and each noise layer's own.
+#[derive(Clone)]
+struct Colouring {
+    colour: NoiseColour,
+    tilt: OnePoleLP,
+    pink: KelletPinkFilter,
+}
+
+impl Colouring {
+    fn new(colour: NoiseColour) -> Self {
+        Self {
+            colour,
+            tilt: OnePoleLP::new(1000.0, 48_000.0),
+            pink: KelletPinkFilter::default(),
+        }
+    }
+
+    /// Tune its tilt for a band from `low_hertz` at `sample_rate`.
+    fn tune(&mut self, low_hertz: f64, sample_rate: f32) {
+        self.tilt
+            .set_cutoff(brown_tilt_corner(low_hertz) as f32, sample_rate);
+    }
+
+    fn process(&mut self, white: f32) -> f32 {
+        match self.colour {
+            NoiseColour::White => white,
+            NoiseColour::Pink => self.pink.process(white),
+            NoiseColour::Brown => self.tilt.process(white),
+        }
+    }
+}
+
+/// A steady noise in a band, from the first sample to the end (under the
+/// piece's common fade-in): white noise from a stream of its own, coloured,
+/// then through a fourth-order Butterworth high-pass at the band's low edge
+/// and a fourth-order Butterworth low-pass at its high edge (each 3 dB down
+/// at its corner and 24.1 dB down an octave beyond it: an analogue
+/// fourth-order Butterworth gives 1 / (1 + 2⁸) there, and the bilinear map
+/// adds 0.6 dB an octave over a 2 kHz corner at 48 kHz). Made in
+/// [`RecipeSource::new`], never grown.
+struct NoiseLayer {
+    low_hertz: f64,
+    high_hertz: f64,
+    /// Its RMS: a chord note's peak amplitude at full times its level.
+    amplitude: f32,
+    random: Rng,
+    colouring: Colouring,
+    high_pass: [Biquad; 2],
+    low_pass: [Biquad; 2],
+    /// The white noise's scale to RMS 1 within the band for its colour at
+    /// that rate ([`noise_scale`]), and the rate its filters were tuned for.
+    scale: f32,
+    rate: f32,
+}
+
+impl NoiseLayer {
+    /// The `index`th of the recipe's noises: its stream is the recipe's
+    /// seed mixed with a constant and its place, so adding one leaves the
+    /// chords, pings, swoosh and other noises as they were.
+    fn new(noise: &Noise, index: usize, seed: u64) -> Self {
+        Self {
+            low_hertz: noise.low_hertz(),
+            high_hertz: noise.high_hertz(),
+            amplitude: VOICE_AMPLITUDE * 10f32.powf(noise.level_db() as f32 / 20.0),
+            random: Rng::new(
+                seed ^ 0x004E_4F49_5345 ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            ),
+            colouring: Colouring::new(noise.colour()),
+            high_pass: [Biquad::default(); 2],
+            low_pass: [Biquad::default(); 2],
+            scale: 0.0,
+            rate: 0.0,
+        }
+    }
+
+    fn sample(&mut self, sample_rate: f32) -> f32 {
+        if self.rate != sample_rate {
+            self.rate = sample_rate;
+            for (section, quality) in FOURTH_ORDER_BUTTERWORTH.iter().enumerate() {
+                self.high_pass[section].tune_high_pass(self.low_hertz, sample_rate, *quality);
+                self.low_pass[section].tune_low_pass(self.high_hertz, sample_rate, *quality);
+            }
+            self.colouring.tune(self.low_hertz, sample_rate);
+            self.scale = noise_scale(
+                self.colouring.colour,
+                self.low_hertz,
+                self.high_hertz,
+                sample_rate as f64,
+            ) as f32;
+        }
+        let mut banded = self
+            .colouring
+            .process(self.random.next_bipolar() * self.scale);
+        for section in self.high_pass.iter_mut().chain(&mut self.low_pass) {
+            banded = section.process(banded);
+        }
+        banded * self.amplitude
+    }
+}
+
+/// The pedal: its notes, held from the first sample to the end, played by a
+/// voice of its own. Made in [`RecipeSource::new`], never grown.
+struct Pedalling {
+    voice: Voice,
+    /// Each voice's peak amplitude: a chord note's at full, times the pedal's
+    /// level, shared among its voices.
+    amplitude: f32,
+    notes: [Note; MOST_PEDAL_NOTES],
+    count: usize,
+    /// Its own timbre, for its own brightness.
+    table: Vec<f32>,
+    /// Its drift and wander, from a stream of its own, so a recipe given a
+    /// pedal keeps its chords exactly as before.
+    random: Rng,
+    /// The rate its notes' choice of timbre or sine was made for.
+    rate: f32,
+    /// Its own low-pass, when its voice has a cutoff, and the rate tuned for.
+    filter: Biquad,
+    filter_rate: f32,
+}
+
+impl Pedalling {
+    fn new(pedal: &atrium_recipe::Pedal, seed: u64) -> Self {
+        let voice = *pedal.voice();
+        let mut random = Rng::new(seed ^ 0x0050_4544_414C);
+        let mut notes = [Note::default(); MOST_PEDAL_NOTES];
+        let count = pedal.notes().len().min(MOST_PEDAL_NOTES);
+        for (note, frequency) in notes.iter_mut().zip(pedal.notes()) {
+            // Whether it is too high for the timbre is settled at the first
+            // sample, when the rate is known.
+            *note = place_note(*frequency, false, f64::INFINITY, &voice, None, &mut random);
+            move_note(note, &voice, 0.0, &mut random);
+        }
+        Self {
+            voice,
+            amplitude: VOICE_AMPLITUDE * 10f32.powf(pedal.level_db() as f32 / 20.0)
+                / voice.voices as f32,
+            notes,
+            count,
+            table: timbre(voice.brightness),
+            random,
+            rate: 0.0,
+            filter: Biquad::default(),
+            filter_rate: 0.0,
+        }
+    }
+
+    /// Move each voice's drift and each note's wander on by `seconds`.
+    fn control(&mut self, seconds: f32) {
+        for note in self.notes.iter_mut().take(self.count) {
+            move_note(note, &self.voice, seconds, &mut self.random);
+        }
+    }
+
+    /// Its notes now, through its own cutoff when it has one: always at
+    /// full, never turning with the chords.
+    fn sample(&mut self, sine: &[f32], step: f64, sample_rate: f32) -> f32 {
+        if self.rate != sample_rate {
+            self.rate = sample_rate;
+            let ceiling = 0.45 * sample_rate as f64;
+            for note in &mut self.notes {
+                note.pure = note.frequency * HARMONICS as f64 > ceiling;
+            }
+        }
+        let mut sum = 0.0;
+        for note in self.notes.iter_mut().take(self.count) {
+            let table = if note.pure { sine } else { &self.table };
+            let mut sample = 0.0;
+            for side in 0..self.voice.voices {
+                sample += read(table, note.phases[side]);
+                note.phases[side] =
+                    (note.phases[side] + note.frequency * note.ratios[side] * step).fract();
+            }
+            sum += sample * note.gain * self.amplitude;
+        }
+        if let Some(corner) = self.voice.cutoff_hertz {
+            if self.filter_rate != sample_rate {
+                self.filter_rate = sample_rate;
+                self.filter.tune_low_pass(corner, sample_rate, BUTTERWORTH);
+            }
+            sum = self.filter.process(sum);
+        }
+        sum
+    }
+}
+
+/// A note of `frequency` played by `voice`: each of its voices with its own
+/// greatest drift, its drift's first move and a phase out of step; then its
+/// delay within the chord (drawn from `stagger` when there is one) and its
+/// level wander's first move, in that order from `random`. A note whose
+/// eighth harmonic is over `ceiling` (Hz) plays a pure sine.
+fn place_note(
+    frequency: f64,
+    colour: bool,
+    ceiling: f64,
+    voice: &Voice,
+    stagger: Option<Span>,
+    random: &mut Rng,
+) -> Note {
+    let (drift_shortest, drift_longest) = (
+        voice.drift_seconds.low() as f32,
+        voice.drift_seconds.high() as f32,
+    );
+    let mut drift_cents = [0.0; MOST_VOICES];
+    let mut drift = [Wander::default(); MOST_VOICES];
+    let mut phases = [0.0; MOST_VOICES];
+    for side in 0..voice.voices {
+        drift_cents[side] = voice.drift_cents.at(random.next_f32() as f64) as f32;
+        drift[side] = Wander::new(random, drift_shortest, drift_longest);
+        // Voices out of step, so a chord does not start with every wave at
+        // its peak together.
+        phases[side] = random.next_f32() as f64;
+    }
+    Note {
+        frequency,
+        colour,
+        pure: frequency * HARMONICS as f64 > ceiling,
+        delay: stagger.map_or(0.0, |stagger| stagger.at(random.next_f32() as f64)),
+        phases,
+        ratios: [1.0; MOST_VOICES],
+        drift_cents,
+        drift,
+        wander: Wander::new(
+            random,
+            voice.wander_seconds.low() as f32,
+            voice.wander_seconds.high() as f32,
+        ),
+        gain: 1.0,
+    }
+}
+
+/// Move a note's voices' drift and its level wander on by `seconds`.
+fn move_note(note: &mut Note, voice: &Voice, seconds: f32, random: &mut Rng) {
+    let (drift_shortest, drift_longest) = (
+        voice.drift_seconds.low() as f32,
+        voice.drift_seconds.high() as f32,
+    );
+    let (wander_shortest, wander_longest) = (
+        voice.wander_seconds.low() as f32,
+        voice.wander_seconds.high() as f32,
+    );
+    for side in 0..voice.voices {
+        // Spread evenly from −detune to +detune: two voices at the two ends,
+        // three with one on the note, and so on.
+        let detune = if voice.voices == 1 {
+            0.0
+        } else {
+            voice.detune_cents * (2.0 * side as f64 / (voice.voices - 1) as f64 - 1.0)
+        };
+        let drift = note.drift[side].step(seconds, random, drift_shortest, drift_longest)
+            * note.drift_cents[side];
+        note.ratios[side] = 2f64.powf((detune + drift as f64) / 1200.0);
+    }
+    let wander = note
+        .wander
+        .step(seconds, random, wander_shortest, wander_longest);
+    note.gain = 10f32.powf(voice.wander_db as f32 * wander / 20.0);
+}
+
 /// A chord sounding: its turn and its notes.
 #[derive(Clone, Copy, Debug, Default)]
 struct Sounding {
@@ -362,15 +637,19 @@ pub struct RecipeSource {
     swoosh: Option<(Swoosh, SwooshPlanner, SwooshEvent)>,
     swelling: Swelling,
     /// The swoosh's band: a high-pass and a low-pass, and the rate tuned for.
-    band: [LowPass; 2],
+    band: [Biquad; 2],
     band_rate: f32,
-    /// A brown swoosh's tilt (6 dB an octave down), and the noise's scale to
-    /// RMS 1 within the band for its colour at that rate.
-    tilt: OnePoleLP,
+    /// The swoosh's colour, and its noise's scale to RMS 1 within the band
+    /// for its colour at that rate.
+    colouring: Colouring,
     swoosh_scale: f32,
+    /// Its steady noises, each a layer, in the order written.
+    noises: Vec<NoiseLayer>,
     planner: Planner,
-    upcoming: ChordEvent,
+    /// The next chord's turn; none once a chord holds for good.
+    upcoming: Option<ChordEvent>,
     sounding: [Sounding; MOST_SOUNDING],
+    pedal: Option<Pedalling>,
     table: Vec<f32>,
     sine: Vec<f32>,
     random: Rng,
@@ -381,14 +660,14 @@ pub struct RecipeSource {
     control_countdown: u32,
     /// One low-pass per layer, when the voice has a cutoff, and the rate it
     /// was tuned for.
-    filters: [LowPass; 2],
+    filters: [Biquad; 2],
     filter_rate: f32,
 }
 
 impl RecipeSource {
     pub fn new(position: Vec3, recipe: &Recipe, master_gain: f32, seed: u64) -> Self {
         let mut planner = Planner::new(recipe, seed);
-        let upcoming = planner.next().expect("a planner never ends");
+        let upcoming = planner.next();
         let voice = *recipe.voice();
         Self {
             position,
@@ -421,10 +700,20 @@ impl RecipeSource {
                 (*swoosh, planner, first)
             }),
             swelling: Swelling::default(),
-            band: [LowPass::default(); 2],
+            band: [Biquad::default(); 2],
             band_rate: 0.0,
-            tilt: OnePoleLP::new(1000.0, 48_000.0),
+            colouring: Colouring::new(
+                recipe
+                    .swoosh()
+                    .map_or(NoiseColour::White, |swoosh| swoosh.colour),
+            ),
             swoosh_scale: 0.0,
+            noises: recipe
+                .noises()
+                .iter()
+                .enumerate()
+                .map(|(index, noise)| NoiseLayer::new(noise, index, seed))
+                .collect(),
             master_gain: if master_gain.is_finite() {
                 master_gain.max(0.0)
             } else {
@@ -433,6 +722,7 @@ impl RecipeSource {
             planner,
             upcoming,
             sounding: [Sounding::default(); MOST_SOUNDING],
+            pedal: recipe.pedal().map(|pedal| Pedalling::new(pedal, seed)),
             table: timbre(voice.brightness),
             sine: (0..TABLE_SIZE)
                 .map(|index| {
@@ -443,7 +733,7 @@ impl RecipeSource {
             noise: Rng::new(seed ^ 0x0000_5A5A_7E15),
             time: 0.0,
             control_countdown: 0,
-            filters: [LowPass::default(); 2],
+            filters: [Biquad::default(); 2],
             filter_rate: 0.0,
         }
     }
@@ -469,10 +759,6 @@ impl RecipeSource {
         let voice = self.voice;
         let stagger = self.stagger;
         let random = &mut self.random;
-        let (drift_shortest, drift_longest) = (
-            voice.drift_seconds.low() as f32,
-            voice.drift_seconds.high() as f32,
-        );
         let mut count = 0;
         let mut placed = [Note::default(); MOST_NOTES];
         for (frequency, is_colour) in notes
@@ -481,32 +767,8 @@ impl RecipeSource {
             .chain(colour.iter().map(|frequency| (*frequency, true)))
             .take(MOST_NOTES)
         {
-            let mut drift_cents = [0.0; MOST_VOICES];
-            let mut drift = [Wander::default(); MOST_VOICES];
-            let mut phases = [0.0; MOST_VOICES];
-            for side in 0..voice.voices {
-                drift_cents[side] = voice.drift_cents.at(random.next_f32() as f64) as f32;
-                drift[side] = Wander::new(random, drift_shortest, drift_longest);
-                // Voices out of step, so a chord does not start with every
-                // wave at its peak together.
-                phases[side] = random.next_f32() as f64;
-            }
-            placed[count] = Note {
-                frequency,
-                colour: is_colour,
-                pure: frequency * HARMONICS as f64 > ceiling,
-                delay: stagger.at(random.next_f32() as f64),
-                phases,
-                ratios: [1.0; MOST_VOICES],
-                drift_cents,
-                drift,
-                wander: Wander::new(
-                    random,
-                    voice.wander_seconds.low() as f32,
-                    voice.wander_seconds.high() as f32,
-                ),
-                gain: 1.0,
-            };
+            placed[count] =
+                place_note(frequency, is_colour, ceiling, &voice, Some(stagger), random);
             count += 1;
         }
         self.sounding[slot] = Sounding {
@@ -528,33 +790,10 @@ impl RecipeSource {
     /// Move each voice's drift and each note's wander on by `seconds`.
     fn control(&mut self, slot: usize, seconds: f32) {
         let voice = self.voice;
-        let (drift_shortest, drift_longest) = (
-            voice.drift_seconds.low() as f32,
-            voice.drift_seconds.high() as f32,
-        );
-        let (wander_shortest, wander_longest) = (
-            voice.wander_seconds.low() as f32,
-            voice.wander_seconds.high() as f32,
-        );
         let random = &mut self.random;
         let sounding = &mut self.sounding[slot];
         for note in sounding.notes.iter_mut().take(sounding.count) {
-            for side in 0..voice.voices {
-                // Spread evenly from −detune to +detune: two voices at the
-                // two ends, three with one on the note, and so on.
-                let detune = if voice.voices == 1 {
-                    0.0
-                } else {
-                    voice.detune_cents * (2.0 * side as f64 / (voice.voices - 1) as f64 - 1.0)
-                };
-                let drift = note.drift[side].step(seconds, random, drift_shortest, drift_longest)
-                    * note.drift_cents[side];
-                note.ratios[side] = 2f64.powf((detune + drift as f64) / 1200.0);
-            }
-            let wander = note
-                .wander
-                .step(seconds, random, wander_shortest, wander_longest);
-            note.gain = 10f32.powf(voice.wander_db as f32 * wander / 20.0);
+            move_note(note, &voice, seconds, random);
         }
     }
 }
@@ -577,22 +816,31 @@ impl RecipeSource {
     }
 
     /// A ping of this kind strikes a note of the latest chord, moved by
-    /// octaves into the kind's range, in the quietest (or a free) place.
+    /// octaves into the kind's range, or one of the kind's own notes, in the
+    /// quietest (or a free) place.
     fn strike(&mut self, pings: &Pings, due: &PingEvent) {
-        let Some(slot) = self.latest_chord() else {
-            return;
+        let frequency = match pings.notes {
+            PingNotes::List(list) => list.pick(due.choice),
+            PingNotes::Range {
+                low_hertz,
+                high_hertz,
+            } => {
+                let Some(slot) = self.latest_chord() else {
+                    return;
+                };
+                let sounding = &self.sounding[slot];
+                if sounding.count == 0 {
+                    return;
+                }
+                let pick = ((due.choice * sounding.count as f64) as usize).min(sounding.count - 1);
+                ping_octave(
+                    sounding.notes[pick].frequency,
+                    low_hertz,
+                    high_hertz,
+                    due.octave_choice,
+                )
+            }
         };
-        let sounding = &self.sounding[slot];
-        if sounding.count == 0 {
-            return;
-        }
-        let pick = ((due.choice * sounding.count as f64) as usize).min(sounding.count - 1);
-        let frequency = ping_octave(
-            sounding.notes[pick].frequency,
-            pings.low_hertz,
-            pings.high_hertz,
-            due.octave_choice,
-        );
         let place = (0..MOST_PINGS)
             .min_by(|&a, &b| {
                 let level = |ping: &Ping| if ping.active { ping.loudness() } else { -1.0 };
@@ -610,16 +858,23 @@ impl RecipeSource {
             ),
             _ => (0.0, 1.0, 1.0),
         };
+        let mut partial_ratios = [0.0; MOST_PARTIALS];
+        let mut partial_gains = [0.0; MOST_PARTIALS];
+        for (at, partial) in pings.partials().iter().enumerate() {
+            partial_ratios[at] = partial.ratio;
+            partial_gains[at] = 10f32.powf(partial.level_db as f32 / 20.0);
+        }
         self.ringing[place] = Ping {
             active: true,
-            amplitude: VOICE_AMPLITUDE * 10f32.powf(pings.level_db as f32 / 20.0),
+            amplitude: VOICE_AMPLITUDE * 10f32.powf(due.level_db as f32 / 20.0),
             frequency,
             phase: 0.0,
             age: 0.0,
             ring: due.ring,
-            octave_gain: pings
-                .octave_db
-                .map_or(0.0, |octave| 10f32.powf(octave as f32 / 20.0)),
+            partial_count: pings.partials().len(),
+            partial_ratios,
+            partial_gains,
+            partial_offsets: [0.0; MOST_PARTIALS],
             tail_gain,
             tail_ring,
             tail_ratio,
@@ -645,8 +900,13 @@ impl RecipeSource {
             let (strike, tail) = ping.levels();
             let note = read(&self.sine, ping.phase);
             let mut sample = strike * note;
-            if ping.octave_gain > 0.0 {
-                sample += strike * ping.octave_gain * read(&self.sine, (2.0 * ping.phase).fract());
+            for partial in 0..ping.partial_count {
+                let ratio = ping.partial_ratios[partial];
+                // At or over the rate's Nyquist it would alias: silent.
+                if ping.frequency * ratio * step < 0.5 {
+                    let phase = (ratio * ping.phase + ping.partial_offsets[partial]).fract();
+                    sample += strike * ping.partial_gains[partial] * read(&self.sine, phase);
+                }
             }
             if ping.tail_gain > 0.0 {
                 sample += tail * ping.tail_gain * (note + read(&self.sine, ping.tail_phase));
@@ -654,7 +914,14 @@ impl RecipeSource {
                     (ping.tail_phase + ping.frequency * ping.tail_ratio * step).fract();
             }
             sum += ping.amplitude * sample;
-            ping.phase = (ping.phase + ping.frequency * step).fract();
+            let advanced = ping.phase + ping.frequency * step;
+            if advanced >= 1.0 {
+                for partial in 0..ping.partial_count {
+                    ping.partial_offsets[partial] =
+                        (ping.partial_offsets[partial] + ping.partial_ratios[partial]).fract();
+                }
+            }
+            ping.phase = advanced.fract();
             ping.age += step;
             if ping.over() {
                 ping.active = false;
@@ -680,16 +947,19 @@ impl RecipeSource {
         }
         if self.band_rate != sample_rate {
             self.band_rate = sample_rate;
-            self.band[0].tune_high_pass(swoosh.low_hertz, sample_rate);
-            self.band[1].tune(swoosh.high_hertz, sample_rate);
-            let tilt_corner = brown_tilt_corner(&swoosh);
-            self.tilt.set_cutoff(tilt_corner as f32, sample_rate);
-            self.swoosh_scale = swoosh_scale(&swoosh, sample_rate as f64) as f32;
+            self.band[0].tune_high_pass(swoosh.low_hertz, sample_rate, BUTTERWORTH);
+            self.band[1].tune_low_pass(swoosh.high_hertz, sample_rate, BUTTERWORTH);
+            self.colouring.tune(swoosh.low_hertz, sample_rate);
+            self.swoosh_scale = noise_scale(
+                swoosh.colour,
+                swoosh.low_hertz,
+                swoosh.high_hertz,
+                sample_rate as f64,
+            ) as f32;
         }
-        let mut noise = self.noise.next_bipolar() * self.swoosh_scale;
-        if swoosh.colour == SwooshColour::Brown {
-            noise = self.tilt.process(noise);
-        }
+        let noise = self
+            .colouring
+            .process(self.noise.next_bipolar() * self.swoosh_scale);
         let above_low = self.band[0].process(noise);
         let banded = self.band[1].process(above_low);
         if !self.swelling.active {
@@ -703,19 +973,22 @@ impl RecipeSource {
     }
 }
 
-/// A brown swoosh's one-pole low-pass corner: an octave under its band's low
-/// edge, so across the band its power per hertz, ∝ 1/(1 + (f/corner)²), is
-/// within 1 dB of 1/f² (an octave's power falls 2.6 dB from the low edge to
-/// the next octave, 3.0 dB for 1/f²). At the edge itself the first octave
+/// A brown noise's one-pole low-pass corner: an octave under its band's
+/// low edge, so across the band its power per hertz, ∝ 1/(1 + (f/corner)²),
+/// is within 1 dB of 1/f² (an octave's power falls 2.6 dB from the low edge
+/// to the next octave, 3.0 dB for 1/f²). At the edge itself the first octave
 /// would fall only 1.7 dB.
-fn brown_tilt_corner(swoosh: &Swoosh) -> f64 {
-    0.5 * swoosh.low_hertz
+fn brown_tilt_corner(low_hertz: f64) -> f64 {
+    0.5 * low_hertz
 }
 
-/// The noise's scale to an RMS of 1 within the swoosh's band, whatever its
-/// colour and the rate, so its `level` means the same for white and brown.
-/// The band runs from its low edge to its high one or 0.45 of the rate,
-/// where the band's low-pass is held (the same clamp as [`LowPass::tune`]).
+/// The white noise's scale to an RMS of 1 within a band from `low_hertz` to
+/// `high_hertz`, once coloured, whatever its colour and the rate, so a
+/// `level` means the same for white, pink and brown and for any band: a
+/// swoosh's and a noise layer's. The band runs from its low edge to its high
+/// one or 0.45 of the rate, where the band's low-pass is held (the same
+/// clamp as [`Biquad::tune_low_pass`]). "Within the band" is between its
+/// edges as the colour lays it there, before the band's skirts.
 ///
 /// Uniform noise in [−1, 1] has a power of 1/3, spread evenly over
 /// ω = 0 … π (radians per sample). White: the band holds
@@ -733,19 +1006,35 @@ fn brown_tilt_corner(swoosh: &Swoosh) -> f64 {
 /// than the analogue 1/(1 + (f/corner)²) (at 17.8 kHz with a 900 Hz corner,
 /// 2.5 dB less at 44.1 kHz, 2.1 dB at 48 kHz), and the band's share is
 /// computed for what it does.
-fn swoosh_scale(swoosh: &Swoosh, sample_rate: f64) -> f64 {
-    let top = swoosh.high_hertz.min(0.45 * sample_rate);
-    let bottom = swoosh.low_hertz.min(top);
+///
+/// Pink: Kellet's filter has a power gain |H(ω)|² = P/ω within −0.02 to
+/// +0.04 dB from 40 Hz to 0.45 of the rate, P one constant
+/// ([`KelletPinkFilter`]). Then ∫ |H|² dω from ω_low to ω_high is
+/// P · ln(ω_high / ω_low), and P is read at the band's middle, ω_middle =
+/// √(ω_low ω_high): P = ω_middle · |H(ω_middle)|². So scale² =
+/// 3π / (ω_middle |H(ω_middle)|² ln(ω_high / ω_low)): within 0.03 dB of the
+/// filter's exact integral for every band from 20 Hz to 20 kHz tried at
+/// 44.1, 48 and 96 kHz (150–260 Hz, 500–2000 Hz, 1.5–9 kHz, 3.6–17.8 kHz
+/// and 20 Hz–20 kHz).
+fn noise_scale(colour: NoiseColour, low_hertz: f64, high_hertz: f64, sample_rate: f64) -> f64 {
+    let top = high_hertz.min(0.45 * sample_rate);
+    let bottom = low_hertz.min(top);
     let radians = |hertz: f64| std::f64::consts::TAU * hertz / sample_rate;
     let (omega_low, omega_high) = (radians(bottom), radians(top));
-    let share = match swoosh.colour {
-        SwooshColour::White => omega_high - omega_low,
-        SwooshColour::Brown => {
-            let beta = (-radians(brown_tilt_corner(swoosh))).exp();
+    let share = match colour {
+        NoiseColour::White => omega_high - omega_low,
+        NoiseColour::Brown => {
+            let beta = (-radians(brown_tilt_corner(low_hertz))).exp();
             let alpha = 1.0 - beta;
             let pole_ratio = (1.0 + beta) / (1.0 - beta);
             let integral = |omega: f64| (pole_ratio * (0.5 * omega).tan()).atan();
             alpha * alpha * 2.0 / (1.0 - beta * beta) * (integral(omega_high) - integral(omega_low))
+        }
+        NoiseColour::Pink => {
+            let omega_middle = (omega_low * omega_high).sqrt();
+            omega_middle
+                * KelletPinkFilter::power_gain(omega_middle)
+                * (omega_high / omega_low.max(f64::MIN_POSITIVE)).ln()
         }
     };
     (3.0 * std::f64::consts::PI / share.max(f64::MIN_POSITIVE)).sqrt()
@@ -787,7 +1076,10 @@ impl SoundSource for RecipeSource {
     }
 
     fn layer_count(&self) -> usize {
-        2 + usize::from(!self.pings.is_empty()) + usize::from(self.swoosh.is_some())
+        2 + usize::from(self.pedal.is_some())
+            + usize::from(!self.pings.is_empty())
+            + usize::from(self.swoosh.is_some())
+            + self.noises.len()
     }
 
     /// The sum of its stems, in layer order: one code path for the whole
@@ -812,9 +1104,8 @@ impl SoundSource for RecipeSource {
         mix: &mut LayerMix,
         stems: &mut [f32; MOST_LAYERS],
     ) -> bool {
-        while self.time >= self.upcoming.at {
-            let turn = self.upcoming;
-            self.upcoming = self.planner.next().expect("a planner never ends");
+        while let Some(turn) = self.upcoming.filter(|turn| self.time >= turn.at) {
+            self.upcoming = self.planner.next();
             self.begin(turn, sample_rate);
         }
         if self.control_countdown == 0 {
@@ -824,6 +1115,9 @@ impl SoundSource for RecipeSource {
                 if self.sounding[slot].active {
                     self.control(slot, seconds);
                 }
+            }
+            if let Some(pedal) = &mut self.pedal {
+                pedal.control(seconds);
             }
         }
         self.control_countdown -= 1;
@@ -868,21 +1162,31 @@ impl SoundSource for RecipeSource {
             if self.filter_rate != sample_rate {
                 self.filter_rate = sample_rate;
                 for filter in &mut self.filters {
-                    filter.tune(corner, sample_rate);
+                    filter.tune_low_pass(corner, sample_rate, BUTTERWORTH);
                 }
             }
             for (layer, filter) in layers.iter_mut().zip(&mut self.filters) {
                 *layer = filter.process(*layer);
             }
         }
-        let mut all = [layers[CHORDS_LAYER], layers[COLOUR_LAYER], 0.0, 0.0];
+        let mut all = [0.0f32; MOST_LAYERS];
+        all[CHORDS_LAYER] = layers[CHORDS_LAYER];
+        all[COLOUR_LAYER] = layers[COLOUR_LAYER];
         let mut count = 2;
+        if let Some(pedal) = &mut self.pedal {
+            all[count] = pedal.sample(&self.sine, step, sample_rate);
+            count += 1;
+        }
         if !self.pings.is_empty() {
             all[count] = self.ping_sample(step);
             count += 1;
         }
         if self.swoosh.is_some() {
             all[count] = self.swoosh_sample(sample_rate);
+            count += 1;
+        }
+        for noise in &mut self.noises {
+            all[count] = noise.sample(sample_rate);
             count += 1;
         }
         self.time += step;

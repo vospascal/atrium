@@ -7,6 +7,11 @@
 //! overlap for as long as the fades last and the change has no edge. The
 //! first chord is already sounding (no swell in): the piece begins in the
 //! middle of itself, and its level from the first second is its level.
+//!
+//! A chord that nothing but itself can follow (the only chord, or one whose
+//! chances lead only back to it) holds for good once it arrives: its turn's
+//! hold is unbounded and no turn follows it. Planned as turns of the same
+//! chord, it would swell out and in again over itself every `hold`.
 
 use crate::api::{Change, Recipe};
 use crate::random::Random;
@@ -20,7 +25,8 @@ pub struct ChordEvent {
     pub chord: usize,
     /// When it begins to swell in (s from the start).
     pub at: f64,
-    /// Until the next chord arrives (s); this one then swells out.
+    /// Until the next chord arrives (s); this one then swells out. Infinite
+    /// for a chord that holds for good: no next chord arrives.
     pub hold: f64,
     pub swell_in: f64,
     pub swell_out: f64,
@@ -32,6 +38,8 @@ pub struct ChordEvent {
 pub struct Planner {
     change: Change,
     hold: Vec<Span>,
+    /// For each chord, whether it holds for good once it arrives.
+    holds: Vec<bool>,
     swell_in: Span,
     swell_out: Span,
     start: usize,
@@ -40,6 +48,8 @@ pub struct Planner {
     chord: usize,
     at: f64,
     first: bool,
+    /// A chord that holds for good has been given: there is no next turn.
+    held: bool,
 }
 
 impl Planner {
@@ -47,6 +57,9 @@ impl Planner {
         Self {
             change: recipe.change.clone(),
             hold: recipe.hold.clone(),
+            holds: (0..recipe.chords.len())
+                .map(|chord| recipe.change.leads_only_back(chord, recipe.chords.len()))
+                .collect(),
             swell_in: recipe.swell_in,
             swell_out: recipe.swell_out,
             start: recipe.start,
@@ -55,6 +68,7 @@ impl Planner {
             chord: recipe.start,
             at: 0.0,
             first: true,
+            held: false,
         }
     }
 
@@ -64,6 +78,7 @@ impl Planner {
         self.chord = self.start;
         self.at = 0.0;
         self.first = true;
+        self.held = false;
     }
 
     fn following(&mut self, chord: usize) -> usize {
@@ -84,16 +99,31 @@ impl Planner {
 impl Iterator for Planner {
     type Item = ChordEvent;
 
-    /// The next chord's turn; it never ends.
+    /// The next chord's turn. It never ends, unless a chord that holds for
+    /// good arrives: that turn is the last, its hold infinite, and nothing
+    /// follows it. A held chord draws no hold and no swell out, which it
+    /// never uses.
     fn next(&mut self) -> Option<ChordEvent> {
+        if self.held {
+            return None;
+        }
         let chord = self.chord;
-        let hold = self.hold[chord].draw(&mut self.random);
+        let holds = self.holds[chord];
+        let hold = if holds {
+            f64::INFINITY
+        } else {
+            self.hold[chord].draw(&mut self.random)
+        };
         let swell_in = if self.first {
             0.0
         } else {
             self.swell_in.draw(&mut self.random).min(hold)
         };
-        let swell_out = self.swell_out.draw(&mut self.random);
+        let swell_out = if holds {
+            0.0
+        } else {
+            self.swell_out.draw(&mut self.random)
+        };
         let event = ChordEvent {
             chord,
             at: self.at,
@@ -101,9 +131,13 @@ impl Iterator for Planner {
             swell_in,
             swell_out,
         };
+        self.first = false;
+        if holds {
+            self.held = true;
+            return Some(event);
+        }
         self.at += hold;
         self.chord = self.following(chord);
-        self.first = false;
         Some(event)
     }
 }
@@ -206,5 +240,58 @@ swell: { in: 10 s, out: 1 s }
         for turn in Planner::new(&long, 2).take(10).skip(1) {
             assert_eq!(turn.swell_in, 2.0);
         }
+    }
+
+    /// One chord, with no `change`: one turn from time 0, already sounding,
+    /// its hold infinite, and nothing after it; a restart gives it again.
+    /// Before, the planner gave the same chord a new turn every `hold`
+    /// (14 s by default), each swelling in over the last.
+    #[test]
+    fn one_chord_holds_for_good() {
+        let one = recipe(
+            "chords: [{ name: E, notes: [E3, F#3] }]\nhold: 6 s\nswell: { in: 2 s, out: 4 s }",
+        );
+        let mut planner = Planner::new(&one, 3);
+        let turns: Vec<ChordEvent> = planner.by_ref().take(5).collect();
+        assert_eq!(turns.len(), 1, "{turns:?}");
+        let turn = turns[0];
+        assert_eq!((turn.chord, turn.at, turn.swell_in), (0, 0.0, 0.0));
+        assert!(turn.hold.is_infinite() && turn.hold > 0.0, "{turn:?}");
+        assert_eq!(planner.next(), None);
+        planner.restart();
+        assert_eq!(planner.take(5).collect::<Vec<_>>(), turns);
+        // A table naming only the chord itself holds as well.
+        let table = recipe("chords: [{ name: E, notes: [E3] }]\nchange: { E: { E: 1 } }");
+        assert_eq!(Planner::new(&table, 1).take(5).count(), 1);
+    }
+
+    /// From D, C always (and E never: a chance of 0); C leads only back to
+    /// itself. D's turn (hold 6 s), then C's at 6 s, swelling in, holding for
+    /// good; nothing after. A chord that can still move on keeps turning.
+    #[test]
+    fn a_chord_whose_chances_lead_only_back_holds_once_it_arrives() {
+        let leading = recipe(
+            "
+chords: [{ name: D, notes: [D3] }, { name: C, notes: [C3] }, { name: E, notes: [E3] }]
+change: { D: { C: 1, E: 0 }, C: { C: 1 }, E: { D: 1 } }
+hold: 6 s
+swell: { in: 2 s, out: 3 s }
+",
+        );
+        let turns: Vec<ChordEvent> = Planner::new(&leading, 4).take(5).collect();
+        assert_eq!(turns.len(), 2, "{turns:?}");
+        assert_eq!((turns[0].chord, turns[0].hold), (0, 6.0));
+        assert_eq!(
+            (turns[1].chord, turns[1].at, turns[1].swell_in),
+            (1, 6.0, 2.0)
+        );
+        assert!(turns[1].hold.is_infinite());
+        let moving = recipe(
+            "
+chords: [{ name: D, notes: [D3] }, { name: C, notes: [C3] }]
+change: { D: { D: 0.5, C: 0.5 }, C: { D: 1 } }
+",
+        );
+        assert_eq!(Planner::new(&moving, 4).take(50).count(), 50);
     }
 }

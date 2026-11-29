@@ -113,6 +113,8 @@ cargo run --release -- scenes/recipe-calm-in-f.yaml --headphones
 cargo run --release -- scenes/recipe-calm-2.yaml --headphones
 cargo run --release -- scenes/recipe-calm-2-spread.yaml --headphones   # its colour, pings and swooshes placed apart
 cargo run --release -- scenes/reference-calm-serene-meditative.yaml --headphones   # the original
+cargo run --release -- scenes/recipe-it-wasnt-always-empty.yaml --headphones   # a pedal on E2, one held chord, bells; a first version
+cargo run --release -- scenes/reference-it-wasnt-always-empty.yaml --headphones   # its original
 ```
 
 The same seed plays the same piece; a scene's `seed:` pins it. To measure it against the

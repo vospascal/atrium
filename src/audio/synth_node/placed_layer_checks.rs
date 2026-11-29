@@ -457,3 +457,100 @@ fn a_layer_gained_while_another_is_placed_is_heard() {
         &placed[..4]
     );
 }
+
+/// A recipe's pedal placed apart, as any layer: a chord with colour over a
+/// pedal on E2 (layers chords, colour, pedal). Placed before the first
+/// block, the own voice and the pedal's voice added up are the unplaced
+/// node's samples within 1e-6 over 10 s; the pedal's voice carries E2 and
+/// the own voice next to none of it (more than 60 dB under).
+#[test]
+fn a_recipes_pedal_placed_apart_is_a_voice_of_its_own() {
+    const PEDAL: usize = 2;
+    let pedalled = || {
+        let recipe = serde_yaml::from_str::<RecipeDef>(
+            "chords: [{ name: D, notes: [D3, A3], colour: [E4] }]\nhold: 100 s\n\
+             pedal: { notes: [E2], level: 9 }\n",
+        )
+        .expect("parses")
+        .resolve()
+        .expect("valid");
+        let mut node = SynthNode::new(
+            Box::new(RecipeSource::new(Vec3::ZERO, &recipe, 1.0, 5)),
+            WHERE,
+        );
+        node.amplitude = 0.3;
+        node.unit_amplitude = 0.003;
+        node
+    };
+    let mut whole = pedalled();
+    let mut placed = pedalled();
+    placed.set_layer_place(PEDAL, pings_at(Vec3::new(-4.0, 0.0, 0.0)));
+    placed.settle_layers();
+    let mut largest: f32 = 0.0;
+    let (mut own_voice, mut pedal_voice) = (Vec::new(), Vec::new());
+    for _ in 0..BLOCKS {
+        let (own, pedal) = render_block_of(&mut placed, PEDAL);
+        for (own, pedal) in own.iter().zip(&pedal) {
+            let expected = whole.next_sample(SAMPLE_RATE);
+            largest = largest.max((own + pedal - expected).abs());
+        }
+        own_voice.extend(own);
+        pedal_voice.extend(pedal);
+    }
+    assert!(largest < 1e-6, "{largest}");
+    let steady = |samples: &[f32]| {
+        crate::synth::test_support::amplitude_at(
+            &samples[(5.0 * SAMPLE_RATE) as usize..],
+            SAMPLE_RATE,
+            82.407,
+        )
+    };
+    let (in_own, in_pedal) = (steady(&own_voice), steady(&pedal_voice));
+    assert!(in_own < 0.001 * in_pedal, "{in_own} {in_pedal}");
+}
+
+/// Each of a recipe's noise layers placed apart, as any layer: a chord with
+/// colour over a pedal, then a hum and an air (layers chords, colour, pedal,
+/// hum, air). Each noise placed alone before the first block: the own voice
+/// and the noise's voice added up are the unplaced node's samples within
+/// 1e-6 over 10 s, and the noise's voice carries power.
+#[test]
+fn a_recipes_noise_layers_placed_apart_are_voices_of_their_own() {
+    let noisy = || {
+        let recipe = serde_yaml::from_str::<RecipeDef>(
+            "chords: [{ name: D, notes: [D3, A3], colour: [E4] }]\nhold: 100 s\n\
+             pedal: { notes: [E2], level: 9 }\n\
+             noise: [{ name: hum, band: 150..260 Hz, level: -10 }, \
+             { name: air, band: 1500..9000 Hz, colour: pink, level: -20 }]\n",
+        )
+        .expect("parses")
+        .resolve()
+        .expect("valid");
+        assert_eq!(recipe.layers(), ["chords", "colour", "pedal", "hum", "air"]);
+        let mut node = SynthNode::new(
+            Box::new(RecipeSource::new(Vec3::ZERO, &recipe, 1.0, 5)),
+            WHERE,
+        );
+        node.amplitude = 0.3;
+        node.unit_amplitude = 0.003;
+        node
+    };
+    for layer in [3, 4] {
+        let mut whole = noisy();
+        let mut placed = noisy();
+        placed.set_layer_place(layer, pings_at(Vec3::new(-4.0, 0.0, 0.0)));
+        placed.settle_layers();
+        let mut largest: f32 = 0.0;
+        let mut noise_power = 0.0f64;
+        for _ in 0..BLOCKS {
+            let (own, noise) = render_block_of(&mut placed, layer);
+            for (own, noise) in own.iter().zip(&noise) {
+                let expected = whole.next_sample(SAMPLE_RATE);
+                largest = largest.max((own + noise - expected).abs());
+                noise_power += (*noise as f64).powi(2);
+            }
+        }
+        assert!(largest < 1e-6, "layer {layer}: {largest}");
+        assert!(noise_power > 0.0, "layer {layer}: its voice is silent");
+    }
+}

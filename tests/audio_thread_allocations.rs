@@ -331,6 +331,10 @@ fn audio_callback_never_touches_the_heap() {
         // And Calm 2 with three of its layers placed apart from the scene
         // file, each heard from a layer voice of its own.
         ("scenes/recipe-calm-2-spread.yaml", None),
+        // A recipe whose one chord holds for good (its planner gives no next
+        // turn), under a pedal, with bells from a list of notes carrying an
+        // inharmonic partial.
+        ("scenes/recipe-it-wasnt-always-empty.yaml", None),
     ] {
         violations.extend(violations_in(path, arc_degrees));
     }

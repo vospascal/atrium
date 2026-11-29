@@ -198,7 +198,7 @@ impl PinkNoise {
 /// band sits only ~16 dB below its low-mid peak.
 #[derive(Clone)]
 pub struct PinkNoiseFull {
-    b: [f32; 7],
+    filter: KelletPinkFilter,
     rng: Rng,
 }
 
@@ -208,17 +208,49 @@ const PINK_FULL_NORM: f32 = 0.062;
 impl PinkNoiseFull {
     pub fn new(seed: u64) -> Self {
         Self {
-            b: [0.0; 7],
+            filter: KelletPinkFilter::default(),
             rng: Rng::new(seed),
         }
     }
 
     #[inline(always)]
     pub fn next_sample(&mut self) -> f32 {
-        let w = self.rng.next_bipolar();
+        self.filter.process(self.rng.next_bipolar()) * PINK_FULL_NORM
+    }
+}
+
+/// Paul Kellet's refined pink filter: white in, −3 dB an octave out. Six
+/// one-poles (poles 0.99886 … 0.55, and −0.7616 shaping the top), the input
+/// itself and the input a sample late, summed. Its coefficients are per
+/// sample, so its response is a function of ω (radians per sample), not of
+/// hertz: its power gain is within −0.02 to +0.04 dB of K/ω (one constant K)
+/// from 40 Hz to 0.45 of the rate at 44.1, 48 and 96 kHz, which is pink at any
+/// of them. Unscaled: [`PinkNoiseFull`] scales it by a constant of its own;
+/// the recipe voice's noise layers by [`KelletPinkFilter::power_gain`].
+#[derive(Clone, Debug, Default)]
+pub struct KelletPinkFilter {
+    b: [f32; 7],
+}
+
+impl KelletPinkFilter {
+    /// The filter's one-poles: (pole, input gain).
+    const SECTIONS: [(f64, f64); 6] = [
+        (0.99886, 0.0555179),
+        (0.99332, 0.0750759),
+        (0.96900, 0.153_852),
+        (0.86650, 0.3104856),
+        (0.55000, 0.5329522),
+        (-0.7616, -0.0168980),
+    ];
+    /// The input's own gain, and the gain of the input a sample late.
+    const DIRECT: f64 = 0.5362;
+    const DELAYED: f64 = 0.115926;
+
+    #[inline(always)]
+    pub fn process(&mut self, w: f32) -> f32 {
         self.b[0] = 0.99886 * self.b[0] + w * 0.0555179;
         self.b[1] = 0.99332 * self.b[1] + w * 0.0750759;
-        self.b[2] = 0.96900 * self.b[2] + w * 0.1538520;
+        self.b[2] = 0.96900 * self.b[2] + w * 0.153_852;
         self.b[3] = 0.86650 * self.b[3] + w * 0.3104856;
         self.b[4] = 0.55000 * self.b[4] + w * 0.5329522;
         self.b[5] = -0.7616 * self.b[5] - w * 0.0168980;
@@ -231,7 +263,24 @@ impl PinkNoiseFull {
             + self.b[6]
             + w * 0.5362;
         self.b[6] = w * 0.115926;
-        out * PINK_FULL_NORM
+        out
+    }
+
+    /// Its power gain |H(e^{jω})|² at `omega` (radians per sample):
+    /// H(z) = Σ gᵢ / (1 − pᵢ z⁻¹) + 0.5362 + 0.115926 z⁻¹.
+    pub fn power_gain(omega: f64) -> f64 {
+        let (cosine, sine) = (omega.cos(), -omega.sin());
+        let (mut real, mut imaginary) =
+            (Self::DIRECT + Self::DELAYED * cosine, Self::DELAYED * sine);
+        for (pole, gain) in Self::SECTIONS {
+            // gain / (1 − pole · e^{−jω}) = gain · conj(d) / |d|².
+            let (denominator_real, denominator_imaginary) = (1.0 - pole * cosine, -pole * sine);
+            let magnitude =
+                denominator_real * denominator_real + denominator_imaginary * denominator_imaginary;
+            real += gain * denominator_real / magnitude;
+            imaginary -= gain * denominator_imaginary / magnitude;
+        }
+        real * real + imaginary * imaginary
     }
 }
 

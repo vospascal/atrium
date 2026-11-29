@@ -12,7 +12,7 @@ use atrium_core::types::Vec3;
 use atrium_recipe::{Recipe, RecipeDef};
 use serde::Deserialize;
 
-use crate::synth::recipe::{layers, RecipeSource};
+use crate::synth::recipe::RecipeSource;
 
 #[derive(Deserialize, Clone, Debug)]
 pub(in crate::config) struct RecipeSynthParams {
@@ -55,15 +55,14 @@ impl RecipeSynthParams {
         ))
     }
 
-    /// The chords and their colour, then pings and swoosh when the recipe has
-    /// them.
+    /// Its layers by key (`Recipe::layers`: the chords and their colour, then
+    /// the pedal, pings and swoosh when the recipe has them, then its noises
+    /// by name), each shown as its key with hyphens as spaces.
     pub(super) fn layers(&self) -> Vec<(String, String)> {
-        let keys = match self.resolved() {
-            Ok(recipe) => layers(&recipe),
-            Err(_) => vec!["chords", "colour"],
-        };
-        keys.iter()
-            .map(|key| (key.to_string(), key.to_string()))
-            .collect()
+        let shown = |key: &str| (key.to_string(), key.replace('-', " "));
+        match self.resolved() {
+            Ok(recipe) => recipe.layers().into_iter().map(shown).collect(),
+            Err(_) => ["chords", "colour"].into_iter().map(shown).collect(),
+        }
     }
 }

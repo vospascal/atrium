@@ -376,11 +376,12 @@ fn a_note_fitting_twice_sounds_in_either_octave() {
     assert!(lower >= 3 && higher >= 3, "{lower} at D4, {higher} at D5");
 }
 
-/// `octave: -20`: just after the strike, 880 Hz stands 20 dB (within 1)
-/// under 440 Hz, both following the strike's envelope; without it the
-/// octave is more than 50 dB under (a pure tone).
+/// `partials: [{ ratio: 2, level: -20 }]`, an octave: just after the
+/// strike, 880 Hz stands 20 dB (within 1) under 440 Hz, both following the
+/// strike's envelope; without it the octave is more than 50 dB under (a
+/// pure tone).
 #[test]
-fn the_octave_sounds_at_its_level_under_the_note() {
+fn an_octave_partial_sounds_at_its_level_under_the_note() {
     let octave_db = |settings: &str| {
         let mut pad = a4_ping(settings);
         let mut mix = only_the_events();
@@ -388,10 +389,231 @@ fn the_octave_sounds_at_its_level_under_the_note() {
         let struck = stretch(&samples, 6.0, 6.5);
         20.0 * (amplitude_at(struck, RATE, 880.0) / amplitude_at(struck, RATE, 440.0)).log10()
     };
-    let with = octave_db(", ring: 2 s, octave: -20");
+    let with = octave_db(", ring: 2 s, partials: [{ ratio: 2, level: -20 }]");
     assert!((with + 20.0).abs() < 1.0, "{with} dB");
     let without = octave_db(", ring: 2 s");
     assert!(without < -50.0, "{without} dB");
+}
+
+/// A struck bar's third mode, `{ ratio: 5.40, level: -31 }`, on A4: just
+/// after the strike, 440 · 5.40 = 2376 Hz stands 31 dB (within 1) under
+/// 440 Hz. It is not a harmonic, so its phase runs on its own across the
+/// note's cycles: were it read as 5.40 times the note's phase, wrapped,
+/// it would jump every cycle and spread into a buzz, not a line.
+#[test]
+fn a_bars_partial_sounds_at_its_level_under_the_note() {
+    let mut pad = a4_ping(", ring: 2 s, partials: [{ ratio: 5.40, level: -31 }]");
+    let mut mix = only_the_events();
+    let samples = render(7.0, RATE, |rate| pad.next_mixed(rate, &mut mix));
+    let struck = stretch(&samples, 6.0, 6.5);
+    let partial_db =
+        20.0 * (amplitude_at(struck, RATE, 2376.0) / amplitude_at(struck, RATE, 440.0)).log10();
+    assert!((partial_db + 31.0).abs() < 1.0, "{partial_db} dB");
+}
+
+/// C8 (4186.0 Hz) with a partial at 5.40 times, 22 604 Hz: under 48 kHz's
+/// Nyquist (24 kHz) it sounds 31 dB (within 1) under the note; over 44.1
+/// kHz's (22 050 Hz) it is silent, where read anyway it would fold to
+/// 44 100 − 22 604 = 21 496 Hz at about −31 dB. Silent there: more than 80
+/// dB under the note at 21 496 Hz.
+#[test]
+fn a_partial_over_the_nyquist_is_silent() {
+    let partial_db = |rate: f32, at: f64| {
+        let mut pad = source(
+            "chords: [{ name: A, notes: [A3] }]\nhold: 100 s\n\
+             voice: { voices: 1, drift: 0, wander: 0, brightness: 0 }\n\
+             pings: [{ notes: [C8], every: 2 s, run: 1, ring: 2 s, level: 0, \
+             partials: [{ ratio: 5.40, level: -31 }] }]",
+            1,
+        );
+        let mut mix = only_the_events();
+        let samples = render(3.0, rate, |rate| pad.next_mixed(rate, &mut mix));
+        let struck = &samples[(2.0 * rate) as usize..(2.5 * rate) as usize];
+        20.0 * (amplitude_at(struck, rate, at) / amplitude_at(struck, rate, 4186.009)).log10()
+    };
+    let heard = partial_db(48_000.0, 4186.009 * 5.40);
+    assert!((heard + 31.0).abs() < 1.0, "{heard} dB at 48 kHz");
+    let folded = partial_db(44_100.0, 44_100.0 - 4186.009 * 5.40);
+    assert!(folded < -80.0, "{folded} dB at 44.1 kHz");
+}
+
+/// A kind of ping with its own notes, `[B4, E5]`, over a chord of D3: twenty
+/// single pings 2 s apart, each 0.3 s to fall 20 dB. Every one strikes B4
+/// (493.88 Hz) or E5 (659.26 Hz), 10 times louder than the other in its
+/// first 0.2 s, both occur, and none takes the chord's note: D4 and D5, where
+/// a range would move D3, stay 40 dB under the strike.
+#[test]
+fn a_ping_from_its_notes_strikes_exactly_one_of_them() {
+    let mut pad = source(
+        "chords: [{ name: D, notes: [D3] }]\nhold: 100 s\n\
+         voice: { voices: 1, drift: 0, wander: 0, brightness: 0 }\n\
+         pings: [{ notes: [B4, E5], every: 2 s, run: 1, ring: 0.3 s, level: 0 }]",
+        1,
+    );
+    let mut mix = only_the_events();
+    let samples = render(42.0, RATE, |rate| pad.next_mixed(rate, &mut mix));
+    let (mut b4_count, mut e5_count) = (0, 0);
+    for strike in 1..=20 {
+        let at = 2.0 * strike as f32;
+        let struck = stretch(&samples, at, at + 0.2);
+        let b4 = amplitude_at(struck, RATE, 493.883);
+        let e5 = amplitude_at(struck, RATE, 659.255);
+        if b4 > 10.0 * e5 {
+            b4_count += 1;
+        } else if e5 > 10.0 * b4 {
+            e5_count += 1;
+        }
+        let chord_note = amplitude_at(struck, RATE, 293.665).max(amplitude_at(struck, RATE, D5));
+        assert!(chord_note < 0.01 * b4.max(e5), "strike {strike}");
+    }
+    assert_eq!(b4_count + e5_count, 20, "{b4_count} B4, {e5_count} E5");
+    assert!(
+        b4_count >= 3 && e5_count >= 3,
+        "{b4_count} B4, {e5_count} E5"
+    );
+}
+
+/// A chord of D#3 (155.56 Hz; no harmonic of it near E2's) under a pedal on
+/// E2 (82.41 Hz), `level: 9`, both one voice of brightness 0, nothing
+/// drifting or wandering: from the piece's fade-in on, E2 stands 9 dB
+/// (within 0.2) over D#3 at their fundamentals. The pedal is at full from
+/// the first sample, under the fade-in every layer shares (a raised cosine
+/// over 4 s, whose square averages 3/8): its stem's RMS over the first 4 s is
+/// √(3/8), −4.26 dB (within 0.1), of its RMS after; the chord's first notes
+/// rise over 1 s more and are quieter still.
+#[test]
+fn the_pedal_sounds_from_the_first_sample_at_its_level() {
+    let yaml = "chords: [{ name: D#, notes: [D#3] }]\nhold: 100 s\n\
+                voice: { voices: 1, drift: 0, wander: 0, brightness: 0 }\n\
+                pedal: { notes: [E2], level: 9, voice: { voices: 1, drift: 0, wander: 0, brightness: 0 } }";
+    let mut pad = source(yaml, 1);
+    let mut mix = LayerMix::untouched();
+    let mut stems = [0.0f32; MOST_LAYERS];
+    let (mut whole, mut pedal) = (Vec::new(), Vec::new());
+    for _ in 0..(9.0 * RATE) as usize {
+        pad.next_stems(RATE, &mut mix, &mut stems);
+        whole.push(stems[..3].iter().sum::<f32>());
+        pedal.push(stems[2]);
+    }
+    let steady = stretch(&whole, 5.0, 9.0);
+    let over_db =
+        20.0 * (amplitude_at(steady, RATE, 82.407) / amplitude_at(steady, RATE, 155.563)).log10();
+    assert!((over_db - 9.0).abs() < 0.2, "{over_db} dB");
+    let fade_db = 20.0
+        * (root_mean_square(stretch(&pedal, 0.0, 4.0))
+            / root_mean_square(stretch(&pedal, 4.0, 8.0)))
+        .log10();
+    assert!((fade_db + 4.26).abs() < 0.1, "{fade_db} dB");
+}
+
+/// Two chords taking turns every 6 s, each swelling in and out over 1 s,
+/// over a pedal on E2: the pedal's level, every second from 5 to 20 s
+/// (through two changes), stays within 0.1 dB: it does not turn with them.
+#[test]
+fn the_pedal_does_not_swell_with_the_chords() {
+    let mut pad = source(
+        "chords: [{ name: low, notes: [A3] }, { name: high, notes: [D5] }]\n\
+         change: alternate\nhold: 6 s\nswell: { in: 1 s, out: 1 s }\n\
+         voice: { voices: 1, drift: 0, wander: 0, brightness: 0 }\n\
+         pedal: { notes: [E2], level: 9, voice: { voices: 1, drift: 0, wander: 0, brightness: 0 } }",
+        1,
+    );
+    let samples = render(20.0, RATE, |rate| pad.next_sample(rate));
+    let levels: Vec<f64> = (5..20)
+        .map(|second| {
+            let window = stretch(&samples, second as f32, second as f32 + 1.0);
+            20.0 * amplitude_at(window, RATE, 82.407).log10()
+        })
+        .collect();
+    let loudest = levels.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let quietest = levels.iter().cloned().fold(f64::INFINITY, f64::min);
+    assert!(loudest - quietest < 0.1, "{levels:?}");
+}
+
+/// One chord, A3, `hold: 6 s`, `swell: { in: 2 s, out: 4 s }`: it holds for
+/// good, so its level every half second from 5 to 30 s stays within 0.1 dB.
+/// Before, the planner gave the same chord a new turn every 6 s, swelling in
+/// over 2 s with fresh phases while the last swelled out over 4: the level
+/// moved by several dB at every hold (at 6, 12, 18 s, ...).
+#[test]
+fn a_held_chord_does_not_dip_at_its_hold() {
+    let mut pad = source(
+        "chords: [{ name: A, notes: [A3] }]\nhold: 6 s\nswell: { in: 2 s, out: 4 s }\n\
+         voice: { voices: 1, drift: 0, wander: 0, brightness: 0 }",
+        1,
+    );
+    let samples = render(30.0, RATE, |rate| pad.next_sample(rate));
+    let levels: Vec<f64> = (10..60)
+        .map(|half| {
+            let from = half as f32 * 0.5;
+            20.0 * root_mean_square(stretch(&samples, from, from + 0.5)).log10()
+        })
+        .collect();
+    let loudest = levels.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let quietest = levels.iter().cloned().fold(f64::INFINITY, f64::min);
+    assert!(loudest - quietest < 0.1, "{levels:?}");
+}
+
+/// A recipe with a pedal, pings and a swoosh has five layers, the pedal the
+/// third (`layers`), and hands each over as its own stem: the pedal's stem
+/// holds E2 and the chords' none of it (more than 60 dB under), and the
+/// stems add up to `next_mixed` bit for bit.
+#[test]
+fn the_pedal_is_its_own_layer_and_stem() {
+    let yaml = "chords: [{ name: D, notes: [D3, A3], colour: [E4] }]\nhold: 100 s\n\
+                voice: { voices: 1, drift: 0, wander: 0, brightness: 0 }\n\
+                pedal: { notes: [E2], level: 9 }\n\
+                pings: [{ every: 1 s }]\nswoosh: { every: 1 s, rise: 0.3 s, fall: 0.3 s }\n";
+    assert_eq!(
+        recipe(yaml).layers(),
+        ["chords", "colour", "pedal", "pings", "swoosh"]
+    );
+    let mut stemmed = source(yaml, 5);
+    let mut whole = source(yaml, 5);
+    assert_eq!(stemmed.layer_count(), 5);
+    let mut stem_mix = LayerMix::untouched();
+    let mut whole_mix = LayerMix::untouched();
+    let mut stems = [0.0f32; MOST_LAYERS];
+    let (mut chords, mut pedal) = (Vec::new(), Vec::new());
+    for _ in 0..(8.0 * RATE) as usize {
+        stemmed.next_stems(RATE, &mut stem_mix, &mut stems);
+        let added = stems[..5].iter().fold(0.0f32, |sum, stem| sum + stem);
+        assert_eq!(
+            added.to_bits(),
+            whole.next_mixed(RATE, &mut whole_mix).to_bits()
+        );
+        chords.push(stems[CHORDS_LAYER]);
+        pedal.push(stems[2]);
+    }
+    let in_pedal = amplitude_at(stretch(&pedal, 4.0, 8.0), RATE, 82.407);
+    let in_chords = amplitude_at(stretch(&chords, 4.0, 8.0), RATE, 82.407);
+    assert!(in_chords < 0.001 * in_pedal, "{in_chords} {in_pedal}");
+}
+
+/// A pedal added to a recipe leaves its chords as they were: with the pedal
+/// muted, the same seed gives the same samples as the recipe without it.
+#[test]
+fn a_pedal_leaves_the_chords_as_they_were() {
+    let chords = "chords: [{ name: D, notes: [D3, A3] }]\nhold: 10 s\n";
+    let mut plain = source(chords, 3);
+    let mut pedalled = source(&format!("{chords}pedal: {{ notes: [D2] }}\n"), 3);
+    let mut mix = LayerMix::untouched();
+    mix.set(
+        2,
+        LayerSetting {
+            mute: true,
+            ..LayerSetting::UNTOUCHED
+        },
+    );
+    mix.settle();
+    let a = render(12.0, RATE, |rate| plain.next_sample(rate));
+    let b = render(12.0, RATE, |rate| pedalled.next_mixed(rate, &mut mix));
+    let largest = a
+        .iter()
+        .zip(&b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0f32, f32::max);
+    assert!(largest < 1e-6, "{largest}");
 }
 
 /// A strike falling 20 dB in 0.3 s and `tail: { level: -12, ring: 8 s,
@@ -509,4 +731,262 @@ fn its_stems_add_up_to_the_whole() {
         }
     }
     assert!(powers.iter().all(|&power| power > 0.0), "{powers:?}");
+}
+
+/// A chord under one noise layer, `noise`, written as YAML's flow list
+/// items; the chord muted in [`only_the_events`].
+fn noisy(noise: &str) -> RecipeSource {
+    source(
+        &format!("chords: [{{ name: D, notes: [D3] }}]\nhold: 100 s\nnoise: [{noise}]"),
+        1,
+    )
+}
+
+/// The noise layers' stems alone (the chords and colour muted), from 5 s
+/// (after the piece's 4 s fade-in) to `seconds`.
+fn noise_alone(noise: &str, seconds: f32) -> Vec<f32> {
+    let mut pad = noisy(noise);
+    let mut mix = only_the_events();
+    let samples = render(seconds, RATE, |rate| pad.next_mixed(rate, &mut mix));
+    samples[(5.0 * RATE) as usize..].to_vec()
+}
+
+/// A level against one chord note at full, as an RMS: its peak amplitude,
+/// `VOICE_AMPLITUDE`, times 10^(level/20).
+fn decibels_against_a_chord_note(power: f64) -> f64 {
+    10.0 * (power / (VOICE_AMPLITUDE as f64).powi(2)).log10()
+}
+
+/// White noise in 500–2000 Hz, `level: -6`. Its scale makes the colour's
+/// power between the edges 10^(−6/10) of a chord note's peak amplitude
+/// squared. Through the band's two fourth-order Butterworths, worked out
+/// from their digital responses: the layer's whole RMS is the level +0.11 dB
+/// (the skirts outside the edges give back a little more than the corners
+/// take inside them), and between the edges it is the level −0.62 dB. Over
+/// 20 s each reading has a spread of about 0.02 dB; within 0.2 dB of both,
+/// so within 0.5 dB of the level.
+#[test]
+fn a_white_noise_layer_sounds_at_its_level() {
+    let samples = noise_alone(
+        "{ name: hiss, band: 500..2000 Hz, colour: white, level: -6 }",
+        25.0,
+    );
+    let whole = decibels_against_a_chord_note(root_mean_square(&samples).powi(2));
+    assert!((whole - (-6.0 + 0.11)).abs() < 0.2, "{whole} dB");
+    let spectrum = crate::synth::test_support::averaged_power_spectrum(&samples);
+    let all = crate::synth::test_support::band_power(&spectrum, RATE, 0.0, RATE / 2.0);
+    let inside = crate::synth::test_support::band_power(&spectrum, RATE, 500.0, 2000.0);
+    let between_the_edges = whole + 10.0 * (inside / all).log10();
+    assert!(
+        (between_the_edges - (-6.0 - 0.62)).abs() < 0.2,
+        "{between_the_edges} dB"
+    );
+}
+
+/// The band's edges are fourth-order Butterworths: an analogue one is
+/// 10 · log10(1 / (1 + 2⁸)) = −24.1 dB an octave beyond its corner. Digital
+/// (the bilinear map, corners prewarped), for white noise in 500–2000 Hz at
+/// 48 kHz: at 250 Hz −24.08 dB and at 4 kHz −24.67 dB against 1 kHz (where
+/// both edges together take 0.03 dB). Measured as power per hertz over
+/// ±4 % around each, within 1.5 dB of −24.1, and so at least 21 dB down.
+#[test]
+fn a_noise_layers_skirts_fall_twenty_four_decibels_an_octave() {
+    let samples = noise_alone("{ name: hiss, band: 500..2000 Hz, level: 0 }", 35.0);
+    let spectrum = crate::synth::test_support::averaged_power_spectrum(&samples);
+    let density = |hertz: f32| {
+        crate::synth::test_support::band_density_db(&spectrum, RATE, 0.96 * hertz, 1.04 * hertz)
+    };
+    let middle = density(1000.0);
+    for hertz in [250.0, 4000.0] {
+        let down = density(hertz) - middle;
+        assert!((down + 24.1).abs() < 1.5, "{down} dB at {hertz} Hz");
+        assert!(down < -21.0, "{down} dB at {hertz} Hz");
+    }
+}
+
+/// The power of each third octave from 315 Hz to 2 kHz (centres
+/// 1000 · 2^(k/3)), as power per hertz times its width.
+fn third_octaves(samples: &[f32]) -> Vec<f64> {
+    let spectrum = crate::synth::test_support::averaged_power_spectrum(samples);
+    (-5..=3)
+        .map(|step| {
+            let centre = 1000.0 * 2f32.powf(step as f32 / 3.0);
+            let (low, high) = (
+                centre * 2f32.powf(-1.0 / 6.0),
+                centre * 2f32.powf(1.0 / 6.0),
+            );
+            crate::synth::test_support::band_density_db(&spectrum, RATE, low, high)
+                + 10.0 * ((high - low) as f64).log10()
+        })
+        .collect()
+}
+
+/// Pink noise in 200–3200 Hz: Kellet's filter is within 0.04 dB of 1/f, so
+/// every third octave from 315 Hz to 2 kHz holds the same power; through the
+/// edges' digital responses the nine are within −0.09 to +0.05 dB of their
+/// mean. Measured within 1.5 dB of it.
+#[test]
+fn a_pink_noise_layer_is_flat_in_third_octaves() {
+    let samples = noise_alone("{ name: air, band: 200..3200 Hz, colour: pink }", 25.0);
+    let thirds = third_octaves(&samples);
+    let mean = thirds.iter().sum::<f64>() / thirds.len() as f64;
+    for (step, third) in thirds.iter().enumerate() {
+        assert!(
+            (third - mean).abs() < 1.5,
+            "third {step}: {third} against {mean}"
+        );
+    }
+}
+
+/// Brown noise in 200–3200 Hz falls 6 dB an octave: its tilt, a one-pole
+/// with its corner an octave under the band (100 Hz), gives power per hertz
+/// ∝ 1 / (1 + (f/100)²), whose least-squares slope over the third octaves
+/// from 315 Hz to 2 kHz is −5.87 dB an octave. Measured within 1 dB of −6.
+/// White in the same band is flat (0 within 0.5 dB an octave).
+#[test]
+fn a_brown_noise_layer_falls_six_decibels_an_octave() {
+    let slope = |colour: &str| {
+        let samples = noise_alone(
+            &format!("{{ name: deep, band: 200..3200 Hz, colour: {colour} }}"),
+            25.0,
+        );
+        let spectrum = crate::synth::test_support::averaged_power_spectrum(&samples);
+        crate::synth::test_support::spectral_slope_db_per_octave(&spectrum, RATE, 281.0, 2245.0)
+    };
+    let brown = slope("brown");
+    assert!((brown + 6.0).abs() < 1.0, "brown {brown} dB an octave");
+    let white = slope("white");
+    assert!(white.abs() < 0.5, "white {white} dB an octave");
+}
+
+/// White, pink and brown in 500–2000 Hz at the same level hold the same
+/// power between the edges: worked out through the edges' digital
+/// responses, −0.62, −0.60 and −0.60 dB under the level. Measured within
+/// 0.5 dB of each other.
+#[test]
+fn the_three_colours_have_the_same_band_level() {
+    let inside = |colour: &str| {
+        let samples = noise_alone(
+            &format!("{{ name: hiss, band: 500..2000 Hz, colour: {colour}, level: -10 }}"),
+            25.0,
+        );
+        let spectrum = crate::synth::test_support::averaged_power_spectrum(&samples);
+        let all = crate::synth::test_support::band_power(&spectrum, RATE, 0.0, RATE / 2.0);
+        let between = crate::synth::test_support::band_power(&spectrum, RATE, 500.0, 2000.0);
+        decibels_against_a_chord_note(root_mean_square(&samples).powi(2))
+            + 10.0 * (between / all).log10()
+    };
+    let levels = [inside("white"), inside("pink"), inside("brown")];
+    let loudest = levels.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let quietest = levels.iter().cloned().fold(f64::INFINITY, f64::min);
+    assert!(loudest - quietest < 0.5, "{levels:?}");
+}
+
+/// The scale by hand. White in 500–2000 Hz at 48 kHz: uniform noise's power
+/// 1/3 spread over 24 kHz, of which the band holds 1500 Hz, so scale² =
+/// 3 · 24000 / 1500 = 48. Pink: P · ln(ω_high / ω_low) with P read at the
+/// band's middle against the filter's power gain integrated over the band
+/// (trapezoids, 20 000 of them): within 0.05 dB, for the hum's band, the
+/// air's and 20 Hz–20 kHz, at 44.1, 48 and 96 kHz.
+#[test]
+fn the_noise_scale_is_the_band_share_worked_out_by_hand() {
+    let white = noise_scale(NoiseColour::White, 500.0, 2000.0, 48_000.0);
+    assert!((white * white - 48.0).abs() < 1e-9, "{}", white * white);
+    for rate in [44_100.0, 48_000.0, 96_000.0] {
+        for (low, high) in [(150.0, 260.0), (1500.0, 9000.0), (20.0, 20_000.0)] {
+            let top = f64::min(high, 0.45 * rate);
+            let (omega_low, omega_high) = (
+                std::f64::consts::TAU * low / rate,
+                std::f64::consts::TAU * top / rate,
+            );
+            let steps = 20_000;
+            let width = (omega_high - omega_low) / steps as f64;
+            let integral: f64 = (0..=steps)
+                .map(|step| {
+                    let ends = if step == 0 || step == steps { 0.5 } else { 1.0 };
+                    ends * KelletPinkFilter::power_gain(omega_low + step as f64 * width)
+                })
+                .sum::<f64>()
+                * width;
+            let exact = (3.0 * std::f64::consts::PI / integral).sqrt();
+            let scale = noise_scale(NoiseColour::Pink, low, high, rate);
+            let off = 20.0 * (scale / exact).log10();
+            assert!(off.abs() < 0.05, "{low}..{high} Hz at {rate}: {off} dB");
+        }
+    }
+}
+
+/// A recipe with pings, a swoosh and two noise layers: the noises are the
+/// last two layers, keyed by their names (`Recipe::layers`), each its own
+/// stem; the stems add up to `next_mixed` bit for bit; the hum's stem holds
+/// its band (150–260 Hz more than 100 times 1–4 kHz) and the air's its own
+/// (1.5–9 kHz more than 100 times 150–260 Hz).
+#[test]
+fn a_noise_layer_is_its_own_layer_and_stem() {
+    let yaml = "chords: [{ name: D, notes: [D3, A3], colour: [E4] }]\nhold: 100 s\n\
+                pings: [{ every: 1 s }]\nswoosh: { every: 1 s, rise: 0.3 s, fall: 0.3 s }\n\
+                noise:\n\
+                - { name: hum, band: 150..260 Hz, level: -20 }\n\
+                - { name: air, band: 1500..9000 Hz, colour: pink, level: -30 }\n";
+    assert_eq!(
+        recipe(yaml).layers(),
+        ["chords", "colour", "pings", "swoosh", "hum", "air"]
+    );
+    let mut stemmed = source(yaml, 5);
+    let mut whole = source(yaml, 5);
+    assert_eq!(stemmed.layer_count(), 6);
+    let mut stem_mix = LayerMix::untouched();
+    let mut whole_mix = LayerMix::untouched();
+    let mut stems = [0.0f32; MOST_LAYERS];
+    let (mut hum, mut air) = (Vec::new(), Vec::new());
+    for _ in 0..(8.0 * RATE) as usize {
+        stemmed.next_stems(RATE, &mut stem_mix, &mut stems);
+        let added = stems[..6].iter().fold(0.0f32, |sum, stem| sum + stem);
+        assert_eq!(
+            added.to_bits(),
+            whole.next_mixed(RATE, &mut whole_mix).to_bits()
+        );
+        hum.push(stems[4]);
+        air.push(stems[5]);
+    }
+    let power = |samples: &[f32], low, high| {
+        let spectrum =
+            crate::synth::test_support::averaged_power_spectrum(stretch(samples, 4.0, 8.0));
+        crate::synth::test_support::band_power(&spectrum, RATE, low, high)
+    };
+    assert!(power(&hum, 150.0, 260.0) > 100.0 * power(&hum, 1000.0, 4000.0));
+    assert!(power(&air, 1500.0, 9000.0) > 100.0 * power(&air, 150.0, 260.0));
+}
+
+/// Noise layers added to a recipe leave everything else as it was: its
+/// chords, pings and swoosh, sample for sample with the noises muted. Each
+/// noise has a stream of its own.
+#[test]
+fn noise_layers_leave_the_chords_as_they_were() {
+    let rest = "chords: [{ name: D, notes: [D3, A3] }]\nhold: 10 s\n\
+                pings: [{}]\nswoosh: { every: 1 s }\n";
+    let mut plain = source(rest, 3);
+    let mut noisy = source(
+        &format!(
+            "{rest}noise: [{{ name: hum, band: 150..260 Hz }}, \
+             {{ name: air, band: 1500..9000 Hz, colour: pink }}]\n"
+        ),
+        3,
+    );
+    let mut mix = LayerMix::untouched();
+    let muted = LayerSetting {
+        mute: true,
+        ..LayerSetting::UNTOUCHED
+    };
+    mix.set(4, muted);
+    mix.set(5, muted);
+    mix.settle();
+    let a = render(12.0, RATE, |rate| plain.next_sample(rate));
+    let b = render(12.0, RATE, |rate| noisy.next_mixed(rate, &mut mix));
+    let largest = a
+        .iter()
+        .zip(&b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0f32, f32::max);
+    assert!(largest < 1e-6, "{largest}");
 }

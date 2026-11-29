@@ -9,27 +9,50 @@
 //! Measured properly after that (`crates/recipe/README.md`, after round 6),
 //! the clip's tings keep a beat (0.857 s, in phrases of four), carry their
 //! octave and linger in a wavering tail, and its swooshes fall 6 dB an
-//! octave up to 17.8 kHz: a kind of ping may say so (`beat`, `octave`,
-//! `tail`) and a swoosh its `colour`. Each is optional; left out, a ping is
-//! as it was.
+//! octave up to 17.8 kHz: a kind of ping may say so (`beat`, `partials`,
+//! `tail`) and a swoosh its `colour`. The bells of "it wasn't always empty"
+//! are notes of the scale whatever the pad holds, each carrying a struck
+//! bar's 5.40 mode: a kind of ping may give its `notes` in place of a range.
+//! Each is optional; left out, a ping is as it was.
 //!
 //! Decided here from a seed, like the chords; the engine's voice picks the
-//! note from the chord sounding at the ping's time and makes the sound.
+//! note (from the chord sounding at the ping's time, or from the kind's
+//! notes) and makes the sound.
 
 use serde::Deserialize;
 
+use crate::api::{refuse_unknown, Unknown};
+use crate::noise::NoiseColour;
 use crate::note;
 use crate::random::Random;
 use crate::span::{Span, SpanDef};
 use crate::RecipeError;
 
+/// The most notes a kind of ping's `notes` may list, a note written twice
+/// counted twice: what [`Pings`] holds room for, inline, so the engine's
+/// voice copies a kind without allocating. The bells of "it wasn't always
+/// empty" need eleven (B4 twice); sixteen leave room for two octaves of a
+/// scale with a few doubled.
+pub const MOST_PING_NOTES: usize = 16;
+
+/// The most partials a kind of ping may carry. A struck bar's audible modes
+/// above its note are three (2.756, 5.404 and 8.933 times; the fourth, at
+/// 13.34 times, lies above 6 kHz for any note from B4 up), and an octave
+/// makes four. Each costs every ringing ping a sine read per sample.
+pub const MOST_PARTIALS: usize = 4;
+
 /// One kind of ping; a recipe may have several (`pings: [{...}, {...}]`).
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct PingsDef {
     /// The lowest and highest note a ping may sound (`[E4, D5]`): the
-    /// chord's note is moved by octaves into it.
+    /// chord's note is moved by octaves into it. E4 to D5 when neither this
+    /// nor `notes` is given.
     #[serde(default)]
     range: Option<[String; 2]>,
+    /// The notes a ping takes, exactly, in place of a chord note moved into
+    /// a range: `[B4, B4, E5, F#5]`, a note written twice twice as likely.
+    #[serde(default)]
+    notes: Option<Vec<String>>,
     /// From one run to the next (s, or beats when there is a beat).
     #[serde(default)]
     every: Option<SpanDef>,
@@ -46,16 +69,32 @@ pub(crate) struct PingsDef {
     /// How long a ping takes to fall 20 dB (s).
     #[serde(default)]
     ring: Option<SpanDef>,
-    /// Its peak against one chord note at full (dB).
+    /// Its peak against one chord note at full (dB): a number, or a range
+    /// drawn anew for each ping (`-34..-26 dB`), so struck notes differ in
+    /// how hard they are struck.
     #[serde(default)]
-    level: Option<f64>,
-    /// Its second harmonic against its note (dB). None when left out: a pure
-    /// tone.
+    level: Option<SpanDef>,
+    /// Sines over the note, following the strike: `[{ ratio: 5.40, level:
+    /// -31 }]`. None when left out: a pure tone.
     #[serde(default)]
-    octave: Option<f64>,
+    partials: Vec<PartialDef>,
     /// What lingers after the strike. None when left out.
     #[serde(default)]
     tail: Option<TailDef>,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+/// `{ ratio: 5.40, level: -31 }`: a sine at `ratio` times the note, `level`
+/// dB under the strike's fundamental. Both must be given.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+struct PartialDef {
+    #[serde(default)]
+    ratio: Option<f64>,
+    #[serde(default)]
+    level: Option<f64>,
+    #[serde(flatten)]
+    unknown: Unknown,
 }
 
 /// `tail: { level: -12, ring: 6..10 s, detune: 8 cents }`; what is left out
@@ -71,6 +110,8 @@ struct TailDef {
     /// How far apart its two voices are (cents): they beat, so it wavers.
     #[serde(default)]
     detune: Option<SpanDef>,
+    #[serde(flatten)]
+    unknown: Unknown,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -84,13 +125,53 @@ pub(crate) struct SwooshDef {
     /// The band its noise fills: `1500..4000 Hz`.
     #[serde(default)]
     band: Option<SpanDef>,
-    /// `white` (flat across the band) or `brown` (falling 6 dB an octave
-    /// across it). White when left out.
+    /// `white` (flat across the band), `pink` (falling 3 dB an octave) or
+    /// `brown` (falling 6 dB an octave). White when left out.
     #[serde(default)]
     colour: Option<String>,
     /// Its peak against one chord note at full (dB).
     #[serde(default)]
     level: Option<f64>,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+/// The notes a kind of ping may strike.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PingNotes {
+    /// A note of the chord sounding, moved by octaves into
+    /// `low_hertz..=high_hertz`.
+    Range { low_hertz: f64, high_hertz: f64 },
+    /// One of these exactly, whatever the chord.
+    List(NoteList),
+}
+
+/// A kind of ping's own notes (Hz), in the order written, a note written
+/// twice held twice.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoteList {
+    hertz: [f64; MOST_PING_NOTES],
+    count: usize,
+}
+
+impl NoteList {
+    /// The note a ping's [`PingEvent::choice`] (0 to 1) takes: each place in
+    /// the list an equal share of the choice, so a note written twice is
+    /// twice as likely as one written once.
+    pub fn pick(&self, choice: f64) -> f64 {
+        let place = ((choice * self.count as f64) as usize).min(self.count - 1);
+        self.hertz[place]
+    }
+}
+
+/// A sine over a ping's note, following its strike.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Partial {
+    /// Its frequency against the note's, above 0.
+    pub ratio: f64,
+    /// Its peak against the strike's fundamental (dB), at most 0.
+    pub level_db: f64,
 }
 
 /// One kind of ping, ready to plan.
@@ -99,20 +180,28 @@ pub(crate) struct SwooshDef {
 pub struct Pings {
     /// Its place in the recipe's list: each kind plans from its own seed.
     kind: usize,
-    pub low_hertz: f64,
-    pub high_hertz: f64,
+    pub notes: PingNotes,
     /// From one run to the next (s; written in beats, already in seconds).
     pub every: Span,
     pub run: Span,
     /// From one ping of a run to the next (s; as `every`).
     pub gap: Span,
     pub ring: Span,
-    pub level_db: f64,
+    /// Its peak against one chord note at full (dB), drawn per ping into
+    /// [`PingEvent::level_db`].
+    pub level: Span,
     /// The beat every strike falls on (s), counted from time 0.
     pub beat_seconds: Option<f64>,
-    /// Its second harmonic against its note (dB); None for a pure tone.
-    pub octave_db: Option<f64>,
+    partials: [Partial; MOST_PARTIALS],
+    partial_count: usize,
     pub tail: Option<Tail>,
+}
+
+impl Pings {
+    /// The sines over its note, following the strike; none for a pure tone.
+    pub fn partials(&self) -> &[Partial] {
+        &self.partials[..self.partial_count]
+    }
 }
 
 /// What lingers after a ping's strike: two equal sines, on the note and
@@ -129,16 +218,6 @@ pub struct Tail {
     pub detune_cents: f64,
 }
 
-/// The colour of a swoosh's noise within its band.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SwooshColour {
-    /// Flat: as much power in every hertz of the band.
-    #[default]
-    White,
-    /// Falling 6 dB an octave (power per hertz as 1/f²) across the band.
-    Brown,
-}
-
 /// Swooshes, ready to plan.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -148,7 +227,7 @@ pub struct Swoosh {
     pub fall: Span,
     pub low_hertz: f64,
     pub high_hertz: f64,
-    pub colour: SwooshColour,
+    pub colour: NoiseColour,
     pub level_db: f64,
 }
 
@@ -174,7 +253,21 @@ fn span(
     Ok(span)
 }
 
-fn level(value: Option<f64>, field: &str, default: f64) -> Result<f64, RecipeError> {
+/// A level as written (dB), fixed or a range, checked as [`level`] is: at
+/// most +12.
+fn level_span(def: &Option<SpanDef>, field: &str, default: f64) -> Result<Span, RecipeError> {
+    let span = match def {
+        Some(def) => def.resolve(field, "dB", f64::NEG_INFINITY)?,
+        None => Span::fixed(default),
+    };
+    if span.high > 12.0 {
+        return Err(RecipeError::new(field, "is a level in dB, at most +12"));
+    }
+    Ok(span)
+}
+
+/// A level as written (dB), checked: finite, at most +12.
+pub(crate) fn level(value: Option<f64>, field: &str, default: f64) -> Result<f64, RecipeError> {
     let level = value.unwrap_or(default);
     if !level.is_finite() || level > 12.0 {
         return Err(RecipeError::new(field, "is a level in dB, at most +12"));
@@ -223,6 +316,7 @@ fn time_between(
 
 impl TailDef {
     fn resolve(&self, field: &str) -> Result<Tail, RecipeError> {
+        refuse_unknown(&self.unknown, field)?;
         let level_db = self.level.unwrap_or(-12.0);
         if !level_db.is_finite() || level_db > 0.0 {
             return Err(RecipeError::new(
@@ -242,25 +336,101 @@ impl TailDef {
     }
 }
 
+impl PartialDef {
+    fn resolve(&self, field: &str) -> Result<Partial, RecipeError> {
+        refuse_unknown(&self.unknown, field)?;
+        let ratio = self
+            .ratio
+            .ok_or_else(|| RecipeError::new(format!("{field}.ratio"), "is needed"))?;
+        if !ratio.is_finite() || ratio <= 0.0 {
+            return Err(RecipeError::new(
+                format!("{field}.ratio"),
+                "is a finite number above 0: the partial's frequency against the note's",
+            ));
+        }
+        let level_db = self
+            .level
+            .ok_or_else(|| RecipeError::new(format!("{field}.level"), "is needed"))?;
+        if !level_db.is_finite() || level_db > 0.0 {
+            return Err(RecipeError::new(
+                format!("{field}.level"),
+                "is a level in dB under the strike's fundamental, at most 0",
+            ));
+        }
+        Ok(Partial { ratio, level_db })
+    }
+}
+
 impl PingsDef {
+    /// The notes a ping of this kind takes: its `notes`, or its `range`, or
+    /// E4 to D5.
+    fn notes(&self, a4: f64, field: &dyn Fn(&str) -> String) -> Result<PingNotes, RecipeError> {
+        match (&self.notes, &self.range) {
+            (Some(_), Some(_)) => Err(RecipeError::new(
+                field("notes"),
+                "a kind of ping takes `notes` or a `range`, not both",
+            )),
+            (Some(written), None) => {
+                if written.is_empty() {
+                    return Err(RecipeError::new(field("notes"), "needs at least one note"));
+                }
+                if written.len() > MOST_PING_NOTES {
+                    return Err(RecipeError::new(
+                        field("notes"),
+                        format!("has {} notes; at most {MOST_PING_NOTES}", written.len()),
+                    ));
+                }
+                let mut hertz = [0.0; MOST_PING_NOTES];
+                for (at, text) in written.iter().enumerate() {
+                    hertz[at] = note::frequency(text, a4, &format!("{}[{at}]", field("notes")))?;
+                }
+                Ok(PingNotes::List(NoteList {
+                    hertz,
+                    count: written.len(),
+                }))
+            }
+            (None, range) => {
+                let (low_hertz, high_hertz) = match range {
+                    Some([low, high]) => (
+                        note::frequency(low, a4, &format!("{}[0]", field("range")))?,
+                        note::frequency(high, a4, &format!("{}[1]", field("range")))?,
+                    ),
+                    None => (
+                        note::frequency("E4", a4, &field("range"))?,
+                        note::frequency("D5", a4, &field("range"))?,
+                    ),
+                };
+                if low_hertz >= high_hertz {
+                    return Err(RecipeError::new(
+                        field("range"),
+                        "runs from a low note to a higher one",
+                    ));
+                }
+                Ok(PingNotes::Range {
+                    low_hertz,
+                    high_hertz,
+                })
+            }
+        }
+    }
+
     /// The `kind`th in the recipe's list of pings.
     pub(crate) fn resolve(&self, a4: f64, kind: usize) -> Result<Pings, RecipeError> {
         let field = |name: &str| format!("pings[{kind}].{name}");
-        let (low_hertz, high_hertz) = match &self.range {
-            Some([low, high]) => (
-                note::frequency(low, a4, &format!("{}[0]", field("range")))?,
-                note::frequency(high, a4, &format!("{}[1]", field("range")))?,
-            ),
-            None => (
-                note::frequency("E4", a4, &field("range"))?,
-                note::frequency("D5", a4, &field("range"))?,
-            ),
-        };
-        if low_hertz >= high_hertz {
+        refuse_unknown(&self.unknown, &format!("pings[{kind}]"))?;
+        let notes = self.notes(a4, &field)?;
+        if self.partials.len() > MOST_PARTIALS {
             return Err(RecipeError::new(
-                field("range"),
-                "runs from a low note to a higher one",
+                field("partials"),
+                format!(
+                    "has {} partials; at most {MOST_PARTIALS}",
+                    self.partials.len()
+                ),
             ));
+        }
+        let mut partials = [Partial::default(); MOST_PARTIALS];
+        for (at, partial) in self.partials.iter().enumerate() {
+            partials[at] = partial.resolve(&format!("{}[{at}]", field("partials")))?;
         }
         let run = span(&self.run, &field("run"), "", (1.0, 1.0))?;
         if run.low < 1.0 {
@@ -278,18 +448,15 @@ impl PingsDef {
         };
         Ok(Pings {
             kind,
-            low_hertz,
-            high_hertz,
+            notes,
             every: time_between(&self.every, &field("every"), (5.0, 12.0), beat_seconds)?,
             run,
             gap: time_between(&self.gap, &field("gap"), (1.0, 3.0), beat_seconds)?,
             ring: span(&self.ring, &field("ring"), "s", (1.0, 3.0))?,
-            level_db: level(self.level, &field("level"), -6.0)?,
+            level: level_span(&self.level, &field("level"), -6.0)?,
             beat_seconds,
-            octave_db: self
-                .octave
-                .map(|octave| level(Some(octave), &field("octave"), 0.0))
-                .transpose()?,
+            partials,
+            partial_count: self.partials.len(),
             tail: self
                 .tail
                 .as_ref()
@@ -301,6 +468,7 @@ impl PingsDef {
 
 impl SwooshDef {
     pub(crate) fn resolve(&self) -> Result<Swoosh, RecipeError> {
+        refuse_unknown(&self.unknown, "swoosh")?;
         let band = span(&self.band, "swoosh.band", "Hz", (1500.0, 4000.0))?;
         if band.low < 20.0 || band.low >= band.high {
             return Err(RecipeError::new(
@@ -308,16 +476,7 @@ impl SwooshDef {
                 "runs from at least 20 Hz up to a higher frequency, such as `1500..4000 Hz`",
             ));
         }
-        let colour = match self.colour.as_deref().map(str::trim) {
-            None | Some("white") => SwooshColour::White,
-            Some("brown") => SwooshColour::Brown,
-            Some(other) => {
-                return Err(RecipeError::new(
-                    "swoosh.colour",
-                    format!("`{other}` is not `white` or `brown`"),
-                ))
-            }
-        };
+        let colour = NoiseColour::read(self.colour.as_deref(), "swoosh.colour")?;
         Ok(Swoosh {
             every: span(&self.every, "swoosh.every", "s", (15.0, 40.0))?,
             rise: span(&self.rise, "swoosh.rise", "s", (1.5, 5.5))?,
@@ -336,16 +495,21 @@ impl SwooshDef {
 pub struct PingEvent {
     /// When it strikes (s from the start).
     pub at: f64,
-    /// Which of the sounding chord's notes, as a share from 0 to 1 of them.
+    /// Which of the sounding chord's notes, or of the kind's own `notes`
+    /// ([`NoteList::pick`]), as a share from 0 to 1 of them.
     pub choice: f64,
     /// Which octave of that note, as a share from 0 to 1 of the octaves in
-    /// which it fits the kind's range. Drawn only when the range spans an
-    /// octave or more (so a note can fit twice); 0 otherwise.
+    /// which it fits the kind's range. Drawn only when the kind has a range
+    /// spanning an octave or more (so a note can fit twice); 0 otherwise,
+    /// and always 0 for a kind with its own notes.
     pub octave_choice: f64,
     /// How long it takes to fall 20 dB (s).
     pub ring: f64,
     /// How long its tail takes to fall 20 dB (s), when the kind has a tail.
     pub tail_ring: Option<f64>,
+    /// Its peak against one chord note at full (dB): the kind's level, drawn
+    /// when it is a range.
+    pub level_db: f64,
 }
 
 /// One kind of ping's times, run by run. Allocation-free.
@@ -398,9 +562,16 @@ impl PingPlanner {
     }
 
     /// A ping's note can fit its range in two octaves only when the range
-    /// spans an octave (within rounding: `[C4, C5]` does).
+    /// spans an octave (within rounding: `[C4, C5]` does). A kind with its
+    /// own notes moves none.
     fn holds_an_octave(&self) -> bool {
-        self.pings.high_hertz >= 2.0 * self.pings.low_hertz * (1.0 - 1e-9)
+        match self.pings.notes {
+            PingNotes::Range {
+                low_hertz,
+                high_hertz,
+            } => high_hertz >= 2.0 * low_hertz * (1.0 - 1e-9),
+            PingNotes::List(_) => false,
+        }
     }
 }
 
@@ -423,6 +594,9 @@ impl Iterator for PingPlanner {
             },
             ring: self.pings.ring.draw(&mut self.random),
             tail_ring: self.pings.tail.map(|tail| tail.ring.draw(&mut self.random)),
+            // Last, and drawn only for a range: a kind of one level keeps the
+            // stream it always had.
+            level_db: self.pings.level.draw(&mut self.random),
         };
         self.left_in_run -= 1;
         let interval = if self.left_in_run > 0 {
@@ -558,6 +732,41 @@ mod tests {
             assert!((15.0..=40.0).contains(&gap), "{gap}");
             assert!((1.5..=5.5).contains(&pair[0].rise) && (1.5..=5.0).contains(&pair[0].fall));
         }
+    }
+
+    /// A level written as a range is drawn anew for each ping, within it, and
+    /// spread across it: over 1000 pings of `-34..-26 dB` every level lies
+    /// in it and the mean is the middle, −30 dB, within 0.4 (a uniform draw
+    /// over 8 dB has a standard deviation of 2.31 dB, so the mean of 1000 one
+    /// of 0.073). A fixed level is that level every time and draws nothing:
+    /// a kind of one level keeps its times as they were.
+    #[test]
+    fn a_level_written_as_a_range_is_drawn_for_each_ping() {
+        let varied: Vec<PingEvent> = PingPlanner::new(&pings("{ level: -34..-26 dB }"), 4)
+            .take(1000)
+            .collect();
+        assert!(varied
+            .iter()
+            .all(|event| (-34.0..=-26.0).contains(&event.level_db)));
+        let mean = varied.iter().map(|event| event.level_db).sum::<f64>() / 1000.0;
+        assert!((mean + 30.0).abs() < 0.4, "{mean}");
+        let fixed: Vec<PingEvent> = PingPlanner::new(&pings("{ level: -9 }"), 4)
+            .take(50)
+            .collect();
+        let default: Vec<PingEvent> = PingPlanner::new(&pings("{}"), 4).take(50).collect();
+        assert!(fixed.iter().all(|event| event.level_db == -9.0));
+        assert!(fixed
+            .iter()
+            .zip(&default)
+            .all(|(one, other)| one.at == other.at && one.choice == other.choice));
+        assert_eq!(
+            serde_yaml::from_str::<PingsDef>("{ level: -20..14 dB }")
+                .unwrap()
+                .resolve(440.0, 0)
+                .unwrap_err()
+                .field,
+            "pings[0].level"
+        );
     }
 
     /// By default a ping comes alone, every 5–12 s, and rings 1–3 s to fall
@@ -737,25 +946,153 @@ mod tests {
         );
         assert_eq!(field("{ beat: 0 }"), "pings[0].beat");
         assert_eq!(field("{ beat: 0.5..1 s }"), "pings[0].beat");
-        let error = serde_yaml::from_str::<SwooshDef>("{ colour: pink }")
+        let error = serde_yaml::from_str::<SwooshDef>("{ colour: blue }")
             .unwrap()
             .resolve()
             .unwrap_err();
         assert_eq!(error.field, "swoosh.colour");
     }
 
-    /// White by default; brown when asked; a band up to 17.8 kHz is allowed.
+    /// The bells of "it wasn't always empty": eleven places, B4 written
+    /// twice. Over 2000 pings every note is one of the list, exactly, and
+    /// B4 is taken 2/11 = 0.182 of the time, each other note 1/11 = 0.091:
+    /// B4 within 0.03 (a share over 2000 draws has a standard deviation of
+    /// √(0.182 · 0.818 / 2000) = 0.009), each other within 0.025 (0.006).
+    /// No octave is drawn: a kind with its own notes moves none.
     #[test]
-    fn a_swoosh_is_white_unless_it_says_brown() {
+    fn a_ping_takes_one_of_its_notes_and_a_note_written_twice_twice_as_often() {
+        let plan =
+            pings("{ notes: [D#4, E4, F#4, G#4, B4, B4, E5, F#5, B5, C#6, E6], every: 2..9 s }");
+        let PingNotes::List(list) = plan.notes else {
+            panic!("a list of notes: {:?}", plan.notes);
+        };
+        let written: Vec<f64> = list.hertz[..list.count].to_vec();
+        assert_eq!(written.len(), 11);
+        let b4 = 493.883;
+        let events: Vec<PingEvent> = PingPlanner::new(&plan, 12).take(2000).collect();
+        let mut counts = vec![0usize; written.len()];
+        for event in &events {
+            assert_eq!(event.octave_choice, 0.0);
+            let note = list.pick(event.choice);
+            let place = written
+                .iter()
+                .position(|known| *known == note)
+                .unwrap_or_else(|| panic!("{note} Hz is not one of the list"));
+            counts[place] += 1;
+        }
+        // B4's two places both count as B4; the first finds it.
+        let b4_share = counts[4] as f64 / 2000.0;
+        assert!((written[4] - b4).abs() < 0.01 && written[5] == written[4]);
+        assert!((b4_share - 2.0 / 11.0).abs() < 0.03, "B4 {b4_share}");
+        for (place, count) in counts.iter().enumerate() {
+            if place == 4 || place == 5 {
+                continue;
+            }
+            let share = *count as f64 / 2000.0;
+            assert!((share - 1.0 / 11.0).abs() < 0.025, "{place}: {share}");
+        }
+    }
+
+    /// `partials: [{ ratio: 5.40, level: -31 }, { ratio: 2, level: -24 }]`:
+    /// both kept in order; none when left out.
+    #[test]
+    fn partials_are_read_in_order() {
+        let plan = pings("{ partials: [{ ratio: 5.40, level: -31 }, { ratio: 2, level: -24 }] }");
+        let partials: Vec<(f64, f64)> = plan
+            .partials()
+            .iter()
+            .map(|partial| (partial.ratio, partial.level_db))
+            .collect();
+        assert_eq!(partials, [(5.40, -31.0), (2.0, -24.0)]);
+        assert!(pings("{}").partials().is_empty());
+    }
+
+    #[test]
+    fn notes_and_partials_mistakes_are_named() {
+        let field = |yaml: &str| {
+            serde_yaml::from_str::<PingsDef>(yaml)
+                .unwrap()
+                .resolve(440.0, 0)
+                .unwrap_err()
+                .field
+        };
+        assert_eq!(field("{ notes: [B4], range: [C4, C5] }"), "pings[0].notes");
+        assert_eq!(field("{ notes: [] }"), "pings[0].notes");
+        assert_eq!(field("{ notes: [B4, E5, H5] }"), "pings[0].notes[2]");
+        assert_eq!(
+            field(
+                "{ notes: [C4, C4, C4, C4, C4, C4, C4, C4, C4, C4, C4, C4, C4, C4, C4, C4, C4] }"
+            ),
+            "pings[0].notes"
+        );
+        assert_eq!(
+            field("{ partials: [{ ratio: 2, level: -1 }, { ratio: 3, level: -1 }, { ratio: 4, level: -1 }, { ratio: 5, level: -1 }, { ratio: 6, level: -1 }] }"),
+            "pings[0].partials"
+        );
+        assert_eq!(
+            field("{ partials: [{ ratio: 0, level: -31 }] }"),
+            "pings[0].partials[0].ratio"
+        );
+        assert_eq!(
+            field("{ partials: [{ ratio: 2, level: -24 }, { ratio: .inf, level: -31 }] }"),
+            "pings[0].partials[1].ratio"
+        );
+        assert_eq!(
+            field("{ partials: [{ level: -31 }] }"),
+            "pings[0].partials[0].ratio"
+        );
+        assert_eq!(
+            field("{ partials: [{ ratio: 5.4, level: 3 }] }"),
+            "pings[0].partials[0].level"
+        );
+        assert_eq!(
+            field("{ partials: [{ ratio: 5.4, level: .nan }] }"),
+            "pings[0].partials[0].level"
+        );
+        assert_eq!(
+            field("{ partials: [{ ratio: 5.4 }] }"),
+            "pings[0].partials[0].level"
+        );
+    }
+
+    /// `octave` is gone, replaced by `partials`: a kind of ping that still
+    /// says it is refused by name, as is any field a part does not have.
+    #[test]
+    fn a_field_that_is_not_there_is_refused_by_name() {
+        let field = |yaml: &str| {
+            serde_yaml::from_str::<PingsDef>(yaml)
+                .unwrap()
+                .resolve(440.0, 1)
+                .unwrap_err()
+                .field
+        };
+        assert_eq!(field("{ octave: -24 }"), "pings[1].octave");
+        assert_eq!(field("{ tail: { levle: -12 } }"), "pings[1].tail.levle");
+        assert_eq!(
+            field("{ partials: [{ ratio: 2, level: -24, ring: 1 s }] }"),
+            "pings[1].partials[0].ring"
+        );
+        let error = serde_yaml::from_str::<SwooshDef>("{ colour: brown, width: 2 }")
+            .unwrap()
+            .resolve()
+            .unwrap_err();
+        assert_eq!(error.field, "swoosh.width");
+    }
+
+    /// White by default; pink or brown when asked; a band up to 17.8 kHz is
+    /// allowed.
+    #[test]
+    fn a_swoosh_is_white_unless_it_says_pink_or_brown() {
         let swoosh = |yaml: &str| {
             serde_yaml::from_str::<SwooshDef>(yaml)
                 .unwrap()
                 .resolve()
                 .unwrap()
         };
-        assert_eq!(swoosh("{}").colour, SwooshColour::White);
+        assert_eq!(swoosh("{}").colour, NoiseColour::White);
+        assert_eq!(swoosh("{ colour: pink }").colour, NoiseColour::Pink);
         let brown = swoosh("{ band: 1800..17800 Hz, colour: brown }");
-        assert_eq!(brown.colour, SwooshColour::Brown);
+        assert_eq!(brown.colour, NoiseColour::Brown);
         assert_eq!(brown.high_hertz, 17800.0);
     }
 }
