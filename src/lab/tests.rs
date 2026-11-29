@@ -382,38 +382,6 @@ fn the_untouched_mix_is_the_generator_as_it_was() {
     assert!((gains[4] - 5.0 * 10f32.powf(-0.3)).abs() < 1e-6);
 }
 
-/// Undo steps back through mixer changes; one drag of a fader is one step.
-#[test]
-fn undo_steps_back_through_mixer_changes() {
-    let mut history = MixHistory::default();
-    let mut mix = LayerMix::default();
-    let change = |history: &mut MixHistory, mix: &mut LayerMix, layer, fader| {
-        let mut next = *mix;
-        next.set(layer, fader);
-        history.record(mix, &next);
-        *mix = next;
-    };
-    for level_db in [-1.0, -2.0, -3.0] {
-        let fader = Fader {
-            level_db,
-            ..Fader::default()
-        };
-        change(&mut history, &mut mix, Layer::Body, fader);
-    }
-    let soloed = Fader {
-        level_db: -3.0,
-        solo: true,
-        mute: false,
-    };
-    change(&mut history, &mut mix, Layer::Body, soloed);
-    assert_eq!(
-        history.undo().map(|mix| mix.fader(Layer::Body).solo),
-        Some(false)
-    );
-    assert_eq!(history.undo(), Some(LayerMix::default()));
-    assert!(!history.can_undo());
-}
-
 /// What makes a trim stale, held and not held.
 #[test]
 fn edits_make_trims_stale_per_candidate() {

@@ -4,7 +4,7 @@
 //! Stage 1 tunes the soft wind.
 //!
 //! - `candidate`: the reference, the previous version and the working one
-//! - `mix`: the working generator's five layers, their faders, and undo
+//! - `mix`: the working generator's five layers and their faders
 //! - `settings`: which settings move the gusts and which only colour them
 //! - `run`: a seeded run, offline, its waveform, its moves and its state at
 //!   a cue
@@ -33,7 +33,7 @@ mod tests;
 pub use candidate::Candidate;
 pub use controls::LabControls;
 pub use matching::{in_first_half, LevelMatch, MatchOutcome, Reading, SOUNDING_SECONDS};
-pub use mix::{Fader, Layer, LayerMix, MixHistory};
+pub use mix::{Fader, Layer, LayerMix};
 pub use run::{run, state_at, GeneratorRun, MoveStart, Waveform};
 pub use session::{
     session_path, ReferencePassage, Session, SessionCandidate, SessionCandidates, SessionNote,

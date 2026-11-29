@@ -397,7 +397,7 @@ private fun Mixer(lab: LabBench, state: LabState) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         PaperText("Mix · Editing Working", 13, weight = FontWeight.Bold)
         Spacer(Modifier.weight(1f))
-        SmallChip("Undo mix", enabled = state.canUndoMix) { lab.undoMix() }
+        SmallChip("Undo mix", enabled = lab.history?.undoable?.isNotEmpty() == true) { lab.undoMix() }
     }
     state.mix.forEach { fader -> FaderRow(fader, lab) }
 }

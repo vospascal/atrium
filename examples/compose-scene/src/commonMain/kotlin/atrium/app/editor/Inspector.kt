@@ -91,7 +91,7 @@ private fun SoundInspector(session: Session, sound: SourceDescription) {
     PaperText(if (sound.emitterKind == EmitterKind.FIELD) "Level ${sound.spl.roundToInt()} dB, everywhere" else "Level ${sound.spl.roundToInt()} dB at 1 m", 15)
     PaperLevel(
         ((sound.spl - QuietestLayerLevel) / (LoudestLayerLevel - QuietestLayerLevel)).coerceIn(0f, 1f),
-        onChange = { session.level(sound.slot, QuietestLayerLevel + it * (LoudestLayerLevel - QuietestLayerLevel)) },
+        onChange = { session.level(sound.id, QuietestLayerLevel + it * (LoudestLayerLevel - QuietestLayerLevel)) },
         // Half a dB an arrow press.
         step = .5f / (LoudestLayerLevel - QuietestLayerLevel),
         modifier = Modifier.fillMaxWidth(),

@@ -1,0 +1,493 @@
+# atrium-session
+
+The live Atrium session: one `Engine` object that holds the scene document, the rings to the
+audio thread, the planner, the lab and the undo history. The Kotlin Multiplatform app in
+`examples/compose-scene` loads this crate (cdylib on the desktop JVM, staticlib on iOS, bound
+by OxiKT); the coming CLI and agents use it as a Rust library. It was `atrium-ffi` until
+2026-11-29: it is the session, not a wrapper around one, because the types Kotlin sees must
+derive UniFFI where they are defined (`docs/command-layer-plan.md`, "Shape"). Everything
+Kotlin can reach is declared here:
+
+- `list_scenes(directory)`: the scene files a player can pick from. Each comes with its title and,
+  for each sound, its name, color and direction from the listener. They are read from the YAML
+  alone, with no audio decoded.
+- `list_presets(directory)`: the presets a sound can be made from, in the directory and the
+  folders inside it, with a name, a group, a note when the preset has one (`about`) and
+  whether each is a recording or a generator.
+- `head_trackers()`: the head trackers that can work on this platform.
+- `list_places(directory)`: the places a scene can play in, Dry first and then each environment
+  file, with its size and whether the sky is open (`PlaceChoice`).
+- `Engine`: load a scene and play it, or start an empty one of a kind (`Engine::new_scene`). It
+  has two kinds of method. The **queries** only read: `scene()`, `outputs()`, `probe()`,
+  `weather()`, `weather_speed()`, `conditions()`, `planned()`, `paused()`, `scene_time()`,
+  `loudness()`, `latest_telemetry()`, `analysis()`, `analysis_scale()`, `history(document)`,
+  `unsaved()`, and the lab's `lab_state()`, `lab_recording()` and `lab_run()`. And one **does**:
+  `execute(command)`, with `execute_merged(command, gesture)` for a drag. Every action on a
+  session is a `Command`, below.
+- The `Command` enum and what it answers with, `Outcome`; the records it carries and returns:
+  `Position`, `SceneDescription`, `SceneFile` (which says whether the
+  editor wrote it), `Output`, `Telemetry`, `AnalysisColumn`, `AnalysisScale`, and the lab's
+  `Lab…` records. Telemetry
+  includes where the listener faces and whether a head tracker is sending; an analysis column
+  is 50 ms of what the output played, measured by `crates/analysis` (`docs/live-analysis-plan.md`).
+- `EngineError`, which adds `Refused` (a command's parameters or target were wrong, and nothing
+  changed) and `Internal` (a command panicked, and was put back).
+
+## The command layer
+
+Every action on a session is one `Command`: an enum, one variant per action, each with named
+fields (`command.rs`). The app gets it as a sealed class, the command line and agents as JSON,
+`{"command": "sound.level", "params": {"sound": "frog", "level_db": 50.0}}`, from one definition.
+`Engine::execute` does what it asks and answers with an `Outcome`: whether the document changed,
+the undo step the command was recorded in, and the id of a sound it created.
+
+```text
+src/command.rs        Command, Document, Outcome: the public contract
+src/commands/         private; what a command means
+  execute.rs          around a body: checks, history, a panic put back, the outcome
+  dispatch.rs         the one exhaustive match: name in an undo list, kind, body
+  validate.rs         the checks every body starts with
+  <area>.rs           the bodies of one area: transport, scene, sounds, shape, layers,
+                      rhythm, listener, output, audition, lab, edit
+src/engine/           state, building and playing (`play_` helpers), the queries
+```
+
+A command has a **kind**, which decides where `execute` keeps it:
+
+| kind | what it is | in a history |
+|---|---|---|
+| `Edit` | changes the scene document: sounds, place, weather, air, the listener's place | the scene's, when it changed something |
+| `LabEdit` | changes the lab's mixer | the lab's own, when it changed something |
+| `Listener` | what this listener hears or how it is driven: pausing, a mute, the volume, the output, a probe, a head tracker, an audition, the lab's playback and the rest of its session | never |
+| `File` | reads or writes a file: `scene.save`, `lab.save`, `lab.reopen` | never; saving makes the scene saved |
+| `Travel` | `edit.undo`, `edit.redo`: moves a document along its history | not a step of it |
+
+`execute` checks the parameters first (the sound it names, numbers that are numbers and in range,
+texts that are not empty or endless) and refuses with a reason that says what to fix. It keeps the
+document's version before an `Edit` or a `LabEdit`, runs the body under `catch_unwind`, and records
+a step named for the command only if the document differs afterwards. A body that fails half way,
+or panics, is taken back through the same `restore` an undo uses, so what is heard follows.
+
+Ids, by area: `transport.pause`, `transport.seek`, `transport.play_in_step`; `scene.kind`,
+`scene.place`, `scene.weather`, `scene.weather_speed`, `scene.atmosphere`, `scene.save`;
+`sound.add`, `sound.duplicate`, `sound.identity`, `sound.remove`, `sound.mute`, `sound.level`,
+`sound.position`, `sound.beam`, `sound.size`, `sound.arc`, `sound.ambient`, `sound.facing`,
+`sound.gap`, `sound.bout`, `take.chance`; `layer.mix`, `layer.place`, `layer.color`;
+`listener.position`, `listener.facing`, `listener.head_tracker`; `output.select`,
+`output.volume`, `output.probe`; `audition.preset`, `audition.take`; the lab's `lab.open_recording`,
+`lab.generator_run`, `lab.mark_passage`, `lab.play`, `lab.looping`, `lab.replay`, `lab.hear`,
+`lab.fader`, `lab.setting`, `lab.run_freely`, `lab.match_levels`, `lab.hold_level_match`,
+`lab.pin_note`, `lab.question`, `lab.verdict`, `lab.save`, `lab.reopen`; and `edit.undo`,
+`edit.redo` with a `Document` (`scene` or `lab`).
+
+What a command used to return is read afterwards: the id a sound was given is
+`Outcome::created` (its voice is in `scene()`); whether an undo went anywhere is
+`Outcome::changed`; the lab's recording and run are `lab_recording()` and `lab_run()`; where a lab
+session is saved is `LabState::session_file`.
+
+[UniFFI](https://github.com/mozilla/uniffi-rs) proc-macros describe the surface.
+[OxiKT](https://github.com/UbiqueInnovation/oxikt) turns that surface into Kotlin for desktop
+JVM (a `cdylib` loaded by JNA) and iOS (a `staticlib` linked through cinterop). The Gradle build
+runs Cargo itself. There is nothing to build here by hand.
+
+## Decisions that look wrong and are right
+
+- **The engine can run with no sound device, and that is how its tests run.** `Engine::stepped(path,
+  sample_rate)` and `Engine::advance(seconds)` are Rust only (a plain `impl`, not exported:
+  nothing in the app asks for samples). A stepped engine is built with `build_stepped`, so its
+  plan has no thread, and played by `atrium::audio::stepped_output::SteppedOutput`, which
+  renders a block as the cpal callback does (plan handed over, commands drained, scene
+  rendered). It has the scene layout's channels, and what it renders is what
+  `atrium::offline::Rendering` renders for the same scene and seed, bit for bit (a test holds
+  it to that). How the output is driven (`Driving`) is chosen once and kept when a new place
+  builds the scene again. Time stands still between `advance` calls, so a test moves it on
+  instead of sleeping, and a stepped engine renders at the speed the machine allows. Two
+  consequences: only `advance` empties the edit ring, so the ring is sized for the worst one
+  command (see "The edit ring" below) and the tests advance a block between commands, as a
+  person's are apart. And a test that waits on something
+  outside the engine (head tracking's UDP packet) still needs the device and the wall clock,
+  so those stay `#[ignore]`d. Only the device path reaches `CpalOutput`.
+
+- **The generator lab plays its three candidates from one voice, the audition voice.** The
+  reference recording and the two soft winds advance together in `atrium::lab::LabVoice`, so a
+  switch is a fade inside one voice and the match goes through one render path; the lab mutes
+  the rest of the scene while it plays and gives the listener's mutes back after. Building the
+  voice runs the winds from their seed to the cue, so it happens before the edit ring is
+  locked: `lab_state()` asks that ring every frame. A level match moves along in `lab_state()`,
+  which reads the analysis's columns; `analysis()` keeps its own copy of each, so the two never
+  take columns from each other (`docs/generator-lab-plan.md`, "As built").
+
+- **A typed `Command` enum, not JSON with a wrapper for each command.** SoundCraft and FieldCraft
+  pass parameters as untyped JSON with a documentation string. Here Kotlin's type safety and the
+  agents' JSON come from one definition: the enum derives serde and UniFFI where it is declared,
+  so Kotlin sees a sealed class and calls `execute`, with no hand-written layer between the two
+  to drift. The cost is the derives on every record a command carries (`Position`, `Weather`,
+  `Probe`, `Output`, the lab's fader and passage), and variants named so that Kotlin's sealed
+  class does not shadow a type its own fields use (`SceneKindSet`, `LabFaderSet`, `LabSettingSet`).
+- **Commands name a sound by its id, never by its voice.** A voice (`slot`) changes when a new
+  place builds the scene again, when an undo brings a sound back, and when a sound is removed
+  and another added; the id is the scene file's key and stays. Telemetry and the queries
+  (`loudness`'s `only`, `planned`) still speak in voices, because that is what the audio thread
+  knows; `scene()` maps one to the other. Takes are named too (`take.chance`, `audition.take`),
+  since a take's name is the key the scene file keeps its chance under.
+- **A refusal is an error that says what to fix, not a quiet `Ok`.** Before, a level that was not
+  a number, a colour that was not `#rrggbb` or a sound that was not there did nothing and
+  said so to nobody; an agent cannot tell that from success. Where a range is documented and
+  deliberately clamped (a beam's width, the volume, the air's temperature, a layer's level) it
+  is still clamped: only what is not a number, or has no sensible range, is refused. The
+  bounds that are not a physical range are in `commands/validate.rs` (points within 10 km, times
+  within about eleven days, texts within 20 000 characters), and exist so that no value reaches
+  the audio thread that its maths cannot take.
+- **The hostile sweep found a panic on the audio thread.** A sound exactly where the listener
+  stands has no direction, and the binaural renderer's HRIR lookup answered with NaN, which the
+  convolver rejects with a panic. Before commands could say it, only dragging the listener onto
+  a sound to the centimetre could. The renderer now takes straight ahead for it, as the near field
+  already did (`pipeline/renderers/binaural/renderer.rs`), and
+  `a_sound_where_the_listener_stands_plays_on` holds it.
+- **Undo labels, merging, unsaved and the listener's mutes are the engine's.** They lived in
+  Kotlin (`Steps.kt`, `Session.kt`), which meant every client had to repeat them. The label is
+  the command's name with the sound's and the layer's as the scene shows them ("Sound level ·
+  Frogs", "Layer place · Calm 2 · pings"), so an undo list can tell steps apart as the app's
+  did. Every command that changes a sound names it in a field called `sound` (a layer in
+  `layer`), so `execute` reads them from the command's JSON form instead of a second match
+  over every variant.
+  An undo restores the scene's whole version, and `Live::muted` holds the listener's mutes by
+  id, so a sound an undo builds again, a rebuild (`sound.ambient`, a change of rests) and a
+  new place all keep it silent without the app mutating again. `sound.remove` forgets the mute;
+  an undo of that removal brings the sound back audible.
+- **A drag merges by name, not by time.** `execute_merged(command, gesture)` joins the newest
+  step when it was made by the same gesture and nothing that can be undone, no undo and no redo,
+  came between. Kotlin's `Steps` joined edits of one key within a second; a time window makes
+  a test depend on the clock and a slow drag, or two quick separate edits, step wrongly. The
+  rule is `History::remember_gesture` and is unit-tested without an engine. A command that is
+  in no history ignores the gesture, so a mute in the middle of a drag does not end it.
+- **Two documents, two histories, one mechanism.** The scene and the lab's mixer are separate
+  documents, so each has its own `History<T>` (`edit.undo {document}`), as two open files in an
+  editor do. The lab's own `MixHistory` is gone. The lab's version is only its mixer, as undo
+  covered before: a setting, a passage, a note are not in it, and the lab's other commands are
+  kinds that no history keeps. A fader drag was one step because the same layer's level moved
+  again straight after; it is now one step because the app names the drag.
+- **`unsaved` is the scene differing from the version saved, not "something was done".** The
+  engine keeps the version loaded or last written, so a change undone back to it reads saved
+  again, and a refused or no-op command makes nothing unsaved. A scene started with
+  `Engine::new_scene` is saved until something in it changes, as the app had it: there is
+  nothing to lose yet, and closing an untouched new scene should not ask to save it.
+- **An edit that fails is taken back.** If the body wrote the document and then could not play it
+  (a full command ring, a build that failed), `execute` restores the version before through the
+  undo path, so the document and what is heard do not part. A command refused up front never
+  touched anything.
+- **`execute` takes one lock for every command that can change a document.** The command and
+  its history step are then one thing, and no other can come between the version before and the
+  version after. Commands that no history keeps (a mute, the volume, a probe) do not take it,
+  so a drag is not held up by them. A command that builds a sound holds it for the 0.3 to 0.6 s
+  it takes, as it held the scene's lock before.
+- **The edit ring is sized from the voices.** An undo that takes every voice's sound out and
+  puts another in its place is two edits a voice, and the audition voice one more: 2 × 16 + 1.
+  It was 8, which a person's single edits never reach but one undo does, on the device whenever
+  its thread was behind and always on a stepped engine, which only advances when told to.
+  `undoing_a_change_to_every_sound_fits_the_edit_ring_without_advancing` undoes thirty sounds
+  changing hands without advancing, and fails with the eight.
+- **`scene()` is the scene as it is now, kept by this object.** The audio thread reports where a
+  sound is and whether it is muted, but not its level, and it knows nothing of names, ids or
+  groups. So every command that changes a sound (level, position, facing, width, add, remove)
+  records it in
+  the description this object holds, and the app reads `scene()` again after each. The position
+  kept there is where a sound was placed; telemetry has where it is, which differs for one
+  that moves by itself.
+- **The same commands also change the scene file this object keeps, and `scene.save` writes it.**
+  The description and the file are held under one lock, so they cannot disagree. Only what
+  belongs to the place is recorded: a mute, the volume, the output and head tracking belong to
+  the listener and are never saved. Places are kept to the centimetre, facings to the degree
+  and levels to a tenth of a dB, so a saved file stays readable.
+- **`sound.gap` sometimes builds the sound again.** Within one way of playing, a new gap
+  or chance is a command and is heard at once; a rest longer than the new longest is cut short.
+  Between looping and resting the sound is a different kind of voice, so it is built again in
+  its slot, which takes as long as adding one. The engine remembers which sounds the listener
+  muted, so a sound built again stays silent. The last take that can still be chosen cannot be
+  given chance 0, so a sound never ends up with nothing to say.
+- **Undo keeps whole versions, not a list of reversible commands.** `execute` copies the
+  scene's sounds, weather and listener before each command that changes it (`engine/undo.rs`, with the generic
+  stacks in `history.rs`). Going back asks the world crate what differs (`atrium_world::changes`)
+  and plays only that, through the same `play_` helpers the edits use, so a moved sound is
+  moved, not built again, and nothing stops. Commands that each knew their own inverse would
+  have meant a second implementation of every edit, and one forgotten inverse would corrupt the
+  scene silently; a version cannot be inverted wrongly. A step that changed nothing is passed
+  over, so a drag let go where it began never needs an undo of its own. The engine decides what a
+  step is (a command; a drag by the gesture the app names), so no control has to know undo
+  exists.
+- **Ambient or point is a new build, not an audio-thread command.** `sound.ambient` writes
+  `shape.ambient` and builds the sound again in its voice, as a change of gap between looping
+  and resting does. The two kinds go through different renderers that each keep state per
+  voice (gain ramps, delay lines, decorrelation filters); switching a playing voice from one to
+  the other would leave the old one's state to click or ring on. A new build costs a restart of
+  the recording, once, on a choice that is made rarely.
+- **An arc is an audio-thread command, not a new build, and returns at once.** `sound.arc` sends the
+  width to the audio thread like a size. On headphones each width needs its own filters, some
+  tenths of a second of transforms; the headphone renderer designs them on a thread of its own
+  and keeps playing the old width (or all round) until they arrive, so a dragged slider never
+  waits on the call and the audio thread never on the design. Widths are whole degrees, and
+  all round is left out of the file.
+- **A scene's air is a file or its own values.** `atmosphere:` in a scene names a file shared
+  between scenes, or holds the values. `scene.atmosphere` writes the values, so an edited scene
+  stops following the file; it never writes into `atmospheres/`, which other scenes read.
+- **The loudness map is worked out here, on the calling thread.** It is a pure function in the
+  engine crate (`atrium::audio::loudness`) over what `scene()` already reports, so it needs no
+  command, no telemetry and no audio thread, and its physics are unit-tested without a device.
+- **A probe is kept beside the mutes, not in the scene.** `output.probe` lets parts of the render
+  through to listen to them alone (the engine's README, "Listening to one part"). It is the
+  listener's: `Live` holds it next to the muted sounds, the scene file never sees it, and undo
+  leaves it as it is.
+- **A new place rebuilds the playing half inside the same `Engine`.** An environment is built
+  into the audio thread's scene (its pipelines, loudspeakers, where sounds stand), so
+  `scene.place` builds the scene file again with the new `environment:` and swaps the output
+  stream, the rings, the plan and the sound builder; those are the fields behind their own locks.
+  Making a new `Engine` instead would have left undo with a step it cannot take back, and the
+  app with the listener's state to carry by hand. The rebuild uses the playing session's seed (on a
+  copy: the file keeps its own), `Planner::carry_on_from` puts the moment and the weather clock
+  where they stood, and the listener's mutes (by id; voices are handed out again in file order),
+  probe, volume, output and pause go to the new stream before it renders, which is why `Live`
+  now keeps the volume and output too. The new stream starts before the old one is dropped, so a
+  failure leaves the old place playing. Cost to learn: a paused scene restarted with a `SetPaused`
+  command ran its clock 35 ms through the fade; it is now built already faded out.
+- **Every edit is two halves: what is heard and what the file records.** A command body writes
+  the scene file and calls a `play_` helper; undo writes the whole earlier file at once and calls
+  the same helpers. Undoing a sound that was removed builds it again in the lowest free voice,
+  which may differ from the one it had, so the app finds sounds by id after an undo.
+- **The listener's placement is shared with head tracking.** Tracking adds the head's turn to a
+  placement it reads at every packet (`atrium::head_tracking::Placement`), so moving or turning
+  the listener in the editor while tracking runs keeps the head's turn on top of the new pose.
+  Before, tracking held the pose it started with, and a moved listener would have jumped back
+  at the next packet.
+- **`conditions` takes a stretch of time, past included.** The weather is a pure function of the
+  session's clock and seed, so the conditions an hour ago and an hour ahead are computed, not
+  recorded. A screen draws them as lanes without keeping any history.
+- **`scene.save` refuses to replace a hand-written scene.** A saved file is rewritten from
+  values and loses its comments. A file the editor wrote starts with its mark, and only such a
+  file is replaced. The rule is in the engine, not only in the app, so no screen can break it.
+- **Each sound in `scene()` carries the voice it plays from.** The list is the scene's sounds,
+  not the engine's 16 voices. Once a sound is removed and another added, the third entry is no
+  longer in the third voice, so the app matches telemetry by `slot` and never by place in the
+  list. `sound.add` takes the lowest free voice, which is why a removed sound's voice and id
+  are reused.
+- **A sound keeps the facing it was turned to.** Before 2026-11-20 a still sound always faced
+  east and an orbiting one faced its centre; nothing could turn either. `SetSourceFacing` sets
+  a heading that then wins over both. A sound that was never turned behaves as before.
+- **`sound.facing` takes a direction, not an angle.** The app has the vector from the sound
+  to the pointer and should not need to know which way the engine counts angles.
+- **A kind can rest between takes.** A preset with `takes` and a `rests` rule utters one take, rests for a gap
+  from a range, and utters another, never the same twice running. `scene()` gives each sound's
+  take names and telemetry says which one it is uttering, or nothing while it rests. The
+  choices are the session's plan (`atrium::plan`), made ahead on its own thread from the
+  scene's seed and the sound's id. `sound.gap`, `sound.bout` and `take.chance`
+  change the plan, not the audio thread, and are heard within half a second. A sound added or
+  built again joins the plan from now.
+- **A layer's place is an offset from its sound, and holds one of the scene's 16 layer voices.**
+  `layer.place` writes the layer's `place` in the scene file and sends
+  `Command::layer_place`; `SoundLayer::offset` reports it, `None` while the layer sounds where its
+  sound is. The voices are shared by all the scene's sounds, so which one a layer holds is kept in
+  one table on `Live` (`atrium::config::LayerVoices`), under the description's lock, and every
+  call that places a layer, builds a sound again (`sound.ambient`, a gap that changes the way
+  of playing, undo's `Rebuilt`), adds, copies or removes one changes it there. The voice is not in
+  `SoundLayer`: the app never needs it, and a second copy of it would be a second idea of what is
+  free. A layer being moved keeps its voice (a new voice switches at once, without the 10 ms
+  cross-fade), a sound built again keeps its layers' voices, and a voice given back is chosen last
+  within the same call, because it is still fading out of its old layer. Undo takes back every
+  layer a version gives back, across all its sounds, before it places any, so a version that fit
+  in 16 always fits again. A copy that finds too few voices free fails whole with
+  `NoFreeLayerVoice`, adding nothing.
+- **A layer's colour is resolved here, never empty.** `SoundLayer::color` is the layer's own
+  `color` or its sound's turned to a hue of its own (`atrium::config::turned_layer_color`: the
+  first layer the sound's colour, layer i of n turned by 360° · i / n keeping saturation and
+  lightness, a grey's lightness turned instead), so the app draws what it is given and never
+  derives a colour itself. A new colour for the sound turns every layer without its own from it.
+- **There is no solo.** The engine only knows muted or not, and the app's first layer list had
+  an `S` that muted every other layer. Tried on 2026-11-20, that read as the opposite of what
+  it did, so each layer now has one ear that silences that layer and nothing else.
+- **A sound added while playing goes through the same builder as the scene's own.**
+  `SoundBuilder` is kept from the scene build with its loudness calibration and distance model,
+  so an added frog is exactly the frog a reloaded scene would have.
+- **An audition plays from the last voice and is not in `scene()`.** A scene's sounds fill the
+  voices from the first, so the last is the one they reach last. A scene that uses all 16 cannot
+  audition, and both calls say so with `NoFreeVoice`.
+- **`audition.preset`, `audition.take` and `sound.add` block while the sound is built.** A recording is decoded and a
+  generator is measured for a few seconds of output: 0.3 to 0.6 s per sound, measured
+  2026-11-20 in the unoptimised build the app runs. The app calls them one at a time from a
+  background thread, so a stop never overtakes its start. For the same reason the library has
+  a play/stop button and not press-and-hold: with a hold, an ordinary short press started the
+  sound and stopped it in the same instant, and nothing was ever heard.
+- **A sound the audio thread takes out is dropped on the calling thread.** Freeing memory is
+  not safe on the audio thread, so it sends the box back, and the next edit collects it.
+- **Head tracking belongs to the engine object, so it stops and starts with every scene.** The
+  tracker steers one engine's listener through that engine's command ring. The app keeps the
+  choice and gives it to each engine as it starts. The cost is that the Sony bridge restarts on a
+  scene change. Keeping one tracker alive across engines would need a listener that can be pointed
+  at a new ring, which `atrium::head_tracking` does not have.
+- **`listener.head_tracker` with `None` has let go of the port when it returns, and so has a dropped
+  engine.** Every tracker listens on OpenTrack's port 4242, and the next scene binds it at once. A
+  listener left running would refuse it. The engine's listener thread polls a stop flag every
+  100 ms, so a stop blocks for at most that long.
+- **Stopping the Sony bridge also terminates the script's children.** The bridge script ends in
+  `tail -f … | grep …`, and a shell runs a TERM trap only after its foreground command ends.
+  `tail -f` never does. Before 2026-11-20 the engine sent TERM to the script alone. That was
+  never noticed because the engine binary only stops at exit, usually by Ctrl+C, which signals
+  the whole group. From an app that keeps running, the stop hung forever and left the bridge app
+  running. `src/head_tracking/bridge.rs` records the measurement and a test with a script of the same shape guards it. The AirPods bridge script has the same shape and is stopped the same way.
+- **Switching head tracking off turns the listener back to the scene's heading.** Otherwise the
+  place would stay turned the way the head last pointed until the scene was restarted. The engine
+  does this when its tracker is dropped, so the binding has nothing to remember.
+- **Telemetry says whether a tracker is sending, and where the listener faces.** "Switched on"
+  and "working" are different things: the port binds and the bridge starts whether or not the
+  headphones offer their sensor. On 2026-11-20 the first try in the app did nothing, with no
+  hint why. macOS listed the headphones with audio services only, so no head turn could arrive.
+  `Telemetry.head_tracking` is now `Off`, `Waiting` or `Receiving`, and `listener_facing` is the
+  heading the audio thread renders with. The app draws both on its 3D map.
+- **`head_tracking` is filled in by `latest_telemetry()`, not by the frame conversion.** A frame
+  comes from the audio thread, which knows the listener's heading but not whether a tracker
+  exists. The engine object knows that. `Telemetry::from(&frame)` therefore always says `Off`.
+- **`head_trackers()` is decided in Rust, like `outputs()`.** The Sony bridge is a macOS program.
+  On iOS nothing is offered, because the listener accepts packets from the same device only and no
+  tracker on an iPhone sends them. `listener.head_tracker` refuses a tracker that is not in the list.
+- **`outputs()` is decided in Rust and fixed when the engine starts.** A channel mode is offered
+  only when every channel it uses exists in the scene's layout and on the opened device. Quad uses
+  channels 0, 1, 4 and 5, so a 4-channel device cannot play it. Without this rule the UI would offer
+  a speaker set that renders into speakers nobody hears. `output.select` refuses anything not in the
+  list. The rule is pure (`output.rs`) and unit-tested per device size.
+- **`output.select` sends the channel mode and the render mode under one lock, and checks for two free
+  slots first.** The audio thread then applies both in the same callback. It never renders a buffer
+  with a render mode that does not support the active speaker set.
+- **The UI pulls telemetry; the engine never calls Kotlin.** `latest_telemetry()` drains the ring
+  and returns the newest frame, once per drawn frame. A push callback would cross into Kotlin from
+  an engine thread. On Kotlin/Native that thread would have to attach, and UI state would be
+  written off the main thread. Pulling avoids both, and the frame rate already bounds how often
+  the UI can use a frame.
+- **Frequency balance travels with each source.** Fixed-size meters read the emitted mono audio
+  before spatialization so each source can drive its own ink. Two broad crossovers and smoothed
+  RMS windows keep the audio callback allocation-free and let the Kotlin player weight a broad
+  and a fine layer independently. The level is relative to the source's build-time calibration.
+- **`analysis()` measures on the calling thread, from a copy of the output.** The audio thread
+  only copies each finished block into the output tap (`atrium::engine::tap`), wait-free and
+  allocation-free; the app's poll drains it into `atrium_analysis::Live`, as it pulls telemetry.
+  The measures are the offline analyser's own, so a live number and an `analyse` number of the
+  same sound cannot disagree (`src/offline/tests/live_analysis.rs` checks a render both ways).
+  A poll of 1/60 s of 5.1 costs 0.2 ms on average and under 0.7 ms at the 99th percentile
+  (`analysis_costs_under_a_millisecond_a_display_frame`, release, 2026-11-22).
+- **Columns are stamped by the planner, at the time they sounded.** A block carries the audio
+  clock's sample at its start; `Planner::scene_seconds_at` adds the seek offset, so a column
+  lands under the playhead that played it. Each column carries its overall level too
+  (`leq_overall_db`, `laf_overall_db`), combined as the report's overall level, so the app
+  copies no rule for adding channels. A column comes about 0.15 s after it sounded: the
+  A-weighting and the onset picker look ahead. On a seek, blocks played before it are dropped
+  unread and the analyser starts afresh, so nothing heard before the seek is drawn at the new
+  time; FAST and the onsets' past second begin again there.
+- **The tap is sized for 96 kHz.** The device's rate is known only once the stream is open, by
+  which time the scene, and the tap's writing end with it, is on the audio thread. 2 s at 96 kHz
+  of the layout's channels (the device opens with as many or fewer) is 4 s at 48 kHz, and about
+  4.6 MB for 5.1. A tap that fills, because nothing polled, drops whole blocks; the analyser sees
+  the gap on the clock and starts again after it.
+- **The spectrum is bytes on a fixed dB SPL scale, 0 to 90.** A colour then means the same level
+  all session, and 96 rows a column at 20 columns a second stay small. `analysis_scale()` gives
+  the range, the row edges and the column's length, so the app labels its axes from the engine.
+- **A thread exists only to hold the audio stream.** `cpal::Stream` is not `Send` on Apple
+  platforms. A UniFFI object must be `Send + Sync`, so the engine cannot hold the stream. The
+  stream is created, kept and dropped on `atrium-output`, which waits until the engine is
+  dropped. Start failures are sent back over a channel, so the constructor still fails
+  synchronously with `EngineError::Audio`.
+- **`uniffi = "=0.32.0"`, pinned exactly.** The generated Kotlin depends on the FFI layout of one
+  UniFFI release, and OxiKT 1.4 generates for 0.32.0 only. Upgrade both together.
+- **Records mirror engine types instead of deriving UniFFI on them.** `atrium` and `atrium-core`
+  do not depend on UniFFI, and no engine type appears in a public signature here. Conversions live
+  in `api.rs`, so a change to an engine type stops at that file.
+- **The built source reports whether it is an object or a field.** The editor uses that
+  classification to show ambient sound without a point-source falloff, even when a field has
+  an anchor for its visual direction. Beam width comes from the built node's radiation
+  pattern, and telemetry carries its current facing so the editor can show moving lobes.
+- **This must stay the only Rust library linked into the iOS app.** Every Rust `staticlib` bundles
+  its own copy of std. Two in one app give duplicate symbols. New bindings go into this crate.
+
+- **A scene's sounds can be listed before it plays.** The listing is read from YAML only. Its
+  colors and directions come from the same rules as the built scene (`source_color`, and
+  positions relative to the listener, since every position shares the spawn offset). An engine
+  test (`summary_agrees_with_the_built_scene`) checks that both agree, so a cover never points a
+  sound somewhere other than where it plays.
+
+## Known gaps
+
+- **The lab's undo covers only the mixer.** A setting, a passage, a note, the question and the
+  verdict are not in it (they never were). The lab's other commands are `Listener` kind, and a
+  fuller lab version would need each setting's effect (a rebuilt voice) replayed on undo.
+- **The queries still speak in voices.** `loudness`'s `only` takes a voice, and `planned` and
+  telemetry report them: that is what the audio thread knows. Only commands name sounds by id.
+- **An undo or an edit whose restore fails half way leaves the scene between versions.** A full
+  command ring in the middle of a restore is the cause; the ring is large enough that a person
+  cannot reach it, but the history has moved when it happens. The error is returned.
+- **The hostile sweep is one value at a time, on two scenes.** It sends each command with one
+  parameter made hostile (not a number, enormous, negative, empty or endless text, an unknown
+  sound) to the frog scene (binaural) and Calm 2 (layers), not every combination and not every
+  render mode. It found the coincident-source panic; a combination might find another.
+- **There is no `Query` enum and no JSON schema yet.** Phase 4 of `docs/command-layer-plan.md`
+  brings both with their consumer, the command line.
+- **Scene paths resolve against the working directory**, as they do for the engine binary. The
+  desktop Gradle `run` task sets the working directory to the repository root. An iOS host app
+  would have to bundle `scenes/`, `environments/`, `sources/`, `assets/` and the HRTF set, and
+  start in that directory. No host app exists yet.
+- **Gradle builds Rust with Cargo's `dev` profile.** Dependencies get `opt-level = 3` from the
+  workspace profile, but `atrium` and `atrium-core` are not optimised. The frog scene starts and
+  plays without stream errors. Heavier scenes have not been tried in a debug build. Run Gradle with
+  `-PreleaseBuild=true` for an optimised build. That flag also builds the other desktop
+  platforms, which needs their cross toolchains.
+- **A placed layer is heard as a point, even of an ambient sound.** A recipe is ambient as made;
+  its chords stay all round while a placed layer sounds from its offset as a point (the engine's
+  layer voices have no ambient kind). Whether that is what Pascal wants of an ambient sound's
+  layers has not been asked.
+- **Five tests are ignored by default.** Run them with
+  `cargo test -p atrium-session -- --ignored --test-threads=1`. One at a time, because two of them
+  bind the tracker's port, and two open the output device.
+  `output_and_volume_change_while_playing` needs an output device and plays under a second of
+  sound. On 2026-11-19 it passed on a 2-channel headphone device.
+  `head_tracking_holds_its_port_only_while_it_is_on` and
+  `telemetry_shows_whether_a_tracker_is_sending_and_where_the_head_points` bind port 4242, so no
+  other tracker may be running; the second also opens the device at zero volume, because its
+  packet crosses a real socket on the wall clock. Both passed on 2026-11-20, before the commands
+  replaced the methods they call; they have been converted and not run since.
+  `the_lab_tunes_the_soft_wind_on_a_playing_scene` needs `research papers/soft wind.mp3`, which
+  is not in git. `analysis_costs_under_a_millisecond_a_display_frame` is a timing with no
+  device, run alone in release:
+  `cargo test -p atrium-session --release -- --ignored analysis_costs --nocapture`.
+- **The Sony path works in the app, checked by hand only.** On 2026-11-20, after the headphones
+  were paired again and listed their sensor service, the wedge on the 3D map turned with the
+  head in the running app. Before that, a one-off test drove the Settings screen with a running
+  engine and a simulated click on the Sony chip: the status went from waiting to receiving and
+  closing the engine stopped the bridge after 298 samples. Whether the sound itself stays put
+  has not been reported. The automated tests use a stand-in tracker over loopback.
+- **The headphones' sensor service comes and goes.** It was there on 2026-11-19, gone the next
+  evening, and back after forgetting and pairing the headphones again. The cause is not known.
+  `system_profiler SPBluetoothDataType` must list `HID` among the headphones' services.
+- **`Waiting` does not say why.** Headphones that are off, a missing Input Monitoring grant and a
+  sensor the headphones do not offer all look the same: nothing arrives. The app shows the Sony
+  setup step that has been the cause so far. The bridge's own log is in
+  `$TMPDIR/atrium-sony-bridge.log` (AirPods: `$TMPDIR/atrium-airpods-bridge.log`).
+- **The first Sony start on a machine builds the bridge.** The script clones a pinned commit from
+  GitHub and compiles it into `target/sony-head-tracker/`. The script's path is fixed when the
+  engine is compiled, so a build moved away from this repository cannot find it.
+- **Size is heard through loudspeakers and in the reverb, hardly on headphones.** `sound.size`
+  sets the engine's spread. VBAP spreads a wider sound over more loudspeakers, and every output
+  feeds less of the room's reverb the wider a sound is, none from 0.75. The binaural, DBAP and
+  world-locked renderers do not widen the direct sound, so there only the reverb changes.
+- **An ambient sound keeps its level, so it jumps in loudness.** A point 10 m off is heard 20 dB
+  below its level; made ambient it is heard at its level. `sound.ambient` does not lower the
+  level to make up for it, because which distance to make up for is the user's to say.
+- **The loudness map is direct sound only.** No reflections, reverb, ground effect or air
+  absorption, and a sound is taken where the scene places it, not where it has flown to. It uses
+  the level `scene()` reports, so a level that follows the weather is not in it.
+- **Undo does not keep which voice a sound had.** Mutes belong to the listener and are kept by
+  id, so they follow the sound. A sound brought back by undo, and one its slot colour is taken
+  from, may change colour when it lands in another voice, unless the scene gives it one.
+- **Speakers are shown, not moved.** `SceneDescription::speakers` is where the scene file puts
+  them; there is no call to move one, because the room's speakers are physical.
+- **A killed app leaves its Sony bridge running.** The bridge is stopped when the engine is
+  closed. A process that is killed outright never closes it, and whether closing the app's
+  window always does has not been checked. A bridge left behind keeps sending to a port nobody
+  listens on, and the next start adds a second one. `pkill -f SonyBridge` stops them.
+- **The head turns, the listener's position does not.** A tracker sends the scene's own listener
+  position with every heading. Once the app can move the listener, the two have to be combined.
+- **The WebSocket server is still in the engine binary** for `web/`. This crate does not use it.

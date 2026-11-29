@@ -2,7 +2,7 @@
 
 A Compose Multiplatform app for macOS desktop and iOS. It runs the Atrium engine
 **in its own process**: Kotlin calls Rust through bindings that
-[OxiKT](https://github.com/UbiqueInnovation/oxikt) generates from `crates/ffi`. No server is
+[OxiKT](https://github.com/UbiqueInnovation/oxikt) generates from `crates/session`. No server is
 involved and no WebSocket is used.
 
 It has two faces that share one running engine.
@@ -63,7 +63,7 @@ scenes to open; Open… (⌘O) in its top bar switches to another scene at any t
 when the one open has changes that are not saved. Under the list, **New scene** asks only the
 kind and starts an empty one: **Nature** starts in the meadow, **Listening session** in the dry
 space, where nothing reflects or rings; the place is chosen afterwards in the World panel. It
-opens unsaved, and Save asks for its name. It is in the player's paper style,
+counts as saved until something in it changes, and Save asks for its name. It is in the player's paper style,
 and on desktop the window widens for it. It has three panels; in a narrow window they are tabs.
 
 The editor works like other editors. The layers and library on the left, the inspector on the
@@ -253,10 +253,43 @@ swatch shows as chosen only for a colour the layer has as its own, `SoundLayer.o
 default can equal a swatch: a sound's first layer is drawn in its sound's colour): its
 sound's colour turned round the colour wheel by 360° · i / n for layer i of n, so each layer of a
 sound has a hue of its own. Its
-height is shown and not set, as a sound's is. Each of these is one step to undo ("Place layer ·
-pings", "Move layer · pings" for a whole drag, "Layer back to its sound · pings", "Colour layer ·
-pings") and is saved with the scene. When the engine refuses a place (all 16 of the scene's layer
-voices are in use) the inspector says so in plain words and nothing changes.
+height is shown and not set, as a sound's is. Each of these is one step to undo (the engine names
+it: "Layer place · pings", "Layer colour · pings"; a whole drag of a layer is one step) and is saved
+with the scene. When the engine refuses a place (all 16 of the scene's layer voices are in use, or
+the sound's layers cannot be told apart) the inspector says so in plain words and nothing changes.
+
+## How the app changes the engine
+
+There is one way: `engine.execute(Command.X(…))`, or `engine.executeMerged(Command.X(…), gesture)`
+for what a drag does, which answers with an `Outcome` (`changed`, the `step` it was kept in, the id
+it `created`). The commands are the engine's (`crates/session/src/command.rs`); there is no per-edit
+method over them in Kotlin. `Session` keeps what a panel does (`level`, `move`, `layer`, `place`,
+`undo`…) and each action sends its command; the few private helpers in it (`edit`, `tell`,
+`refresh`) are generic over any command and know none of them.
+
+- **Sounds are named by their id** (`SourceDescription.id`), never by slot, which changes when a
+  place is set or an edit undone. Telemetry, `planned` and the loudness map's `only` still speak
+  in slots, and the UI maps them through the scene's description.
+- **A drag is one undo step.** The controls say when a gesture begins and ends (`Gestures`): a
+  press on a slider, a map drag from its start to its end, an arrow key from its first press to
+  its release (the repeats while held join it). `Session` names every edit made meanwhile
+  `<what>:<number>` (`level:frogs:7`, a number new at each press), so the engine joins them into
+  one step and a second drag of the same slider is another. A click on a chip is outside any
+  gesture and is a step of its own; what one action edits in several places (a folder moved,
+  several sounds removed, duplicated or moved by a key press) is joined by a name of its own. The
+  engine decides what joins, by the name alone, never by time.
+- **Undo, the history and "unsaved" are the engine's.** The History panel and the top bar show
+  `engine.history(Document.SCENE)` (the lab's mixer has its own, `Document.LAB`), steps named by the
+  engine ("Sound level · Frogs"); `Session` reads them, and `engine.unsaved()`, after every edit.
+  A new scene starts saved; a change undone to where it was is saved again.
+- **The engine keeps what the listener silenced**, by sound id, through undo, a new place and a
+  rebuilt sound; the app only sends a mute when the layer mix changes.
+- **Errors:** `EngineException.Refused` (a command that was wrong, nothing changed) and `Internal`
+  (a bug, the scene put back) are kept in `Session.refusal` and shown in the top bar; a full queue
+  (`CommandQueueFull`) is dropped, as the next command catches up. Adding, duplicating, ambient,
+  placing and auditioning say theirs where they always did (`libraryFailure`, `placeFailure`,
+  `layerFailure`). Commands that build a sound (add, duplicate, ambient, a new place, undo and redo
+  of them) run on one thread off the UI's, in turn.
 
 ## Layout
 
@@ -265,7 +298,7 @@ voices are in use) the inspector says so in plain words and nothing changes.
 | `commonMain` | Everything: player tabs, ink, map, editor, engine session, telemetry            |
 | `jvmMain`    | `main()`: a desktop window                                                      |
 | `iosMain`    | `MainViewController(sceneDirectory)` for an iOS host app                        |
-| `commonTest` | Runs on JVM and the iOS simulator, including one real call into the Rust engine |
+| `commonTest` | Runs on JVM and the iOS simulator, including one real call into the Rust engine; `Session` is tested against an engine that records commands |
 
 The generated bindings are in the package `atrium.engine` and appear under `build/uniffi/`.
 
@@ -290,7 +323,7 @@ program argument.
 
 - **Layers placed apart are verified by tests and rendered pictures, not by hand.** The map's
   drag of a layer is tested with synthetic pointer events over the drawn map and an engine that
-  records the calls; Pascal dragged layers and folders in the running app on 2026-11-29 and all of
+  records the commands; Pascal dragged layers and folders in the running app on 2026-11-29 and all of
   it worked.
   A layer placed apart of an ambient sound is heard, and drawn, as a point at its place, not all
   round. The river's and rain v2's layers cannot be placed apart (their layers meet in filters,
@@ -329,7 +362,7 @@ program argument.
   playhead.
 - **No iOS host app yet.** The framework (`AtriumApp`, static) builds and its tests run on the
   simulator. An Xcode app still has to bundle the scene files and start in their directory.
-  See `crates/ffi/README.md`.
+  See `crates/session/README.md`.
 - **The ink is a Navier–Stokes simulation (`InkFluid.kt`).** It is Stam's "Stable Fluids" with
   vorticity confinement. The scene covers use one 112-cell water grid whose ink drains into the centre. Zen 2 and Zen 3 use separate 68- and
   104-cell grids so the slower wash and nearer ribbons can drift at different speeds. The dye

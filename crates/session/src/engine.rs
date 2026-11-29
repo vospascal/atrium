@@ -1,0 +1,446 @@
+//! The running engine: scene, audio output, and the two rings that connect a
+//! UI to the audio thread.
+//!
+//! This file holds the object, how it starts, and what every edit shares.
+//! What a caller can ask is a [`crate::Command`], executed by
+//! `crate::commands`; the exported methods here only read. The modules are
+//! grouped by what they play or report.
+//!
+//! Every edit is two halves. A command body records what was asked in the
+//! scene file and calls a `play_` helper; each `play_` helper changes what is
+//! heard and what `scene()` reports, and leaves the scene file to its caller.
+//! Undo puts back a whole earlier version of the file at once and calls the
+//! same helpers.
+
+mod analysis;
+mod audition;
+pub(crate) mod device;
+mod edits;
+mod kind;
+pub(crate) mod lab;
+pub(crate) mod layers;
+mod listener;
+mod loudness;
+mod place;
+pub(crate) mod shape;
+mod sounds;
+#[cfg(test)]
+pub(crate) mod test_support;
+#[cfg(test)]
+mod tests;
+mod transport;
+pub(crate) mod undo;
+mod weather;
+
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use atrium::audio::distance::DistanceModel;
+use atrium::audio::stepped_output::SteppedOutput;
+use atrium::config::{BuildResult, LayerVoices, NoFreeLayerVoice, SceneConfig, SoundBuilder};
+use atrium::head_tracking::{HeadTracking, Placement, Pose};
+use atrium::plan::Planner;
+use atrium_core::commands::Command;
+use atrium_core::telemetry::{TelemetryFrame, MAX_SOURCES};
+use atrium_world::{Entity, EntityId, Place};
+
+use crate::api::{EngineError, Position, SceneDescription, SourceDescription};
+use crate::output::{playable_outputs, Output};
+
+use analysis::Analysis;
+use device::{Driving, OutputThread, RunningOutput};
+use edits::Edits;
+use undo::{SceneTrack, Version};
+
+/// Commands the audio thread can fall behind by before new ones are refused.
+const COMMAND_CAPACITY: usize = 256;
+/// Telemetry frames held for the UI; it only ever reads the newest.
+const TELEMETRY_CAPACITY: usize = 4;
+/// Sound changes the audio thread can fall behind by: room for the worst one
+/// command, an undo that takes every voice's sound out and puts another in
+/// its place (two edits a voice), and the audition voice. A stepped engine
+/// empties the ring only when it is advanced, so anything smaller would
+/// refuse that undo there as it would on a device whose thread had stalled.
+const EDIT_CAPACITY: usize = 2 * MAX_SOURCES + 1;
+/// The voice an auditioned preset plays from: the last one, so a scene's own
+/// sounds, which fill voices from the first, reach it last.
+pub(crate) const AUDITION_SLOT: usize = MAX_SOURCES - 1;
+
+/// A loaded scene playing on the default output device, or, for a program
+/// that wants no device (the tests, a command line), stepped by the caller
+/// with [`Engine::stepped`] and [`Engine::advance`].
+///
+/// On the device, audio plays from construction until the object is destroyed
+/// (Kotlin `close()`). Telemetry is pulled, not pushed: the UI asks for the newest
+/// frame when it draws, so nothing calls into Kotlin from an engine thread.
+///
+/// What is built from the scene's place (the audio thread's scene, the rings
+/// to it, the plan, the way a sound is built) is replaced whole when the
+/// place changes (`Command::ScenePlace`), so those fields are each behind a lock of
+/// their own; the object, its scene file and its history stay.
+#[derive(uniffi::Object)]
+pub struct Engine {
+    /// The scene as it is now, as a UI shows it and as a file saves it.
+    pub(crate) scene: Mutex<Live>,
+    /// What this scene can play on the opened device.
+    pub(crate) outputs: Mutex<Vec<Output>>,
+    /// Shared with head tracking, which steers the listener from its own
+    /// thread; a new place puts a new ring in it.
+    pub(crate) commands: Arc<Mutex<rtrb::Producer<Command>>>,
+    telemetry: Mutex<rtrb::Consumer<TelemetryFrame>>,
+    /// What the output plays, measured as it plays.
+    pub(crate) analysis: Mutex<Analysis>,
+    /// Where the scene puts the listener and which way it faces. Head
+    /// tracking turns from it, and it moves when the listener is moved.
+    pub(crate) placement: Placement,
+    /// The running tracker, if any.
+    pub(crate) head_tracking: Mutex<Option<HeadTracking>>,
+    /// Builds one more sound for this scene, as its own sounds were built.
+    sounds: Mutex<SoundBuilder>,
+    /// How the scene's sounds fade with distance; fixed for its lifetime,
+    /// since the scene file's distance model is not the place's.
+    distance: DistanceModel,
+    /// The session's plan: what every voice with takes will do, decided
+    /// ahead. Handed out as an `Arc`, so a call keeps the plan it started
+    /// with while a new place replaces it.
+    pub(crate) planner: Mutex<Arc<Planner>>,
+    /// Whether the scene was last paused; the audio thread keeps its own.
+    pub(crate) paused: AtomicBool,
+    pub(crate) edits: Mutex<Edits>,
+    /// The generator lab's session.
+    pub(crate) lab: Mutex<lab::Lab>,
+    /// The scene's undo and redo, and the version last saved.
+    pub(crate) track: Mutex<SceneTrack>,
+    /// Whether the scene differs from the version last saved, kept up to date
+    /// by every command that can change it, so asking is cheap.
+    pub(crate) unsaved: AtomicBool,
+    /// Held for the whole of a command that can change a document, so one
+    /// finishes and is put in its history before the next starts. Commands
+    /// that change nothing a history keeps do not take it.
+    pub(crate) execution: Mutex<()>,
+    /// How the sound is produced, kept when the scene is built again.
+    driving: Driving,
+    /// Dropped last; dropping it stops the audio.
+    output: Mutex<RunningOutput>,
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Load the scene at `scene_path` and start playing it. Paths inside the
+    /// scene file resolve against the process working directory.
+    #[uniffi::constructor]
+    pub fn new(scene_path: String) -> Result<Arc<Self>, EngineError> {
+        let document = SceneConfig::load(&scene_path)
+            .map_err(|error| EngineError::Scene(error.to_string()))?;
+        Self::start(document, Driving::Device)
+    }
+
+    /// Start an empty scene of `kind`, with no file yet: no sounds, the
+    /// listener in the middle; a nature scene in the meadow, a listening
+    /// session in the dry space. `Command::ScenePlace` gives it another place.
+    /// It is not unsaved until something in it changes: there is nothing to
+    /// lose yet.
+    #[uniffi::constructor]
+    pub fn new_scene(kind: crate::api::SceneKind) -> Result<Arc<Self>, EngineError> {
+        Self::start(SceneConfig::empty(kind.into()), Driving::Device)
+    }
+
+    /// The scene as it is now: as built, with every level set since.
+    pub fn scene(&self) -> SceneDescription {
+        lock(&self.scene).description.clone()
+    }
+}
+
+impl Engine {
+    /// Load the scene at `scene_path` and play it with no sound device: time
+    /// stands still until [`Engine::advance`] renders some, at `sample_rate`
+    /// Hz, on the scene layout's channels. What is rendered is what the device
+    /// would play, sample for sample. Rust only: the app plays on the device.
+    pub fn stepped(scene_path: String, sample_rate: u32) -> Result<Arc<Self>, EngineError> {
+        if sample_rate == 0 {
+            return Err(EngineError::Audio(
+                "a stepped output needs a sample rate".into(),
+            ));
+        }
+        let document = SceneConfig::load(&scene_path)
+            .map_err(|error| EngineError::Scene(error.to_string()))?;
+        Self::start(document, Driving::Stepped { sample_rate })
+    }
+
+    /// Build `document` and start playing it, driven as `driving` says.
+    pub(crate) fn start(document: SceneConfig, driving: Driving) -> Result<Arc<Self>, EngineError> {
+        let built = driving.build(document.clone())?;
+        let playing = Playing::start(built, &document, &[], driving)?;
+        let live = Live {
+            description: playing.description,
+            layer_voices: playing.layer_voices,
+            document,
+            muted: Default::default(),
+            probe: atrium_core::probe::Probe::WHOLE,
+            volume: None,
+            output: None,
+        };
+        let track = SceneTrack::new(Some(Version::of(&live)));
+
+        Ok(Arc::new(Self {
+            scene: Mutex::new(live),
+            outputs: Mutex::new(playing.outputs),
+            commands: Arc::new(Mutex::new(playing.commands)),
+            telemetry: Mutex::new(playing.telemetry),
+            analysis: Mutex::new(playing.analysis),
+            placement: Placement::new(playing.listener),
+            head_tracking: Mutex::new(None),
+            sounds: Mutex::new(playing.sounds),
+            distance: playing.distance,
+            planner: Mutex::new(playing.planner),
+            paused: AtomicBool::new(false),
+            edits: Mutex::new(playing.edits),
+            lab: Mutex::new(lab::Lab::new(playing.sample_rate)),
+            track: Mutex::new(track),
+            unsaved: AtomicBool::new(false),
+            execution: Mutex::new(()),
+            driving,
+            output: Mutex::new(playing.output),
+        }))
+    }
+
+    /// The session's plan as it is now.
+    pub(crate) fn planner(&self) -> Arc<Planner> {
+        lock(&self.planner).clone()
+    }
+
+    /// What builds one more sound for this scene, in its place as it is now.
+    pub(crate) fn sounds(&self) -> SoundBuilder {
+        lock(&self.sounds).clone()
+    }
+
+    /// Where `position` is in the scene file, to the centimetre: plenty for
+    /// a place, and it keeps a saved file short.
+    pub(crate) fn place_rounded(&self, position: Position) -> Place {
+        let place = self.sounds().place_at(position.into());
+        Place {
+            x: rounded(place.x, 100.0),
+            y: rounded(place.y, 100.0),
+            z: rounded(place.z, 100.0),
+        }
+    }
+
+    pub(crate) fn command(&self, command: Command) -> Result<(), EngineError> {
+        lock(&self.commands)
+            .push(command)
+            .map_err(|_| EngineError::CommandQueueFull)
+    }
+}
+
+/// A built scene playing on the output, and the rings to it: what a scene
+/// starts with, and what a new place builds again.
+struct Playing {
+    output: RunningOutput,
+    /// The rate the output renders at (Hz).
+    sample_rate: u32,
+    commands: rtrb::Producer<Command>,
+    telemetry: rtrb::Consumer<TelemetryFrame>,
+    edits: Edits,
+    analysis: Analysis,
+    outputs: Vec<Output>,
+    planner: Arc<Planner>,
+    sounds: SoundBuilder,
+    distance: DistanceModel,
+    description: SceneDescription,
+    /// The layer voices its sounds' placed layers hold.
+    layer_voices: LayerVoices,
+    /// Where the scene puts the listener in the world of its place.
+    listener: Pose,
+}
+
+impl Playing {
+    /// Wire `built`, the scene `document` built (as `driving` builds it), to
+    /// new rings and start it on the output. The audio thread takes `first`
+    /// before it renders anything.
+    fn start(
+        mut built: BuildResult,
+        document: &SceneConfig,
+        first: &[Command],
+        driving: Driving,
+    ) -> Result<Self, EngineError> {
+        let (telemetry_producer, telemetry) = rtrb::RingBuffer::new(TELEMETRY_CAPACITY);
+        built.scene.telemetry_out = Some(telemetry_producer);
+        let (mut commands, command_consumer) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
+        for command in first {
+            commands
+                .push(*command)
+                .map_err(|_| EngineError::CommandQueueFull)?;
+        }
+        let (to_audio, edit_consumer) = rtrb::RingBuffer::new(EDIT_CAPACITY);
+        let (retired_producer, retired) = rtrb::RingBuffer::new(EDIT_CAPACITY);
+        built.scene.scene_edits = Some(edit_consumer);
+        built.scene.retired_out = Some(retired_producer);
+        let layout_channels = built.scene.speaker_layout.total_channels();
+        // The device opens with the layout's channels or fewer; a stepped
+        // output has exactly the layout's.
+        let (tap, tap_reader) =
+            atrium::engine::tap::output_tap(layout_channels, Analysis::tap_frames());
+        built.scene.output_tap = Some(tap);
+        let clock = built.scene.clock.clone();
+        let distance = built.scene.distance_model;
+        let listener = Pose {
+            position: built.scene.listener.position,
+            yaw: built.scene.listener.yaw,
+        };
+        let planner = Arc::new(built.planner);
+        let (output, sample_rate, device_channels) = match driving {
+            Driving::Device => {
+                let output = OutputThread::start(built.scene, command_consumer)?;
+                let (sample_rate, device_channels) = (output.sample_rate, output.device_channels);
+                (
+                    RunningOutput::Device { _stream: output },
+                    sample_rate,
+                    device_channels,
+                )
+            }
+            Driving::Stepped { sample_rate } => {
+                let output = Box::new(SteppedOutput::new(
+                    built.scene,
+                    planner.clone(),
+                    command_consumer,
+                    sample_rate,
+                ));
+                let device_channels = output.channels();
+                (
+                    RunningOutput::Stepped {
+                        output,
+                        sample_rate,
+                    },
+                    sample_rate,
+                    device_channels,
+                )
+            }
+        };
+        let analysis = Analysis::new(
+            tap_reader,
+            clock,
+            sample_rate,
+            device_channels,
+            document.normalization.full_scale_db_spl(),
+        );
+        Ok(Self {
+            outputs: playable_outputs(layout_channels, device_channels),
+            output,
+            sample_rate,
+            commands,
+            telemetry,
+            edits: Edits::new(to_audio, retired),
+            analysis,
+            planner,
+            sounds: built.sounds,
+            distance,
+            layer_voices: LayerVoices::of(&built.description),
+            description: built.description.into(),
+            listener,
+        })
+    }
+}
+
+/// The sound playing from `slot`, if the scene has one there.
+pub(crate) fn sound_in(
+    description: &mut SceneDescription,
+    slot: u16,
+) -> Option<&mut SourceDescription> {
+    description
+        .sources
+        .iter_mut()
+        .find(|source| source.slot == slot)
+}
+
+/// The scene twice over: as a UI shows it, and as a scene file saves it.
+/// Both change together, under one lock, so they cannot disagree.
+pub(crate) struct Live {
+    pub(crate) description: SceneDescription,
+    /// Which layer of which sound holds each of the scene's layer voices:
+    /// the one place the main thread asks which are free. Kept with the
+    /// description, under its lock, and changed with it by every call that
+    /// places a layer, builds a sound or takes one out.
+    pub(crate) layer_voices: LayerVoices,
+    /// The scene file as loaded, with every edit since.
+    pub(crate) document: SceneConfig,
+    /// The sounds the listener silenced, by id, so a sound built again, put
+    /// back by an undo or moved to another voice by a new place stays silent.
+    /// They belong to the listener, not the scene, and are never saved.
+    pub(crate) muted: std::collections::BTreeSet<String>,
+    /// Which parts of the render the listener is hearing: everything, unless
+    /// they are listening to one alone. Theirs too, and never saved.
+    pub(crate) probe: atrium_core::probe::Probe,
+    /// The volume the listener set, if they set one; the scene's own until
+    /// then. Kept, like the output, so a new place plays as loud.
+    pub(crate) volume: Option<f32>,
+    /// The output the listener chose, if they chose one.
+    pub(crate) output: Option<Output>,
+}
+
+impl Live {
+    /// The voice the sound `id` plays from, or a refusal that names the
+    /// scene's sounds.
+    pub(crate) fn slot_of(&self, id: &str) -> Result<u16, EngineError> {
+        self.description
+            .sources
+            .iter()
+            .find(|source| source.id == id)
+            .map(|source| source.slot)
+            .ok_or_else(|| {
+                let known: Vec<&str> = self
+                    .description
+                    .sources
+                    .iter()
+                    .map(|source| source.id.as_str())
+                    .collect();
+                EngineError::Refused(if known.is_empty() {
+                    format!("there is no sound `{id}`: the scene has no sounds")
+                } else {
+                    format!(
+                        "there is no sound `{id}` in the scene; its sounds are {}",
+                        known.join(", ")
+                    )
+                })
+            })
+    }
+
+    /// The entity playing from `slot`, to record a change to it.
+    pub(crate) fn entity_in(&mut self, slot: u16) -> Option<&mut Entity> {
+        let id = self
+            .description
+            .sources
+            .iter()
+            .find(|source| source.slot == slot)?
+            .id
+            .clone();
+        self.document.sounds.get_mut(&EntityId::new(&id).ok()?)
+    }
+}
+
+/// What a sound that could not be built says to the app: every layer voice
+/// held is an error of its own, so the app can say what to do about it.
+pub(crate) fn build_failed(error: Box<dyn std::error::Error>) -> EngineError {
+    if error.downcast_ref::<NoFreeLayerVoice>().is_some() {
+        EngineError::NoFreeLayerVoice
+    } else {
+        EngineError::Scene(error.to_string())
+    }
+}
+
+/// Whether every coordinate of `position` is a number.
+pub(crate) fn finite(position: Position) -> bool {
+    position.x.is_finite() && position.y.is_finite() && position.z.is_finite()
+}
+
+/// `value` rounded to steps of `1 / per_unit`.
+pub(crate) fn rounded(value: f32, per_unit: f32) -> f32 {
+    (value * per_unit).round() / per_unit
+}
+
+/// A poisoned lock only means another call panicked mid-push; the ring itself
+/// is still consistent, so keep using it.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}

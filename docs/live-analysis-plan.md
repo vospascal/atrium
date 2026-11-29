@@ -59,7 +59,7 @@ width = mean, onsets = count per minute.
    onsets' flux and threshold, IACC/ILD), causal where offline looks both ways (the onset
    median runs over the past second; say so in the README). Pure and tested without a
    device.
-3. **The binding.** `crates/ffi`: `Engine::analysis(&self) -> Vec<AnalysisColumn>` drains the
+3. **The binding.** `crates/session`: `Engine::analysis(&self) -> Vec<AnalysisColumn>` drains the
    tap, feeds `Live`, and returns the new columns, each stamped in **scene seconds** (the
    same time `Engine::scene_time()` reports, so a column lands under the ruler's playhead;
    after a seek, columns carry the new times). `AnalysisColumn { scene_seconds: f64,

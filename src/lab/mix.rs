@@ -1,5 +1,6 @@
 //! The working generator's mixer: a fader, solo and mute for each of the
-//! soft wind's five layers, and the undo stack of mixer changes.
+//! soft wind's five layers. Its undo is the session's `History`, kept per
+//! document (`atrium-session`).
 //!
 //! A fader at 0 dB is the layer at the level the generator gives it, so the
 //! untouched mix is the generator as it sounded before, sample for sample.
@@ -105,48 +106,5 @@ impl LayerMix {
             };
         }
         gains
-    }
-}
-
-/// The session's mixer changes, newest last, for undo.
-#[derive(Clone, Debug, Default)]
-pub struct MixHistory {
-    /// The mix before each change, and the layer whose level the change
-    /// moved, if that was all it did.
-    before: Vec<(LayerMix, Option<Layer>)>,
-}
-
-impl MixHistory {
-    /// Record that `mix` is about to become `next`. Moving the same layer's
-    /// level again straight after is one change, as a fader is dragged
-    /// through many values; a solo or mute is always a change of its own.
-    pub fn record(&mut self, mix: &LayerMix, next: &LayerMix) {
-        if mix == next {
-            return;
-        }
-        let moved = Layer::ALL.into_iter().find(|layer| {
-            let (was, will) = (mix.fader(*layer), next.fader(*layer));
-            was.level_db != will.level_db && was.solo == will.solo && was.mute == will.mute
-        });
-        let level_only = moved.filter(|moved| {
-            Layer::ALL
-                .iter()
-                .all(|layer| layer == moved || mix.fader(*layer) == next.fader(*layer))
-        });
-        if let (Some(layer), Some((_, Some(last)))) = (level_only, self.before.last()) {
-            if *last == layer {
-                return;
-            }
-        }
-        self.before.push((*mix, level_only));
-    }
-
-    /// The mix before the newest change, which is forgotten.
-    pub fn undo(&mut self) -> Option<LayerMix> {
-        self.before.pop().map(|(mix, _)| mix)
-    }
-
-    pub fn can_undo(&self) -> bool {
-        !self.before.is_empty()
     }
 }

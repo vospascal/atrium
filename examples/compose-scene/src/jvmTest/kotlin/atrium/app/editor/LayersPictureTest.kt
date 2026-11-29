@@ -63,7 +63,7 @@ class LayersPictureTest {
 
     private class Asked {
         val selections = mutableListOf<Selection>()
-        val regroups = mutableListOf<Pair<String, List<Pair<String, String?>>>>()
+        val regroups = mutableListOf<List<Pair<String, String?>>>()
     }
 
     @Composable
@@ -80,7 +80,7 @@ class LayersPictureTest {
                     onSelection = { asked.selections += it },
                     onMix = {},
                     onLayerMute = { _, _ -> },
-                    onRegroup = { label, changes -> asked.regroups += label to changes.map { (sound, group) -> sound.id to group } },
+                    onRegroup = { changes -> asked.regroups += changes.map { (sound, group) -> sound.id to group } },
                     onTyping = {},
                 )
             }
@@ -109,7 +109,7 @@ class LayersPictureTest {
             val image = scene.render()
             drag(scene, from = Offset(300f, rowOf(image, wind.color)), to = Offset(300f, rowOf(image, downpour.color)))
         }
-        assertEquals<List<Pair<String, List<Pair<String, String?>>>>>(listOf("Move to folder · Heavy" to listOf("wind" to "Weather/Rain/Heavy")), asked.regroups)
+        assertEquals<List<List<Pair<String, String?>>>>(listOf(listOf("wind" to "Weather/Rain/Heavy")), asked.regroups)
     }
 
     /** A folder's heading dragged onto a row of the sounds in no folder makes it a top folder, with what it holds. */
@@ -124,7 +124,7 @@ class LayersPictureTest {
             val heading = (rowOf(image, wind.color) + rowOf(image, rain.color)) / 2
             drag(scene, from = Offset(300f, heading), to = Offset(300f, rowOf(image, drum.color)))
         }
-        assertEquals<List<Pair<String, List<Pair<String, String?>>>>>(listOf("Move folder · Rain" to listOf("rain" to "Rain", "downpour" to "Rain/Heavy")), asked.regroups)
+        assertEquals<List<List<Pair<String, String?>>>>(listOf(listOf("rain" to "Rain", "downpour" to "Rain/Heavy")), asked.regroups)
     }
 
     /** A click on a folder's name selects its whole branch; a second click straight after starts renaming it. */

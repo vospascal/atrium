@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
+import atrium.app.session.LocalGestures
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -242,22 +243,31 @@ internal fun arrowSteps(event: KeyEvent): Int? {
     return if (event.isShiftPressed) direction * 10 else direction
 }
 
+/** Whether [key] is one the arrows of a slider answer to. */
+internal fun isArrowKey(key: Key): Boolean =
+    key == Key.DirectionRight || key == Key.DirectionUp || key == Key.DirectionLeft || key == Key.DirectionDown
+
 /**
  * A slider that takes the keyboard: it is focused when pressed, shows a ring
  * while it has the keys, and [onSteps] gets the steps of every arrow press.
+ * An arrow key held down, with its repeats, is one [Gestures] gesture, and
+ * each separate press is another.
  * Give it the same [focus] the slider requests when it is pressed.
  */
 @Composable
 internal fun Modifier.keyboardSlider(focus: FocusRequester, onSteps: (Int) -> Unit): Modifier {
     var focused by remember { mutableStateOf(false) }
     val steps by rememberUpdatedState(onSteps)
+    val gestures = LocalGestures.current
     val ring = Foreground.copy(alpha = .35f)
     return this
         .focusRequester(focus)
         .onFocusChanged { focused = it.isFocused }
         .focusable()
         .onKeyEvent { event ->
+            if (event.type == KeyEventType.KeyUp && isArrowKey(event.key)) gestures.end()
             val asked = arrowSteps(event) ?: return@onKeyEvent false
+            gestures.beginUnlessOpen()
             steps(asked)
             true
         }

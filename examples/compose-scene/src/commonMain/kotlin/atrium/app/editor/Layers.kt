@@ -182,7 +182,7 @@ internal fun Layers(
 /**
  * The tree of [Layers] from what it shows: [layerLevels] are each sound's [layerMeters] by its
  * id. Every change goes out through the callbacks; [onRegroup] gets the new groups a drag or a
- * rename gives, as one step with its label.
+ * rename gives, to be made as one step.
  */
 @Composable
 internal fun LayerTreeList(
@@ -195,7 +195,7 @@ internal fun LayerTreeList(
     onSelection: (Selection) -> Unit,
     onMix: (LayerMix) -> Unit,
     onLayerMute: (SourceDescription, SoundLayer) -> Unit,
-    onRegroup: (label: String, changes: List<Pair<SourceDescription, String?>>) -> Unit,
+    onRegroup: (changes: List<Pair<SourceDescription, String?>>) -> Unit,
     onTyping: (Boolean) -> Unit,
 ) {
     val keys = remember { HeldKeys() }
@@ -210,13 +210,10 @@ internal fun LayerTreeList(
 
     fun drop(dragged: LayerDrag, over: LayerFolder<SourceDescription>) {
         when (dragged) {
-            is LayerDrag.Sounds -> onRegroup(
-                "Move to folder · ${if (over.path.isEmpty()) UngroupedLayers else over.name}",
-                droppedInto(sounds.filter { it.id in dragged.ids }, { it.group }, over.path),
-            )
+            is LayerDrag.Sounds -> onRegroup(droppedInto(sounds.filter { it.id in dragged.ids }, { it.group }, over.path))
             is LayerDrag.Folder -> {
                 val move = folderDropped(dragged.path, over.path) ?: return
-                onRegroup("Move folder · ${dragged.path.last()}", regrouped(sounds, { it.group }, move))
+                onRegroup(regrouped(sounds, { it.group }, move))
                 state.moved(move)
             }
         }
@@ -225,7 +222,7 @@ internal fun LayerTreeList(
     fun rename(folder: LayerFolder<SourceDescription>, name: String) {
         state.renaming = null
         val move = folderRenamed(folder.path, name) ?: return
-        onRegroup("Rename folder · ${folder.name}", regrouped(sounds, { it.group }, move))
+        onRegroup(regrouped(sounds, { it.group }, move))
         state.moved(move)
     }
 

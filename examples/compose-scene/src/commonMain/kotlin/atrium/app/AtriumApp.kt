@@ -1,6 +1,7 @@
 package atrium.app
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,6 +11,7 @@ import atrium.engine.listScenes
 import atrium.app.editor.Editor
 import atrium.app.ui.Look
 import atrium.app.player.Player
+import atrium.app.session.LocalGestures
 import atrium.app.session.RunSession
 import atrium.app.session.Session
 import atrium.app.editor.Workspace
@@ -33,9 +35,12 @@ internal fun AtriumApp(sceneDirectory: String, onEditing: (Boolean) -> Unit = {}
 
     // The editor opens with or without a scene: without one it offers the scenes to open.
     LaunchedEffect(editing) { onEditing(editing) }
-    if (editing) {
-        Editor(session.request?.scene, scenes.getOrNull().orEmpty(), sceneDirectory, session, look, workspace, onBack = { editing = false })
-    } else {
-        Player(scenes, session, look, onEdit = { editing = true })
+    // The controls say when a drag begins and ends; the session names what it edits by that.
+    CompositionLocalProvider(LocalGestures provides session.gestures) {
+        if (editing) {
+            Editor(session.request?.scene, scenes.getOrNull().orEmpty(), sceneDirectory, session, look, workspace, onBack = { editing = false })
+        } else {
+            Player(scenes, session, look, onEdit = { editing = true })
+        }
     }
 }

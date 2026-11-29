@@ -51,6 +51,7 @@ import atrium.app.ui.PlayIcon
 import atrium.app.session.Session
 import atrium.app.ui.StopIcon
 import atrium.app.ui.keyboardSlider
+import atrium.app.session.LocalGestures
 import atrium.app.ui.listRow
 
 /**
@@ -69,9 +70,9 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
     val gap = sound.gap
     val resting = gap != null && gap.longest > 0f
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Chip("All the time", selected = !resting) { session.gap(sound.slot, 0f, 0f) }
+        Chip("All the time", selected = !resting) { session.gap(sound.id, 0f, 0f) }
         Chip("Now and then", selected = resting) {
-            if (!resting) session.gap(sound.slot, DefaultGap.shortest, DefaultGap.longest)
+            if (!resting) session.gap(sound.id, DefaultGap.shortest, DefaultGap.longest)
         }
     }
     Spacer(Modifier.height(10.dp))
@@ -83,7 +84,7 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
             fromTrack = { it * it * LongestRest },
             marks = RestMarks,
             step = .1f,
-            onChange = { shortest, longest -> session.gap(sound.slot, shortest, longest) },
+            onChange = { shortest, longest -> session.gap(sound.id, shortest, longest) },
         )
         if (sound.takes.size > 1) {
             Spacer(Modifier.height(10.dp))
@@ -95,7 +96,7 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
                 fromTrack = { (1f + it * (LongestBout - 1f)).roundToInt().toFloat() },
                 marks = BoutMarks,
                 step = 1f,
-                onChange = { fewest, most -> session.bout(sound.slot, fewest.roundToInt(), most.roundToInt()) },
+                onChange = { fewest, most -> session.bout(sound.id, fewest.roundToInt(), most.roundToInt()) },
             )
         }
     } else if (sound.takes.size > 1) {
@@ -110,14 +111,14 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
         Spacer(Modifier.height(4.dp))
         sound.takes.forEachIndexed { index, take ->
             val now = live?.take?.toInt() == index
-            val heard = session.isHearing(sound.slot, index)
+            val heard = session.isHearing(sound.id, index)
             Row(
                 Modifier.fillMaxWidth().listRow(index, selected = now).padding(top = 3.dp, bottom = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     Modifier.size(28.dp).clickable(role = Role.Button) {
-                        session.hearTake(sound.slot, index.takeUnless { heard })
+                        session.hearTake(sound, index.takeUnless { heard })
                     },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -137,7 +138,7 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             PaperText("Chance", 12, Muted, singleLine = true)
                             Spacer(Modifier.width(6.dp))
-                            ChanceSteps(take.chance) { session.chance(sound.slot, index, it) }
+                            ChanceSteps(take.chance) { session.chance(sound, index, it) }
                         }
                     }
                 }
@@ -210,6 +211,7 @@ internal fun TwoHandleRange(
     onChange: (Float, Float) -> Unit,
 ) {
     val change by rememberUpdatedState(onChange)
+    val gestures = LocalGestures.current
     val now by rememberUpdatedState(low to high)
     val place by rememberUpdatedState(toTrack)
     val value by rememberUpdatedState(fromTrack)
@@ -245,17 +247,26 @@ internal fun TwoHandleRange(
                     val fraction = point.x / size.width
                     val handle = nearest(fraction).takeIf { it != Undecided } ?: HighHandle
                     active = handle
+                    gestures.begin()
                     moveTo(handle, fraction)
+                    gestures.end()
                 }
             }
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { point ->
                         focus.requestFocus()
+                        gestures.begin()
                         dragging = nearest(point.x / size.width)
                     },
-                    onDragEnd = { dragging = null },
-                    onDragCancel = { dragging = null },
+                    onDragEnd = {
+                        dragging = null
+                        gestures.end()
+                    },
+                    onDragCancel = {
+                        dragging = null
+                        gestures.end()
+                    },
                 ) { pointer, amount ->
                     // Both on one spot: the first move says which one is pulled.
                     if (dragging == Undecided && amount.x != 0f) dragging = if (amount.x > 0f) HighHandle else LowHandle

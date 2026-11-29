@@ -1,0 +1,342 @@
+//! What each command is: its name in an undo list, its kind, and its body.
+//!
+//! The one exhaustive `match` over [`Command`], so a command added without
+//! a name, a kind and a body does not compile. The bodies are in the files
+//! beside it, one per area.
+
+use super::edit::Direction;
+use crate::api::EngineError;
+use crate::command::Command;
+use crate::engine::Engine;
+
+/// What a command does to the session, which decides where `execute` keeps
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// Changes the scene document: kept in the scene's history when it
+    /// changed something.
+    Edit,
+    /// Changes the lab session's mixer: kept in the lab's own history when it
+    /// changed something.
+    LabEdit,
+    /// What this listener hears, or how it is driven: pausing, a mute, the
+    /// volume, the output, a head tracker, an audition, the lab's playback
+    /// and the rest of the lab session that no history keeps. Never in a
+    /// history.
+    Listener,
+    /// Reads or writes a file. Not in a history; a saved scene is saved.
+    File,
+    /// An undo or a redo: moves a document along its history, and is not a
+    /// step of it.
+    Travel,
+}
+
+/// What a body reports beyond success.
+#[derive(Debug, Default)]
+pub(super) struct Reported {
+    /// The id of the sound it created.
+    pub(super) created: Option<String>,
+    /// The name of the step an undo or a redo took.
+    pub(super) travelled: Option<String>,
+}
+
+/// A body, with the command's parameters moved into it.
+pub(super) type Body = Box<dyn FnOnce(&Engine) -> Result<Reported, EngineError>>;
+
+/// A command resolved: what it is called in an undo list, what kind it is,
+/// and what it does.
+pub(super) struct Dispatch {
+    pub(super) label: &'static str,
+    pub(super) kind: Kind,
+    pub(super) body: Body,
+}
+
+impl Dispatch {
+    /// A command whose body reports nothing but success.
+    fn of(
+        label: &'static str,
+        kind: Kind,
+        body: impl FnOnce(&Engine) -> Result<(), EngineError> + 'static,
+    ) -> Self {
+        Self {
+            label,
+            kind,
+            body: Box::new(move |engine| body(engine).map(|()| Reported::default())),
+        }
+    }
+
+    /// A command that creates a sound and gives its id.
+    fn creating(
+        label: &'static str,
+        kind: Kind,
+        body: impl FnOnce(&Engine) -> Result<String, EngineError> + 'static,
+    ) -> Self {
+        Self {
+            label,
+            kind,
+            body: Box::new(move |engine| {
+                body(engine).map(|created| Reported {
+                    created: Some(created),
+                    ..Reported::default()
+                })
+            }),
+        }
+    }
+}
+
+/// Resolve `command`.
+pub(super) fn dispatch(command: Command) -> Dispatch {
+    use Kind::{Edit, File, LabEdit, Listener, Travel};
+    match command {
+        Command::TransportPause { paused } => Dispatch::of("Pause", Listener, move |engine| {
+            engine.transport_pause(paused)
+        }),
+        Command::TransportSeek { seconds } => Dispatch::of("Seek", Listener, move |engine| {
+            engine.transport_seek(seconds)
+        }),
+        Command::TransportPlayInStep { anchor, sounds } => {
+            Dispatch::of("Play in step", Listener, move |engine| {
+                engine.transport_play_in_step(&anchor, &sounds)
+            })
+        }
+
+        Command::SceneKindSet { kind } => {
+            Dispatch::of("Scene kind", Edit, move |engine| engine.scene_kind(kind))
+        }
+        Command::ScenePlace { place } => {
+            Dispatch::of("Place", Edit, move |engine| engine.scene_place(place))
+        }
+        Command::SceneWeather { weather } => {
+            Dispatch::of("Weather", Edit, move |engine| engine.scene_weather(weather))
+        }
+        Command::SceneWeatherSpeed { speed } => {
+            Dispatch::of("Weather speed", Listener, move |engine| {
+                engine.scene_weather_speed(speed)
+            })
+        }
+        Command::SceneAtmosphere {
+            temperature_c,
+            humidity_pct,
+        } => Dispatch::of("Air", Edit, move |engine| {
+            engine.scene_atmosphere(temperature_c, humidity_pct)
+        }),
+        Command::SceneSave { path, title } => {
+            Dispatch::of("Save", File, move |engine| engine.scene_save(&path, &title))
+        }
+
+        Command::SoundAdd { preset, position } => {
+            Dispatch::creating("Add sound", Edit, move |engine| {
+                engine.sound_add(&preset, position)
+            })
+        }
+        Command::SoundDuplicate { sound, position } => {
+            Dispatch::creating("Duplicate sound", Edit, move |engine| {
+                engine.sound_duplicate(&sound, position)
+            })
+        }
+        Command::SoundIdentity {
+            sound,
+            name,
+            color,
+            group,
+        } => Dispatch::of("Rename sound", Edit, move |engine| {
+            engine.sound_identity(&sound, &name, color.as_deref(), group.as_deref())
+        }),
+        Command::SoundRemove { sound } => Dispatch::of("Remove sound", Edit, move |engine| {
+            engine.sound_remove(&sound)
+        }),
+        Command::SoundMute { sound, muted } => Dispatch::of("Mute", Listener, move |engine| {
+            engine.sound_mute(&sound, muted)
+        }),
+
+        Command::SoundLevel { sound, level_db } => {
+            Dispatch::of("Sound level", Edit, move |engine| {
+                engine.sound_level(&sound, level_db)
+            })
+        }
+        Command::SoundPosition { sound, position } => {
+            Dispatch::of("Move sound", Edit, move |engine| {
+                engine.sound_position(&sound, position)
+            })
+        }
+        Command::SoundBeam {
+            sound,
+            width,
+            behind,
+        } => Dispatch::of("Sound beam", Edit, move |engine| {
+            engine.sound_beam(&sound, width, behind)
+        }),
+        Command::SoundSize { sound, size } => Dispatch::of("Sound size", Edit, move |engine| {
+            engine.sound_size(&sound, size)
+        }),
+        Command::SoundArc { sound, degrees } => Dispatch::of("Sound arc", Edit, move |engine| {
+            engine.sound_arc(&sound, degrees)
+        }),
+        Command::SoundAmbient { sound, ambient } => {
+            Dispatch::of("Ambient or point", Edit, move |engine| {
+                engine.sound_ambient(&sound, ambient)
+            })
+        }
+        Command::SoundFacing { sound, facing } => Dispatch::of("Turn sound", Edit, move |engine| {
+            engine.sound_facing(&sound, facing)
+        }),
+
+        Command::LayerMix {
+            sound,
+            layer,
+            level_db,
+            solo,
+            mute,
+        } => Dispatch::of("Layer mix", Edit, move |engine| {
+            engine.layer_mix(&sound, &layer, level_db, solo, mute)
+        }),
+        Command::LayerPlace {
+            sound,
+            layer,
+            place,
+        } => Dispatch::of("Layer place", Edit, move |engine| {
+            engine.layer_place(&sound, &layer, place)
+        }),
+        Command::LayerColor {
+            sound,
+            layer,
+            color,
+        } => Dispatch::of("Layer colour", Edit, move |engine| {
+            engine.layer_color(&sound, &layer, color.as_deref())
+        }),
+
+        Command::SoundGap {
+            sound,
+            shortest,
+            longest,
+        } => Dispatch::of("Rests", Edit, move |engine| {
+            engine.sound_gap(&sound, shortest, longest)
+        }),
+        Command::SoundBout {
+            sound,
+            fewest,
+            most,
+        } => Dispatch::of("Repeats", Edit, move |engine| {
+            engine.sound_bout(&sound, fewest, most)
+        }),
+        Command::TakeChance {
+            sound,
+            take,
+            chance,
+        } => Dispatch::of("Take chance", Edit, move |engine| {
+            engine.take_chance(&sound, &take, chance)
+        }),
+
+        Command::ListenerPosition { position } => {
+            Dispatch::of("Move listener", Edit, move |engine| {
+                engine.listener_position(position)
+            })
+        }
+        Command::ListenerFacing { facing } => Dispatch::of("Turn listener", Edit, move |engine| {
+            engine.listener_facing(facing)
+        }),
+        Command::ListenerHeadTracker { tracker } => {
+            Dispatch::of("Head tracker", Listener, move |engine| {
+                engine.listener_head_tracker(tracker)
+            })
+        }
+
+        Command::OutputSelect { output } => Dispatch::of("Output", Listener, move |engine| {
+            engine.output_select(output)
+        }),
+        Command::OutputVolume { volume } => Dispatch::of("Volume", Listener, move |engine| {
+            engine.output_volume(volume)
+        }),
+        Command::OutputProbe { probe } => {
+            Dispatch::of("Probe", Listener, move |engine| engine.output_probe(probe))
+        }
+
+        Command::AuditionPreset { preset } => Dispatch::of("Audition", Listener, move |engine| {
+            engine.audition_preset(preset.as_deref())
+        }),
+        Command::AuditionTake { sound, take } => {
+            Dispatch::of("Audition take", Listener, move |engine| {
+                engine.audition_take(&sound, take.as_deref())
+            })
+        }
+
+        Command::LabOpenRecording { file } => {
+            Dispatch::of("Lab recording", Listener, move |engine| {
+                engine.lab_open_recording(&file)
+            })
+        }
+        Command::LabGeneratorRun { seed } => Dispatch::of("Lab run", Listener, move |engine| {
+            engine.run_lab_generator(seed)
+        }),
+        Command::LabMarkPassage { passage } => {
+            Dispatch::of("Lab passage", Listener, move |engine| {
+                engine.lab_mark_passage(&passage)
+            })
+        }
+        Command::LabPlay { playing } => {
+            Dispatch::of("Lab play", Listener, move |engine| engine.play_lab(playing))
+        }
+        Command::LabLooping { looping } => Dispatch::of("Lab loop", Listener, move |engine| {
+            engine.set_lab_looping(looping);
+            Ok(())
+        }),
+        Command::LabReplay => Dispatch::of("Lab replay", Listener, |engine| engine.replay_lab()),
+        Command::LabHear { candidate } => Dispatch::of("Lab hear", Listener, move |engine| {
+            engine.hear_lab_candidate(candidate);
+            Ok(())
+        }),
+        Command::LabFaderSet { fader } => {
+            Dispatch::of("Lab fader", LabEdit, move |engine| engine.lab_fader(fader))
+        }
+        Command::LabSettingSet { name, value } => {
+            Dispatch::of("Lab setting", Listener, move |engine| {
+                engine.lab_setting(&name, value)
+            })
+        }
+        Command::LabRunFreely { run_freely } => {
+            Dispatch::of("Lab run freely", Listener, move |engine| {
+                engine.set_lab_run_freely(run_freely)
+            })
+        }
+        Command::LabMatchLevels => Dispatch::of("Lab match levels", Listener, |engine| {
+            engine.match_lab_levels()
+        }),
+        Command::LabHoldLevelMatch { hold } => {
+            Dispatch::of("Lab hold level match", Listener, move |engine| {
+                engine.set_lab_hold_level_match(hold);
+                Ok(())
+            })
+        }
+        Command::LabPinNote { text } => Dispatch::of("Lab note", Listener, move |engine| {
+            engine.lab_pin_note(&text)
+        }),
+        Command::LabQuestion { question } => {
+            Dispatch::of("Lab question", Listener, move |engine| {
+                engine.lab_question(&question)
+            })
+        }
+        Command::LabVerdict { verdict } => Dispatch::of("Lab verdict", Listener, move |engine| {
+            engine.lab_verdict(&verdict)
+        }),
+        Command::LabSave => Dispatch::of("Lab save", File, |engine| engine.save_lab_session()),
+        Command::LabReopen => {
+            Dispatch::of("Lab reopen", File, |engine| engine.reopen_lab_session())
+        }
+
+        Command::EditUndo { document } => Dispatch {
+            label: "Undo",
+            kind: Travel,
+            body: Box::new(move |engine| engine.edit_travel(document, Direction::Back)),
+        },
+        Command::EditRedo { document } => Dispatch {
+            label: "Redo",
+            kind: Travel,
+            body: Box::new(move |engine| engine.edit_travel(document, Direction::Forward)),
+        },
+
+        #[cfg(test)]
+        Command::TestPanic { sound, level_db } => Dispatch::of("Test panic", Edit, move |engine| {
+            engine.test_panic(&sound, level_db)
+        }),
+    }
+}

@@ -3,6 +3,7 @@ package atrium.app.session
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameMillis
+import atrium.engine.Document
 import atrium.engine.Engine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -40,10 +41,10 @@ internal fun RunSession(session: Session) {
             session.forgetMix()
             session.tracks.clear()
             session.analysis.restart(running.analysisScale())
-            session.unsaved = false
+            session.unsaved = running.unsaved()
             session.weather = running.weather()
             session.probe = running.probe()
-            session.history = running.history()
+            session.history = running.history(Document.SCENE)
             session.resetTransport()
             session.description = running.scene()
             session.outputs = running.outputs()

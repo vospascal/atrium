@@ -153,7 +153,15 @@ name = "atrium-core"
 version = "0.1.0"
 
 [[package]]
-name = "atrium-ffi"
+name = "atrium-recipe"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_yaml",
+]
+
+[[package]]
+name = "atrium-session"
 version = "0.1.0"
 dependencies = [
  "atrium",
@@ -161,15 +169,9 @@ dependencies = [
  "atrium-core",
  "atrium-world",
  "rtrb",
- "uniffi",
-]
-
-[[package]]
-name = "atrium-recipe"
-version = "0.1.0"
-dependencies = [
  "serde",
- "serde_yaml",
+ "serde_json",
+ "uniffi",
 ]
 
 [[package]]

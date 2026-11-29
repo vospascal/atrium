@@ -1,0 +1,27 @@
+[package]
+name = "atrium-session"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The live Atrium session: one Engine object driven by the Kotlin Multiplatform app (UniFFI, bound by OxiKT), the CLI and agents"
+
+[lib]
+name = "atrium_session"
+# cdylib: loaded by JNA on desktop JVM. staticlib: linked by Kotlin/Native on iOS.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[dependencies]
+atrium = { path = "../..", default-features = false }
+atrium-analysis = { path = "../analysis" }
+atrium-core = { path = "../core" }
+atrium-world = { path = "../world" }
+rtrb = "0.3"
+# Commands are plain data: the app, the command line and agents all send the
+# same JSON, and these derives are its one definition.
+serde = { version = "1", features = ["derive"] }
+# Reads a command's parameters for the name of its undo step.
+serde_json = "1"
+# Exact: the generated Kotlin depends on this release's FFI layout, and OxiKT
+# 1.4 generates for 0.32.0 only.
+uniffi = "=0.32.0"
+

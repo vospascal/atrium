@@ -194,15 +194,16 @@ internal fun EditorMap(
         }
         val sounds = description?.sources.orEmpty().filter { it.id in chosen.value }
         if (sounds.isEmpty()) return false
-        session.move(sounds.associate { it.slot to Position(it.position.x + step.x, it.position.y + step.y, it.position.z) })
+        session.move(sounds.associate { it.id to Position(it.position.x + step.x, it.position.y + step.y, it.position.z) })
         session.placed()
         return true
     }
 
-    /** Where the sounds of [held] are in the world, each at its own height. */
-    fun placesOf(held: Dragged): Map<UShort, Position> = held.offsets.mapValues { (slot, at) ->
-        Position(origin.x + at.x, origin.y + at.y, current.value.firstOrNull { it.slot == slot }?.height ?: 0f)
-    }
+    /** Where the sounds of [held] are in the world by their ids, each at its own height. */
+    fun placesOf(held: Dragged): Map<String, Position> = held.offsets.mapNotNull { (slot, at) ->
+        val marker = current.value.firstOrNull { it.slot == slot } ?: return@mapNotNull null
+        marker.id to Position(origin.x + at.x, origin.y + at.y, marker.height)
+    }.toMap()
 
     val view = frame.view(size, reach)
     val only = description?.sources?.firstOrNull { it.id == selection.single }
@@ -229,8 +230,11 @@ internal fun EditorMap(
             .focusRequester(focus)
             .focusable()
             .onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 val step = nudgeFor(event.key, coarse = event.isShiftPressed) ?: return@onKeyEvent false
+                // An arrow key held down, with its repeats, is one gesture and so one undo step.
+                if (event.type == KeyEventType.KeyUp) session.gestures.end()
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                session.gestures.beginUnlessOpen()
                 nudge(step)
             }
             .zoomOnScroll(session.engine, reach) { factor, about ->
@@ -248,6 +252,7 @@ internal fun EditorMap(
                 detectDragGestures(
                     onDragStart = { at ->
                         focus.requestFocus()
+                        session.gestures.begin()
                         // A gesture cut off when this handler restarts (a new scene, a new reach)
                         // may end without onDragEnd or onDragCancel, so every drag starts clean:
                         // a pan left on would otherwise turn the next drag of a sound into a pan.
@@ -314,9 +319,9 @@ internal fun EditorMap(
                         if (turning != null && top != null) {
                             val sound = current.value.firstOrNull { it.slot == turning.slot }
                             val toward = sound?.let { groundDirection(top.toScreen(it.offset), change.position) }
-                            if (toward != null && toward.hasGroundBearing()) {
+                            if (sound != null && toward != null && toward.hasGroundBearing()) {
                                 turned = turning.copy(heading = atan2(toward.y, toward.x))
-                                session.face(turning.slot, Position(toward.x, toward.y, 0f))
+                                session.face(sound.id, Position(toward.x, toward.y, 0f))
                             }
                             return@detectDragGestures
                         }
@@ -354,6 +359,7 @@ internal fun EditorMap(
                         heldListener = null
                         turned = null
                         panning = false
+                        session.gestures.end()
                         session.placed()
                     },
                     onDragCancel = {
@@ -362,6 +368,7 @@ internal fun EditorMap(
                         heldListener = null
                         turned = null
                         panning = false
+                        session.gestures.end()
                         session.placed()
                     },
                 )

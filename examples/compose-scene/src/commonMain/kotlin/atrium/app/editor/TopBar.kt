@@ -58,9 +58,11 @@ internal fun TopBar(
             }
         }
         Spacer(Modifier.width(12.dp))
-        val note = session.saveFailure ?: if (session.unsaved) null else "Saved"
-        if (note != null && session.saves > 0) {
-            PaperText(note, 14, if (session.saveFailure != null) Foreground else Muted)
+        // Why a save or an edit did not happen, in the engine's words; else that the scene is saved.
+        val failure = session.saveFailure ?: session.refusal
+        val note = failure ?: if (session.unsaved) null else "Saved"
+        if (note != null && (failure != null || session.saves > 0)) {
+            PaperText(note, 14, if (failure != null) Foreground else Muted, singleLine = true)
             Spacer(Modifier.width(14.dp))
         }
         // A reminder while only part of the scene is heard; pressing it brings the whole back.

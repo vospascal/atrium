@@ -117,7 +117,7 @@ internal fun Settings(session: Session, look: Look, onEdit: () -> Unit) {
         PaperText("${(volume * 100).roundToInt()} %", 15, Muted)
         PaperLevel(volume, onChange = { level ->
             held = level
-            session.command { setVolume(level) }
+            session.setVolume(level)
         }, Modifier.fillMaxWidth())
 
         Spacer(Modifier.height(24.dp))

@@ -1,0 +1,301 @@
+//! Tests that cross the engine's modules: one playing scene taken through
+//! everything an editor does to it.
+
+use atrium::config::SceneConfig;
+use atrium::offline::{RenderSettings, Rendering};
+
+use super::test_support::{quiet, run, stepped, stepped_from, telemetry_when, SAMPLE_RATE};
+use super::{Engine, AUDITION_SLOT};
+use crate::api::{EngineError, Position, Telemetry};
+use crate::Command;
+
+/// What the editor's layers and library do to a playing scene, at zero
+/// volume.
+#[test]
+fn layers_and_library_change_the_playing_scene() {
+    let engine = stepped("scenes/frog.yaml");
+    quiet(&engine);
+    let playing = |telemetry: &Telemetry, slot: usize| {
+        telemetry
+            .sources
+            .iter()
+            .any(|source| source.slot as usize == slot)
+    };
+    let add = |preset: &str, position: Option<Position>| {
+        run(
+            &engine,
+            Command::SoundAdd {
+                preset: preset.into(),
+                position,
+            },
+        )
+        .created
+        .expect("a sound is created")
+    };
+    let info = |id: &str| {
+        engine
+            .scene()
+            .sources
+            .into_iter()
+            .find(|source| source.id == id)
+            .unwrap_or_else(|| panic!("no {id}"))
+    };
+    let scene = engine.scene();
+    assert_eq!(scene.sources.len(), 1);
+    assert_eq!(scene.sources[0].id, "frogs");
+    assert_eq!(scene.sources[0].group.as_deref(), Some("Creatures"));
+
+    // Hearing a preset before placing it: it plays, and is not in the scene.
+    run(
+        &engine,
+        Command::AuditionPreset {
+            preset: Some("sources/creatures/cricket.yaml".into()),
+        },
+    );
+    telemetry_when(&engine, |telemetry| playing(telemetry, AUDITION_SLOT));
+    assert_eq!(
+        engine.scene().sources.len(),
+        1,
+        "an audition is not a layer"
+    );
+    run(&engine, Command::AuditionPreset { preset: None });
+    telemetry_when(&engine, |telemetry| !playing(telemetry, AUDITION_SLOT));
+
+    // Adding one: the next voice, an id from the preset's name, its group,
+    // and a place 2 m ahead of a listener who faces north.
+    let added = info(&add("sources/creatures/frog.yaml", None));
+    assert_eq!((added.id.as_str(), added.name.as_str()), ("frog", "Frog"));
+    assert_eq!(added.slot, 1);
+    assert_eq!(added.group.as_deref(), Some("Creatures"));
+    assert!((added.position.y - scene.listener.y - 2.0).abs() < 1e-3);
+    assert!((added.position.x - scene.listener.x).abs() < 1e-3);
+    let second = add("sources/creatures/frog.yaml", None);
+    assert_eq!(second, "frog-2", "ids stay unique");
+    assert_eq!(engine.scene().sources.len(), 3);
+    telemetry_when(&engine, |telemetry| {
+        playing(telemetry, 1) && playing(telemetry, 2)
+    });
+
+    // A layer's mute and level.
+    run(
+        &engine,
+        Command::SoundMute {
+            sound: "frog".into(),
+            muted: true,
+        },
+    );
+    telemetry_when(&engine, |telemetry| {
+        telemetry
+            .sources
+            .iter()
+            .any(|source| source.slot == 1 && source.muted)
+    });
+    run(
+        &engine,
+        Command::SoundLevel {
+            sound: "frog".into(),
+            level_db: 50.0,
+        },
+    );
+    assert_eq!(info("frog").spl, 50.0);
+
+    // Removing a layer: its voice falls silent, the scene forgets it, and
+    // the next sound added takes the freed voice and the freed id.
+    run(
+        &engine,
+        Command::SoundRemove {
+            sound: "frog".into(),
+        },
+    );
+    telemetry_when(&engine, |telemetry| !playing(telemetry, 1));
+    let left: Vec<(String, u16)> = engine
+        .scene()
+        .sources
+        .iter()
+        .map(|source| (source.id.clone(), source.slot))
+        .collect();
+    assert_eq!(left, [("frogs".to_string(), 0), ("frog-2".to_string(), 2)]);
+    assert!(
+        matches!(
+            engine.execute(Command::SoundRemove {
+                sound: "frog".into()
+            }),
+            Err(EngineError::Refused(_))
+        ),
+        "a sound that is gone cannot be removed again"
+    );
+    let again = info(&add("sources/creatures/frog.yaml", None));
+    assert_eq!((again.id.as_str(), again.slot), ("frog", 1));
+    assert!(
+        engine
+            .execute(Command::SoundAdd {
+                preset: "sources/creatures/no-such-preset.yaml".into(),
+                position: None
+            })
+            .is_err(),
+        "a preset that is not there"
+    );
+    telemetry_when(&engine, |telemetry| playing(telemetry, 1));
+    assert_eq!(engine.scene().sources.len(), 3);
+    assert_eq!(engine.scene().sources[2].id, "frog", "added ones go last");
+
+    // A shape and a direction: a half circle's beam is 90° to each side, and
+    // a sound turned north faces +Y on the audio thread too.
+    assert_eq!(engine.scene().sources[0].width, 360.0);
+    assert_eq!(engine.scene().sources[0].beam_half_angle, None);
+    run(
+        &engine,
+        Command::SoundBeam {
+            sound: "frogs".into(),
+            width: 180.0,
+            behind: -60.0,
+        },
+    );
+    let shaped = engine.scene().sources[0].clone();
+    assert_eq!((shaped.width, shaped.behind), (180.0, -60.0));
+    let beam = shaped.beam_half_angle.expect("a half circle has a beam");
+    assert!((beam - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+    let north = Position {
+        x: 0.0,
+        y: 3.0,
+        z: 9.0,
+    };
+    run(
+        &engine,
+        Command::SoundFacing {
+            sound: "frogs".into(),
+            facing: north,
+        },
+    );
+    let turned = engine.scene().sources[0].facing;
+    assert!(turned.x.abs() < 1e-6 && (turned.y - 1.0).abs() < 1e-6 && turned.z == 0.0);
+    telemetry_when(&engine, |telemetry| {
+        telemetry.sources.iter().any(|source| {
+            source.slot == 0 && source.facing.x.abs() < 1e-3 && source.facing.y > 0.999
+        })
+    });
+
+    // A sound dragged on the map: the scene remembers where it was put.
+    let moved = Position {
+        x: added.position.x + 4.0,
+        y: added.position.y - 1.0,
+        z: added.position.z,
+    };
+    run(
+        &engine,
+        Command::SoundPosition {
+            sound: "frog".into(),
+            position: moved,
+        },
+    );
+    assert_eq!(info("frog").position, moved);
+    telemetry_when(&engine, |telemetry| {
+        telemetry
+            .sources
+            .iter()
+            .any(|source| source.slot == 1 && source.position == moved)
+    });
+    assert_eq!(info("frog-2").spl, 65.0, "only that layer");
+
+    // Saving: every change above is in the file, and a hand-written scene
+    // is never saved over.
+    let saved = std::env::temp_dir().join(format!("atrium-saved-{}.yaml", std::process::id()));
+    let saved = saved.to_str().expect("utf-8").to_owned();
+    let _ = std::fs::remove_file(&saved);
+    assert!(engine
+        .execute(Command::SceneSave {
+            path: "scenes/frog.yaml".into(),
+            title: "Frog".into()
+        })
+        .is_err());
+    run(
+        &engine,
+        Command::SceneSave {
+            path: saved.clone(),
+            title: "Three frogs".into(),
+        },
+    );
+    let written = SceneConfig::load(&saved).expect("the saved scene reads");
+    assert_eq!(written.title.as_deref(), Some("Three frogs"));
+    let ids: Vec<&str> = written.sounds.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["frogs", "frog-2", "frog"]);
+    let (_, frogs) = written.sounds.iter().next().expect("frogs");
+    assert_eq!(frogs.shape.width, Some(180.0));
+    assert_eq!(frogs.shape.facing, Some(0.0), "north");
+    let (_, frog) = written.sounds.iter().nth(2).expect("frog");
+    let expected = engine.sounds().place_at(moved.into());
+    assert!((frog.place.x - expected.x).abs() < 0.01 && (frog.place.y - expected.y).abs() < 0.01);
+    let rebuilt = written.build().expect("the saved scene builds");
+    assert_eq!(rebuilt.description.sources.len(), 3);
+    let _ = std::fs::remove_file(&saved);
+}
+
+#[test]
+fn a_missing_scene_fails_before_any_audio_starts() {
+    match Engine::new("scenes/does-not-exist.yaml".into()) {
+        Err(EngineError::Scene(reason)) => assert!(reason.contains("does-not-exist")),
+        Err(other) => panic!("expected a scene error, got {other}"),
+        Ok(_) => panic!("a missing scene must not start an engine"),
+    }
+}
+
+/// The engine stepped and the offline render are one path: the same scene
+/// and seed give the same samples, bit for bit, whether the whole is asked
+/// for in one `advance` or in several. Both are checked on a scene with
+/// takes (the meadow's birds, on its speakers) and one with weather on 5.1
+/// (the passing storm), ten seconds each, ending on a partial block.
+///
+/// The engine sends the audio thread nothing the render does not (no master
+/// gain, no output change), so the equality needs no allowance.
+#[test]
+fn a_stepped_engine_renders_what_the_offline_render_renders() {
+    const SECONDS: f64 = 10.0;
+    for path in ["scenes/meadow-birds.yaml", "scenes/passing-storm.yaml"] {
+        std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .expect("repository root");
+        let mut document = SceneConfig::load(path).expect("scene loads");
+        document.seed = Some(7);
+        let rendered = Rendering::prepare(
+            document.clone(),
+            &RenderSettings {
+                seconds: SECONDS,
+                sample_rate: SAMPLE_RATE,
+                ..RenderSettings::default()
+            },
+        )
+        .expect("it prepares")
+        .run();
+        let channels = rendered.channels();
+        assert!(rendered.frames().iter().any(|sample| *sample != 0.0));
+
+        let whole = stepped_from(document.clone()).advance(SECONDS);
+        assert_eq!(whole.len(), rendered.frames().len(), "{path}: the length");
+        assert!(
+            same_samples(&whole, rendered.frames()),
+            "{path}: the engine plays otherwise than the render"
+        );
+
+        // 0.512 s is 48 whole blocks, so calls between blocks leave the
+        // blocks as one call has them.
+        let engine = stepped_from(document);
+        let mut in_pieces = Vec::new();
+        while in_pieces.len() < rendered.frames().len() {
+            let left = rendered.frames().len() / channels - in_pieces.len() / channels;
+            let seconds = (0.512f64).min(left as f64 / SAMPLE_RATE as f64);
+            in_pieces.extend(engine.advance(seconds));
+        }
+        assert!(
+            same_samples(&in_pieces, rendered.frames()),
+            "{path}: advancing in pieces changed the samples"
+        );
+    }
+}
+
+/// Whether two sample runs are the same, bit for bit.
+fn same_samples(first: &[f32], second: &[f32]) -> bool {
+    first.len() == second.len()
+        && first
+            .iter()
+            .zip(second)
+            .all(|(first, second)| first.to_bits() == second.to_bits())
+}

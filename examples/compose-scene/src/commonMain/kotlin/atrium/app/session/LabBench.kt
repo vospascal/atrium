@@ -4,6 +4,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import atrium.engine.Command
+import atrium.engine.Document
+import atrium.engine.EditHistory
 import atrium.engine.Engine
 import atrium.engine.EngineException
 import atrium.engine.LabCandidate
@@ -27,11 +30,15 @@ import kotlinx.coroutines.launch
 @Stable
 internal class LabBench(
     private val work: CoroutineScope,
+    private val gestures: Gestures,
     private val engineOf: () -> Engine?,
     private val resumeScene: () -> Unit,
 ) {
     /** The engine's lab, as of the last frame; null with nothing playing. */
     var state by mutableStateOf<LabState?>(null)
+        private set
+    /** The steps of the mixer that can be undone and redone, as of the last frame: the lab's own history. */
+    var history by mutableStateOf<EditHistory?>(null)
         private set
     var recording by mutableStateOf<LabRecording?>(null)
         private set
@@ -75,10 +82,12 @@ internal class LabBench(
             savedTo = null
         }
         state = engine?.labState()
+        history = engine?.history(Document.LAB)
     }
 
     fun openRecording(file: String) = make("Opening the recording…") { engine ->
-        val opened = engine.labOpenRecording(file)
+        engine.execute(Command.LabOpenRecording(file))
+        val opened = engine.labRecording() ?: return@make
         recording = opened
         val seconds = opened.waveform.seconds
         referenceFrom = (seconds * .4f).coerceAtLeast(0f)
@@ -90,68 +99,78 @@ internal class LabBench(
     fun seed(seed: UInt) = make("Running the wind from seed $seed…") { engine -> runFrom(engine, seed) }
 
     private fun runFrom(engine: Engine, seed: UInt) {
-        val made = engine.labGeneratorRun(seed)
+        engine.execute(Command.LabGeneratorRun(seed))
+        val made = engine.labRun() ?: return
         run = made
         if (state?.passage == null) generatorCue = made.moves.firstOrNull()?.seconds ?: 0f
     }
 
     /** Name and keep the markers' passage, and loop it. */
     fun markPassage() = make("Running the wind to the cue…") { engine ->
-        engine.labMarkPassage(LabPassage(passageName, referenceFrom, referenceTo, generatorCue))
+        engine.execute(Command.LabMarkPassage(LabPassage(passageName, referenceFrom, referenceTo, generatorCue)))
     }
 
     fun togglePlay() {
         val playing = state?.playing == true
         if (!playing) resumeScene()
-        make(null) { engine -> engine.labPlay(!playing) }
+        make(null) { engine -> engine.execute(Command.LabPlay(!playing)) }
     }
 
     /** Start the marked passage again from its cues, playing. */
     fun replay() {
         resumeScene()
-        make(null) { engine -> engine.labReplay() }
+        make(null) { engine -> engine.execute(Command.LabReplay) }
     }
 
-    fun loop(looping: Boolean) = call { labSetLooping(looping) }
+    fun loop(looping: Boolean) = call { execute(Command.LabLooping(looping)) }
 
-    fun hear(candidate: LabCandidate) = call { labHear(candidate) }
+    fun hear(candidate: LabCandidate) = call { execute(Command.LabHear(candidate)) }
 
-    fun fader(fader: LabFader) = call { labSetFader(fader) }
+    /** Set one strip of the mixer. A fader dragged is one step of the lab's undo, as a slider in the scene is. */
+    fun fader(fader: LabFader) = call {
+        val command = Command.LabFaderSet(fader)
+        val gesture = gestures.named("fader:${fader.layer}")
+        if (gesture == null) execute(command) else executeMerged(command, gesture)
+    }
 
-    fun undoMix() = call { labUndoMix() }
+    /** Take the mixer back one step. */
+    fun undoMix() = call { execute(Command.EditUndo(Document.LAB)) }
 
     /**
      * Set the working wind's setting [name]. A level or colour setting is heard at once; a timing
      * setting runs the wind from its seed again, which takes a moment.
      */
     fun setting(name: String, value: Float, kind: LabSettingKind) {
-        if (kind == LabSettingKind.TIMING) make("Running the wind to the cue…") { it.labSetSetting(name, value) }
-        else call { labSetSetting(name, value) }
+        if (kind == LabSettingKind.TIMING) make("Running the wind to the cue…") { it.execute(Command.LabSettingSet(name, value)) }
+        else call { execute(Command.LabSettingSet(name, value)) }
     }
 
-    fun runFreely(runFreely: Boolean) = make("Running the wind…") { it.labSetRunFreely(runFreely) }
+    fun runFreely(runFreely: Boolean) = make("Running the wind…") { it.execute(Command.LabRunFreely(runFreely)) }
 
     /** Measure each candidate alone and trim the generators to the reference. */
     fun matchLevels() {
         resumeScene()
-        make(null) { it.labMatchLevels() }
+        make(null) { it.execute(Command.LabMatchLevels) }
     }
 
-    fun holdLevelMatch(hold: Boolean) = call { labSetHoldLevelMatch(hold) }
+    fun holdLevelMatch(hold: Boolean) = call { execute(Command.LabHoldLevelMatch(hold)) }
 
-    fun pinNote(text: String) = call { labPinNote(text) }
+    fun pinNote(text: String) = call { execute(Command.LabPinNote(text)) }
 
-    fun question(text: String) = call { labSetQuestion(text) }
+    fun question(text: String) = call { execute(Command.LabQuestion(text)) }
 
-    fun verdict(text: String) = call { labSetVerdict(text) }
+    fun verdict(text: String) = call { execute(Command.LabVerdict(text)) }
 
-    fun save() = call { savedTo = labSave() }
+    fun save() = call {
+        execute(Command.LabSave)
+        savedTo = labState().sessionFile
+    }
 
     /** Open the saved session again, with its recording, passage, seed and settings. */
     fun reopen() = make("Reopening the session…") { engine ->
-        val reopened = engine.labReopen()
-        recording = reopened.recording
-        run = reopened.run
+        engine.execute(Command.LabReopen)
+        recording = engine.labRecording()
+        run = engine.labRun()
         engine.labState().passage?.let { passage ->
             passageName = passage.name
             referenceFrom = passage.referenceFrom

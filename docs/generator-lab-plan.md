@@ -347,7 +347,7 @@ listener does not need.
 ## As built
 
 Stage 1, built 2026-11-22. Where the build departs from the plan above, and why. The engine
-side is `src/lab/` (decisions and the voice), the app's surface `crates/ffi/src/engine/lab.rs`,
+side is `src/lab/` (decisions and the voice), the app's surface `crates/session/src/engine/lab.rs`,
 the screen `examples/compose-scene/.../editor/Lab.kt` with `session/LabBench.kt`.
 
 - **The three candidates play in one voice.** The plan had each candidate its own source,
@@ -389,9 +389,10 @@ the screen `examples/compose-scene/.../editor/Lab.kt` with `session/LabBench.kt`
 - **Not holding the match drops a stale trim.** The plan said what holding does, not what not
   holding does; without it an edit that reaches a candidate puts its trim back to 0 dB,
   unmatched.
-- **Undo of the mixer is the lab's own.** It lives in the engine (`lab_undo_mix`), apart from the
-  scene's ⌘Z, and moving the same layer's level again straight after is one step (a drag sends
-  many values); a solo or a mute is always a step of its own.
+- **Undo of the mixer is the lab's own.** It is the lab document's history (`Document::Lab`,
+  `edit.undo`), apart from the scene's ⌘Z, on the same mechanism as the scene's
+  (`docs/command-layer-plan.md`). A fader dragged is one step because the app gives every call of
+  the drag one gesture name (`execute_merged`); a solo or a mute is a step of its own.
 - **Stage 1 saves a session, not versions or a log.** `lab/soft-wind/session.json` is rewritten
   on every save, with the log line's fields where they exist (question, reference and passage,
   each candidate's seed, cue and settings, what changed, trims, mode, notes, verdict) plus the

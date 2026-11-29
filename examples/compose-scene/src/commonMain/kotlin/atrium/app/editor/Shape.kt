@@ -56,7 +56,7 @@ internal fun ShapePart(session: Session, sound: SourceDescription, live: SourceT
         PaperText(if (sound.arc >= AllRound) "Arc: all round" else "Arc ${sound.arc.roundToInt()}°", 15)
         PaperLevel(
             (sound.arc - NarrowestArc) / (AllRound - NarrowestArc),
-            onChange = { session.arc(sound.slot, NarrowestArc + it * (AllRound - NarrowestArc)) },
+            onChange = { session.arc(sound.id, NarrowestArc + it * (AllRound - NarrowestArc)) },
             // A degree an arrow press.
             step = 1f / (AllRound - NarrowestArc),
             modifier = Modifier.fillMaxWidth(),
@@ -72,7 +72,7 @@ internal fun ShapePart(session: Session, sound: SourceDescription, live: SourceT
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         StartingShape.entries.forEach { shape ->
             Chip(shape.label, selected = shape.matches(sound.width, sound.behind)) {
-                session.beam(sound.slot, shape.width, shape.behind)
+                session.beam(sound.id, shape.width, shape.behind)
             }
         }
     }
@@ -82,7 +82,7 @@ internal fun ShapePart(session: Session, sound: SourceDescription, live: SourceT
             PaperText("Width ${sound.width.roundToInt()}°", 15)
             PaperLevel(
                 (sound.width - NarrowestBeam) / (AllRound - NarrowestBeam),
-                onChange = { session.beam(sound.slot, NarrowestBeam + it * (AllRound - NarrowestBeam), sound.behind) },
+                onChange = { session.beam(sound.id, NarrowestBeam + it * (AllRound - NarrowestBeam), sound.behind) },
                 // A degree an arrow press.
                 step = 1f / (AllRound - NarrowestBeam),
                 modifier = Modifier.fillMaxWidth(),
@@ -91,7 +91,7 @@ internal fun ShapePart(session: Session, sound: SourceDescription, live: SourceT
                 PaperText("Behind ${behindLabel(sound.behind)}", 15)
                 PaperLevel(
                     (sound.behind - SilentBehind) / -SilentBehind,
-                    onChange = { session.beam(sound.slot, sound.width, SilentBehind + it * -SilentBehind) },
+                    onChange = { session.beam(sound.id, sound.width, SilentBehind + it * -SilentBehind) },
                     // A dB an arrow press.
                     step = 1f / -SilentBehind,
                     modifier = Modifier.fillMaxWidth(),
@@ -108,7 +108,7 @@ internal fun ShapePart(session: Session, sound: SourceDescription, live: SourceT
     }
     Spacer(Modifier.height(8.dp))
     PaperText(if (sound.size <= 0f) "Size: a point" else "Size ${(sound.size * 100).roundToInt()} %", 15)
-    PaperLevel(sound.size, onChange = { session.size(sound.slot, it) }, modifier = Modifier.fillMaxWidth())
+    PaperLevel(sound.size, onChange = { session.size(sound.id, it) }, modifier = Modifier.fillMaxWidth())
     PaperText("A wider sound spreads over more loudspeakers and feeds less of the reverb; from 75 % none.", 14, Muted)
 }
 

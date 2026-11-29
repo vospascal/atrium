@@ -9,7 +9,7 @@ plugins {
 val atriumRoot: File = rootDir.resolve("../..").canonicalFile
 
 cargo {
-    packageDirectory = layout.projectDirectory.dir("../../crates/ffi")
+    packageDirectory = layout.projectDirectory.dir("../../crates/session")
 }
 
 uniffi {

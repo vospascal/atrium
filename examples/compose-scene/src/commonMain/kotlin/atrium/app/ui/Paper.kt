@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import atrium.app.session.LocalGestures
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -207,12 +208,14 @@ internal fun SmallChip(label: String, selected: Boolean = false, enabled: Boolea
 
 /**
  * A thin 0–1 level on paper: tap or drag to set it. Once pressed it takes the
- * arrow keys, moving by [step] a press and ten times that with Shift.
+ * arrow keys, moving by [step] a press and ten times that with Shift. A drag, or an
+ * arrow key held down, is one [Gestures] gesture, so what it edits is one undo step.
  */
 @Composable
 internal fun PaperLevel(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier, step: Float = .01f) {
     val change = rememberUpdatedState(onChange)
     val now = rememberUpdatedState(value)
+    val gestures = LocalGestures.current
     val focus = remember { FocusRequester() }
     val track = Hairline
     val fill = Foreground
@@ -220,13 +223,23 @@ internal fun PaperLevel(value: Float, onChange: (Float) -> Unit, modifier: Modif
         modifier.height(28.dp)
             .keyboardSlider(focus) { steps -> change.value((now.value + steps * step).coerceIn(0f, 1f)) }
             .pointerInput(Unit) {
+                // A tap is a gesture of its own; so is each drag, from its start to its end.
                 detectTapGestures {
                     focus.requestFocus()
+                    gestures.begin()
                     change.value((it.x / size.width).coerceIn(0f, 1f))
+                    gestures.end()
                 }
             }
             .pointerInput(Unit) {
-                detectDragGestures(onDragStart = { focus.requestFocus() }) { pointer, _ ->
+                detectDragGestures(
+                    onDragStart = {
+                        focus.requestFocus()
+                        gestures.begin()
+                    },
+                    onDragEnd = { gestures.end() },
+                    onDragCancel = { gestures.end() },
+                ) { pointer, _ ->
                     change.value((pointer.position.x / size.width).coerceIn(0f, 1f))
                 }
             },

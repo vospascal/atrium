@@ -1,7 +1,7 @@
 # UI design plan
 
 Status: 2026-11-20. The UI is the Compose app in `examples/compose-scene`, which calls the
-engine in its own process through `crates/ffi` (decided 2026-11-19). The scene editor
+engine in its own process through `crates/session` (decided 2026-11-19). The scene editor
 described here is a proposed concept: nothing in it is built unless a table says so, and
 the decisions at the end are open. The "Idea pool" is the wider list to pick from.
 
@@ -541,7 +541,7 @@ already described above are not repeated.
 The binding sends the engine's own `Command`s, so anything the engine has a command for is
 one binding method away. Bold marks what is missing.
 
-| Part | Engine | Binding (`crates/ffi`) | App |
+| Part | Engine | Binding (`crates/session`) | App |
 |---|---|---|---|
 | Pick a scene and play it | builds any file in `scenes/` | `Engine::new` | exists: the player's Scenes tab |
 | Output and volume | `SetRenderMode`, `SetChannelMode`, `SetMasterGain` | `set_output`, `set_volume` | exists: Settings |

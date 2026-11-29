@@ -4,11 +4,14 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import atrium.engine.Command
+import atrium.engine.Document
 import atrium.engine.EditHistory
 import atrium.engine.Engine
 import atrium.engine.EngineException
 import atrium.engine.HeadTracker
 import atrium.engine.LoudnessMap
+import atrium.engine.Outcome
 import atrium.engine.Output
 import atrium.engine.Position
 import atrium.engine.Preset
@@ -79,7 +82,7 @@ internal class Session(private val store: SettingsStore) {
     fun togglePause() {
         engine ?: return
         val next = !paused
-        command { setPaused(next) }
+        tell(Command.TransportPause(next))
         paused = next
     }
 
@@ -91,8 +94,8 @@ internal class Session(private val store: SettingsStore) {
      * as they would be there. What the tracks heard belongs to the old moment, so they start again.
      */
     fun seek(seconds: Double) {
-        val running = engine ?: return
-        running.seek(seconds.coerceAtLeast(0.0).toFloat())
+        engine ?: return
+        tell(Command.TransportSeek(seconds.coerceAtLeast(0.0).toFloat()))
         tracks.clear()
         analysis.clear()
     }
@@ -103,7 +106,8 @@ internal class Session(private val store: SettingsStore) {
 
     /** Let the weather run [speed] times as fast as the scene; the sounds keep their own pace. */
     fun runWeatherAt(speed: Float) {
-        engine?.setWeatherSpeed(speed) ?: return
+        engine ?: return
+        tell(Command.SceneWeatherSpeed(speed))
         weatherSpeed = speed
     }
 
@@ -119,7 +123,7 @@ internal class Session(private val store: SettingsStore) {
 
     /** Let only what [next] names reach the output. It is the listener's own, like a mute: not saved, not undone. */
     fun listenTo(next: Probe) {
-        command { setProbe(next) }
+        tell(Command.OutputProbe(next))
         probe = next
     }
 
@@ -133,10 +137,9 @@ internal class Session(private val store: SettingsStore) {
 
     /** Let [next] move the place's conditions from now on; it is saved with the scene. */
     fun setWeather(next: Weather) {
-        step("Weather", "weather")
-        command { setWeather(next) }
+        val running = engine ?: return
+        edit(running, Command.SceneWeather(next), gestures.named("weather"), describing = false) ?: return
         weather = next
-        unsaved = true
     }
 
     /** The conditions from [from] to [to] seconds around now, at [steps] moments; empty with nothing playing. */
@@ -153,7 +156,7 @@ internal class Session(private val store: SettingsStore) {
     var mix by mutableStateOf(LayerMix())
         private set
 
-    /** Whether the playing scene was changed since it was opened or last saved. */
+    /** Whether the playing scene was changed since it was opened or last saved, as the engine says after every edit. */
     var unsaved by mutableStateOf(false)
         internal set
     /** Why the last save did not work; null once one does. */
@@ -169,11 +172,18 @@ internal class Session(private val store: SettingsStore) {
     var libraryFailure by mutableStateOf<String?>(null)
         private set
 
+    /** What the hand is doing, so that an edit is named for the drag it belongs to; the controls announce it. */
+    val gestures = Gestures()
+
+    /** Why the engine last refused an edit or a command, in words fit to show; null once one is accepted. */
+    var refusal by mutableStateOf<String?>(null)
+        private set
+
     /** Building a sound decodes or measures it, which takes a moment: one at a time, off the UI thread. */
     private val building = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
 
     /** The generator lab, under the map; it builds in turn with every other build. */
-    val lab = LabBench(building, { engine }) { if (paused) togglePause() }
+    val lab = LabBench(building, gestures, { engine }) { if (paused) togglePause() }
 
     private var requests = 0
 
@@ -205,7 +215,7 @@ internal class Session(private val store: SettingsStore) {
         mix = next
         description?.sources?.forEach { sound ->
             val silent = next.silences(sound.id)
-            if (silent != before.silences(sound.id)) command { setSourceMuted(sound.slot, silent) }
+            if (silent != before.silences(sound.id)) tell(Command.SoundMute(sound.id, silent))
         }
     }
 
@@ -214,93 +224,93 @@ internal class Session(private val store: SettingsStore) {
         if (mix.alone != ids) mix(mix.hearingAlone(ids))
     }
 
-    /** Set the level of the sound in [slot], in dB SPL at 1 m. */
-    fun level(slot: UShort, level: Float) {
+    /** Set the level of the sound [soundId], in dB SPL at 1 m. */
+    fun level(soundId: String, level: Float) {
         val running = engine ?: return
-        step("Level · ${nameOf(slot)}", "level:$slot")
-        command { setSourceLevel(slot, level) }
-        description = running.scene()
-        unsaved = true
+        edit(running, Command.SoundLevel(soundId, level), gestures.named("level:$soundId"))
     }
 
     /** Rests asked for while a handle is dragged; one coroutine applies the newest for each sound. */
-    private val wantedGaps = Channel<Triple<UShort, Float, Float>>(Channel.UNLIMITED)
+    private val wantedGaps = Channel<WantedGap>(Channel.UNLIMITED)
     private var applyingGaps = false
 
     /**
-     * Let the sound in [slot] rest between [shortest] and [longest] seconds between takes; both 0
+     * Let the sound [soundId] rest between [shortest] and [longest] seconds between takes; both 0
      * is all the time. Switching between the two builds the sound again, which takes a moment, so
      * this runs off the UI thread, and while a handle is dragged only the newest value is sent.
      */
-    fun gap(slot: UShort, shortest: Float, longest: Float) {
-        step("Rests · ${nameOf(slot)}", "gap:$slot")
-        unsaved = true
-        wantedGaps.trySend(Triple(slot, shortest, longest))
+    fun gap(soundId: String, shortest: Float, longest: Float) {
+        wantedGaps.trySend(WantedGap(soundId, shortest, longest, gestures.named("gap:$soundId")))
         if (applyingGaps) return
         applyingGaps = true
         building.launch {
             for (first in wantedGaps) {
-                val newest = mutableMapOf(first.first to first)
+                val newest = mutableMapOf(first.soundId to first)
                 while (true) {
                     val more = wantedGaps.tryReceive().getOrNull() ?: break
-                    newest[more.first] = more
+                    newest[more.soundId] = more
                 }
                 val running = engine ?: continue
-                for ((slotWanted, shortestWanted, longestWanted) in newest.values) {
-                    runCatching { running.setSourceGap(slotWanted, shortestWanted, longestWanted) }
+                for (wanted in newest.values) {
+                    edit(running, Command.SoundGap(wanted.soundId, wanted.shortest, wanted.longest), wanted.gesture, describing = false)
                 }
                 if (engine === running) description = running.scene()
             }
         }
     }
 
-    /** Let the sound in [slot] utter one take [fewest] to [most] times running before choosing another. */
-    fun bout(slot: UShort, fewest: Int, most: Int) {
+    /** Let the sound [soundId] utter one take [fewest] to [most] times running before choosing another. */
+    fun bout(soundId: String, fewest: Int, most: Int) {
         val running = engine ?: return
-        step("Repeats · ${nameOf(slot)}", "bout:$slot")
-        command { setSourceBout(slot, fewest.toUInt(), most.toUInt()) }
-        description = running.scene()
-        unsaved = true
+        edit(running, Command.SoundBout(soundId, fewest.toUInt(), most.toUInt()), gestures.named("bout:$soundId"))
     }
 
-    /** The take being heard on its own, as the sound's slot and the take, and when it was asked for. */
-    private var heardTake by mutableStateOf<Pair<UShort, Int>?>(null)
+    /** The take being heard on its own, as the sound's id and the take, and when it was asked for. */
+    private var heardTake by mutableStateOf<Pair<String, Int>?>(null)
     private var heardSince = TimeSource.Monotonic.markNow()
 
-    /** Hear take [take] of the sound in [slot] on its own, once, just ahead of the listener; null stops it. */
-    fun hearTake(slot: UShort, take: Int?) {
+    /** Hear take [take] of [sound] on its own, once, just ahead of the listener; null stops it. */
+    fun hearTake(sound: SourceDescription, take: Int?) {
         val running = engine ?: return
-        heardTake = take?.let { slot to it }
+        heardTake = take?.let { sound.id to it }
         heardSince = TimeSource.Monotonic.markNow()
+        val takeName = take?.let { sound.takes[it].name }
         building.launch {
-            libraryFailure = runCatching { running.auditionTake(slot, take?.toUShort()) }.exceptionOrNull()?.message
+            libraryFailure = try {
+                running.execute(Command.AuditionTake(sound.id, takeName))
+                null
+            } catch (failure: EngineException) {
+                failure.message
+            }
         }
     }
 
     /**
-     * Whether take [take] of the sound in [slot] is being heard on its own: asked for, and either
+     * Whether take [take] of the sound [soundId] is being heard on its own: asked for, and either
      * still being built or sounding from the audition voice.
      */
-    fun isHearing(slot: UShort, take: Int): Boolean {
-        if (heardTake != (slot to take)) return false
+    fun isHearing(soundId: String, take: Int): Boolean {
+        if (heardTake != (soundId to take)) return false
         val sounding = telemetry?.sources?.any { it.slot.toInt() == AuditionVoice && it.take != null } == true
         return sounding || heardSince.elapsedNow() < BuildingTakes
     }
 
-    /** How often take [take] of the sound in [slot] is chosen next to its others; 0 is never. */
-    fun chance(slot: UShort, take: Int, chance: Float) {
+    /** How often take [take] of [sound] is chosen next to its others; 0 is never. */
+    fun chance(sound: SourceDescription, take: Int, chance: Float) {
         val running = engine ?: return
-        step("Chance · ${nameOf(slot)}", "chance:$slot:$take")
-        command { setTakeChance(slot, take.toUShort(), chance) }
-        description = running.scene()
-        unsaved = true
+        edit(running, Command.TakeChance(sound.id, sound.takes[take].name, chance), gesture = null)
     }
 
     /** Play [preset] just ahead of the listener to hear it before placing it, or stop with null. */
     fun audition(preset: String?) {
         val running = engine ?: return
         building.launch {
-            libraryFailure = runCatching { running.audition(preset) }.exceptionOrNull()?.message
+            libraryFailure = try {
+                running.execute(Command.AuditionPreset(preset))
+                null
+            } catch (failure: EngineException) {
+                failure.message
+            }
         }
     }
 
@@ -309,29 +319,41 @@ internal class Session(private val store: SettingsStore) {
      * just ahead of the listener; [onAdded] gets its id once it sounds.
      */
     fun add(preset: String, at: Position? = null, onAdded: (id: String) -> Unit) {
-        step("Add ${preset.substringAfterLast('/').substringBeforeLast('.')}", "add")
-        build(onAdded) { addSound(preset, at) }
+        val running = engine ?: return
+        building.launch {
+            try {
+                val added = running.execute(Command.SoundAdd(preset, at)).created
+                libraryFailure = null
+                if (engine === running) {
+                    refresh(running)
+                    added?.let(onAdded)
+                }
+            } catch (failure: EngineException) {
+                libraryFailure = failure.message
+            }
+        }
     }
 
     /**
-     * Add a copy of each of [sounds], a metre east of it or else where [places] puts it, as one
-     * step; [onAdded] gets the copies' ids once they all sound.
+     * Add a copy of each of [sounds], a metre east of it or else where [places] puts it by sound
+     * id, as one step; [onAdded] gets the copies' ids once they all sound.
      */
-    fun duplicate(sounds: List<SourceDescription>, places: Map<UShort, Position> = emptyMap(), onAdded: (ids: Set<String>) -> Unit) {
+    fun duplicate(sounds: List<SourceDescription>, places: Map<String, Position> = emptyMap(), onAdded: (ids: Set<String>) -> Unit) {
         val running = engine ?: return
         if (sounds.isEmpty()) return
-        step(if (sounds.size == 1) "Duplicate ${sounds.first().name}" else "Duplicate ${sounds.size} sounds", "duplicate")
+        val gesture = gestures.batch("duplicate")
         building.launch {
             val added = mutableSetOf<String>()
             libraryFailure = null
             for (sound in sounds) {
-                runCatching { running.duplicateSound(sound.slot, places[sound.slot]) }
-                    .onSuccess { added += it.id }
-                    .onFailure { libraryFailure = it.message }
+                try {
+                    running.executeMerged(Command.SoundDuplicate(sound.id, places[sound.id]), gesture).created?.let { added += it }
+                } catch (failure: EngineException) {
+                    libraryFailure = failure.message
+                }
             }
             if (engine === running && added.isNotEmpty()) {
-                description = running.scene()
-                unsaved = true
+                refresh(running)
                 onAdded(added)
             }
         }
@@ -345,7 +367,7 @@ internal class Session(private val store: SettingsStore) {
     fun playInStep(anchor: SourceDescription, joining: List<SourceDescription>) {
         val running = engine ?: return
         try {
-            running.playInStep(anchor.slot, joining.map { it.slot })
+            running.execute(Command.TransportPlayInStep(anchor.id, joining.map { it.id }))
         } catch (_: EngineException) {
             // Only a full command queue, or a description a moment out of date (the anchor just
             // removed or made to rest): the sounds play on as they were, and a second press tries again.
@@ -355,103 +377,72 @@ internal class Session(private val store: SettingsStore) {
     /** Show [sound] as [name], in [color] (`#rrggbb`, or null for its voice's own) and under [group]. */
     fun identify(sound: SourceDescription, name: String, color: String?, group: String?) {
         val running = engine ?: return
-        step("Rename ${sound.name}", "identity:${sound.slot}")
-        command { setSourceIdentity(sound.slot, name, color, group) }
-        description = running.scene()
-        unsaved = true
+        edit(running, Command.SoundIdentity(sound.id, name, color, group), gesture = null)
     }
-
-    /** Counts regroupings, so that each is its own step however soon the next follows. */
-    private var regroupings = 0
 
     /**
      * Put each sound of [changes] under its new group (null for none), keeping its name and
-     * colour, as one step called [label]: a sound dragged into a folder, a folder moved or renamed.
+     * colour, as one step: a sound dragged into a folder, a folder moved or renamed.
      */
-    fun regroup(label: String, changes: List<Pair<SourceDescription, String?>>) {
+    fun regroup(changes: List<Pair<SourceDescription, String?>>) {
         val running = engine ?: return
         if (changes.isEmpty()) return
-        step(label, "regroup:${++regroupings}")
-        changes.forEach { (sound, group) -> command { setSourceIdentity(sound.slot, sound.name, sound.color, group) } }
-        description = running.scene()
-        unsaved = true
-    }
-
-    /** Build a sound with [adding], off the UI thread, and tell [onAdded] its id once it sounds. */
-    private fun build(onAdded: (id: String) -> Unit, adding: Engine.() -> SourceDescription) {
-        val running = engine ?: return
-        building.launch {
-            runCatching { running.adding() }
-                .onSuccess { added ->
-                    libraryFailure = null
-                    if (engine === running) {
-                        description = running.scene()
-                        unsaved = true
-                        onAdded(added.id)
-                    }
-                }
-                .onFailure { libraryFailure = it.message }
+        val gesture = gestures.batch("regroup")
+        changes.forEach { (sound, group) ->
+            edit(running, Command.SoundIdentity(sound.id, sound.name, sound.color, group), gesture, describing = false)
         }
+        description = running.scene()
     }
 
-    /** Move each sound to where [places] puts it, by its slot, while they are dragged: one step however many. */
-    fun move(places: Map<UShort, Position>) {
+    /**
+     * Move each sound to where [places] puts it, by its id, while they are dragged: one step
+     * however many sounds. The description is read again by [placed] when the drag ends.
+     */
+    fun move(places: Map<String, Position>) {
+        val running = engine ?: return
         if (places.isEmpty()) return
-        val slots = places.keys.sorted()
-        step(if (slots.size == 1) "Move · ${nameOf(slots.first())}" else "Move ${slots.size} sounds", "move:${slots.joinToString(",")}")
-        places.forEach { (slot, position) -> command { setSourcePosition(slot, position) } }
-        unsaved = true
+        val ids = places.keys.sorted()
+        val gesture = gestures.named("move:${ids.joinToString(",")}") ?: gestures.batch("move")
+        places.forEach { (id, position) -> edit(running, Command.SoundPosition(id, position), gesture, describing = false) }
     }
 
     /** Move the listener to [position] while it is dragged: every sound is heard from there. */
     fun moveListener(position: Position) {
-        step("Move listener", "listener:move")
-        command { setListenerPosition(position) }
-        unsaved = true
+        val running = engine ?: return
+        edit(running, Command.ListenerPosition(position), gestures.named("listener:move"), describing = false)
     }
 
     /** Turn the listener to face along [facing] while its handle is dragged. */
     fun faceListener(facing: Position) {
-        step("Turn listener", "listener:face")
-        command { setListenerFacing(facing) }
-        unsaved = true
-    }
-
-    /** Turn the sound in [slot] to face along [facing] while its handle is dragged. */
-    fun face(slot: UShort, facing: Position) {
-        step("Turn · ${nameOf(slot)}", "face:$slot")
-        command { setSourceFacing(slot, facing) }
-        unsaved = true
-    }
-
-    /** Make the sound in [slot] go out [width] degrees wide, with [behind] dB heard behind it. */
-    fun beam(slot: UShort, width: Float, behind: Float) {
         val running = engine ?: return
-        step("Beam · ${nameOf(slot)}", "beam:$slot")
-        command { setSourceBeam(slot, width, behind) }
-        description = running.scene()
-        unsaved = true
+        edit(running, Command.ListenerFacing(facing), gestures.named("listener:face"), describing = false)
     }
 
-    /** Make the sound in [slot] sound [size] wide, from 0 (a point) to 1 (all around). */
-    fun size(slot: UShort, size: Float) {
+    /** Turn the sound [soundId] to face along [facing] while its handle is dragged. */
+    fun face(soundId: String, facing: Position) {
         val running = engine ?: return
-        step("Size · ${nameOf(slot)}", "size:$slot")
-        command { setSourceSize(slot, size) }
-        description = running.scene()
-        unsaved = true
+        edit(running, Command.SoundFacing(soundId, facing), gestures.named("face:$soundId"), describing = false)
+    }
+
+    /** Make the sound [soundId] go out [width] degrees wide, with [behind] dB heard behind it. */
+    fun beam(soundId: String, width: Float, behind: Float) {
+        val running = engine ?: return
+        edit(running, Command.SoundBeam(soundId, width, behind), gestures.named("beam:$soundId"))
+    }
+
+    /** Make the sound [soundId] sound [size] wide, from 0 (a point) to 1 (all around). */
+    fun size(soundId: String, size: Float) {
+        val running = engine ?: return
+        edit(running, Command.SoundSize(soundId, size), gestures.named("size:$soundId"))
     }
 
     /**
-     * Make the ambient sound in [slot] come from an arc [degrees] wide, on the side its place lies
+     * Make the ambient sound [soundId] come from an arc [degrees] wide, on the side its place lies
      * on: from narrow to 360, all round.
      */
-    fun arc(slot: UShort, degrees: Float) {
+    fun arc(soundId: String, degrees: Float) {
         val running = engine ?: return
-        step("Arc · ${nameOf(slot)}", "arc:$slot")
-        command { setSourceArc(slot, degrees) }
-        description = running.scene()
-        unsaved = true
+        edit(running, Command.SoundArc(soundId, degrees), gestures.named("arc:$soundId"))
     }
 
     /**
@@ -460,14 +451,15 @@ internal class Session(private val store: SettingsStore) {
      */
     fun ambient(sound: SourceDescription, ambient: Boolean) {
         val running = engine ?: return
-        step(if (ambient) "Ambient · ${sound.name}" else "Point · ${sound.name}", "ambient:${sound.slot}:$ambient")
         building.launch {
-            libraryFailure = runCatching { running.setSourceAmbient(sound.slot, ambient) }.exceptionOrNull()?.message
+            libraryFailure = try {
+                running.execute(Command.SoundAmbient(sound.id, ambient))
+                null
+            } catch (failure: EngineException) {
+                failure.message
+            }
             if (engine !== running) return@launch
-            description = running.scene()
-            unsaved = true
-            // Built anew, without the listener's mute.
-            if (mix.silences(sound.id)) command { setSourceMuted(sound.slot, true) }
+            refresh(running)
         }
     }
 
@@ -477,11 +469,8 @@ internal class Session(private val store: SettingsStore) {
      */
     fun sceneKind(kind: SceneKind) {
         val running = engine ?: return
-        step(if (kind == SceneKind.LISTENING) "Listening session" else "Nature scene", "kind")
-        runCatching { running.setSceneKind(kind) }
-        description = running.scene()
+        edit(running, Command.SceneKindSet(kind), gesture = null)
         weather = running.weather()
-        unsaved = true
     }
 
     /**
@@ -490,18 +479,12 @@ internal class Session(private val store: SettingsStore) {
      */
     fun layer(sound: SourceDescription, layer: SoundLayer, levelDb: Float, solo: Boolean, mute: Boolean) {
         val running = engine ?: return
-        step("Layer · ${sound.name} · ${layer.name}", "layer:${sound.slot}:${layer.key}")
-        runCatching { running.setSourceLayer(sound.slot, layer.key, levelDb, solo, mute) }
-        description = running.scene()
-        unsaved = true
+        edit(running, Command.LayerMix(sound.id, layer.key, levelDb, solo, mute), gestures.named("layer:${sound.id}:${layer.key}"))
     }
 
     /** Why the last layer placed apart or taken back did not move; null once one does. */
     var layerFailure by mutableStateOf<String?>(null)
         private set
-
-    /** Counts placings and returns of layers, so that each is its own step however soon the next follows. */
-    private var layerPlacings = 0
 
     /**
      * Give [layer] of [sound] a place of its own, [offset] metres from the sound (x east, y north,
@@ -515,37 +498,30 @@ internal class Session(private val store: SettingsStore) {
         val running = engine ?: return
         val placing = layer.offset == null
         if (offset == null && placing) return
-        when {
-            offset == null -> step("Layer back to its sound · ${layer.name}", "layer-place:${++layerPlacings}")
-            placing -> step("Place layer · ${layer.name}", "layer-place:${++layerPlacings}")
-            else -> step("Move layer · ${layer.name}", "layer-move:${sound.slot}:${layer.key}")
-        }
+        val moving = offset != null && !placing
+        val command = Command.LayerPlace(sound.id, layer.key, offset)
         layerFailure = try {
-            running.setSourceLayerPlace(sound.slot, layer.key, offset)
+            perform(running, command, if (moving) gestures.named("layer-move:${sound.id}:${layer.key}") else null)
             null
         } catch (_: EngineException.CommandQueueFull) {
             // As any command: the next one catches up.
             null
         } catch (_: EngineException.NoFreeLayerVoice) {
             "Every one of the scene's layer voices is in use: take a placed layer back to its sound first."
-        } catch (refused: EngineException.Scene) {
+        } catch (refused: EngineException.Refused) {
             if (sound.layersSeparable) refused.message else "The layers of ${sound.name} cannot be placed apart yet."
         } catch (refused: EngineException) {
             refused.message
         }
         if (layerFailure != null) return
-        unsaved = true
         // Placed or taken back, it is drawn where it now is at once; a move is read back when it ends.
-        if (placing || offset == null) description = running.scene()
+        refresh(running, describing = placing || offset == null)
     }
 
     /** Draw [layer] of [sound] in [color] (`#rrggbb`), or in its default colour (its sound's turned to a hue of its own) with null. Nothing heard changes. */
     fun colorLayer(sound: SourceDescription, layer: SoundLayer, color: String?) {
         val running = engine ?: return
-        step("Colour layer · ${layer.name}", "layer-color:${sound.slot}:${layer.key}")
-        runCatching { running.setSourceLayerColor(sound.slot, layer.key, color) }
-        description = running.scene()
-        unsaved = true
+        edit(running, Command.LayerColor(sound.id, layer.key, color), gesture = null)
     }
 
     /** Why the last change of place did not work; null once one does. */
@@ -560,24 +536,23 @@ internal class Session(private val store: SettingsStore) {
     fun place(space: String?) {
         val running = engine ?: return
         if (description?.space == space) return
-        step("Place", "place:$space")
         building.launch {
-            placeFailure = runCatching { running.setPlace(space) }.exceptionOrNull()?.message
+            placeFailure = try {
+                running.execute(Command.ScenePlace(space))
+                null
+            } catch (failure: EngineException) {
+                failure.message
+            }
             if (engine !== running) return@launch
-            description = running.scene()
+            refresh(running)
             outputs = running.outputs()
-            history = running.history()
-            unsaved = true
         }
     }
 
     /** Give the place air at [temperature] °C and [humidity] % relative humidity; it is saved with the scene. */
     fun atmosphere(temperature: Float, humidity: Float) {
         val running = engine ?: return
-        step("Air", "air")
-        command { setAtmosphere(temperature, humidity) }
-        description = running.scene()
-        unsaved = true
+        edit(running, Command.SceneAtmosphere(temperature, humidity), gestures.named("air"))
     }
 
     /**
@@ -595,13 +570,12 @@ internal class Session(private val store: SettingsStore) {
     fun remove(sounds: List<SourceDescription>) {
         val running = engine ?: return
         if (sounds.isEmpty()) return
-        step(if (sounds.size == 1) "Remove ${sounds.first().name}" else "Remove ${sounds.size} sounds", "remove")
+        val gesture = gestures.batch("remove")
         sounds.forEach { sound ->
             mix(mix.without(sound.id))
-            command { removeSound(sound.slot) }
+            edit(running, Command.SoundRemove(sound.id), gesture, describing = false)
         }
         description = running.scene()
-        unsaved = true
     }
 
     /**
@@ -612,35 +586,22 @@ internal class Session(private val store: SettingsStore) {
         val running = engine ?: return
         val playing = request ?: return
         try {
-            running.saveScene(path, title)
+            running.execute(Command.SceneSave(path, title))
         } catch (refused: EngineException) {
             saveFailure = refused.message
             return
         }
         saveFailure = null
-        unsaved = false
+        unsaved = running.unsaved()
         saves++
         val directory = path.substringBeforeLast('/', ".")
         val written = runCatching { listScenes(directory) }.getOrNull()?.firstOrNull { it.path == path }
         if (written != null) request = playing.copy(scene = written, new = null)
     }
 
-    /** The steps that can be undone and redone in the playing scene; null with nothing playing. */
+    /** The steps that can be undone and redone in the playing scene, named by the engine; null with nothing playing. */
     var history by mutableStateOf<EditHistory?>(null)
         internal set
-
-    /** Which edits make one step: a whole drag is undone at once. */
-    private val steps = Steps()
-
-    /** Let the engine keep the scene as it is, before an edit that starts a new step called [label]. */
-    private fun step(label: String, key: String) {
-        val running = engine ?: return
-        if (!steps.starts(key)) return
-        running.remember(label)
-        history = running.history()
-    }
-
-    private fun nameOf(slot: UShort) = description?.sources?.firstOrNull { it.slot == slot }?.name ?: "sound"
 
     /** Take the scene back one step. */
     fun undo() = travel(-1)
@@ -656,28 +617,28 @@ internal class Session(private val store: SettingsStore) {
 
     /**
      * Go [steps] back (negative) or forward. Bringing a sound back builds it again, so this runs
-     * off the UI thread, in turn with every other build.
+     * off the UI thread, in turn with every other build. The engine keeps what the listener
+     * silenced through it.
      */
     private fun travel(by: Int) {
         val running = engine ?: return
         if (by == 0) return
-        steps.end()
         building.launch {
+            val travel = if (by < 0) Command.EditUndo(Document.SCENE) else Command.EditRedo(Document.SCENE)
             for (step in 1..kotlin.math.abs(by)) {
-                val moved = runCatching { if (by < 0) running.undo() else running.redo() }.getOrDefault(false)
+                val moved = try {
+                    running.execute(travel).changed
+                } catch (refused: EngineException) {
+                    refusal = refused.message
+                    false
+                }
                 if (!moved) break
             }
             if (engine !== running) return@launch
-            description = running.scene()
+            refresh(running)
             weather = running.weather()
-            history = running.history()
             // A step that changed the place built the scene again, on the device as it is now.
             outputs = running.outputs()
-            unsaved = true
-            // A sound brought back is built anew, without the listener's mute.
-            description?.sources?.forEach { sound ->
-                if (mix.silences(sound.id)) command { setSourceMuted(sound.slot, true) }
-            }
         }
     }
 
@@ -695,13 +656,13 @@ internal class Session(private val store: SettingsStore) {
     fun chooseOutput(output: Output) {
         chosenOutput = output
         store.write(OutputKey, output.saved())
-        command { setOutput(output) }
+        tell(Command.OutputSelect(output))
     }
 
     /** Switch a scene that just started to the chosen output, when it can be played here. */
     internal fun followChosenOutput() {
         val chosen = chosenOutput?.takeIf { it in outputs } ?: return
-        command { setOutput(chosen) }
+        tell(Command.OutputSelect(chosen))
     }
 
     /** Let [tracker] turn the listener with the head, or switch it off with null. */
@@ -713,22 +674,64 @@ internal class Session(private val store: SettingsStore) {
     /** Give [running] the chosen tracker. A failure is kept for Settings to show. */
     internal fun followHeadTracker(running: Engine) {
         headTrackingFailure = try {
-            running.setHeadTracker(headTracker)
+            running.execute(Command.ListenerHeadTracker(headTracker))
             null
         } catch (refused: EngineException.HeadTracking) {
             refused.message
         }
     }
 
-    /** Commands are dropped only when the audio thread is behind; the next one catches up. */
-    fun command(action: Engine.() -> Unit) {
+    /** Set the master volume, 0 to 1. It is the listener's own, like a mute: not saved, not undone. */
+    fun setVolume(volume: Float) = tell(Command.OutputVolume(volume))
+
+    /**
+     * Do [command], which is never a step of the scene (pausing, a mute, the volume, the output): nothing
+     * to read back. A command dropped because the audio thread is behind is not an error, the next one
+     * catches up; any other refusal is kept in [refusal].
+     */
+    private fun tell(command: Command) {
         val running = engine ?: return
         try {
-            running.action()
+            running.execute(command)
         } catch (_: EngineException.CommandQueueFull) {
+        } catch (refused: EngineException) {
+            refusal = refused.message
         }
     }
+
+    /**
+     * Do [command] as a step of the scene, one with the others of [gesture] when it has a name (the
+     * engine joins them by it), and take over what the engine now says: the steps that can be undone,
+     * whether the scene is unsaved and, with [describing], its description. Null when the command did
+     * not happen: dropped because the audio thread is behind, or refused, and then [refusal] says why.
+     */
+    private fun edit(running: Engine, command: Command, gesture: String?, describing: Boolean = true): Outcome? {
+        val outcome = try {
+            perform(running, command, gesture)
+        } catch (_: EngineException.CommandQueueFull) {
+            return null
+        } catch (refused: EngineException) {
+            refusal = refused.message
+            return null
+        }
+        refusal = null
+        refresh(running, describing)
+        return outcome
+    }
+
+    private fun perform(running: Engine, command: Command, gesture: String?): Outcome =
+        if (gesture == null) running.execute(command) else running.executeMerged(command, gesture)
+
+    /** Take over what [running] says about the scene after a change: its steps, whether it is unsaved and, with [describing], what it holds. */
+    private fun refresh(running: Engine, describing: Boolean = true) {
+        history = running.history(Document.SCENE)
+        unsaved = running.unsaved()
+        if (describing) description = running.scene()
+    }
 }
+
+/** A rest asked for while a handle is dragged, with the gesture it belongs to. */
+private data class WantedGap(val soundId: String, val shortest: Float, val longest: Float, val gesture: String?)
 
 /** The scene asked for, and when it is a new one with no file yet, what to start it as. */
 internal data class PlayRequest(val scene: SceneFile, val number: Int, val new: NewScene? = null)

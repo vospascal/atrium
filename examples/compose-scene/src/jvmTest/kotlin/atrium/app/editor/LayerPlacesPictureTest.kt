@@ -33,11 +33,14 @@ import atrium.app.ui.Backdrop
 import atrium.app.ui.PlayerTheme
 import atrium.engine.Bout
 import atrium.engine.ChannelMode
+import atrium.engine.Command
+import atrium.engine.Document
 import atrium.engine.EditHistory
 import atrium.engine.EmitterKind
 import atrium.engine.Engine
 import atrium.engine.HeadTrackingStatus
 import atrium.engine.NoHandle
+import atrium.engine.Outcome
 import atrium.engine.Output
 import atrium.engine.Position
 import atrium.engine.Preset
@@ -79,12 +82,17 @@ class LayerPlacesPictureTest {
     /** An engine that records the layer places asked of it and reports them back in its description. */
     private class Recording(var described: SceneDescription) : Engine(NoHandle) {
         val places = mutableListOf<Pair<String, Position?>>()
-        override fun remember(label: String) {}
-        override fun history() = EditHistory(emptyList(), emptyList())
+        override fun history(document: Document) = EditHistory(emptyList(), emptyList())
+        override fun unsaved() = places.isNotEmpty()
         override fun scene() = described
-        override fun setSourceLayerPlace(slot: UShort, key: String, offset: Position?) {
-            places += key to offset
-            described = described.copy(sources = described.sources.map { sound -> sound.copy(layers = sound.layers.map { if (it.key == key) it.copy(offset = offset) else it }) })
+        override fun execute(command: Command): Outcome = record(command)
+        override fun executeMerged(command: Command, gesture: String): Outcome = record(command)
+        private fun record(command: Command): Outcome {
+            if (command is Command.LayerPlace) {
+                places += command.layer to command.place
+                described = described.copy(sources = described.sources.map { sound -> sound.copy(layers = sound.layers.map { if (it.key == command.layer) it.copy(offset = command.place) else it }) })
+            }
+            return Outcome(changed = true, step = null, created = null)
         }
     }
 
@@ -164,7 +172,7 @@ class LayerPlacesPictureTest {
                 onSelection = onSelection,
                 onMix = {},
                 onLayerMute = { _, _ -> },
-                onRegroup = { _, _ -> },
+                onRegroup = { },
                 onTyping = {},
             )
         }

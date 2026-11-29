@@ -3,8 +3,8 @@ members = [
     ".",
     "crates/analysis",
     "crates/core",
-    "crates/ffi",
     "crates/recipe",
+    "crates/session",
     "crates/tui",
     "crates/world",
 ]
