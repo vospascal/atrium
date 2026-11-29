@@ -136,6 +136,19 @@ pub struct AudioScene {
 }
 
 impl AudioScene {
+    /// Prepare the scene for an output that renders `channels` channels at
+    /// `sample_rate` Hz: what an output does when it opens, whatever drives
+    /// it. The rate is set, the speakers the output lacks are switched off,
+    /// the pipelines are initialised for it, and the clock learns the rate, so
+    /// a planner stepped by hand can turn scene time into samples before the
+    /// first block. Call it once, before the first block is rendered.
+    pub fn prepare_for_output(&mut self, sample_rate: f32, channels: usize) {
+        self.sample_rate = sample_rate;
+        self.fit_to_output_device(channels);
+        self.init_pipelines();
+        self.clock.open(sample_rate);
+    }
+
     /// Initialize pipelines with environment geometry and sample rate.
     /// Must be called after sample_rate is set and before the audio callback starts.
     pub fn init_pipelines(&mut self) {

@@ -27,13 +27,14 @@ use crate::plan::{Clock, Follow, Plan, Planner, Rhythm, Scheduled};
 pub struct BuildResult {
     pub scene: AudioScene,
     /// The session's plan: what every voice with takes will do, decided
-    /// ahead on its own thread. Keep it as long as the scene plays; dropping
-    /// it stops the planning and the voices fall silent.
+    /// ahead, on its own thread or stepped by the caller as the scene was
+    /// built. Keep it as long as the scene plays; dropping it stops the
+    /// planning and the voices fall silent.
     pub planner: Planner,
     /// Builds one more sound for this scene while it plays, the same way
     /// the scene's own sounds were built.
     pub sounds: SoundBuilder,
-    /// The built scene for an in-process UI (the Kotlin app via `atrium-ffi`).
+    /// The built scene for an in-process UI (the Kotlin app via `atrium-session`).
     pub description: SceneDescription,
     /// The built scene for a WebSocket client.
     pub scene_json: String,
@@ -44,16 +45,15 @@ pub struct BuildResult {
     pub channel_labels: Vec<String>,
 }
 
-/// A built scene whose plan has not started: what [`BuildResult`] holds,
+/// A built scene whose plan has no driver yet: what [`BuildResult`] holds,
 /// with the plan itself and the ring to the audio thread in place of the
-/// planner's thread. A scene that plays starts the plan beside the audio
-/// ([`UnstartedBuild::start`]); a scene rendered to a file drives it in step
-/// with its blocks instead.
-pub(crate) struct UnstartedBuild {
-    pub(crate) scene: AudioScene,
-    pub(crate) plan: Plan,
+/// planner. [`SceneConfig::build`] runs the plan on a thread beside the
+/// audio; [`SceneConfig::build_stepped`] leaves it to the caller to step.
+struct UnstartedBuild {
+    scene: AudioScene,
+    plan: Plan,
     /// Where the plan hands over what is due; the scene's `plan_in` reads it.
-    pub(crate) plan_out: rtrb::Producer<Scheduled>,
+    plan_out: rtrb::Producer<Scheduled>,
     sounds: SoundBuilder,
     description: SceneDescription,
     scene_json: String,
@@ -63,10 +63,13 @@ pub(crate) struct UnstartedBuild {
 }
 
 impl UnstartedBuild {
-    /// Start the plan on its own thread beside the audio, as a playing scene
-    /// does.
-    fn start(self) -> BuildResult {
-        let planner = Planner::start(self.plan, self.scene.clock.clone(), self.plan_out);
+    /// Give the plan its driver: [`Planner::start`] for a thread beside the
+    /// audio, [`Planner::stepped`] for the caller to step.
+    fn driven_by(
+        self,
+        drive: fn(Plan, std::sync::Arc<Clock>, rtrb::Producer<Scheduled>) -> Planner,
+    ) -> BuildResult {
+        let planner = drive(self.plan, self.scene.clock.clone(), self.plan_out);
         BuildResult {
             scene: self.scene,
             planner,
@@ -99,12 +102,22 @@ impl SceneConfig {
         load_yaml(path)
     }
 
+    /// Build the scene for the sound device: its plan runs on a thread of its
+    /// own beside the audio, against the wall clock.
     pub fn build(self) -> Result<BuildResult, Box<dyn std::error::Error>> {
-        Ok(self.build_unstarted()?.start())
+        Ok(self.build_unstarted()?.driven_by(Planner::start))
     }
 
-    /// Build the scene without starting its plan.
-    pub(crate) fn build_unstarted(self) -> Result<UnstartedBuild, Box<dyn std::error::Error>> {
+    /// Build the scene for a caller that steps its audio: no thread runs, and
+    /// the plan is handed over by [`Planner::hand_over`] before each block.
+    /// The same seed gives the same takes on every run, however fast the
+    /// blocks are rendered.
+    pub fn build_stepped(self) -> Result<BuildResult, Box<dyn std::error::Error>> {
+        Ok(self.build_unstarted()?.driven_by(Planner::stepped))
+    }
+
+    /// Build the scene and its plan, with nothing yet driving the plan.
+    fn build_unstarted(self) -> Result<UnstartedBuild, Box<dyn std::error::Error>> {
         // The virtual acoustic space: the scene's environment file, or the
         // dry space when it names none.
         let environment_cfg: EnvironmentConfig = match &self.environment {

@@ -9,7 +9,7 @@ use super::voice::Planned;
 /// How far ahead of the audio clock what is due is handed to the audio
 /// thread (s). Longer than a planner's wake-up and an audio buffer together,
 /// so nothing is late; short, so a change is heard within half a second.
-/// The live planner and the one driven in step for a file use the same.
+/// A planner on its own thread and a stepped one use the same.
 pub(crate) const LEAD_SECONDS: f64 = 0.4;
 
 /// What the plan hands the audio thread for the voice in a slot.

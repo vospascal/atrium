@@ -35,8 +35,9 @@ const BIRDS: Probe = Probe {
 fn takes_under_way_end() -> f64 {
     let mut scene = SceneConfig::load(MEADOW).expect("scene loads");
     scene.seed = Some(SEED);
-    let plan = scene.build_unstarted().expect("scene builds").plan;
-    plan.upcoming(START)
+    let planner = scene.build_stepped().expect("scene builds").planner;
+    planner
+        .upcoming(START)
         .into_iter()
         .map(|(_, planned)| planned.at + planned.seconds)
         .filter(|end| *end > START)

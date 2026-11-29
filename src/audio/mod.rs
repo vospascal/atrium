@@ -14,6 +14,7 @@ mod signal_meter;
 pub mod silence_node;
 pub mod sound_profile;
 pub mod spectral_profile;
+pub mod stepped_output;
 pub mod synth_node;
 pub mod test_node;
 pub mod turbulence;

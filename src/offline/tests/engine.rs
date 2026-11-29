@@ -7,7 +7,6 @@ use atrium_core::probe::Probe;
 use super::{identical, on_headphones, peak, render, MEADOW};
 use crate::config::SceneConfig;
 use crate::offline::RenderSettings;
-use crate::plan::LEAD_SECONDS;
 
 const SAMPLE_RATE: u32 = 48_000;
 const BLOCK_FRAMES: usize = 512;
@@ -28,12 +27,10 @@ fn by_hand() -> Vec<f32> {
         .expect("scene loads")
         .for_headphones();
     config.seed = Some(SEED);
-    let built = config.build_unstarted().expect("scene builds");
-    let (mut scene, mut plan, mut plan_out) = (built.scene, built.plan, built.plan_out);
+    let built = config.build_stepped().expect("scene builds");
+    let (mut scene, planner) = (built.scene, built.planner);
     let channels = scene.speaker_layout.total_channels();
-    scene.sample_rate = SAMPLE_RATE as f32;
-    scene.fit_to_output_device(channels);
-    scene.init_pipelines();
+    scene.prepare_for_output(SAMPLE_RATE as f32, channels);
 
     let (mut commands, mut commands_out) = rtrb::RingBuffer::<Command>::new(16);
     commands
@@ -54,12 +51,7 @@ fn by_hand() -> Vec<f32> {
                 yaw: turned.rem_euclid(std::f64::consts::TAU) as f32,
             })
             .expect("room");
-        let block_end = (rendered + frames_now) as f64 / SAMPLE_RATE as f64;
-        for due in plan.take_due(block_end + LEAD_SECONDS) {
-            plan_out
-                .push(due.scheduled(SAMPLE_RATE as f32, 0.0))
-                .expect("room");
-        }
+        planner.hand_over((rendered + frames_now) as f64 / SAMPLE_RATE as f64);
         let buffer = &mut block[..frames_now * channels];
         scene.process_commands(&mut commands_out);
         scene.render(buffer, channels);

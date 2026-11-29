@@ -39,6 +39,13 @@ impl Clock {
         }
     }
 
+    /// The output is open and will render at `sample_rate`, though nothing
+    /// has rendered yet. Whoever hands the plan over knows the rate from here
+    /// on, not only from the first block.
+    pub fn open(&self, sample_rate: f32) {
+        self.rate.store(sample_rate.to_bits(), Ordering::Release);
+    }
+
     /// The audio thread has rendered `frames` more at `sample_rate`.
     pub fn advance(&self, frames: u64, sample_rate: f32) {
         self.rate.store(sample_rate.to_bits(), Ordering::Release);

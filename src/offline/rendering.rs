@@ -1,5 +1,7 @@
 //! A scene prepared as the output device prepares it, then played block by
-//! block into frames, the plan driven in step.
+//! block into frames through a [`SteppedOutput`], the plan driven in step.
+
+use std::sync::Arc;
 
 use atrium_core::commands::Command;
 use atrium_core::speaker::{channel_name, RenderMode};
@@ -7,9 +9,8 @@ use atrium_core::types::Vec3;
 
 use super::settings::{Output, RenderSettings};
 use super::statistics::ChannelStatistics;
+use crate::audio::stepped_output::SteppedOutput;
 use crate::config::SceneConfig;
-use crate::engine::scene::AudioScene;
-use crate::plan::SteppedPlanner;
 
 /// The session seed of a scene that names none, rendered without `--seed`.
 /// A playing scene without one takes the time of day; a render must not.
@@ -20,12 +21,9 @@ const COMMAND_CAPACITY: usize = 16;
 
 /// A scene built and prepared, ready to be rendered.
 pub struct Rendering {
-    scene: AudioScene,
-    planner: SteppedPlanner,
+    output: SteppedOutput,
     commands: rtrb::Producer<Command>,
-    commands_out: rtrb::Consumer<Command>,
     settings: RenderSettings,
-    channels: usize,
     seed: u64,
     layout: String,
     render_mode: RenderMode,
@@ -54,8 +52,8 @@ impl Rendering {
         let full_scale_db_spl = scene.normalization.full_scale_db_spl();
         let layout = scene.speakers.layout.clone();
 
-        let built = scene.build_unstarted()?;
-        let mut audio = built.scene;
+        let built = scene.build_stepped()?;
+        let audio = built.scene;
         let channels = audio.speaker_layout.total_channels();
         if let Some(only) = settings.probe.only_channel {
             if only as usize >= channels {
@@ -65,28 +63,34 @@ impl Rendering {
                 .into());
             }
         }
-        // As `CpalOutput::start` does, on a device with the layout's channels.
-        audio.sample_rate = settings.sample_rate as f32;
-        audio.fit_to_output_device(channels);
-        audio.init_pipelines();
-
-        let planner = SteppedPlanner::new(
-            built.plan,
-            built.plan_out,
-            settings.start,
-            settings.weather_speed,
-        );
+        // The weather runs `weather_speed` times as fast from the scene's
+        // beginning, so a render from `start` hears the weather a render from
+        // 0 would hear there. Moved to `start` as the editor's timeline does:
+        // every voice as it would be there, a take under way starting partway.
+        built.planner.set_weather_speed(settings.weather_speed);
+        if settings.start > 0.0 {
+            built.planner.seek(settings.start);
+        }
         let (commands, commands_out) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
-        Ok(Self {
-            render_mode: audio.active_pipeline,
-            listener_position: audio.listener.position,
-            listener_yaw: audio.listener.yaw,
-            scene: audio,
-            planner,
-            commands,
+        let (render_mode, listener_position, listener_yaw) = (
+            audio.active_pipeline,
+            audio.listener.position,
+            audio.listener.yaw,
+        );
+        // On a device with the layout's channels, as the output device is.
+        let output = SteppedOutput::new(
+            audio,
+            Arc::new(built.planner),
             commands_out,
+            settings.sample_rate,
+        );
+        Ok(Self {
+            render_mode,
+            listener_position,
+            listener_yaw,
+            output,
+            commands,
             settings: settings.clone(),
-            channels,
             seed,
             layout,
             full_scale_db_spl,
@@ -104,7 +108,8 @@ impl Rendering {
     }
 
     /// Render every block, as the audio callback would: what is due handed
-    /// over first, then the commands drained, then the block rendered.
+    /// over first, then the commands drained, then the block rendered (all
+    /// in [`SteppedOutput::render`]).
     pub fn run(mut self) -> Rendered {
         let RenderSettings {
             seconds,
@@ -115,7 +120,7 @@ impl Rendering {
             turn_degrees_per_second,
             ..
         } = self.settings;
-        let channels = self.channels;
+        let channels = self.output.channels();
         let total_frames = (seconds * sample_rate as f64).round() as usize;
         let mut frames = Vec::with_capacity(total_frames * channels);
         let mut block = vec![0.0f32; block_frames * channels];
@@ -139,13 +144,8 @@ impl Rendering {
                     yaw,
                 });
             }
-            self.planner.hand_over(
-                (rendered + frames_now) as f64 / sample_rate as f64,
-                sample_rate as f32,
-            );
             let buffer = &mut block[..frames_now * channels];
-            self.scene.process_commands(&mut self.commands_out);
-            self.scene.render(buffer, channels);
+            self.output.render(buffer);
             frames.extend_from_slice(buffer);
             rendered += frames_now;
         }

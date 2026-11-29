@@ -1,4 +1,5 @@
-//! Running a plan on its own thread, next to the audio.
+//! Running a plan beside the audio: on its own thread, or stepped by the
+//! caller.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
@@ -11,20 +12,42 @@ use super::{Clock, Conditions, Follow, Plan, Planned, Rhythm, Scheduled, Weather
 /// How often the planner looks at the clock.
 const WAKE_EVERY: Duration = Duration::from_millis(50);
 
-/// The plan of a playing scene, kept on its own thread. Changes go through
-/// here; dropping it stops the thread.
+/// The plan of a playing scene, kept beside the audio. Changes go through
+/// here; dropping it stops the thread, if it has one.
+///
+/// The plan is handed to the audio thread in one of two ways, and everything
+/// else (seeking, weather, voices, what is planned) is the same for both.
+/// [`Planner::start`] runs it on a thread of its own, waking every 50 ms
+/// against the wall clock, as a scene playing on the sound device needs.
+/// [`Planner::stepped`] has no thread: whoever renders the audio calls
+/// [`Planner::hand_over`] before each block, so a scene rendered faster than
+/// real time, or one a program advances by hand, gets the same takes on every
+/// run instead of whatever a thread kept up with.
 pub struct Planner {
     plan: Arc<Mutex<Plan>>,
     clock: Arc<Clock>,
     /// Scene time minus the audio clock (s, as `f64` bits): 0 until the scene
     /// is moved.
     offset: Arc<AtomicU64>,
-    stop: Option<mpsc::Sender<()>>,
-    thread: Option<JoinHandle<()>>,
+    driver: Driver,
+}
+
+/// What hands the plan to the audio thread.
+enum Driver {
+    /// A thread of its own, which stops when `stop` is dropped.
+    Thread {
+        stop: Option<mpsc::Sender<()>>,
+        thread: Option<JoinHandle<()>>,
+    },
+    /// The caller, through [`Planner::hand_over`], into this ring.
+    Stepped {
+        audio: Mutex<rtrb::Producer<Scheduled>>,
+    },
 }
 
 impl Planner {
-    /// Run `plan` against `clock`, handing what is due to `audio`.
+    /// Run `plan` against `clock` on a thread of its own, handing what is due
+    /// to `audio`.
     pub fn start(plan: Plan, clock: Arc<Clock>, mut audio: rtrb::Producer<Scheduled>) -> Self {
         let plan = Arc::new(Mutex::new(plan));
         let offset = Arc::new(AtomicU64::new(0f64.to_bits()));
@@ -42,14 +65,10 @@ impl Planner {
                         let Some(rate) = clock.sample_rate() else {
                             continue;
                         };
-                        let mut plan = lock(&plan);
-                        let moved_by = f64::from_bits(offset.load(Ordering::Acquire));
-                        let due = plan.take_due(clock.seconds() + moved_by + LEAD_SECONDS);
-                        drop(plan);
-                        for due in due {
+                        for scheduled in take_due(&plan, &offset, rate, clock.seconds()) {
                             // A full ring only happens when the audio thread has
                             // stopped; that change is then not heard.
-                            let _ = audio.push(due.scheduled(rate, moved_by));
+                            let _ = audio.push(scheduled);
                         }
                     }
                 })
@@ -59,8 +78,61 @@ impl Planner {
             plan,
             clock,
             offset,
-            stop: Some(stop),
-            thread,
+            driver: Driver::Thread {
+                stop: Some(stop),
+                thread,
+            },
+        }
+    }
+
+    /// Hold `plan` against `clock` with no thread: what is due goes to
+    /// `audio` only when [`Planner::hand_over`] says the audio has got that
+    /// far.
+    pub fn stepped(plan: Plan, clock: Arc<Clock>, audio: rtrb::Producer<Scheduled>) -> Self {
+        Self {
+            plan: Arc::new(Mutex::new(plan)),
+            clock,
+            offset: Arc::new(AtomicU64::new(0f64.to_bits())),
+            driver: Driver::Stepped {
+                audio: Mutex::new(audio),
+            },
+        }
+    }
+
+    /// Hand over everything due before `audio_seconds` on the audio clock,
+    /// plus the lead: what the planner's thread does at every wake, for the
+    /// moment the caller names. Called before each block with the block's
+    /// end. Does nothing until the clock knows the output's rate
+    /// ([`Clock::open`]).
+    ///
+    /// What a voice utters, and when, depends only on the seed and the
+    /// voices, never on when the plan is looked at, so the utterances are
+    /// exactly those a threaded planner hands over. What does depend on when
+    /// it looks are the air and the settings of generators that follow the
+    /// weather: those are sent as they stand at that moment plus the lead,
+    /// here at every block instead of at every wake.
+    ///
+    /// # Panics
+    ///
+    /// On a planner started with [`Planner::start`], which hands over by
+    /// itself: calling this on one is a mistake, and would otherwise hand
+    /// the same plan over twice. Also if the ring to the audio thread is
+    /// full, which the audio thread's draining every block prevents; a
+    /// render that lost a take silently would not repeat.
+    pub fn hand_over(&self, audio_seconds: f64) {
+        let Driver::Stepped { audio } = &self.driver else {
+            panic!("a planner on its own thread hands over by itself");
+        };
+        let Some(rate) = self.clock.sample_rate() else {
+            return;
+        };
+        let mut audio = audio
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for scheduled in take_due(&self.plan, &self.offset, rate, audio_seconds) {
+            audio
+                .push(scheduled)
+                .expect("the plan ring is drained every block");
         }
     }
 
@@ -188,11 +260,31 @@ impl Planner {
 
 impl Drop for Planner {
     fn drop(&mut self) {
-        drop(self.stop.take());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        if let Driver::Thread { stop, thread } = &mut self.driver {
+            drop(stop.take());
+            if let Some(thread) = thread.take() {
+                let _ = thread.join();
+            }
         }
     }
+}
+
+/// What is due before `audio_seconds` on the audio clock plus the lead, as
+/// the audio thread is told it: each moment turned from scene time into the
+/// clock's samples at `rate`. Scene time is the audio clock moved by the
+/// offset of any seek.
+fn take_due(
+    plan: &Mutex<Plan>,
+    offset: &AtomicU64,
+    rate: f32,
+    audio_seconds: f64,
+) -> impl Iterator<Item = Scheduled> {
+    let mut plan = lock(plan);
+    let moved_by = f64::from_bits(offset.load(Ordering::Acquire));
+    let due = plan.take_due(audio_seconds + moved_by + LEAD_SECONDS);
+    drop(plan);
+    due.into_iter()
+        .map(move |due| due.scheduled(rate, moved_by))
 }
 
 /// A poisoned lock only means a call panicked mid-change; the plan is still
@@ -202,45 +294,4 @@ fn lock(plan: &Mutex<Plan>) -> MutexGuard<'_, Plan> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::plan::Story;
-
-    const RATE: f32 = 48_000.0;
-
-    /// A planner for a passing storm from `seed`, on a clock of its own.
-    fn planner(seed: u64) -> Planner {
-        let mut plan = Plan::new(seed);
-        plan.set_weather(Some(Weather::new(
-            Story::PassingStorm,
-            [(0.1, 0.6), (0.0, 0.8), (0.0, 1.0), (0.3, 1.0)],
-            seed,
-        )));
-        let (audio, _) = rtrb::RingBuffer::new(16);
-        Planner::start(plan, Arc::new(Clock::default()), audio)
-    }
-
-    /// A scene built again in another place carries on where it stood: the
-    /// same moment, and the weather at the same point of its story, running
-    /// as fast. A seek alone would put a time-lapsed story elsewhere.
-    #[test]
-    fn a_planner_carries_on_where_the_earlier_one_stood() {
-        let earlier = planner(7);
-        earlier.clock.advance((90.0 * RATE) as u64, RATE);
-        earlier.set_weather_speed(60.0);
-        earlier.clock.advance((30.0 * RATE) as u64, RATE);
-        earlier.seek(150.0);
-
-        let later = planner(7);
-        later.carry_on_from(&earlier);
-        assert_eq!(later.now(), earlier.now());
-        assert_eq!(later.weather_speed(), 60.0);
-        for ahead in [0.0, 10.0, 600.0] {
-            assert_eq!(later.conditions(ahead), earlier.conditions(ahead));
-        }
-
-        let sought = planner(7);
-        sought.seek(earlier.now());
-        assert_ne!(sought.conditions(0.0), earlier.conditions(0.0));
-    }
-}
+mod tests;

@@ -1,17 +1,21 @@
 //! A scene rendered to a file instead of the speakers: exactly what the
 //! engine plays, faster than real time, the same on every run.
 //!
-//! The render drives the scene the way the audio callback does, block by
-//! block through `AudioScene::process_commands` and `AudioScene::render`,
-//! prepared the way the output device prepares it. Nothing here renders sound
-//! itself, so a file cannot drift from what is heard.
+//! The render drives the scene the way the audio callback does, through the
+//! same output as any program that advances a live session by hand
+//! (`crate::audio::stepped_output::SteppedOutput`): the scene prepared the way
+//! the output device prepares it, and each block rendered as the callback
+//! renders one, with `AudioScene::process_commands` and `AudioScene::render`.
+//! Nothing here renders sound itself, so a file cannot drift from what is
+//! heard.
 //!
-//! One thing differs from a playing scene, deliberately: the plan is driven in
-//! step with the blocks (`crate::plan::SteppedPlanner`) instead of on its own
-//! thread against the wall clock. Rendered faster than real time, that thread
-//! would fall behind and takes would go missing or arrive late, differently on
-//! every run. In step, the takes are the ones the live planner hands over, and
-//! the same seed gives the same file, bit for bit.
+//! One thing differs from a playing scene, deliberately: the plan is stepped
+//! with the blocks (`Planner::stepped`, handed over by the output before each
+//! block) instead of run on its own thread against the wall clock. Rendered
+//! faster than real time, that thread would fall behind and takes would go
+//! missing or arrive late, differently on every run. Stepped, the takes are
+//! the ones a threaded planner hands over, and the same seed gives the same
+//! file, bit for bit.
 //!
 //! - `settings`: what to render: how long, from when, for which output
 //! - `rendering`: the scene prepared and played into frames

@@ -919,23 +919,29 @@ per file) are in [AGENTS.md](AGENTS.md).
 `cargo run --release --bin render -- <scene.yaml>` plays a scene into a WAV file
 (see [run.md](run.md#render-a-scene-to-a-file)), for analysing and comparing what
 the engine plays. `src/offline/` drives the scene exactly as the audio callback
-does, block by block through `AudioScene::process_commands` and `render`, prepared
-as the output device prepares it, so a file cannot drift from what is heard; a test
-holds it to a scene driven by hand.
+does, block by block through `AudioScene::process_commands` and `render` (the
+`SteppedOutput`), prepared as the output device prepares it (`AudioScene::prepare_for_output`),
+so a file cannot drift from what is heard; a test holds it to a scene driven by hand.
 
 Decisions that look wrong and are right:
 
-- **The plan is driven in step, not on its thread.** Playing, the plan runs on its
-  own thread, waking every 50 ms of the wall clock and handing over what is due
-  0.4 s ahead of the audio clock. Rendered twenty times faster than real time, that
-  thread would fall behind: takes would arrive late or not at all, differently on
-  every run. Offline the same plan is driven between blocks instead
-  (`plan::SteppedPlanner`): before each one, everything due to its end plus the same
-  lead is taken and converted exactly as the live planner converts it. What a voice
-  utters and when depends only on the seed, so the takes are the live planner's,
-  which a test shows against the live planner stepped by a hand-moved clock. Only
-  the air and the settings of generators that follow the weather are taken at every
-  block instead of every wake, as they stand at that moment.
+- **The plan is stepped, not on its thread.** Playing on the sound device, the plan
+  runs on its own thread (`Planner::start`), waking every 50 ms of the wall clock and
+  handing over what is due 0.4 s ahead of the audio clock. Rendered twenty times
+  faster than real time, that thread would fall behind: takes would arrive late or not
+  at all, differently on every run. So a scene can also be built stepped
+  (`SceneConfig::build_stepped`, `Planner::stepped`): there is no thread, and the
+  output (`audio::stepped_output::SteppedOutput`) calls `Planner::hand_over` before
+  each block with the block's end, and everything due to it plus the same lead is
+  taken and converted exactly as the thread converts it. It is one `Planner` type
+  either way, so seeking, weather and voices work alike; calling `hand_over` on a
+  threaded one panics rather than hand the plan over twice. What a voice utters and
+  when depends only on the seed, so the takes are the threaded planner's, which a test
+  shows against a threaded planner whose clock is moved by hand. Only the air and the
+  settings of generators that follow the weather are taken at every block instead of
+  every wake, as they stand at that moment. The same stepped output is what the FFI
+  engine runs on without a sound device (`Engine::stepped`, `Engine::advance`), and a
+  test holds an engine advanced by hand to the render, sample for sample.
 - **A render without a seed is not a new session.** A scene without `seed:` plays
   differently every time; rendered, it takes seed 1, so the same arguments give the
   same file.

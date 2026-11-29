@@ -123,14 +123,10 @@ impl AudioOutput for CpalOutput {
             supported.sample_format()
         );
 
-        scene.sample_rate = sample_rate as f32;
-
         // When the device has fewer channels than the layout, the speakers
         // that do not fit are switched off, now and for every later channel
         // mode change.
-        scene.fit_to_output_device(channels as usize);
-
-        scene.init_pipelines();
+        scene.prepare_for_output(sample_rate as f32, channels as usize);
 
         let config = StreamConfig {
             channels,

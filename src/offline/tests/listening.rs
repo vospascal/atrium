@@ -6,7 +6,7 @@
 use atrium_core::commands::SynthParam;
 
 use crate::config::{SceneConfig, SceneKind};
-use crate::plan::{Scheduled, SteppedPlanner, Weather};
+use crate::plan::{Scheduled, Weather};
 
 const SCENE: &str = "scenes/listening-session-test.yaml";
 const SAMPLE_RATE: f32 = 48_000.0;
@@ -31,26 +31,26 @@ fn a_listening_session_runs_no_weather_for_ten_minutes() {
     config.seed = Some(1);
     assert_eq!(config.kind, SceneKind::Listening);
     assert!(config.weather.is_some(), "its file keeps a passing storm");
-    let built = config.build_unstarted().expect("it builds");
-    assert!(built.plan.weather().is_none(), "no weather story");
+    let built = config.build_stepped().expect("it builds");
+    let planner = built.planner;
+    assert!(planner.weather().is_none(), "no weather story");
 
-    // The plan as the stepped planner runs it, to read its conditions.
-    let mut watched = built.plan.clone();
-    watched.set_weather_speed(0.0, WEATHER_SPEED);
+    // Its conditions are read as the planner has them: the weather runs from
+    // the scene's beginning, a minute a second.
+    planner.set_weather_speed(WEATHER_SPEED);
     let defaults = Weather::calm(0).at(0.0);
 
     // As `Rendering::prepare` does, with the plan's ring passed through here
     // on its way to the scene, to see what it hands over.
     let mut scene = built.scene;
     let channels = scene.speaker_layout.total_channels();
-    scene.sample_rate = SAMPLE_RATE;
-    scene.fit_to_output_device(channels);
-    scene.init_pipelines();
-    let (to_scene, from_here) = rtrb::RingBuffer::new(256);
-    let mut to_scene = to_scene;
+    scene.prepare_for_output(SAMPLE_RATE, channels);
+    let mut handed_over = scene
+        .plan_in
+        .take()
+        .expect("the scene reads the plan's ring");
+    let (mut to_scene, from_here) = rtrb::RingBuffer::new(256);
     scene.plan_in = Some(from_here);
-    let (planned, mut handed_over) = rtrb::RingBuffer::new(256);
-    let mut planner = SteppedPlanner::new(built.plan, planned, 0.0, WEATHER_SPEED);
 
     let total_frames = (SECONDS * SAMPLE_RATE as f64) as usize;
     let mut block = vec![0.0f32; BLOCK_FRAMES * channels];
@@ -60,7 +60,7 @@ fn a_listening_session_runs_no_weather_for_ten_minutes() {
     let mut rendered = 0;
     while rendered < total_frames {
         let seconds = (rendered + BLOCK_FRAMES) as f64 / SAMPLE_RATE as f64;
-        planner.hand_over(seconds, SAMPLE_RATE);
+        planner.hand_over(seconds);
         while let Ok(scheduled) = handed_over.pop() {
             match scheduled {
                 Scheduled::Air {
@@ -74,7 +74,7 @@ fn a_listening_session_runs_no_weather_for_ten_minutes() {
             to_scene.push(scheduled).expect("drained every block");
         }
         assert_eq!(
-            watched.conditions_at(seconds),
+            planner.conditions(BLOCK_FRAMES as f64 / SAMPLE_RATE as f64),
             defaults,
             "the conditions moved at {seconds} s"
         );
