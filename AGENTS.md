@@ -89,3 +89,10 @@ draw later. `scripts/dep-cycles.py` reports them. Two things it taught us worth
 remembering: strip comments and `#[cfg(test)]` before believing a dependency graph — doc
 links and test-only imports inflated one crate from a single cycle to an apparent 32-module
 tangle — and a cycle is usually one type living in the wrong module, not a design problem.
+
+### Sound goldens
+
+Before committing a change that can alter a sound (engine, preset, recipe, scene, analyser),
+run `cargo run --release -p atrium-cli -- goldens`. A golden proves a sound unchanged, not
+right: bless an intended change with `--bless <name> --reason "…"` in the same commit, never
+to silence a failure you have not understood. See `goldens/README.md`.
