@@ -20,8 +20,9 @@ use atrium_analysis::{analyse, summary, Settings, Signal};
 use atrium_core::speaker::RenderMode;
 use serde_json::{json, Value};
 
-use super::dispatch::Failure;
-use super::{advance, Shared};
+use super::advance;
+use super::dispatch::RequestFailure;
+use super::roots::Roots;
 use crate::engine::{lock, Engine};
 
 /// The longest capture a request may ask for (s). It is held in memory: ten
@@ -38,35 +39,35 @@ const POLL: Duration = Duration::from_millis(20);
 /// `capture {seconds, path?}`.
 pub(super) fn capture(
     engine: &Arc<Engine>,
-    shared: &Shared,
+    roots: &Roots,
     params: &Value,
     stopped: &AtomicBool,
-) -> Result<Value, Failure> {
+) -> Result<Value, RequestFailure> {
     let seconds = params
         .get("seconds")
         .and_then(Value::as_f64)
         .filter(|seconds| seconds.is_finite() && *seconds > 0.0 && *seconds <= MOST_SECONDS)
         .ok_or_else(|| {
-            Failure::new(format!(
+            RequestFailure::new(format!(
                 "`seconds` is a number more than 0 and at most {MOST_SECONDS}"
             ))
         })?;
     let (sample_rate, channels) = engine.output_format();
     let frames = (seconds * f64::from(sample_rate)).round() as usize;
     if frames == 0 {
-        return Err(Failure::new("`seconds` is shorter than one frame"));
+        return Err(RequestFailure::new("`seconds` is shorter than one frame"));
     }
     let wav = match params.get("path") {
-        None | Some(Value::Null) => default_path(shared),
+        None | Some(Value::Null) => default_path(roots),
         Some(path) => {
             let path = path
                 .as_str()
-                .ok_or_else(|| Failure::new("`path` is a file name"))?;
-            shared.roots.write_path(path)?
+                .ok_or_else(|| RequestFailure::new("`path` is a file name"))?;
+            roots.write_path(path)?
         }
     };
     if wav.extension().and_then(|extension| extension.to_str()) != Some("wav") {
-        return Err(Failure::new(format!(
+        return Err(RequestFailure::new(format!(
             "the capture's path must end in .wav, not {}",
             wav.display()
         )));
@@ -114,10 +115,10 @@ pub(super) fn capture(
     };
     if let Some(folder) = wav.parent() {
         std::fs::create_dir_all(folder)
-            .map_err(|error| Failure::new(format!("{}: {error}", folder.display())))?;
+            .map_err(|error| RequestFailure::new(format!("{}: {error}", folder.display())))?;
     }
     let written = write_capture_files(&rendered, &facts.provenance, &capture_facts, &wav)
-        .map_err(|error| Failure::new(format!("{}: {error}", wav.display())))?;
+        .map_err(|error| RequestFailure::new(format!("{}: {error}", wav.display())))?;
 
     // What the analyser reads is the file's calibration: the scene's reference
     // minus the gain the master volume applied.
@@ -186,12 +187,14 @@ fn play_stepped(
     id: u64,
     frames: usize,
     stopped: &AtomicBool,
-) -> Result<(), Failure> {
+) -> Result<(), RequestFailure> {
     let piece = advance::piece_frames(engine);
     let mut recorded = 0;
     while recorded < frames {
         if stopped.load(Ordering::Relaxed) {
-            return Err(Failure::new("the request ran out of time and was stopped"));
+            return Err(RequestFailure::new(
+                "the request ran out of time and was stopped",
+            ));
         }
         engine.advance_frames((frames - recorded).min(piece));
         let now = engine.recorded_frames(id)?;
@@ -205,12 +208,19 @@ fn play_stepped(
 
 /// Wait, on a session that plays by itself, until recording `id` holds
 /// `frames`.
-fn wait_for(engine: &Engine, id: u64, frames: usize, stopped: &AtomicBool) -> Result<(), Failure> {
+fn wait_for(
+    engine: &Engine,
+    id: u64,
+    frames: usize,
+    stopped: &AtomicBool,
+) -> Result<(), RequestFailure> {
     let mut recorded = 0;
     let mut progressed = Instant::now();
     while recorded < frames {
         if stopped.load(Ordering::Relaxed) {
-            return Err(Failure::new("the request ran out of time and was stopped"));
+            return Err(RequestFailure::new(
+                "the request ran out of time and was stopped",
+            ));
         }
         std::thread::sleep(POLL);
         let now = engine.recorded_frames(id)?;
@@ -224,8 +234,8 @@ fn wait_for(engine: &Engine, id: u64, frames: usize, stopped: &AtomicBool) -> Re
     Ok(())
 }
 
-fn nothing_played() -> Failure {
-    Failure::new(
+fn nothing_played() -> RequestFailure {
+    RequestFailure::new(
         "nothing was played: the scene is paused, or the output has stopped; \
          a paused scene's silence is not recorded",
     )
@@ -269,14 +279,13 @@ fn facts_of(engine: &Engine) -> SessionFacts {
 }
 
 /// `captures/capture-<seconds since 1970>-<n>.wav` in the write root.
-fn default_path(shared: &Shared) -> PathBuf {
+fn default_path(roots: &Roots) -> PathBuf {
     static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     let made = MADE.fetch_add(1, Ordering::Relaxed);
-    shared
-        .roots
+    roots
         .write_root()
         .join("captures")
         .join(format!("capture-{now}-{made}.wav"))

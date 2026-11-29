@@ -21,8 +21,13 @@ atrium-tui = { path = "../tui", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"], optional = true }
 tracing-perfetto = { version = "0.1", optional = true }
 tracing-flame = { version = "0.2", optional = true }
-# `DeserializeOwned`: a step is read into a command or a query by the same code.
-serde = "1"
+# `DeserializeOwned`: a step is read into a command or a query by the same code;
+# the derives read an MCP tool's arguments.
+serde = { version = "1", features = ["derive"] }
+# The JSON Schema of each MCP tool's arguments, derived from the type serde
+# reads them into, as the session crate does for commands (MIT, 1.2.3 is
+# from 2026-10-12).
+schemars = "1.2.3"
 # float_roundtrip: `analyse --compare` reads reports back from their JSON, and
 # they must compare exactly as the reports they were written from.
 serde_json = { version = "1", features = ["float_roundtrip"] }

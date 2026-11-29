@@ -2,6 +2,7 @@
 //! the reference and each file alternating, and each file filtered to the
 //! reference's colour.
 
+use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 
@@ -33,6 +34,7 @@ pub(super) fn listen(
     audio: &[&Audio],
     whole: &Comparison,
     output: &Path,
+    out: &mut dyn Write,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
     let directory = &arguments.listening_directory;
     let (reference, others) = audio.split_first().expect("two or more files");
@@ -67,12 +69,16 @@ pub(super) fn listen(
 
     let mut parts_text = None;
     if arguments.parts {
-        println!();
+        writeln!(out)?;
         // One file at a time: its parts written, the three compared ones
         // analysed, all of them dropped before the next file is split.
         let mut part_reports: Vec<Vec<Report>> = Vec::with_capacity(audio.len());
         for (file, file_stem) in audio.iter().zip(&stems) {
-            part_reports.push(write_and_analyse_parts(file, &directory.join(file_stem))?);
+            part_reports.push(write_and_analyse_parts(
+                file,
+                &directory.join(file_stem),
+                out,
+            )?);
         }
         let started = Instant::now();
         let compared_parts: Vec<(PartName, Comparison)> = COMPARED_PARTS
@@ -96,7 +102,7 @@ pub(super) fn listen(
             })
             .collect();
         let text = parts_summary(whole, &compared_parts);
-        print!("\n{text}");
+        write!(out, "\n{text}")?;
         let parts_json = output.with_file_name(format!("{}-parts.json", stem(output)));
         let document: serde_json::Map<String, Value> = compared_parts
             .iter()
@@ -111,19 +117,20 @@ pub(super) fn listen(
             &parts_json,
             (serde_json::to_string_pretty(&Value::Object(document))? + "\n").as_bytes(),
         )?;
-        println!(
+        writeln!(
+            out,
             "{:<12}{} (parts compared in {:.2} s)",
             "wrote",
             parts_json.display(),
             started.elapsed().as_secs_f64()
-        );
+        )?;
         parts_text = Some(text);
     }
 
     for (other, other_stem) in others.iter().zip(&stems[1..]) {
         let pair_directory = directory.join(format!("{}-against-{other_stem}", stems[0]));
         if arguments.ab {
-            println!();
+            writeln!(out)?;
             let started = Instant::now();
             let path = pair_directory.join("whole-ab.wav");
             let channels = reference.decoded.channels;
@@ -139,12 +146,13 @@ pub(super) fn listen(
                 channels,
                 rate,
             )?;
-            println!(
+            writeln!(
+                out,
                 "{:<12}{} ({:.2} s)",
                 "a/b",
                 path.display(),
                 started.elapsed().as_secs_f64()
-            );
+            )?;
             if arguments.parts {
                 let started = Instant::now();
                 for name in PartName::ALL {
@@ -162,18 +170,19 @@ pub(super) fn listen(
                         channels,
                         rate,
                     )?;
-                    println!("{:<12}{}", "", path.display());
+                    writeln!(out, "{:<12}{}", "", path.display())?;
                 }
-                println!(
+                writeln!(
+                    out,
                     "{:<12}{} parts alternated in {:.2} s",
                     "",
                     PartName::ALL.len(),
                     started.elapsed().as_secs_f64()
-                );
+                )?;
             }
         }
         if arguments.match_colour {
-            println!();
+            writeln!(out)?;
             let started = Instant::now();
             let coloured = match_colour(&reference.cut(), &other.cut());
             let path = directory.join(format!("{other_stem}-coloured-like-{}.wav", stems[0]));
@@ -184,16 +193,18 @@ pub(super) fn listen(
                 other.decoded.sample_rate,
             )?;
             copy_sidecar(other, &path)?;
-            print!(
+            write!(
+                out,
                 "{}",
                 gains_table(&other.name(), &reference.name(), &coloured.gains)
-            );
-            println!(
+            )?;
+            writeln!(
+                out,
                 "{:<12}{} ({:.2} s)",
                 "coloured",
                 path.display(),
                 started.elapsed().as_secs_f64()
-            );
+            )?;
             if arguments.ab {
                 let started = Instant::now();
                 let path = pair_directory.join("coloured-ab.wav");
@@ -210,12 +221,13 @@ pub(super) fn listen(
                     channels,
                     rate,
                 )?;
-                println!(
+                writeln!(
+                    out,
                     "{:<12}{} ({:.2} s)",
                     "a/b",
                     path.display(),
                     started.elapsed().as_secs_f64()
-                );
+                )?;
             }
         }
     }
@@ -228,16 +240,18 @@ pub(super) fn listen(
 fn write_and_analyse_parts(
     file: &Audio,
     folder: &Path,
+    out: &mut dyn Write,
 ) -> Result<Vec<Report>, Box<dyn std::error::Error>> {
     let signal = file.cut();
     let started = Instant::now();
     let parts = split(&signal, &SplitSettings::default());
-    println!(
+    writeln!(
+        out,
         "{:<12}{} in {:.2} s",
         "split",
         file.name(),
         started.elapsed().as_secs_f64()
-    );
+    )?;
     let started = Instant::now();
     let mut kept = Vec::with_capacity(COMPARED_PARTS.len());
     for part in parts {
@@ -249,18 +263,19 @@ fn write_and_analyse_parts(
             signal.sample_rate,
         )?;
         copy_sidecar(file, &path)?;
-        println!("{:<12}{}", "", path.display());
+        writeln!(out, "{:<12}{}", "", path.display())?;
         // A register is for listening only: dropped once written.
         if COMPARED_PARTS.contains(&part.name) {
             kept.push(part);
         }
     }
-    println!(
+    writeln!(
+        out,
         "{:<12}{} parts written in {:.2} s",
         "",
         PartName::ALL.len(),
         started.elapsed().as_secs_f64()
-    );
+    )?;
     let started = Instant::now();
     let settings = file.settings();
     let reports = COMPARED_PARTS
@@ -280,12 +295,13 @@ fn write_and_analyse_parts(
             )
         })
         .collect();
-    println!(
+    writeln!(
+        out,
         "{:<12}{} parts analysed in {:.2} s",
         "",
         COMPARED_PARTS.len(),
         started.elapsed().as_secs_f64()
-    );
+    )?;
     Ok(reports)
 }
 

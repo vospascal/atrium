@@ -13,6 +13,7 @@ mod advance;
 mod capture;
 mod connection;
 mod dispatch;
+mod request;
 mod roots;
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -24,7 +25,8 @@ use std::time::Duration;
 use crate::api::EngineError;
 use crate::engine::{lock, Engine, Serving};
 use crate::ui_control::UiControl;
-use roots::Roots;
+pub use dispatch::RequestFailure;
+pub use roots::Roots;
 
 /// What a connection may do before it is closed.
 #[derive(Debug, Clone, Copy)]
@@ -153,6 +155,23 @@ fn accept(listener: TcpListener, shared: Arc<Shared>) {
             }
             Err(_) => std::thread::sleep(ACCEPT_POLL),
         }
+    }
+}
+
+impl Engine {
+    /// Answer one request as the control channel does, with no socket: the
+    /// same methods (`engine.execute`, `engine.script`, `engine.query`,
+    /// `capture`, …), the same checks of the files it names against `roots`,
+    /// the same limits of time, the same answer. For a program that holds the
+    /// session itself and wants what a client of the channel would get, such
+    /// as `atrium-cli mcp`. Rust only.
+    pub fn request(
+        self: &Arc<Self>,
+        roots: &Roots,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, RequestFailure> {
+        request::answer(self, roots, &Limits::STANDARD, method, params)
     }
 }
 

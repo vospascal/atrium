@@ -1,6 +1,6 @@
 # Command layer, CLI and MCP: plan
 
-Status: proposed 2026-11-29; phases 1 to 5 built (see "Phase 1, as built", "Phase 3 (Rust), as built", "Phase 3 (Kotlin), as built", "Phase 4, as built", "Phase 5 (Rust), as built", "Phase 5 (Kotlin), as built"). Goal (Pascal): faster development and feedback on
+Status: proposed 2026-11-29; phases 1 to 6 built (see "Phase 1, as built", "Phase 3 (Rust), as built", "Phase 3 (Kotlin), as built", "Phase 4, as built", "Phase 5 (Rust), as built", "Phase 5 (Kotlin), as built", "Phase 6, as built"). Goal (Pascal): faster development and feedback on
 the current solution. Claude and Pascal can drive, test and hear the same engine from the app,
 a terminal and an agent, so a change is tried and measured in minutes, not described in words.
 
@@ -405,6 +405,53 @@ description, this is what was decided and found. Desktop only; the iOS app has n
 - **Left**: the player's 3D map has no nodes (its pins carry no sound id); some canvases are nameless
   buttons (take chance steps, two-handle ranges, timeline and track lanes); no MCP (phase 6).
 
+### Phase 6, as built
+
+`atrium-cli mcp`; user-facing description `docs/mcp.md`, design record `crates/cli/README.md` ("`mcp`").
+Hand-written JSON-RPC over stdio, no SDK, as SoundCraft's and FieldCraft's servers are; protocol
+revisions 2025-06-18, 2025-03-26 and 2024-11-05.
+
+- **Two modes behind one call.** `Context::call(method, params)` takes the control channel's methods.
+  Headless (the default) it is `Engine::request`, new in the session crate: the channel's own dispatch,
+  roots checks, request thread, panic catch and time limit (`control/request.rs`, shared with
+  `connection.rs`) with no socket, so a tool means the same in both modes and the headless tests
+  exercise the bridged protocol. Bridged (`--connect <port>`) it is a TCP request to a running
+  app or `play` (`crates/cli/src/client.rs`, which `send` uses too); a port that cannot be reached
+  is said on standard error and the server serves a headless session. A closed connection is noticed before
+  a request is sent (the app closes them whenever it opens a scene) and made again.
+- **Roots.** Both `--automation-read-root` and `--automation-write-root` are required (exit 2
+  without them). `atrium_session::Roots` (`new`, `read_path`, `write_path`, `check(&Command)`,
+  the two folders) is exported for it and `RequestFailure` with it; the checks are those the control
+  channel makes (links followed, whole folder names). The server holds every file to them (`open_scene`,
+  commands that name files in `execute` and `batch`, `render`/`capture`/`screenshot` paths, the
+  analyser's files and outputs) and a bridged session holds them again by its own roots. Files the
+  server names itself are always in its own write root. `analyse` and `compare` may also read the
+  write root. A scene's own files are not checked.
+- **Tools** (19), each a thin translation, arguments a struct read by serde with the JSON Schema
+  `schemars` derives from it in `tools/list`: `list_commands` (the catalog), `open_scene`
+  (headless), `execute` (`engine.execute`/`engine.execute_merged`), `batch` (`engine.script`, at
+  most 10 000 steps, `advance` headless only), `query`, `inspect_scene`, `undo`, `redo`, `render`
+  (headless) and `capture` (the channel's `capture`, both modes), `analyse`, `compare` (the
+  analyser, now writing into a buffer), and bridged `screenshot` (an image content block),
+  `ui_inspect`, `ui_click`, `ui_drag`, `ui_key`, `ui_type` and `ui_scroll` (not in the plan: the
+  app's scene list needs it). Headless, the app tools say they need `--connect`.
+- **Errors and limits.** An unknown tool or arguments that do not match: `-32602`; an engine
+  refusal or failure: a result with `isError` and its message (a failed `batch`: `{error, step,
+  results}`). A line at most 16 MiB (`request too large`, and the server goes on), a batch at most
+  100 messages, a `batch` tool call at most 10 000 steps, nesting past 128 a parse error, picture
+  sides clamped 16 to 4096.
+- **Prompt.** `atrium-listening`, and its text as a resource, are `skills/atrium-listening/SKILL.md`
+  `include_str!`ed.
+- **Tests.** `crates/cli/tests/it/mcp.rs` runs the real binary: initialize and both revisions,
+  `tools/list` with schemas, a command and a query (50 dB read back), undo and redo, a refused
+  command, a batch stopping at its step, a render inside the write root and one outside refused,
+  analyse and compare, the roots, `-32602` cases, the 20 MB line and the rest of the hostile
+  input, the prompt, no roots; and bridged against a stepped session behind a real channel with a
+  stand-in for `ui.*` (a screenshot decoded from its image block, a connection closed and made
+  again, the session's own roots). One session test for `Engine::request`.
+- **Not done.** One request at a time and no cancellation; the server cannot change a headless
+  session's rate or block; no MCP configuration is added anywhere (documented only).
+
 Phases 1–3 are the foundation; 4 was useful the day it landed; 5 changes how we work most;
 6 is thin once 5 exists; 7 needs only 1 and the analyser.
 
@@ -425,6 +472,6 @@ Phases 1–3 are the foundation; 4 was useful the day it landed; 5 changes how w
 ## Not in this plan
 
 A plugin
-interface, a skill prompt bundled with the MCP server, Photoshop-style adjustment layers and
+interface, Photoshop-style adjustment layers and
 linked recipe instances (ideas from PhotoCraft, for later), SoundCraft-style automation lanes
 for the timeline mode (later).

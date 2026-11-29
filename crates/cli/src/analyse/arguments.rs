@@ -40,28 +40,28 @@ calibration, so levels are in dB SPL; without one they are in dBFS.
 
 /// What the command line asked for.
 #[derive(Debug, PartialEq)]
-pub(super) struct Arguments {
-    pub(super) files: Vec<FileStretch>,
-    pub(super) compare: bool,
-    pub(super) from: Option<f64>,
-    pub(super) to: Option<f64>,
-    pub(super) output: Option<PathBuf>,
+pub(crate) struct Arguments {
+    pub(crate) files: Vec<FileStretch>,
+    pub(crate) compare: bool,
+    pub(crate) from: Option<f64>,
+    pub(crate) to: Option<f64>,
+    pub(crate) output: Option<PathBuf>,
     /// Some(None): the default path.
-    pub(super) picture: Option<Option<PathBuf>>,
-    pub(super) summary: Option<PathBuf>,
+    pub(crate) picture: Option<Option<PathBuf>>,
+    pub(crate) summary: Option<PathBuf>,
     /// Split every file into its parts and compare them part by part.
-    pub(super) parts: bool,
+    pub(crate) parts: bool,
     /// The reference and each file alternating, for listening.
-    pub(super) ab: bool,
+    pub(crate) ab: bool,
     /// Each file filtered to the reference's colour.
-    pub(super) match_colour: bool,
+    pub(crate) match_colour: bool,
     /// Where the parts, A/B and coloured files go.
-    pub(super) listening_directory: PathBuf,
+    pub(crate) listening_directory: PathBuf,
 }
 
 impl Arguments {
     /// The defaults, for `files`: nothing but the summary and the report.
-    pub(super) fn new(files: Vec<FileStretch>) -> Self {
+    pub(crate) fn new(files: Vec<FileStretch>) -> Self {
         Self {
             files,
             compare: false,
@@ -78,8 +78,52 @@ impl Arguments {
     }
 
     /// Whether any file to listen to is asked for.
-    pub(super) fn listening(&self) -> bool {
+    pub(crate) fn listening(&self) -> bool {
         self.parts || self.ab || self.match_colour
+    }
+
+    /// Whether the combination asked for makes sense: the files given, the
+    /// comparison's needs, the stretch. The command line and the MCP server's
+    /// tools build `Arguments` differently and hold them to the same rules.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.files.is_empty() {
+            return Err("which file? give one or more".into());
+        }
+        if self.compare {
+            if self.files.len() < 2 {
+                return Err("--compare needs a reference and at least one file to compare".into());
+            }
+            if self.listening() && self.files.iter().any(|file| is_report(&file.path)) {
+                return Err(
+                    "--parts, --ab and --match-colour need the audio of every file, not a report JSON"
+                        .into(),
+                );
+            }
+        } else {
+            if self.listening() {
+                return Err("--parts, --ab and --match-colour work with --compare".into());
+            }
+            if self.files.iter().any(|file| is_report(&file.path)) {
+                return Err("a report JSON is read only with --compare".into());
+            }
+            if self.files.len() > 1 {
+                if self.output.is_some() {
+                    return Err("--output names one report; give one file, or leave it out".into());
+                }
+                if matches!(self.picture, Some(Some(_))) {
+                    return Err(
+                        "--picture=<path> names one picture; give one file, or leave the path out"
+                            .into(),
+                    );
+                }
+            }
+        }
+        if let (Some(from), Some(to)) = (self.from, self.to) {
+            if to <= from {
+                return Err(format!("--to {to} is not after --from {from}"));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -145,43 +189,7 @@ pub(super) fn parse(arguments: &[String]) -> Result<Arguments, String> {
             other => return Err(format!("unknown option {other}")),
         }
     }
-    if parsed.files.is_empty() {
-        return Err("which file? give one or more".into());
-    }
-    if parsed.compare {
-        if parsed.files.len() < 2 {
-            return Err("--compare needs a reference and at least one file to compare".into());
-        }
-        if parsed.listening() && parsed.files.iter().any(|file| is_report(&file.path)) {
-            return Err(
-                "--parts, --ab and --match-colour need the audio of every file, not a report JSON"
-                    .into(),
-            );
-        }
-    } else {
-        if parsed.listening() {
-            return Err("--parts, --ab and --match-colour work with --compare".into());
-        }
-        if parsed.files.iter().any(|file| is_report(&file.path)) {
-            return Err("a report JSON is read only with --compare".into());
-        }
-        if parsed.files.len() > 1 {
-            if parsed.output.is_some() {
-                return Err("--output names one report; give one file, or leave it out".into());
-            }
-            if matches!(parsed.picture, Some(Some(_))) {
-                return Err(
-                    "--picture=<path> names one picture; give one file, or leave the path out"
-                        .into(),
-                );
-            }
-        }
-    }
-    if let (Some(from), Some(to)) = (parsed.from, parsed.to) {
-        if to <= from {
-            return Err(format!("--to {to} is not after --from {from}"));
-        }
-    }
+    parsed.check()?;
     Ok(parsed)
 }
 

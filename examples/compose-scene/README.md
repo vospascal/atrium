@@ -324,7 +324,8 @@ program argument.
 An agent can drive, hear and see the running app through the engine's control channel
 (`crates/session/README.md`, "Control channel"): JSON lines over TCP on `127.0.0.1`. The engine
 answers `engine.*` and `capture`; this app answers `ui.*`. It is off until switched on, and it is
-desktop only (the iOS app has no switch and no `ui.*`).
+desktop only (the iOS app has no switch and no `ui.*`). An agent reaches it through the MCP server,
+`atrium-cli mcp --connect <port>` (`docs/mcp.md`), whose `screenshot` and `ui_*` tools are these methods.
 
 **Turning it on.** Any of these, the first that is given:
 

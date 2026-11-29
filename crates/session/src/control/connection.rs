@@ -1,23 +1,19 @@
 //! One connection: lines in, replies out, and the limits that keep a hostile
 //! client from costing the session anything.
 //!
-//! A request runs on a worker thread of its own, so a request that never
-//! returns (a handler in the app that hangs) is answered `timeout` instead of
-//! holding the connection, and the next request is read. The worker is told to
-//! stop at its next look (a capture does); one that cannot be interrupted
-//! finishes on its own and its answer is dropped.
+//! A request is answered by `request::answer`, on a worker thread of its own,
+//! so one that never returns is answered `timeout` and the next request is
+//! read.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
-use super::dispatch::{self, Failure};
+use super::request;
 use super::Shared;
 
 /// How often a blocked read wakes to look at the clock and at a stop.
@@ -89,7 +85,7 @@ pub(super) fn serve(mut stream: TcpStream, shared: &Arc<Shared>) {
     }
 }
 
-/// The reply to one request: from its worker, or `timeout`.
+/// The reply to one request.
 fn answer(request: Value, shared: &Arc<Shared>) -> Value {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let Some(method) = request.get("method").and_then(Value::as_str) else {
@@ -104,38 +100,9 @@ fn answer(request: Value, shared: &Arc<Shared>) -> Value {
     let Some(engine) = shared.engine.upgrade() else {
         return failure(&id, "the session has ended", None);
     };
-    let allowed = dispatch::allowed_time(&method, &params, &shared.limits);
-    let stopped = Arc::new(AtomicBool::new(false));
-    let (done, outcome) = mpsc::channel();
-    let worker = {
-        let shared = shared.clone();
-        let stopped = stopped.clone();
-        let method = method.clone();
-        std::thread::Builder::new()
-            .name("atrium-control-request".into())
-            .spawn(move || {
-                let result = catch_unwind(AssertUnwindSafe(|| {
-                    dispatch::call(&engine, &shared, &method, params, &stopped)
-                }))
-                .unwrap_or_else(|_| Err(Failure::new("the request failed inside the session")));
-                let _ = done.send(result);
-            })
-    };
-    if worker.is_err() {
-        return failure(
-            &id,
-            "the session could not start a thread for the request",
-            None,
-        );
-    }
-    match outcome.recv_timeout(allowed) {
-        Ok(Ok(result)) => json!({"id": id, "ok": true, "result": result}),
-        Ok(Err(failed)) => failure(&id, &failed.message, Some(failed.extra)),
-        Err(RecvTimeoutError::Timeout) => {
-            stopped.store(true, Ordering::Relaxed);
-            failure(&id, "timeout", None)
-        }
-        Err(RecvTimeoutError::Disconnected) => failure(&id, "the request failed", None),
+    match request::answer(&engine, &shared.roots, &shared.limits, &method, params) {
+        Ok(result) => json!({"id": id, "ok": true, "result": result}),
+        Err(failed) => failure(&id, &failed.message, Some(failed.extra)),
     }
 }
 

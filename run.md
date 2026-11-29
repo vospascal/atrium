@@ -46,6 +46,17 @@ and `--control-write-root <dir>` change that. `send --file requests.jsonl` sends
 The app can switch the same channel on (`Engine.startControl`). The protocol is in
 `crates/session/README.md`, "Control channel".
 
+## Drive it from an agent (MCP)
+
+`atrium-cli mcp` is the Model Context Protocol on standard input and output, headless or bridged to
+a running session with `--connect <port>`; it refuses to start without both folders every file is
+held to. `docs/mcp.md` has the tools and how to add it to Claude Code.
+
+```sh
+cargo build --release -p atrium-cli
+claude mcp add atrium -- "$PWD/target/release/atrium-cli" mcp --automation-read-root "$PWD" --automation-write-root "$PWD/target"
+```
+
 ## Head tracking
 
 Your head turn steers the listener, so the world stays put when you turn.

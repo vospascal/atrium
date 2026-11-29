@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::dispatch::Failure;
+use super::dispatch::RequestFailure;
 use crate::engine::Engine;
 
 /// The most a script step or a capture may advance at once (s): an hour,
@@ -28,12 +28,18 @@ pub(super) fn piece_frames(engine: &Engine) -> usize {
 
 /// Advance the stepped `engine` by `frames`, a piece at a time. Stops with an
 /// error when `stopped` is set.
-pub(super) fn advance(engine: &Engine, frames: usize, stopped: &AtomicBool) -> Result<(), Failure> {
+pub(super) fn advance(
+    engine: &Engine,
+    frames: usize,
+    stopped: &AtomicBool,
+) -> Result<(), RequestFailure> {
     let piece = piece_frames(engine);
     let mut left = frames;
     while left > 0 {
         if stopped.load(Ordering::Relaxed) {
-            return Err(Failure::new("the request ran out of time and was stopped"));
+            return Err(RequestFailure::new(
+                "the request ran out of time and was stopped",
+            ));
         }
         let now = left.min(piece);
         engine.advance_frames(now);
@@ -44,12 +50,12 @@ pub(super) fn advance(engine: &Engine, frames: usize, stopped: &AtomicBool) -> R
 
 /// The frames `seconds` come to at the output's rate, if it is a length a
 /// request may advance.
-pub(super) fn frames_in(seconds: f64, sample_rate: u32) -> Result<usize, Failure> {
+pub(super) fn frames_in(seconds: f64, sample_rate: u32) -> Result<usize, RequestFailure> {
     if !(seconds.is_finite() && seconds > 0.0) {
-        return Err(Failure::new("seconds is a number more than 0"));
+        return Err(RequestFailure::new("seconds is a number more than 0"));
     }
     if seconds > MOST_SECONDS {
-        return Err(Failure::new(format!(
+        return Err(RequestFailure::new(format!(
             "seconds is at most {MOST_SECONDS} (a request cannot advance more at once)"
         )));
     }

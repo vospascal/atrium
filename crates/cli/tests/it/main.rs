@@ -2,6 +2,8 @@
 //! writes. Every test runs the real binary from the repository root, where
 //! the scenes' paths resolve.
 
+mod mcp;
+
 use std::path::PathBuf;
 use std::process::{Command, Output};
 

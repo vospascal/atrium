@@ -2,10 +2,10 @@
 
 One command line to an Atrium session: headless, so Pascal and an agent can drive, render and
 measure the same engine the app plays in one line; or playing on the sound device, with the control
-channel on, so an agent can drive and hear it while Pascal listens. It is the command layer's
-consumer (`docs/command-layer-plan.md`, phases 4 and 5): it knows nothing of the engine's
-insides, only `atrium-session`'s `Engine`, `Command`, `Query`, `Step` and the catalog, and the files
-`atrium::offline` writes.
+channel on, so an agent can drive and hear it while Pascal listens; or as an MCP server, so an agent
+does both without a shell. It is the command layer's consumer (`docs/command-layer-plan.md`, phases
+4 to 6): it knows nothing of the engine's insides, only `atrium-session`'s `Engine`, `Command`,
+`Query`, `Step`, `Roots` and the catalog, and the files `atrium::offline` writes.
 
 ```sh
 cargo run --release -p atrium-cli -- commands [filter] [--json]   # every command and query
@@ -14,6 +14,8 @@ cargo run --release -p atrium-cli -- play [scene.yaml] [options]  # a scene on t
 cargo run --release -p atrium-cli -- send [--port <p>] '<json>'   # a request to a playing session's control channel
 cargo run --release -p atrium-cli -- run <scene.yaml> [options]   # a stepped session: steps, render, save, analyse
 cargo run --release -p atrium-cli -- analyse <file>... [options]  # the analyser: reports, --compare, --parts, --ab
+cargo run --release -p atrium-cli -- mcp --automation-read-root <dir> --automation-write-root <dir> [--connect <port>]
+                                                                  # the Model Context Protocol on stdio, for an agent
 ```
 
 `run.md` has the options and examples ("Listen on speakers", "Drive a session from the command line",
@@ -43,6 +45,25 @@ export ATRIUM_CONTROL_PORT=<it>
 atrium-cli send '{"method":"engine.query","params":{"query":{"query":"scene.describe"}}}'
 atrium-cli send '{"method":"capture","params":{"seconds":3}}'   # a WAV of what is playing, analysed
 ```
+
+## `mcp`: the same, for an agent
+
+`mcp` is the Model Context Protocol on standard input and output (`docs/mcp.md` is the user-facing
+description: how to start it, add it to Claude Code, the tools, errors, limits and roots). It is
+`src/mcp.rs` and `src/mcp/`: `protocol.rs` (JSON-RPC, written by hand, the limits), `lines.rs` (a
+bounded line reader), `context.rs` (what a tool works on and answers with), `tools.rs` and
+`tools/` (the tools: `dispatch.rs` the exhaustive `match`es, one file per area), `prompt.rs` (the
+bundled `atrium-listening` skill, `skills/atrium-listening/SKILL.md`, `include_str!`ed), `base64.rs`
+and `arguments.rs`. It has two ways to drive a session, behind one `Context::call(method, params)`
+that takes the control channel's methods:
+
+- **Headless** (the default): `open_scene` builds a stepped session as `run` does
+  (`RenderSettings::prepare_scene`, `Engine::stepped`), and `call` is `Engine::request`, the
+  channel's own dispatch with no socket.
+- **Bridged** (`--connect <port>`): `call` is a request over TCP to a running app or `play`
+  (`client::Connection`, which `send` uses too).
+
+Both modes refuse to start without `--automation-read-root` and `--automation-write-root`.
 
 ## The session a run steps
 
@@ -133,6 +154,47 @@ usage error is 2 with the usage on standard error.
   without `tui`) is now an error that says how to build it; an option it did not know, an error.
 - **`--control`'s roots default to the repository and its `target/`.** See the session README.
 
+- **The MCP server asks the session what the channel would, not a copy of it.** A headless
+  server could have called `Engine::execute` and `advance` itself. It calls `Engine::request`
+  instead, the control channel's methods (`engine.script`, `capture`, …) with the channel's
+  checks, limits and answers but no socket, so that a tool means the same headless and bridged and
+  the headless tests exercise the bridged protocol. A server that opened a loopback port to talk to
+  itself was the other way: it would have left an engine on a port any program of the user's could
+  reach. The cost: a request is answered within 60 s plus a capture's length, as on the channel,
+  so a headless `batch` that advances more than a minute of wall clock is `timeout`.
+- **Roots are held twice, and the second is the session's own.** `execute`, `batch`, `open_scene`,
+  the analyser's files and every path the server names are checked by `atrium_session::Roots`
+  here; the session checks again what it is sent (headless: the same roots; bridged: the app's or
+  player's, which may be narrower). A bridged file therefore has to lie inside both write roots,
+  and the server always names its own capture and screenshot files, because a file the app named
+  itself would be inside the app's root, which may not be the server's.
+- **`analyse` and `compare` may read the write root.** Otherwise an agent could not analyse what it
+  rendered unless the read root held the write root. Commands that read a file (`sound.add`,
+  `scene.place`) still read only the read root.
+- **The analyser prints into a buffer for the tools.** `analyse` and `run_comparison` wrote with
+  `println!`; they take a `&mut dyn Write` now (the command line passes stdout), because a stray
+  line on standard output is a corrupt protocol message. `Arguments::check` holds the command
+  line's and the tools' arguments to the same rules.
+- **Arguments are types.** Each tool's arguments are a struct with `deny_unknown_fields`, read by
+  serde, and its `inputSchema` is the JSON Schema `schemars` derives from it (the same crate and
+  version the session uses for commands), so a field cannot be accepted and not listed. What serde
+  cannot say (a range, a target or a point) is `Arguments::check`. Both are `-32602`; the
+  session's own refusals are `isError` results.
+- **No MCP SDK, no argument parser.** The protocol is a dozen methods, written by hand as
+  SoundCraft's and FieldCraft's are. `serde_json`'s recursion limit is the 128 levels of
+  nesting. `base64` is twenty lines tested against the RFC's vectors, because one function did
+  not earn a dependency.
+- **A connection that was closed is noticed before a request is sent.** The app moves its channel
+  to a new engine with every scene it opens, closing the connections. A closed connection takes a
+  request without complaint and fails when the reply is read, and a request must not be sent twice
+  (a command may have run), so `Connection::is_closed` peeks first and a fresh connection is made.
+  A connection that dies mid-request is an error that says so, and the next call makes a new one.
+- **`render` and `capture` are one call on a stepped session.** `render` exists for the headless
+  case and refuses a bridged one; both are the channel's `capture`, which advances a stepped
+  session itself and writes the same file `run --render` would (a capture's sidecar says
+  `"kind": "capture"`). `ui_scroll` is a tool the plan did not list: the app's scene list cannot be
+  reached without it.
+
 ## Where things are
 
 ```text
@@ -140,6 +202,8 @@ src/main.rs           the subcommands and their usage; the allocation counter of
 src/play.rs           play: the scene on the device, head tracking, the control channel
 src/play/             its command line, the terminal dashboard (`tui`) and the profiler (`profiler`)
 src/send.rs           send: a client for the control channel
+src/client.rs         the connection `send` and `mcp --connect` share
+src/mcp.rs            mcp: start-up, the two modes (src/mcp/ as above)
 src/reference.rs      commands, describe: read from the session crate's catalog
 src/run.rs            run: read the steps, build the session, take them, write the render
 src/run/arguments.rs  the command line of run
@@ -167,7 +231,12 @@ tests/it/main.rs      the program: its output, exit codes and files
   a little (`{"advance": 0.01}`) between bursts.
 - **Query answers have no schema,** and `telemetry.latest` and `analysis.columns` give what
   arrived since they were last asked, so they are meant for after an advance.
-- **The MCP server is not here yet**: phase 6 of the plan. The control channel it will bridge to
-  is (phase 5).
+- **The MCP server answers one request at a time**, and has no way to cancel one (`notifications/
+  cancelled` is read and ignored). A long `render` holds it.
+- **Headless `open_scene` is 48 kHz, 512-frame blocks, the scene's own output or headphones.** No
+  `--mode`, `--probe`, `--start`, `--turn` or `--weather-speed` option: commands do the first
+  four (`output.probe`, `transport.seek`, `listener.head`, `scene.weather_speed`).
+- **A scene's own files are not held to the roots.** The recordings and environments it names are
+  read when it is built.
 - **`analyse` is the old binary, moved.** Its `listen` and `run_comparison` are long for what the
   AGENTS.md layout asks; it was moved unchanged on purpose, not rewritten.

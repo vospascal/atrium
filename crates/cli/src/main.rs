@@ -2,6 +2,8 @@
 //! `README.md` beside this crate.
 
 mod analyse;
+mod client;
+mod mcp;
 mod play;
 mod reference;
 mod run;
@@ -23,6 +25,8 @@ usage: atrium-cli <command> [options]
                               tracker, a terminal dashboard, and `--control <port>`, which lets a
                               program drive the playing session
   send [--port <p>] '<json>'  requests to a playing session's control channel, replies as JSON lines
+  mcp [options]               the Model Context Protocol on standard input and output, for an
+                              agent: headless, or bridged to a running app with `--connect`
   run <scene.yaml> [options]  a headless session of the scene: send commands, ask queries,
                               move time on, render to a file, analyse it
   analyse <file>... [options] analyse recordings and renders, or compare them
@@ -38,6 +42,7 @@ fn main() {
         Some("describe") => reference::describe(rest),
         Some("play") => play::main(rest),
         Some("send") => send::main(rest),
+        Some("mcp") => mcp::main(rest),
         Some("run") => run::main(rest),
         Some("analyse") => analyse::main(rest),
         Some("--help" | "-h" | "help") => {

@@ -28,7 +28,8 @@ use serde_json::{json, Value};
 mod arguments;
 mod listening;
 
-use arguments::{parse, Arguments, USAGE};
+pub(crate) use arguments::Arguments;
+use arguments::{parse, USAGE};
 use listening::listen;
 
 /// `atrium-cli analyse`: the arguments after the subcommand. The exit code.
@@ -47,17 +48,26 @@ pub fn main(arguments: &[String]) -> i32 {
             return 2;
         }
     };
-    let result = if arguments.compare {
-        run_comparison(&arguments)
-    } else {
-        run(&arguments, &mut std::io::stdout())
-    };
+    let result = execute(&arguments, &mut std::io::stdout());
     match result {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("atrium-cli analyse: {error}");
             1
         }
+    }
+}
+
+/// What `arguments` ask of the analyser, its summaries written to `out`: each
+/// file on its own, or with `--compare` the others against the first.
+pub(crate) fn execute(
+    arguments: &Arguments,
+    out: &mut dyn Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if arguments.compare {
+        run_comparison(arguments, out)
+    } else {
+        run(arguments, out)
     }
 }
 
@@ -352,7 +362,10 @@ fn read_report(path: &Path) -> Result<Loaded, Box<dyn std::error::Error>> {
     })
 }
 
-fn run_comparison(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
+fn run_comparison(
+    arguments: &Arguments,
+    out: &mut dyn Write,
+) -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     let loaded: Vec<Loaded> = arguments
         .files
@@ -400,14 +413,15 @@ fn run_comparison(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error
     }
 
     let mut text = comparison_summary(&comparison);
-    print!("{text}");
-    println!(
+    write!(out, "{text}")?;
+    writeln!(
+        out,
         "{:<12}{} (analysed in {analysed_in:.2} s)",
         "wrote",
         output.display()
-    );
+    )?;
     if let Some(path) = &picture_path {
-        println!("{:<12}{}", "", path.display());
+        writeln!(out, "{:<12}{}", "", path.display())?;
     }
     if arguments.listening() {
         let audio: Vec<&Audio> = loaded
@@ -418,14 +432,14 @@ fn run_comparison(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error
                     .expect("audio for every file, as parse checks")
             })
             .collect();
-        if let Some(parts_text) = listen(arguments, &loaded, &audio, &comparison, &output)? {
+        if let Some(parts_text) = listen(arguments, &loaded, &audio, &comparison, &output, out)? {
             text += "\n";
             text += &parts_text;
         }
     }
     if let Some(path) = &arguments.summary {
         write(path, text.as_bytes())?;
-        println!("{:<12}{}", "summary", path.display());
+        writeln!(out, "{:<12}{}", "summary", path.display())?;
     }
     Ok(())
 }

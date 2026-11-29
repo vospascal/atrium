@@ -19,7 +19,7 @@ use crate::command::Command;
 
 /// The two folders requests are confined to.
 #[derive(Debug, Clone)]
-pub(super) struct Roots {
+pub struct Roots {
     read: PathBuf,
     write: PathBuf,
 }
@@ -36,10 +36,7 @@ impl Roots {
     /// folder that exists, or by default the repository for reading (scenes,
     /// presets, environments and recordings are in it) and its `target/` for
     /// writing (captures, renders and scratch scenes; made if missing).
-    pub(super) fn new(
-        read_root: Option<String>,
-        write_root: Option<String>,
-    ) -> Result<Self, EngineError> {
+    pub fn new(read_root: Option<String>, write_root: Option<String>) -> Result<Self, EngineError> {
         let repository = repository_root();
         let read = match read_root {
             Some(path) => existing_folder("read root", Path::new(&path))?,
@@ -58,16 +55,21 @@ impl Roots {
         Ok(Self { read, write })
     }
 
-    pub(super) fn read_root(&self) -> &Path {
+    pub fn read_root(&self) -> &Path {
         &self.read
     }
 
-    pub(super) fn write_root(&self) -> &Path {
+    pub fn write_root(&self) -> &Path {
         &self.write
     }
 
+    /// `path`, absolute and with links followed, if a request may read it.
+    pub fn read_path(&self, path: &str) -> Result<PathBuf, EngineError> {
+        self.inside(path, Use::Read)
+    }
+
     /// `path`, absolute and with links followed, if a request may write it.
-    pub(super) fn write_path(&self, path: &str) -> Result<PathBuf, EngineError> {
+    pub fn write_path(&self, path: &str) -> Result<PathBuf, EngineError> {
         self.inside(path, Use::Write)
     }
 
@@ -92,7 +94,7 @@ impl Roots {
 
     /// Whether every file `command` names may be used. The match has no
     /// catch-all: a command added without a decision here does not compile.
-    pub(super) fn check(&self, command: &Command) -> Result<(), EngineError> {
+    pub fn check(&self, command: &Command) -> Result<(), EngineError> {
         for (how, path) in files_named_by(command) {
             self.inside(&path, how)?;
         }

@@ -34,6 +34,7 @@ pub use api::{
 pub use catalog::{list_commands, list_queries, CommandInfo, QueryInfo};
 pub use command::{Command, Document, Outcome};
 pub use commands::CommandKind;
+pub use control::{RequestFailure, Roots};
 pub use engine::lab::records::{
     LabCandidate, LabFader, LabLayer, LabMove, LabNote, LabPassage, LabRecording, LabRun,
     LabSetting, LabSettingKind, LabState, LabTrim, LabWaveform,

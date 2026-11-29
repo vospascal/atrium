@@ -132,3 +132,45 @@ fn a_capture_is_calibrated_for_the_master_volume() {
         "{quiet_scale} {loud_scale}"
     );
 }
+
+/// A request made with `Engine::request` is answered as a client of the
+/// channel would be: the same answer, the same refusal of a file outside the
+/// roots, the same reply to a method that is not one. A failed script keeps
+/// its `step` and `results` in the failure.
+#[test]
+fn a_request_without_a_socket_is_answered_as_on_the_channel() {
+    let engine = stepped("scenes/frog.yaml");
+    let roots = Roots::new(None, None).expect("roots");
+    let answered = engine
+        .request(
+            &roots,
+            "engine.query",
+            json!({"query": {"query": "transport.paused"}}),
+        )
+        .expect("answered");
+    assert_eq!(answered, json!(false));
+
+    let outside = engine
+        .request(
+            &roots,
+            "engine.execute",
+            json!({"command": {"command": "scene.save", "params": {"path": "/etc/atrium.yaml", "title": ""}}}),
+        )
+        .expect_err("outside the write root");
+    assert!(outside.message.contains("write root"), "{outside}");
+
+    let unknown = engine
+        .request(&roots, "no.such", Value::Null)
+        .expect_err("not a method");
+    assert!(unknown.message.contains("no method `no.such`"), "{unknown}");
+
+    let failed = engine
+        .request(
+            &roots,
+            "engine.script",
+            json!({"steps": [{"query": "transport.paused"}, {"advance": 0.01}, {"command": "sound.level", "params": {"sound": "nobody", "level_db": 40}}]}),
+        )
+        .expect_err("a sound that is not there");
+    assert_eq!(failed.extra["step"], json!(3));
+    assert_eq!(failed.extra["results"].as_array().map(Vec::len), Some(2));
+}

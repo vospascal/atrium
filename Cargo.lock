@@ -152,6 +152,7 @@ dependencies = [
  "atrium-core",
  "atrium-session",
  "atrium-tui",
+ "schemars",
  "serde",
  "serde_json",
  "tracing-flame",

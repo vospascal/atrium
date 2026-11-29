@@ -1,10 +1,10 @@
 //! `atrium-cli send`: a client for the control channel of a running session.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
-use std::time::Duration;
+use std::io::Read;
 
 use serde_json::{json, Value};
+
+use crate::client::Connection;
 
 const USAGE: &str = "\
 usage: atrium-cli send [--port <port>] [--file <requests.jsonl>] ['<json request>']...
@@ -22,10 +22,6 @@ every command and query.
 
 Stops at the first reply that is an error: exit 1, after printing it. Exit 2 for a usage error.
 ";
-
-/// How long a reply is waited for: the longest a request is allowed (a ten
-/// minute capture and the standard minute), and a little over.
-const REPLY_WITHIN: Duration = Duration::from_secs(10 * 60 + 90);
 
 pub fn main(arguments: &[String]) -> i32 {
     if arguments
@@ -115,22 +111,9 @@ fn read_arguments(arguments: &[String]) -> Result<(u16, Vec<Value>), String> {
 
 /// Send each request and print its reply. Whether every reply was a success.
 fn send(port: u16, requests: Vec<Value>) -> Result<bool, String> {
-    let stream = TcpStream::connect(("127.0.0.1", port))
-        .map_err(|error| format!("no session is listening on 127.0.0.1:{port}: {error}"))?;
-    stream
-        .set_read_timeout(Some(REPLY_WITHIN))
-        .map_err(|error| error.to_string())?;
-    let mut writer = stream.try_clone().map_err(|error| error.to_string())?;
-    let mut reader = BufReader::new(stream);
+    let mut connection = Connection::open(port)?;
     for request in requests {
-        writeln!(writer, "{request}").map_err(|error| format!("the session closed: {error}"))?;
-        let mut line = String::new();
-        let read = reader
-            .read_line(&mut line)
-            .map_err(|error| format!("no reply: {error}"))?;
-        if read == 0 {
-            return Err("the session closed the connection".into());
-        }
+        let line = connection.ask_line(&request)?;
         print!("{line}");
         let reply: Value = serde_json::from_str(&line)
             .map_err(|error| format!("the reply is not JSON: {error}"))?;

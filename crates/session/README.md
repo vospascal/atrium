@@ -27,11 +27,13 @@ Kotlin can reach is declared here:
   `Engine::query(Query)` answers any query as JSON, `list_commands()` and `list_queries()` list
   every command and query with the JSON Schema of its parameters, `Engine::on_device` plays a
   prepared scene on the sound device, `Engine::stepped`, `advance` and `advance_frames` run a
-  session with no sound device (below), and `Step` reads a command, a query or an advance from
-  JSON as the command line and the control channel both do.
+  session with no sound device (below), `Step` reads a command, a query or an advance from
+  JSON as the command line and the control channel both do, and `Engine::request(roots, method,
+  params)` answers a control-channel request with no socket (`atrium-cli mcp` is its consumer).
 - The **control channel**: `start_control(port, read_root, write_root)`, `stop_control()` and
   `set_ui_control(handler)`, with the `UiControl` trait the app implements. They are exported to
-  Kotlin. The protocol is under "Control channel" below.
+  Kotlin. The protocol is under "Control channel" below. `Roots` and `RequestFailure` are the
+  channel's folders and its failure, Rust only, for a program that answers requests itself.
 - The `Command` enum and what it answers with, `Outcome`; the records it carries and returns:
   `Position`, `SceneDescription`, `SceneFile` (which says whether the
   editor wrote it), `Output`, `Telemetry`, `AnalysisColumn`, `AnalysisScale`, and the lab's
@@ -532,7 +534,7 @@ as numbers, and see the app, while the person listens. It is the SoundCraft cont
 (0 picks a free port) and returns the port; `stop_control()` closes it and its connections. It can
 be started once at a time. The code is `src/control/`: `mod.rs` the server, `connection.rs` one
 connection and its limits, `dispatch.rs` the one `match` from a method to the call it makes,
-`capture.rs`, `roots.rs`; the `UiControl` trait is `src/ui_control.rs`, outside `control/`
+`request.rs` one request answered on its own thread within its time, `capture.rs`, `roots.rs`; the `UiControl` trait is `src/ui_control.rs`, outside `control/`
 because the session names it and `control/` depends on the session, not the other way
 (`Engine::control` holds the running server as a `Box<dyn Send>` for the same reason).
 
@@ -625,6 +627,13 @@ bridge scripts `listener.head_tracker` starts: they are the repository's own. Th
 root means `lab.save` is refused over the channel until a write root that holds `lab/` is given
 (`--control-write-root .`). The app and the command line call `Engine::execute` directly and are
 not held to roots.
+
+**Without a socket.** `Engine::request(&roots, method, params)` answers one request exactly as a
+connection does (`control/request.rs`: a worker thread, a panic caught, the time limit, `timeout`),
+with `Roots` built by the caller (`Roots::new`, `read_path`, `write_path`, `check`). `atrium-cli mcp`
+drives a headless session through it, so its tools are the channel's methods in both of its modes,
+without a port that any program of the user's could reach. A failure is a `RequestFailure`: the
+message and the fields a reply carries beside it (`step`, `results`).
 
 **`ui.*` and the app.** A request whose method starts with `ui.` is handed to the `UiControl` the
 app set with `Engine::set_ui_control`: `handle(method, params_json) -> result_json`, on a thread of
