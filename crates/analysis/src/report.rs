@@ -8,9 +8,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::heard::Heard;
+
 /// The layout of [`Report`] this crate writes. A report JSON with another
 /// `report_version` is not this layout, and `analyse --compare` refuses it.
-pub const REPORT_VERSION: u32 = 3;
+/// 2 added `movement`, 3 `foreground`, 4 `heard`.
+pub const REPORT_VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Report {
@@ -26,6 +29,11 @@ pub struct Report {
     pub movement: Movement,
     pub foreground: Foreground,
     pub over_time: OverTime,
+    /// What is heard: ISO 532-1 loudness, DIN 45692 sharpness, Daniel and
+    /// Weber roughness. None without a calibration (the models depend on
+    /// the absolute level) and for three or more channels (speaker feeds,
+    /// which nobody hears as they are).
+    pub heard: Option<Heard>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

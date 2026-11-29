@@ -654,3 +654,199 @@ fn swells_of_noise_against_none() {
         "{alone}"
     );
 }
+
+/// `report` with what is heard set by hand: the specific loudness of every
+/// 0.1 Bark step in critical band b is `loudness(b)`, the specific
+/// roughness of every channel `roughness`.
+fn with_heard(report: &Report, loudness: impl Fn(usize) -> f64, roughness: f64) -> Report {
+    Report {
+        heard: Some(crate::Heard {
+            loudness_mean_sone: (0..24).map(&loudness).sum(),
+            loudness_n5_sone: 1.2 * (0..24).map(&loudness).sum::<f64>(),
+            loudness_n50_sone: 0.9 * (0..24).map(&loudness).sum::<f64>(),
+            specific_loudness: (0..240).map(|step| loudness(step / 10)).collect(),
+            sharpness_median_acum: 1.0,
+            roughness_median_asper: roughness * 23.5,
+            specific_roughness: vec![roughness; 47],
+            combination: "single".to_owned(),
+        }),
+        ..report.clone()
+    }
+}
+
+/// The heard bands are Zwicker's critical bands: 0–1 Bark is 0–100 Hz, 8–9
+/// Bark 920–1080 Hz, 23–24 Bark 12–15.5 kHz. Each band's loudness is the
+/// mean of its ten steps; the `largest` list orders the bands by the size of
+/// their difference, either sign: a band 0.3 louder in the file, then one
+/// 0.2 softer, then one 0.1 louder, then the 21 equal ones in band order.
+#[test]
+fn heard_bands_are_critical_bands_largest_difference_first() {
+    let samples = Noise::new(20).white(0.05, 2.0);
+    let base = report(&samples, 1, None);
+    let reference = with_heard(&base, |_| 0.5, 0.01);
+    let other = with_heard(
+        &base,
+        |band| match band {
+            3 => 0.6,
+            8 => 0.3,
+            15 => 0.8,
+            _ => 0.5,
+        },
+        0.02,
+    );
+    let comparison = compare(
+        &compared("ref", &reference, None),
+        &[compared("file", &other, None)],
+    );
+    let heard = comparison.others[0].heard.as_ref().expect("both heard");
+    assert_eq!(heard.bands.len(), 24);
+    let edges = |band: usize| (heard.bands[band].low_hertz, heard.bands[band].high_hertz);
+    assert_eq!(edges(0), (0.0, 100.0));
+    assert_eq!(edges(8), (920.0, 1080.0));
+    assert_eq!(edges(23), (12_000.0, 15_500.0));
+    assert_eq!(
+        (heard.bands[8].low_bark, heard.bands[8].high_bark),
+        (8.0, 9.0)
+    );
+    let order: Vec<f64> = heard.largest.iter().map(|band| band.low_bark).collect();
+    assert_eq!(&order[..4], &[15.0, 8.0, 3.0, 0.0]);
+    assert!((heard.largest[0].specific_loudness.difference - 0.3).abs() < 1e-12);
+    assert!((heard.largest[1].specific_loudness.difference + 0.2).abs() < 1e-12);
+    // Every channel 0.01 asper/Bark: the bands inside read 0.01, the ends
+    // (one edge channel missing) 0.0075.
+    assert!((heard.bands[8].specific_roughness.reference - 0.01).abs() < 1e-12);
+    assert!((heard.bands[23].specific_roughness.reference - 0.0075).abs() < 1e-12);
+    assert!((heard.loudness_mean_sone.difference - 0.2).abs() < 1e-9);
+
+    let text = comparison_summary(&comparison);
+    assert!(text.contains("loudness N5 (sone)"), "{text}");
+    assert!(text.contains("largest heard differences, 1"), "{text}");
+    // The first row: band 15-16 Bark, 2700-3150 Hz, +60 % of 0.5.
+    assert!(text.contains("2700-3150"), "{text}");
+    assert!(text.contains("+60 %"), "{text}");
+}
+
+/// What is heard is compared only when both files have it: an
+/// uncalibrated file has none (`analyse` leaves it out), and the summary
+/// says so.
+#[test]
+fn heard_is_none_unless_both_files_have_it() {
+    let samples = Noise::new(21).white(0.05, 2.0);
+    let uncalibrated = report(&samples, 1, None);
+    assert!(uncalibrated.heard.is_none());
+    let heard = with_heard(&uncalibrated, |_| 0.5, 0.01);
+    for (first, second) in [(&heard, &uncalibrated), (&uncalibrated, &heard)] {
+        let comparison = compare(
+            &compared("ref", first, None),
+            &[compared("file", second, None)],
+        );
+        assert!(comparison.others[0].heard.is_none());
+        assert!(comparison_summary(&comparison).contains("heard       not compared"));
+    }
+}
+
+/// The comparison's heard differences survive a round trip through JSON,
+/// the `largest` list included, and the version says they are there.
+#[test]
+fn heard_differences_round_trip_through_json() {
+    let samples = Noise::new(22).white(0.05, 2.0);
+    let base = report(&samples, 1, None);
+    let reference = with_heard(&base, |band| 0.1 * band as f64, 0.01);
+    let other = with_heard(&base, |band| 0.3 + 0.05 * band as f64, 0.03);
+    let comparison = compare(
+        &compared("ref", &reference, None),
+        &[compared("file", &other, None)],
+    );
+    assert_eq!(comparison.comparison_version, 4);
+    let text = serde_json::to_string(&comparison).expect("serialises");
+    let read: Comparison = serde_json::from_str(&text).expect("reads");
+    assert_eq!(read, comparison);
+    let heard = read.others[0].heard.as_ref().expect("heard");
+    assert_eq!(heard.largest.len(), 24);
+    let report_text = serde_json::to_string(&other).expect("serialises");
+    let report_read: Report = serde_json::from_str(&report_text).expect("reads");
+    assert_eq!(report_read.heard, other.heard);
+    assert_eq!(report_read.report_version, 4);
+}
+
+/// Parts compared part by part: the largest heard differences over the
+/// whole and its parts name their part, largest first; the tone share is
+/// the tones' loudness over the three parts', a band nobody hears has
+/// none, and it needs all three parts.
+#[test]
+fn parts_rank_across_parts_and_share_tones() {
+    let samples = Noise::new(23).white(0.05, 2.0);
+    let base = report(&samples, 1, None);
+    let flat = |value: f64| with_heard(&base, move |_| value, 0.01);
+    let pair = |reference: &Report, other: &Report| {
+        compare(
+            &compared("ref", reference, None),
+            &[compared("file", other, None)],
+        )
+    };
+    let whole = pair(
+        &flat(1.0),
+        &with_heard(&base, |band| if band == 2 { 1.1 } else { 1.0 }, 0.01),
+    );
+    let tones = pair(
+        &with_heard(&base, |band| if band == 23 { 0.0 } else { 0.6 }, 0.01),
+        &with_heard(
+            &base,
+            |band| match band {
+                5 => 0.1,
+                23 => 0.0,
+                _ => 0.6,
+            },
+            0.01,
+        ),
+    );
+    let transients = pair(
+        &with_heard(&base, |band| if band == 23 { 0.0 } else { 0.1 }, 0.01),
+        &with_heard(&base, |band| if band == 23 { 0.0 } else { 0.1 }, 0.01),
+    );
+    let noise = pair(
+        &with_heard(&base, |band| if band == 23 { 0.0 } else { 0.3 }, 0.01),
+        &with_heard(
+            &base,
+            |band| match band {
+                9 => 0.0,
+                23 => 0.0,
+                _ => 0.3,
+            },
+            0.01,
+        ),
+    );
+    let parts = vec![
+        (crate::PartName::Tones, tones),
+        (crate::PartName::Transients, transients),
+        (crate::PartName::Noise, noise),
+    ];
+    let largest = super::parts::largest_across_parts(&whole, &parts, 0);
+    assert_eq!(largest.len(), 12);
+    let named: Vec<(&str, f64)> = largest
+        .iter()
+        .take(3)
+        .map(|(part, band)| (*part, band.low_bark))
+        .collect();
+    assert_eq!(named, [("tones", 5.0), ("noise", 9.0), ("whole", 2.0)]);
+
+    use super::parts::{tone_shares, Side};
+    let reference = tone_shares(&parts, Side::Reference).expect("three parts");
+    assert!((reference[0].unwrap() - 0.6).abs() < 1e-12);
+    assert_eq!(reference[23], None);
+    let other = tone_shares(&parts, Side::Other(0)).expect("three parts");
+    assert!((other[5].unwrap() - 0.1 / 0.5).abs() < 1e-12);
+    assert!((other[9].unwrap() - 0.6 / 0.7).abs() < 1e-12);
+    assert!(tone_shares(&parts[..2], Side::Reference).is_none());
+
+    let text = parts_summary(&whole, &parts);
+    for wanted in [
+        "-- tones --",
+        "-- noise --",
+        "centroid (Hz)",
+        "tone share",
+        "loudness does not add",
+    ] {
+        assert!(text.contains(wanted), "{wanted}:\n{text}");
+    }
+}

@@ -7,7 +7,8 @@
 use std::fmt::Write;
 
 use super::comparison::{
-    ClassDifference, Comparison, Difference, Differences, Place, Ratio, TextureClass,
+    ClassDifference, Comparison, Difference, Differences, HeardBand, HeardDifferences, Place,
+    Ratio, TextureClass,
 };
 use super::file_colour;
 use super::level::LEVEL_NOTICEABLE_DECIBELS;
@@ -27,6 +28,11 @@ const DIFFERENCE: usize = 9;
 const ROW: usize = 12;
 /// The matched partials shown per file (the JSON has them all).
 const SHOWN_MATCHES: usize = 4;
+/// The critical bands with the largest heard difference shown per file.
+const SHOWN_HEARD_BANDS: usize = 8;
+/// Under a thousandth of a sone per Bark a band is at the threshold in
+/// quiet: not listed when neither file reaches it, and no share of it given.
+pub(super) const HEARD_SONE_PER_BARK: f64 = 1e-3;
 
 /// The comparison as one screen of text.
 pub fn comparison_summary(comparison: &Comparison) -> String {
@@ -63,19 +69,11 @@ pub fn comparison_summary(comparison: &Comparison) -> String {
         ""
     );
 
-    let mut header = format!("{:<GROUP$}{:<MEASURE$}{:>VALUE$}", "", "", "ref");
-    for index in 1..=others.len() {
-        let _ = write!(
-            header,
-            "{:>VALUE$}{:>DIFFERENCE$}",
-            index,
-            format!("diff {index}")
-        );
-    }
-    let _ = writeln!(text, "{header}");
+    let _ = writeln!(text, "{}", header(others.len()));
 
     write_level(&mut text, comparison);
     write_colour(&mut text, comparison);
+    write_heard(&mut text, others);
     write_texture(&mut text, comparison);
     write_events(&mut text, comparison);
     write_space(&mut text, comparison);
@@ -85,12 +83,26 @@ pub fn comparison_summary(comparison: &Comparison) -> String {
     text
 }
 
+/// The columns' headings: the reference, then each file and its difference.
+pub(super) fn header(others: usize) -> String {
+    let mut header = format!("{:<GROUP$}{:<MEASURE$}{:>VALUE$}", "", "", "ref");
+    for index in 1..=others {
+        let _ = write!(
+            header,
+            "{:>VALUE$}{:>DIFFERENCE$}",
+            index,
+            format!("diff {index}")
+        );
+    }
+    header
+}
+
 /// A file's row of a curve and the row of its differences.
 type CurveRow = (Vec<Option<f64>>, Vec<Option<f64>>);
 
 /// One measure: the reference's value, and each file's with its difference.
 /// A trailing `*` marks a difference beyond its just-noticeable difference.
-fn row(
+pub(super) fn row(
     text: &mut String,
     group: &str,
     measure: &str,
@@ -331,6 +343,135 @@ fn write_colour(text: &mut String, comparison: &Comparison) {
             .collect();
         let columns: Vec<String> = half.iter().map(|centre| frequency_label(*centre)).collect();
         curve(text, "Hz", &columns, 5, &rows, &reference, 0);
+    }
+}
+
+/// Loudness, sharpness and roughness, then per file the critical bands
+/// whose loudness differs most.
+pub(super) fn write_heard(text: &mut String, others: &[Differences]) {
+    if others.iter().all(|other| other.heard.is_none()) {
+        let _ = writeln!(
+            text,
+            "{:<GROUP$}not compared: needs both files calibrated (dB SPL) and one or two channels",
+            "heard"
+        );
+        return;
+    }
+    let heard = |value: fn(&HeardDifferences) -> Difference| {
+        move |other: &Differences| other.heard.as_ref().map(|heard| (value(heard), false))
+    };
+    row(
+        text,
+        "heard",
+        "loudness mean (sone)",
+        others,
+        &heard(|heard| heard.loudness_mean_sone),
+        2,
+    );
+    row(
+        text,
+        "",
+        "loudness N5 (sone)",
+        others,
+        &heard(|heard| heard.loudness_n5_sone),
+        2,
+    );
+    row(
+        text,
+        "",
+        "loudness N50 (sone)",
+        others,
+        &heard(|heard| heard.loudness_n50_sone),
+        2,
+    );
+    row(
+        text,
+        "",
+        "sharpness, median (acum)",
+        others,
+        &heard(|heard| heard.sharpness_median_acum),
+        2,
+    );
+    row(
+        text,
+        "",
+        "roughness, median (asper)",
+        others,
+        &heard(|heard| heard.roughness_median_asper),
+        3,
+    );
+    let _ = writeln!(
+        text,
+        "{:<GROUP$}ISO 532-1 loudness (N5 exceeded 5 % of the time), DIN 45692 sharpness, Daniel & Weber roughness",
+        ""
+    );
+    for (index, other) in others.iter().enumerate() {
+        let Some(heard) = &other.heard else {
+            let _ = writeln!(
+                text,
+                "{:<GROUP$}{} not compared: needs both files calibrated and one or two channels",
+                "",
+                index + 1
+            );
+            continue;
+        };
+        let _ = writeln!(
+            text,
+            "{:<GROUP$}largest heard differences, {}: specific loudness per critical band",
+            "",
+            index + 1
+        );
+        let shown: Vec<(&str, &HeardBand)> = heard
+            .largest
+            .iter()
+            .take(SHOWN_HEARD_BANDS)
+            .map(|band| ("", band))
+            .collect();
+        heard_bands(text, &shown);
+    }
+}
+
+/// Critical bands as rows: the part they belong to when given, the band in
+/// Hz, the reference's and the file's specific loudness, the difference and
+/// that as a share of the reference's.
+pub(super) fn heard_bands(text: &mut String, bands: &[(&str, &HeardBand)]) {
+    let named = bands.iter().any(|(part, _)| !part.is_empty());
+    let part_heading = if named { "part" } else { "" };
+    let part_width = if named { 12 } else { 0 };
+    let _ = writeln!(
+        text,
+        "{:<GROUP$}{part_heading:<part_width$}{:<14}{:>11}{:>11}{:>11}{:>10}",
+        "", "band (Hz)", "ref", "file", "diff", "% of ref"
+    );
+    let _ = writeln!(
+        text,
+        "{:<GROUP$}{:<part_width$}{:<14}{:>11}{:>11}{:>11}",
+        "", "", "", "sone/Bark", "sone/Bark", "sone/Bark"
+    );
+    let mut shown = 0;
+    for (part, band) in bands {
+        let loudness = band.specific_loudness;
+        if loudness.reference.max(loudness.other) < HEARD_SONE_PER_BARK {
+            continue;
+        }
+        shown += 1;
+        let share = if loudness.reference >= HEARD_SONE_PER_BARK {
+            format!("{:+.0} %", 100.0 * loudness.difference / loudness.reference)
+        } else {
+            "-".to_owned()
+        };
+        let _ = writeln!(
+            text,
+            "{:<GROUP$}{part:<part_width$}{:<14}{:>11.3}{:>11.3}{:>+11.3}{share:>10}",
+            "",
+            format!("{:.0}-{:.0}", band.low_hertz, band.high_hertz),
+            loudness.reference,
+            loudness.other,
+            loudness.difference,
+        );
+    }
+    if shown == 0 {
+        let _ = writeln!(text, "{:<GROUP$}no band is heard in either file", "");
     }
 }
 

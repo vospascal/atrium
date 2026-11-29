@@ -8,16 +8,21 @@
 //   cargo run --release --bin analyse -- --compare <reference> <other>... [options]
 //
 // Options are listed by `--help` and in run.md ("Analyse a file", "Compare
-// files").
+// files"). With --compare, --parts, --ab and --match-colour also write files to
+// listen to: each file split into parts and the parts compared, the reference
+// and each file alternating every 10 s, and each file filtered to the
+// reference's colour.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use atrium::audio::decode::{decode_channels, DecodedChannels};
 use atrium::audio::file_stretch::{frame_range, FileStretch};
+use atrium::audio::wav::{write_wav, SampleFormat};
 use atrium_analysis::{
-    analyse, compare, comparison_picture, comparison_summary, picture, summary, Compared, Report,
-    Settings, Signal, REPORT_VERSION,
+    analyse, compare, comparison_picture, comparison_summary, match_colour, parts_summary, picture,
+    split, summary, BandGain, Compared, Comparison, PartName, Report, Settings, Signal,
+    SplitSettings, REPORT_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -37,6 +42,18 @@ usage: analyse <file.wav|mp3>... [options]
                        a path only with one file, or with --compare)
   --summary <path>     also write the printed summaries to this file
 
+With --compare, files to listen to (audio files only, not report JSONs):
+  --parts[=<dir>]      split every file into tones, transients, noise and each of
+                       tones and noise low/middle/high, as <dir>/<stem>/<part>.wav
+                       (default dir target/parts), and compare tones, transients
+                       and noise part by part (printed, and <comparison>-parts.json)
+  --ab                 the reference and each file alternating every 10 s from the
+                       same moment: <dir>/<reference>-against-<file>/whole-ab.wav,
+                       and with --parts <part>-ab.wav for every part
+  --match-colour       each file filtered to the reference's colour:
+                       <dir>/<file>-coloured-like-<reference>.wav, its gains
+                       printed; with --ab also coloured-ab.wav
+
 A render's sidecar (<file>.json beside it) gives the channel names and the
 calibration, so levels are in dB SPL; without one they are in dBFS.
 ";
@@ -52,7 +69,25 @@ struct Arguments {
     /// Some(None): the default path.
     picture: Option<Option<PathBuf>>,
     summary: Option<PathBuf>,
+    /// Split every file into its parts and compare them part by part.
+    parts: bool,
+    /// The reference and each file alternating, for listening.
+    ab: bool,
+    /// Each file filtered to the reference's colour.
+    match_colour: bool,
+    /// Where the parts, A/B and coloured files go.
+    listening_directory: PathBuf,
 }
+
+impl Arguments {
+    /// Whether any file to listen to is asked for.
+    fn listening(&self) -> bool {
+        self.parts || self.ab || self.match_colour
+    }
+}
+
+/// Where the files to listen to go unless `--parts=<dir>` says.
+const LISTENING_DIRECTORY: &str = "target/parts";
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -406,7 +441,7 @@ fn run_comparison(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error
         write(path, &comparison_picture(reference, others))?;
     }
 
-    let text = comparison_summary(&comparison);
+    let mut text = comparison_summary(&comparison);
     print!("{text}");
     println!(
         "{:<12}{} (analysed in {analysed_in:.2} s)",
@@ -416,9 +451,419 @@ fn run_comparison(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error
     if let Some(path) = &picture_path {
         println!("{:<12}{}", "", path.display());
     }
+    if arguments.listening() {
+        let audio: Vec<&Audio> = loaded
+            .iter()
+            .map(|file| {
+                file.audio
+                    .as_ref()
+                    .expect("audio for every file, as parse checks")
+            })
+            .collect();
+        if let Some(parts_text) = listen(arguments, &loaded, &audio, &comparison, &output)? {
+            text += "\n";
+            text += &parts_text;
+        }
+    }
     if let Some(path) = &arguments.summary {
         write(path, text.as_bytes())?;
+        println!("{:<12}{}", "summary", path.display());
+    }
+    Ok(())
+}
+
+/// The parts compared part by part: tones, transients and noise. The
+/// registers (low, middle, high) are written for listening only.
+const COMPARED_PARTS: [PartName; 3] = [PartName::Tones, PartName::Transients, PartName::Noise];
+
+/// A/B files alternate every this many seconds...
+const AB_SEGMENT_SECONDS: f64 = 10.0;
+/// ...joined by equal-power cross-fades this long, centred on each switch.
+const AB_CROSSFADE_SECONDS: f64 = 0.05;
+
+/// The files to listen to: `--parts`, `--ab`, `--match-colour`. Returns the
+/// parts' summary when the parts were compared.
+fn listen(
+    arguments: &Arguments,
+    loaded: &[Loaded],
+    audio: &[&Audio],
+    whole: &Comparison,
+    output: &Path,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let directory = &arguments.listening_directory;
+    let (reference, others) = audio.split_first().expect("two or more files");
+    if arguments.ab {
+        for other in others {
+            let (first, second) = (&reference.decoded, &other.decoded);
+            if first.sample_rate != second.sample_rate || first.channels != second.channels {
+                return Err(format!(
+                    "--ab alternates files of one sample rate and channel count: {} is {} Hz, {} ch; {} is {} Hz, {} ch",
+                    reference.name(),
+                    first.sample_rate,
+                    first.channels,
+                    other.name(),
+                    second.sample_rate,
+                    second.channels
+                )
+                .into());
+            }
+        }
+    }
+    let stems: Vec<String> = audio.iter().map(|file| stem(&file.path)).collect();
+    if arguments.parts {
+        for (index, name) in stems.iter().enumerate() {
+            if stems[..index].contains(name) {
+                return Err(format!(
+                    "--parts: two files are named {name}; their parts would land in one folder"
+                )
+                .into());
+            }
+        }
+    }
+
+    let mut parts_text = None;
+    if arguments.parts {
+        println!();
+        // One file at a time: its parts written, the three compared ones
+        // analysed, all of them dropped before the next file is split.
+        let mut part_reports: Vec<Vec<Report>> = Vec::with_capacity(audio.len());
+        for (file, file_stem) in audio.iter().zip(&stems) {
+            part_reports.push(write_and_analyse_parts(file, &directory.join(file_stem))?);
+        }
+        let started = Instant::now();
+        let compared_parts: Vec<(PartName, Comparison)> = COMPARED_PARTS
+            .iter()
+            .enumerate()
+            .map(|(part_index, name)| {
+                let compared: Vec<Compared> = loaded
+                    .iter()
+                    .zip(&part_reports)
+                    .map(|(file, reports)| Compared {
+                        name: file.name.clone(),
+                        heading: format!("{} of {}", name.file_stem(), file.heading),
+                        report: &reports[part_index],
+                        halves: None,
+                        timeline: file.timeline.clone(),
+                        signal: None,
+                    })
+                    .collect();
+                let (first, rest) = compared.split_first().expect("two or more files");
+                (*name, compare(first, rest))
+            })
+            .collect();
+        let text = parts_summary(whole, &compared_parts);
+        print!("\n{text}");
+        let parts_json = output.with_file_name(format!("{}-parts.json", stem(output)));
+        let document: serde_json::Map<String, Value> = compared_parts
+            .iter()
+            .map(|(name, comparison)| {
+                Ok((
+                    name.file_stem().to_owned(),
+                    serde_json::to_value(comparison)?,
+                ))
+            })
+            .collect::<Result<_, serde_json::Error>>()?;
+        write(
+            &parts_json,
+            (serde_json::to_string_pretty(&Value::Object(document))? + "\n").as_bytes(),
+        )?;
+        println!(
+            "{:<12}{} (parts compared in {:.2} s)",
+            "wrote",
+            parts_json.display(),
+            started.elapsed().as_secs_f64()
+        );
+        parts_text = Some(text);
+    }
+
+    for (other, other_stem) in others.iter().zip(&stems[1..]) {
+        let pair_directory = directory.join(format!("{}-against-{other_stem}", stems[0]));
+        if arguments.ab {
+            println!();
+            let started = Instant::now();
+            let path = pair_directory.join("whole-ab.wav");
+            let channels = reference.decoded.channels;
+            let rate = reference.decoded.sample_rate;
+            write_audio(
+                &path,
+                &alternate(
+                    reference.cut().interleaved,
+                    other.cut().interleaved,
+                    channels,
+                    rate,
+                ),
+                channels,
+                rate,
+            )?;
+            println!(
+                "{:<12}{} ({:.2} s)",
+                "a/b",
+                path.display(),
+                started.elapsed().as_secs_f64()
+            );
+            if arguments.parts {
+                let started = Instant::now();
+                for name in PartName::ALL {
+                    let part_file = |file_stem: &str| {
+                        directory
+                            .join(file_stem)
+                            .join(format!("{}.wav", name.file_stem()))
+                    };
+                    let first = decode_channels(&part_file(&stems[0]))?;
+                    let second = decode_channels(&part_file(other_stem))?;
+                    let path = pair_directory.join(format!("{}-ab.wav", name.file_stem()));
+                    write_audio(
+                        &path,
+                        &alternate(&first.interleaved, &second.interleaved, channels, rate),
+                        channels,
+                        rate,
+                    )?;
+                    println!("{:<12}{}", "", path.display());
+                }
+                println!(
+                    "{:<12}{} parts alternated in {:.2} s",
+                    "",
+                    PartName::ALL.len(),
+                    started.elapsed().as_secs_f64()
+                );
+            }
+        }
+        if arguments.match_colour {
+            println!();
+            let started = Instant::now();
+            let coloured = match_colour(&reference.cut(), &other.cut());
+            let path = directory.join(format!("{other_stem}-coloured-like-{}.wav", stems[0]));
+            write_audio(
+                &path,
+                &coloured.interleaved,
+                other.decoded.channels,
+                other.decoded.sample_rate,
+            )?;
+            copy_sidecar(other, &path)?;
+            print!(
+                "{}",
+                gains_table(&other.name(), &reference.name(), &coloured.gains)
+            );
+            println!(
+                "{:<12}{} ({:.2} s)",
+                "coloured",
+                path.display(),
+                started.elapsed().as_secs_f64()
+            );
+            if arguments.ab {
+                let started = Instant::now();
+                let path = pair_directory.join("coloured-ab.wav");
+                let channels = reference.decoded.channels;
+                let rate = reference.decoded.sample_rate;
+                write_audio(
+                    &path,
+                    &alternate(
+                        reference.cut().interleaved,
+                        &coloured.interleaved,
+                        channels,
+                        rate,
+                    ),
+                    channels,
+                    rate,
+                )?;
+                println!(
+                    "{:<12}{} ({:.2} s)",
+                    "a/b",
+                    path.display(),
+                    started.elapsed().as_secs_f64()
+                );
+            }
+        }
+    }
+    Ok(parts_text)
+}
+
+/// `file` split into its parts, each written to `folder` as
+/// `<part>.wav` with the file's sidecar beside it; the compared parts
+/// (`COMPARED_PARTS`, in that order) analysed at the file's calibration.
+fn write_and_analyse_parts(
+    file: &Audio,
+    folder: &Path,
+) -> Result<Vec<Report>, Box<dyn std::error::Error>> {
+    let signal = file.cut();
+    let started = Instant::now();
+    let parts = split(&signal, &SplitSettings::default());
+    println!(
+        "{:<12}{} in {:.2} s",
+        "split",
+        file.name(),
+        started.elapsed().as_secs_f64()
+    );
+    let started = Instant::now();
+    let mut kept = Vec::with_capacity(COMPARED_PARTS.len());
+    for part in parts {
+        let path = folder.join(format!("{}.wav", part.name.file_stem()));
+        write_audio(
+            &path,
+            &part.interleaved,
+            signal.channels,
+            signal.sample_rate,
+        )?;
+        copy_sidecar(file, &path)?;
         println!("{:<12}{}", "", path.display());
+        // A register is for listening only: dropped once written.
+        if COMPARED_PARTS.contains(&part.name) {
+            kept.push(part);
+        }
+    }
+    println!(
+        "{:<12}{} parts written in {:.2} s",
+        "",
+        PartName::ALL.len(),
+        started.elapsed().as_secs_f64()
+    );
+    let started = Instant::now();
+    let settings = file.settings();
+    let reports = COMPARED_PARTS
+        .iter()
+        .map(|name| {
+            let index = kept
+                .iter()
+                .position(|part| part.name == *name)
+                .expect("split gives every part");
+            let part = kept.swap_remove(index);
+            analyse(
+                &Signal {
+                    interleaved: &part.interleaved,
+                    ..signal.clone()
+                },
+                &settings,
+            )
+        })
+        .collect();
+    println!(
+        "{:<12}{} parts analysed in {:.2} s",
+        "",
+        COMPARED_PARTS.len(),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(reports)
+}
+
+/// The third-octave gains of a colour match, in rows like the summary's
+/// colour; a band at the ±30 dB clamp is marked `!`.
+fn gains_table(other: &str, reference: &str, gains: &[BandGain]) -> String {
+    use std::fmt::Write;
+    // The clamp is ±30 dB; a band's mean over a third octave reaches it only
+    // where the whole band is clamped.
+    let clamped = |gain: &BandGain| gain.gain_db.abs() >= 29.95;
+    let mut text = String::new();
+    let _ = writeln!(
+        text,
+        "{:<12}{other} filtered to {reference}'s colour; the gain per third octave (dB):",
+        "colour"
+    );
+    for row in gains.chunks(15) {
+        let mut frequencies = format!("{:>12}", "Hz");
+        let mut values = format!("{:>12}", "gain dB");
+        for gain in row {
+            let _ = write!(frequencies, "{:>7.0}", gain.centre_hertz);
+            let mark = if clamped(gain) { "!" } else { "" };
+            let _ = write!(values, "{:>7}", format!("{:+.1}{mark}", gain.gain_db));
+        }
+        let _ = writeln!(text, "{frequencies}\n{values}");
+    }
+    let at_clamp: Vec<String> = gains
+        .iter()
+        .filter(|gain| clamped(gain))
+        .map(|gain| format!("{:.0}", gain.centre_hertz))
+        .collect();
+    if !at_clamp.is_empty() {
+        let _ = writeln!(
+            text,
+            "{:<12}! at the +-30 dB clamp, the colour not matched there (one file nearly empty): {} Hz",
+            "",
+            at_clamp.join(", ")
+        );
+    }
+    text
+}
+
+/// `reference` and `other` (interleaved, `channels` each) alternating every
+/// `AB_SEGMENT_SECONDS`, starting with the reference, each from the same
+/// moment as the other (the 10 s of the other that follow are the 10 s
+/// that follow in it), joined by equal-power cross-fades of
+/// `AB_CROSSFADE_SECONDS` centred on each switch; as long as the shorter.
+/// Equal power, cos and sin, keeps the level through a switch for two
+/// sounds that are not one waveform, as two pieces are not.
+fn alternate(reference: &[f32], other: &[f32], channels: usize, sample_rate: u32) -> Vec<f32> {
+    let frames = reference.len().min(other.len()) / channels;
+    let segment = ((AB_SEGMENT_SECONDS * sample_rate as f64).round() as usize).max(1);
+    let fade = ((AB_CROSSFADE_SECONDS * sample_rate as f64).round() as usize).clamp(1, segment);
+    let half_fade = fade / 2;
+    // The other's share as an angle: 0 in the reference's segments, π/2 in
+    // the other's.
+    let angle_of = |segment_index: usize| {
+        if segment_index.is_multiple_of(2) {
+            0.0
+        } else {
+            std::f64::consts::FRAC_PI_2
+        }
+    };
+    let mut alternated = Vec::with_capacity(frames * channels);
+    for frame in 0..frames {
+        let shifted = frame + half_fade;
+        let entering = shifted / segment;
+        let into = shifted % segment;
+        let angle = if entering >= 1 && into < fade {
+            // Within the fade into segment `entering`, from the one before.
+            let progress = (into as f64 + 0.5) / fade as f64;
+            let (from, to) = (angle_of(entering - 1), angle_of(entering));
+            from + (to - from) * progress
+        } else {
+            angle_of(frame / segment)
+        };
+        let (other_gain, reference_gain) = angle.sin_cos();
+        let start = frame * channels;
+        for channel in 0..channels {
+            alternated.push(
+                (reference_gain * reference[start + channel] as f64
+                    + other_gain * other[start + channel] as f64) as f32,
+            );
+        }
+    }
+    alternated
+}
+
+/// Samples as a 32-bit float WAV, the folder made if need be.
+fn write_audio(
+    path: &Path,
+    interleaved: &[f32],
+    channels: usize,
+    sample_rate: u32,
+) -> std::io::Result<()> {
+    if let Some(directory) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(directory)?;
+    }
+    let channels = u16::try_from(channels)
+        .map_err(|_| std::io::Error::other("too many channels for a WAV file"))?;
+    write_wav(
+        path,
+        interleaved,
+        channels,
+        sample_rate,
+        SampleFormat::Float32,
+    )?;
+    Ok(())
+}
+
+/// The file's render sidecar beside `wav`, so the file written there is
+/// read with the same channel names and calibration. Nothing for a
+/// recording, which has none.
+fn copy_sidecar(file: &Audio, wav: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(sidecar) = &file.sidecar {
+        write(
+            &wav.with_extension("json"),
+            (serde_json::to_string_pretty(sidecar)? + "\n").as_bytes(),
+        )?;
     }
     Ok(())
 }
@@ -544,6 +989,10 @@ fn parse(arguments: &[String]) -> Result<Arguments, String> {
         output: None,
         picture: None,
         summary: None,
+        parts: false,
+        ab: false,
+        match_colour: false,
+        listening_directory: PathBuf::from(LISTENING_DIRECTORY),
     };
     let mut remaining = arguments.iter();
     while let Some(argument) = remaining.next() {
@@ -560,8 +1009,24 @@ fn parse(arguments: &[String]) -> Result<Arguments, String> {
             parsed.picture = Some(inline.map(PathBuf::from));
             continue;
         }
-        if flag == "--compare" {
-            parsed.compare = true;
+        if flag == "--parts" {
+            parsed.parts = true;
+            if let Some(directory) = inline {
+                parsed.listening_directory = PathBuf::from(directory);
+            }
+            continue;
+        }
+        let switch = match flag {
+            "--compare" => Some(&mut parsed.compare),
+            "--ab" => Some(&mut parsed.ab),
+            "--match-colour" => Some(&mut parsed.match_colour),
+            _ => None,
+        };
+        if let Some(switch) = switch {
+            if inline.is_some() {
+                return Err(format!("{flag} takes no value"));
+            }
+            *switch = true;
             continue;
         }
         let value = match inline {
@@ -593,7 +1058,16 @@ fn parse(arguments: &[String]) -> Result<Arguments, String> {
         if parsed.files.len() < 2 {
             return Err("--compare needs a reference and at least one file to compare".into());
         }
+        if parsed.listening() && parsed.files.iter().any(|file| is_report(&file.path)) {
+            return Err(
+                "--parts, --ab and --match-colour need the audio of every file, not a report JSON"
+                    .into(),
+            );
+        }
     } else {
+        if parsed.listening() {
+            return Err("--parts, --ab and --match-colour work with --compare".into());
+        }
         if parsed.files.iter().any(|file| is_report(&file.path)) {
             return Err("a report JSON is read only with --compare".into());
         }
@@ -711,6 +1185,59 @@ mod tests {
         assert_ne!(first, timeline(&render(2, "hrtf"), 0.0, 60.0));
         assert_ne!(first, timeline(&render(1, "hrtf"), 0.0, 30.0));
         assert_eq!(timeline(&json!({"gain_decibels": 0.0}), 0.0, 60.0), None);
+    }
+
+    #[test]
+    fn files_to_listen_to() {
+        let read =
+            arguments("--compare a.wav@6-180 b.wav --parts --ab --match-colour").expect("reads");
+        assert!(read.parts && read.ab && read.match_colour);
+        assert_eq!(read.listening_directory, PathBuf::from("target/parts"));
+        let read = arguments("--compare a.wav b.wav --parts=out/parts").expect("reads");
+        assert_eq!(read.listening_directory, PathBuf::from("out/parts"));
+        assert!(read.parts && !read.ab && !read.match_colour);
+        // A folder only with `=`, so a file after it is never taken for it.
+        let read = arguments("--compare --parts a.wav b.wav").expect("reads");
+        assert_eq!(read.files, [whole("a.wav"), whole("b.wav")]);
+        // --ab alone writes only the whole file's A/B, in the default folder.
+        let read = arguments("--compare a.wav b.wav --ab").expect("reads");
+        assert!(read.ab && !read.parts);
+        assert!(!arguments("--compare a.wav b.wav")
+            .expect("reads")
+            .listening());
+        assert!(arguments("a.wav --parts").is_err());
+        assert!(arguments("a.wav --ab").is_err());
+        assert!(arguments("--compare a.wav b.json --match-colour").is_err());
+        assert!(arguments("--compare a.wav b.wav --ab=yes").is_err());
+    }
+
+    /// Ten seconds of the reference, ten of the other from the same moment,
+    /// and so on, as long as the shorter; at each switch an equal-power
+    /// cross-fade of 50 ms, the two gains' squares adding to 1 throughout.
+    #[test]
+    fn a_b_alternates_every_ten_seconds() {
+        let rate = 1000;
+        let channels = 2;
+        // The reference all +1, the other all -1 at frame f: sample = f.
+        let reference: Vec<f32> = (0..35 * rate * channels).map(|_| 1.0).collect();
+        let other: Vec<f32> = (0..30 * rate * channels).map(|_| -1.0).collect();
+        let alternated = alternate(&reference, &other, channels, rate as u32);
+        assert_eq!(alternated.len(), other.len());
+        let at = |seconds: f64| alternated[(seconds * rate as f64) as usize * channels];
+        assert_eq!(at(5.0), 1.0);
+        assert_eq!(at(15.0), -1.0);
+        assert_eq!(at(25.0), 1.0);
+        // Outside the 50 ms around a switch: one file alone.
+        assert_eq!(at(9.97), 1.0);
+        assert_eq!(at(10.03), -1.0);
+        // At the switch, both at about 1/sqrt(2): their sum near 0.
+        assert!(at(10.0).abs() < 0.05, "{}", at(10.0));
+        // Equal power: with the same signal in both, the level never dips.
+        let same: Vec<f32> = vec![1.0; 30 * rate];
+        let level: Vec<f32> = alternate(&same, &same, 1, rate as u32);
+        assert!(level.iter().all(|sample| (*sample as f64) >= 1.0 - 1e-6));
+        let peak = level.iter().fold(0.0f32, |peak, sample| peak.max(*sample));
+        assert!((peak as f64 - 2f64.sqrt()).abs() < 0.01, "{peak}");
     }
 
     #[test]

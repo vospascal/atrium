@@ -22,8 +22,8 @@ use crate::weighting::{a_weighting, c_weighting, fast};
 const CENTROID_LOW: f64 = 20.0;
 const CENTROID_HIGH: f64 = 20_000.0;
 
-/// Analyse `signal`: levels, colour, texture, events, movement and, for two
-/// or more channels, space.
+/// Analyse `signal`: levels, colour, texture, events, movement, foreground,
+/// for two or more channels space, and with a calibration what is heard.
 ///
 /// # Panics
 ///
@@ -32,6 +32,20 @@ pub fn analyse(signal: &Signal, settings: &Settings) -> Report {
     assert!(signal.channels > 0, "a signal needs at least one channel");
     assert!(signal.sample_rate > 0, "a signal needs a sample rate");
     assert!(signal.frames() > 0, "a signal needs at least one frame");
+    // What is heard needs nothing the other measures make, and takes as long
+    // as several of them: it runs alongside.
+    std::thread::scope(|scope| {
+        let heard = scope.spawn(|| crate::heard::heard(signal, settings));
+        let report = measured(signal, settings);
+        Report {
+            heard: heard.join().expect("what is heard does not panic"),
+            ..report
+        }
+    })
+}
+
+/// Every measure but what is heard.
+fn measured(signal: &Signal, settings: &Settings) -> Report {
     let calibration = Calibration::of(settings);
     let combination = Combination::for_channels(signal.channels);
     let names = signal.names();
@@ -228,6 +242,7 @@ pub fn analyse(signal: &Signal, settings: &Settings) -> Report {
         movement: movement.finish(),
         foreground,
         over_time,
+        heard: None,
     }
 }
 
@@ -284,6 +299,8 @@ mod tests {
         assert!((overall.l90 + 40.0).abs() <= 0.5, "L90 {}", overall.l90);
         assert!(report.space.is_none());
         assert_eq!(report.unit, LevelUnit::FullScale);
+        // Uncalibrated: nothing is heard, the models need dB SPL.
+        assert!(report.heard.is_none());
     }
 
     /// A calibrated stereo file: the same sine at both ears reads its level
@@ -309,9 +326,14 @@ mod tests {
         assert!((report.level.overall.while_sounding - 94.0).abs() < 0.01);
         assert!((report.level.channels[1].laeq - 94.0).abs() < 0.01);
         assert_eq!(report.unit, LevelUnit::SoundPressureLevel);
+        // Calibrated ears: what is heard, the two ears' mean.
+        let heard = report.heard.as_ref().expect("calibrated ears are heard");
+        assert_eq!(heard.combination, "ears_mean");
+        assert!(heard.loudness_mean_sone > 0.0);
         let text = serde_json::to_string(&report).expect("serialises");
         let back: Report = serde_json::from_str(&text).expect("reads back");
         assert!((back.level.overall.leq - report.level.overall.leq).abs() < 1e-9);
+        assert_eq!(back.heard, report.heard);
         assert_eq!(back.texture.subbands.len(), 32);
         assert_eq!(
             back.colour.third_octaves.len(),

@@ -35,8 +35,21 @@ live.push(&block, clock_sample);       // what the output played, from that cloc
 let columns = live.take_columns();     // 50 ms each: spectrum, LAeq and LAF, onset, width, ILD
 ```
 
-`report` serialises to JSON (`report_version: 3`; 2 added `movement`, 3 `foreground`), which the comparison reads back as it is;
-`Comparison` serialises to JSON too (`comparison_version: 3`; 2 added `movement`, 3 `foreground`), and `Cut` (`cut_version: 1`). The
+And three tools for hearing where two files differ, where the dB tables see none:
+
+```rust
+let parts = atrium_analysis::split(&signal, &SplitSettings::default()); // tones, transients, noise; tones and noise low/middle/high
+let coloured = atrium_analysis::match_colour(&reference, &other);       // other filtered to reference's long-term colour, gains per third octave
+let heard = atrium_analysis::heard(&signal, &settings);                 // ISO 532-1 loudness, DIN 45692 sharpness, roughness; None uncalibrated
+let text = atrium_analysis::parts_summary(&whole, &part_comparisons);   // part by part: heard, centroid, largest heard bands, tone share
+```
+
+`heard` is in every calibrated report of one or two channels (`Report::heard`), and the
+comparison compares it (`Differences::heard`).
+
+`report` serialises to JSON (`report_version: 4`; 2 added `movement`, 3 `foreground`, 4 `heard`), which the comparison reads back as it is;
+a report JSON of another version is refused, not defaulted (`analyse --compare` names the version it reads), so a field read back always means what it says;
+`Comparison` serialises to JSON too (`comparison_version: 4`; 2 added `movement`, 3 `foreground`, 4 `heard`), and `Cut` (`cut_version: 1`). The
 binary that decodes files, reads a render's sidecar and writes all three is `src/bin/analyse.rs`;
 see run.md, "Analyse a file". The cutter's is `src/bin/cut.rs` ("Cut a recording"), and the
 draft preset it writes is the engine's (`atrium::config::draft_preset`): this crate knows no
@@ -70,6 +83,11 @@ engine they measure, and every one is tested against a signal whose answer is kn
 | Foreground | Struck notes: when, frequency, partials, prominence, ring; gaps; a steady beat | Ours: 85 ms frames, 150 Hz–6 kHz; a peak 8 dB over the largest level of its bins 1.0 to 0.15 s before, rising 8 dB over its neighbours' rise; the ring to −20 dB from a fitted line; the beat by a Rayleigh test, 1/3–5 Hz, p < 0.01 |
 | | Noise swells: band, rise, fall, height over the bed, flatness; gaps | Ours: per third octave 500 Hz–16 kHz, the 1 s smoothed level over its 30 s median, a run over 1.5 dB reaching 6 dB for 1 s; adjacent bands joined; kept when the band's flatness says noise |
 | | Leading notes per octave C2–B7: the notes loudest most often, how often that changes, the octave's level | Ours: 4 s Hann frames every 2 s, notes ±50 cents against A4 = 440 Hz; an octave reported when its loudest note holds on average a quarter of its power |
+| Heard | Loudness (sone): mean, N5, N50; specific loudness on 240 steps of 0.1 Bark | ISO 532-1:2017, the method for time-varying sounds (Zwicker), free field, every 2 ms; N5 and N50 by the reference program's percentile. Needs the calibration; two channels are two ears, averaged |
+| | Sharpness (acum): median over time | DIN 45692:2009 on each 2 ms specific loudness pattern loud enough (≥ 0.1 sone, about 18 phon) |
+| | Roughness (asper): median over 200 ms frames; specific roughness on 47 channels, 0.5–23.5 Bark | Daniel and Weber 1997 (after Aures 1985): per channel modulation depth × correlation with the channels 1 Bark away, weighted; 1 asper = 1 kHz, 60 dB, 100 % AM at 70 Hz |
+| Tools | Parts: tones, transients, noise; tones and noise each low (< 300 Hz), middle, high (> 2.5 kHz), every part full length, the file's channels; the three add up to the file | Harmonic–percussive–residual separation (Driedger, Müller & Disch, ISMIR 2014; Fitzgerald, DAFx-10), tones from 0.68 s frames against the floor of the steady spectrum, transients from 21 ms frames; see `parts/mod.rs` |
+| | Colour match: one file filtered to another's long-term colour, the gain per third octave | Welch spectra (0.68 s Hann frames), smoothed in log frequency (1/6 octave half-power exponential window, Hatziantoniou & Mourjopoulos 2000), √ of their ratio, ±30 dB, applied as one zero-phase gain |
 
 ## Layout
 
@@ -93,14 +111,23 @@ src/
                    pitch, interaural), beats.rs, slow.rs, swells.rs, pulse.rs
   foreground/      what stands out over the bed, on the channels' mean: mod.rs, one file per
                    measure: strikes.rs, noise_swells.rs, leading.rs
+  heard/           what is heard: mod.rs (Heard, heard, bark_to_hertz; the ears on threads),
+                   loudness.rs (ISO 532-1, block for block), sharpness.rs (DIN 45692),
+                   roughness.rs (Daniel and Weber), tests.rs
+  parts/           the split: mod.rs (split, Part, PartName), separate.rs (tones, transients),
+                   framing.rs, smoothing.rs (the frames and medians), registers.rs (low, middle,
+                   high), tests.rs
+  colour_match.rs  one file filtered to another's colour
   notes.rs         note names (C4, A#4) for the summaries
   short_time.rs    power spectra of Hann frames, one at a time
   over_time.rs     the series the strip and the picture draw
   summary.rs       the one-screen text
   compare/         the comparison: mod.rs (Compared, compare), comparison.rs (the serde types),
                    one file per group (level, colour, texture, events, space, movement,
-                   foreground, over_time),
-                   summary.rs (its one-screen text), tests.rs (the acceptance checks)
+                   foreground, over_time, heard),
+                   summary.rs (its one-screen text), parts.rs (the parts compared part by part:
+                   parts_summary, the largest heard bands across parts, the tone share),
+                   tests.rs (the acceptance checks)
   cut/             the cutter: mod.rs (cut, the steps in order), record.rs (the serde types),
                    one file per step: band.rs, bed.rs, events.rs, criterion.rs, edges.rs,
                    drops.rs, measures.rs, types.rs, bouts.rs; summary.rs, tests.rs
@@ -284,6 +311,125 @@ docs/tone-and-noise-movement.md; the definitions are in each file's header.
   the mean, at most 6 dB lower, and every measure here is relative. Per ear would double the cost
   and give two lists to reconcile.
 
+### Decisions that look wrong and are right, heard
+
+Each model is tested against the values its own standard or paper gives; the chains are in
+the headers of `heard/loudness.rs`, `heard/sharpness.rs` and `heard/roughness.rs`.
+
+- **Loudness filters with the standard's own third-octave filters, not a gain on one
+  transform.** The one exception to the crate's rule: ISO 532-1's reference values (Annex B)
+  are defined with these filters and their time behaviour, and the loudness of a tone pulse
+  depends on them.
+- **Other sample rates are resampled to 48 kHz, not the filters moved.** The filters are only
+  defined at 48 kHz and are not a textbook design that could be redone (a third-order
+  Butterworth band-pass with third-octave edges misses Table A.2 in the second digit); moving
+  them by a frequency transformation keeps one frequency per band in place, not both edges:
+  tried, the 12.5 kHz band's upper edge moved 6 % at 96 kHz and pink noise read 1.1 % louder.
+- **Two channels are two ears, each measured alone and averaged.** The models are defined for
+  one signal. Binaural loudness summation is not modelled: the mean is the loudness of a
+  typical ear, the one-channel value when the ears hear the same, and two renders through the
+  same ears compare fairly either way. Three or more channels are speaker feeds, which nobody
+  hears as they are: nothing is given.
+- **Nothing without a calibration.** All three depend on the absolute level; without it
+  `heard` gives nothing rather than a guess.
+- **Sharpness divides by the pattern's own integral, not ISO 532-1's temporally weighted
+  total.** The sharpness is then the weighted centre of the pattern it comes from even while a
+  sound starts or stops; for a steady sound the two are the same. A pattern under 0.1 sone
+  (about 18 phon) has none: near the threshold its centre is the threshold's shape, not the
+  sound's, and wanders.
+- **The roughness envelope is the analytic signal's magnitude, not the rectified excitation.**
+  Rectifying, as Daniel and Weber's implementation (and MoSQITo) does, puts the carrier's second
+  harmonic into the envelope; below a 320 Hz carrier that lands inside the modulation filters'
+  pass band and reads as modulation. The pad this was built for sits at 100–400 Hz. The
+  analytic magnitude has no carrier in it: a steady 100 Hz sine reads 0.0000.
+- **The Hann window's own shape is taken out of roughness.** It is a steady sine's envelope
+  within a frame, all in envelope bins 0 and 1 (0 and 5 Hz); `H` is zero there, so a steady sine
+  reads exactly 0, and the window's raising of rms over mean (1 / 0.8165) is divided out of m*.
+- **Aures' table weights the square.** Read as g and squared, an 8 kHz carrier reads 0.13
+  asper and a 4 kHz one 0.31 at their best rates, far below the 0.4–0.8 published (Fastl and
+  Zwicker Fig. 11.3); used as g² (as MoSQITo uses it) 0.39 and 0.69, and 125–500 Hz carriers
+  0.37–0.62.
+- **Each roughness channel's envelope is computed at its own rate**, shifted to baseband and
+  sampled at twice its bandwidth: four times gave the same numbers to four decimals, and three
+  minutes of pink noise take 1.4 s (release), not 4.
+- **The ear signals are taken as the free-field level at the listener's place**, which is what
+  ISO 532-1 expects. A binaural render already holds the head's filtering, and the standard's
+  ear transmission (A0) counts much of it again: near 2–5 kHz an HRTF render reads louder and
+  sharper than the free-field sound it stands for. Through the same HRTF the error is common to
+  both files.
+
+### Decisions that look wrong and are right, parts
+
+The numbers for the rejected versions were measured on a prototype with the same test signals
+while it was designed (`parts/mod.rs`).
+
+- **The tone frame is 0.68 s, not Driedger's 0.19 s.** A chord of notes with three voices 14
+  cents apart, a semitone to a whole step apart, fills a 0.34 s frame's bins from 160 to 225 Hz:
+  only 79 % of it read as tones; at 0.68 s, 98 %. The cost: a tone's start and end are smeared
+  over a third of a second, and a glide must be slow (5 Hz/s: 99.9 % tone, 20 Hz/s: 98.5 %,
+  50 Hz/s: 23 %).
+- **A bin is compared with the floor of the steady spectrum, not the steady part with the
+  frame's frequency median as Fitzgerald and Driedger do.** Our hum is white noise band-passed
+  150–213 Hz, as wide as that chord: their frequency median wide enough to see past the chord
+  sees past the hum too, which then reads as tone; a narrow one reads the chord as noise. What
+  tells them apart is that the chord's steady spectrum has peaks and gaps and the hum's is flat.
+  It also keeps a swell of noise out: against the frame 3.6 % of it read as tone, against the
+  floor 0.1 %.
+- **The floor is the 25th percentile, not the median.** Around a note of a close chord its own
+  and its neighbours' lines fill more than half of ±25 Hz: with the median, semitone clusters at
+  E3 and E4 read 39–64 % tone; with the 25th percentile 98 %. The cost is noise whose spectrum
+  falls steeply within 25 Hz (a brick-wall band reads partly as tone; brown noise under a
+  fourth-order 20 Hz high-pass 25 %). The recipe's noise layers have fourth-order Butterworth
+  skirts, and the hum reads 98 % noise. Two one-sided floors, and asking for a dip either side
+  of a line, were tried and dropped (the second broke the glides: 20 Hz/s, 0.2 %).
+- **The steady spectrum is averaged over three bins before it is compared.** A 1.5 s median of
+  overlapping frames is about three independent looks at a bin of noise, whose median stands
+  three times over the mean about one time in twenty-five. The average costs a tone under 3 dB of
+  a ratio of tens of dB, and took pink noise's share in Tones from 0.5 % to under 0.1 %.
+- **The gains rise smoothly, and late: 6–9 dB for tones, 4.8–7.8 dB for transients.**
+  Driedger's masks are binary; a bin of noise flickering across a binary threshold is heard as
+  warbling, and these parts are for listening. A gain between 0 and 1 costs power
+  (g² + (1 − g)² of the input's in the two parts): with gains from 2 to 4 times (his β = 2) the
+  noise beside a sine lost up to 1.1 dB per third octave; from 4 to 8 times, 0.07 dB.
+- **Tones first, transients from what is left** (Driedger's order). Transients first, a strong
+  sine's sidelobes in the 21 ms frames raised the frequency median near it, and the noise beside
+  a 440 Hz sine lost up to 4 dB to Transients.
+- **The transient frequency median spans 1 kHz, twice Driedger's.** Over 11 bins its scatter let
+  1.8 % of pink noise into Transients; over 23 bins 0.3 %.
+- **Frames hanging over the file's ends take the decision of the nearest frame wholly inside,
+  and the time medians count only those.** Counting the silent padding made the first and last
+  half-second of a steady sine unsteady (an error 12 dB under it); now 26 dB under it in the
+  first quarter second and 92 dB from 0.25 s. Mirroring into the padding was worse: the mirrored
+  sine beats with the real one.
+- **At DC and Nyquist the floor's window shrinks to stay centred.** Mirrored at DC, a spectrum
+  falling steeply from 0 Hz (brown noise) is read twice on its falling side and the floor too
+  low: 70 % of brown noise read as tone.
+- **Noise is the input minus tones minus transients**, so the three parts add up to the file to
+  the rounding of f32, and the registers to their part: nothing is lost or invented between
+  them, which is what listening to one part alone needs.
+
+### Decisions that look wrong and are right, colour match
+
+- **Both spectra are smoothed before their ratio is taken, so the match carries colour and not
+  notes.** The point is a listening test: if ours, filtered to the original's colour, sounds
+  right, the difference was colour; if not, it is movement, texture or tones. Unsmoothed, the
+  ratio would carry the original's lines over as a comb filter.
+- **The smoothing window is a two-sided exponential in log frequency, half power 1/6 octave
+  apart, not a Gaussian or rectangle.** Its equivalent rectangular width, 0.24 octave, is about
+  the ear's critical band where most of a piece sits (ERB 0.23 octave at 500 Hz), so colour is
+  resolved as finely as it is heard; and because w(x + Δ) ≥ w(x)·e^(−Δ/b) the smoothed spectrum
+  changes by at most 3.01 dB per 1/12 octave however strong a line. A rectangle has no such
+  bound: a strong line enters it in one step.
+- **The Welch frame is 0.68 s**, so the lowest bands are resolved finer than the smoothing (an
+  8192 frame's main lobe is half an octave wide at 31.5 Hz); a three-minute file still has over
+  five hundred frames per channel.
+- **The gain stops at the lower of 16 kHz and 0.9 × the lower Nyquist**, held beyond: above it a
+  file's anti-alias rolloff is not its colour. It is clamped to ±30 dB; where the clamp bites,
+  one file is nearly empty in that band and its colour cannot be matched, and the binary marks it.
+- **The channels' spectra combine as the crate's levels do** (ears averaged, speakers summed),
+  and one curve is applied to every channel, so the overall level as the crate reads it matches
+  too and the stereo image is kept.
+
 ## The comparison
 
 `compare` takes a reference and any number of other files, each a `Compared`: its report, a
@@ -303,6 +449,7 @@ listening says which is better.
 | Movement | Partials as a whole: count, and medians of lines, width, level and pitch wander; partials detuned between the ears; partials at the same pitch one to one; binaural beats; each octave's movement and slope; swells a minute, their rise and decay; the pulse | Differences; the medians and the one-to-one pairs explained below |
 | Foreground | Struck notes a minute and the medians of their gaps, ring and prominence; their median frequency; each file's beat; noise swells a minute, the medians of their band's edges, rise, fall and height; per octave either file reports, each file's leading notes and the octave's median level | Differences; frequencies as ratios (the strikes' as semitones in the summary), as two pieces seldom strike the same notes |
 | Over time | The 25 ms LAF series and the width per 100 ms frame | Distributions (L95 … L5; width exceeded 90, 50, 10 %), and for two files on one timeline the largest difference and when |
+| Heard | Both files with what is heard: loudness mean, N5, N50; sharpness; roughness; per critical band of one Bark (0–1 … 23–24 Bark, edges in Hz from Zwicker's table) the specific loudness and roughness | Differences; the bands listed again largest loudness difference first, the summary showing eight with the difference as a share of the reference's |
 
 The picture overlays, on one set of axes per panel: the third-octave colour and the difference
 from the reference; the modulation spectrum; the LAF distribution; the texture SNR per class
@@ -365,6 +512,24 @@ coherence per octave; and each file's spectrogram as a strip.
   (turning at 0.0–0.1 Hz, ± about as much); set on those seven pieces, not on a published
   threshold.
 - **Swells are compared a minute**, not as a count: the clips are two to four minutes long.
+- **The heard bands are ranked by the difference of specific loudness in sone per Bark, not
+  as a share of the reference.** A share ranks a band at the threshold, 0.001 against 0.003 sone
+  per Bark, as a 200 % difference over the hum's 0.57 against 0.28; sone are what is heard, and
+  the summary gives the share beside it. A band neither file reaches 0.001 sone per Bark in is
+  not listed: the transients of a pad piece are silent, and eight rows of zeros said nothing.
+- **A band's roughness is a trapezoid over the roughness channels**, the channel centred in the
+  band whole and the two centred on its edges by half. The channels are one Bark wide every half
+  Bark, so two of them would sit half a Bark off the band; this way every channel counts half a
+  Bark over the bands, as in the total, and the bands add up to the roughness.
+- **Parts are compared as tones, transients and noise only.** The registers are for listening:
+  each is a third of a part, and its heard bands are already that part's bands. Each part is
+  analysed as a file at the file's calibration, with no halves (no scatter floor for its
+  texture): analysing the halves of three parts of two files would double the time for a floor
+  the parts' purpose does not need.
+- **The tone share is the tones' specific loudness over the three parts' added.** Loudness does
+  not add: a part masked by another is heard less than its own loudness says, so the share says
+  roughly how much of a band is tone, not whether the tone is heard over the noise. The summary
+  says so where it prints it.
 
 ## The cutter
 
@@ -498,6 +663,27 @@ reads it both ways: every 100 ms width and ILD identical, every 3 s LAeq identic
 - **Leading notes are read against A4 = 440 Hz**: a piece tuned more than 50 cents off reads as
   the neighbouring notes.
 - **The foreground has no picture panel and is not in the live stream.**
+
+- **Heard: binaural loudness summation is not modelled**, the ears are averaged; and an HRTF
+  render's head filtering is counted again by ISO 532-1's ear transmission, so near 2–5 kHz it
+  reads louder and sharper than the free-field sound it stands for (common to two renders
+  through the same HRTF).
+- **Roughness cannot hear the envelope's shape or phase** (Pressnitzer and McAdams 1999), and
+  the paper's figure tables are read from a digitisation (MoSQITo's), not the paper's own
+  numbers. Pink noise reads 0.018 asper, lower than the 0.13–0.27 the model gives noise bands
+  of 50 Hz to 3 kHz round 1 kHz; a published roughness of unmodulated broadband noise to check
+  it against was not found.
+- **Heard is not in the picture or the live stream**, and 3+ channel layouts give none.
+- **Parts: noise with a steep spectral edge reads partly as tone**, and narrow bands of noise
+  (under about 25 Hz) cannot be told from a cluster of tones in a few seconds at any frame
+  length. A tone must hold for about 0.75 s and glide under about 20 Hz/s: wide vibrato and quick
+  melodies are not tones. Transients are what is broadband in 21 ms: a soft attack is not one.
+- **The parts flow holds about twice the nine parts at once while splitting.** Three minutes of
+  stereo, compared with `--parts --ab --match-colour`, peak at 3.1 GB resident against 1.8 GB for
+  the comparison alone: `split` keeps every channel's nine parts and the interleaved nine
+  together before it returns.
+- **The colour match is of the long-term spectrum only**: colour that changes over the file is
+  matched on average, and a band one file leaves empty stops at the ±30 dB clamp.
 
 - **The scatter floor's margin was set on one pair of white-noise takes** (SNR within 1.2 dB
   below to 3.4 dB above the floor, so 3 dB of margin). Takes of a recorded wind or rain whose

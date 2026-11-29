@@ -210,8 +210,10 @@ detune); binaural beats; how much each octave moves over seconds to minutes; the
 the swells; and a periodic pulse from 1 to 50 Hz (what each tells:
 `docs/tone-and-noise-movement.md`); and what stands out over the bed, the foreground: notes
 struck and ringing out with their beat if they keep one, swells of noise in a band, and the
-note that leads in each octave. For each file it writes a JSON report
-(`target/analysis/<stem>.json`, `report_version` 3, for the comparison tool), prints a
+note that leads in each octave; and, for a calibrated file of one or two channels, what is
+heard: ISO 532-1 loudness (sone, mean and N5), DIN 45692 sharpness (acum) and Daniel & Weber
+roughness (asper), with the loudness per critical band. For each file it writes a JSON report
+(`target/analysis/<stem>.json`, `report_version` 4, for the comparison tool), prints a
 one-screen summary, and with `--picture` draws a 1600 px PNG: spectrogram, LAF with L10,
 L50 and L90, onsets, and for two channels width and ILD, on one time axis. A render's
 sidecar beside it gives the channel names and the calibration, so levels are in dB SPL
@@ -240,14 +242,16 @@ included.
 ## Compare files
 
 `analyse --compare` puts a reference and one or more other files side by side and says where
-the others differ: level shape (and absolute level when both are calibrated), colour, texture,
-events, space, movement, foreground (struck notes, noise swells, leading notes) and the
-distributions over time. Movement compares the partials as a
+the others differ: level shape (and absolute level when both are calibrated), colour, what is
+heard (when both are calibrated: loudness, sharpness, roughness, and the eight critical bands
+whose loudness differs most), texture, events, space, movement, foreground (struck notes, noise
+swells, leading notes) and the distributions over time. A report JSON of an older
+`report_version` is refused: analyse the file again. Movement compares the partials as a
 whole (medians of their voices, width and wander), one to one where both files have a partial
 at the same pitch (within 3 %), and the slow movement, swells and pulse. The first file is
 the reference; each file is audio (analysed as above, its sidecar read) or a report JSON
 `analyse` wrote. It prints a one-screen comparison (the reference's value, each file's value
-and its difference), writes a comparison JSON (`comparison_version` 3) and with `--picture` a
+and its difference), writes a comparison JSON (`comparison_version` 4) and with `--picture` a
 1600 px PNG of overlays, the reference black and thick, each other file in its colour, each
 named in the legend. It reports differences; only listening judges which version is better.
 
@@ -264,6 +268,42 @@ cargo run --release --bin analyse -- --compare target/renders/wind-seed1.wav tar
 | `--output <path>` | `target/analysis/<reference>-against-<others>.json` | The comparison JSON |
 | `--picture[=<path>]` | off; beside the JSON, `.png` | Draw the picture too |
 | `--summary <path>` | printed only | Also write the comparison to this file |
+| `--parts[=<dir>]` | off; `target/parts` | Split every file into parts, write them, and compare tones, transients and noise part by part |
+| `--ab` | off | The reference and each file alternating every 10 s, as WAVs in the same folder |
+| `--match-colour` | off | Each file filtered to the reference's colour, as a WAV in the same folder |
+
+Three options write files to listen to, for when the comparison sees no difference and the ear
+hears one ("the warmth is missing", "the hum misses a layer"). They need the audio of every
+file, not a report JSON.
+
+- `--parts` splits each file into its tones, its transients and its noise, and the tones and
+  the noise each into low (under 300 Hz), middle and high (over 2.5 kHz): nine WAVs per file,
+  32-bit float, full length, in `<dir>/<file stem>/` (`tones.wav`, `noise-low.wav`, …), each with
+  the file's sidecar so it can be analysed again in dB SPL. It then compares the tones with the
+  tones, the transients with the transients, the noise with the noise, and prints per part what
+  is heard and the colour centroid (warmth follows the tones' upper partials and centroid more
+  than the overall spectrum), the twelve largest heard band differences over the whole file and
+  the parts, and per critical band the tone share (the tones' loudness over the three parts';
+  loudness does not add, so this is an indication of whether a band is tone or noise, not of
+  masking). The per-part comparisons go to `<comparison>-parts.json`. Listen to `tones-low.wav`
+  of both for the hum and the pad's body, `tones-middle.wav` for warmth, `noise.wav` for the air.
+- `--ab` writes `<dir>/<reference>-against-<file>/whole-ab.wav`: 10 s of the reference, then the
+  same 10 s of the other file, and so on, joined by 50 ms equal-power cross-fades, as long as the
+  shorter; with `--parts` also `<part>-ab.wav` for every part. Switching at the same moment hears
+  the difference, not the music moving on. The files must share sample rate and channel count.
+- `--match-colour` writes `<dir>/<file>-coloured-like-<reference>.wav`, the other file filtered to
+  the reference's long-term colour (smoothed to 1/6 octave, so it carries colour and not notes),
+  with its sidecar, and prints the gain per third octave; `!` marks a band at the ±30 dB clamp.
+  With `--ab` also `coloured-ab.wav`. If the coloured file sounds right, the difference was
+  colour; if it still sounds wrong, it is in movement, texture or the tones themselves.
+
+```sh
+cargo run --release --bin analyse -- --compare target/renders/reference-it-wasnt-always-empty-headphones-seed1.wav@6-180 target/renders/recipe-it-wasnt-always-empty-headphones-seed1.wav@6-180 --parts --ab --match-colour
+```
+
+About 70 s for two files of three minutes of stereo (the comparison 21 s, each file's split
+2 s and its three parts analysed 20 s, the rest a few seconds), at most about 3 GB of memory;
+the files written take about 2 GB.
 
 Reading the texture rows: each statistic class of McDermott and Simoncelli gets the paper's
 SNR, the reference's statistics as the signal; the paper took 20 dB as converged. Two takes of

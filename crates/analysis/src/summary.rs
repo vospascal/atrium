@@ -124,6 +124,7 @@ pub fn summary(heading: &str, report: &Report) -> String {
         let _ = writeln!(text, "{frequencies}\n{values}");
     }
 
+    write_heard(&mut text, report);
     write_texture(&mut text, report);
 
     let events = &report.events;
@@ -148,6 +149,54 @@ pub fn summary(heading: &str, report: &Report) -> String {
     write_foreground(&mut text, report);
     write_strip(&mut text, report);
     text
+}
+
+/// Loudness, sharpness and roughness, then the specific loudness per
+/// critical band of one Bark.
+fn write_heard(text: &mut String, report: &Report) {
+    let Some(heard) = &report.heard else {
+        let why = if report.signal.full_scale_db_spl.is_none() {
+            "no calibration: the models need the level in dB SPL"
+        } else {
+            "three or more channels are speaker feeds, not ears"
+        };
+        let _ = writeln!(text, "{:<LABEL$}not measured ({why})", "heard");
+        return;
+    };
+    let ears = if heard.combination == "ears_mean" {
+        "; the mean of the two ears"
+    } else {
+        ""
+    };
+    let _ = writeln!(
+        text,
+        "{:<LABEL$}loudness mean {:.2} sone, N5 {:.2} sone, N50 {:.2} sone (ISO 532-1) | sharpness {:.2} acum (DIN 45692) | roughness {:.3} asper (Daniel & Weber){ears}",
+        "heard",
+        heard.loudness_mean_sone,
+        heard.loudness_n5_sone,
+        heard.loudness_n50_sone,
+        heard.sharpness_median_acum,
+        heard.roughness_median_asper,
+    );
+    let _ = writeln!(
+        text,
+        "{:<LABEL$}specific loudness per critical band (sone/Bark), the band from (Hz):",
+        ""
+    );
+    let bands: Vec<(f64, f64)> = crate::compare::band_loudness(heard)
+        .into_iter()
+        .enumerate()
+        .map(|(band, loudness)| (crate::heard::bark_to_hertz(band as f64), loudness))
+        .collect();
+    for half in bands.chunks(12) {
+        let mut frequencies = format!("{:>LABEL$}", "Hz");
+        let mut values = format!("{:>LABEL$}", "sone/Bark");
+        for (low_hertz, loudness) in half {
+            let _ = write!(frequencies, "{:>6}", frequency_label(*low_hertz));
+            let _ = write!(values, "{loudness:>6.3}");
+        }
+        let _ = writeln!(text, "{frequencies}\n{values}");
+    }
 }
 
 fn write_texture(text: &mut String, report: &Report) {

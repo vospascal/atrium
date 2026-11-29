@@ -4,16 +4,19 @@
 //!
 //! - `comparison`: the types the comparison JSON holds
 //! - one file per group: `level`, `colour`, `texture`, `events`, `space`,
-//!   `movement`, `foreground`, `over_time`
+//!   `movement`, `foreground`, `over_time`, `heard`
 //! - `summary`: the one-screen text
+//! - `parts`: the one-screen text of a file's parts compared part by part
 
 mod colour;
 mod comparison;
 mod events;
 mod foreground;
+mod heard;
 mod level;
 mod movement;
 mod over_time;
+mod parts;
 mod space;
 mod summary;
 mod texture;
@@ -23,16 +26,18 @@ mod tests;
 
 pub use comparison::{
     AbsoluteLevels, BandDifference, BeatLists, ClassDifference, ColourDifferences, Comparison,
-    Difference, Differences, EventDifferences, FileFacts, ForegroundDifferences, LevelDifferences,
-    Moment, MovementDifferences, NoiseSwellDifferences, OctaveDifference, OctaveLeadDifference,
-    OffsetDifference, OverTimeDifferences, PartialDifference, PartialsDifferences,
-    PercentileDifference, Place, PulseDifferences, RateDifference, Ratio, SlowBandDifference,
-    SlowDifferences, SpaceDifferences, StrikeDifferences, SwellDifferences, TextureClass,
-    TextureDifferences,
+    Difference, Differences, EventDifferences, FileFacts, ForegroundDifferences, HeardBand,
+    HeardDifferences, LevelDifferences, Moment, MovementDifferences, NoiseSwellDifferences,
+    OctaveDifference, OctaveLeadDifference, OffsetDifference, OverTimeDifferences,
+    PartialDifference, PartialsDifferences, PercentileDifference, Place, PulseDifferences,
+    RateDifference, Ratio, SlowBandDifference, SlowDifferences, SpaceDifferences,
+    StrikeDifferences, SwellDifferences, TextureClass, TextureDifferences,
 };
+pub use parts::parts_summary;
 pub use summary::comparison_summary;
 
 pub(crate) use colour::relative_band_levels;
+pub(crate) use heard::band_loudness;
 pub(crate) use over_time::laf_exceeded;
 pub(crate) use texture::{correlation_at_offset, modulation_spectrum};
 
@@ -103,6 +108,7 @@ fn differences(reference: &Compared, other: &Compared) -> Differences {
         movement: movement::compare(first, second),
         foreground: foreground::compare(first, second),
         over_time: over_time::compare(first, second, lines_up),
+        heard: heard::compare(first, second),
     }
 }
 

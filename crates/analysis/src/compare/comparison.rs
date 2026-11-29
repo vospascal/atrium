@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::report::{LevelUnit, OctaveLead, Pulse, StrikeBeat};
 
-/// The layout of [`Comparison`] this crate writes.
-pub(crate) const COMPARISON_VERSION: u32 = 3;
+/// The layout of [`Comparison`] this crate writes. 2 added `movement`, 3
+/// `foreground`, 4 `heard`.
+pub(crate) const COMPARISON_VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Comparison {
@@ -75,6 +76,47 @@ pub struct Differences {
     pub movement: MovementDifferences,
     pub foreground: ForegroundDifferences,
     pub over_time: OverTimeDifferences,
+    /// None unless both reports have what is heard (both calibrated, one or
+    /// two channels).
+    pub heard: Option<HeardDifferences>,
+}
+
+/// What is heard, by the report's psychoacoustic models.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardDifferences {
+    /// ISO 532-1 loudness (sone): the mean over time, and the values
+    /// exceeded 5 % (N5) and 50 % (N50) of the time.
+    pub loudness_mean_sone: Difference,
+    pub loudness_n5_sone: Difference,
+    pub loudness_n50_sone: Difference,
+    /// DIN 45692 sharpness, the median over time (acum).
+    pub sharpness_median_acum: Difference,
+    /// Daniel and Weber roughness, the median over 200 ms frames (asper).
+    pub roughness_median_asper: Difference,
+    /// The 24 critical bands of one Bark, 0–1 to 23–24 Bark, lowest first.
+    pub bands: Vec<HeardBand>,
+    /// The same bands, the largest difference of specific loudness (either
+    /// sign) first: the biggest heard differences first.
+    pub largest: Vec<HeardBand>,
+}
+
+/// One critical band of one Bark, as heard.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardBand {
+    /// The band's edges on Zwicker's critical-band rate (Bark) and in Hz
+    /// (`bark_to_hertz`).
+    pub low_bark: f64,
+    pub high_bark: f64,
+    pub low_hertz: f64,
+    pub high_hertz: f64,
+    /// The specific loudness over the band (sone per Bark): the mean of its
+    /// ten 0.1 Bark values, so also the band's loudness in sone.
+    pub specific_loudness: Difference,
+    /// The specific roughness over the band (asper per Bark): the mean of
+    /// the roughness channels' values across it, the channel centred in it
+    /// fully and the two centred on its edges by half (a trapezoid over
+    /// the 0.5 Bark steps), so the bands' values add up to the roughness.
+    pub specific_roughness: Difference,
 }
 
 /// Level as shapes (dB differences of differences, the same in dBFS and in
