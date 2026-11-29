@@ -16,7 +16,7 @@
 # always empty"). Someone else's recording: not in git. Fetch it first:
 #   sh scripts/clip.sh https://www.youtube.com/watch?v=hVFaaUEIpzE 7:00 10:00
 # Taken apart in docs/ambient-recipes.md.
-#   cargo run --release -- scenes/reference-now-i-rest.yaml --headphones
+#   cargo run --release -p atrium-cli -- play scenes/reference-now-i-rest.yaml --headphones
 
 title: "reference: now, i rest"
 

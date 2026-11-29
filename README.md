@@ -13,11 +13,11 @@ analysis tools, profiling and ports.
 ## Quick start
 
 ```bash
-cargo run --release                                   # scenes/default.yaml on your speakers
+cargo run --release -p atrium-cli -- play             # scenes/default.yaml on your speakers
 ```
 
 ```bash
-cargo run --release -- --headphones scenes/nature.yaml  # a meadow, binaural
+cargo run --release -p atrium-cli -- play --headphones scenes/nature.yaml  # a meadow, binaural
 ```
 
 ```bash
@@ -854,7 +854,6 @@ Known gaps:
 
 ```text
 src/
-├── main.rs                 # entry point: load a scene, open the device, run
 ├── audio/                  # decoding, output device, filters, atmosphere,
 │                           #   ISO 9613-2 ground effect, HRTF convolver
 ├── synth/                  # procedural sources, one file or folder per generator
@@ -894,18 +893,20 @@ src/
 ├── offline/                # a scene rendered to a file: settings, the render,
 │                           #   levels, provenance, the WAV and its sidecar
 ├── head_tracking/          # OpenTrack UDP, Sony headphone bridge
-├── server/                 # WebSocket telemetry and control (port 3333)
 └── bin/                    # analysis tools for recordings and synths (a scene to a file,
                             #   and `analyse`, are `atrium-cli`)
 
 crates/
-├── cli/                    # atrium-cli: the commands and queries of a headless session,
-│                           #   `run` (render, script, save), `analyse` (crates/cli/README.md)
+├── cli/                    # atrium-cli: `play` (a scene on the device) and `send` (to its
+│                           #   control channel), the commands and queries of a headless
+│                           #   session, `run` (render, script, save), `analyse`
+│                           #   (crates/cli/README.md)
 ├── core/                   # atrium-core: math and panning with no I/O
 │                           #   (Vec3, listener, speakers, VBAP, DBAP, ambisonics,
 │                           #    directivity, commands, telemetry types)
 ├── session/                # the engine as one object for the Kotlin app, and the
-│                           #   commands and queries that act on it
+│                           #   commands and queries that act on it, and the control
+│                           #   channel into a running session
 ├── tui/                    # terminal dashboard (`--ui`)
 └── world/                  # atrium-world: a scene's sounds as entities
                             #   (id, sound, shape, place, moves)
@@ -1011,7 +1012,7 @@ For external profilers (Instruments, perf) there is a `profiling` Cargo profile:
 a release build with debug symbols.
 
 ```bash
-cargo run --profile profiling -- scenes/default.yaml
+cargo run --profile profiling -p atrium-cli -- play scenes/default.yaml
 ```
 
 ## Dependencies
@@ -1023,7 +1024,6 @@ cargo run --profile profiling -- scenes/default.yaml
 | [rtrb](https://github.com/mgeier/rtrb) | Wait-free single-producer ring buffer |
 | [realfft](https://github.com/HEnquist/realfft) | FFT for the HRTF convolver |
 | [sofar](https://crates.io/crates/sofar) | Reading SOFA HRTF files |
-| [tungstenite](https://github.com/snapview/tungstenite-rs) | WebSocket server |
 | serde, serde_yaml, serde_json | Scene files and telemetry |
 
 ## Extension points

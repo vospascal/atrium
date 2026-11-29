@@ -94,6 +94,8 @@ private fun SoundInspector(session: Session, sound: SourceDescription) {
         onChange = { session.level(sound.id, QuietestLayerLevel + it * (LoudestLayerLevel - QuietestLayerLevel)) },
         // Half a dB an arrow press.
         step = .5f / (LoudestLayerLevel - QuietestLayerLevel),
+        name = "Level",
+        range = QuietestLayerLevel..LoudestLayerLevel,
         modifier = Modifier.fillMaxWidth(),
     )
     LayersPart(session, sound)
@@ -175,12 +177,16 @@ private fun SceneInspector(session: Session, scene: SceneFile, voices: Int) {
             onChange = { session.atmosphere(ColdestAir + it * (WarmestAir - ColdestAir), humidity) },
             // Half a degree an arrow press.
             step = .5f / (WarmestAir - ColdestAir),
+            name = "Temperature",
+            range = ColdestAir..WarmestAir,
             modifier = Modifier.fillMaxWidth(),
         )
         PaperText("Humidity ${humidity.roundToInt()} %", 15)
         PaperLevel(
             humidity / 100f,
             onChange = { session.atmosphere(temperature, it * 100f) },
+            name = "Humidity",
+            range = 0f..100f,
             modifier = Modifier.fillMaxWidth(),
         )
         PaperText("How fast sound travels, and how much treble the air takes from a distant sound.", 14, Muted)

@@ -174,6 +174,16 @@ impl Rendered {
         }
     }
 
+    /// These frames were changed by `gain_decibels` after the engine rendered
+    /// them, as `normalise` changes them: a live session's master volume
+    /// lowers what its output plays, so a capture of it is `20·log10(volume)`
+    /// below what the engine rendered. The calibration the sidecar gives and
+    /// the analyser reads is corrected by it.
+    pub fn after_gain(mut self, gain_decibels: f64) -> Self {
+        self.gain_decibels = gain_decibels;
+        self
+    }
+
     /// Raise (or lower) every channel by one gain so the loudest sample of
     /// the whole render peaks at `peak_decibels` dBFS. One gain for all
     /// channels keeps the balance between them, so where a sound sits is

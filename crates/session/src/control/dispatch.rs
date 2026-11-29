@@ -1,0 +1,263 @@
+//! What each method of the control channel does: the one `match` from a
+//! method's name to the session call it makes, each call in its own function.
+
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Map, Value};
+
+use super::{advance, capture};
+use super::{Limits, Shared};
+use crate::api::EngineError;
+use crate::catalog::{list_commands, list_queries};
+use crate::engine::{lock, Engine};
+use crate::step::Step;
+
+/// Why a request failed: words for the reply's `error`, and any fields to
+/// send beside it (a failed script says which step and what came before).
+pub(super) struct Failure {
+    pub(super) message: String,
+    pub(super) extra: Map<String, Value>,
+}
+
+impl Failure {
+    pub(super) fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            extra: Map::new(),
+        }
+    }
+
+    fn with(mut self, key: &str, value: Value) -> Self {
+        self.extra.insert(key.to_owned(), value);
+        self
+    }
+}
+
+impl From<EngineError> for Failure {
+    fn from(error: EngineError) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
+impl From<crate::ui_control::UiError> for Failure {
+    fn from(error: crate::ui_control::UiError) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::new(message)
+    }
+}
+
+/// Every method, for the reply to one that is not.
+const METHODS: &str = "engine.execute, engine.execute_merged, engine.script, engine.query, \
+                       engine.commands, capture, ui.*";
+
+/// How long `method` may take: the standard time, and for a capture its own
+/// length on top, since it cannot answer sooner.
+pub(super) fn allowed_time(method: &str, params: &Value, limits: &Limits) -> Duration {
+    let recording = match method {
+        "capture" => params
+            .get("seconds")
+            .and_then(Value::as_f64)
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .map_or(0.0, |seconds| seconds.min(capture::MOST_SECONDS)),
+        _ => 0.0,
+    };
+    limits.request + Duration::from_secs_f64(recording)
+}
+
+/// Do what `method` asks of `engine`. `stopped` is set when the request has
+/// run out of time, for the calls that can notice.
+pub(super) fn call(
+    engine: &Arc<Engine>,
+    shared: &Shared,
+    method: &str,
+    params: Value,
+    stopped: &AtomicBool,
+) -> Result<Value, Failure> {
+    match method {
+        "engine.execute" => execute(engine, shared, &params, false),
+        "engine.execute_merged" => execute(engine, shared, &params, true),
+        "engine.script" => script(engine, shared, &params, stopped),
+        "engine.query" => query(engine, &params),
+        "engine.commands" => Ok(commands()),
+        "capture" => capture::capture(engine, shared, &params, stopped),
+        method if method.starts_with("ui.") => ui(engine, shared, method, params),
+        other => Err(Failure::new(format!(
+            "there is no method `{other}`; the methods are {METHODS}"
+        ))),
+    }
+}
+
+/// `params` as an object: absent or `null` is none.
+fn fields(params: &Value) -> Result<&Map<String, Value>, Failure> {
+    static NONE: std::sync::OnceLock<Map<String, Value>> = std::sync::OnceLock::new();
+    match params {
+        Value::Object(fields) => Ok(fields),
+        Value::Null => Ok(NONE.get_or_init(Map::new)),
+        _ => Err(Failure::new("params is a JSON object")),
+    }
+}
+
+/// The field `name` of `params`, which the method needs.
+fn required<'a>(params: &'a Value, name: &str) -> Result<&'a Value, Failure> {
+    fields(params)?
+        .get(name)
+        .ok_or_else(|| Failure::new(format!("params needs `{name}`")))
+}
+
+fn to_value(value: impl serde::Serialize) -> Result<Value, Failure> {
+    serde_json::to_value(value).map_err(|error| Failure::new(error.to_string()))
+}
+
+/// `engine.execute {command}` and `engine.execute_merged {command, gesture}`.
+fn execute(
+    engine: &Engine,
+    shared: &Shared,
+    params: &Value,
+    merged: bool,
+) -> Result<Value, Failure> {
+    let command = match Step::from_json(required(params, "command")?.clone())? {
+        Step::Command(command) => command,
+        _ => {
+            return Err(Failure::new(
+                "`command` is a command: {\"command\": id, \"params\": …}",
+            ))
+        }
+    };
+    shared.roots.check(&command)?;
+    let outcome = if merged {
+        let gesture = required(params, "gesture")?
+            .as_str()
+            .ok_or_else(|| Failure::new("`gesture` is a name"))?;
+        engine.execute_merged(command, gesture.to_owned())?
+    } else {
+        engine.execute(command)?
+    };
+    to_value(outcome)
+}
+
+/// `engine.query {query}`.
+fn query(engine: &Engine, params: &Value) -> Result<Value, Failure> {
+    let query = match Step::from_json(required(params, "query")?.clone())? {
+        Step::Query(query) => query,
+        _ => {
+            return Err(Failure::new(
+                "`query` is a query: {\"query\": id, \"params\": …}",
+            ))
+        }
+    };
+    Ok(engine.query(query)?)
+}
+
+/// `engine.commands`: every command and query, with its documentation and the
+/// JSON Schema of its parameters.
+fn commands() -> Value {
+    json!({
+        "commands": list_commands(),
+        "queries": list_queries(),
+    })
+}
+
+/// `engine.script {steps}`: the steps in order, each read before the first
+/// is taken, stopping at the first that fails.
+fn script(
+    engine: &Engine,
+    shared: &Shared,
+    params: &Value,
+    stopped: &AtomicBool,
+) -> Result<Value, Failure> {
+    let texts = required(params, "steps")?
+        .as_array()
+        .ok_or_else(|| Failure::new("`steps` is a list of steps"))?;
+    let mut steps = Vec::with_capacity(texts.len());
+    for (index, text) in texts.iter().enumerate() {
+        let place = index + 1;
+        let misread = |reason: String| {
+            Failure::new(format!("step {place}: {reason}")).with("step", json!(place))
+        };
+        let step = Step::from_json(text.clone()).map_err(misread)?;
+        match &step {
+            Step::Advance { .. } if !engine.is_stepped() => {
+                return Err(misread(
+                    "this session plays on the sound device in real time, which cannot be \
+                     advanced: there is no `advance`"
+                        .into(),
+                ));
+            }
+            Step::Command(command) => {
+                shared
+                    .roots
+                    .check(command)
+                    .map_err(|error| misread(error.to_string()))?;
+            }
+            _ => {}
+        }
+        steps.push(step);
+    }
+    let mut results = Vec::with_capacity(steps.len());
+    for (index, step) in steps.into_iter().enumerate() {
+        let place = index + 1;
+        let result = match step {
+            Step::Command(command) => engine
+                .execute(command)
+                .map_err(Failure::from)
+                .and_then(to_value),
+            Step::Query(query) => engine.query(query).map_err(Failure::from),
+            Step::Advance { seconds } => {
+                let (sample_rate, _) = engine.output_format();
+                let frames = if seconds == 0.0 {
+                    Ok(0)
+                } else {
+                    advance::frames_in(seconds, sample_rate)
+                };
+                frames.and_then(|frames| {
+                    advance::advance(engine, frames, stopped)?;
+                    Ok(json!({"advanced_seconds": seconds, "frames": frames}))
+                })
+            }
+        };
+        match result {
+            Ok(result) => results.push(result),
+            Err(failed) => {
+                return Err(Failure::new(format!("step {place}: {}", failed.message))
+                    .with("step", json!(place))
+                    .with("results", Value::Array(results)));
+            }
+        }
+    }
+    Ok(Value::Array(results))
+}
+
+/// `ui.*`: the app's handler. A `path` the request names is checked against the
+/// write root first, and the roots go with the request so the app can choose
+/// a default inside them.
+fn ui(engine: &Engine, shared: &Shared, method: &str, params: Value) -> Result<Value, Failure> {
+    let handler = lock(&engine.ui_control)
+        .clone()
+        .ok_or_else(|| Failure::new("no UI is attached"))?;
+    let mut fields = fields(&params)?.clone();
+    if let Some(path) = fields.get("path") {
+        let path = path
+            .as_str()
+            .ok_or_else(|| Failure::new("`path` is a file name"))?;
+        let resolved = shared.roots.write_path(path)?;
+        fields.insert("path".into(), json!(resolved.to_string_lossy()));
+    }
+    fields.insert(
+        "read_root".into(),
+        json!(shared.roots.read_root().to_string_lossy()),
+    );
+    fields.insert(
+        "write_root".into(),
+        json!(shared.roots.write_root().to_string_lossy()),
+    );
+    let answer = handler.handle(method.to_owned(), Value::Object(fields).to_string())?;
+    serde_json::from_str(&answer)
+        .map_err(|error| Failure::new(format!("the UI's answer is not JSON: {error}")))
+}

@@ -2,7 +2,7 @@
 # One wisp flying around and through the room in an open meadow. It hovers,
 # then darts to a new spot within 6 m of the room centre, so it passes between
 # the speakers, crosses the room and goes overhead.
-#   cargo run --release -- scenes/wisp.yaml
+#   cargo run --release -p atrium-cli -- play scenes/wisp.yaml
 #
 # Listen for: the whirr speeding up and brightening as it darts, slowing as
 # it hovers, and the pitch bending as it passes.

@@ -6,7 +6,7 @@
 //! is replaced and all tracking code is `#[cfg]`-gated out of existence.
 //!
 //! ```toml
-//! cargo run --features memprof -- scenes/default.yaml
+//! cargo run --release -p atrium-cli --features memprof -- play scenes/default.yaml
 //! ```
 //!
 //! # How it works
@@ -15,7 +15,7 @@
 //! while a thread-local tracking flag is active. Only the audio thread enables
 //! this flag (inside `render()`), so main-thread allocations are ignored.
 //!
-//! ## Registration (in `main.rs`):
+//! ## Registration (in the command line's `main.rs`, `crates/cli/src/main.rs`):
 //!
 //! ```rust,ignore
 //! #[cfg(feature = "memprof")]

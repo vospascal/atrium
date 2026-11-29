@@ -16,6 +16,27 @@ use crate::api::{EngineError, Probe, Telemetry};
 use crate::head_tracking::HeadTrackingStatus;
 use crate::output::Output;
 
+/// What the output is: the device, or a stepped session's stand-in for one.
+/// Rust only; `output.device` is the query that gives it as JSON.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct OutputDevice {
+    /// The sound device's name, or `stepped (no sound device)`.
+    pub name: String,
+    /// The rate the output renders at (Hz).
+    pub sample_rate: u32,
+    /// Channels in each frame the output plays, which the scene's layout
+    /// and the device decide.
+    pub channels: usize,
+    /// Whether the caller moves time on (`Engine::stepped`) and no device
+    /// plays: such a session can be advanced, and a device one cannot.
+    pub stepped: bool,
+    /// A name for each channel, in order, as a meter is labelled.
+    pub channel_labels: Vec<String>,
+    /// The names of the stages after the render mode, in the order the sound
+    /// passes through them.
+    pub stages: Vec<String>,
+}
+
 #[uniffi::export]
 impl Engine {
     /// The outputs this scene can play on the opened device.
@@ -111,6 +132,25 @@ impl Driving {
 }
 
 impl Engine {
+    /// What the output is now: its device, rate and channels. Rust only.
+    pub fn output_device(&self) -> OutputDevice {
+        lock(&self.device).clone()
+    }
+
+    /// Whether the caller moves time on and no sound device plays.
+    pub(crate) fn is_stepped(&self) -> bool {
+        matches!(self.driving, Driving::Stepped { .. })
+    }
+
+    /// The frames of one block a stepped engine renders at a time, or none for
+    /// a device, whose callback decides.
+    pub(crate) fn stepped_block_frames(&self) -> Option<usize> {
+        match self.driving {
+            Driving::Stepped { block_frames, .. } => Some(block_frames),
+            Driving::Device => None,
+        }
+    }
+
     /// Render `seconds` of the scene that plays, from where it stands, and
     /// return the frames, interleaved, with the scene layout's channels: the
     /// frames of [`Engine::advance_frames`] that `seconds` come to at the
@@ -189,6 +229,8 @@ pub(crate) struct OutputThread {
     pub(crate) device_channels: usize,
     /// The rate the stream opened at (Hz).
     pub(crate) sample_rate: u32,
+    /// The device's name.
+    pub(crate) device_name: String,
     stop: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -199,12 +241,16 @@ impl OutputThread {
         commands: rtrb::Consumer<Command>,
     ) -> Result<Self, EngineError> {
         let (stop, stopped) = mpsc::channel::<()>();
-        let (started, start_result) = mpsc::channel::<Result<(usize, u32), String>>();
+        let (started, start_result) = mpsc::channel::<Result<(usize, u32, String), String>>();
         let thread = std::thread::Builder::new()
             .name("atrium-output".into())
             .spawn(move || match CpalOutput.start(scene, commands) {
                 Ok(stream) => {
-                    let _ = started.send(Ok((stream.channels() as usize, stream.sample_rate())));
+                    let _ = started.send(Ok((
+                        stream.channels() as usize,
+                        stream.sample_rate(),
+                        stream.device_name().to_owned(),
+                    )));
                     // Returns when the engine drops `stop`.
                     let _ = stopped.recv();
                     drop(stream);
@@ -216,9 +262,10 @@ impl OutputThread {
             .map_err(|error| EngineError::Audio(error.to_string()))?;
 
         match start_result.recv() {
-            Ok(Ok((device_channels, sample_rate))) => Ok(Self {
+            Ok(Ok((device_channels, sample_rate, device_name))) => Ok(Self {
                 device_channels,
                 sample_rate,
+                device_name,
                 stop: Some(stop),
                 thread: Some(thread),
             }),

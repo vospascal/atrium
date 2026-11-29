@@ -366,19 +366,20 @@ mod tests {
                 Query::EditHistory { .. } => 2,
                 Query::OutputList => 3,
                 Query::OutputHeard => 4,
-                Query::TelemetryLatest => 5,
-                Query::TransportPaused => 6,
-                Query::TransportTime => 7,
-                Query::TransportPlanned { .. } => 8,
-                Query::WeatherDescribe => 9,
-                Query::WeatherConditions { .. } => 10,
-                Query::WeatherSpeed => 11,
-                Query::LoudnessMap { .. } => 12,
-                Query::AnalysisColumns => 13,
-                Query::AnalysisScale => 14,
-                Query::LabState => 15,
-                Query::LabRecording => 16,
-                Query::LabRun => 17,
+                Query::OutputDevice => 5,
+                Query::TelemetryLatest => 6,
+                Query::TransportPaused => 7,
+                Query::TransportTime => 8,
+                Query::TransportPlanned { .. } => 9,
+                Query::WeatherDescribe => 10,
+                Query::WeatherConditions { .. } => 11,
+                Query::WeatherSpeed => 12,
+                Query::LoudnessMap { .. } => 13,
+                Query::AnalysisColumns => 14,
+                Query::AnalysisScale => 15,
+                Query::LabState => 16,
+                Query::LabRecording => 17,
+                Query::LabRun => 18,
             }
         }
         let engine = stepped("scenes/frog.yaml");
@@ -401,6 +402,6 @@ mod tests {
             }
         }
         seen.sort_unstable();
-        assert_eq!(seen, (0..18).collect::<Vec<_>>(), "every query, once");
+        assert_eq!(seen, (0..19).collect::<Vec<_>>(), "every query, once");
     }
 }

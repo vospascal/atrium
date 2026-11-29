@@ -296,7 +296,7 @@ method over them in Kotlin. `Session` keeps what a panel does (`level`, `move`, 
 | Source set   | Holds                                                                           |
 | ------------ | ------------------------------------------------------------------------------- |
 | `commonMain` | Everything: player tabs, ink, map, editor, engine session, telemetry            |
-| `jvmMain`    | `main()`: a desktop window                                                      |
+| `jvmMain`    | `main()`: a desktop window, and `control/`: the control channel's `ui.*` side   |
 | `iosMain`    | `MainViewController(sceneDirectory)` for an iOS host app                        |
 | `commonTest` | Runs on JVM and the iOS simulator, including one real call into the Rust engine; `Session` is tested against an engine that records commands |
 
@@ -318,6 +318,96 @@ program argument.
 ```sh
 ./gradlew jvmTest iosSimulatorArm64Test
 ```
+
+## Control channel (desktop)
+
+An agent can drive, hear and see the running app through the engine's control channel
+(`crates/session/README.md`, "Control channel"): JSON lines over TCP on `127.0.0.1`. The engine
+answers `engine.*` and `capture`; this app answers `ui.*`. It is off until switched on, and it is
+desktop only (the iOS app has no switch and no `ui.*`).
+
+**Turning it on.** Any of these, the first that is given:
+
+- `--control <port>` as a program argument (`./gradlew run --args="--control 0"`), or
+- `ATRIUM_CONTROL_PORT=<port>` in the environment, or
+- Settings → **Agent control**, which shows the port while it is on.
+
+`0` picks a free port. The app prints `Control channel: 127.0.0.1:<port>` to standard error, and
+`cargo run --release -p atrium-cli -- send --port <port> '{"method":"ui.inspect"}'` is a client.
+Two more variables are for runs nobody listens to or looks after: `ATRIUM_SILENT=1` sets every engine
+to volume 0 as soon as it starts (it is set a moment after the engine starts, not before it), and
+`ATRIUM_PREFERENCES_DIR=<folder>` keeps the app's settings in `settings.properties` there instead of
+in Java preferences, so such a run reads and leaves none of the person's own.
+
+**Which engine serves it.** The server belongs to an engine and ends with it, and the app builds a new
+engine for every scene it opens. So the app stops the channel on the engine that goes and starts it on the
+one that comes, **on the port it first bound**: a client that lost its connection finds the same
+address. With no scene playing (before the first, and after the player stops one) the channel is held by a
+**standby**, an empty listening session with nothing to play, so `ui.*` and the scene list can still be
+reached and a scene can be opened by clicking. While the standby serves, `engine.*` is about that empty
+scene, not the player's. The standby is closed the moment a scene starts. `ControlChannel` is the class
+(`jvmMain/.../control/ControlChannel.kt`); `RunSession` tells it about each engine through `AgentControl`.
+An edit made over the channel (`engine.execute`) changes the engine and not the panels, so the app reads
+the engine's steps, unsaved state, weather and sounds again a few times a second (not while a hand is
+dragging, `Session.syncWithEngine`) and before it answers any `ui.*` request.
+
+**What `ui.*` answers.** `handle` runs on a server thread; each step that touches the window runs on
+Swing's event thread and the thread waits (30 s at most) between steps for the frames that apply what the
+input changed. A failure is `UiException.Failed` with a reason that says what there is instead.
+
+| method | params | answer |
+|---|---|---|
+| `ui.inspect` | `panel?`: an id from the list below | `{window: {width, height, scale}, theme, screen: "player" or "editor", panel, focus, nodes: [{id, role, name, enabled, state: {selected?, muted?, checked?, value?, detail?}, rect: {x, y, width, height}, actions: [...]}]}`, rects in dp from the window's top left |
+| `ui.screenshot` | `path?`, `width?`, `height?` (dp), `scale?`, `theme?` (`light`/`dark`) | `{path, width, height, scale, theme}`: a PNG of `width × scale` by `height × scale` pixels; `path` defaults to `<write root>/screenshots/screenshot-<unix>-<n>.png` |
+| `ui.click` | `target` (an id or an exact name), `role?` to tell two nodes of one name apart, or `x`, `y` (dp); `button?` | `{clicked: an id or null, x, y}` |
+| `ui.key` | `key` (`z`, `1`, `Escape`, `Tab`, `Enter`, `Space`, `Backspace`, `Delete`, `Arrow…`, `F1`…), `modifiers?` (`meta`, `shift`, `alt`, `ctrl`) | `{key, modifiers, handled}` |
+| `ui.type` | `text` | `{typed}`: key-typed events into whatever has the keyboard |
+| `ui.drag` | `from`, `to`: each a node (id or name) or `{x, y}`; `role?` for `from` | `{from, to, x, y}`: press, small moves, release |
+| `ui.scroll` | `target` or `x`, `y`; `dx`, `dy` in wheel notches (positive `dy` scrolls down) | `{scrolled, x, y}` |
+
+**The tree.** `ui.inspect` reads the window's Compose semantics (the merged tree a screen reader gets),
+so everything with a role, a click or slider action, a test tag or a kind is there, and so is every text.
+A node's `id` is its test tag, else its role and name as a slug (`button.undo`), with a number after it
+where two would be alike; its `name` is its content description, else its text. A node that is drawn
+nowhere (scrolled out of a list, clipped away, off the map) is not listed. Where a canvas draws things,
+the app says them as nodes too, over the pixels and taking no press (`MapNodes` in `EditorMap.kt`):
+
+- **The map**: `map` (role `map`), each sound as a pin with **the sound's id** as its id and its name as
+  its name (`frogs`, "Frogs"), each placed layer (`rain/hiss`, "hiss of Rain"), and `Listener`, each centred
+  where it is drawn, with `click` and `drag` actions. A click at a pin's centre goes through the map's own
+  hit test, as a person's does.
+- **Layers**: each folder (`layers.folder.<path>`, "Weather folder"), sound (`layers.row.<id>`, "Rain")
+  and layer (`layers.row.<id>/<key>`, "hiss of Rain") is a `row` that says whether it is `selected` and
+  `muted`; its ear is a switch ("Mute Rain", `layers.ear.<id>`) and its triangle a button ("Fold Rain").
+- **Parts of the window** with ids `ui.inspect` can be limited to: `panel.topbar`, `panel.layers`,
+  `panel.library`, `panel.history`, `panel.inspector`, `panel.bottom`, `map` in the editor;
+  `panel.home`, `panel.scenes`, `panel.settings` in the player. Every screen is `screen.player` or
+  `screen.editor`.
+- Inspector sliders are `slider` nodes named after their label ("Level", "Wind from") whose `value`
+  is in the numbers the label shows, with a set-progress action; chips say whether they are `selected`.
+
+A sound's pin and its layers row are both called after the sound, so a click that names "Frogs" fails
+and lists `frogs` (pin) and `layers.row.frogs` (row): name the id, or add `role`. `Modifier.node`
+and `Modifier.panel` (`ui/Accessibility.kt`) are how a control says its id and name; a test
+(`AppControlTest`) holds that no control of the editor is nameless and none shares a name inside its role.
+
+**How a screenshot is made, and how true it is.** With no `width`, `height`, `scale` or `theme` (or
+with the theme the window has), the picture is **the window itself**: Skiko's `SkiaLayer.screenshot()` draws
+the window's layer again into a bitmap, at the window's size and scale. It is what is on screen at that
+moment, tab, selection, open dialog and animation as they are. With a size, a scale or the other
+theme, the app is drawn **offscreen** by an `ImageComposeScene` over the same engine session
+(`control/Picture.kt`) without touching the window. That picture has the engine's state, the layout,
+the ink setting and the mode (player or editor) of the window, in the theme asked for; it does **not**
+have what a screen keeps for itself: the player's tab, the editor's selected sound and left-panel tab, an
+open dialog; these start at their defaults (a screenshot of Settings at 900 × 600 shows Home).
+
+**How a click or a key is sent.** As **AWT events given to Skiko's heavyweight canvas inside the window's
+layer**, which is where Compose Desktop's own mouse and key listeners are (Skiko forwards
+`addMouseListener` to it; events given to the layer's Swing component are never heard). So a click is a
+move, press, release and click at the node's centre (hit-testing, gestures, hover and focus all happen),
+a key is pressed, typed (if it types) and released; the real pointer does not move and the window need not
+have focus. Nothing uses a node's semantic click action, since that skips the hit test. `handled` for a key
+is whether Compose consumed it. After any input the handler draws three frames before it answers.
 
 ## Known gaps
 
@@ -346,6 +436,16 @@ program argument.
   more than one releasing a share: the springs are the same); eight point sounds of five layers each 4.7 ms
   and 8.5 ms; four winds of five layers 7.0 ms and 7.3 ms, as their layers share the winds' inlets.
   Not measured on a device.
+
+- **The control channel's gaps.** The player's 3D map is not published as nodes (it is a drawing, and
+  its pins carry no sound id yet); some canvases are still nameless buttons (the chance steps of a take,
+  the two-handle ranges, the timeline and the tracks' lanes). A mute made over the channel
+  (`sound.mute`) is the engine's and the ears do not show it: they show the mutes made in the app
+  (`Session.mix`). `ATRIUM_SILENT` sets the volume just after an engine starts, so a scene with sound
+  can be heard for a few milliseconds first (the standby has no sound). A hidden or fully covered window
+  may not draw frames by itself; the handler draws its own, and a screenshot of the window is still
+  drawn. The channel opens the default sound device for the standby (silence). No authentication beyond
+  `127.0.0.1` and the roots.
 
 - **Folders are a convention on a sound's `group` text, not a structure in the scene file.**
   Nesting is "/" in that text, so a folder has no place, order, level or colour of its own, and

@@ -23,7 +23,8 @@
 //! - `rendering`: the scene prepared and played into frames
 //! - `statistics`: peak and RMS per channel
 //! - `provenance`: which scene file and which commit made a file
-//! - `files`: the WAV and its JSON sidecar
+//! - `files`: the WAV and its JSON sidecar, for a render and for a capture of a
+//!   live session
 
 mod files;
 mod provenance;
@@ -34,7 +35,7 @@ mod statistics;
 #[cfg(test)]
 mod tests;
 
-pub use files::{write_files, Written};
+pub use files::{write_capture_files, write_files, CaptureFacts, Written};
 pub use provenance::Provenance;
 pub use rendering::{Rendered, Rendering};
 pub use settings::{Output, RenderFacts, RenderSettings};

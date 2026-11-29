@@ -84,7 +84,7 @@ Parameters use linear or Bezier interpolation between keyframes — similar to D
 IAMF's core design problem — one audio scene, many playback targets — mirrors Atrium's architecture exactly. Our `AudioScene` renders to a listener; IAMF formalizes the concept that the same scene should produce 5.1 speaker output AND binaural headphone output simultaneously. The mix presentation model validates our approach of separating scene description from rendering.
 
 **2. ADM compatibility**
-iamf-tools accepts ADM-BWF (Audio Definition Model — Broadcast Wave Format) as input. Our planned WebSocket protocol already describes sources as ADM-style Objects (position, gain, diffuse, size). This means Atrium scenes could be directly encoded to IAMF for distribution — a live spatial scene recorded and played back on YouTube, Samsung TVs, or any IAMF decoder.
+iamf-tools accepts ADM-BWF (Audio Definition Model — Broadcast Wave Format) as input. A network control protocol that described sources as ADM-style Objects (position, gain, diffuse, size) would mean Atrium scenes could be directly encoded to IAMF for distribution — a live spatial scene recorded and played back on YouTube, Samsung TVs, or any IAMF decoder.
 
 **3. Scene-based audio (Ambisonics) as interchange**
 IAMF treats ambisonics as a first-class element type alongside channel-based audio. This aligns with our planned HOA intermediate format (encode sources to ambisonics, then decode to 5.1/binaural per listener). An IAMF export path would make this concrete.

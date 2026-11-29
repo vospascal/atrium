@@ -20,8 +20,6 @@ pub struct DeviceInfo {
 /// Per-source live status from telemetry.
 #[derive(Clone, Debug)]
 pub struct SourceStatus {
-    pub distance: f32,
-    pub gain_db: f32,
     pub is_muted: bool,
     /// Current render mode name (changes at runtime).
     pub render_mode: String,

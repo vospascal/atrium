@@ -40,6 +40,13 @@ use records::{
 /// The sound stage 1 tunes, its preset and the name its lab folder takes.
 const PRESET: &str = "sources/weather/wind/soft-wind.yaml";
 const SOUND: &str = "soft-wind";
+
+/// Where the lab's session is kept, relative to the working directory: the one
+/// file `lab.save` writes and `lab.reopen` reads.
+pub(crate) fn session_file() -> std::path::PathBuf {
+    session_path(SOUND)
+}
+
 /// How long a seeded run is (s): the soft wind moves every half minute to a
 /// minute and a half, so five minutes hold several gusts to choose from.
 const RUN_SECONDS: f64 = 300.0;

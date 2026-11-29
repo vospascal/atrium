@@ -14,8 +14,24 @@ atrium = { path = "../..", default-features = false }
 atrium-analysis = { path = "../analysis" }
 atrium-core = { path = "../core" }
 atrium-session = { path = "../session" }
+# The terminal dashboard of `play --ui`.
+atrium-tui = { path = "../tui", optional = true }
+# What `play --profile` records its spans with (the engine's spans are in
+# `atrium` behind its `profiler` feature).
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"], optional = true }
+tracing-perfetto = { version = "0.1", optional = true }
+tracing-flame = { version = "0.2", optional = true }
 # `DeserializeOwned`: a step is read into a command or a query by the same code.
 serde = "1"
 # float_roundtrip: `analyse --compare` reads reports back from their JSON, and
 # they must compare exactly as the reports they were written from.
 serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[features]
+default = ["tui"]
+# `play --ui`: the terminal dashboard.
+tui = ["dep:atrium-tui"]
+# `play --profile fmt|perfetto|flame`: span timing of the audio render.
+profiler = ["atrium/profiler", "dep:tracing-subscriber", "dep:tracing-perfetto", "dep:tracing-flame"]
+# Audio-thread allocation tracking; the allocator that counts is installed in `main.rs`.
+memprof = ["atrium/memprof"]

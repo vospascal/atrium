@@ -22,6 +22,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -48,8 +54,10 @@ import kotlin.math.atan2
 import kotlin.math.roundToInt
 import atrium.app.ink.LocalInkTint
 import atrium.app.ui.LocalPlayerColors
+import atrium.app.ui.dark
 import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
+import atrium.app.ui.node
 import atrium.app.Point
 import atrium.app.session.Session
 import atrium.app.ink.parseColor
@@ -215,7 +223,7 @@ internal fun EditorMap(
         if (!loud) null else loudnessPatch(view, size, origin, listener.z)?.let { session.loudness(it.from, it.to, it.columns, it.rows, only?.id) }
     }
 
-    Box(modifier) {
+    Box(modifier.node(id = "map", name = "Map", kind = "map")) {
     Canvas(
         Modifier.fillMaxSize()
             .onSizeChanged { size = androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) }
@@ -430,6 +438,17 @@ internal fun EditorMap(
             }
         }
     }
+    // What the canvas draws, said as nodes too: a pin for each sound and placed layer, and the listener,
+    // each where it is drawn, so a screen reader or an agent finds them, and a click at a node's centre is a click on it.
+    MapNodes(
+        Modifier.matchParentSize().clipToBounds(),
+        markers.map { MapNode(it.id, it.name, view.toScreen(it.offset), it.id in selection, it.silent) },
+        layerMarkers.map { placed ->
+            val soundName = markers.firstOrNull { it.id == placed.sound }?.name.orEmpty()
+            MapNode(placed.id, "${placed.name} of $soundName", layerOnScreen(placed, view, LocalDensity.current.density), placed.id in selection, placed.silent)
+        } + MapNode(ListenerId, "Listener", view.toScreen(listenerAt), selection.single == ListenerId, null),
+        onSelect = { id -> onSelection(Selection(setOf(id))) },
+    )
     Row(Modifier.align(Alignment.BottomStart).padding(12.dp), verticalAlignment = Alignment.Bottom) {
         ToolButton("Loudness", strong = loud) { loud = !loud }
         if (loud) {
@@ -441,13 +460,42 @@ internal fun EditorMap(
     }
 }
 
+/** A pin as the map's nodes say it: [id] and [name] of what it stands for, [at] where it is drawn (px), [muted] when silenced, null when that means nothing. */
+private data class MapNode(val id: String, val name: String, val at: Offset, val selected: Boolean, val muted: Boolean?)
+
+/**
+ * A node for each of [nodes] laid over the map, as big as a touch target and centred where the pin is
+ * drawn. They draw nothing and take no press: the canvas under them does, so a pointer event at a node's
+ * centre goes through the same hit test as a person's. Their own action, for a reader that cannot point,
+ * selects what they stand for.
+ */
+@Composable
+private fun MapNodes(modifier: Modifier, vararg groups: List<MapNode>, onSelect: (String) -> Unit) {
+    val half = with(LocalDensity.current) { MapNodeSize.toPx() / 2f }
+    Box(modifier) {
+        groups.forEach { nodes ->
+            nodes.forEach { node ->
+                Box(
+                    Modifier.offset { IntOffset((node.at.x - half).roundToInt(), (node.at.y - half).roundToInt()) }
+                        .size(MapNodeSize)
+                        .node(id = node.id, name = node.name, kind = "pin", selected = node.selected, muted = node.muted)
+                        .semantics { onClick(label = "Select") { onSelect(node.id); true } },
+                )
+            }
+        }
+    }
+}
+
+/** The size of the node over each pin (dp): the least a pointer or a finger is asked to hit. */
+private val MapNodeSize = 28.dp
+
 /** Zoom out, the zoom as a percentage, zoom in, and Fit, which shows the whole scene again. */
 @Composable
 private fun ZoomControls(frame: MapFrame, modifier: Modifier, onFrame: ((Size, Float) -> MapFrame) -> Unit) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        ToolButton("−") { onFrame { size, reach -> frame.zoomedAbout(1f / ZoomStep, Offset(size.width / 2f, size.height / 2f), size, reach) } }
+        ToolButton("−", name = "Zoom out") { onFrame { size, reach -> frame.zoomedAbout(1f / ZoomStep, Offset(size.width / 2f, size.height / 2f), size, reach) } }
         PaperText("${(frame.zoom * 100).roundToInt()} %", 13, Muted, modifier = Modifier.padding(horizontal = 8.dp))
-        ToolButton("+") { onFrame { size, reach -> frame.zoomedAbout(ZoomStep, Offset(size.width / 2f, size.height / 2f), size, reach) } }
+        ToolButton("+", name = "Zoom in") { onFrame { size, reach -> frame.zoomedAbout(ZoomStep, Offset(size.width / 2f, size.height / 2f), size, reach) } }
         Spacer(Modifier.width(6.dp))
         ToolButton("Fit", enabled = frame != MapFrame()) { onFrame { _, _ -> MapFrame() } }
     }

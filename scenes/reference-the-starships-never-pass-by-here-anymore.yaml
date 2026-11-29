@@ -15,7 +15,7 @@
 # always empty"). Someone else's recording: not in git. Fetch it first:
 #   sh scripts/clip.sh https://www.youtube.com/watch?v=Bx5byPcxk5E 7:00 10:00
 # Taken apart in docs/ambient-recipes.md.
-#   cargo run --release -- scenes/reference-the-starships-never-pass-by-here-anymore.yaml --headphones
+#   cargo run --release -p atrium-cli -- play scenes/reference-the-starships-never-pass-by-here-anymore.yaml --headphones
 
 title: "reference: the starships never pass by here anymore"
 

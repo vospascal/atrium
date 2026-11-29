@@ -47,6 +47,7 @@ import atrium.app.ui.Foreground
 import atrium.app.ui.Hairline
 import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
+import atrium.app.ui.node
 import atrium.app.ui.PlayIcon
 import atrium.app.session.Session
 import atrium.app.ui.StopIcon
@@ -119,7 +120,7 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
                 Box(
                     Modifier.size(28.dp).clickable(role = Role.Button) {
                         session.hearTake(sound, index.takeUnless { heard })
-                    },
+                    }.node(name = (if (heard) "Stop " else "Play ") + take.name),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (heard) StopIcon(Foreground, 12.dp) else PlayIcon(Foreground, 14.dp, outline = true)

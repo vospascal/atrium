@@ -2,7 +2,7 @@
 # then. Within a few minutes the breeze picks up and a storm wind rises under
 # it, the birds fall silent, rain comes down and thunder rolls in from the
 # west, loud above the wind; then it eases, drips, and the birds come back. Every storm, and every quiet spell between, is different.
-#   cargo run --release -- scenes/passing-storm.yaml
+#   cargo run --release -p atrium-cli -- play scenes/passing-storm.yaml
 #
 # Positions are [x, y, z] in metres, relative to the listener's spot.
 

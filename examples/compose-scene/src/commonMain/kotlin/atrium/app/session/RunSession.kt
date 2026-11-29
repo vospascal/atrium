@@ -4,14 +4,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameMillis
 import atrium.engine.Document
+import atrium.app.AgentControl
 import atrium.engine.Engine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
-/** Keeps [session]'s engine in step with its request, and its telemetry current. */
+/**
+ * Keeps [session]'s engine in step with its request, and its telemetry current. [control], where
+ * the platform has one, is told of each engine as it starts and before it closes.
+ */
 @Composable
-internal fun RunSession(session: Session) {
+internal fun RunSession(session: Session, control: AgentControl?) {
     val request = session.request
     // Keyed on the request's number, not the request: saving under a new name changes which
     // file the request names, and that must not restart the scene.
@@ -49,6 +53,8 @@ internal fun RunSession(session: Session) {
             session.description = running.scene()
             session.outputs = running.outputs()
             session.engine = running
+            if (session.silent) session.setVolume(0f)
+            control?.attach(running)
             session.status = "Playing ${request.scene.title}"
             session.followChosenOutput()
             // The engine that played before has closed by now and let go of the
@@ -67,6 +73,7 @@ internal fun RunSession(session: Session) {
                 }
                 if (frame - lastPlanned >= PlannedEveryMillis) {
                     session.planned = running.planned(PlannedAhead)
+                    session.syncWithEngine()
                     lastPlanned = frame
                 }
                 running.latestTelemetry()?.let {
@@ -79,6 +86,8 @@ internal fun RunSession(session: Session) {
                 session.analysis.record(running.analysis())
             }
         } finally {
+            // The channel lets go first: its port must be free by the time the next engine binds it.
+            control?.detach(running)
             session.engine = null
             session.description = null
             session.planned = emptyList()

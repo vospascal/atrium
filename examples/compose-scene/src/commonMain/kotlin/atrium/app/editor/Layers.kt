@@ -49,6 +49,10 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +70,7 @@ import atrium.app.ui.Hairline
 import atrium.app.ink.LocalInkTint
 import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
+import atrium.app.ui.node
 import atrium.app.session.LayerMix
 import atrium.app.session.Session
 import atrium.app.session.outlineOf
@@ -295,6 +300,8 @@ internal fun LayerTreeList(
                             row++,
                             line.depth,
                             columns,
+                            line.sound.id,
+                            line.sound.name,
                             layer,
                             level = layerLevels[line.sound.id]?.getOrNull(line.index) ?: 0f,
                             selected = id in selection,
@@ -361,16 +368,20 @@ private fun FolderHeading(
     val folder = line.folder
     val top = line.depth == 0
     var refusal by remember(renaming) { mutableStateOf<String?>(null) }
+    // "Rain folder", so a folder is told from a sound of the same name.
+    val label = "${folder.name} folder"
+    val slug = folder.key.ifEmpty { "other" }
     Row(
         modifier.fillMaxWidth()
             .listRow(0, selected)
             .clickable(role = Role.Button, onClick = onClick)
+            .node(id = "layers.folder.$slug", name = label, kind = "row", selected = selected, muted = !hearing)
             .padding(start = RowStart, end = 14.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ear(hearing, Muted, size = CompactEar, onClick = onEar)
+        Ear(hearing, Muted, id = "layers.ear.folder.$slug", name = "Mute $label", size = CompactEar, onClick = onEar)
         Spacer(Modifier.width(EarGap + columns.indent * line.depth))
-        FoldButton(open = !line.folded, onClick = onFold)
+        FoldButton(open = !line.folded, id = "layers.fold.folder.$slug", name = "Fold $label", onClick = onFold)
         Spacer(Modifier.width(4.dp))
         if (renaming) {
             FolderNameField(
@@ -478,13 +489,14 @@ private fun SoundRow(
         modifier.fillMaxWidth()
             .listRow(row, selected)
             .clickable(role = Role.Button, onClick = onSelect)
+            .node(id = "layers.row.${sound.id}", name = sound.name, kind = "row", selected = selected, muted = !hearing)
             .padding(start = RowStart, end = 14.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ear(hearing, Foreground, size = CompactEar, onClick = onEar)
+        Ear(hearing, Foreground, id = "layers.ear.${sound.id}", name = "Mute ${sound.name}", size = CompactEar, onClick = onEar)
         Spacer(Modifier.width(EarGap + columns.indent * line.depth))
         val open = line.open
-        if (open != null) FoldButton(open, onFold) else Spacer(Modifier.width(FoldBox))
+        if (open != null) FoldButton(open, id = "layers.fold.${sound.id}", name = "Fold ${sound.name}", onClick = onFold) else Spacer(Modifier.width(FoldBox))
         Spacer(Modifier.width(4.dp))
         Canvas(Modifier.size(8.dp)) { drawCircle(ink.copy(alpha = if (hearing) 1f else .35f)) }
         Spacer(Modifier.width(8.dp))
@@ -504,6 +516,8 @@ private fun LayerOfSoundRow(
     row: Int,
     depth: Int,
     columns: TreeColumns,
+    soundId: String,
+    soundName: String,
     layer: SoundLayer,
     level: Float,
     selected: Boolean,
@@ -513,14 +527,18 @@ private fun LayerOfSoundRow(
 ) {
     val hearing = !layer.mute
     val ink = LocalInkTint.current ?: parseColor(layer.color)
+    // "hiss of Rain on leaves": the layer's name first, and which sound's it is, since two sounds can both have a hiss.
+    val label = "${layer.name} of $soundName"
+    val id = layerId(soundId, layer.key)
     Row(
         modifier.fillMaxWidth()
             .listRow(row, selected)
             .clickable(role = Role.Button, onClick = onSelect)
+            .node(id = "layers.row.$id", name = label, kind = "row", selected = selected, muted = !hearing)
             .padding(start = RowStart, end = 14.dp, top = 1.dp, bottom = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ear(hearing, Foreground, size = CompactEar, onClick = onEar)
+        Ear(hearing, Foreground, id = "layers.ear.$id", name = "Mute $label", size = CompactEar, onClick = onEar)
         Spacer(Modifier.width(EarGap + columns.indent * depth + FoldBox + 4.dp))
         Canvas(Modifier.size(8.dp)) { drawCircle(ink.copy(alpha = if (hearing) 1f else .35f)) }
         Spacer(Modifier.width(8.dp))
@@ -554,9 +572,11 @@ private fun PlacedMark(color: Color) {
 
 /** The triangle that folds a folder, or a sound's layers, with room around it to be hit. */
 @Composable
-private fun FoldButton(open: Boolean, onClick: () -> Unit) {
+private fun FoldButton(open: Boolean, id: String, name: String, onClick: () -> Unit) {
     Box(
-        Modifier.size(FoldBox).clickable(role = Role.Button, onClickLabel = if (open) "Fold" else "Open", onClick = onClick),
+        Modifier.size(FoldBox).clickable(role = Role.Button, onClickLabel = if (open) "Fold" else "Open", onClick = onClick)
+            .node(id = id, name = name)
+            .semantics { stateDescription = if (open) "Open" else "Folded" },
         contentAlignment = Alignment.Center,
     ) { FoldMark(open) }
 }
@@ -601,21 +621,23 @@ internal fun LayerActions(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(Modifier.weight(1f))
-        ActionIcon(Foreground, onNewFolder) { color -> newFolder(color) }
+        ActionIcon("New folder", onClick = onNewFolder) { color -> newFolder(color) }
         Spacer(Modifier.width(6.dp))
-        ActionIcon(Foreground, onAdd) { color -> plus(color) }
+        ActionIcon("Add sound", onClick = onAdd) { color -> plus(color) }
         Spacer(Modifier.width(6.dp))
-        ActionIcon(if (canChange) Foreground else Hairline, onClick = { if (canChange) onDuplicate() }) { color -> copies(color) }
+        ActionIcon("Duplicate", enabled = canChange, onClick = onDuplicate) { color -> copies(color) }
         Spacer(Modifier.width(6.dp))
-        ActionIcon(if (onPlayInStep != null) Foreground else Hairline, onClick = { onPlayInStep?.invoke() }) { color -> inStep(color) }
+        ActionIcon("Play in step", enabled = onPlayInStep != null, onClick = { onPlayInStep?.invoke() }) { color -> inStep(color) }
         Spacer(Modifier.width(6.dp))
-        ActionIcon(if (canChange) Foreground else Hairline, onClick = { if (canChange) onDelete() }) { color -> bin(color) }
+        ActionIcon("Delete", enabled = canChange, onClick = onDelete) { color -> bin(color) }
     }
 }
 
+/** An icon in the bar under the layers: [name] says what it does, and a disabled one is faint and does nothing. */
 @Composable
-private fun ActionIcon(color: Color, onClick: () -> Unit, draw: androidx.compose.ui.graphics.drawscope.DrawScope.(Color) -> Unit) {
-    Canvas(Modifier.size(34.dp).clickable(role = Role.Button, onClick = onClick).padding(8.dp)) { draw(color) }
+private fun ActionIcon(name: String, enabled: Boolean = true, onClick: () -> Unit, draw: androidx.compose.ui.graphics.drawscope.DrawScope.(Color) -> Unit) {
+    val color = if (enabled) Foreground else Hairline
+    Canvas(Modifier.size(34.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick).node(id = "layers.action." + name.lowercase().replace(' ', '-'), name = name).padding(8.dp)) { draw(color) }
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.plus(color: Color) {
@@ -682,11 +704,17 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.bin(color: Color) {
 
 /**
  * An ear: drawn whole for a layer that is heard, faint and struck through for
- * one that is silenced. Press it to change that.
+ * one that is silenced. Press it to change that. It is a switch called [name]
+ * ("Mute Rain"), with the id [id], and it says whether what it stands for is silenced.
  */
 @Composable
-internal fun Ear(hearing: Boolean, color: Color, size: Dp = 26.dp, onClick: () -> Unit) {
-    Canvas(Modifier.size(size).clickable(role = Role.Switch, onClick = onClick).padding(4.dp)) {
+internal fun Ear(hearing: Boolean, color: Color, id: String, name: String, size: Dp = 26.dp, onClick: () -> Unit) {
+    Canvas(
+        Modifier.size(size).clickable(role = Role.Switch, onClick = onClick)
+            .node(id = id, name = name, muted = !hearing)
+            .semantics { toggleableState = if (hearing) ToggleableState.Off else ToggleableState.On }
+            .padding(4.dp),
+    ) {
         val w = this.size.width
         val h = this.size.height
         val ink = color.copy(alpha = if (hearing) 1f else .35f)

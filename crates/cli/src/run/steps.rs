@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use atrium_session::{list_commands, list_queries, Command, Query};
-use serde_json::{json, Map, Value};
+use atrium_session::{Command, Query, Step as ReadStep};
+use serde_json::{Map, Value};
 
 use super::arguments::StepText;
 
@@ -61,13 +61,19 @@ pub(super) fn read_steps(texts: &[StepText], sample_rate: u32) -> Result<Vec<Ste
 /// `id` or `id={json params}` as a command.
 fn read_command(text: &str) -> Result<Command, String> {
     let (id, params) = split_step(text)?;
-    typed("command", id, params)
+    match ReadStep::command(id, params)? {
+        ReadStep::Command(command) => Ok(command),
+        _ => unreachable!("a command is read as a command"),
+    }
 }
 
 /// `id` or `id={json params}` as a query.
 fn read_query(text: &str) -> Result<Query, String> {
     let (id, params) = split_step(text)?;
-    typed("query", id, params)
+    match ReadStep::query(id, params)? {
+        ReadStep::Query(query) => Ok(query),
+        _ => unreachable!("a query is read as a query"),
+    }
 }
 
 /// The id and the JSON parameters, if any, of `id={json}`.
@@ -86,52 +92,6 @@ fn split_step(text: &str) -> Result<(&str, Option<Value>), String> {
         })
         .transpose()?;
     Ok((id, params))
-}
-
-/// A `T` (a command or a query, tagged `tag`) of this id and these
-/// parameters. A step with no parameters, or an empty object for them, is
-/// read as it is written or without, whichever the variant takes.
-fn typed<T: serde::de::DeserializeOwned>(
-    tag: &str,
-    id: &str,
-    params: Option<Value>,
-) -> Result<T, String> {
-    let mut whole = Map::new();
-    whole.insert(tag.to_owned(), json!(id));
-    let empty = match &params {
-        None => true,
-        Some(Value::Null) => true,
-        Some(Value::Object(fields)) => fields.is_empty(),
-        Some(_) => false,
-    };
-    if let Some(params) = params.clone() {
-        whole.insert("params".to_owned(), params);
-    }
-    let first = serde_json::from_value::<T>(Value::Object(whole));
-    let error = match first {
-        Ok(read) => return Ok(read),
-        Err(error) => error,
-    };
-    if empty {
-        let mut bare = Map::new();
-        bare.insert(tag.to_owned(), json!(id));
-        if let Ok(read) = serde_json::from_value::<T>(Value::Object(bare)) {
-            return Ok(read);
-        }
-    }
-    let known = match tag {
-        "command" => list_commands().iter().any(|command| command.id == id),
-        _ => list_queries().iter().any(|query| query.id == id),
-    };
-    Err(if known {
-        format!("the parameters of `{id}` are not right: {error}; `atrium-cli describe {id}` shows them")
-    } else {
-        let what = if tag == "command" { "command" } else { "query" };
-        format!(
-            "there is no {what} `{id}`; `atrium-cli commands {}` lists those like it",
-            id.split('.').next().unwrap_or(id)
-        )
-    })
 }
 
 /// The steps of the JSON lines file `path`, appended to `steps`. An error
@@ -164,34 +124,14 @@ fn read_script(
 }
 
 /// One line of a script: a command, a query or an advance.
-fn read_script_step(mut object: Map<String, Value>, sample_rate: u32) -> Result<Step, String> {
-    if let Some(seconds) = object.remove("advance") {
-        if !object.is_empty() {
-            return Err("an advance stands alone: {\"advance\": seconds}".into());
-        }
-        let seconds = seconds
-            .as_f64()
-            .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
-            .ok_or("advance is a number of seconds, 0 or more")?;
-        return Ok(Step::Advance {
+fn read_script_step(object: Map<String, Value>, sample_rate: u32) -> Result<Step, String> {
+    Ok(match ReadStep::from_json(Value::Object(object))? {
+        ReadStep::Command(command) => Step::Command(command),
+        ReadStep::Query(query) => Step::Query(query),
+        ReadStep::Advance { seconds } => Step::Advance {
             frames: (seconds * sample_rate as f64).round() as usize,
-        });
-    }
-    let (tag, id) = ["command", "query"]
-        .into_iter()
-        .find_map(|tag| Some((tag, object.get(tag)?.as_str()?.to_owned())))
-        .ok_or("a step has a \"command\", a \"query\" or an \"advance\"")?;
-    let params = object.remove("params");
-    if let Some(other) = object
-        .keys()
-        .find(|key| !matches!(key.as_str(), "command" | "query"))
-    {
-        return Err(format!("`{other}` is not part of a step"));
-    }
-    match tag {
-        "command" => typed("command", &id, params).map(Step::Command),
-        _ => typed("query", &id, params).map(Step::Query),
-    }
+        },
+    })
 }
 
 #[cfg(test)]

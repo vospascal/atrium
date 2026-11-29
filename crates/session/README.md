@@ -25,8 +25,13 @@ Kotlin can reach is declared here:
   `execute(command)`, with `execute_merged(command, gesture)` for a drag. Every action on a
   session is a `Command`, below. Rust only (not UniFFI; the app calls the typed methods):
   `Engine::query(Query)` answers any query as JSON, `list_commands()` and `list_queries()` list
-  every command and query with the JSON Schema of its parameters, and `Engine::stepped`,
-  `advance` and `advance_frames` run a session with no sound device (below).
+  every command and query with the JSON Schema of its parameters, `Engine::on_device` plays a
+  prepared scene on the sound device, `Engine::stepped`, `advance` and `advance_frames` run a
+  session with no sound device (below), and `Step` reads a command, a query or an advance from
+  JSON as the command line and the control channel both do.
+- The **control channel**: `start_control(port, read_root, write_root)`, `stop_control()` and
+  `set_ui_control(handler)`, with the `UiControl` trait the app implements. They are exported to
+  Kotlin. The protocol is under "Control channel" below.
 - The `Command` enum and what it answers with, `Outcome`; the records it carries and returns:
   `Position`, `SceneDescription`, `SceneFile` (which says whether the
   editor wrote it), `Output`, `Telemetry`, `AnalysisColumn`, `AnalysisScale`, and the lab's
@@ -502,9 +507,163 @@ runs Cargo itself. There is nothing to build here by hand.
   closed. A process that is killed outright never closes it, and whether closing the app's
   window always does has not been checked. A bridge left behind keeps sending to a port nobody
   listens on, and the next start adds a second one. `pkill -f SonyBridge` stops them.
+- **A capture is held in memory until it is written.** Ten minutes of 5.1 at 48 kHz is 690 MB,
+  and at 96 kHz twice that; the WAV writer also builds the whole file in memory. A capture is
+  limited to 600 s for that reason, and streaming it to the file as it is recorded is the way past
+  the limit.
+- **The master volume is read when a capture ends.** A volume changed during a capture is
+  calibrated by its last value.
+- **A capture of a paused scene is refused**, because render does not tap the silence of a paused
+  scene (`AudioScene::render` returns before the tap). Recording that silence would need the clock
+  to run through a pause.
+- **Control requests are not authenticated.** The channel is local (`127.0.0.1`) and off until
+  started; any program of the same user on the machine can use it within the roots.
 - **The head turns, the listener's position does not.** A tracker sends the scene's own listener
   position with every heading. Once the app can move the listener, the two have to be combined.
-- **The WebSocket server is still in the engine binary** for `web/`. This crate does not use it.
+
+## Control channel
+
+A running session, driven from outside: from a terminal player (`atrium-cli play scene.yaml
+--control 0`) or the app, by an agent that wants to change something, hear what the session plays
+as numbers, and see the app, while the person listens. It is the SoundCraft control protocol
+(storytold/soundcraft, `docs/control-protocol.md`, Apache-2.0/MIT) in a form that fits this engine.
+
+**Off until started.** `Engine::start_control(port, read_root, write_root)` binds `127.0.0.1` only
+(0 picks a free port) and returns the port; `stop_control()` closes it and its connections. It can
+be started once at a time. The code is `src/control/`: `mod.rs` the server, `connection.rs` one
+connection and its limits, `dispatch.rs` the one `match` from a method to the call it makes,
+`capture.rs`, `roots.rs`; the `UiControl` trait is `src/ui_control.rs`, outside `control/`
+because the session names it and `control/` depends on the session, not the other way
+(`Engine::control` holds the running server as a `Box<dyn Send>` for the same reason).
+
+**Lines.** One request per line, one reply per request, in order:
+
+```json
+{"id": 1, "method": "engine.query", "params": {"query": {"query": "scene.describe"}}}
+{"id": 1, "ok": true, "result": { ... }}
+{"id": 1, "ok": false, "error": "there is no sound `nobody` in the scene; its sounds are frogs"}
+```
+
+`id` is echoed as sent (any JSON value, `null` if there was none); `params` may be left out.
+`atrium-cli send` is a client.
+
+**Methods.**
+
+| method | params | result |
+|---|---|---|
+| `engine.execute` | `command`: a command as JSON, `{"command": "sound.level", "params": {"sound": "frogs", "level_db": 50}}` | its `Outcome`: `changed`, `step`, `created` |
+| `engine.execute_merged` | `command` and `gesture`, a name: calls with the same gesture are one undo step | its `Outcome` |
+| `engine.script` | `steps`: a list of steps, `{"command": …, "params": …}`, `{"query": …}` or `{"advance": seconds}` | a list with each step's result: a command's `Outcome`, a query's answer, `{"advanced_seconds", "frames"}` |
+| `engine.query` | `query`: `{"query": "scene.describe"}` or with `params` | the query's answer, the record's own field names |
+| `engine.commands` | none | `{"commands": […], "queries": […]}`: every id, its kind, documentation and the JSON Schema of its parameters |
+| `capture` | `seconds` (0 up to 600), `path` (optional, ends in `.wav`) | see "Capture" |
+| `ui.*` | whatever the app takes | whatever the app answers; `no UI is attached` if it has set no handler |
+
+`engine.script` reads every step before it takes one, so a step that cannot be read (a misspelled
+id, a missing parameter, a file outside the roots, an `advance` on a session with a sound device,
+which plays by itself and cannot be advanced) stops it with nothing done. A step that is refused
+when taken stops it there. Either way the error reply carries `step`, from 1, and a failed run
+carries `results`, the answers of the steps already taken (their effects stay). An `advance` is at
+most an hour. A stepped session empties its edit ring only when advanced, so a script that edits
+many sounds advances a little between them (the CLI README says more).
+
+**Capture.** `capture {seconds, path?}` records the next `seconds` of what the session plays,
+exactly what the output played: every channel, at the output's rate, after the master volume, the
+probe and the pause's fade. It writes a float WAV and beside it a JSON sidecar, the one a render
+gets (`atrium::offline::write_capture_files`: the scene's hash and the commit, the seed, layout
+and mode, the channels in order, `calibration.full_scale_db_spl`, each channel's peak and RMS),
+with `"kind": "capture"` and a `capture` object (device, whether stepped, dropped frames, master
+volume). Without `path` it is `captures/capture-<seconds since 1970>-<n>.wav` under the write
+root. The reply:
+
+```json
+{"path": "/…/target/captures/capture-….wav", "sidecar": "/…/capture-….json", "seconds": 3.0,
+ "frames": 132300, "sample_rate": 44100, "channels": ["L", "R"],
+ "scene_seconds_at_start": 26.9, "master_volume": 0.05, "full_scale_db_spl": 140.0,
+ "dropped_frames": 0,
+ "levels": [{"channel": "L", "peak": 1.2e-05, "rms": 5.4e-07, "peak_dbfs": -98.2, "rms_dbfs": -125.3}, …],
+ "summary": "== capture … ==\nfile 2 ch (L R), 44100 Hz, 3.0 s; levels in dB SPL …"}
+```
+
+`summary` is `atrium_analysis::summary` of `atrium_analysis::analyse` of the capture, calibrated:
+levels are dB SPL as the engine models them, so `full_scale_db_spl` is the scene's reference
+corrected by the master volume (a volume of 0.25 raises it by 12 dB, and the sidecar says it in
+`gain_decibels`). A session with a sound device waits for the audio to play, so a capture takes its
+`seconds` and the analysis; a stepped session advances itself and is as fast as the machine, and
+its capture is what `advance` renders, sample for sample (a test holds it to that). A scene that is
+paused plays nothing the tap carries, so a capture of it says `nothing was played` after a few
+seconds (device) or at once (stepped), and does not write a file. Only one capture runs at a time.
+
+**Limits.** Input is hostile (`Limits::STANDARD`, `control/mod.rs`):
+
+- A line is at most 16 MiB. A longer one is answered with an error and the connection is closed
+  (it reads and drops what the client is still sending for up to 2 s, so the client can read the
+  reason instead of a reset).
+- The eighth line that is not JSON is answered and closes the connection (the earlier seven are
+  answered `not JSON: …` and the connection stays). A JSON line that is not a request is answered
+  and does not count.
+- At most 16 connections at once. The 17th is answered `too many connections` and closed.
+- A request is answered within 60 s or with `timeout` (and the connection goes on with the next
+  line). A capture is allowed its `seconds` on top. Each request runs on a thread of its own, so a
+  handler that hangs cannot hold the connection; a call that cannot be interrupted finishes on
+  its own and its answer is dropped, a capture or an advance stops at its next look.
+- A started line must complete within 60 s, and a connection that sends nothing for 10 minutes is
+  closed.
+
+**Roots.** A file a request names must lie inside the read root (to read it) or the write root (to
+write it): `start_control` takes each as a folder that exists, or by default the repository for
+reading (scenes, presets, environments and recordings are in it) and its `target/` for writing
+(captures and scratch scenes; made if missing). The check follows links and compares whole folder
+names (`target-other` is not inside `target`); a relative path means relative to the working
+directory; a `..` through a place that does not exist is refused. It covers every command that
+names a file (`scene.save`, `sound.add`, `audition.preset`, `scene.place`, `lab.open_recording`,
+and `lab.save` and `lab.reopen`, whose file is `lab/soft-wind/session.json`), in `engine.execute`,
+`engine.execute_merged` and `engine.script`; the match that lists them has no catch-all, so a command
+added without a decision does not compile. It covers a capture's `path` and a `path` in a `ui.*`
+request. It does not cover a file a scene or preset names inside itself, nor the Sony and AirPods
+bridge scripts `listener.head_tracker` starts: they are the repository's own. The default write
+root means `lab.save` is refused over the channel until a write root that holds `lab/` is given
+(`--control-write-root .`). The app and the command line call `Engine::execute` directly and are
+not held to roots.
+
+**`ui.*` and the app.** A request whose method starts with `ui.` is handed to the `UiControl` the
+app set with `Engine::set_ui_control`: `handle(method, params_json) -> result_json`, on a thread of
+the server, not the UI's. A `path` in its params is replaced by the checked absolute path, and
+`read_root` and `write_root` are added to the params so the app can choose a default file inside
+them; whatever else the request sent is passed on as it came. The app answers errors with
+`UiException.Failed(reason)` (its own error type, not `EngineException`: see below), which
+becomes the reply's `error`; any other exception it throws becomes one with its message. The methods the app should
+answer are in `docs/command-layer-plan.md`, "Phase 5 (Rust), as built".
+
+Decisions that look wrong and are right:
+
+- **The capture reads the output tap, and the tap has one reader.** The audio thread was not
+  changed: it writes the tap as it always did, which `tests/audio_thread_allocations.rs`
+  (`a_capture_in_progress_never_makes_the_audio_thread_touch_the_heap`) holds, with a thread
+  reading every block while commands arrive, and holding that what the capture has is what the
+  callbacks rendered. A second tap would have put a second copy of every block on the audio
+  thread. The recording is fed from `Analysis::drain`, the one place blocks are taken, so every
+  block goes to it whether or not the live analysis wants it, and a capture on a stepped session
+  goes through the same path as one on the device, which is why a test of the first tests the
+  second.
+- **A stepped capture advances in whole blocks.** Rendering is not independent of where blocks
+  end (the plan is handed over and commands are taken per block), so a capture advances in pieces
+  of whole blocks, about a second each, and only the last block of all may be partial, as one
+  `advance` would have it. The pieces are also what keep the tap, which holds two seconds at
+  96 kHz, from filling.
+- **The roots are not rewritten into the commands.** A `scene.place` that names
+  `environments/cathedral.yaml` is saved in the scene file as that, not as an absolute path, so the
+  check only decides and the engine gets the request as it was sent.
+- **`UiControl` fails with `UiError`, not `EngineError`.** `EngineError` is a flat error, which
+  UniFFI lowers to Kotlin as its message and cannot lift back, so a Kotlin handler that threw
+  `EngineException.Refused` made Rust panic (the request was answered `the request failed inside
+  the session`, from the `catch_unwind` around each request). A trait whose errors come from
+  Kotlin needs an error with fields; `UiError::Failed { reason }` is it.
+- **The server holds the session weakly.** The session owns the server (it is a field of
+  `Engine`), so a strong reference from the server's threads would keep the session alive after
+  Kotlin closed it. Connections upgrade per request; a request in flight keeps the session alive
+  until it is answered.
+- **Replies have sorted keys.** `serde_json` without `preserve_order`; a reader looks keys up.
 
 ## Queries and the catalog
 

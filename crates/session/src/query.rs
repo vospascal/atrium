@@ -43,6 +43,10 @@ pub enum Query {
     /// Which parts of the render reach the output now.
     #[serde(rename = "output.heard")]
     OutputHeard,
+    /// The output itself: the sound device's name, its rate and channels, and
+    /// whether this session is stepped by hand with no device.
+    #[serde(rename = "output.device")]
+    OutputDevice,
     /// The newest telemetry since the last time it was asked: each sound's
     /// place, gain and take, each output channel's peak. Nothing if no frame
     /// has been rendered since.
@@ -112,6 +116,7 @@ impl Engine {
             Query::EditHistory { document } => answer(self.history(document)),
             Query::OutputList => answer(self.outputs()),
             Query::OutputHeard => answer(self.probe()),
+            Query::OutputDevice => answer(self.output_device()),
             Query::TelemetryLatest => answer(self.latest_telemetry()),
             Query::TransportPaused => answer(self.paused()),
             Query::TransportTime => answer(self.scene_time()),

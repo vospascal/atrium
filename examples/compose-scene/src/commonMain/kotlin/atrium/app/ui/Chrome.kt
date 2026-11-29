@@ -56,6 +56,10 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -175,8 +179,8 @@ private fun BoxScope.Scrollbar(state: ScrollState) {
     }
 }
 
-/** Which panel a toggle in the top bar shows or hides. */
-internal enum class PanelSide { Left, Bottom, Right }
+/** Which panel a toggle in the top bar shows or hides, and what that panel is called. */
+internal enum class PanelSide(val panelName: String) { Left("Layers panel"), Bottom("Tracks panel"), Right("Inspector panel") }
 
 /**
  * A small window drawing with one panel filled in, as editors draw their
@@ -192,7 +196,11 @@ internal fun PanelToggle(side: PanelSide, shown: Boolean, onClick: () -> Unit) {
         Modifier.size(30.dp)
             .hoverable(hover)
             .drawBehind { if (hovered) drawRoundRect(hoverShade, cornerRadius = CornerRadius(5.dp.toPx())) }
-            .clickable(role = Role.Switch, onClick = onClick),
+            .clickable(role = Role.Switch, onClick = onClick)
+            .semantics {
+                contentDescription = side.panelName
+                toggleableState = if (shown) ToggleableState.On else ToggleableState.Off
+            },
     ) {
         val frame = Size(size.width * .62f, size.height * .5f)
         val origin = Offset((size.width - frame.width) / 2, (size.height - frame.height) / 2)

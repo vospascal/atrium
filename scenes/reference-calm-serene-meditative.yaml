@@ -15,7 +15,7 @@
 # always empty"). Someone else's recording: not in git. Fetch it first:
 #   sh scripts/clip.sh https://www.youtube.com/watch?v=caAVbyTCptw 31:00 33:00
 # Taken apart in docs/ambient-recipes.md.
-#   cargo run --release -- scenes/reference-calm-serene-meditative.yaml --headphones
+#   cargo run --release -p atrium-cli -- play scenes/reference-calm-serene-meditative.yaml --headphones
 
 title: "reference: Calm | Serene Meditative Music for Late Nights"
 

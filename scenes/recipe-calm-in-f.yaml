@@ -1,7 +1,7 @@
 # Recipe: Calm in F, played by the recipe voice (sources/recipes/calm-in-f.yaml).
 # Heard all round in the dry space, to set beside the original:
-#   cargo run --release -- scenes/recipe-calm-in-f.yaml --headphones
-#   cargo run --release -- scenes/reference-calm-serene-meditative.yaml --headphones
+#   cargo run --release -p atrium-cli -- play scenes/recipe-calm-in-f.yaml --headphones
+#   cargo run --release -p atrium-cli -- play scenes/reference-calm-serene-meditative.yaml --headphones
 
 title: "recipe: Calm in F"
 

@@ -2,7 +2,7 @@
 # Each bird is a kind with a repertoire: it sings a phrase, rests, and sings
 # another, so no two minutes are the same. The wind is the bed their rests
 # fall back into.
-#   cargo run --release -- scenes/meadow-birds.yaml
+#   cargo run --release -p atrium-cli -- play scenes/meadow-birds.yaml
 #
 # Positions are [x, y, z] in metres, relative to the listener's spot.
 

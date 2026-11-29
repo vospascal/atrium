@@ -4,14 +4,20 @@
 //! The app polls `analysis` every display frame, as it polls telemetry; the
 //! work is done in that call, not on the audio thread.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use atrium::engine::tap::TapReader;
 use atrium::plan::{Clock, Planner};
 use atrium_analysis::{Column, Live};
 
+mod recording;
+
 use super::{lock, Engine};
-use crate::api::{AnalysisColumn, AnalysisScale};
+use crate::api::{AnalysisColumn, AnalysisScale, EngineError};
+use recording::Recording;
+
+pub(crate) use recording::Recorded;
 
 /// The spectrum's scale (dB SPL): 0 is the threshold of hearing; 90 is a
 /// bird singing a metre away, above any band of a nature scene.
@@ -73,6 +79,8 @@ pub(crate) struct Analysis {
     waiting: Vec<Column>,
     /// A copy of each column for the lab while it matches levels.
     for_lab: Option<Vec<Column>>,
+    /// Every block played since a capture began, if one is running.
+    recording: Option<Recording>,
 }
 
 impl Analysis {
@@ -99,6 +107,7 @@ impl Analysis {
             from_clock_sample: 0,
             waiting: Vec::new(),
             for_lab: None,
+            recording: None,
         }
     }
 
@@ -106,6 +115,9 @@ impl Analysis {
     /// columns it finished for `analysis` and, while it listens, the lab.
     fn drain(&mut self) {
         while let Some(block) = self.reader.next_block(&mut self.block) {
+            if let Some(recording) = &mut self.recording {
+                recording.push(block, &self.block);
+            }
             // A block of another shape is not this stream's; the device's
             // channels are fixed while it plays, so none comes.
             if block.clock_sample >= self.from_clock_sample && block.channels == self.channels {
@@ -146,6 +158,58 @@ impl Analysis {
             .as_mut()
             .map(std::mem::take)
             .unwrap_or_default()
+    }
+
+    /// The output's rate (Hz) and channels per frame.
+    pub(crate) fn format(&self) -> (u32, usize) {
+        (self.sample_rate, self.channels)
+    }
+
+    /// Begin keeping every block played from now on. What the tap holds now
+    /// went before: it is read into the analysis first, without being kept.
+    pub(crate) fn start_recording(&mut self, expected_frames: usize) -> Result<u64, EngineError> {
+        if self.recording.is_some() {
+            return Err(EngineError::Refused(
+                "a capture is already running; wait for it to finish".into(),
+            ));
+        }
+        self.drain();
+        // Numbered across analyses: a new place makes a new one, and a
+        // recording of the old must not be taken for one of the new.
+        static BEGUN: AtomicU64 = AtomicU64::new(0);
+        let id = BEGUN.fetch_add(1, Ordering::Relaxed) + 1;
+        self.recording = Some(Recording::new(id, self.channels, expected_frames));
+        Ok(id)
+    }
+
+    pub(crate) fn recorded_frames(&mut self, id: u64) -> Result<usize, EngineError> {
+        self.drain();
+        self.running(id).map(|recording| recording.frames())
+    }
+
+    pub(crate) fn finish_recording(&mut self, id: u64) -> Result<Recorded, EngineError> {
+        self.drain();
+        self.running(id)?;
+        Ok(self
+            .recording
+            .take()
+            .expect("running recording was just found")
+            .finish())
+    }
+
+    /// The recording `id`, if it is the one that runs. A new place replaces
+    /// the whole analysis, so a recording it began is gone.
+    fn running(&self, id: u64) -> Result<&Recording, EngineError> {
+        self.recording
+            .as_ref()
+            .filter(|recording| recording.id() == id)
+            .ok_or_else(|| {
+                EngineError::Refused(
+                    "the capture stopped: the scene was built again (a new place) or the \
+                     capture was ended"
+                        .into(),
+                )
+            })
     }
 
     /// The scene has just moved: what was played before is not of the new

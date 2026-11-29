@@ -745,7 +745,7 @@ mod tests {
         assert_eq!(
             telemetry.peaks_db[1],
             atrium::engine::telemetry::peak_db(0.0),
-            "silence is the same finite floor the WebSocket reports"
+            "silence is the same finite floor every consumer of telemetry sees"
         );
     }
 

@@ -25,9 +25,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import atrium.engine.SceneFile
+import atrium.app.AgentControl
+import atrium.app.ui.dark
 import atrium.app.ui.Backdrop
 import atrium.app.ui.Foreground
 import atrium.app.ui.Hairline
@@ -40,6 +44,9 @@ import atrium.app.ui.PaperText
 import atrium.app.ui.PauseIcon
 import atrium.app.ui.PlayIcon
 import atrium.app.ui.PlayerTheme
+import atrium.app.ui.node
+import atrium.app.ui.nodeTheme
+import atrium.app.ui.panel
 import atrium.app.session.Session
 import atrium.app.ui.Wordmark
 import atrium.app.ink.plumesFor
@@ -48,7 +55,7 @@ private enum class Tab { Home, Scenes, Settings }
 
 /** Choose a scene and listen: Home (now playing), Scenes and Settings over one engine session. */
 @Composable
-internal fun Player(scenes: Result<List<SceneFile>>, session: Session, look: Look, onEdit: () -> Unit) {
+internal fun Player(scenes: Result<List<SceneFile>>, session: Session, look: Look, control: AgentControl?, onEdit: () -> Unit) {
     val list = scenes.getOrNull().orEmpty()
     var tab by remember { mutableStateOf(Tab.Home) }
     var view by remember { mutableStateOf(PlayerView.Zen2) }
@@ -76,21 +83,24 @@ internal fun Player(scenes: Result<List<SceneFile>>, session: Session, look: Loo
     PlayerTheme(look.appearance) {
         val tint = if (look.monochrome) LocalPlayerColors.current.monochromeInk else null
         CompositionLocalProvider(LocalInkTint provides tint) {
-            Box(Modifier.fillMaxSize().background(Backdrop)) {
+            val dark = LocalPlayerColors.current.dark
+            Box(Modifier.fillMaxSize().background(Backdrop).node(id = "screen.player", kind = "screen").semantics { nodeTheme = if (dark) "dark" else "light" }) {
                 if (tab == Tab.Home && current != null) {
-                    NowPlaying(
-                        current, session, view, onViewChange = { view = it },
-                        onToggle = { toggle(current) }, onStep = ::step,
-                    ) {
-                        PlayerTabs(tab, onSelect = { tab = it })
+                    Box(Modifier.fillMaxSize().panel("panel.home")) {
+                        NowPlaying(
+                            current, session, view, onViewChange = { view = it },
+                            onToggle = { toggle(current) }, onStep = ::step,
+                        ) {
+                            PlayerTabs(tab, onSelect = { tab = it })
+                        }
                     }
                 } else {
                     Column(Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f)) {
+                        Box(Modifier.weight(1f).panel("panel." + tab.name.lowercase())) {
                             when (tab) {
                                 Tab.Home -> Box(Modifier.fillMaxSize().padding(24.dp)) { Wordmark() }
                                 Tab.Scenes -> Scenes(scenes, session, onToggle = ::toggle)
-                                Tab.Settings -> Settings(session, look, onEdit = onEdit)
+                                Tab.Settings -> Settings(session, look, control, onEdit = onEdit)
                             }
                         }
                         if (current != null) {
@@ -114,11 +124,14 @@ private fun PlayerTabs(selected: Tab, onSelect: (Tab) -> Unit) {
                 18,
                 if (entry == selected) Foreground else Muted,
                 if (entry == selected) FontWeight.Bold else FontWeight.Normal,
-                modifier = Modifier.clickable(role = Role.Tab) { onSelect(entry) }.padding(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.clickable(role = Role.Tab) { onSelect(entry) }.semantics { this.selected = entry == selected }.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
     }
 }
+
+/** What a scene is called to anything reading the window: its file's name without the folder and the extension. */
+internal fun SceneFile.nodeId(): String = "scene." + path.substringAfterLast('/').substringBeforeLast('.')
 
 /** "Water · Wind · Birds". */
 internal fun SceneFile.soundLine(): String = sounds.map { it.name }.distinct().joinToString(" · ")
@@ -135,7 +148,7 @@ internal fun Session.stateOf(scene: SceneFile): String = when {
 private fun MiniPlayer(scene: SceneFile, session: Session, onToggle: () -> Unit, onOpen: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(1.dp).background(Hairline))
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 20.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).node(id = "player.mini", name = scene.title).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         InkStill(plumesFor(scene, null, null), Modifier.size(52.dp).clip(RoundedCornerShape(4.dp)).background(Backdrop))
@@ -144,16 +157,16 @@ private fun MiniPlayer(scene: SceneFile, session: Session, onToggle: () -> Unit,
             PaperText(scene.title, 17, weight = FontWeight.Bold)
             PaperText(session.stateOf(scene), 14, Muted)
         }
-        RoundButton(size = 48, onClick = onToggle) {
+        RoundButton(size = 48, onClick = onToggle, name = if (session.isActive(scene)) "Pause" else "Play") {
             if (session.isActive(scene)) PauseIcon(Backdrop, 20.dp) else PlayIcon(Backdrop, 20.dp)
         }
     }
 }
 
 @Composable
-internal fun RoundButton(size: Int, onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun RoundButton(size: Int, onClick: () -> Unit, name: String? = null, content: @Composable () -> Unit) {
     Box(
-        Modifier.size(size.dp).clip(CircleShape).background(Foreground).clickable(role = Role.Button, onClick = onClick),
+        Modifier.size(size.dp).clip(CircleShape).background(Foreground).clickable(role = Role.Button, onClick = onClick).node(name = name),
         contentAlignment = Alignment.Center,
     ) { content() }
 }

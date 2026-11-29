@@ -14,7 +14,7 @@ use super::description::{
 use super::environment::{build_wall_materials, EnvironmentConfig};
 use super::layer_voices::LayerVoices;
 use super::parse::{arr_to_vec3, load_yaml, parse_distance_model, parse_render_mode};
-use super::scene::{AtriumConfig, SceneConfig};
+use super::scene::SceneConfig;
 use super::sound_builder::SoundBuilder;
 use crate::audio::atmosphere::AtmosphericParams;
 use crate::audio::distance::DistanceModel;
@@ -36,8 +36,6 @@ pub struct BuildResult {
     pub sounds: SoundBuilder,
     /// The built scene for an in-process UI (the Kotlin app via `atrium-session`).
     pub description: SceneDescription,
-    /// The built scene for a WebSocket client.
-    pub scene_json: String,
     pub source_names: Vec<String>,
     /// Pipeline mix stage names (for TUI display).
     pub pipeline_post: Vec<String>,
@@ -56,7 +54,6 @@ struct UnstartedBuild {
     plan_out: rtrb::Producer<Scheduled>,
     sounds: SoundBuilder,
     description: SceneDescription,
-    scene_json: String,
     source_names: Vec<String>,
     pipeline_post: Vec<String>,
     channel_labels: Vec<String>,
@@ -75,7 +72,6 @@ impl UnstartedBuild {
             planner,
             sounds: self.sounds,
             description: self.description,
-            scene_json: self.scene_json,
             source_names: self.source_names,
             pipeline_post: self.pipeline_post,
             channel_labels: self.channel_labels,
@@ -142,17 +138,6 @@ impl SceneConfig {
             ),
         };
 
-        // Load atrium (physical speaker room) dimensions — optional, defaults to environment
-        let atrium_cfg: AtriumConfig = if let Some(ref path) = self.atrium {
-            load_yaml(path)?
-        } else {
-            AtriumConfig {
-                width: environment_cfg.width,
-                depth: environment_cfg.depth,
-                height: environment_cfg.height,
-            }
-        };
-
         // Scene positions are atrium-local — offset by spawn to get world coordinates.
         let listener_pos = arr_to_vec3(self.listener.position) + spawn;
         let listener = Listener::new(listener_pos, self.listener.yaw_degrees.to_radians());
@@ -161,7 +146,7 @@ impl SceneConfig {
         let speaker_layout = self.build_speakers(spawn)?;
         let render_mode = parse_render_mode(&self.speakers.render_mode)?;
 
-        // Decode audio and build sources (also collects metadata for the browser)
+        // Decode audio and build sources (also collects what the scene description is made from)
         let build = self.build_sources(spawn)?;
         let sound_builder = self.sound_builder(spawn);
         let mut sources = build.sources;
@@ -218,17 +203,6 @@ impl SceneConfig {
             humidity_pct: air.humidity_pct,
             pressure_kpa: air.pressure_kpa,
         };
-
-        // Build comprehensive JSON for the browser (all computed values)
-        let scene_json = self.build_scene_json(
-            &environment_cfg,
-            &atrium_cfg,
-            spawn,
-            &speaker_layout,
-            render_mode,
-            &source_metas,
-            &atmosphere,
-        );
 
         let description = SceneDescription {
             kind: self.kind,
@@ -376,7 +350,6 @@ impl SceneConfig {
             plan_out,
             sounds: sound_builder,
             description,
-            scene_json,
             source_names,
             pipeline_post,
             channel_labels,

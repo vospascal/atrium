@@ -1,20 +1,48 @@
 # atrium-cli
 
-One command line to a headless Atrium session, so Pascal and an agent can drive, render and
-measure the same engine the app plays, in one line. It is the command layer's first consumer
-(`docs/command-layer-plan.md`, phase 4): it knows nothing of the engine's insides, only
-`atrium-session`'s `Engine`, `Command`, `Query` and the catalog, and the files `atrium::offline`
-writes.
+One command line to an Atrium session: headless, so Pascal and an agent can drive, render and
+measure the same engine the app plays in one line; or playing on the sound device, with the control
+channel on, so an agent can drive and hear it while Pascal listens. It is the command layer's
+consumer (`docs/command-layer-plan.md`, phases 4 and 5): it knows nothing of the engine's
+insides, only `atrium-session`'s `Engine`, `Command`, `Query`, `Step` and the catalog, and the files
+`atrium::offline` writes.
 
 ```sh
 cargo run --release -p atrium-cli -- commands [filter] [--json]   # every command and query
 cargo run --release -p atrium-cli -- describe <id> [--json]       # one in full: docs, JSON Schema, example
+cargo run --release -p atrium-cli -- play [scene.yaml] [options]  # a scene on the sound device; --control <port> lets a program drive it
+cargo run --release -p atrium-cli -- send [--port <p>] '<json>'   # a request to a playing session's control channel
 cargo run --release -p atrium-cli -- run <scene.yaml> [options]   # a stepped session: steps, render, save, analyse
 cargo run --release -p atrium-cli -- analyse <file>... [options]  # the analyser: reports, --compare, --parts, --ab
 ```
 
-`run.md` has the options and examples ("Drive a session from the command line", "Render a scene
-to a file", "Analyse a file"); `atrium-cli run --help` has the same list.
+`run.md` has the options and examples ("Listen on speakers", "Drive a session from the command line",
+"Drive a playing session", "Render a scene to a file", "Analyse a file"); `atrium-cli <command>
+--help` has the same list.
+
+## `play`, and `send` to it
+
+`play` is the terminal player that replaced the engine binary (`src/main.rs`): a scene on the
+default sound device through `Engine::on_device`, until Ctrl+C. Its options are the binary's:
+`--headphones`, `--head-tracking[=sony|airpods]` (the command `listener.head_tracker`, so the engine
+starts and stops the bridge), `--ui` (the terminal dashboard, `atrium-tui`, drawn from the session's
+telemetry and `output.device`) and `--profile fmt|perfetto|flame` (the engine's render spans,
+recorded by a subscriber in `src/play/profiler.rs`). It adds `--control <port>`, which starts the
+control channel (`crates/session/README.md`, "Control channel"; 0 picks a free port) and prints
+`Control channel: 127.0.0.1:<port>`, with `--control-read-root` and `--control-write-root` to widen
+what a request may read and write.
+
+`send` is a client: it connects to `127.0.0.1:<port>` (`--port`, else `ATRIUM_CONTROL_PORT`), sends
+each request given as an argument and then each line of `--file`, and prints each reply as one JSON
+line. It numbers a request that has no `id`, stops at the first reply that is an error (exit 1,
+after printing it), and exits 2 for a usage error.
+
+```sh
+atrium-cli play scenes/frog.yaml --headphones --control 0       # prints the port
+export ATRIUM_CONTROL_PORT=<it>
+atrium-cli send '{"method":"engine.query","params":{"query":{"query":"scene.describe"}}}'
+atrium-cli send '{"method":"capture","params":{"seconds":3}}'   # a WAV of what is playing, analysed
+```
 
 ## The session a run steps
 
@@ -96,10 +124,22 @@ usage error is 2 with the usage on standard error.
   with a `USAGE` text, and this one follows. `--flag value` and `--flag=value` both work, as in the
   tools it replaces.
 
+- **`play` is a session, not the old binary's pieces.** The engine binary built the scene itself,
+  opened the device and kept a telemetry thread; `play` is `Engine::on_device` and what the session
+  already answers. The dashboard lost two fields it never drew (`SourceStatus::distance` and
+  `gain_db`), and gained its device name, rate, channels and stages from the query `output.device`;
+  it is made when the first telemetry arrives, which says the render mode the session started in.
+  A flag the old binary ignored when its feature was off (`--profile` without `profiler`, `--ui`
+  without `tui`) is now an error that says how to build it; an option it did not know, an error.
+- **`--control`'s roots default to the repository and its `target/`.** See the session README.
+
 ## Where things are
 
 ```text
-src/main.rs           the subcommands and their usage
+src/main.rs           the subcommands and their usage; the allocation counter of `--features memprof`
+src/play.rs           play: the scene on the device, head tracking, the control channel
+src/play/             its command line, the terminal dashboard (`tui`) and the profiler (`profiler`)
+src/send.rs           send: a client for the control channel
 src/reference.rs      commands, describe: read from the session crate's catalog
 src/run.rs            run: read the steps, build the session, take them, write the render
 src/run/arguments.rs  the command line of run
@@ -127,7 +167,7 @@ tests/it/main.rs      the program: its output, exit codes and files
   a little (`{"advance": 0.01}`) between bursts.
 - **Query answers have no schema,** and `telemetry.latest` and `analysis.columns` give what
   arrived since they were last asked, so they are meant for after an advance.
-- **The MCP server and the control channel into the running app are not here yet**: phases 5 and
-  6 of the plan. The commands, the queries and the catalog are what they will serve.
+- **The MCP server is not here yet**: phase 6 of the plan. The control channel it will bridge to
+  is (phase 5).
 - **`analyse` is the old binary, moved.** Its `listen` and `run_comparison` are long for what the
   AGENTS.md layout asks; it was moved unchanged on purpose, not rewritten.

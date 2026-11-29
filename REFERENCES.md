@@ -168,7 +168,7 @@ ITU-R BS.2076 standard data model for describing spatial audio content. Directly
 | **Binaural** | Headphone-optimized 2-channel, hard to convert to speakers | Per-listener headphone output |
 | **Matrix** | Transform matrix between formats (e.g., Mid-Side, Lt/Rt) | Format conversion utilities |
 
-Our WebSocket control protocol should describe sources as ADM-style Objects (position, gain, diffuse, size, importance) rather than low-level DSP parameters. The GUI renders these as draggable objects; the engine renders them to multiple output formats in parallel.
+A network control protocol for Atrium (none exists beyond the session's local control channel, `crates/session/README.md`) should describe sources as ADM-style Objects (position, gain, diffuse, size, importance) rather than low-level DSP parameters. The GUI renders these as draggable objects; the engine renders them to multiple output formats in parallel.
 
 ---
 
@@ -185,7 +185,7 @@ Our WebSocket control protocol should describe sources as ADM-style Objects (pos
 | 5.1 output | cubeb-rs (device routing), cpal multichannel, Impulcifer (room calibration), speaker delay compensation |
 | Multiple listeners | basedrop (shared buffers), kira (arena pattern), SOFA per-listener HRTFs, **Panoramix parallel bussing** (simultaneous multi-format render from shared sources) |
 | Validation & tuning | Earful (A/B loudness matching), Impulcifer (BRIR validation) |
-| WebSocket control | Already using rtrb; add tokio + axum/warp, **ADM Object model** for scene description, OSC-style parameter addressing (Panoramix pattern) |
+| Network control | Already using rtrb; add tokio + axum/warp, **ADM Object model** for scene description, OSC-style parameter addressing (Panoramix pattern) |
 | Web GUI | **EBU ADM types** (Objects/DirectSpeakers/HOA/Binaural), draggable object positioning, SOFA browser (Panoramix pattern) |
 | Acoustic zones | raytraced-audio (emergent sensing), audionimbus |
 | Props (drips, leaves) | kira (tween system for smooth gain ramps) |

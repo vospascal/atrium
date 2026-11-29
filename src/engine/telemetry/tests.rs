@@ -322,55 +322,12 @@ fn actual_audio_amplitude_matches_at_equal_received_spl() {
     );
 }
 
+/// A channel's peak is reported in dBFS, one finite number for every
+/// consumer: peak 0.5 → 20·log₁₀ 0.5 = −6.02 dB, and a silent channel reads
+/// the meter floor, −120 dB, not −∞.
 #[test]
-fn telemetry_json_roundtrips() {
-    let buf = sine_buffer();
-    let listener = listener_at(Vec3::ZERO);
-    let dist = default_distance();
-    let sources: Vec<Box<dyn SoundSource>> =
-        vec![make_source(&buf, 80.0, Vec3::new(3.0, 0.0, 0.0), 100.0)];
-    let frame = compute_telemetry(&sources, &listener, &dist);
-    let json = telemetry_to_json(&frame);
-
-    // Should be valid JSON with expected structure
-    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(parsed["type"], "telemetry");
-    assert_eq!(parsed["sources"].as_array().unwrap().len(), 1);
-    let src = &parsed["sources"][0];
-    assert!((src["x"].as_f64().unwrap() - 3.0).abs() < 0.1);
-    assert!((src["distance"].as_f64().unwrap() - 3.0).abs() < 0.1);
-    assert!(src["dist"].as_f64().unwrap() > 0.0);
-    assert!((src["emit"].as_f64().unwrap() - 1.0).abs() < 0.01); // omni
-}
-
-/// A control surface reads the engine's real state from the stream: the
-/// active render mode and channel mode by their wire names, the master
-/// gain, and one peak
-/// per output channel in dBFS. Peak 0.5 → 20·log₁₀ 0.5 = −6.0 dB; a
-/// silent channel reads the meter floor, −120 dB.
-#[test]
-fn telemetry_json_reports_modes_and_channel_peaks() {
-    use atrium_core::speaker::{ChannelMode, RenderMode};
-    let mut frame = TelemetryFrame {
-        render_mode: RenderMode::Dbap,
-        channel_mode: ChannelMode::Quad,
-        channel_count: 3,
-        master_gain: 0.25,
-        ..TelemetryFrame::default()
-    };
-    frame.channel_peaks[0] = 1.0;
-    frame.channel_peaks[1] = 0.5;
-    frame.channel_peaks[2] = 0.0;
-
-    let parsed: serde_json::Value = serde_json::from_str(&telemetry_to_json(&frame)).unwrap();
-    assert_eq!(parsed["render_mode"], "dbap");
-    assert_eq!(parsed["channel_mode"], "quad");
-    assert_eq!(parsed["master_gain"], 0.25);
-    let peaks: Vec<f64> = parsed["peaks_db"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|peak| peak.as_f64().unwrap())
-        .collect();
-    assert_eq!(peaks, vec![0.0, -6.0, -120.0]);
+fn a_peak_is_reported_in_dbfs_with_a_floor() {
+    assert_eq!(peak_db(1.0), 0.0);
+    assert!((peak_db(0.5) + 6.0206).abs() < 1e-3);
+    assert_eq!(peak_db(0.0), -120.0);
 }

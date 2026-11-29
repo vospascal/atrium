@@ -28,6 +28,8 @@ import atrium.engine.SceneFile
 import atrium.engine.SceneKind
 import atrium.app.ui.Chip
 import atrium.app.ui.Muted
+import atrium.app.ui.node
+import atrium.app.player.nodeId
 import atrium.app.ui.PaperText
 import atrium.app.ui.ScrollArea
 import atrium.app.session.Session
@@ -47,6 +49,7 @@ internal fun SceneList(scenes: List<SceneFile>, open: SceneFile?, onOpen: (Scene
                 Modifier.fillMaxWidth()
                     .listRow(row, selected = current)
                     .clickable(role = Role.Button) { onOpen(scene) }
+                    .node(id = scene.nodeId(), name = scene.title, selected = current)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

@@ -5,10 +5,10 @@ Everything runs from the repository root. Stop any running engine with **Ctrl+C*
 ## Listen on speakers
 
 ```sh
-cargo run --release                                   # scenes/default.yaml
-cargo run --release -- scenes/nature.yaml             # any scene file
-cargo run --release -- scenes/wisp.yaml               # one wisp flying through the room
-cargo run --release -- --ui scenes/nature.yaml        # with the terminal dashboard
+cargo run --release -p atrium-cli -- play             # scenes/default.yaml
+cargo run --release -p atrium-cli -- play scenes/nature.yaml             # any scene file
+cargo run --release -p atrium-cli -- play scenes/wisp.yaml               # one wisp flying through the room
+cargo run --release -p atrium-cli -- play --ui scenes/nature.yaml        # with the terminal dashboard
 ```
 
 ## Listen on headphones
@@ -18,26 +18,33 @@ names. There is one file per scene, not a second one for headphones. In the app 
 choice is Settings → Output, and it is remembered.
 
 ```sh
-cargo run --release -- --headphones scenes/nature.yaml  # the meadow, binaural
-cargo run --release -- --headphones scenes/wisp.yaml    # one wisp flying around your head
-cargo run --release -- scenes/frog.yaml                 # one frog, front-right; binaural by itself
+cargo run --release -p atrium-cli -- play --headphones scenes/nature.yaml  # the meadow, binaural
+cargo run --release -p atrium-cli -- play --headphones scenes/wisp.yaml    # one wisp flying around your head
+cargo run --release -p atrium-cli -- play scenes/frog.yaml                 # one frog, front-right; binaural by itself
 ```
 
-## Control it from a browser or a phone
+## Drive a playing session
 
-The engine listens for control on port 3333 whenever it runs. The page in
-`web/` talks to it: switch render mode and speaker set, master gain, mute
-sounds, see levels and where everything is.
+`--control <port>` lets a program on this machine drive the session while you listen: change
+a level, ask what the scene is, record what is playing and have it measured. Off unless asked;
+`127.0.0.1` only; `0` picks a free port and prints it.
 
 ```sh
-cargo run --release -- scenes/nature.yaml   # terminal 1: the engine
-npm --prefix web install                    # once
-npm --prefix web run dev                    # terminal 2: the page, http://localhost:6006
+cargo run --release -p atrium-cli -- play scenes/frog.yaml --headphones --control 0
+# Control channel: 127.0.0.1:50123
+export ATRIUM_CONTROL_PORT=50123       # in another terminal
+cargo run --release -p atrium-cli -- send '{"method":"engine.query","params":{"query":{"query":"scene.describe"}}}'
+cargo run --release -p atrium-cli -- send '{"method":"engine.execute","params":{"command":{"command":"sound.level","params":{"sound":"frogs","level_db":50}}}}'
+cargo run --release -p atrium-cli -- send '{"method":"capture","params":{"seconds":3}}'
+cargo run --release -p atrium-cli -- send '{"method":"engine.commands"}'    # every command and query
 ```
 
-On a phone on the same Wi-Fi, open `http://<this-machine>:6006`; the dev
-server prints the address under "Network". The page finds the engine on the
-same host. To point it elsewhere: `http://localhost:6006/?engine=nuc.local:3333`.
+`capture` writes a WAV of exactly what the output played, with a JSON sidecar, to
+`target/captures/`, and answers with each channel's level and the analyser's summary. A request
+may read files inside the repository and write only inside `target/`; `--control-read-root <dir>`
+and `--control-write-root <dir>` change that. `send --file requests.jsonl` sends several requests.
+The app can switch the same channel on (`Engine.startControl`). The protocol is in
+`crates/session/README.md`, "Control channel".
 
 ## Head tracking
 
@@ -45,14 +52,14 @@ Your head turn steers the listener, so the world stays put when you turn.
 
 ```sh
 # AirPods Pro / AirPods 3rd-4th gen / AirPods Max (macOS 14+) — the engine starts the AirPods bridge
-cargo run --release -- --head-tracking=airpods scenes/frog.yaml
+cargo run --release -p atrium-cli -- play --head-tracking=airpods scenes/frog.yaml
 
 # Sony WH/WF-1000XM5/XM6 — one command, the engine starts the Sony bridge too
-cargo run --release -- --head-tracking=sony scenes/frog.yaml
-cargo run --release -- --head-tracking=sony --headphones scenes/wisp.yaml
+cargo run --release -p atrium-cli -- play --head-tracking=sony scenes/frog.yaml
+cargo run --release -p atrium-cli -- play --head-tracking=sony --headphones scenes/wisp.yaml
 
 # Any other tracker that sends OpenTrack UDP to 127.0.0.1:4242 — start it yourself
-cargo run --release -- --head-tracking scenes/frog.yaml
+cargo run --release -p atrium-cli -- play --head-tracking scenes/frog.yaml
 ```
 
 Look straight ahead when it starts: that is "centre". Test: in the frog scene,
@@ -108,13 +115,13 @@ Astral Ambience, the same idea in F, and Calm 2, whose pings and swooshes follow
 original more closely (tings on a beat, each a strike with a lingering tail):
 
 ```sh
-cargo run --release -- scenes/recipe-calm.yaml --headphones
-cargo run --release -- scenes/recipe-calm-in-f.yaml --headphones
-cargo run --release -- scenes/recipe-calm-2.yaml --headphones
-cargo run --release -- scenes/recipe-calm-2-spread.yaml --headphones   # its colour, pings and swooshes placed apart
-cargo run --release -- scenes/reference-calm-serene-meditative.yaml --headphones   # the original
-cargo run --release -- scenes/recipe-it-wasnt-always-empty.yaml --headphones   # a pedal on E2, one held chord, bells; a first version
-cargo run --release -- scenes/reference-it-wasnt-always-empty.yaml --headphones   # its original
+cargo run --release -p atrium-cli -- play scenes/recipe-calm.yaml --headphones
+cargo run --release -p atrium-cli -- play scenes/recipe-calm-in-f.yaml --headphones
+cargo run --release -p atrium-cli -- play scenes/recipe-calm-2.yaml --headphones
+cargo run --release -p atrium-cli -- play scenes/recipe-calm-2-spread.yaml --headphones   # its colour, pings and swooshes placed apart
+cargo run --release -p atrium-cli -- play scenes/reference-calm-serene-meditative.yaml --headphones   # the original
+cargo run --release -p atrium-cli -- play scenes/recipe-it-wasnt-always-empty.yaml --headphones   # a pedal on E2, one held chord, bells; a first version
+cargo run --release -p atrium-cli -- play scenes/reference-it-wasnt-always-empty.yaml --headphones   # its original
 ```
 
 The same seed plays the same piece; a scene's `seed:` pins it. To measure it against the
@@ -409,10 +416,10 @@ cargo run --release --bin spectrogram -- "<recording>" <out_dir> [wind|rain]
 ## Profiling
 
 ```sh
-cargo run --release --features profiler -- scenes/default.yaml --profile fmt        # span timing in the terminal
-cargo run --release --features profiler -- scenes/default.yaml --profile perfetto   # → trace.pftrace
-cargo run --release --features profiler -- scenes/default.yaml --profile flame      # → tracing.folded
-cargo run --release --features memprof -- scenes/default.yaml                       # allocation tracking
+cargo run --release -p atrium-cli --features profiler -- play scenes/default.yaml --profile fmt        # span timing in the terminal
+cargo run --release -p atrium-cli --features profiler -- play scenes/default.yaml --profile perfetto   # → trace.pftrace
+cargo run --release -p atrium-cli --features profiler -- play scenes/default.yaml --profile flame      # → tracing.folded
+cargo run --release -p atrium-cli --features memprof -- play scenes/default.yaml                       # allocation tracking
 ```
 
 ## Checks
@@ -430,5 +437,4 @@ python3 scripts/dep-cycles.py             # module cycles in src/
 |---|---|
 | UDP 4242 (127.0.0.1) | head tracking in (OpenTrack) |
 | UDP 4243 (127.0.0.1) | Sony bridge JSON debug stream |
-| TCP 3333 | WebSocket telemetry + control (the page in `web/` is its client) |
-| TCP 6006 | The control page's dev server (`npm --prefix web run dev`) |
+| TCP, as chosen (127.0.0.1) | the control channel, with `play --control <port>` |

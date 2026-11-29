@@ -66,7 +66,7 @@ for each frame:
 ### Cost analysis
 - Buffer-rate: +6 VBAP computations per source (tiny — VBAP is a 2x2 matrix solve)
 - Sample-rate: +6 delay reads + 6*channels multiply-accumulates per sample
-- Profile with `cargo run --features profiler -- --profile perfetto` before and after
+- Profile with `cargo run --release -p atrium-cli --features profiler -- play scenes/default.yaml --profile perfetto` before and after
 
 ### Open design decision: tap gain interpolation
 (a) Linearly interpolate all 6 taps' channel gains (click-free but 6x more interpolation)

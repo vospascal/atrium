@@ -19,6 +19,7 @@ import atrium.app.ui.Muted
 import atrium.app.ui.PanelSide
 import atrium.app.ui.PanelToggle
 import atrium.app.ui.PaperText
+import atrium.app.ui.panel
 import atrium.app.session.Session
 import atrium.app.session.VoiceCount
 
@@ -39,7 +40,7 @@ internal fun TopBar(
 ) {
     // In a narrow window the scene's name gives way first, cut short, and the file name and voice
     // count are left out, so the buttons always fit on one line.
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxWidth().panel("panel.topbar", "Top bar")) {
     val roomy = maxWidth >= RoomyTopBar
     Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         PaperText("‹ Player", 16, Muted, singleLine = true, modifier = Modifier.clickable(role = Role.Button, onClick = onBack))
@@ -80,7 +81,7 @@ internal fun TopBar(
         }
         if (scene != null && session.engine != null) {
             // Play and pause, as in a video editor; the space bar does the same.
-            ToolButton(if (session.paused) "▶  Play" else "❚❚  Pause", strong = session.paused, onClick = session::togglePause)
+            ToolButton(if (session.paused) "▶  Play" else "❚❚  Pause", strong = session.paused, name = if (session.paused) "Play" else "Pause", onClick = session::togglePause)
             Spacer(Modifier.width(16.dp))
         }
         ToolButton("Open…", onClick = onOpen)

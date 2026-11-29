@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import atrium.app.AgentControl
 import atrium.engine.ChannelMode
 import atrium.engine.HeadTracker
 import atrium.engine.HeadTrackingStatus
@@ -35,9 +36,13 @@ import atrium.app.session.Session
 import atrium.app.ui.Wordmark
 import atrium.app.bearingLabel
 
-/** How the player looks and how the scene reaches you: appearance, ink, output, head tracking, volume, editor. */
+/**
+ * How the player looks and how the scene reaches you: appearance, ink, output, head tracking, volume, editor.
+ * Where the platform offers [control], the switch for it comes before the scene's own settings: it must
+ * be there with nothing playing.
+ */
 @Composable
-internal fun Settings(session: Session, look: Look, onEdit: () -> Unit) {
+internal fun Settings(session: Session, look: Look, control: AgentControl?, onEdit: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
         Box(Modifier.padding(top = 22.dp)) { Wordmark() }
         PaperText("Settings", 52, weight = FontWeight.Bold, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
@@ -57,6 +62,18 @@ internal fun Settings(session: Session, look: Look, onEdit: () -> Unit) {
 
         Section("Edit")
         Chip("Open the editor", selected = false, onClick = onEdit)
+
+        if (control != null) {
+            Section("Control")
+            Chip("Agent control", selected = control.port != null) { control.turn(control.port == null) }
+            Spacer(Modifier.height(10.dp))
+            PaperText(
+                control.failure ?: control.port?.let { "Listening on 127.0.0.1:$it. A program on this computer can see and drive the app." }
+                    ?: "Lets a program on this computer inspect, click and screenshot the app, and edit what plays. Off until switched on.",
+                13,
+                Muted,
+            )
+        }
 
         if (session.engine == null) {
             Spacer(Modifier.height(28.dp))
@@ -118,7 +135,7 @@ internal fun Settings(session: Session, look: Look, onEdit: () -> Unit) {
         PaperLevel(volume, onChange = { level ->
             held = level
             session.setVolume(level)
-        }, Modifier.fillMaxWidth())
+        }, name = "Volume", modifier = Modifier.fillMaxWidth())
 
         Spacer(Modifier.height(24.dp))
         val peak = session.telemetry?.peaksDb?.maxOrNull()

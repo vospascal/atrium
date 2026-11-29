@@ -14,6 +14,7 @@ mod api;
 mod catalog;
 mod command;
 mod commands;
+mod control;
 mod engine;
 mod head_tracking;
 mod history;
@@ -21,6 +22,8 @@ mod library;
 mod output;
 mod query;
 mod scenes;
+mod step;
+mod ui_control;
 
 pub use api::{
     AnalysisColumn, AnalysisScale, Band, Bout, Conditions, EditHistory, EmitterKind, EngineError,
@@ -35,11 +38,13 @@ pub use engine::lab::records::{
     LabCandidate, LabFader, LabLayer, LabMove, LabNote, LabPassage, LabRecording, LabRun,
     LabSetting, LabSettingKind, LabState, LabTrim, LabWaveform,
 };
-pub use engine::Engine;
+pub use engine::{Engine, OutputDevice};
 pub use head_tracking::{head_trackers, HeadTracker, HeadTrackingStatus};
 pub use library::{list_presets, Preset};
 pub use output::{ChannelMode, Output, RenderMode};
 pub use query::Query;
 pub use scenes::{list_places, list_scenes, PlaceChoice, SceneFile, SoundSummary};
+pub use step::Step;
+pub use ui_control::{UiControl, UiError};
 
 uniffi::setup_scaffolding!();

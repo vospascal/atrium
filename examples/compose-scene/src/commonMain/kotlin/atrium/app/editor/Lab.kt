@@ -412,6 +412,8 @@ private fun FaderRow(fader: LabFader, lab: LabBench) {
                 val decibels = ((QuietestDb + along * (LoudestDb - QuietestDb)) * 2).roundToInt() / 2f
                 lab.fader(fader.copy(levelDb = decibels))
             },
+            name = "${fader.layer.label} level",
+            range = QuietestDb..LoudestDb,
             modifier = Modifier.weight(1f),
             step = .5f / (LoudestDb - QuietestDb),
         )
@@ -422,8 +424,8 @@ private fun FaderRow(fader: LabFader, lab: LabBench) {
             modifier = Modifier.width(52.dp).clickable(role = Role.Button) { lab.fader(fader.copy(levelDb = 0f)) },
             singleLine = true,
         )
-        SmallChip("Solo", selected = fader.solo) { lab.fader(fader.copy(solo = !fader.solo)) }
-        SmallChip("Mute", selected = fader.mute) { lab.fader(fader.copy(mute = !fader.mute)) }
+        SmallChip("Solo", selected = fader.solo, name = "Solo ${fader.layer.label}") { lab.fader(fader.copy(solo = !fader.solo)) }
+        SmallChip("Mute", selected = fader.mute, name = "Mute ${fader.layer.label}") { lab.fader(fader.copy(mute = !fader.mute)) }
     }
 }
 
@@ -444,6 +446,8 @@ private fun Behaviour(lab: LabBench, state: LabState) {
             PaperLevel(
                 (setting.value - setting.low) / range,
                 onChange = { along -> lab.setting(setting.name, setting.low + along * range, setting.kind) },
+                name = setting.label,
+                range = setting.low..setting.high,
                 modifier = Modifier.weight(1f),
             )
             PaperText(((setting.value * 100).roundToInt() / 100f).toString(), 12, modifier = Modifier.width(52.dp), singleLine = true)

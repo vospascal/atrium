@@ -11,8 +11,8 @@
 #   pings   [-2.0, -0.5, 0.0] -> [-2.0, 1.5, 1.2]  ahead-left
 #   swoosh  [1.2, -2.6, 0.6] -> [1.2, -0.6, 1.8]  behind-right, higher
 # Heard beside the recipe all round:
-#   cargo run --release -- scenes/recipe-calm-2-spread.yaml --headphones
-#   cargo run --release -- scenes/recipe-calm-2.yaml --headphones
+#   cargo run --release -p atrium-cli -- play scenes/recipe-calm-2-spread.yaml --headphones
+#   cargo run --release -p atrium-cli -- play scenes/recipe-calm-2.yaml --headphones
 
 title: "recipe: Calm 2, spread"
 

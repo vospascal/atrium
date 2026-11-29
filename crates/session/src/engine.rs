@@ -46,8 +46,10 @@ use atrium_world::{Entity, EntityId, Place};
 
 use crate::api::{EngineError, Position, SceneDescription, SourceDescription};
 use crate::output::{playable_outputs, Output};
+use crate::ui_control::UiControl;
 
 use analysis::Analysis;
+pub use device::OutputDevice;
 use device::{Driving, OutputThread, RunningOutput};
 use edits::Edits;
 use undo::{SceneTrack, Version};
@@ -72,6 +74,15 @@ const MAX_BLOCK_FRAMES: usize = 8192;
 /// sounds, which fill voices from the first, reach it last.
 pub(crate) const AUDITION_SLOT: usize = MAX_SOURCES - 1;
 
+/// Whatever serves the session from outside while it plays (the control
+/// channel), kept so that it ends when the session does. It is held as
+/// whatever it is, since the module that serves depends on the session, and
+/// the session may not depend on that module back.
+pub(crate) struct Serving {
+    pub(crate) port: u16,
+    pub(crate) _server: Box<dyn Send>,
+}
+
 /// A loaded scene playing on the default output device, or, for a program
 /// that wants no device (the tests, a command line), stepped by the caller
 /// with [`Engine::stepped`] and [`Engine::advance`].
@@ -90,6 +101,8 @@ pub struct Engine {
     pub(crate) scene: Mutex<Live>,
     /// What this scene can play on the opened device.
     pub(crate) outputs: Mutex<Vec<Output>>,
+    /// What the output is: its device, rate and channels.
+    pub(crate) device: Mutex<OutputDevice>,
     /// Shared with head tracking, which steers the listener from its own
     /// thread; a new place puts a new ring in it.
     pub(crate) commands: Arc<Mutex<rtrb::Producer<Command>>>,
@@ -124,6 +137,10 @@ pub struct Engine {
     /// finishes and is put in its history before the next starts. Commands
     /// that change nothing a history keeps do not take it.
     pub(crate) execution: Mutex<()>,
+    /// The control channel, while it is on.
+    pub(crate) control: Mutex<Option<Serving>>,
+    /// Where the control channel sends `ui.*` requests: the app's handler.
+    pub(crate) ui_control: Mutex<Option<Arc<dyn UiControl>>>,
     /// How the sound is produced, kept when the scene is built again.
     driving: Driving,
     /// Dropped last; dropping it stops the audio.
@@ -158,6 +175,14 @@ impl Engine {
 }
 
 impl Engine {
+    /// Play `document`, a scene file already read and prepared by the caller
+    /// (for headphones, say: `SceneConfig::for_headphones`), on the default
+    /// sound device. [`Engine::new`] is this for a scene file as it is. Rust
+    /// only: the app plays scenes as they are.
+    pub fn on_device(document: SceneConfig) -> Result<Arc<Self>, EngineError> {
+        Self::start(document, Driving::Device)
+    }
+
     /// Play `document`, a scene file already read and prepared by the caller
     /// (its output, its seed), with no sound device: time stands still until
     /// [`Engine::advance`] renders some, at `sample_rate` Hz in blocks of
@@ -210,6 +235,7 @@ impl Engine {
         Ok(Arc::new(Self {
             scene: Mutex::new(live),
             outputs: Mutex::new(playing.outputs),
+            device: Mutex::new(playing.device),
             commands: Arc::new(Mutex::new(playing.commands)),
             telemetry: Mutex::new(playing.telemetry),
             analysis: Mutex::new(playing.analysis),
@@ -224,6 +250,8 @@ impl Engine {
             track: Mutex::new(track),
             unsaved: AtomicBool::new(false),
             execution: Mutex::new(()),
+            control: Mutex::new(None),
+            ui_control: Mutex::new(None),
             driving,
             output: Mutex::new(playing.output),
         }))
@@ -268,6 +296,7 @@ struct Playing {
     edits: Edits,
     analysis: Analysis,
     outputs: Vec<Output>,
+    device: OutputDevice,
     planner: Arc<Planner>,
     sounds: SoundBuilder,
     distance: DistanceModel,
@@ -313,14 +342,16 @@ impl Playing {
             yaw: built.scene.listener.yaw,
         };
         let planner = Arc::new(built.planner);
-        let (output, sample_rate, device_channels) = match driving {
+        let (output, sample_rate, device_channels, device_name) = match driving {
             Driving::Device => {
                 let output = OutputThread::start(built.scene, command_consumer)?;
                 let (sample_rate, device_channels) = (output.sample_rate, output.device_channels);
+                let device_name = output.device_name.clone();
                 (
                     RunningOutput::Device { _stream: output },
                     sample_rate,
                     device_channels,
+                    device_name,
                 )
             }
             Driving::Stepped {
@@ -342,6 +373,7 @@ impl Playing {
                     },
                     sample_rate,
                     device_channels,
+                    "stepped (no sound device)".to_owned(),
                 )
             }
         };
@@ -352,8 +384,17 @@ impl Playing {
             device_channels,
             document.normalization.full_scale_db_spl(),
         );
+        let device = OutputDevice {
+            name: device_name,
+            sample_rate,
+            channels: device_channels,
+            stepped: matches!(driving, Driving::Stepped { .. }),
+            channel_labels: built.channel_labels,
+            stages: built.pipeline_post,
+        };
         Ok(Self {
             outputs: playable_outputs(layout_channels, device_channels),
+            device,
             output,
             sample_rate,
             commands,

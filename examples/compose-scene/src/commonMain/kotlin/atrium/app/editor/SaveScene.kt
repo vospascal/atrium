@@ -40,6 +40,7 @@ import atrium.app.ui.Backdrop
 import atrium.app.ui.Foreground
 import atrium.app.ui.Hairline
 import atrium.app.ui.Muted
+import atrium.app.ui.node
 import atrium.app.ui.PaperText
 import atrium.app.session.Session
 import atrium.app.ui.Sheet
@@ -141,16 +142,18 @@ internal fun SaveAsDialog(scene: SceneFile, session: Session, onDone: () -> Unit
 
 /**
  * A button in a tool bar: a label in a thin frame. [strong] fills it, for the
- * one action a bar or a dialog is for.
+ * one action a bar or a dialog is for. [name] is what anything reading the window calls it
+ * where the label is a symbol or carries one ("❚❚  Pause", "−").
  */
 @Composable
-internal fun ToolButton(label: String, strong: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun ToolButton(label: String, strong: Boolean = false, enabled: Boolean = true, name: String? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(6.dp)
     val ink = if (enabled) Foreground else Hairline
     Box(
         Modifier.border(1.dp, ink, shape)
             .background(if (strong && enabled) Foreground else Backdrop, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .node(name = name)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         PaperText(label, 14, if (strong && enabled) Backdrop else ink, FontWeight.SemiBold, singleLine = true)

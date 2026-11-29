@@ -28,6 +28,7 @@ import atrium.app.ui.Foreground
 import atrium.app.ui.Muted
 import atrium.app.ui.PaperLevel
 import atrium.app.ui.PaperText
+import atrium.app.ui.node
 import atrium.app.ui.SmallChip
 import atrium.engine.Position
 import atrium.engine.SoundLayer
@@ -136,7 +137,7 @@ internal fun LayerInspector(session: Session, sound: SourceDescription, layer: S
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         LayerColors.forEach { color ->
             val chosen = swatchChosen(layer, color)
-            Canvas(Modifier.size(20.dp).clickable(role = Role.RadioButton) { session.colorLayer(sound, layer, color) }) {
+            Canvas(Modifier.size(20.dp).clickable(role = Role.RadioButton) { session.colorLayer(sound, layer, color) }.node(name = "Colour $color", selected = chosen)) {
                 drawCircle(parseColor(color), size.minDimension / 2f - if (chosen) 3.dp.toPx() else 1.dp.toPx())
                 if (chosen) drawCircle(ring, size.minDimension / 2f - .8.dp.toPx(), style = Stroke(1.4.dp.toPx()))
             }
@@ -188,14 +189,16 @@ private fun LayerFader(session: Session, sound: SourceDescription, layer: SoundL
         PaperText(label, 14, modifier = Modifier.weight(1f))
         PaperText(layerLevelLabel(layer.levelDb), 13, Muted)
         Spacer(Modifier.width(2.dp))
-        SmallChip("S", selected = layer.solo) { session.layer(sound, layer, layer.levelDb, !layer.solo, layer.mute) }
-        SmallChip("M", selected = layer.mute) { session.layer(sound, layer, layer.levelDb, layer.solo, !layer.mute) }
+        SmallChip("S", selected = layer.solo, name = "Solo $label") { session.layer(sound, layer, layer.levelDb, !layer.solo, layer.mute) }
+        SmallChip("M", selected = layer.mute, name = "Mute $label") { session.layer(sound, layer, layer.levelDb, layer.solo, !layer.mute) }
     }
     PaperLevel(
         layerFader(layer.levelDb),
         onChange = { session.layer(sound, layer, layerLevelAt(it), layer.solo, layer.mute) },
         // Half a dB an arrow press.
         step = .5f / (LoudestLayerDb - QuietestLayerDb),
+        name = "$label level",
+        range = QuietestLayerDb..LoudestLayerDb,
         modifier = Modifier.fillMaxWidth(),
     )
 }

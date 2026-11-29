@@ -132,6 +132,8 @@ internal fun WeatherPart(session: Session) {
                 onChange = { session.setWeather(weather.copy(windFrom = windFromAt(it))) },
                 // Five degrees an arrow press.
                 step = 5f / 360f,
+                name = "Wind from",
+                range = 0f..360f,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -246,7 +248,7 @@ internal fun Overview(session: Session, now: Double, modifier: Modifier = Modifi
             val hours = (0..3).map { hour ->
                 val x = size.width * hour / 3f
                 val label = text.measure("${(windowStart / 3600).toInt() + hour}:00", androidx.compose.ui.text.TextStyle(fontSize = 10.sp, color = muted))
-                label to (x - label.size.width / 2f).coerceIn(0f, size.width - label.size.width)
+                label to (x - label.size.width / 2f).coerceIn(0f, (size.width - label.size.width).coerceAtLeast(0f))
             }
             // The first and last hour first: in a narrow panel the ones between give way.
             val kept = labelsThatFit(hours.map { (label, at) -> at..(at + label.size.width) }, 6.dp.toPx(), listOf(0, 3, 1, 2))

@@ -6,7 +6,7 @@
 //! nothing when disabled.
 //!
 //! ```toml
-//! cargo run --features profiler -- scenes/default.yaml --profile perfetto
+//! cargo run --release -p atrium-cli --features profiler -- play scenes/default.yaml --profile perfetto
 //! ```
 //!
 //! # Usage

@@ -31,6 +31,7 @@ import atrium.app.ui.Highlight
 import atrium.app.ink.InkStill
 import atrium.app.ui.LevelBarsIcon
 import atrium.app.ui.Muted
+import atrium.app.ui.node
 import atrium.app.ui.PaperText
 import atrium.app.ui.PlayIcon
 import atrium.app.session.Session
@@ -60,6 +61,7 @@ private fun SceneRow(scene: SceneFile, session: Session, onClick: () -> Unit) {
         Modifier.fillMaxWidth()
             .background(if (active) Highlight else Backdrop)
             .clickable(role = Role.Button, onClick = onClick)
+            .node(id = scene.nodeId(), name = scene.title, selected = active)
             .padding(horizontal = 22.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

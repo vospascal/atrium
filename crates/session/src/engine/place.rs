@@ -74,6 +74,7 @@ impl Engine {
         *lock(&self.analysis) = playing.analysis;
         *edits = playing.edits;
         *lock(&self.outputs) = playing.outputs;
+        *lock(&self.device) = playing.device;
         *lock(&self.sounds) = playing.sounds;
         *lock(&self.planner) = playing.planner;
         self.placement.set(playing.listener);

@@ -38,6 +38,8 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import atrium.engine.SceneFile
@@ -50,6 +52,10 @@ import atrium.app.ui.Look
 import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.ui.PlayerTheme
+import atrium.app.ui.dark
+import atrium.app.ui.node
+import atrium.app.ui.nodeTheme
+import atrium.app.ui.panel
 import atrium.app.ui.ScrollArea
 import atrium.app.session.Session
 import atrium.app.ui.Splitter
@@ -67,8 +73,9 @@ import atrium.app.ink.inksFor
 internal fun Editor(open: SceneFile?, scenes: List<SceneFile>, sceneDirectory: String, session: Session, look: Look, workspace: Workspace, onBack: () -> Unit) {
     var opening by remember { mutableStateOf(false) }
     PlayerTheme(look.appearance) {
+        val dark = LocalPlayerColors.current.dark
         Box(
-            Modifier.fillMaxSize().background(Backdrop).onPreviewKeyEvent { event ->
+            Modifier.fillMaxSize().background(Backdrop).node(id = "screen.editor", kind = "screen").semantics { nodeTheme = if (dark) "dark" else "light" }.onPreviewKeyEvent { event ->
                 val command = event.isMetaPressed || event.isCtrlPressed
                 if (event.type != KeyEventType.KeyDown || !command || event.key != Key.O || opening) return@onPreviewKeyEvent false
                 opening = true
@@ -177,7 +184,7 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                         val list = if (panel == Panel.Map) Panel.Layers else panel
                         Row(Modifier.weight(1f)) {
                             if (workspace.leftShown) {
-                                Column(Modifier.width(workspace.leftWidth).fillMaxHeight()) {
+                                Column(Modifier.width(workspace.leftWidth).fillMaxHeight().panel("panel." + list.name.lowercase())) {
                                     PanelTabs(listOf(Panel.Layers, Panel.Library, Panel.History), list) { panel = it }
                                     Rule()
                                     ScrollArea(Modifier.weight(1f)) {
@@ -202,12 +209,12 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                                 EditorMap(session, strengths, selection, onSelection, carry, Modifier.weight(1f).fillMaxWidth())
                                 if (workspace.bottomShown) {
                                     Splitter(acrossWidth = false) { workspace.bottomHeight -= it }
-                                    BottomPanel(session, workspace, selection, onSelection, Modifier.fillMaxWidth().height(workspace.bottomHeight))
+                                    BottomPanel(session, workspace, selection, onSelection, Modifier.fillMaxWidth().height(workspace.bottomHeight).panel("panel.bottom"))
                                 }
                             }
                             if (workspace.rightShown) {
                                 Splitter(acrossWidth = true) { workspace.rightWidth -= it }
-                                ScrollArea(Modifier.width(workspace.rightWidth).fillMaxHeight()) {
+                                ScrollArea(Modifier.width(workspace.rightWidth).fillMaxHeight().panel("panel.inspector")) {
                                     Inspector(session, scene, selection, Modifier.fillMaxWidth())
                                 }
                             }
@@ -217,21 +224,21 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                         Rule()
                         when (panel) {
                             Panel.Layers -> {
-                                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                                Column(Modifier.weight(1f).panel("panel.layers").verticalScroll(rememberScrollState())) {
                                     Layers(session, strengths, selection, onSelection, folders, onTyping = { typing = it })
                                     Spacer(Modifier.height(24.dp))
                                 }
                                 Rule()
                                 LayerActions(canChange = chosen.isNotEmpty(), onNewFolder = newFolder, onAdd = { panel = Panel.Library }, onDuplicate = duplicateChosen, onPlayInStep = playInStepChosen, onDelete = deleteChosen)
                             }
-                            Panel.Library -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                            Panel.Library -> Column(Modifier.weight(1f).panel("panel.library").verticalScroll(rememberScrollState())) {
                                 Library(session, workspace, carry, onTyping = { typing = it }, onAdded = { id ->
                                     picked = Selection(setOf(id))
                                     panel = Panel.Map
                                 })
                                 Spacer(Modifier.height(24.dp))
                             }
-                            Panel.History -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                            Panel.History -> Column(Modifier.weight(1f).panel("panel.history").verticalScroll(rememberScrollState())) {
                                 HistoryPanel(session)
                             }
                             Panel.Map -> {
@@ -239,7 +246,7 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                                 Rule()
                                 Inspector(
                                     session, scene, selection,
-                                    Modifier.fillMaxWidth().heightIn(max = CompactInspector).verticalScroll(rememberScrollState()).padding(bottom = 18.dp),
+                                    Modifier.fillMaxWidth().heightIn(max = CompactInspector).panel("panel.inspector").verticalScroll(rememberScrollState()).padding(bottom = 18.dp),
                                 )
                             }
                         }
@@ -272,7 +279,7 @@ private fun PanelTabs(shown: List<Panel>, selected: Panel, onSelect: (Panel) -> 
                 if (entry == selected) Foreground else Muted,
                 if (entry == selected) FontWeight.Bold else FontWeight.Normal,
                 singleLine = true,
-                modifier = Modifier.weight(1f, fill = false).clickable(role = Role.Tab) { onSelect(entry) }.padding(horizontal = 9.dp, vertical = 4.dp),
+                modifier = Modifier.weight(1f, fill = false).clickable(role = Role.Tab) { onSelect(entry) }.semantics { this.selected = entry == selected }.padding(horizontal = 9.dp, vertical = 4.dp),
             )
         }
     }

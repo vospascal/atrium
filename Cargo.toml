@@ -15,7 +15,6 @@ name = "atrium"
 version = "0.1.0"
 edition = "2021"
 description = "Spatial audio engine with acoustic zone simulation"
-default-run = "atrium"
 
 [dependencies]
 atrium-analysis = { path = "crates/analysis" }
@@ -24,7 +23,6 @@ atrium-recipe = { path = "crates/recipe" }
 atrium-world = { path = "crates/world" }
 cpal = "0.15"
 rtrb = "0.3"
-tungstenite = "0.24"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
@@ -33,18 +31,13 @@ serde_yaml = "0.9"
 symphonia = { version = "0.5", features = ["mp3", "wav", "pcm", "aac", "ogg", "vorbis"] }
 sofar = "0.2.1"
 realfft = "3.5"
-atrium-tui = { path = "crates/tui", optional = true }
 
-# Profiling (optional, zero-cost when disabled)
+# Profiling spans (optional, zero-cost when disabled). The subscriber that
+# records them is the command line's (`atrium-cli play --profile`).
 tracing = { version = "0.1", optional = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"], optional = true }
-tracing-perfetto = { version = "0.1", optional = true }
-tracing-flame = { version = "0.2", optional = true }
 
 [features]
-default = ["tui"]
-tui = ["dep:atrium-tui"]
-profiler = ["dep:tracing", "dep:tracing-subscriber", "dep:tracing-perfetto", "dep:tracing-flame"]
+profiler = ["dep:tracing"]
 memprof = []
 
 # Optimize deps in debug mode (DSP crates like realfft are unusably slow unoptimized)

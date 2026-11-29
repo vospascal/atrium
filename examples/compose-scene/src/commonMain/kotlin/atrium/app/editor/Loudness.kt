@@ -15,11 +15,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import atrium.engine.LoudnessMap
 import atrium.engine.Position
 import atrium.app.ui.Backdrop
+import atrium.app.ui.dark
 import atrium.app.ui.Foreground
 import atrium.app.ui.LocalPlayerColors
 import atrium.app.ui.Muted
@@ -65,7 +65,6 @@ internal fun loudnessBand(db: Float, top: Float): Int? {
 internal fun loudnessColor(band: Int, dark: Boolean): Color =
     if (dark) LoudnessRamp[LoudnessBands - 1 - band] else LoudnessRamp[band]
 
-internal val PlayerColors.dark: Boolean get() = backdrop.luminance() < .5f
 
 /** How many points the layer asks for along the wider side of the map. */
 internal const val LoudnessPoints = 144

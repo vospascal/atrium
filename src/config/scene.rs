@@ -22,8 +22,10 @@ pub struct SceneConfig {
     /// dry: nothing reflects and nothing rings.
     #[serde(default, alias = "room", skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
-    /// Path to atrium definition file (e.g. "rooms/atrium_6x4.yaml").
-    /// The physical speaker room dimensions. Optional — defaults to environment dims.
+    /// Path to atrium definition file (e.g. "rooms/atrium_6x4.yaml"): the
+    /// physical speaker room's dimensions. Kept so scene files that name one
+    /// still read; nothing uses it since the page that drew the room (`web/`)
+    /// was deleted, and the speakers' places come from `speakers.positions`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atrium: Option<String>,
     pub listener: ListenerConfig,
@@ -384,15 +386,6 @@ fn default_spl_reference() -> f32 {
 }
 fn default_spl_threshold() -> f32 {
     20.0
-}
-
-/// Atrium geometry (loaded from `rooms/*.yaml` or inline).
-/// The physical speaker room — only dimensions, no acoustic properties.
-#[derive(Deserialize)]
-pub(super) struct AtriumConfig {
-    pub width: f32,
-    pub depth: f32,
-    pub height: f32,
 }
 
 /// Where a scene's air comes from: a file shared between scenes, or values

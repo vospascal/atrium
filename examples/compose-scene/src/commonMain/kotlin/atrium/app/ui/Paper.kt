@@ -32,10 +32,17 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import atrium.app.session.LocalGestures
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.sin
+import atrium.app.ScratchSettings
 import atrium.app.SettingsStore
 
 /**
@@ -97,6 +105,9 @@ internal val DarkPlayer = PlayerColors(
 
 internal val LocalPlayerColors = staticCompositionLocalOf { LightPlayer }
 
+/** Whether these colours are the dark ones. */
+internal val PlayerColors.dark: Boolean get() = backdrop.luminance() < .5f
+
 /** Light, dark, or whichever the system uses. */
 internal enum class Appearance { Auto, Light, Dark }
 
@@ -124,6 +135,10 @@ internal class Look(private val store: SettingsStore) {
             monochromeState.value = value
             store.write(MonochromeKey, value.toString())
         }
+
+    /** A look for a picture: [appearance] in place of the one chosen, the ink as chosen. It keeps nothing, so drawing with it changes no preference. */
+    fun pictured(appearance: Appearance): Look =
+        Look(ScratchSettings(mapOf(AppearanceKey to appearance.name, MonochromeKey to monochrome.toString())))
 
     private companion object {
         const val AppearanceKey = "appearance"
@@ -174,28 +189,38 @@ internal fun PaperText(
 @Composable
 internal fun Wordmark() = PaperText("ATRIUM", 20, weight = FontWeight.Bold, spacing = 3.5f)
 
-/** A choice chip: filled when [selected]. */
+/**
+ * A choice chip: filled when [selected]. Anything reading the window gets [label] as its name,
+ * or [name] where the label alone would not tell it from another chip's.
+ */
 @Composable
-internal fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Chip(label: String, selected: Boolean, name: String? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Box(
         Modifier.border(1.dp, if (selected) Foreground else Hairline, shape)
             .background(if (selected) Foreground else Backdrop, shape)
             .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.selected = selected }
+            .node(name = name)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         PaperText(label, 14, if (selected) Backdrop else Foreground)
     }
 }
 
-/** A compact choice chip, for a bar of small actions: filled when [selected], faint when not [enabled]. */
+/**
+ * A compact choice chip, for a bar of small actions: filled when [selected], faint when not [enabled].
+ * [name] says which one it is where the label alone does not (the S and M of each layer).
+ */
 @Composable
-internal fun SmallChip(label: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun SmallChip(label: String, selected: Boolean = false, enabled: Boolean = true, name: String? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Box(
         Modifier.border(1.dp, if (selected) Foreground else Hairline, shape)
             .background(if (selected) Foreground else Backdrop, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { this.selected = selected }
+            .node(name = name)
             .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
         PaperText(label, 12, when {
@@ -210,9 +235,19 @@ internal fun SmallChip(label: String, selected: Boolean = false, enabled: Boolea
  * A thin 0–1 level on paper: tap or drag to set it. Once pressed it takes the
  * arrow keys, moving by [step] a press and ten times that with Shift. A drag, or an
  * arrow key held down, is one [Gestures] gesture, so what it edits is one undo step.
+ * It is told to anything reading the window as a slider called [name] (it starts with the
+ * label beside it), whose value is [value] across [range], the numbers the label shows,
+ * and which can be set without dragging.
  */
 @Composable
-internal fun PaperLevel(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier, step: Float = .01f) {
+internal fun PaperLevel(
+    value: Float,
+    onChange: (Float) -> Unit,
+    name: String,
+    modifier: Modifier = Modifier,
+    step: Float = .01f,
+    range: ClosedFloatingPointRange<Float> = 0f..1f,
+) {
     val change = rememberUpdatedState(onChange)
     val now = rememberUpdatedState(value)
     val gestures = LocalGestures.current
@@ -221,6 +256,16 @@ internal fun PaperLevel(value: Float, onChange: (Float) -> Unit, modifier: Modif
     val fill = Foreground
     Box(
         modifier.height(28.dp)
+            .semantics {
+                contentDescription = name
+                progressBarRangeInfo = ProgressBarRangeInfo(range.start + value.coerceIn(0f, 1f) * (range.endInclusive - range.start), range)
+                setProgress { wanted ->
+                    gestures.begin()
+                    change.value(((wanted - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f))
+                    gestures.end()
+                    true
+                }
+            }
             .keyboardSlider(focus) { steps -> change.value((now.value + steps * step).coerceIn(0f, 1f)) }
             .pointerInput(Unit) {
                 // A tap is a gesture of its own; so is each drag, from its start to its end.

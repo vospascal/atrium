@@ -15,6 +15,7 @@ import atrium.engine.EditHistory
 import atrium.app.ui.Foreground
 import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
+import atrium.app.ui.node
 import atrium.app.session.Session
 import atrium.app.ui.listRow
 
@@ -40,6 +41,8 @@ internal fun HistoryPanel(session: Session) {
                 Modifier.fillMaxWidth()
                     .listRow(index, selected = index == line.current)
                     .clickable(role = Role.Button) { session.travelTo(index) }
+                    // The same step can be taken twice ("Sound level · Frogs"), so the number is in the name.
+                    .node(id = "history.$index", name = "$label (step $index)", selected = index == line.current)
                     .padding(horizontal = 18.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

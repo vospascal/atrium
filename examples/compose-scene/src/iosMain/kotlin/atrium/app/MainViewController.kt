@@ -1,5 +1,6 @@
 package atrium.app
 
+import androidx.compose.runtime.remember
 import androidx.compose.ui.window.ComposeUIViewController
 import platform.UIKit.UIViewController
 
@@ -8,4 +9,4 @@ import platform.UIKit.UIViewController
  * file resolve against the process working directory.
  */
 fun MainViewController(sceneDirectory: String): UIViewController =
-    ComposeUIViewController { AtriumApp(sceneDirectory) }
+    ComposeUIViewController { AtriumApp(remember { AppState(platformSettings(), sceneDirectory) }) }

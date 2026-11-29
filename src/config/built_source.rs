@@ -34,7 +34,7 @@ pub(super) fn source_color(entity: &Entity, slot: usize) -> String {
 }
 
 /// What building a source learned about it: what a UI's scene description
-/// and the browser's scene JSON are made from.
+/// is made from.
 pub(super) struct SourceMeta {
     pub(super) id: String,
     /// Its takes, in the order telemetry counts them.
@@ -48,19 +48,15 @@ pub(super) struct SourceMeta {
     pub(super) color: String,
     pub(super) spl: f32,
     pub(super) ref_dist: f32,
-    pub(super) amplitude: f32,
-    pub(super) audible_radius: f32,
     /// Width (degrees) and level behind (dB) it radiates with.
     pub(super) width: f32,
     pub(super) behind: f32,
-    pub(super) directivity_alpha: f32,
     pub(super) spread: f32,
     /// The arc it arrives from when ambient (degrees, 360 all round).
     pub(super) arc: f32,
     pub(super) position: [f32; 3],
     pub(super) orbit_radius: f32,
     pub(super) orbit_speed: f32,
-    pub(super) synth_kind: Option<String>,
     pub(super) emitter_kind: EmitterKind,
     /// Its layers as mixed and placed; none for a sound that is one stream.
     pub(super) layers: Vec<super::description::LayerDescription>,
@@ -83,8 +79,6 @@ pub(super) struct BuiltSource {
     pub ref_dist: f32,
     /// Free-field audible radius (m) at the hearing threshold.
     pub audible_radius: f32,
-    /// Directivity polar coefficient (1.0 omni, 0.5 cardioid, …).
-    pub directivity_alpha: f32,
     /// Its takes and rests, for the plan; `None` for a sound that sounds all
     /// the time.
     pub rhythm: Option<Rhythm>,
@@ -195,7 +189,6 @@ pub(super) fn build_one_source(
         amplitude,
         ref_dist,
         audible_radius,
-        directivity_alpha: pattern.alpha(),
         rhythm,
         follows: Vec::new(),
     })
@@ -308,7 +301,6 @@ pub(super) fn build_one_synth_source(
         amplitude,
         ref_dist,
         audible_radius,
-        directivity_alpha: pattern.alpha(),
         rhythm,
         follows: Vec::new(),
     })

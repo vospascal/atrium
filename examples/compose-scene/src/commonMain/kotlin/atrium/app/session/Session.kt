@@ -40,10 +40,11 @@ import atrium.app.SettingsStore
  * The one engine the app runs, shared by the player and the editor.
  *
  * Screens read its state and call [play], [stop] or the running [engine];
- * [RunSession] starts and closes engines to match.
+ * [RunSession] starts and closes engines to match. With [silent], every engine is
+ * set to volume 0 as soon as it starts, for a run an agent drives while nobody listens.
  */
 @Stable
-internal class Session(private val store: SettingsStore) {
+internal class Session(private val store: SettingsStore, internal val silent: Boolean = false) {
     /** The scene asked for; a new request restarts even the same scene. */
     var request by mutableStateOf<PlayRequest?>(null)
         private set
@@ -644,6 +645,19 @@ internal class Session(private val store: SettingsStore) {
             // A step that changed the place built the scene again, on the device as it is now.
             outputs = running.outputs()
         }
+    }
+
+    /**
+     * Take over what the engine says now: its steps, whether the scene is unsaved, its weather and what it
+     * holds. The panels do this after their own edits; this is for an edit made another way (a program
+     * driving the engine over the control channel), which the panels would not otherwise see. It waits
+     * while the hand is dragging something, as the description stands still then on purpose.
+     */
+    fun syncWithEngine() {
+        val running = engine ?: return
+        if (gestures.isOpen) return
+        refresh(running)
+        weather = running.weather()
     }
 
     /** A drag has ended: take over where the engine now says the scene's sounds were placed. */

@@ -25,15 +25,27 @@ impl Provenance {
     /// directory's checkout.
     pub fn of(scene_path: &str) -> std::io::Result<Self> {
         let bytes = std::fs::read(scene_path)?;
+        Ok(Self::new(scene_path, &bytes))
+    }
+
+    /// The provenance of a capture of a live session, which has no scene file
+    /// to name: its scene as the session holds it now, edits included
+    /// (`scene_text`, as a saved scene file would read), under the path
+    /// `live session`.
+    pub fn of_session(scene_text: &str) -> Self {
+        Self::new("live session", scene_text.as_bytes())
+    }
+
+    fn new(scene_path: &str, scene: &[u8]) -> Self {
         let commit = git(&["rev-parse", "HEAD"]).map(|out| out.trim().to_owned());
         let dirty =
             git(&["status", "--porcelain", "--untracked-files=no"]).map(|out| !out.is_empty());
-        Ok(Self {
+        Self {
             scene_path: scene_path.to_owned(),
-            scene_hash: format!("{:016x}", fnv1a_64(&bytes)),
+            scene_hash: format!("{:016x}", fnv1a_64(scene)),
             commit,
             dirty,
-        })
+        }
     }
 }
 

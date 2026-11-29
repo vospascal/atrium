@@ -346,6 +346,89 @@ fn audio_callback_never_touches_the_heap() {
     );
 }
 
+/// A capture is running while the scene plays: a thread of its own takes every
+/// block off the output tap as it appears and keeps it, as the session's
+/// recording does (`atrium-session`, `Engine::start_recording`). The audio
+/// thread writes the tap as it always did, so it must still never touch the
+/// heap, with commands arriving, and what the capture holds must be what the
+/// callbacks rendered, sample for sample, with no block dropped.
+#[test]
+fn a_capture_in_progress_never_makes_the_audio_thread_touch_the_heap() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    const CALLBACKS: usize = 400;
+    let (mut scene, channels) = open_scene("scenes/default.yaml", None);
+    let (mut producer, mut consumer) = rtrb::RingBuffer::<Command>::new(16);
+    let (telemetry_producer, mut telemetry_consumer) = rtrb::RingBuffer::<TelemetryFrame>::new(8);
+    scene.telemetry_out = Some(telemetry_producer);
+    // Room for the whole run, as the session's tap holds seconds: nothing may
+    // be dropped for want of room.
+    let (tap, mut reader) = output_tap(channels, (CALLBACKS + 8) * FRAMES_PER_CALLBACK);
+    scene.output_tap = Some(tap);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let capturing = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut captured = Vec::new();
+            let mut block = Vec::new();
+            let mut next_clock_sample = None;
+            let mut gaps = 0u64;
+            loop {
+                let finished = stop.load(Ordering::Acquire);
+                while let Some(tapped) = reader.next_block(&mut block) {
+                    if let Some(expected) = next_clock_sample {
+                        gaps += tapped.clock_sample.saturating_sub(expected);
+                    }
+                    next_clock_sample = Some(tapped.clock_sample + tapped.frames as u64);
+                    captured.extend_from_slice(&block);
+                }
+                if finished {
+                    return (captured, gaps);
+                }
+                std::thread::sleep(std::time::Duration::from_micros(500));
+            }
+        })
+    };
+
+    let mut output = vec![0.0f32; FRAMES_PER_CALLBACK * channels];
+    let mut rendered = Vec::with_capacity(CALLBACKS * output.len());
+    let mut heap_operations = 0;
+    let mut origins = Vec::new();
+    for callback in 0..CALLBACKS {
+        push_live_commands(&mut producer, callback);
+        let (operations, first) =
+            heap_operations_during(&mut scene, &mut consumer, &mut output, channels, 1);
+        heap_operations += operations;
+        if origins.is_empty() {
+            origins = first;
+        }
+        rendered.extend_from_slice(&output);
+        while telemetry_consumer.pop().is_ok() {}
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    stop.store(true, Ordering::Release);
+    let (captured, gaps) = capturing.join().expect("the capture thread finishes");
+
+    assert_eq!(
+        heap_operations,
+        0,
+        "{heap_operations} heap operations in {CALLBACKS} callbacks with a capture running\n{}",
+        origins.join("\n")
+    );
+    assert_eq!(gaps, 0, "the capture lost frames");
+    assert_eq!(
+        captured.len(),
+        rendered.len(),
+        "the capture holds every frame"
+    );
+    assert!(
+        captured == rendered,
+        "the capture is what the callbacks rendered"
+    );
+}
+
 /// The generator lab's voice: three candidates in step, switched with a
 /// fade, every wrap and replay putting back the soft wind's state at the
 /// cue. A loop of half a second wraps every 47 callbacks; between callbacks

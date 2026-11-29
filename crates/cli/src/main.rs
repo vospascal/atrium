@@ -2,8 +2,15 @@
 //! `README.md` beside this crate.
 
 mod analyse;
+mod play;
 mod reference;
 mod run;
+mod send;
+
+#[cfg(feature = "memprof")]
+#[global_allocator]
+static ALLOC: atrium::engine::memprof::TrackingAllocator =
+    atrium::engine::memprof::TrackingAllocator;
 
 const USAGE: &str = "\
 usage: atrium-cli <command> [options]
@@ -12,6 +19,10 @@ usage: atrium-cli <command> [options]
                               what it does; those matching the filter, if one is given
   describe <id> [--json]      one command or query in full: its documentation, the JSON Schema
                               of its parameters, an example
+  play [scene.yaml] [options] a scene on the sound device, until Ctrl+C: headphones, a head
+                              tracker, a terminal dashboard, and `--control <port>`, which lets a
+                              program drive the playing session
+  send [--port <p>] '<json>'  requests to a playing session's control channel, replies as JSON lines
   run <scene.yaml> [options]  a headless session of the scene: send commands, ask queries,
                               move time on, render to a file, analyse it
   analyse <file>... [options] analyse recordings and renders, or compare them
@@ -25,6 +36,8 @@ fn main() {
     let code = match arguments.first().map(String::as_str) {
         Some("commands") => reference::commands(rest),
         Some("describe") => reference::describe(rest),
+        Some("play") => play::main(rest),
+        Some("send") => send::main(rest),
         Some("run") => run::main(rest),
         Some("analyse") => analyse::main(rest),
         Some("--help" | "-h" | "help") => {

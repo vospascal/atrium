@@ -8,8 +8,9 @@ the decisions at the end are open. The "Idea pool" is the wider list to pick fro
 A clickable mockup of the editor, drawn and not live:
 <https://claude.ai/artifact/4duK9knzgyQkuufEqZFpjn>
 
-The React page in `web/` and the WebSocket server are still in the repository. They are not
-part of this plan, and whether they stay is undecided.
+The React page that used to be in `web/` and the WebSocket server it spoke to were deleted
+(2026-11-29, command-layer plan phase 5). A running session is now driven through the control
+channel (`crates/session/README.md`, "Control channel").
 
 ## What the UI is for
 
@@ -242,7 +243,7 @@ Endel and brain.fm. None of this is first.
   hour.
 - **Music in space**, which YouTube calls 8D audio: a track that circles the listener on
   headphones. The engine has the core of it: a sound that orbits the listener, the
-  headphone render mode, and head tracking in the engine binary. Two things are missing
+  headphone render mode, and head tracking. Two things are missing
   for music. A stereo file is mixed down to one point, so a track loses its width. And the
   better form needs stems: each instrument is its own sound with its own place and
   movement, composed as a piece.

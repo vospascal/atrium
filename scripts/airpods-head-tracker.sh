@@ -1,7 +1,7 @@
 #!/bin/sh
 # AirPods head tracker → OpenTrack UDP on 127.0.0.1:4242.
 # Normally started for you by the engine:
-#   cargo run --release -- --head-tracking=airpods scenes/frog.yaml
+#   cargo run --release -p atrium-cli -- play --head-tracking=airpods scenes/frog.yaml
 # Run it by hand only to build it or check the sensor (probe / rebuild below).
 #
 # Works with any Apple headphones that have head tracking (AirPods Pro, AirPods

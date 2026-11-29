@@ -45,4 +45,8 @@ internal class RecordingEngine(var scene: SceneDescription) : Engine(NoHandle) {
     override fun unsaved() = calls.isNotEmpty()
 
     override fun scene() = scene
+
+    override fun sceneTime() = 0f
+
+    override fun conditions(from: Float, to: Float, steps: UInt) = emptyList<atrium.engine.Conditions>()
 }

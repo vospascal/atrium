@@ -1,6 +1,6 @@
 # Command layer, CLI and MCP: plan
 
-Status: proposed 2026-11-29; phases 1 to 4 built (see "Phase 1, as built", "Phase 3 (Rust), as built", "Phase 3 (Kotlin), as built", "Phase 4, as built"). Goal (Pascal): faster development and feedback on
+Status: proposed 2026-11-29; phases 1 to 5 built (see "Phase 1, as built", "Phase 3 (Rust), as built", "Phase 3 (Kotlin), as built", "Phase 4, as built", "Phase 5 (Rust), as built", "Phase 5 (Kotlin), as built"). Goal (Pascal): faster development and feedback on
 the current solution. Claude and Pascal can drive, test and hear the same engine from the app,
 a terminal and an agent, so a change is tried and measured in minutes, not described in words.
 
@@ -27,9 +27,9 @@ the engine plays and analyse it.
   cannot reach, and cannot apply edits.
 - Parameters are keyed by `slot: u16`, which can change after `set_place` or undo; stable
   entity names already exist in `atrium_world`.
-- Legacy: `src/main.rs` + `src/server` (WebSocket on 3333, raw `Command`s, no document, no
-  undo) and `web/` (a React page speaking it). `SetSynthParam` has an audio-thread handler and
-  no sender.
+- Legacy (deleted in phase 5): `src/main.rs` + `src/server` (WebSocket on 3333, raw `Command`s,
+  no document, no undo) and `web/` (a React page speaking it). `SetSynthParam` has an audio-thread
+  handler and no sender.
 
 ## Shape
 
@@ -255,13 +255,163 @@ Moving code and changing behaviour are separate phases (Craft standard rule 8).
 - **Left**: no MCP and no control channel (phases 5 and 6); a pause does not pause `--turn`; the
   sidecar lists options, not steps; `--start` is held to 32 bits; query answers have no schema.
 
+### Phase 5 (Rust), as built
+
+The Rust half: the control channel in `crates/session`, a terminal player and a client in
+`crates/cli`, and the old path deleted. The Kotlin half (`ui.*` in the app) is the next agent's.
+The protocol is documented where the code is, `crates/session/README.md` ("Control channel").
+
+- **The server** is `crates/session/src/control/`. `Engine::start_control(port, read_root,
+  write_root) -> port`, `stop_control()` and `set_ui_control(handler)` are exported to Kotlin;
+  JSON lines over TCP on `127.0.0.1`, off until started. Methods: `engine.execute`,
+  `engine.execute_merged`, `engine.script`, `engine.query`, `engine.commands`, `capture`, `ui.*`.
+  Limits: a line 16 MiB (error reply, connection closed), the eighth line that is not JSON closes
+  the connection, 16 connections, a request answered in 60 s or `timeout` (a capture gets its own
+  length on top; each request runs on its own thread). Roots: a read root and a write root, by
+  default the repository and its `target/`; every command that names a file, a capture's `path`
+  and a `path` in a `ui.*` request are checked (links followed, whole folder names), through a
+  `match` over `Command` with no catch-all.
+- **Shared with the CLI:** `Step` (`step.rs`, exported) reads `{"command"…}`, `{"query"…}` and
+  `{"advance": s}`; `--cmd`, `--query`, `--script` and `engine.script` are one reader now, and the
+  CLI's copy of it is deleted. A new query, `output.device` (`OutputDevice`: name, rate, channels,
+  stepped or not, channel labels, the stages after the render mode), which `play --ui` and an agent
+  needing the rate both read. `Engine::on_device(document)` plays a prepared scene (headphones)
+  on the device, as `Engine::stepped` does without one.
+- **Capture** reads the output tap, the copy of each finished block that the live analysis reads;
+  the audio thread is unchanged. `Analysis::drain`, the one place blocks are taken, feeds a
+  `Recording` as well, so a capture on a stepped session (which advances itself, in pieces of whole
+  blocks) and on the device are one path. It writes a float WAV and the render's sidecar with
+  `"kind": "capture"` (`atrium::offline::write_capture_files`, `CaptureFacts`,
+  `Provenance::of_session`, `Rendered::after_gain`), and answers with the path, each channel's peak
+  and RMS and the analyser's `summary`, calibrated and corrected for the master volume.
+- **Foreign trait:** `#[uniffi::export(with_foreign)] pub trait UiControl: Send + Sync { fn
+  handle(&self, method: String, params_json: String) -> Result<String, EngineError>; }`
+  generates and links with OxiKT 1.4: Kotlin gets `interface UiControl` (and `UiControlImpl`),
+  `Engine.setUiControl(handler: UiControl?)`, `Engine.startControl(port: UShort, readRoot: String?,
+  writeRoot: String?): UShort`. The trait's error is its own `UiError::Failed { reason }` (Kotlin
+  `UiException.Failed(reason)`): `EngineError` is a flat error, which cannot be lifted back from
+  Kotlin, and made Rust panic when a handler threw it (found by calling a Kotlin handler from
+  the JVM, below).
+- **`atrium-cli play`** replaces `src/main.rs`' player: `--headphones`, `--head-tracking[=…]`,
+  `--ui`, `--profile fmt|perfetto|flame` (features `tui` on by default, `profiler`, `memprof`),
+  and `--control <port>` with `--control-read-root` and `--control-write-root`. **`atrium-cli send`**
+  is the client. `src/main.rs`, `src/server/`, `web/`, the scene JSON they sent
+  (`config/scene_json.rs`, `BuildResult::scene_json`), `telemetry_to_json`, `AtriumConfig` and
+  four `SourceMeta` fields only that JSON used, and the `tungstenite`, `atrium-tui`,
+  `tracing-subscriber`, `tracing-perfetto` and `tracing-flame` dependencies of the root crate are
+  deleted (the last four moved to the CLI); the docs say `cargo run --release -p atrium-cli --
+  play …`.
+- **What the Kotlin side answers (`ui.*`)**, proposed, for the next agent. `handle(method,
+  paramsJson)` is called on a server thread: marshal to the UI thread and wait. `paramsJson` is
+  the request's `params` object plus `read_root` and `write_root`; a `path` in it is already
+  checked and absolute. Answer with JSON text; fail with `UiException.Failed(reason)` (a reason
+  an agent can act on: name the candidates when a target is unknown or ambiguous). Rects are in
+  dp from the window's top left. Run it with no audio (an engine from `Engine.newScene`, volume
+  0) and a preferences folder override, as the Craft apps' screenshot runs do.
+  - `ui.screenshot {path?, width?, height?, theme?}` renders the current screen offscreen
+    (`ImageComposeScene`) to a PNG: `path` defaults to
+    `<write_root>/screenshots/screenshot-<unix>-<n>.png`; `width` and `height` default to the
+    window's; `theme` is `light` or `dark` and defaults to the app's. Replies `{"path", "width",
+    "height", "scale", "theme"}`.
+  - `ui.inspect {panel?}` is the accessibility tree as data, so a click needs no pixel
+    guessing: `{"window": {"width", "height", "scale"}, "theme", "panel": "<id>"|null, "focus":
+    "<node id>"|null, "nodes": [{"id": "layers.row.frogs", "role": "button|switch|slider|row|
+    text|field|map|pin", "name": "Mute Frogs", "enabled": true, "state": {"selected": false,
+    "muted": false, "value": 50.0}, "rect": {"x", "y", "width", "height"}, "actions": ["click",
+    "focus", "drag"]}]}`. Names start with the visible label and are unique ("Mute Rain"); the
+    map publishes each pin as a node with its sound's id in `id`; `panel` limits it to one panel
+    (panels have ids, idea 10 of `ui-lessons-from-craft.md`).
+  - `ui.click {target?, x?, y?, button?}` presses the node whose `id` or exact `name` is
+    `target`, or the point `x`, `y`: `{"clicked": "<node id>"|null, "x", "y"}`. A target that
+    is missing, ambiguous or disabled fails and says why.
+  - `ui.key {key, modifiers?}` sends a key as the focused control receives it: `key` is a
+    name (`Escape`, `Enter`, `Space`, `ArrowLeft`, `a`, `1`), `modifiers` a list from `meta`,
+    `shift`, `alt`, `ctrl`: `{"key", "modifiers", "handled": true}`.
+  - Worth adding with them, same conventions: `ui.type {text}` into the focused field,
+    `ui.drag {from, to}` (a target or a point each), and `ui.scroll {target?, x?, y?, dx, dy}`.
+- **Left**: no MCP (phase 6); a capture is held in memory (600 s at most); the master volume is
+  read when a capture ends; a paused scene cannot be captured; no authentication beyond
+  `127.0.0.1` and the roots; (the app starts the channel since "Phase 5 (Kotlin)", below).
+
+### Phase 5 (Kotlin), as built
+
+The app answers `ui.*`; `examples/compose-scene/README.md` ("Control channel (desktop)") is the user-facing
+description, this is what was decided and found. Desktop only; the iOS app has no switch and no `ui.*`
+(`AgentControl` is null there).
+
+- **Turning it on and keeping it attached**: `--control <port>`, `ATRIUM_CONTROL_PORT` or Settings →
+  Agent control (`LaunchOptions`, `Main.kt`); it prints `Control channel: 127.0.0.1:<port>` to stderr.
+  `ATRIUM_SILENT=1` (volume 0 right after each engine starts) and `ATRIUM_PREFERENCES_DIR` (settings in a
+  file there) are for runs nobody listens to. The server is a field of an `Engine` and the app builds a new
+  engine for every scene, so `ControlChannel` (`AgentControl`, called from `RunSession` where an engine
+  starts and before it closes) stops the server on the engine that goes and starts it on the one that comes,
+  on the port the first start bound. With no scene playing it serves from a **standby**: an empty listening
+  session, silent because nothing is in it, closed when a scene starts. Chosen over leaving the server on
+  the last engine because the player's pause closes the engine and the app could then not be reached to
+  click back into a scene. Cost: an open sound device while idle, and `engine.*` is about the empty scene.
+  Rebinding the same port straight after `stopControl` worked every time (a test and the running app).
+- **Edits over the channel reach the panels**: `engine.execute` changes the engine, not the panels, which
+  read it only after their own edits. `Session.syncWithEngine` (history, unsaved, weather, description) runs
+  four times a second from `RunSession`, not while a gesture is open, and before every `ui.*` read, so a
+  screenshot after `sound.level` shows the new level. Not covered: the ears show `Session.mix`, the app's
+  own mutes, so `sound.mute` over the channel is not drawn on them.
+- **`ui.inspect`** reads the window's merged Compose semantics (`ComposeWindow.semanticsOwners`, a
+  tooling API), plus semantics the app adds where a canvas draws (`ui/Accessibility.kt`: `Modifier.node`,
+  `Modifier.panel`, kinds `map`, `pin`, `row`, `panel`, `screen`). The map's pins (sounds by id, placed
+  layers, the listener) are zero-draw nodes laid over the canvas, so a click at a node's centre is
+  hit-tested by the map as a person's is. Layer rows, folders, ears, fold triangles, the bar's icons, panel
+  toggles, chips, tabs, sliders (`PaperLevel` now takes a required name and a range), colour swatches and
+  history rows were given ids and names. Ids are test tags or role + name slug, made unique with a number;
+  a name is a content description or the text. Names are not hidden when they clash: a test holds that
+  no control of the editor is nameless and none shares a name inside its role. The one shared name is a
+  sound's pin and its layers row (the brief names both after the sound), so `ui.click` takes a `role` or
+  the id. Nodes drawn nowhere are not listed. `focus` is the focused node or the nearest listed ancestor,
+  and is often null on a canvas.
+- **`ui.screenshot`**: no size, scale or other theme: the window itself (`SkiaLayer.screenshot()`, drawn
+  again from the live layer, true to what is on screen). With a size, scale or theme: an
+  `ImageComposeScene` of `AtriumScreens` over the same `Session` and a throwaway `Look`
+  (`Look.pictured`), which has the engine state, layout, ink and mode but not the screens' own local
+  state (player tab, selected sound, dialogs). The brief's "render the live window offscreen" is only
+  possible for the first; Compose Desktop has no public way to render the window at another size.
+- **`ui.click`, `ui.drag`, `ui.scroll`, `ui.key`, `ui.type`**: AWT events given to Skiko's heavyweight
+  canvas (`HardwareLayer`) inside the window's `SkiaLayer`, not to the layer's Swing component: `SkiaLayer`
+  forwards `addMouseListener` and the others to the canvas, so events given to the layer are never heard
+  (found when the first click did nothing). So hit-testing, gestures and focus are exercised, and neither
+  the real pointer nor window focus is needed. A drag moves in steps of at most 4 dp: a drag starts where
+  the pointer crosses the touch slop, and one long first step grabbed the ground instead of the pin
+  (found by the test). `handled` for a key is `isConsumed` on the pressed event (⌘Z answered `true` in the
+  running app and undid the step). The window is made to draw three frames after any input.
+- **Found on the way**: the timeline overview crashed when drawn narrower than its hour labels (a window
+  900 dp wide with all three panels); fixed with a clamp, test `theEditorIsDrawnAtTheNarrowestWideLayout`.
+  At that width the editor's centre column is cramped (the Loudness button and the zoom buttons overlap
+  in `offscreen-light.png`); not changed.
+- **Tests**: JVM 220 → 245, iOS simulator 203 (unchanged, compiles and passes). `AppControlTest` drives a
+  scene drawn without a window (`SceneSurface`, a `UiSurface` over `ImageComposeScene`; the same
+  semantics, pointer and key paths minus the AWT hop) over a recording engine: pins by id, rows and ears,
+  names, panels, theme, a click on an ear sending `SoundMute`, a click on a pin selecting its row, a drag
+  as one gesture, ⌘Z sending `EditUndo`, screenshots at the window's size and at another size and theme,
+  default path. `ControlChannelTest` puts a real engine's server (an empty listening session, silent) on a
+  real socket with the handler behind it, and moves it to a second engine on the same port. `PlainTest`:
+  targets, ids, JSON, keys, launch options. The AWT hop to the real window is covered only by the
+  end-to-end run below.
+- **End to end** (`ATRIUM_CONTROL_PORT=0 ATRIUM_SILENT=1 ATRIUM_PREFERENCES_DIR=<scratch> ./gradlew run`,
+  `atrium-cli send` from another shell): `ui.inspect` of the player (14 nodes), `ui.screenshot` of
+  the window (dark, 440 × 872 dp at scale 2), Scenes → scroll → click `scene.frog`, `engine.query
+  scene.describe` on the new engine (same port), Settings → Open the editor → click pin `frogs`,
+  `engine.execute sound.level 50` and a screenshot with the inspector at 50 dB, `ui.key` ⌘Z
+  (`handled: true`, `edit.history` undoable `["Sound level · Frogs"]` → redoable), `capture` of 2 s
+  (master volume 0, RMS 0 on both channels), `ui.drag` (one step "Move sound · Frogs"), a click on
+  "Mute Frogs".
+- **Left**: the player's 3D map has no nodes (its pins carry no sound id); some canvases are nameless
+  buttons (take chance steps, two-handle ranges, timeline and track lanes); no MCP (phase 6).
+
 Phases 1–3 are the foundation; 4 was useful the day it landed; 5 changes how we work most;
 6 is thin once 5 exists; 7 needs only 1 and the analyser.
 
 ## Decisions (Pascal, 2026-11-29)
 
 1. **The WebSocket server (`src/server`, the server part of `src/main.rs`) and `web/` are
-   deleted in phase 5**, when the control channel replaces them. Agreed.
+   deleted in phase 5**, when the control channel replaces them. Agreed; done.
 2. **No intermediate layer: one typed `Command` enum** for Kotlin and JSON alike (above),
    instead of ~70 typed wrappers over a JSON registry. Pascal: "no intermediate solutions, I
    want to architect it good from the get go."
@@ -274,7 +424,7 @@ Phases 1–3 are the foundation; 4 was useful the day it landed; 5 changes how w
 
 ## Not in this plan
 
-Screenshots of the Compose app (the Kotlin side would have to offer them; later), a plugin
+A plugin
 interface, a skill prompt bundled with the MCP server, Photoshop-style adjustment layers and
 linked recipe instances (ideas from PhotoCraft, for later), SoundCraft-style automation lanes
 for the timeline mode (later).

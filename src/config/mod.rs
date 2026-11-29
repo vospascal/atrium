@@ -20,7 +20,6 @@ mod parse;
 mod presets;
 mod scene;
 mod scene_file;
-mod scene_json;
 mod sound_builder;
 mod source;
 mod synth;

@@ -1,0 +1,134 @@
+//! What needs the server's own limits shortened, or its insides: a request
+//! that never returns, and a capture of a scene that plays nothing.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use super::roots::Roots;
+use super::{ControlServer, Limits};
+use crate::engine::test_support::{play_for, run, stepped};
+use crate::engine::Engine;
+use crate::ui_control::{UiControl, UiError};
+use crate::Command;
+
+/// A server with a request time of a fifth of a second.
+fn impatient(engine: &Arc<Engine>) -> ControlServer {
+    let limits = Limits {
+        request: Duration::from_millis(200),
+        ..Limits::STANDARD
+    };
+    ControlServer::start(engine, 0, Roots::new(None, None).expect("roots"), limits)
+        .expect("the server starts")
+}
+
+fn ask(stream: &mut TcpStream, request: Value) -> Value {
+    writeln!(stream, "{request}").expect("written");
+    let mut line = String::new();
+    BufReader::new(stream.try_clone().expect("a handle"))
+        .read_line(&mut line)
+        .expect("a reply");
+    serde_json::from_str(&line).expect("JSON")
+}
+
+/// A handler that takes longer than a request may.
+struct Slow;
+
+impl UiControl for Slow {
+    fn handle(&self, _method: String, _params: String) -> Result<String, UiError> {
+        std::thread::sleep(Duration::from_millis(900));
+        Ok("{}".into())
+    }
+}
+
+/// A request unanswered in time is answered `timeout`, and the connection
+/// goes on: the next request is read and answered.
+#[test]
+fn a_request_that_takes_too_long_is_answered_timeout() {
+    let engine = stepped("scenes/frog.yaml");
+    engine.set_ui_control(Some(Arc::new(Slow)));
+    let server = impatient(&engine);
+    let mut stream = TcpStream::connect(("127.0.0.1", server.port())).expect("connects");
+
+    let started = std::time::Instant::now();
+    let reply = ask(&mut stream, json!({"id": 1, "method": "ui.inspect"}));
+    assert_eq!(reply, json!({"id": 1, "ok": false, "error": "timeout"}));
+    assert!(
+        started.elapsed() < Duration::from_millis(800),
+        "it did not wait for the handler"
+    );
+
+    let next = ask(
+        &mut stream,
+        json!({"id": 2, "method": "engine.query", "params": {"query": {"query": "transport.paused"}}}),
+    );
+    assert_eq!(next["ok"], json!(true), "{next}");
+}
+
+/// A scene that is paused plays nothing the tap carries, so a capture of it
+/// says so instead of waiting or writing an empty file.
+#[test]
+fn a_capture_of_a_paused_scene_says_nothing_was_played() {
+    let engine = stepped("scenes/soft-wind-only.yaml");
+    run(&engine, Command::TransportPause { paused: true });
+    // Past the fade out.
+    play_for(&engine, 1.0);
+    let server = impatient(&engine);
+    let mut stream = TcpStream::connect(("127.0.0.1", server.port())).expect("connects");
+    let reply = ask(
+        &mut stream,
+        json!({"id": 1, "method": "capture", "params": {"seconds": 0.5}}),
+    );
+    assert_eq!(reply["ok"], json!(false), "{reply}");
+    assert!(
+        reply["error"].as_str().expect("words").contains("paused"),
+        "{reply}"
+    );
+    // And the recording is not left running: a second capture is not refused
+    // as already running.
+    run(&engine, Command::TransportPause { paused: false });
+    let again = ask(
+        &mut stream,
+        json!({"id": 2, "method": "capture", "params": {"seconds": 0.2}}),
+    );
+    assert_eq!(again["ok"], json!(true), "{again}");
+}
+
+/// The levels of a capture are the engine's own, whatever the master volume:
+/// the file holds the output as played, so the calibration is corrected by
+/// the volume and a quieter session reads as loud as a louder one.
+#[test]
+fn a_capture_is_calibrated_for_the_master_volume() {
+    let capture_at = |volume: f32| {
+        let engine = stepped("scenes/soft-wind-only.yaml");
+        run(&engine, Command::OutputVolume { volume });
+        let server = impatient(&engine);
+        let mut stream = TcpStream::connect(("127.0.0.1", server.port())).expect("connects");
+        let reply = ask(
+            &mut stream,
+            json!({"id": 1, "method": "capture", "params": {"seconds": 1.0}}),
+        );
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        let result = &reply["result"];
+        let peak = result["levels"][0]["peak"].as_f64().expect("a peak");
+        (
+            peak,
+            result["full_scale_db_spl"].as_f64().expect("a calibration"),
+        )
+    };
+    let (loud_peak, loud_scale) = capture_at(1.0);
+    let (quiet_peak, quiet_scale) = capture_at(0.25);
+    assert!(loud_peak > 0.0);
+    assert!(
+        (quiet_peak / loud_peak - 0.25).abs() < 0.02,
+        "{quiet_peak} {loud_peak}"
+    );
+    let expected = 20.0 * 4f64.log10();
+    assert!(
+        (quiet_scale - loud_scale - expected).abs() < 1e-9,
+        "{quiet_scale} {loud_scale}"
+    );
+}

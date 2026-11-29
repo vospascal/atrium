@@ -195,7 +195,7 @@ Three types:
 | `RenderPipeline` | mod.rs:202 | 5 modes with fixed resolver | Add RayTrace variants |
 
 ### Thread model (`src/engine/`)
-- **Main thread**: WebSocket server, TUI, pushes `Command` variants via `rtrb::Producer`
+- **Main thread**: the session's control channel (`atrium-session`), TUI, pushes `Command` variants via `rtrb::Producer`
 - **Audio thread**: pops commands, runs `AudioScene::render()`, pushes `TelemetryFrame` back
 - **No background computation thread currently** — ray tracing would likely need one
 - Pattern for async ray tracing:

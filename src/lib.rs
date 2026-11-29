@@ -6,5 +6,4 @@ pub mod lab;
 pub mod offline;
 pub mod pipeline;
 pub mod plan;
-pub mod server;
 pub mod synth;

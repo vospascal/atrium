@@ -6,8 +6,8 @@
 #   environment — the virtual acoustic space (reflections, reverb, propagation)
 #   atrium      — the physical speaker room (dimensions only, moves with listener)
 #
-# Usage:  cargo run                         (loads this file)
-#         cargo run -- scenes/other.yaml    (loads a different scene)
+# Usage:  cargo run -p atrium-cli -- play              (loads this file)
+#         cargo run -p atrium-cli -- play scenes/other.yaml    (loads a different scene)
 
 # Glass atrium: reflective enclosure so the campsite sources (djembe, campfire,
 # purring cat) are wrapped in early reflections + a bright tail — not dry panning

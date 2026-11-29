@@ -32,6 +32,7 @@ import atrium.engine.SourceDescription
 import atrium.app.ui.Foreground
 import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
+import atrium.app.ui.node
 import atrium.app.session.Session
 import atrium.app.ink.parseColor
 
@@ -48,8 +49,8 @@ internal fun IdentityPart(session: Session, sound: SourceDescription) {
     val keep = { name: String, color: String?, group: String? ->
         if (name != sound.name || color != sound.color || group != sound.group) session.identify(sound, name, color, group)
     }
-    InPlaceField(sound.name, 26, FontWeight.Bold, Modifier.padding(top = 22.dp)) { keep(it, sound.color, sound.group) }
-    InPlaceField(sound.group.orEmpty(), 14, FontWeight.Normal, placeholder = UngroupedLayers) {
+    InPlaceField(sound.name, "Name", 26, FontWeight.Bold, Modifier.padding(top = 22.dp)) { keep(it, sound.color, sound.group) }
+    InPlaceField(sound.group.orEmpty(), "Group", 14, FontWeight.Normal, placeholder = UngroupedLayers) {
         keep(sound.name, sound.color, it.ifBlank { null })
     }
     Spacer(Modifier.height(10.dp))
@@ -57,7 +58,7 @@ internal fun IdentityPart(session: Session, sound: SourceDescription) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         LayerColors.forEach { color ->
             val chosen = color.equals(sound.color, ignoreCase = true)
-            Canvas(Modifier.size(20.dp).clickable(role = Role.RadioButton) { keep(sound.name, color, sound.group) }) {
+            Canvas(Modifier.size(20.dp).clickable(role = Role.RadioButton) { keep(sound.name, color, sound.group) }.node(name = "Colour $color", selected = chosen)) {
                 drawCircle(parseColor(color), size.minDimension / 2f - if (chosen) 3.dp.toPx() else 1.dp.toPx())
                 if (chosen) drawCircle(ring, size.minDimension / 2f - .8.dp.toPx(), style = Stroke(1.4.dp.toPx()))
             }
@@ -69,6 +70,7 @@ internal fun IdentityPart(session: Session, sound: SourceDescription) {
 @Composable
 private fun InPlaceField(
     value: String,
+    label: String,
     size: Int,
     weight: FontWeight,
     modifier: Modifier = Modifier,
@@ -89,7 +91,7 @@ private fun InPlaceField(
         decorationBox = { field ->
             if (text.isEmpty() && !focused) PaperText(placeholder, size, Muted, weight) else field()
         },
-        modifier = modifier.fillMaxWidth().onFocusChanged {
+        modifier = modifier.fillMaxWidth().node(name = label).onFocusChanged {
             if (focused && !it.isFocused) onKeep(text.trim())
             focused = it.isFocused
         },

@@ -372,10 +372,6 @@ impl SoundBuilder {
 
         let color = source_color(entity, slot);
         let layer_count = layer_names.len();
-        let synth_kind = match &resolved.sound {
-            ResolvedSound::Synth { spec } => Some(spec.kind_name().to_string()),
-            ResolvedSound::Sample { .. } => None,
-        };
         let meta = SourceMeta {
             id: id.to_string(),
             takes: match &resolved.sound {
@@ -406,17 +402,13 @@ impl SoundBuilder {
             color: color.clone(),
             spl: resolved.reference_spl,
             ref_dist: built.ref_dist,
-            amplitude: built.amplitude,
-            audible_radius: built.audible_radius,
             width: resolved.width,
             behind: resolved.behind,
-            directivity_alpha: built.directivity_alpha,
             spread: resolved.spread,
             arc: resolved.arc,
             position: place,
             orbit_radius,
             orbit_speed,
-            synth_kind,
             emitter_kind: built.source.emitter_kind(),
             layers: layer_names
                 .into_iter()

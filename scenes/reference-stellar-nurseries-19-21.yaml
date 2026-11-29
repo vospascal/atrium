@@ -14,7 +14,7 @@
 # always empty"). Someone else's recording: not in git. Fetch it first:
 #   sh scripts/clip.sh https://www.youtube.com/watch?v=Yk2bpo5paPw 19:00 21:00
 # Taken apart in docs/ambient-recipes.md.
-#   cargo run --release -- scenes/reference-stellar-nurseries-19-21.yaml --headphones
+#   cargo run --release -p atrium-cli -- play scenes/reference-stellar-nurseries-19-21.yaml --headphones
 
 title: "reference: Dark Space Music for Stellar Nurseries and Molecular Clouds (19:00-21:00)"
 

@@ -2,8 +2,6 @@
 /research papers
 *.log
 .DS_Store
-web/node_modules
-web/dist
 .idea
 temp/*
 .claude/worktrees/*
