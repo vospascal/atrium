@@ -233,6 +233,46 @@ fn layers_and_library_change_the_playing_scene() {
     let _ = std::fs::remove_file(&saved);
 }
 
+/// What the meter of a playing sound reads is what physics says it should: not
+/// above the sound's level at 1 m plus the gain to the listener (with the
+/// headroom of a loud passage over the calibration), above the floor while it
+/// sounds, and never under the peak it holds; and it does not depend on the
+/// master volume, which `quiet` has set to 0.
+#[test]
+fn a_sounds_meter_reads_its_level_at_the_listener_whatever_the_volume() {
+    let engine = stepped("scenes/noises.yaml");
+    quiet(&engine);
+    let sound = "orange-noise";
+    let spl = engine
+        .scene()
+        .sources
+        .iter()
+        .find(|source| source.id == sound)
+        .expect("the orange noise")
+        .spl;
+    // Its measure has settled after a few seconds.
+    engine.advance(3.0);
+    let telemetry = telemetry_when(&engine, |telemetry| {
+        telemetry
+            .sources
+            .iter()
+            .any(|source| source.sound.as_deref() == Some(sound) && source.level_db > 0.0)
+    });
+    assert_eq!(telemetry.volume, 0.0, "the output is silent");
+    let noise = telemetry
+        .sources
+        .iter()
+        .find(|source| source.sound.as_deref() == Some(sound))
+        .expect("the noise");
+    let steady = spl + noise.gain_db;
+    assert!(
+        noise.level_db > 0.0 && noise.level_db <= steady + 20.0,
+        "level {} against a steady {steady}",
+        noise.level_db
+    );
+    assert!(noise.peak_held_db >= noise.level_db);
+}
+
 #[test]
 fn a_missing_scene_fails_before_any_audio_starts() {
     match Engine::new("scenes/does-not-exist.yaml".into()) {

@@ -54,7 +54,7 @@ class InkTest {
     )
 
     private fun heard(at: Position, gainDb: Float, muted: Boolean = false, signal: SourceSignal? = null) = Telemetry(
-        sources = listOf(SourceTelemetry("sound-0", 0u, at, gainDb, muted, Position(1f, 0f, 0f), signal, 0u)),
+        sources = listOf(SourceTelemetry("sound-0", 0u, at, gainDb, muted, Position(1f, 0f, 0f), signal, 0u, 0f, 0f)),
         peaksDb = listOf(-20f, -20f),
         output = Output(RenderMode.HRTF, ChannelMode.STEREO),
         channelsInUse = emptyList(),

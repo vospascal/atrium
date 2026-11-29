@@ -10,7 +10,7 @@ import atrium.app.editor.channelNames
 
 class TrackHistoryTest {
     private fun voice(slot: Int, take: Int?, muted: Boolean = false) =
-        SourceTelemetry("sound-$slot", slot.toUShort(), Position(0f, 0f, 0f), 0f, muted, Position(1f, 0f, 0f), null, take?.toUByte())
+        SourceTelemetry("sound-$slot", slot.toUShort(), Position(0f, 0f, 0f), 0f, muted, Position(1f, 0f, 0f), null, take?.toUByte(), 0f, 0f)
 
     /** A voice that utters, rests and utters again leaves two clips with a gap; the take is kept. */
     @Test
@@ -47,7 +47,7 @@ class TrackHistoryTest {
         var now = 0.0
         val signal = SourceSignal(1f, .3f, .3f, listOf(1f, .5f, 0f))
         repeat(30) {
-            history.record(now, listOf(SourceTelemetry("sound-2", 2u, Position(0f, 0f, 0f), 0f, false, Position(1f, 0f, 0f), signal, 0u)))
+            history.record(now, listOf(SourceTelemetry("sound-2", 2u, Position(0f, 0f, 0f), 0f, false, Position(1f, 0f, 0f), signal, 0u, 0f, 0f)))
             now += 1.0 / 60
         }
         val clip = history.clipsOf(2).single()
@@ -57,7 +57,7 @@ class TrackHistoryTest {
         assertEquals((36f - 6.0206f) / 36f, half, 1e-3f)
         assertEquals(0f, silent)
         val oneStream = SourceSignal(1f, .3f, .3f, listOf(1f))
-        history.record(now + 1, listOf(SourceTelemetry("sound-4", 4u, Position(0f, 0f, 0f), 0f, false, Position(1f, 0f, 0f), oneStream, 0u)))
+        history.record(now + 1, listOf(SourceTelemetry("sound-4", 4u, Position(0f, 0f, 0f), 0f, false, Position(1f, 0f, 0f), oneStream, 0u, 0f, 0f)))
         assertEquals(listOf(emptyList()), history.clipsOf(4).single().layers, "one stream has no layers")
     }
 }

@@ -18,7 +18,7 @@ class ControlSizeTest {
         Regex("layers\\.ear\\..*") to "the ear is 22 dp so a layer row stays dense",
         Regex("layers\\.fold\\..*") to "the fold triangle is 14 dp, beside its folder's name",
         Regex("tab\\.(1|10|60|30-s|2-min|10-min)") to "the timeline's speed and zoom are 18 dp text tabs on one line",
-        Regex("tab\\.(tracks|analysis|lab)") to "the bottom panel's tabs are 23.5 dp",
+        Regex("tab\\.(tracks|analysis|lab|mixer)") to "the bottom panel's tabs are 23.5 dp",
         Regex("button\\.\\d+-.*") to "a voice's row in the tracks is 17 dp, so twelve fit",
         Regex("button\\.play-.*") to "a take's play button, 19 dp tall",
         Regex("radio\\.colour-.*") to "a colour swatch is 20 dp",
@@ -44,6 +44,8 @@ class ControlSizeTest {
         scan("rain selected")
         fixture.ask("ui.click", """{"target":"tab.library"}""")
         scan("library")
+        fixture.app.workspace.bottomTab = atrium.app.editor.BottomTab.Mixer
+        scan("mixer")
         assertTrue(small.isEmpty(), "Pressed controls under ${minimum.toInt()} dp that are not in the list: $small")
     }
 }

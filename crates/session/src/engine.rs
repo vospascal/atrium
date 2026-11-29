@@ -19,6 +19,7 @@ mod edits;
 mod kind;
 pub(crate) mod lab;
 pub(crate) mod layers;
+mod level_meters;
 mod listener;
 mod loudness;
 mod place;
@@ -107,6 +108,9 @@ pub struct Engine {
     /// thread; a new place puts a new ring in it.
     pub(crate) commands: Arc<Mutex<rtrb::Producer<Command>>>,
     telemetry: Mutex<rtrb::Consumer<TelemetryFrame>>,
+    /// The ballistics of how loudly each sound reaches the listener, fed as
+    /// telemetry is drained.
+    level_meters: Mutex<level_meters::LevelMeters>,
     /// What the output plays, measured as it plays.
     pub(crate) analysis: Mutex<Analysis>,
     /// Where the scene puts the listener and which way it faces. Head
@@ -244,6 +248,7 @@ impl Engine {
             device: Mutex::new(playing.device),
             commands: Arc::new(Mutex::new(playing.commands)),
             telemetry: Mutex::new(playing.telemetry),
+            level_meters: Mutex::new(Default::default()),
             analysis: Mutex::new(playing.analysis),
             placement: Placement::new(playing.listener),
             head_tracking: Mutex::new(None),

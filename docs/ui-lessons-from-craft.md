@@ -3,7 +3,7 @@
 Read 2026-11-29 for the Compose app: storytold/soundcraft (a DAW in Rust/egui), storytold/photocraft
 (its layers panel), tangency-labs/solidcraft (panel foundation, UI skill) and the shared
 storytold/craft-contrib standards (accessibility, testing). All Apache-2.0/MIT, readable. What fits
-Atrium, roughly by value for effort; nothing here is built yet. Pascal agreed with the eleven and
+Atrium, roughly by value for effort; ideas 2, 8 and 11 are built (marked done below). Pascal agreed with the eleven and
 the rules (2026-11-29), and likes their look; the app stays Compose Multiplatform because it must
 also run on iOS.
 
@@ -57,6 +57,12 @@ also run on iOS.
    −40..−20 in 20 %, −20..0 in 70 %; marks at 0, −5, −10, −15, −20, −30, −40, −60, dropped when
    closer than 9 pt; green to −12, yellow to −3, red above. Ballistics computed by the engine, not
    the app. For `ChannelMeters.kt` and the layer "reaches you" line. Small.
+   **Done 2026-11-29 for the mixer's per-sound meter**: the conventions are all there (instant attack,
+   release 20 dB/s, peak hold 2 s, the 10/20/70 % scale, marks dropped under 9 pt, zones as tokens), on
+   dB SPL at the listener from 0 to 100 dB (breakpoints 30 and 50 dB, zones at 70 and 85 dB), and the
+   ballistics are the engine's (`level_db`, `peak_held_db` in each source's telemetry). Not done: a clip
+   latch (a level has no full scale to clip at), and `ChannelMeters.kt` (the output's peaks in dBFS) and the
+   Layers panel's "reaches you" lines still use their own linear scales.
 9. **For the timeline mode, later** (`edit_window/automation.rs`): a lane per condition with a fixed
    range, breakpoints as 3 px circles on a 1.5 px line, its default value visible, a colour per mode,
    playhead and "planned" in separate colours, named markers recalled by number.
@@ -77,6 +83,12 @@ also run on iOS.
     ambisonics (`crates/dsp/src/pan.rs`): a mixing tool with no listener, room or distance, so
     nothing to take for Atrium's rendering; height layers (7.1.4, 9.1.6) are a reminder that
     Atrium's 5.1 could one day gain height speakers.
+    **Done 2026-11-29 as the Mixer tab of the bottom panel** (`examples/compose-scene/README.md`): a strip
+    for each sound in the Layers panel's order, with its colour, name, kind (Point or Ambient), a mini map
+    of where it lies around the listener (facing up, turning with the head), a meter, a fader for its
+    level, Mute and Solo. Not done: a speaker-ring view of the whole room (SoundCraft's Renderer window; the
+    map is Atrium's), a Reset on Alt-click (the engine does not know a preset's own level) and the
+    horizontal scroll bar (the strips scroll with a trackpad or Shift and the wheel).
 
 ## Rules worth taking as they are
 

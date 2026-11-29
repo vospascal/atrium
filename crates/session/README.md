@@ -41,6 +41,8 @@ Kotlin can reach is declared here:
   `Lab…` records. Telemetry
   includes where the listener faces and whether a head tracker is sending; an analysis column
   is 50 ms of what the output played, measured by `crates/analysis` (`docs/live-analysis-plan.md`).
+  Each source's telemetry carries `level_db` and `peak_held_db`: how loudly that sound reaches the
+  listener, as a meter reads it (below, "Decisions").
 - `EngineError`, which adds `Refused` (a command's parameters or target were wrong, and nothing
   changed) and `Internal` (a command panicked, and was put back).
 
@@ -413,6 +415,23 @@ runs Cargo itself. There is nothing to build here by hand.
 - **`head_tracking` is filled in by `latest_telemetry()`, not by the frame conversion.** A frame
   comes from the audio thread, which knows the listener's heading but not whether a tracker
   exists. The engine object knows that. `Telemetry::from(&frame)` therefore always says `Off`.
+- **Each sound's meter is computed here, not in the app (`engine/level_meters.rs`).** Telemetry's
+  `level_db` is the sound's level at the listener in dB SPL: its level at the reference distance
+  (`SourceDescription.spl`) plus `gain_db` plus 20·log10 of its short-time `relative_rms`, so a
+  gust or a pause between a loop's phrases shows. It is the direct sound with no reverb, ground or
+  air, and it is **not** the output: the master volume does not enter it, so a silent run (volume
+  0) still reads what each sound would deliver. The ballistics are SoundCraft's: instant attack,
+  release 20 dB a second, and `peak_held_db` holds the highest level for 2 s and then falls at the
+  same rate to meet the level. 0 dB SPL (the threshold of hearing) is the floor and what a sound
+  silenced, resting between takes, paused or taken out reads. `latest_telemetry()` does it when
+  it drains a frame, on the control thread, with the time since the last drained frame, so the audio
+  thread did no extra work and the CLI, the agents and the app read one meter. A frame
+  alone (`Telemetry::of`) leaves both at 0, as it leaves `head_tracking` at `Off`. Cost of
+  learning: the first design put the release in Kotlin, where the app's poll is every display
+  frame and the CLI's is not; two clients would have shown two meters of one sound. Observation, not
+  explained: a steady generator reads below its nominal level (the orange noise of
+  `scenes/noises.yaml` about 8 dB under its `spl`), because `relative_rms` is measured against the
+  calibration made when the sound was built.
 - **`head_trackers()` is decided in Rust, like `outputs()`.** The Sony bridge is a macOS program.
   On iOS nothing is offered, because the listener accepts packets from the same device only and no
   tracker on an iPhone sends them. `listener.head_tracker` refuses a tracker that is not in the list.

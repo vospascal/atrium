@@ -164,9 +164,9 @@ class LayersSeenPictureTest {
         /** The telemetry of the three sounds, each at its place with no gain (an ambient sound has none). */
         fun telemetry(pad: SourceSignal, air: SourceSignal, rumble: SourceSignal) = Telemetry(
             sources = listOf(
-                SourceTelemetry("pad", 0u, soundAt, 0f, false, Position(1f, 0f, 0f), pad, 0u),
-                SourceTelemetry("air", 1u, soundAt, 0f, false, Position(1f, 0f, 0f), air, 0u),
-                SourceTelemetry("rumble", 2u, soundAt, 0f, false, Position(1f, 0f, 0f), rumble, 0u),
+                SourceTelemetry("pad", 0u, soundAt, 0f, false, Position(1f, 0f, 0f), pad, 0u, 0f, 0f),
+                SourceTelemetry("air", 1u, soundAt, 0f, false, Position(1f, 0f, 0f), air, 0u, 0f, 0f),
+                SourceTelemetry("rumble", 2u, soundAt, 0f, false, Position(1f, 0f, 0f), rumble, 0u, 0f, 0f),
             ),
             peaksDb = listOf(-20f, -20f),
             output = Output(RenderMode.HRTF, ChannelMode.STEREO),

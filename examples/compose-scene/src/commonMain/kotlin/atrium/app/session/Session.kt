@@ -161,7 +161,13 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
      * [SourceDescription.muted]); this is the one thing about silence it does not: the engine has one
      * switch for a sound, and hearing alone borrows it, so what to give back is remembered here.
      */
-    private var hearingAlone: HearingAlone? = null
+    private var hearingAlone by mutableStateOf<HearingAlone?>(null)
+
+    /** The sounds heard alone now (the held S key, or a strip's Solo); none while every sound sounds as its ear says. */
+    val heardAlone: Set<String> get() = hearingAlone?.ids.orEmpty()
+
+    /** Hear [soundId] alone with the others already heard alone, or take it out of them: a mixer strip's Solo. */
+    fun toggleSolo(soundId: String) = hearAlone(if (soundId in heardAlone) heardAlone - soundId else heardAlone + soundId)
 
     /** Whether the playing scene was changed since it was opened or last saved, as the engine says after every edit. */
     var unsaved by mutableStateOf(false)

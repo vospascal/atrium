@@ -92,6 +92,12 @@ internal data class AtriumTokens(
     val monochromeInk: Color,
     /** The rings round the listener on the player's map and in the ink. */
     val listenerRing: Color,
+    /** The mixer meter's lit zone for a sound that reaches the listener below [AtriumMeter.CalmUpTo]: calm. */
+    val meterCalm: Color,
+    /** The meter's zone from [AtriumMeter.CalmUpTo] to [AtriumMeter.LoudUpTo]: loud. */
+    val meterLoud: Color,
+    /** The meter's zone above [AtriumMeter.LoudUpTo]: too loud to listen to for long. */
+    val meterTooLoud: Color,
 ) {
     companion object {
         val Light = AtriumTokens(
@@ -126,6 +132,9 @@ internal data class AtriumTokens(
             segmentOutline = Color(0xFF151515),
             monochromeInk = Color(0xFF000000),
             listenerRing = Color(0x4D6B7075),
+            meterCalm = Color(0xFF2E7D4A),
+            meterLoud = Color(0xFF9A6500),
+            meterTooLoud = Color(0xFFC03A2B),
         )
 
         val Dark = AtriumTokens(
@@ -160,6 +169,9 @@ internal data class AtriumTokens(
             segmentOutline = Color(0xFFEDEBE7),
             monochromeInk = Color(0xFFFFFFFF),
             listenerRing = Color(0x80E8E8E8),
+            meterCalm = Color(0xFF5DBB7B),
+            meterLoud = Color(0xFFE0A030),
+            meterTooLoud = Color(0xFFF0705F),
         )
 
         /** The tokens of the theme being drawn. */
@@ -279,6 +291,14 @@ internal object AtriumSpace {
     val ScreenTop = 22.dp
 }
 
+/** What the mixer's meter calls calm, loud and too loud: where its zones change, in dB SPL at the listener. */
+internal object AtriumMeter {
+    /** Up to here a sound is calm to listen to: about a busy room's level. */
+    const val CalmUpTo = 70f
+    /** Up to here it is loud; above it is too loud to listen to for long (the common 85 dB limit for a working day). */
+    const val LoudUpTo = 85f
+}
+
 /** Sizes of what is pressed or dragged, and the heights of rows that are pressed. */
 internal object AtriumSize {
     /** The smallest a pressed control should be, in dp (WCAG 2.5.8). `ControlSizeTest` lists what is smaller. */
@@ -301,4 +321,13 @@ internal object AtriumSize {
     val LaneRow = 14.dp
     /** A sound's layer's row in the tracks. */
     val LayerRow = 13.dp
+    /** A mixer strip's width. */
+    val MixerStrip = 112.dp
+    /** The mini map's diameter on a mixer strip. */
+    val MixerMap = 64.dp
+    /** The meter's bar on a mixer strip, and the fader's travel beside it, as wide as they are drawn. */
+    val MixerMeterBar = 12.dp
+    val MixerFader = 36.dp
+    /** The shortest a strip's fader and meter may be drawn; a shorter panel scrolls. */
+    val MixerFaderTravel = 90.dp
 }

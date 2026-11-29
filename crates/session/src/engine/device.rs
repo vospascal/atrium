@@ -68,6 +68,22 @@ impl Engine {
                     .map(|sound| sound.id.clone())
             })
         };
+        {
+            let scene = lock(&self.scene);
+            lock(&self.level_meters).update(
+                &mut report.sources,
+                |sound| {
+                    scene
+                        .description
+                        .sources
+                        .iter()
+                        .find(|described| described.id == sound)
+                        .map(|described| described.spl)
+                },
+                self.paused.load(std::sync::atomic::Ordering::Relaxed),
+                std::time::Instant::now(),
+            );
+        }
         report.head_tracking = match lock(&self.head_tracking).as_ref() {
             None => HeadTrackingStatus::Off,
             Some(tracking) if tracking.is_receiving() => HeadTrackingStatus::Receiving,

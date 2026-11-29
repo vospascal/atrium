@@ -115,8 +115,9 @@ panel or list gets them by using it.
   name and writes a copy beside it. That copy is the editor's own, and later saves replace it.
   Mutes, volume, output and head tracking are yours and are not saved with the scene.
 - **The bottom panel** under the map has the timeline, the meters and the zoom on top, then the
-  ruler, then three tabs: **Tracks** and **Analysis** on the ruler's time axis, and the **Lab**
-  on its own playhead. The tab chosen is kept between launches.
+  ruler, then four tabs: **Tracks** and **Analysis** on the ruler's time axis, the **Lab**
+  on its own playhead, and the **Mixer**, which has no time axis and so no ruler. The tab chosen is
+  kept between launches.
 - **Tracks** are the engine's 16 voices, as in a multitrack editor. Each shows the
   sound in it, or Empty, and the last minutes as clips: where it sounded, which take, and how
   loud the take itself was. A sound that rests leaves gaps; one that loops is one long clip; a
@@ -134,6 +135,54 @@ panel or list gets them by using it.
   (right minus left). Right of now stays empty: only what has sounded can be measured. Hover
   for the time and the values under the pointer. It keeps ten minutes, is read whichever tab
   shows, and starts again on a seek.
+- **Mixer** has one vertical strip for each sound of the scene, side by side in the Layers panel's
+  order (its folders in turn, and in each its sounds; scroll along when they do not fit, up and down
+  when the panel is short). A strip is what SoundCraft's mix window has for a track (idea 11 of
+  `docs/ui-lessons-from-craft.md`), without inserts, sends or outputs. From the top: a band in the
+  sound's colour; its name (cut short with a tooltip when long) and its kind, **Point** or **Ambient**
+  (a field: the BED and OBJECT of other mixers, in Atrium's words); a **mini map**, a disc with the
+  listener in the middle facing up and the sound a dot where it lies (its direction from the listener,
+  and its distance compressed: each doubling moves it the same step out, the rim being 64 m; rings at
+  5 m and 20 m). An ambient sound draws its arc along the rim instead, centred on the side its place
+  lies on, the whole rim when it comes from all round. The disc turns with the listener's facing, so a
+  head turn swings the dot the other way (the editor's map keeps north up and turns the listener);
+  then a **meter** and a **fader** side by side, the values as text under them, and **Mute** and **Solo**.
+  The selected strip is shaded and barred like a selected row; a click on a strip selects its sound,
+  with Shift or ⌘ adding, the same selection as the map and the Layers panel.
+  - **The meter** shows how loudly the sound reaches the listener now, in dB SPL, **from 0 dB (the
+    threshold of hearing) to 100 dB**. The scale is SoundCraft's `meter_pos`, with its shares of the
+    bar and Atrium's breakpoints: the bottom 10 % holds 0 to 30 dB, the next 20 % holds 30 to 50 dB,
+    and the top 70 % holds 50 to 100 dB, so a bird at 50 to 70 dB, where a nature scene lives, has
+    room. **Zones** are tokens: calm (green) below **70 dB**, loud (amber) from 70, too loud (red)
+    from **85 dB**; the lit part is the zone's colour and the unlit part the same colour at 20 %.
+    **Marks** at 100, 85, 70, 60, 50, 40 and 30 dB are ruled across the bar and numbered beside it; a
+    mark closer than 9 pt to the one above is dropped, so a short bar rules fewer, and the two zone
+    edges are marks so a change of colour always has its number. A line holds the peak. Instant attack,
+    release of 20 dB a second and a peak held for 2 s are **computed by the engine**, not here
+    (`crates/session/README.md`, "Each sound's meter"): the strip draws telemetry's `level_db` and
+    `peak_held_db` and so the command line and the agents read the same meter. It is a measure of the
+    scene and not of the output: **the master volume does not enter it**, so a run with the volume at 0
+    (`ATRIUM_SILENT`) shows what each sound would deliver. It reads 0 for a sound that is silenced,
+    resting between takes, or paused. Under it the strip says it in words ("Heard 52") and a screen
+    reader gets "Frogs reaches you at 52 dB SPL", with ", loud" or ", too loud" where it is, so colour is
+    never the only signal.
+  - **The fader** sets the sound's own level, dB SPL at 1 m (everywhere, for an ambient sound), from 20 to
+    100 dB as the inspector's Level slider does, evenly spaced, with the same `Session.level`, so a drag
+    is **one undo step** ("Sound level · Frogs") through the same gesture the inspector's slider uses.
+    Only a press that moves sets anything. An arrow key moves it half a dB, ten times that with Shift;
+    ⌘ or Ctrl while dragging moves it a tenth as far; the value is written under it ("At 1 m 65.0"). A
+    Alt or Option click does *not* reset it: the engine does not know the level a preset came with
+    (`SourceDescription.spl` is the scene's), so there is nothing to reset to.
+  - **Mute** is `sound.mute`, the engine's, and shows on the Layers panel's ear and the map. **Solo**
+    is hearing alone as holding S does it (`Session.hearAlone`): the other sounds are muted through the
+    engine and given back, as they were, when the solos are taken off; several solos join. Letting go of S
+    ends every solo, strips' included. Both are disabled, with the engine's reason as tooltip and state
+    description, when `engine.check` refuses `sound.mute`.
+  - Accessibility: each strip is a group (`strip`, id `mixer.strip.<id>`) named after the sound, with a
+    click action that selects it; the fader is a slider "Level Frogs" with its value in dB SPL; "Mute
+    Frogs" and "Solo Frogs" are buttons that say whether they are down; the meter ("Meter Frogs",
+    `mixer.meter.<id>`) carries the sentence above as its state. "Mute Frogs" is also the name of the
+    Layers panel's ear (a switch), so name the id or the role to `ui.click` one of them.
 - **Lab** tunes the soft wind against a real recording (`docs/generator-lab-plan.md`, stage 1).
   **Open recording…** draws the recording; drag its two markers round a gust with some lead-in
   and tail. Under it is a seeded five-minute run of the wind, with a tick where each of its
@@ -373,7 +422,7 @@ for its kind; do not write a number where a token exists.
 **Known gaps.** The dp sizes of one-off gaps and paddings (about 600 literals) are not tokens:
 only what repeats by role is. Controls under 24 dp, kept on purpose and listed in
 `ControlSizeTest`: the editor's back link (19 dp tall), the layers' ear (22) and fold arrow (14),
-the timeline's speed and zoom tabs (18), the bottom panel's tabs (23.5), a voice's row in the
+the timeline's speed and zoom tabs (18), the bottom panel's tabs (23.5; the Mixer's among them), a voice's row in the
 tracks (17, 13 and 14 for a layer's and a lane's), colour swatches (20), the group field (16.5) and
 library search (22.5), a take's play button (19 tall) and a layer's solo, mute and place-apart
 chips (20 tall). Not in the tree and so not in that test: the splitter's 7 dp grip and the scroll
@@ -500,6 +549,14 @@ is whether Compose consumed it. After any input the handler draws three frames b
 
 ## Known gaps
 
+- **The Mixer's gaps.** No Alt-click reset on the fader (the engine does not know the level a preset
+  came with). No horizontal scroll bar under many strips (a trackpad or Shift and the wheel scrolls
+  them). The meter is the direct sound only (no reverb, ground or air), so it can read a few dB under
+  what the analysis tab measures at the output, and a steady generator reads below its nominal level
+  (`crates/session/README.md` says why that is not explained yet). The mini map does not show a
+  sound's height. A strip's fader has no keyboard route to the next strip but Tab; selecting a strip is
+  by pointer only (as the Layers panel's rows are). It was checked in the running app on 2026-11-29
+  through the control channel, not by hand; no one has listened to it with a screen reader.
 - **Layers placed apart are verified by tests and rendered pictures, not by hand.** The map's
   drag of a layer is tested with synthetic pointer events over the drawn map and an engine that
   records the commands; Pascal dragged layers and folders in the running app on 2026-11-29 and all of

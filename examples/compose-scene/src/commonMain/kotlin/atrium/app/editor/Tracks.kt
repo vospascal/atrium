@@ -65,7 +65,7 @@ private const val AheadShare = .25
 private const val LaneSteps = 160
 
 /** What the bottom panel shows under its timeline. */
-internal enum class BottomTab { Tracks, Analysis, Lab }
+internal enum class BottomTab { Tracks, Analysis, Lab, Mixer }
 
 /** Seconds into the playing scene, read every frame, as the ruler's "now". */
 @Composable
@@ -78,9 +78,10 @@ private fun playhead(session: Session): Double {
 
 /**
  * The panel under the map, as a video editor's: on top the timeline, the meters and the zoom,
- * and the ruler; under them three tabs. Tracks shows the voices and the place's conditions and
+ * and the ruler; under them four tabs. Tracks shows the voices and the place's conditions and
  * Analysis what was heard, measured as it played, both on the ruler's time axis; the Lab tunes a
- * generator against a recording, on its own playhead. The tab chosen is kept in [workspace]. [now] is the scene's time at the ruler's "now" line.
+ * generator against a recording, on its own playhead; the Mixer has a strip for each sound, with no
+ * time axis and so no ruler. The tab chosen is kept in [workspace]. [now] is the scene's time at the ruler's "now" line.
  */
 @Composable
 internal fun BottomPanel(
@@ -109,26 +110,30 @@ internal fun BottomPanel(
                 )
             }
         }
-        Row(Modifier.fillMaxWidth().padding(end = AtriumSpace.PanelEdge, bottom = 2.dp)) {
-            Spacer(Modifier.width(HeaderWidth))
-            // Dragging the ruler scrubs: the scene moves as far as the drag goes along it.
-            Ruler(
-                shown, ahead,
-                Modifier.weight(1f).height(16.dp)
-                    .pointerHoverIcon(resizePointer(acrossWidth = true))
-                    .pointerInput(span) {
-                        detectHorizontalDragGestures { change, amount ->
-                            change.consume()
-                            session.seek(session.sceneTime() + amount / size.width * span)
-                        }
-                    },
-            )
+        // The mixer is not on the time axis, so it has no ruler to scrub.
+        if (workspace.bottomTab != BottomTab.Mixer) {
+            Row(Modifier.fillMaxWidth().padding(end = AtriumSpace.PanelEdge, bottom = 2.dp)) {
+                Spacer(Modifier.width(HeaderWidth))
+                // Dragging the ruler scrubs: the scene moves as far as the drag goes along it.
+                Ruler(
+                    shown, ahead,
+                    Modifier.weight(1f).height(16.dp)
+                        .pointerHoverIcon(resizePointer(acrossWidth = true))
+                        .pointerInput(span) {
+                            detectHorizontalDragGestures { change, amount ->
+                                change.consume()
+                                session.seek(session.sceneTime() + amount / size.width * span)
+                            }
+                        },
+                )
+            }
         }
         BottomTabs(workspace.bottomTab) { workspace.bottomTab = it }
         when (workspace.bottomTab) {
             BottomTab.Tracks -> TrackLanes(session, now, shown, ahead, selection, onSelection, Modifier.weight(1f))
             BottomTab.Analysis -> AnalysisLanes(session.analysis, now, shown, ahead, Modifier.weight(1f))
             BottomTab.Lab -> LabPanel(session.lab, Modifier.weight(1f))
+            BottomTab.Mixer -> MixerPanel(session, selection, onSelection, Modifier.weight(1f))
         }
     }
 }

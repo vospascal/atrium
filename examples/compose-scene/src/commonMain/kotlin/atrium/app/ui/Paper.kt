@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameMillis
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -138,21 +139,31 @@ internal fun Chip(label: String, selected: Boolean, name: String? = null, enable
 /**
  * A compact choice chip, for a bar of small actions: filled when [selected], faint when not [enabled],
  * and then [hint] says why (see [Hint]). [name] says which one it is where the label alone does not
- * (the S and M of each layer).
+ * (the S and M of each layer), and [id] is the one a script comes back to. [modifier] sizes it.
  */
 @Composable
-internal fun SmallChip(label: String, selected: Boolean = false, enabled: Boolean = true, name: String? = null, hint: String? = null, onClick: () -> Unit) {
+internal fun SmallChip(
+    label: String,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    name: String? = null,
+    hint: String? = null,
+    id: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val tokens = AtriumTokens.current
     val shape = RoundedCornerShape(AtriumShape.Pill)
     Hint(hint) {
         Box(
-            Modifier.border(1.dp, if (!enabled) tokens.textDisabled else if (selected) tokens.controlFill else tokens.controlOutline, shape)
+            modifier.border(1.dp, if (!enabled) tokens.textDisabled else if (selected) tokens.controlFill else tokens.controlOutline, shape)
                 .background(if (selected && enabled) tokens.controlFill else tokens.surface, shape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { this.selected = selected }
-                .node(name = name)
+                .node(id = id, name = name)
                 .hinted(hint)
                 .padding(horizontal = 10.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center,
         ) {
             PaperText(label, AtriumType.Label, when {
                 !enabled -> tokens.textDisabled

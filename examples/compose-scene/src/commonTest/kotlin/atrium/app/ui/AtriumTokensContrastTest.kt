@@ -54,6 +54,8 @@ class AtriumTokensContrastTest {
         add(ColourPair("segmentOutline", "surface", Tier.Control))
         add(ColourPair("segmentChosen", "segment", Tier.Control))
         add(ColourPair("monochromeInk", "surface", Tier.Control))
+        // The meter's zones are what says how loud a sound is; its number is the second cue.
+        for (zone in listOf("meterCalm", "meterLoud", "meterTooLoud")) add(ColourPair(zone, "surface", Tier.Control))
 
         add(ColourPair("scrollbarThumb", "surface", Tier.Hint))
         add(ColourPair("panelToggleOff", "surface", Tier.Hint))
@@ -162,7 +164,7 @@ internal val TokenColourNames: List<String> = listOf(
     "surface", "text", "textMuted", "textDisabled", "textError", "controlFill", "onControlFill", "controlOutline", "focusRing",
     "divider", "rail", "rowZebra", "rowHover", "rowActive", "rowSelected", "rowSelectedMark", "splitterHover", "scrollbarThumb",
     "scrollbarThumbHover", "scrim", "overlaySurface", "panelToggleOff", "playhead", "segment", "onSegment", "segmentChosen",
-    "onSegmentChosen", "segmentOutline", "monochromeInk", "listenerRing",
+    "onSegmentChosen", "segmentOutline", "monochromeInk", "listenerRing", "meterCalm", "meterLoud", "meterTooLoud",
 )
 
 internal fun AtriumTokens.colour(name: String): Color = when (name) {
@@ -196,5 +198,8 @@ internal fun AtriumTokens.colour(name: String): Color = when (name) {
     "segmentOutline" -> segmentOutline
     "monochromeInk" -> monochromeInk
     "listenerRing" -> listenerRing
+    "meterCalm" -> meterCalm
+    "meterLoud" -> meterLoud
+    "meterTooLoud" -> meterTooLoud
     else -> error("no colour $name in the tokens")
 }

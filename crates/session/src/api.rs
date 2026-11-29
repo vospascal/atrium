@@ -559,6 +559,17 @@ pub struct SourceTelemetry {
     /// Which of its takes it is uttering, counted from 0, or nothing while
     /// it rests between two. A source that never rests is always on take 0.
     pub take: Option<u8>,
+    /// How loudly the sound reaches the listener now, as its meter shows it
+    /// (dB SPL): its level at the reference distance plus `gain_db` plus how
+    /// far its short-time RMS is from its calibration. Instant attack,
+    /// release 20 dB a second, 0 for a sound that cannot be heard (silenced,
+    /// resting, paused). The direct sound only, whatever the master volume.
+    /// Filled in by `Engine::latest_telemetry`, as `head_tracking` is: a frame
+    /// alone has no ballistics, so `Telemetry::of` leaves it at 0.
+    pub level_db: f32,
+    /// The highest `level_db` of the last two seconds, held and then falling
+    /// at the release rate (dB SPL); filled in with it.
+    pub peak_held_db: f32,
 }
 
 /// Frequency balance and strength measured from the source audio.
@@ -614,6 +625,8 @@ impl Telemetry {
                                 .to_vec(),
                         }),
                         take: source.sounding_take,
+                        level_db: 0.0,
+                        peak_held_db: 0.0,
                     }
                 })
                 .collect(),
