@@ -196,6 +196,15 @@ impl Renderer for HrtfRenderer {
                         continue;
                     }
                     let (sx, sy, sz) = to_sofa_coords(ctx.source_pos, ctx.listener);
+                    // A source at the head's centre has no direction, and the
+                    // lookup of none answers with NaN, which the convolver
+                    // cannot take: straight ahead is as good as any, as the
+                    // near field takes it.
+                    let (sx, sy, sz) = if sx * sx + sy * sy + sz * sz > 1e-12 {
+                        (sx, sy, sz)
+                    } else {
+                        (1.0, 0.0, 0.0)
+                    };
                     sofa.filter(sx, sy, sz, filter);
 
                     let hpath = &mut self.sources[source_idx].paths[pi];
