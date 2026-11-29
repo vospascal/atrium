@@ -41,7 +41,6 @@ sounds:
     group: Binaural beats
     sound:
       preset: sources/tones/binaural/golden-ratio-delta.yaml
-      level: 59.9
     shape:
       size: 1.0
     place: [0.0, 2.0, 1.2]
