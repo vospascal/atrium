@@ -1,6 +1,6 @@
 # Command layer, CLI and MCP: plan
 
-Status: proposed 2026-11-29; phases 1 to 6 built (see "Phase 1, as built", "Phase 3 (Rust), as built", "Phase 3 (Kotlin), as built", "Phase 4, as built", "Phase 5 (Rust), as built", "Phase 5 (Kotlin), as built", "Phase 6, as built"). Goal (Pascal): faster development and feedback on
+Status: proposed 2026-11-29; phases 1 to 7 built (see "Phase 1, as built", "Phase 3 (Rust), as built", "Phase 3 (Kotlin), as built", "Phase 4, as built", "Phase 5 (Rust), as built", "Phase 5 (Kotlin), as built", "Phase 6, as built", "Phase 7, as built"). Goal (Pascal): faster development and feedback on
 the current solution. Claude and Pascal can drive, test and hear the same engine from the app,
 a terminal and an agent, so a change is tried and measured in minutes, not described in words.
 
@@ -451,6 +451,58 @@ revisions 2025-06-18, 2025-03-26 and 2024-11-05.
   again, the session's own roots). One session test for `Engine::request`.
 - **Not done.** One request at a time and no cancellation; the server cannot change a headless
   session's rate or block; no MCP configuration is added anywhere (documented only).
+
+### Phase 7, as built
+
+`atrium-cli goldens`; the files and their rules are `goldens/README.md`, the design record
+`crates/cli/README.md` ("`goldens`"). Modelled on tangency-labs/solidcore's goldens and
+fieldcraft's oracle fixtures, with their rule: a golden proves a result unchanged, not correct.
+
+- **A golden is a file** in `goldens/`, one JSON per item, the list being the files present: how
+  it is made (scene, output, seed, seconds, rate, block, start, weather speed), the SHA-256 of the
+  samples (f32 little-endian, interleaved: the data of the float WAV `run --render` writes), 71
+  numbers from the analyser's report (48 for 5.1: no loudness, sharpness or roughness for speaker
+  feeds), each with its unit, and when, at which commit, on which platform and why it was
+  blessed. `--add`, `--bless <name|all>` and `--remove` change the list; `--add` and `--bless` need
+  `--reason`; `--bless` renders everything it names before writing any file.
+- **The check** renders each golden through `run::session::render`, which is `run --render` with no
+  step and shares `run::session::open` with it (the setup that was the body of `execute`), and
+  compares. `identical`, `same within tolerance` (the samples differ and every number is within its
+  tolerance, said with the platform that recorded it), `changed` (each number beyond its tolerance:
+  recorded, now, difference, unit, tolerance; what is heard first, then by size in steps a
+  listener hears) or `failed`. Exit 1 on any change or failure; a summary line; `--json`.
+- **Numbers kept**: per critical band loudness (24, sone/Bark), loudness mean and N5, sharpness,
+  roughness; LAeq, Leq, LCeq, LAFmax, peak and each channel's LAeq; the 31 third octaves and the
+  centroid; width and, on 5.1, front minus surround; onsets and struck notes per minute, noise
+  and level swells and a binaural beat's rate. Tolerances (0.05 dB; 0.5 % with a small floor for
+  loudness; 0.005 acum; 0.5 % for rates; exact for counts) are in `measure.rs` and the README's table, each with
+  its reason: rounding, not sound.
+- **Deviations from this plan's sketch** (the sketch said "a 60 s headless render at seed 1"):
+  30 s, because 26 renders of 60 s are two minutes and the longest thing the goldens need to hear
+  (a recipe's chord change at 12 s and about 25 s, a take, a thunder clap) fits; the seed is the
+  scene's own, recorded, so an edited `seed:` is noticed; the passing storm's golden is at weather
+  speed 60 (a field in the golden), because at real speed its first 30 s are a fair day.
+- **The first list** (26): the five recipes, four winds, the river, `synth-test`, a pink-noise
+  reference, `frog`, `meadow-birds`, `nature`, `wisp`, `default`, the two binaural beats and
+  the focus tones, the storm at 60 times, all on headphones; the scene's own 5.1 for Calm 2, the
+  storm and the wisp (VBAP, VBAP, world-locked) and `--mode dbap` for the meadow birds; and
+  `meadow-birds-5s`, the one the test suite checks. Rendered, analysed and compared in 56 s in
+  release on the development Mac, all `identical`.
+- **Tests.** Unit tests of the comparison (identical, within tolerance, changed and its order,
+  numbers that appear or go, another seed, an analyser that changed), of the file (the list is the
+  files present, a missing file, another version), the SHA-256 against FIPS 180-4's vectors, the
+  command line, and a scene that no longer builds; a test that a golden's samples are the samples
+  `run --render` writes; and in `tests/it/goldens.rs` the real program: the short golden in the
+  repository is still the sound, and a golden's life in a directory of its own (add, check,
+  changed, bless, remove, exit codes).
+- **Caught on purpose**: raising the first chord's colour level of `sources/recipes/calm-2.yaml` by
+  1 dB made exactly the three goldens that play it `changed` (`recipe-calm-2`,
+  `recipe-calm-2-spread`, `recipe-calm-2-speakers`) and the other 23 stay `identical`; reverted
+  exactly, all 26 were `identical` again.
+- **Not done**: not measured on Linux, the NUC (the hashes will likely differ there: the check
+  then reads `same within tolerance`, and a counted number may flip); no per-platform hash; no
+  golden with commands, a head turn or a probe; no `reference-*` scene (gitignored clips); no MCP
+  tool (the `--json` result is there for one).
 
 Phases 1–3 are the foundation; 4 was useful the day it landed; 5 changes how we work most;
 6 is thin once 5 exists; 7 needs only 1 and the analyser.

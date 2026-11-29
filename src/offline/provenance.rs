@@ -36,6 +36,16 @@ impl Provenance {
         Self::new("live session", scene_text.as_bytes())
     }
 
+    /// The commit checked out, if this is a git checkout.
+    pub fn commit(&self) -> Option<&str> {
+        self.commit.as_deref()
+    }
+
+    /// Whether tracked files differ from that commit; `None` without git.
+    pub fn dirty(&self) -> Option<bool> {
+        self.dirty
+    }
+
     fn new(scene_path: &str, scene: &[u8]) -> Self {
         let commit = git(&["rev-parse", "HEAD"]).map(|out| out.trim().to_owned());
         let dirty =

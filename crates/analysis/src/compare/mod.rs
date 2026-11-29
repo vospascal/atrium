@@ -37,7 +37,7 @@ pub use parts::parts_summary;
 pub use summary::comparison_summary;
 
 pub(crate) use colour::relative_band_levels;
-pub(crate) use heard::band_loudness;
+pub use heard::band_loudness;
 pub(crate) use over_time::laf_exceeded;
 pub(crate) use texture::{correlation_at_offset, modulation_spectrum};
 

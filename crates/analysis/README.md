@@ -45,7 +45,8 @@ let text = atrium_analysis::parts_summary(&whole, &part_comparisons);   // part 
 ```
 
 `heard` is in every calibrated report of one or two channels (`Report::heard`), and the
-comparison compares it (`Differences::heard`).
+comparison compares it (`Differences::heard`). `band_loudness` gives its 24 critical-band loudnesses (the summary's table, and what
+`atrium-cli goldens` keeps).
 
 `report` serialises to JSON (`report_version: 4`; 2 added `movement`, 3 `foreground`, 4 `heard`), which the comparison reads back as it is;
 a report JSON of another version is refused, not defaulted (`analyse --compare` names the version it reads), so a field read back always means what it says;

@@ -3,6 +3,7 @@
 
 mod analyse;
 mod client;
+mod goldens;
 mod mcp;
 mod play;
 mod reference;
@@ -30,6 +31,9 @@ usage: atrium-cli <command> [options]
   run <scene.yaml> [options]  a headless session of the scene: send commands, ask queries,
                               move time on, render to a file, analyse it
   analyse <file>... [options] analyse recordings and renders, or compare them
+  goldens [name...] [options] render the protected scenes again and say in heard terms
+                              what moved from the recorded goldens; `--add`, `--bless` and
+                              `--remove` change the list
 
 `atrium-cli <command> --help` says the rest.
 ";
@@ -45,6 +49,7 @@ fn main() {
         Some("mcp") => mcp::main(rest),
         Some("run") => run::main(rest),
         Some("analyse") => analyse::main(rest),
+        Some("goldens") => goldens::main(rest),
         Some("--help" | "-h" | "help") => {
             print!("{USAGE}");
             0

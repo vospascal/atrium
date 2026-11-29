@@ -14,13 +14,14 @@ cargo run --release -p atrium-cli -- play [scene.yaml] [options]  # a scene on t
 cargo run --release -p atrium-cli -- send [--port <p>] '<json>'   # a request to a playing session's control channel
 cargo run --release -p atrium-cli -- run <scene.yaml> [options]   # a stepped session: steps, render, save, analyse
 cargo run --release -p atrium-cli -- analyse <file>... [options]  # the analyser: reports, --compare, --parts, --ab
+cargo run --release -p atrium-cli -- goldens [name...] [options]  # render the protected scenes again; what moved, in heard terms
 cargo run --release -p atrium-cli -- mcp --automation-read-root <dir> --automation-write-root <dir> [--connect <port>]
                                                                   # the Model Context Protocol on stdio, for an agent
 ```
 
 `run.md` has the options and examples ("Listen on speakers", "Drive a session from the command line",
-"Drive a playing session", "Render a scene to a file", "Analyse a file"); `atrium-cli <command>
---help` has the same list.
+"Drive a playing session", "Render a scene to a file", "Analyse a file", "Check the goldens");
+`atrium-cli <command> --help` has the same list.
 
 ## `play`, and `send` to it
 
@@ -64,6 +65,26 @@ that takes the control channel's methods:
   (`client::Connection`, which `send` uses too).
 
 Both modes refuse to start without `--automation-read-root` and `--automation-write-root`.
+
+## `goldens`: no sound changes without someone noticing
+
+`goldens` is phase 7 of the command layer plan (`docs/command-layer-plan.md`, "Phase 7, as built";
+`goldens/README.md` is the user-facing description: the files, the list, the tolerances, the
+platform). A golden is a file in `goldens/` that holds how a scene is rendered (scene, output,
+seed, seconds, rate, block, start, weather speed), the SHA-256 of the samples, the analyser's
+key numbers and why it was blessed. `goldens` renders each again through `run::session::render`,
+which is `run --render` with no step, and `compare` decides.
+
+It is `src/goldens.rs` and `src/goldens/`: `arguments.rs`, `file.rs` (a golden on disk, the list
+as the files present), `item.rs` (one render, hashed and analysed), `measure.rs` (the numbers kept
+from the report, each with its decimals, tolerance and audible step), `compare.rs` (the decision:
+no render and no file in it, so its tests use plain numbers), `output.rs` (the lines, the summary,
+the JSON), `sha256.rs` and `date.rs` (a hash and a date, written here for the same reason
+`base64.rs` is).
+
+The check is the one to make before committing a change to sound: `cargo run --release -p
+atrium-cli -- goldens`, about a minute for the 26 goldens that are there. `cargo test` holds the
+mechanism with the short one, `meadow-birds-5s`.
 
 ## The session a run steps
 
@@ -145,6 +166,16 @@ usage error is 2 with the usage on standard error.
   with a `USAGE` text, and this one follows. `--flag value` and `--flag=value` both work, as in the
   tools it replaces.
 
+- **A golden and a render are the same thing, because they are the same call.** `run` and
+  `goldens` build a session with `run::session::open` (the output and seed, then the weather's
+  speed, the start and the probe as commands) and step it with `Stepping`; `goldens` is `run`
+  with no step. A test renders a scene with `run --render` and with a golden's code and holds the
+  WAV's samples to the golden's hash. Before this the render's setup was the body of `execute`.
+- **The check analyses when the samples are identical.** Only so can a change of the analyser
+  show; it reads `changed` with "the sound did not move". It costs half the check's time.
+- **`goldens` is not an MCP tool.** The `--json` result is for the server to use later; nothing
+  asked for the tool, and an agent that can call `render` and `analyse` can run the check.
+
 - **`play` is a session, not the old binary's pieces.** The engine binary built the scene itself,
   opened the device and kept a telemetry thread; `play` is `Engine::on_device` and what the session
   already answers. The dashboard lost two fields it never drew (`SourceStatus::distance` and
@@ -208,12 +239,15 @@ src/reference.rs      commands, describe: read from the session crate's catalog
 src/run.rs            run: read the steps, build the session, take them, write the render
 src/run/arguments.rs  the command line of run
 src/run/steps.rs      --cmd, --query and --script read into commands and queries
-src/run/session.rs    time moving on in blocks, the head turning
+src/run/session.rs    the session made ready (`open`, `render`), time moving on in blocks, the head turning
 src/run/probe.rs      --probe's words
 src/run/files.rs      the render's default name, what is said of it
 src/analyse.rs        analyse: decoding, reports, the comparison (moved from the binary of that name)
 src/analyse/          its arguments, and the files --compare writes to listen to
-tests/it/main.rs      the program: its output, exit codes and files
+src/goldens.rs        goldens: check, add, bless, remove
+src/goldens/          its command line, a golden's file, one render measured, the numbers kept and
+                      their tolerances, the comparison, the output, sha256, date
+tests/it/main.rs      the program: its output, exit codes and files (mcp.rs, goldens.rs beside it)
 ```
 
 ## Known gaps
@@ -238,5 +272,8 @@ tests/it/main.rs      the program: its output, exit codes and files
   four (`output.probe`, `transport.seek`, `listener.head`, `scene.weather_speed`).
 - **A scene's own files are not held to the roots.** The recordings and environments it names are
   read when it is built.
+- **Goldens hold a stepped render of a scene and nothing else**: no head turn, probe, commands or
+  lab; one hash per golden, recorded on macOS aarch64 and not yet run on Linux
+  (`goldens/README.md`, "The platform").
 - **`analyse` is the old binary, moved.** Its `listen` and `run_comparison` are long for what the
   AGENTS.md layout asks; it was moved unchanged on purpose, not rewritten.

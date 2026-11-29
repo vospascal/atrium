@@ -47,8 +47,8 @@ mod test_signals;
 pub use analyse::analyse;
 pub use colour_match::{match_colour, BandGain, ColourMatch};
 pub use compare::{
-    compare, comparison_summary, parts_summary, AbsoluteLevels, BandDifference, BeatLists,
-    ClassDifference, ColourDifferences, Compared, Comparison, Difference, Differences,
+    band_loudness, compare, comparison_summary, parts_summary, AbsoluteLevels, BandDifference,
+    BeatLists, ClassDifference, ColourDifferences, Compared, Comparison, Difference, Differences,
     EventDifferences, FileFacts, ForegroundDifferences, HeardBand, HeardDifferences,
     LevelDifferences, Moment, MovementDifferences, NoiseSwellDifferences, OctaveDifference,
     OctaveLeadDifference, OffsetDifference, OverTimeDifferences, PartialDifference,

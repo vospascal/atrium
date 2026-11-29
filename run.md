@@ -433,6 +433,32 @@ cargo run --release -p atrium-cli --features profiler -- play scenes/default.yam
 cargo run --release -p atrium-cli --features memprof -- play scenes/default.yaml                       # allocation tracking
 ```
 
+## Check the goldens
+
+`goldens/` holds one file for each sound that is protected: how a scene is rendered, the hash of
+the samples and the analyser's key numbers. `atrium-cli goldens` renders them all again, headless,
+the way `run --render` does, and says in heard terms what moved (about a minute in release).
+Run it before committing anything that can change a sound: the engine, a preset, a recipe, a
+scene, the analyser. `goldens/README.md` has the rest: what the four results mean, the
+tolerances, the platform note and the first list.
+
+```sh
+cargo run --release -p atrium-cli -- goldens                      # every golden; exit 1 if one changed
+cargo run --release -p atrium-cli -- goldens recipe-calm-2 frog   # those named
+cargo run --release -p atrium-cli -- goldens --json               # as one JSON document
+# the change was meant: record what it is now, and why
+cargo run --release -p atrium-cli -- goldens --bless recipe-calm-2 --reason "Am7's colour 1 dB up"
+cargo run --release -p atrium-cli -- goldens --bless all --reason "…"
+cargo run --release -p atrium-cli -- goldens --add scenes/river-only.yaml --headphones --reason "…"
+cargo run --release -p atrium-cli -- goldens --remove frog
+```
+
+A golden proves a sound unchanged, not right: listening judges. `--add` takes `--headphones`
+(binaural, two channels), `--mode <name>` or neither (the scene's own speakers and mode),
+`--seconds` (default 30), `--start`, `--weather-speed` and `--name`; `--add` and `--bless` need a
+`--reason`. The engine's own messages go to the standard error: add `2>/dev/null` to see the
+check alone.
+
 ## Checks
 
 ```sh
@@ -440,6 +466,7 @@ cargo test --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets
 python3 scripts/dep-cycles.py             # module cycles in src/
+cargo run --release -p atrium-cli -- goldens    # before committing a change to sound
 ```
 
 ## Ports

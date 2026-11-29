@@ -9,15 +9,14 @@
 mod arguments;
 mod files;
 mod probe;
-mod session;
+pub(crate) mod session;
 mod steps;
 
 use std::time::Instant;
 
 use atrium::audio::wav::SampleFormat;
-use atrium::config::SceneConfig;
 use atrium::offline::{Output, Provenance, Rendered};
-use atrium_session::{Command, Engine};
+use atrium_session::Command;
 use serde_json::json;
 
 use arguments::{parse, USAGE};
@@ -146,46 +145,8 @@ fn execute(
         .transpose()
         .map_err(|error| Failure::before_the_steps(format!("{scene}: {error}")))?;
     eprintln!("Loading scene: {scene}");
-    let config = SceneConfig::load(&scene).map_err(Failure::before_the_steps)?;
-    let (config, facts) = settings
-        .prepare_scene(config)
-        .map_err(Failure::before_the_steps)?;
-
     let built_at = Instant::now();
-    let engine = Engine::stepped(config, settings.sample_rate, settings.block_frames)
-        .map_err(Failure::before_the_steps)?;
-    let channels = engine.frame_channels();
-    if let Some(only) = settings.probe.only_channel {
-        if only as usize >= channels {
-            return Err(Failure::before_the_steps(format!(
-                "the probe's channel {only} is not one of this output's {channels}"
-            )));
-        }
-    }
-    // What the options ask of the session before its first block, as the
-    // render has always set it up. Not steps: they are not numbered and say
-    // nothing on the standard output.
-    let setup = |command: Command| {
-        engine
-            .execute(command)
-            .map(|_| ())
-            .map_err(Failure::before_the_steps)
-    };
-    if settings.weather_speed != 1.0 {
-        setup(Command::SceneWeatherSpeed {
-            speed: settings.weather_speed as f32,
-        })?;
-    }
-    if settings.start > 0.0 {
-        setup(Command::TransportSeek {
-            seconds: settings.start as f32,
-        })?;
-    }
-    if !settings.probe.is_whole() {
-        setup(Command::OutputProbe {
-            probe: settings.probe.into(),
-        })?;
-    }
+    let (engine, facts) = session::open(&scene, &settings).map_err(Failure::before_the_steps)?;
     let built_in = built_at.elapsed().as_secs_f64();
     let output_name = match settings.output {
         Output::Headphones => "headphones".to_owned(),

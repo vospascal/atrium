@@ -3,7 +3,75 @@
 
 use std::sync::Arc;
 
+use atrium::config::SceneConfig;
+use atrium::offline::{RenderFacts, RenderSettings, Rendered};
 use atrium_session::{Command, Engine, EngineError};
+
+/// The stepped session `settings` describe, playing `scene_path` and ready
+/// for its first block: the output and seed applied to the scene
+/// (`RenderSettings::prepare_scene`), then what the options ask of a session
+/// before it plays (the weather's speed, the start, the probe) as commands.
+/// The one place a stepped render is made ready, for `run` and for `goldens`,
+/// so a golden and a render are the same thing.
+pub(crate) fn open(
+    scene_path: &str,
+    settings: &RenderSettings,
+) -> Result<(Arc<Engine>, RenderFacts), String> {
+    let config = SceneConfig::load(scene_path).map_err(|error| error.to_string())?;
+    let (config, facts) = settings.prepare_scene(config)?;
+    let engine = Engine::stepped(config, settings.sample_rate, settings.block_frames)
+        .map_err(|error| error.to_string())?;
+    let channels = engine.frame_channels();
+    if let Some(only) = settings.probe.only_channel {
+        if only as usize >= channels {
+            return Err(format!(
+                "the probe's channel {only} is not one of this output's {channels}"
+            ));
+        }
+    }
+    let setup = |command: Command| {
+        engine
+            .execute(command)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    if settings.weather_speed != 1.0 {
+        setup(Command::SceneWeatherSpeed {
+            speed: settings.weather_speed as f32,
+        })?;
+    }
+    if settings.start > 0.0 {
+        setup(Command::TransportSeek {
+            seconds: settings.start as f32,
+        })?;
+    }
+    if !settings.probe.is_whole() {
+        setup(Command::OutputProbe {
+            probe: settings.probe.into(),
+        })?;
+    }
+    Ok((engine, facts))
+}
+
+/// `scene_path` rendered for `settings.seconds`, with no step: what
+/// `atrium-cli run <scene> --seconds <n> --render` writes, as frames.
+pub(crate) fn render(scene_path: &str, settings: &RenderSettings) -> Result<Rendered, String> {
+    let (engine, facts) = open(scene_path, settings)?;
+    let mut stepping = Stepping::new(
+        engine,
+        settings.sample_rate,
+        settings.block_frames,
+        settings.start,
+        settings.turn_degrees_per_second,
+        true,
+    );
+    let frames = (settings.seconds * settings.sample_rate as f64).round() as usize;
+    stepping
+        .advance(frames)
+        .map_err(|error| error.to_string())?;
+    let (samples, channels) = stepping.into_frames();
+    Ok(Rendered::new(samples, channels, facts, settings.clone()))
+}
 
 /// A stepped engine and the time it has been moved on by.
 pub(super) struct Stepping {

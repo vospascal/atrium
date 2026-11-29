@@ -69,7 +69,7 @@ fn largest_first(bands: &[HeardBand]) -> Vec<HeardBand> {
 /// The specific loudness per one-Bark band (sone/Bark): the mean of the
 /// band's ten 0.1 Bark values, which stand for the steps ending at 0.1 …
 /// 1.0 Bark into it (ISO 532-1's 240 values, 0.1 to 24.0 Bark).
-pub(crate) fn band_loudness(heard: &Heard) -> Vec<f64> {
+pub fn band_loudness(heard: &Heard) -> Vec<f64> {
     (0..BARK_BANDS)
         .map(|band| {
             let values = heard
