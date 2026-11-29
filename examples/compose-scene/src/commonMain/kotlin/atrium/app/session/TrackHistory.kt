@@ -1,9 +1,10 @@
 package atrium.app.session
 
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableStateOf
 import atrium.engine.SourceTelemetry
 import kotlin.math.log10
 

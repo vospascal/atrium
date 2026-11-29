@@ -1,5 +1,11 @@
 package atrium.app.editor
 
+import atrium.app.ui.AtriumShape
+import atrium.app.ui.LoudnessRamp
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
@@ -18,13 +24,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
 import atrium.engine.LoudnessMap
 import atrium.engine.Position
-import atrium.app.ui.Backdrop
-import atrium.app.ui.dark
-import atrium.app.ui.Foreground
-import atrium.app.ui.LocalPlayerColors
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
-import atrium.app.ui.PlayerColors
 import atrium.app.Point
 
 /**
@@ -39,11 +39,6 @@ import atrium.app.Point
  * says so.
  */
 internal const val LoudnessBandWidth = 6f
-
-/** One hue from near the paper to deep, lightest first: a sequential ramp, never a rainbow. */
-private val LoudnessRamp = listOf(
-    Color(0xFFCDE2FB), Color(0xFF9EC5F4), Color(0xFF6DA7EC), Color(0xFF3987E5), Color(0xFF256ABF), Color(0xFF184F95), Color(0xFF0D366B),
-)
 
 /** How many bands there are; the loudest also holds everything louder. */
 internal val LoudnessBands = LoudnessRamp.size
@@ -108,9 +103,9 @@ private const val LoudnessAlpha = .6f
 /** What the bands mean: the ramp with the level each starts at below [top], what it adds up, and what it leaves out. */
 @Composable
 internal fun LoudnessLegend(of: String, top: Float, modifier: Modifier = Modifier) {
-    val dark = LocalPlayerColors.current.dark
-    Column(modifier.background(Backdrop.copy(alpha = .92f), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
-        PaperText("Loudness · $of", 12, Foreground, singleLine = true)
+    val dark = AtriumTokens.current.dark
+    Column(modifier.background(AtriumTokens.current.overlaySurface, RoundedCornerShape(AtriumShape.Control)).padding(horizontal = 10.dp, vertical = 8.dp)) {
+        PaperText("Loudness · $of", AtriumType.Label, AtriumTokens.current.text, singleLine = true)
         Spacer(Modifier.height(5.dp))
         Row {
             repeat(LoudnessBands) { band ->
@@ -120,10 +115,10 @@ internal fun LoudnessLegend(of: String, top: Float, modifier: Modifier = Modifie
         Row {
             repeat(LoudnessBands) { band ->
                 val from = (top - (LoudnessBands - band) * LoudnessBandWidth).toInt()
-                PaperText(if (band == LoudnessBands - 1) "$from+" else "$from", 10, Muted, singleLine = true, modifier = Modifier.width(LegendStep))
+                PaperText(if (band == LoudnessBands - 1) "$from+" else "$from", AtriumType.Legend, AtriumTokens.current.textMuted, singleLine = true, modifier = Modifier.width(LegendStep))
             }
         }
-        PaperText("dB · direct sound only, no reverb · a band is twice as far", 10, Muted, singleLine = true)
+        PaperText("dB · direct sound only, no reverb · a band is twice as far", AtriumType.Legend, AtriumTokens.current.textMuted, singleLine = true)
     }
 }
 

@@ -1,5 +1,12 @@
 package atrium.app.player
 
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumShape
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,16 +27,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import atrium.engine.SceneFile
-import atrium.app.ui.Backdrop
 import atrium.app.ink.InkField
 import atrium.app.ink.InkStyle
-import atrium.app.ui.LocalPlayerColors
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.session.Session
 import atrium.app.ui.Wordmark
@@ -65,7 +68,7 @@ internal fun NowPlaying(
         if (style != null) {
             InkField(
                 if (playing) plumes else plumes.map { it.copy(strength = 0f) },
-                LocalPlayerColors.current.ring,
+                AtriumTokens.current.listenerRing,
                 flowKey = scene.path,
                 modifier = Modifier.matchParentSize(),
                 style = style,
@@ -79,32 +82,32 @@ internal fun NowPlaying(
                         Modifier.fillMaxSize().padding(top = 120.dp, bottom = 260.dp),
                     )
                 }
-                Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(top = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.fillMaxSize().padding(horizontal = AtriumSpace.ScreenGutter)) {
+                    Row(Modifier.fillMaxWidth().padding(top = AtriumSpace.ScreenTop), verticalAlignment = Alignment.CenterVertically) {
                         Wordmark()
                         Spacer(Modifier.weight(1f))
-                        if (active) PaperText("NOW PLAYING", 13, Muted, FontWeight.SemiBold, spacing = 2f)
+                        if (active) PaperText("NOW PLAYING", AtriumType.Caption, AtriumTokens.current.textMuted, FontWeight.SemiBold, spacing = 2f)
                     }
                     Spacer(Modifier.height(28.dp))
                     ViewToggle(view, onViewChange, Modifier.align(Alignment.CenterHorizontally))
                     Spacer(Modifier.weight(1f))
-                    PaperText(scene.title, 40, weight = FontWeight.Bold)
+                    PaperText(scene.title, AtriumType.Display, weight = FontWeight.Bold)
                     Spacer(Modifier.height(4.dp))
-                    PaperText(scene.soundLine(), 17)
+                    PaperText(scene.soundLine(), AtriumType.Subtitle)
                     val failure = session.failure
                     if (active && failure != null) {
                         Spacer(Modifier.height(8.dp))
-                        PaperText("Did not start: $failure", 13, Color(0xFFD0583F))
+                        PaperText("Did not start: $failure", AtriumType.Caption, AtriumTokens.current.textError)
                     }
                     Spacer(Modifier.height(32.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        PaperText("Prev", 18, weight = FontWeight.SemiBold, modifier = Modifier.clickable(role = Role.Button) { onStep(-1) }.padding(12.dp))
+                        PaperText("Prev", AtriumType.Heading, weight = FontWeight.SemiBold, modifier = Modifier.clickable(role = Role.Button) { onStep(-1) }.padding(12.dp))
                         Spacer(Modifier.width(40.dp))
                         RoundButton(size = 96, onClick = onToggle) {
-                            PaperText(if (active) "Pause" else "Play", 20, Backdrop, FontWeight.SemiBold)
+                            PaperText(if (active) "Pause" else "Play", AtriumType.Wordmark, AtriumTokens.current.onControlFill, FontWeight.SemiBold)
                         }
                         Spacer(Modifier.width(40.dp))
-                        PaperText("Next", 18, weight = FontWeight.SemiBold, modifier = Modifier.clickable(role = Role.Button) { onStep(1) }.padding(12.dp))
+                        PaperText("Next", AtriumType.Heading, weight = FontWeight.SemiBold, modifier = Modifier.clickable(role = Role.Button) { onStep(1) }.padding(12.dp))
                     }
                     Spacer(Modifier.height(28.dp))
                 }
@@ -117,22 +120,22 @@ internal fun NowPlaying(
 /** Switch visualization without changing playback. */
 @Composable
 private fun ViewToggle(view: PlayerView, onChange: (PlayerView) -> Unit, modifier: Modifier) {
-    val colors = LocalPlayerColors.current
-    val shape = RoundedCornerShape(50)
+    val colors = AtriumTokens.current
+    val shape = RoundedCornerShape(AtriumShape.Pill)
     BoxWithConstraints(modifier.width(480.dp)) {
-        val labelSize = if (maxWidth < 350.dp) 13 else 17
-        Row(Modifier.fillMaxWidth().clip(shape).background(colors.other).border(1.5.dp, colors.foreground, shape)) {
+        val labelSize = if (maxWidth < 350.dp) AtriumType.Caption else AtriumType.Subtitle
+        Row(Modifier.fillMaxWidth().clip(shape).background(colors.segment).border(1.5.dp, colors.segmentOutline, shape)) {
             PlayerView.entries.forEach { entry ->
                 val chosen = entry == view
                 Box(
                     Modifier.weight(1f)
                         .clip(shape)
-                        .background(if (chosen) colors.chosen else colors.other)
+                        .background(if (chosen) colors.segmentChosen else colors.segment)
                         .selectable(selected = chosen, role = Role.Tab) { onChange(entry) }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    PaperText(entry.label, labelSize, if (chosen) colors.onChosen else colors.onOther, FontWeight.SemiBold)
+                    PaperText(entry.label, labelSize, if (chosen) colors.onSegmentChosen else colors.onSegment, FontWeight.SemiBold)
                 }
             }
         }

@@ -1,5 +1,7 @@
 package atrium.app.ink
 
+import androidx.compose.runtime.getValue
+
 import org.jetbrains.skia.RuntimeEffect
 
 /**

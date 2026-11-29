@@ -1,5 +1,10 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -11,7 +16,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -45,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.sp
 import atrium.engine.EmitterKind
 import atrium.engine.Position
 import atrium.engine.Preset
@@ -53,9 +56,6 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 import atrium.app.ink.LocalInkTint
-import atrium.app.ui.LocalPlayerColors
-import atrium.app.ui.dark
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.ui.node
 import atrium.app.Point
@@ -87,7 +87,7 @@ internal fun EditorMap(
     carry: Carry<Preset>,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalPlayerColors.current
+    val colors = AtriumTokens.current
     val tint = LocalInkTint.current
     val text = rememberTextMeasurer()
     val description = session.description
@@ -132,7 +132,7 @@ internal fun EditorMap(
             held ?: Point(at.x - origin.x, at.y - origin.y),
             height = at.z,
             // Black and white until it, or one of its layers, is selected; then its own ink.
-            if (selection.highlights(sound.id)) tint ?: parseColor(sound.color) else colors.foreground,
+            if (selection.highlights(sound.id)) tint ?: parseColor(sound.color) else colors.text,
             reach = reachOf(sound.spl, sound.referenceDistance),
             ambient = sound.emitterKind == EmitterKind.FIELD,
             beamHalfAngle = sound.beamHalfAngle,
@@ -145,7 +145,7 @@ internal fun EditorMap(
         )
     }
     // Placed layers, each at its sound's marker as drawn now plus its offset, so they follow a sound that moves.
-    val layerMarkers = layerMarkers(description?.sources.orEmpty(), markers, heldLayer, selection, colors.foreground, tint)
+    val layerMarkers = layerMarkers(description?.sources.orEmpty(), markers, heldLayer, selection, colors.text, tint)
     // A layer that has no place is drawn as its sound: selecting it rings its sound.
     val ringed = selection.layer?.takeIf { picked -> layerMarkers.none { it.id == layerId(picked.sound, picked.key) } }?.sound
     // Sized by where sounds were placed, so the view holds still while one is dragged or moves by itself.
@@ -388,11 +388,11 @@ internal fun EditorMap(
         val centre = view.toScreen(listenerAt)
 
         ringsWithin(reach).forEach { metres ->
-            drawCircle(colors.hairline, metres * view.pixelsPerMetre, centre, style = Stroke(width = density * .8f))
-            val label = text.measure("${metres.roundToInt()} m", TextStyle(color = colors.muted, fontSize = 11.sp))
+            drawCircle(colors.rail, metres * view.pixelsPerMetre, centre, style = Stroke(width = density * .8f))
+            val label = text.measure("${metres.roundToInt()} m", TextStyle(color = colors.textMuted, fontSize = AtriumType.Annotation))
             drawText(label, topLeft = centre + Offset(density * 4f, -metres * view.pixelsPerMetre - label.size.height))
         }
-        val north = text.measure("N", TextStyle(color = colors.muted, fontSize = 11.sp))
+        val north = text.measure("N", TextStyle(color = colors.textMuted, fontSize = AtriumType.Annotation))
         drawText(north, topLeft = Offset(centre.x - north.size.width / 2f, density * 6f))
         if (session.shows(ScenePart.WindOnMap)) session.weather?.let { drawWind(it.windFrom, colors, text) }
 
@@ -433,7 +433,7 @@ internal fun EditorMap(
                 val original = markers.firstOrNull { it.slot == slot } ?: return@forEach
                 val at = view.toScreen(offset)
                 drawLine(original.color.copy(alpha = .4f), view.toScreen(original.offset), at, strokeWidth = density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(density * 4f, density * 4f)))
-                drawCircle(colors.backdrop, density * 6f, at)
+                drawCircle(colors.surface, density * 6f, at)
                 drawCircle(original.color, density * 6f, at, style = Stroke(width = density * 1.6f))
             }
         }
@@ -494,7 +494,7 @@ private val MapNodeSize = 28.dp
 private fun ZoomControls(frame: MapFrame, modifier: Modifier, onFrame: ((Size, Float) -> MapFrame) -> Unit) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         ToolButton("−", name = "Zoom out") { onFrame { size, reach -> frame.zoomedAbout(1f / ZoomStep, Offset(size.width / 2f, size.height / 2f), size, reach) } }
-        PaperText("${(frame.zoom * 100).roundToInt()} %", 13, Muted, modifier = Modifier.padding(horizontal = 8.dp))
+        PaperText("${(frame.zoom * 100).roundToInt()} %", AtriumType.Caption, AtriumTokens.current.textMuted, modifier = Modifier.padding(horizontal = 8.dp))
         ToolButton("+", name = "Zoom in") { onFrame { size, reach -> frame.zoomedAbout(ZoomStep, Offset(size.width / 2f, size.height / 2f), size, reach) } }
         Spacer(Modifier.width(6.dp))
         ToolButton("Fit", enabled = frame != MapFrame()) { onFrame { _, _ -> MapFrame() } }

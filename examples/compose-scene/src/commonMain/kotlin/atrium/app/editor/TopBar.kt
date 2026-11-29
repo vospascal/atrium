@@ -1,5 +1,10 @@
 package atrium.app.editor
 
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -14,8 +19,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import atrium.engine.SceneFile
-import atrium.app.ui.Foreground
-import atrium.app.ui.Muted
 import atrium.app.ui.PanelSide
 import atrium.app.ui.PanelToggle
 import atrium.app.ui.PaperText
@@ -42,20 +45,20 @@ internal fun TopBar(
     // count are left out, so the buttons always fit on one line.
     BoxWithConstraints(Modifier.fillMaxWidth().panel("panel.topbar", "Top bar")) {
     val roomy = maxWidth >= RoomyTopBar
-    Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        PaperText("‹ Player", 16, Muted, singleLine = true, modifier = Modifier.clickable(role = Role.Button, onClick = onBack))
-        Spacer(Modifier.width(22.dp))
+    Row(Modifier.fillMaxWidth().padding(horizontal = AtriumSpace.PanelGutter, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        PaperText("‹ Player", AtriumType.Action, AtriumTokens.current.textMuted, singleLine = true, modifier = Modifier.clickable(role = Role.Button, onClick = onBack))
+        Spacer(Modifier.width(AtriumSpace.PanelGutter))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             PaperText(
                 (scene?.title ?: "No scene open") + if (session.unsaved) "  •" else "",
-                22,
+                AtriumType.Headline,
                 weight = FontWeight.Bold,
                 singleLine = true,
                 modifier = Modifier.weight(1f, fill = false),
             )
             if (roomy) {
                 Spacer(Modifier.width(12.dp))
-                PaperText(scene?.path?.substringAfterLast('/').orEmpty(), 14, Muted, singleLine = true, modifier = Modifier.weight(1f, fill = false))
+                PaperText(scene?.path?.substringAfterLast('/').orEmpty(), AtriumType.Body, AtriumTokens.current.textMuted, singleLine = true, modifier = Modifier.weight(1f, fill = false))
             }
         }
         Spacer(Modifier.width(12.dp))
@@ -63,7 +66,7 @@ internal fun TopBar(
         val failure = session.saveFailure ?: session.refusal
         val note = failure ?: if (session.unsaved) null else "Saved"
         if (note != null && (failure != null || session.saves > 0)) {
-            PaperText(note, 14, if (failure != null) Foreground else Muted, singleLine = true)
+            PaperText(note, AtriumType.Body, if (failure != null) AtriumTokens.current.text else AtriumTokens.current.textMuted, singleLine = true)
             Spacer(Modifier.width(14.dp))
         }
         // A reminder while only part of the scene is heard; pressing it brings the whole back.
@@ -92,7 +95,7 @@ internal fun TopBar(
             ToolButton("Save as…", onClick = onSaveAs)
             if (roomy) {
                 Spacer(Modifier.width(20.dp))
-                PaperText("${session.description?.sources?.size ?: 0} / $VoiceCount voices", 14, Muted, singleLine = true)
+                PaperText("${session.description?.sources?.size ?: 0} / $VoiceCount voices", AtriumType.Body, AtriumTokens.current.textMuted, singleLine = true)
             }
         }
         if (workspace != null) {

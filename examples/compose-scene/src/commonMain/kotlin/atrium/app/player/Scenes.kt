@@ -1,5 +1,12 @@
 package atrium.app.player
 
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumShape
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -24,13 +31,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import atrium.engine.SceneFile
-import atrium.app.ui.Backdrop
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
-import atrium.app.ui.Highlight
 import atrium.app.ink.InkStill
 import atrium.app.ui.LevelBarsIcon
-import atrium.app.ui.Muted
 import atrium.app.ui.node
 import atrium.app.ui.PaperText
 import atrium.app.ui.PlayIcon
@@ -42,10 +44,10 @@ import atrium.app.ink.plumesFor
 @Composable
 internal fun Scenes(scenes: Result<List<SceneFile>>, session: Session, onToggle: (SceneFile) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Box(Modifier.padding(start = 24.dp, top = 22.dp)) { Wordmark() }
-        PaperText("Scenes", 52, weight = FontWeight.Bold, modifier = Modifier.padding(start = 22.dp, top = 24.dp, bottom = 20.dp))
+        Box(Modifier.padding(start = AtriumSpace.ScreenGutter, top = AtriumSpace.ScreenTop)) { Wordmark() }
+        PaperText("Scenes", AtriumType.Hero, weight = FontWeight.Bold, modifier = Modifier.padding(start = AtriumSpace.PanelGutter, top = 24.dp, bottom = 20.dp))
         scenes.onFailure {
-            PaperText("No scenes found: ${it.message}", 15, Muted, modifier = Modifier.padding(24.dp))
+            PaperText("No scenes found: ${it.message}", AtriumType.BodyLarge, AtriumTokens.current.textMuted, modifier = Modifier.padding(24.dp))
         }
         scenes.getOrNull().orEmpty().forEach { scene ->
             SceneRow(scene, session, onClick = { onToggle(scene) })
@@ -59,20 +61,20 @@ private fun SceneRow(scene: SceneFile, session: Session, onClick: () -> Unit) {
     val cover = remember(scene) { plumesFor(scene, null, null) }
     Row(
         Modifier.fillMaxWidth()
-            .background(if (active) Highlight else Backdrop)
+            .background(if (active) AtriumTokens.current.rowActive else AtriumTokens.current.surface)
             .clickable(role = Role.Button, onClick = onClick)
             .node(id = scene.nodeId(), name = scene.title, selected = active)
-            .padding(horizontal = 22.dp, vertical = 14.dp),
+            .padding(horizontal = AtriumSpace.PanelGutter, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        InkStill(cover, Modifier.size(88.dp).clip(RoundedCornerShape(4.dp)).background(Backdrop))
+        InkStill(cover, Modifier.size(88.dp).clip(RoundedCornerShape(AtriumShape.Thumbnail)).background(AtriumTokens.current.surface))
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f)) {
-            PaperText(scene.title, 22, weight = FontWeight.Bold)
+            PaperText(scene.title, AtriumType.Headline, weight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
-            PaperText(scene.soundLine(), 15, Muted)
+            PaperText(scene.soundLine(), AtriumType.BodyLarge, AtriumTokens.current.textMuted)
         }
-        if (active) LevelBarsIcon(playing = session.engine != null, size = 26.dp) else PlayIcon(Foreground, 26.dp, outline = true)
+        if (active) LevelBarsIcon(playing = session.engine != null, size = 26.dp) else PlayIcon(AtriumTokens.current.text, 26.dp, outline = true)
     }
-    Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp).height(1.dp).background(Hairline))
+    Box(Modifier.fillMaxWidth().padding(horizontal = AtriumSpace.PanelGutter).height(1.dp).background(AtriumTokens.current.divider))
 }

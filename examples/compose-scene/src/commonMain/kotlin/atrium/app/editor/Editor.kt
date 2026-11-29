@@ -1,5 +1,14 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import atrium.app.ui.AtriumTheme
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -18,11 +27,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -43,16 +50,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import atrium.engine.SceneFile
-import atrium.app.ui.Backdrop
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
 import atrium.app.ink.LocalInkTint
-import atrium.app.ui.LocalPlayerColors
 import atrium.app.ui.Look
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
-import atrium.app.ui.PlayerTheme
-import atrium.app.ui.dark
 import atrium.app.ui.node
 import atrium.app.ui.nodeTheme
 import atrium.app.ui.panel
@@ -72,10 +72,10 @@ import atrium.app.ink.inksFor
 @Composable
 internal fun Editor(open: SceneFile?, scenes: List<SceneFile>, sceneDirectory: String, session: Session, look: Look, workspace: Workspace, onBack: () -> Unit) {
     var opening by remember { mutableStateOf(false) }
-    PlayerTheme(look.appearance) {
-        val dark = LocalPlayerColors.current.dark
+    AtriumTheme(look.appearance) {
+        val dark = AtriumTokens.current.dark
         Box(
-            Modifier.fillMaxSize().background(Backdrop).node(id = "screen.editor", kind = "screen").semantics { nodeTheme = if (dark) "dark" else "light" }.onPreviewKeyEvent { event ->
+            Modifier.fillMaxSize().background(AtriumTokens.current.surface).node(id = "screen.editor", kind = "screen").semantics { nodeTheme = if (dark) "dark" else "light" }.onPreviewKeyEvent { event ->
                 val command = event.isMetaPressed || event.isCtrlPressed
                 if (event.type != KeyEventType.KeyDown || !command || event.key != Key.O || opening) return@onPreviewKeyEvent false
                 opening = true
@@ -114,8 +114,8 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
     val save = { if (scene.savedByEditor) session.save(scene.path, scene.title) else naming = true }
     val keys = remember { FocusRequester() }
     LaunchedEffect(Unit) { keys.requestFocus() }
-    PlayerTheme(look.appearance) {
-        val tint = if (look.monochrome) LocalPlayerColors.current.monochromeInk else null
+    AtriumTheme(look.appearance) {
+        val tint = if (look.monochrome) AtriumTokens.current.monochromeInk else null
         CompositionLocalProvider(LocalInkTint provides tint) {
             // How strongly each sound is heard now: its measured signal where the engine reports one, so a
             // loop's quiet stretches and a voice resting between takes draw nothing; and nothing while paused,
@@ -144,7 +144,7 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
             val playInStepChosen: (() -> Unit)? = inStep(selection, sounds)?.let { step -> { session.playInStep(step.anchor, step.joining) } }
             val heardAlone = rememberUpdatedState(chosen.map { it.id }.toSet())
             BoxWithConstraints(
-                Modifier.fillMaxSize().background(Backdrop)
+                Modifier.fillMaxSize().background(AtriumTokens.current.surface)
                     .focusRequester(keys)
                     .focusable()
                     // Hold S to hear the selection alone. It is taken here, after a text field has had
@@ -253,8 +253,8 @@ private fun SceneEditor(scene: SceneFile, session: Session, look: Look, workspac
                     }
                 }
                 CarryGhost(carry) { preset, over ->
-                    Box(Modifier.background(if (over) Foreground else Backdrop, androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 5.dp)) {
-                        PaperText(if (over) "Add ${preset.name} here" else preset.name, 14, if (over) Backdrop else Foreground, FontWeight.SemiBold)
+                    Box(Modifier.background(if (over) AtriumTokens.current.controlFill else AtriumTokens.current.surface, RoundedCornerShape(AtriumShape.Control)).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        PaperText(if (over) "Add ${preset.name} here" else preset.name, AtriumType.Body, if (over) AtriumTokens.current.onControlFill else AtriumTokens.current.text, FontWeight.SemiBold)
                     }
                 }
                 if (naming) {
@@ -275,8 +275,8 @@ private fun PanelTabs(shown: List<Panel>, selected: Panel, onSelect: (Panel) -> 
         shown.forEach { entry ->
             PaperText(
                 entry.name,
-                17,
-                if (entry == selected) Foreground else Muted,
+                AtriumType.Subtitle,
+                if (entry == selected) AtriumTokens.current.text else AtriumTokens.current.textMuted,
                 if (entry == selected) FontWeight.Bold else FontWeight.Normal,
                 singleLine = true,
                 modifier = Modifier.weight(1f, fill = false).clickable(role = Role.Tab) { onSelect(entry) }.semantics { this.selected = entry == selected }.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -288,7 +288,7 @@ private fun PanelTabs(shown: List<Panel>, selected: Panel, onSelect: (Panel) -> 
 /** A hairline across. */
 @Composable
 private fun Rule() {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+    Box(Modifier.fillMaxWidth().height(1.dp).background(AtriumTokens.current.divider))
 }
 
 /** The three parts of the editor. Map is a tab only where the window is too narrow to show it beside the lists. */

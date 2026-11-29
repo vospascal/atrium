@@ -1,5 +1,17 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumSize
+
+import atrium.app.ui.AtriumShape
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,12 +34,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -60,15 +70,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import atrium.engine.SoundLayer
 import atrium.engine.SourceDescription
 import atrium.engine.SourceSignal
-import atrium.app.ui.Backdrop
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
 import atrium.app.ink.LocalInkTint
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.ui.node
 import atrium.app.session.LayerMix
@@ -312,9 +317,9 @@ internal fun LayerTreeList(
                     }
                     is EmptyFolderLine -> PaperText(
                         "Empty. Drag a sound here to keep it: a folder with no sounds is not saved.",
-                        12,
-                        Muted,
-                        modifier = target.fillMaxWidth().padding(start = RowStart + CompactEar + EarGap + columns.indent * line.depth + FoldBox + 4.dp, end = 14.dp, top = 2.dp, bottom = 4.dp),
+                        AtriumType.Label,
+                        AtriumTokens.current.textMuted,
+                        modifier = target.fillMaxWidth().padding(start = RowStart + AtriumSize.Ear + EarGap + columns.indent * line.depth + FoldBox + 4.dp, end = AtriumSpace.PanelEdge, top = 2.dp, bottom = 4.dp),
                     )
                 }
             }
@@ -324,11 +329,11 @@ internal fun LayerTreeList(
                     Modifier.fillMaxWidth()
                         .onGloballyPositioned { placed[TopLevelStrip] = it.boundsInRoot() }
                         .carryTarget(carry) { dragged, _ -> drop(dragged, tree) }
-                        .padding(start = 12.dp, end = 14.dp, top = 10.dp, bottom = 4.dp)
-                        .border(1.dp, Hairline, RoundedCornerShape(6.dp))
+                        .padding(start = 12.dp, end = AtriumSpace.PanelEdge, top = 10.dp, bottom = 4.dp)
+                        .border(1.dp, AtriumTokens.current.divider, RoundedCornerShape(AtriumShape.Control))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
-                    PaperText("Top level, in no folder", 12, Muted, singleLine = true)
+                    PaperText("Top level, in no folder", AtriumType.Label, AtriumTokens.current.textMuted, singleLine = true)
                 }
             }
             CarryGhost(carry) { dragged, _ ->
@@ -336,8 +341,8 @@ internal fun LayerTreeList(
                     .firstOrNull { (index, bounds) -> (index == TopLevelStrip || index < lines.size) && bounds.contains(carry.at) }
                     ?.let { (index, _) -> if (index == TopLevelStrip) tree else lines[index].dropInto }
                 val acts = over != null && (dragged !is LayerDrag.Folder || folderDropped(dragged.path, over.path) != null)
-                Box(Modifier.background(if (acts) Foreground else Backdrop, RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 5.dp)) {
-                    PaperText(dropLabel(dragged, over), 14, if (acts) Backdrop else Foreground, FontWeight.SemiBold, singleLine = true)
+                Box(Modifier.background(if (acts) AtriumTokens.current.controlFill else AtriumTokens.current.surface, RoundedCornerShape(AtriumShape.Control)).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    PaperText(dropLabel(dragged, over), AtriumType.Body, if (acts) AtriumTokens.current.onControlFill else AtriumTokens.current.text, FontWeight.SemiBold, singleLine = true)
                 }
             }
         }
@@ -376,10 +381,10 @@ private fun FolderHeading(
             .listRow(0, selected)
             .clickable(role = Role.Button, onClick = onClick)
             .node(id = "layers.folder.$slug", name = label, kind = "row", selected = selected, muted = !hearing)
-            .padding(start = RowStart, end = 14.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = RowStart, end = AtriumSpace.PanelEdge, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ear(hearing, Muted, id = "layers.ear.folder.$slug", name = "Mute $label", size = CompactEar, onClick = onEar)
+        Ear(hearing, AtriumTokens.current.textMuted, id = "layers.ear.folder.$slug", name = "Mute $label", size = AtriumSize.Ear, onClick = onEar)
         Spacer(Modifier.width(EarGap + columns.indent * line.depth))
         FoldButton(open = !line.folded, id = "layers.fold.folder.$slug", name = "Fold $label", onClick = onFold)
         Spacer(Modifier.width(4.dp))
@@ -400,21 +405,21 @@ private fun FolderHeading(
                 modifier = Modifier.weight(1f),
             )
         } else if (top) {
-            PaperText(folder.name.uppercase(), 11, Muted, FontWeight.SemiBold, spacing = 1.5f, singleLine = true, modifier = Modifier.weight(1f))
+            PaperText(folder.name.uppercase(), AtriumType.Annotation, AtriumTokens.current.textMuted, FontWeight.SemiBold, spacing = 1.5f, singleLine = true, modifier = Modifier.weight(1f))
         } else {
-            PaperText(folder.name, 13, Foreground, FontWeight.SemiBold, singleLine = true, modifier = Modifier.weight(1f))
+            PaperText(folder.name, AtriumType.Caption, AtriumTokens.current.text, FontWeight.SemiBold, singleLine = true, modifier = Modifier.weight(1f))
         }
         if (line.folded) {
             Spacer(Modifier.width(8.dp))
-            PaperText(folder.sounds.size.toString(), 11, Muted)
+            PaperText(folder.sounds.size.toString(), AtriumType.Annotation, AtriumTokens.current.textMuted)
         }
     }
     refusal?.let { reason ->
         PaperText(
             reason,
-            12,
-            Muted,
-            modifier = Modifier.fillMaxWidth().padding(start = RowStart + CompactEar + EarGap + columns.indent * line.depth + FoldBox + 4.dp, end = 14.dp, bottom = 2.dp),
+            AtriumType.Label,
+            AtriumTokens.current.textMuted,
+            modifier = Modifier.fillMaxWidth().padding(start = RowStart + AtriumSize.Ear + EarGap + columns.indent * line.depth + FoldBox + 4.dp, end = AtriumSpace.PanelEdge, bottom = 2.dp),
         )
     }
 }
@@ -443,8 +448,8 @@ private fun FolderNameField(
         text,
         onValueChange = { text = it },
         singleLine = true,
-        textStyle = TextStyle(color = Foreground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-        cursorBrush = SolidColor(Foreground),
+        textStyle = TextStyle(color = AtriumTokens.current.text, fontSize = AtriumType.Caption, fontWeight = FontWeight.SemiBold),
+        cursorBrush = SolidColor(AtriumTokens.current.text),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = {
             // Kept now: the field going away after must not keep it a second time.
@@ -490,17 +495,17 @@ private fun SoundRow(
             .listRow(row, selected)
             .clickable(role = Role.Button, onClick = onSelect)
             .node(id = "layers.row.${sound.id}", name = sound.name, kind = "row", selected = selected, muted = !hearing)
-            .padding(start = RowStart, end = 14.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = RowStart, end = AtriumSpace.PanelEdge, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ear(hearing, Foreground, id = "layers.ear.${sound.id}", name = "Mute ${sound.name}", size = CompactEar, onClick = onEar)
+        Ear(hearing, AtriumTokens.current.text, id = "layers.ear.${sound.id}", name = "Mute ${sound.name}", size = AtriumSize.Ear, onClick = onEar)
         Spacer(Modifier.width(EarGap + columns.indent * line.depth))
         val open = line.open
         if (open != null) FoldButton(open, id = "layers.fold.${sound.id}", name = "Fold ${sound.name}", onClick = onFold) else Spacer(Modifier.width(FoldBox))
         Spacer(Modifier.width(4.dp))
         Canvas(Modifier.size(8.dp)) { drawCircle(ink.copy(alpha = if (hearing) 1f else .35f)) }
         Spacer(Modifier.width(8.dp))
-        PaperText(sound.name, 15, if (hearing) Foreground else Muted, singleLine = true, modifier = Modifier.weight(1f))
+        PaperText(sound.name, AtriumType.BodyLarge, if (hearing) AtriumTokens.current.text else AtriumTokens.current.textMuted, singleLine = true, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))
         Meter(strength, Modifier.width(columns.meter).height(10.dp))
     }
@@ -535,18 +540,18 @@ private fun LayerOfSoundRow(
             .listRow(row, selected)
             .clickable(role = Role.Button, onClick = onSelect)
             .node(id = "layers.row.$id", name = label, kind = "row", selected = selected, muted = !hearing)
-            .padding(start = RowStart, end = 14.dp, top = 1.dp, bottom = 1.dp),
+            .padding(start = RowStart, end = AtriumSpace.PanelEdge, top = 1.dp, bottom = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ear(hearing, Foreground, id = "layers.ear.$id", name = "Mute $label", size = CompactEar, onClick = onEar)
+        Ear(hearing, AtriumTokens.current.text, id = "layers.ear.$id", name = "Mute $label", size = AtriumSize.Ear, onClick = onEar)
         Spacer(Modifier.width(EarGap + columns.indent * depth + FoldBox + 4.dp))
         Canvas(Modifier.size(8.dp)) { drawCircle(ink.copy(alpha = if (hearing) 1f else .35f)) }
         Spacer(Modifier.width(8.dp))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            PaperText(layer.name, 13, if (hearing) Foreground else Muted, singleLine = true, modifier = Modifier.weight(1f, fill = false))
+            PaperText(layer.name, AtriumType.Caption, if (hearing) AtriumTokens.current.text else AtriumTokens.current.textMuted, singleLine = true, modifier = Modifier.weight(1f, fill = false))
             if (layer.offset != null) {
                 Spacer(Modifier.width(6.dp))
-                PlacedMark(Muted)
+                PlacedMark(AtriumTokens.current.textMuted)
             }
         }
         Spacer(Modifier.width(8.dp))
@@ -598,9 +603,6 @@ private val NarrowPanel = 260.dp
 /** Where [LayerTreeList] keeps the strip under the tree among its lines' places. */
 private const val TopLevelStrip = -1
 
-/** The ear in front of a layer and a group, small enough for a dense list but still easy to hit. */
-private val CompactEar = 22.dp
-
 /**
  * The bar under the layers, where a layer list keeps its actions: make a new
  * folder, add a sound from the library, duplicate the selected layers, play the
@@ -617,7 +619,7 @@ internal fun LayerActions(
     onDelete: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(horizontal = AtriumSpace.PanelEdge, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(Modifier.weight(1f))
@@ -636,8 +638,8 @@ internal fun LayerActions(
 /** An icon in the bar under the layers: [name] says what it does, and a disabled one is faint and does nothing. */
 @Composable
 private fun ActionIcon(name: String, enabled: Boolean = true, onClick: () -> Unit, draw: androidx.compose.ui.graphics.drawscope.DrawScope.(Color) -> Unit) {
-    val color = if (enabled) Foreground else Hairline
-    Canvas(Modifier.size(34.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick).node(id = "layers.action." + name.lowercase().replace(' ', '-'), name = name).padding(8.dp)) { draw(color) }
+    val color = if (enabled) AtriumTokens.current.text else AtriumTokens.current.textDisabled
+    Canvas(Modifier.size(AtriumSize.ActionIcon).clickable(enabled = enabled, role = Role.Button, onClick = onClick).node(id = "layers.action." + name.lowercase().replace(' ', '-'), name = name).padding(8.dp)) { draw(color) }
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.plus(color: Color) {
@@ -668,7 +670,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.newFolder(color: Co
 /** Two sheets, one over the other: a copy. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.copies(color: Color) {
     val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx())
-    val corner = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
+    val corner = androidx.compose.ui.geometry.CornerRadius(AtriumShape.Mark.toPx())
     val sheet = androidx.compose.ui.geometry.Size(size.width * .62f, size.height * .62f)
     drawRoundRect(color, Offset(size.width * .08f, size.height * .08f), sheet, corner, style = stroke)
     drawRoundRect(color, Offset(size.width * .30f, size.height * .30f), sheet, corner, style = stroke)
@@ -743,8 +745,8 @@ internal fun Ear(hearing: Boolean, color: Color, id: String, name: String, size:
 /** How strongly a layer reaches the listener, 0 to 1. */
 @Composable
 private fun Meter(strength: Float, modifier: Modifier) {
-    val track = Hairline
-    val fill = Foreground
+    val track = AtriumTokens.current.rail
+    val fill = AtriumTokens.current.text
     Canvas(modifier) {
         val middle = size.height / 2
         drawLine(track, Offset(0f, middle), Offset(size.width, middle), strokeWidth = 3.dp.toPx())

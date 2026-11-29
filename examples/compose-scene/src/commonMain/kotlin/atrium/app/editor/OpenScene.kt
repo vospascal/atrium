@@ -1,5 +1,11 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,10 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -27,7 +31,6 @@ import androidx.compose.foundation.layout.FlowRow
 import atrium.engine.SceneFile
 import atrium.engine.SceneKind
 import atrium.app.ui.Chip
-import atrium.app.ui.Muted
 import atrium.app.ui.node
 import atrium.app.player.nodeId
 import atrium.app.ui.PaperText
@@ -54,16 +57,16 @@ internal fun SceneList(scenes: List<SceneFile>, open: SceneFile?, onOpen: (Scene
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    PaperText(scene.title, 17, weight = if (current) FontWeight.Bold else FontWeight.Normal)
+                    PaperText(scene.title, AtriumType.Subtitle, weight = if (current) FontWeight.Bold else FontWeight.Normal)
                     PaperText(
                         scene.path.substringAfterLast('/') +
                             (if (scene.kind == SceneKind.LISTENING) " · listening session" else "") +
                             if (scene.savedByEditor) " · saved by the editor" else "",
-                        12,
-                        Muted,
+                        AtriumType.Label,
+                        AtriumTokens.current.textMuted,
                     )
                 }
-                PaperText(soundCount(scene.sounds.size), 13, Muted)
+                PaperText(soundCount(scene.sounds.size), AtriumType.Caption, AtriumTokens.current.textMuted)
             }
         }
     }
@@ -109,7 +112,7 @@ internal fun OpenDialog(scenes: List<SceneFile>, session: Session, open: SceneFi
     Sheet(width = 520.dp) {
         val waiting = asking
         if (waiting == null) {
-            PaperText("Open a scene", 22, weight = FontWeight.Bold)
+            PaperText("Open a scene", AtriumType.Headline, weight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             SceneList(scenes, open, choose, Modifier.fillMaxWidth().heightIn(max = 360.dp))
             Spacer(Modifier.height(16.dp))
@@ -120,9 +123,9 @@ internal fun OpenDialog(scenes: List<SceneFile>, session: Session, open: SceneFi
                 ToolButton("Cancel", onClick = onDone)
             }
         } else {
-            PaperText("Discard your changes?", 22, weight = FontWeight.Bold)
+            PaperText("Discard your changes?", AtriumType.Headline, weight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            PaperText("${open?.title ?: "This scene"} has changes that are not saved. Opening ${waiting.first} throws them away.", 15)
+            PaperText("${open?.title ?: "This scene"} has changes that are not saved. Opening ${waiting.first} throws them away.", AtriumType.BodyLarge)
             Spacer(Modifier.height(20.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Spacer(Modifier.weight(1f))
@@ -144,8 +147,8 @@ internal fun OpenDialog(scenes: List<SceneFile>, session: Session, open: SceneFi
 internal fun StartScreen(scenes: List<SceneFile>, session: Session, directory: String, modifier: Modifier = Modifier) {
     Box(modifier, contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 560.dp).fillMaxSize().padding(vertical = 40.dp)) {
-            PaperText("Open a scene", 28, weight = FontWeight.Bold)
-            PaperText("It starts playing, and you can change it while you listen.", 15, Muted)
+            PaperText("Open a scene", AtriumType.DialogTitle, weight = FontWeight.Bold)
+            PaperText("It starts playing, and you can change it while you listen.", AtriumType.BodyLarge, AtriumTokens.current.textMuted)
             Spacer(Modifier.height(16.dp))
             SceneList(scenes, null, onOpen = session::play, Modifier.fillMaxWidth().weight(1f))
             Spacer(Modifier.height(16.dp))
@@ -161,13 +164,13 @@ internal fun StartScreen(scenes: List<SceneFile>, session: Session, directory: S
 @Composable
 internal fun NewScenePart(onNew: (kind: SceneKind) -> Unit) {
     var kind by remember { mutableStateOf(SceneKind.NATURE) }
-    PaperText("NEW SCENE", 12, Muted, FontWeight.SemiBold, spacing = 2f)
+    PaperText("NEW SCENE", AtriumType.Label, AtriumTokens.current.textMuted, FontWeight.SemiBold, spacing = 2f)
     Spacer(Modifier.height(8.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SceneKind.entries.forEach { choice -> Chip(choice.label, selected = choice == kind) { kind = choice } }
     }
     Spacer(Modifier.height(8.dp))
-    PaperText(newSceneNote(kind), 13, Muted)
+    PaperText(newSceneNote(kind), AtriumType.Caption, AtriumTokens.current.textMuted)
     Spacer(Modifier.height(10.dp))
     ToolButton("New ${kind.label.lowercase()}", strong = true) { onNew(kind) }
 }
@@ -184,10 +187,10 @@ internal fun StartingNote(scene: SceneFile, session: Session, modifier: Modifier
     Box(modifier, contentAlignment = Alignment.Center) {
         val failure = session.failure
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            PaperText(if (failure == null) "Starting ${scene.title}…" else "${scene.title} did not start", 18, weight = FontWeight.Bold)
+            PaperText(if (failure == null) "Starting ${scene.title}…" else "${scene.title} did not start", AtriumType.Heading, weight = FontWeight.Bold)
             if (failure != null) {
                 Spacer(Modifier.height(6.dp))
-                PaperText(failure, 14, Muted, modifier = Modifier.width(420.dp))
+                PaperText(failure, AtriumType.Body, AtriumTokens.current.textMuted, modifier = Modifier.width(420.dp))
             }
         }
     }

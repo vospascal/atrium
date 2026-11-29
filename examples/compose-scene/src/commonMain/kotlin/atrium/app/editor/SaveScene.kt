@@ -1,13 +1,19 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumShape
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,28 +24,20 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import atrium.engine.SceneFile
 import atrium.engine.listScenes
-import atrium.app.ui.Backdrop
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
-import atrium.app.ui.Muted
 import atrium.app.ui.node
 import atrium.app.ui.PaperText
 import atrium.app.session.Session
@@ -99,21 +97,21 @@ internal fun SaveAsDialog(scene: SceneFile, session: Session, onDone: () -> Unit
     }
 
     Sheet {
-            PaperText("Save as", 22, weight = FontWeight.Bold)
+            PaperText("Save as", AtriumType.Headline, weight = FontWeight.Bold)
             Spacer(Modifier.height(16.dp))
-            PaperText("NAME", 12, Muted, FontWeight.SemiBold, spacing = 2f)
+            PaperText("NAME", AtriumType.Label, AtriumTokens.current.textMuted, FontWeight.SemiBold, spacing = 2f)
             Spacer(Modifier.height(6.dp))
             BasicTextField(
                 title,
                 onValueChange = { title = it },
                 singleLine = true,
-                textStyle = TextStyle(color = Foreground, fontSize = 18.sp),
-                cursorBrush = SolidColor(Foreground),
+                textStyle = TextStyle(color = AtriumTokens.current.text, fontSize = AtriumType.Heading),
+                cursorBrush = SolidColor(AtriumTokens.current.text),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { save() }),
                 modifier = Modifier.fillMaxWidth()
                     .focusRequester(focus)
-                    .border(1.dp, Foreground, RoundedCornerShape(6.dp))
+                    .border(1.dp, AtriumTokens.current.text, RoundedCornerShape(AtriumShape.Control))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             )
             Spacer(Modifier.height(8.dp))
@@ -123,12 +121,12 @@ internal fun SaveAsDialog(scene: SceneFile, session: Session, onDone: () -> Unit
                     is SaveTarget.Replaces -> "${target.path} · replaces the earlier save"
                     is SaveTarget.HandWritten -> "${target.path} is written by hand. Pick another name."
                 },
-                13,
-                if (target is SaveTarget.HandWritten) Foreground else Muted,
+                AtriumType.Caption,
+                if (target is SaveTarget.HandWritten) AtriumTokens.current.text else AtriumTokens.current.textMuted,
             )
             session.saveFailure?.let {
                 Spacer(Modifier.height(8.dp))
-                PaperText(it, 13, Foreground)
+                PaperText(it, AtriumType.Caption, AtriumTokens.current.text)
             }
             Spacer(Modifier.height(20.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -147,15 +145,15 @@ internal fun SaveAsDialog(scene: SceneFile, session: Session, onDone: () -> Unit
  */
 @Composable
 internal fun ToolButton(label: String, strong: Boolean = false, enabled: Boolean = true, name: String? = null, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(6.dp)
-    val ink = if (enabled) Foreground else Hairline
+    val shape = RoundedCornerShape(AtriumShape.Control)
+    val ink = if (enabled) AtriumTokens.current.text else AtriumTokens.current.textDisabled
     Box(
         Modifier.border(1.dp, ink, shape)
-            .background(if (strong && enabled) Foreground else Backdrop, shape)
+            .background(if (strong && enabled) AtriumTokens.current.controlFill else AtriumTokens.current.surface, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .node(name = name)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
-        PaperText(label, 14, if (strong && enabled) Backdrop else ink, FontWeight.SemiBold, singleLine = true)
+        PaperText(label, AtriumType.Body, if (strong && enabled) AtriumTokens.current.onControlFill else ink, FontWeight.SemiBold, singleLine = true)
     }
 }

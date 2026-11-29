@@ -1,5 +1,16 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumSpace
+import atrium.app.ui.AtriumSize
+
+import atrium.app.ui.AtriumShape
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -14,11 +25,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,11 +43,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
 import atrium.app.ink.LocalInkTint
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.session.PlannedAhead
 import atrium.app.ui.ScrollArea
@@ -90,21 +95,21 @@ internal fun BottomPanel(
     val ahead = (shown * AheadShare).coerceAtMost(PlannedAhead.toDouble())
     val span = shown + ahead
     Column(modifier) {
-        Overview(session, now, Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 4.dp)) {
+        Overview(session, now, Modifier.fillMaxWidth().padding(start = AtriumSpace.PanelEdge, end = AtriumSpace.PanelEdge, top = 6.dp, bottom = 4.dp)) {
             Spacer(Modifier.width(14.dp))
             ChannelMeters(session)
             Spacer(Modifier.width(4.dp))
             TrackZooms.forEach { (seconds, label) ->
                 PaperText(
                     label,
-                    12,
-                    if (seconds == shown) Foreground else Muted,
+                    AtriumType.Label,
+                    if (seconds == shown) AtriumTokens.current.text else AtriumTokens.current.textMuted,
                     if (seconds == shown) FontWeight.Bold else FontWeight.Normal,
                     modifier = Modifier.clickable(role = Role.Tab) { shown = seconds }.padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
         }
-        Row(Modifier.fillMaxWidth().padding(end = 14.dp, bottom = 2.dp)) {
+        Row(Modifier.fillMaxWidth().padding(end = AtriumSpace.PanelEdge, bottom = 2.dp)) {
             Spacer(Modifier.width(HeaderWidth))
             // Dragging the ruler scrubs: the scene moves as far as the drag goes along it.
             Ruler(
@@ -131,16 +136,16 @@ internal fun BottomPanel(
 /** The bottom panel's tabs, in the look of the side panel's: the chosen one bold, a hairline under them. */
 @Composable
 private fun BottomTabs(selected: BottomTab, onSelect: (BottomTab) -> Unit) {
-    val line = Hairline
+    val line = AtriumTokens.current.divider
     Row(
-        Modifier.fillMaxWidth().padding(start = 8.dp, end = 14.dp, top = 2.dp)
+        Modifier.fillMaxWidth().padding(start = 8.dp, end = AtriumSpace.PanelEdge, top = 2.dp)
             .drawBehind { drawLine(line, Offset(0f, size.height - .5f), Offset(size.width, size.height - .5f), 1f) },
     ) {
         BottomTab.entries.forEach { tab ->
             PaperText(
                 tab.name,
-                13,
-                if (tab == selected) Foreground else Muted,
+                AtriumType.Caption,
+                if (tab == selected) AtriumTokens.current.text else AtriumTokens.current.textMuted,
                 if (tab == selected) FontWeight.Bold else FontWeight.Normal,
                 singleLine = true,
                 modifier = Modifier.clickable(role = Role.Tab) { onSelect(tab) }.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -173,9 +178,10 @@ private fun TrackLanes(
     val keys = remember { HeldKeys() }
     val history = session.tracks
     val text = rememberTextMeasurer()
-    val ink = Foreground
-    val faint = Hairline
-    val muted = Muted
+    val ink = AtriumTokens.current.text
+    val faint = AtriumTokens.current.rail
+    val playhead = AtriumTokens.current.playhead
+    val muted = AtriumTokens.current.textMuted
     val tint = LocalInkTint.current
     val span = shown + ahead
     val lanes by produceState(emptyList<atrium.engine.Conditions>(), shown, session.engine) {
@@ -193,11 +199,11 @@ private fun TrackLanes(
     // The lanes and the voices scroll together under the fixed ruler when the panel is short.
     ScrollArea(modifier) {
         for (condition in conditionLanes) {
-            Row(Modifier.fillMaxWidth().height(LaneHeight), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(AtriumSize.LaneRow), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.width(HeaderWidth).padding(start = 36.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PaperText(condition.label, 11, Muted)
+                    PaperText(condition.label, AtriumType.Annotation, AtriumTokens.current.textMuted)
                 }
-                Canvas(Modifier.weight(1f).fillMaxHeight().padding(end = 14.dp)) {
+                Canvas(Modifier.weight(1f).fillMaxHeight().padding(end = AtriumSpace.PanelEdge)) {
                     drawLine(faint, Offset(0f, size.height), Offset(size.width, size.height), 1f)
                     if (lanes.size < 2) return@Canvas
                     val area = Path().apply {
@@ -210,7 +216,7 @@ private fun TrackLanes(
                         close()
                     }
                     drawPath(area, ink.copy(alpha = .14f))
-                    drawLine(ink.copy(alpha = .5f), Offset(size.width * nowAt, 0f), Offset(size.width * nowAt, size.height), 1.dp.toPx())
+                    drawLine(playhead, Offset(size.width * nowAt, 0f), Offset(size.width * nowAt, size.height), 1.dp.toPx())
                 }
             }
         }
@@ -219,19 +225,19 @@ private fun TrackLanes(
             val audition = slot == AuditionTrack && sound == null
             val chosen = sound != null && sound.id in selection
             Row(
-                keys.watch.fillMaxWidth().height(TrackHeight)
+                keys.watch.fillMaxWidth().height(AtriumSize.TrackRow)
                     .listRow(slot, chosen)
                     .clickable(enabled = sound != null, role = Role.Button) { sound?.let { onSelection(selection.clickedInList(it.id, keys.adding)) } },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(Modifier.width(HeaderWidth).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PaperText("${slot + 1}", 11, Muted, modifier = Modifier.width(22.dp))
-                    val dot = if (sound == null) Hairline else tint ?: parseColor(sound.color)
+                Row(Modifier.width(HeaderWidth).padding(start = AtriumSpace.PanelEdge), verticalAlignment = Alignment.CenterVertically) {
+                    PaperText("${slot + 1}", AtriumType.Annotation, AtriumTokens.current.textMuted, modifier = Modifier.width(22.dp))
+                    val dot = if (sound == null) AtriumTokens.current.rail else tint ?: parseColor(sound.color)
                     Canvas(Modifier.width(14.dp).height(8.dp)) { drawCircle(dot, size.height / 2, Offset(size.height / 2, size.height / 2)) }
                     PaperText(
                         sound?.name ?: if (audition) "Preview" else "Empty",
-                        12,
-                        if (sound != null) Foreground else Muted,
+                        AtriumType.Label,
+                        if (sound != null) AtriumTokens.current.text else AtriumTokens.current.textMuted,
                         if (chosen) FontWeight.Bold else FontWeight.Normal,
                         singleLine = true,
                         modifier = Modifier.weight(1f),
@@ -240,15 +246,15 @@ private fun TrackLanes(
                         val open = sound.id !in folded
                         PaperText(
                             if (open) "▾" else "▸",
-                            11,
-                            Muted,
+                            AtriumType.Annotation,
+                            AtriumTokens.current.textMuted,
                             modifier = Modifier.clickable(role = Role.Button) {
                                 folded = if (open) folded + sound.id else folded - sound.id
                             }.padding(horizontal = 6.dp),
                         )
                     }
                 }
-                Canvas(Modifier.weight(1f).fillMaxHeight().padding(end = 14.dp)) {
+                Canvas(Modifier.weight(1f).fillMaxHeight().padding(end = AtriumSpace.PanelEdge)) {
                     history.version
                     val top = 2.dp.toPx()
                     val height = size.height - 2 * top
@@ -263,7 +269,7 @@ private fun TrackLanes(
                             val left = size.width * along(clip.start)
                             val right = (size.width * along(clip.end)).coerceAtLeast(left + 2f)
                             val alpha = if (clip.muted) .18f else if (chosen) .9f else .55f
-                            drawRoundRect(color.copy(alpha = alpha * .35f), Offset(left, top), Size(right - left, height), CornerRadius(3.dp.toPx()))
+                            drawRoundRect(color.copy(alpha = alpha * .35f), Offset(left, top), Size(right - left, height), CornerRadius(AtriumShape.Clip.toPx()))
                             drawOutline(clip.levels, left, right, top, height, color.copy(alpha = alpha))
                             drawTakeName(sound?.takes?.getOrNull(clip.take)?.name, left, right, top, text, ink)
                         }
@@ -274,24 +280,24 @@ private fun TrackLanes(
                             val right = (size.width * along(now + planned.startsIn + planned.seconds)).coerceAtLeast(left + 2f)
                             drawRoundRect(
                                 color.copy(alpha = if (chosen) .8f else .45f),
-                                Offset(left, top), Size(right - left, height), CornerRadius(3.dp.toPx()),
+                                Offset(left, top), Size(right - left, height), CornerRadius(AtriumShape.Clip.toPx()),
                                 style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
                             )
                             drawTakeName(sound.takes.getOrNull(planned.take.toInt())?.name, left, right, top, text, muted)
                         }
                     }
-                    drawLine(ink.copy(alpha = .5f), Offset(size.width * nowAt, 0f), Offset(size.width * nowAt, size.height), 1.dp.toPx())
+                    drawLine(playhead, Offset(size.width * nowAt, 0f), Offset(size.width * nowAt, size.height), 1.dp.toPx())
                 }
             }
             val layers = if (sound == null || sound.id in folded) emptyList() else sound.layers
             val layerColor = if (chosen) tint ?: parseColor(sound.color) else ink
             layers.forEachIndexed { index, layer ->
                 val branch = if (index == layers.lastIndex) "└" else "├"
-                Row(Modifier.fillMaxWidth().height(LayerHeight), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().height(AtriumSize.LayerRow), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.width(HeaderWidth).padding(start = 36.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PaperText("$branch ${layer.name}", 11, if (layer.mute && !layer.solo) Muted else Foreground, singleLine = true)
+                        PaperText("$branch ${layer.name}", AtriumType.Annotation, if (layer.mute && !layer.solo) AtriumTokens.current.textMuted else AtriumTokens.current.text, singleLine = true)
                     }
-                    Canvas(Modifier.weight(1f).fillMaxHeight().padding(end = 14.dp)) {
+                    Canvas(Modifier.weight(1f).fillMaxHeight().padding(end = AtriumSpace.PanelEdge)) {
                         history.version
                         val top = 1.dp.toPx()
                         val height = size.height - 2 * top
@@ -303,7 +309,7 @@ private fun TrackLanes(
                                 drawOutline(levels, left, right, top, height, layerColor.copy(alpha = if (clip.muted) .18f else .45f))
                             }
                         }
-                        drawLine(ink.copy(alpha = .5f), Offset(size.width * nowAt, 0f), Offset(size.width * nowAt, size.height), 1.dp.toPx())
+                        drawLine(playhead, Offset(size.width * nowAt, 0f), Offset(size.width * nowAt, size.height), 1.dp.toPx())
                     }
                 }
             }
@@ -321,7 +327,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTakeName(
     color: androidx.compose.ui.graphics.Color,
 ) {
     if (name == null || right - left <= 60.dp.toPx()) return
-    val label = text.measure(name, TextStyle(fontSize = 10.sp, color = color))
+    val label = text.measure(name, TextStyle(fontSize = AtriumType.Legend, color = color))
     if (label.size.width < right - left - 8.dp.toPx()) {
         drawText(label, topLeft = Offset(left + 4.dp.toPx(), top + 1.dp.toPx()))
     }
@@ -354,7 +360,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawOutline(
 @Composable
 private fun Ruler(shown: Double, ahead: Double, modifier: Modifier) {
     val text = rememberTextMeasurer()
-    val muted = Muted
+    val muted = AtriumTokens.current.textMuted
     val span = shown + ahead
     val step = (shown / 4).toInt()
     Canvas(modifier) {
@@ -369,7 +375,7 @@ private fun Ruler(shown: Double, ahead: Double, modifier: Modifier) {
                 secondsFromNow < 0 -> "−$clock"
                 else -> "+$clock"
             }
-            val measured = text.measure(label, TextStyle(fontSize = 10.sp, color = muted))
+            val measured = text.measure(label, TextStyle(fontSize = AtriumType.Legend, color = muted))
             measured to (x - measured.size.width / 2f).coerceIn(0f, size.width - measured.size.width)
         }
         val kept = labelsThatFit(labels.map { (measured, at) -> at..(at + measured.size.width) }, 6.dp.toPx())
@@ -379,9 +385,6 @@ private fun Ruler(shown: Double, ahead: Double, modifier: Modifier) {
     }
 }
 
-private val TrackHeight = 17.dp
-private val LaneHeight = 14.dp
-private val LayerHeight = 13.dp
 /** The width of the lanes' names, left of the strip that lines up with the ruler. */
 internal val HeaderWidth = 150.dp
 

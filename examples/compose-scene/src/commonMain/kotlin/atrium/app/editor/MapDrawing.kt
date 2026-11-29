@@ -1,5 +1,8 @@
 package atrium.app.editor
 
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -15,7 +18,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.unit.sp
 import atrium.engine.Position
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -23,7 +25,6 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import atrium.app.ui.PlayerColors
 import atrium.app.Point
 import atrium.app.bearingLabel
 import atrium.app.compassLabel
@@ -32,20 +33,20 @@ import atrium.app.compassLabel
  * Which way the wind blows, in the map's top-left corner: an arrow pointing where it goes, on a
  * map with north up, and the bearing it comes from.
  */
-internal fun DrawScope.drawWind(fromDegrees: Float, colors: PlayerColors, text: TextMeasurer) {
+internal fun DrawScope.drawWind(fromDegrees: Float, colors: AtriumTokens, text: TextMeasurer) {
     val middle = Offset(density * 30f, density * 30f)
     val (east, north) = windToward(fromDegrees)
     val half = density * WindArrow
     // North is up on the map, so north is toward the top of the screen.
     val along = Offset(east * half, -north * half)
     val tip = middle + along
-    drawLine(colors.muted, middle - along, tip, strokeWidth = density * 1.4f)
+    drawLine(colors.textMuted, middle - along, tip, strokeWidth = density * 1.4f)
     val barb = density * 6f
     val across = Offset(-along.y, along.x) / half
     val back = along / half
-    drawLine(colors.muted, tip, tip - back * barb + across * (barb * .6f), strokeWidth = density * 1.4f)
-    drawLine(colors.muted, tip, tip - back * barb - across * (barb * .6f), strokeWidth = density * 1.4f)
-    val label = text.measure("wind from ${compassLabel(fromDegrees)}", TextStyle(color = colors.muted, fontSize = 11.sp))
+    drawLine(colors.textMuted, tip, tip - back * barb + across * (barb * .6f), strokeWidth = density * 1.4f)
+    drawLine(colors.textMuted, tip, tip - back * barb - across * (barb * .6f), strokeWidth = density * 1.4f)
+    val label = text.measure("wind from ${compassLabel(fromDegrees)}", TextStyle(color = colors.textMuted, fontSize = AtriumType.Annotation))
     drawText(label, topLeft = Offset(density * 10f, middle.y + half + density * 6f))
 }
 
@@ -58,7 +59,7 @@ internal fun windToward(fromDegrees: Float): Pair<Float, Float> {
 /** Half the length of the wind arrow (dp). */
 private const val WindArrow = 14f
 
-internal fun DrawScope.drawListener(centre: Offset, heading: Float?, colors: PlayerColors, selected: Boolean) {
+internal fun DrawScope.drawListener(centre: Offset, heading: Float?, colors: AtriumTokens, selected: Boolean) {
     if (heading != null) {
         val reach = density * ListenerWedge
         val wedge = Path().apply {
@@ -69,25 +70,25 @@ internal fun DrawScope.drawListener(centre: Offset, heading: Float?, colors: Pla
             }
             close()
         }
-        drawPath(wedge, colors.foreground.copy(alpha = .14f))
+        drawPath(wedge, colors.text.copy(alpha = .14f))
         drawLine(
-            colors.foreground.copy(alpha = .6f),
+            colors.text.copy(alpha = .6f),
             centre,
             Offset(centre.x + cos(heading) * reach, centre.y - sin(heading) * reach),
             strokeWidth = density * 1.4f,
         )
     }
-    drawCircle(colors.backdrop, density * 6f, centre)
-    drawCircle(colors.foreground, density * 6f, centre, style = Stroke(width = density * 1.6f))
-    drawCircle(colors.foreground, density * 2f, centre)
+    drawCircle(colors.surface, density * 6f, centre)
+    drawCircle(colors.text, density * 6f, centre, style = Stroke(width = density * 1.6f))
+    drawCircle(colors.text, density * 2f, centre)
     if (selected) {
-        drawCircle(colors.foreground, density * 11f, centre, style = Stroke(width = density * 1.6f))
+        drawCircle(colors.text, density * 11f, centre, style = Stroke(width = density * 1.6f))
         if (heading != null) {
             // The handle that turns the listener, like a sound's.
             val handle = facingHandle(centre, heading, FacingReach * density)
-            drawLine(colors.foreground, centre, handle, strokeWidth = density * 1.4f)
-            drawCircle(colors.backdrop, density * 6f, handle)
-            drawCircle(colors.foreground, density * 6f, handle, style = Stroke(width = density * 1.6f))
+            drawLine(colors.text, centre, handle, strokeWidth = density * 1.4f)
+            drawCircle(colors.surface, density * 6f, handle)
+            drawCircle(colors.text, density * 6f, handle, style = Stroke(width = density * 1.6f))
         }
     }
 }
@@ -96,15 +97,15 @@ internal fun DrawScope.drawListener(centre: Offset, heading: Float?, colors: Pla
  * A loudspeaker: a small cabinet turned toward the listener, its name beside it. One the output
  * plays through is filled as far as its level; one it passes by is a faint outline.
  */
-internal fun DrawScope.drawSpeaker(at: Offset, listener: Offset, name: String, inUse: Boolean, level: Float, colors: PlayerColors, text: TextMeasurer) {
+internal fun DrawScope.drawSpeaker(at: Offset, listener: Offset, name: String, inUse: Boolean, level: Float, colors: AtriumTokens, text: TextMeasurer) {
     val toward = atan2(listener.y - at.y, listener.x - at.x)
     val half = density * SpeakerHalf
-    val ink = if (inUse) colors.foreground else colors.hairline
+    val ink = if (inUse) colors.text else colors.rail
     rotate(toward * 180f / PI.toFloat(), at) {
         val box = androidx.compose.ui.geometry.Rect(at.x - half, at.y - half, at.x + half * .6f, at.y + half)
-        drawRect(colors.backdrop, box.topLeft, box.size)
+        drawRect(colors.surface, box.topLeft, box.size)
         if (inUse && level > 0f) {
-            drawRect(colors.foreground.copy(alpha = .25f + .6f * level), box.topLeft, box.size.copy(width = box.width * level))
+            drawRect(colors.text.copy(alpha = .25f + .6f * level), box.topLeft, box.size.copy(width = box.width * level))
         }
         drawRect(ink, box.topLeft, box.size, style = Stroke(width = density * 1.2f))
         // The cone, facing the listener.
@@ -116,7 +117,7 @@ internal fun DrawScope.drawSpeaker(at: Offset, listener: Offset, name: String, i
         }
         drawPath(cone, ink, style = Stroke(width = density * 1.2f))
     }
-    val label = text.measure(name, TextStyle(color = if (inUse) colors.muted else colors.hairline, fontSize = 11.sp))
+    val label = text.measure(name, TextStyle(color = if (inUse) colors.textMuted else colors.textDisabled, fontSize = AtriumType.Annotation))
     drawText(label, topLeft = at + Offset(-label.size.width / 2f, half + density * 4f))
 }
 
@@ -128,7 +129,7 @@ private const val SpeakerHalf = 7f
  * bands arriving from the side its anchor lies on, or rings all round when
  * the anchor is at the listener. The small mark is the anchor a drag moves.
  */
-internal fun DrawScope.drawAmbient(marker: Marker, listenerAt: Point, view: TopDown, colors: PlayerColors, text: TextMeasurer, selected: Boolean, beat: Float) {
+internal fun DrawScope.drawAmbient(marker: Marker, listenerAt: Point, view: TopDown, colors: AtriumTokens, text: TextMeasurer, selected: Boolean, beat: Float) {
     val at = view.toScreen(marker.offset)
     val centre = view.toScreen(listenerAt)
     val fromListener = Point(marker.offset.x - listenerAt.x, marker.offset.y - listenerAt.y)
@@ -158,16 +159,16 @@ internal fun DrawScope.drawAmbient(marker: Marker, listenerAt: Point, view: TopD
         }
     }
     drawCircle(marker.color.copy(alpha = if (marker.silent) .4f else .9f), density * 3f, at)
-    if (selected) drawCircle(colors.foreground, density * 8f, at, style = Stroke(width = density * 1.6f))
+    if (selected) drawCircle(colors.text, density * 8f, at, style = Stroke(width = density * 1.6f))
     drawName(marker, at, colors, text, selected)
 }
 
 /** The handle that turns the selected sound: a line the way it faces, with a ring to grab at its end. */
-internal fun DrawScope.drawFacingHandle(at: Offset, marker: Marker, colors: PlayerColors) {
+internal fun DrawScope.drawFacingHandle(at: Offset, marker: Marker, colors: AtriumTokens) {
     val handle = facingHandle(at, marker.facing, FacingReach * density)
-    drawLine(colors.foreground, at, handle, strokeWidth = density * 1.4f)
-    drawCircle(colors.backdrop, density * 6f, handle)
-    drawCircle(colors.foreground, density * 6f, handle, style = Stroke(width = density * 1.6f))
+    drawLine(colors.text, at, handle, strokeWidth = density * 1.4f)
+    drawCircle(colors.surface, density * 6f, handle)
+    drawCircle(colors.text, density * 6f, handle, style = Stroke(width = density * 1.6f))
 }
 
 /**
@@ -208,16 +209,16 @@ internal fun DrawScope.drawReach(at: Offset, marker: Marker, view: TopDown, beat
     }
 }
 
-internal fun DrawScope.drawPoint(at: Offset, marker: Marker, colors: PlayerColors, text: TextMeasurer, selected: Boolean) {
+internal fun DrawScope.drawPoint(at: Offset, marker: Marker, colors: AtriumTokens, text: TextMeasurer, selected: Boolean) {
     // Its size: a soft disc around the dot, wider the wider it sounds.
     if (marker.size > 0f) drawCircle(marker.color.copy(alpha = if (marker.silent) .08f else .2f), density * (6f + WidestSize * marker.size), at)
-    if (selected) drawCircle(colors.foreground, density * 11f, at, style = Stroke(width = density * 1.6f))
+    if (selected) drawCircle(colors.text, density * 11f, at, style = Stroke(width = density * 1.6f))
     if (marker.silent) {
-        drawCircle(colors.backdrop, density * 6f, at)
+        drawCircle(colors.surface, density * 6f, at)
         drawCircle(marker.color, density * 6f, at, style = Stroke(width = density * 1.5f))
     } else if (!marker.sounding) {
         // Resting between two takes: the dot dims until it sounds again.
-        drawCircle(colors.backdrop, density * 6f, at)
+        drawCircle(colors.surface, density * 6f, at)
         drawCircle(marker.color.copy(alpha = .35f), density * 6f, at)
     } else {
         drawCircle(marker.color, density * 6f, at)
@@ -225,15 +226,15 @@ internal fun DrawScope.drawPoint(at: Offset, marker: Marker, colors: PlayerColor
     drawName(marker, at, colors, text, selected)
 }
 
-private fun DrawScope.drawName(marker: Marker, at: Offset, colors: PlayerColors, text: TextMeasurer, selected: Boolean) {
+private fun DrawScope.drawName(marker: Marker, at: Offset, colors: AtriumTokens, text: TextMeasurer, selected: Boolean) {
     val name = text.measure(
         marker.name,
-        TextStyle(color = if (marker.silent) colors.muted else colors.foreground, fontSize = 13.sp),
+        TextStyle(color = if (marker.silent) colors.textMuted else colors.text, fontSize = AtriumType.Caption),
     )
     val left = at + Offset(density * (if (selected) 16f else 11f), -name.size.height / 2f)
     drawEdgedText(name, left, colors)
     if (marker.height > HeightWorthSaying) {
-        val height = text.measure("${oneDecimal(marker.height)} m up", TextStyle(color = colors.muted, fontSize = 11.sp))
+        val height = text.measure("${oneDecimal(marker.height)} m up", TextStyle(color = colors.textMuted, fontSize = AtriumType.Annotation))
         drawEdgedText(height, left + Offset(0f, name.size.height.toFloat() - density * 1f), colors)
     }
 }
@@ -250,26 +251,26 @@ internal fun DrawScope.drawLayerLink(at: Offset, anchor: Offset, layer: LayerMar
  * screen), so it does not run into the sound's own name; it is edged in the backdrop colour, so a
  * line passing under it does not cross it out.
  */
-internal fun DrawScope.drawLayerPoint(at: Offset, anchor: Offset, layer: LayerMarker, colors: PlayerColors, text: TextMeasurer, selected: Boolean) {
-    if (selected) drawCircle(colors.foreground, density * 8f, at, style = Stroke(width = density * 1.4f))
+internal fun DrawScope.drawLayerPoint(at: Offset, anchor: Offset, layer: LayerMarker, colors: AtriumTokens, text: TextMeasurer, selected: Boolean) {
+    if (selected) drawCircle(colors.text, density * 8f, at, style = Stroke(width = density * 1.4f))
     if (layer.silent) {
-        drawCircle(colors.backdrop, density * LayerDot, at)
+        drawCircle(colors.surface, density * LayerDot, at)
         drawCircle(layer.color, density * LayerDot, at, style = Stroke(width = density * 1.3f))
     } else {
-        drawCircle(colors.backdrop, density * (LayerDot + 1.2f), at)
+        drawCircle(colors.surface, density * (LayerDot + 1.2f), at)
         drawCircle(layer.color, density * LayerDot, at)
     }
     fun label(nameColor: Color, heightColor: Color) = text.measure(
         buildAnnotatedString {
-            withStyle(SpanStyle(color = nameColor, fontSize = 12.sp)) { append(layer.name) }
-            if (layer.height > HeightWorthSaying && kotlin.math.abs(layer.up) > HeightWorthSaying) withStyle(SpanStyle(color = heightColor, fontSize = 11.sp)) { append("  ${oneDecimal(layer.height)} m up") }
+            withStyle(SpanStyle(color = nameColor, fontSize = AtriumType.Label)) { append(layer.name) }
+            if (layer.height > HeightWorthSaying && kotlin.math.abs(layer.up) > HeightWorthSaying) withStyle(SpanStyle(color = heightColor, fontSize = AtriumType.Annotation)) { append("  ${oneDecimal(layer.height)} m up") }
         },
     )
-    val measured = label(if (layer.silent) colors.muted else colors.foreground, colors.muted)
+    val measured = label(if (layer.silent) colors.textMuted else colors.text, colors.textMuted)
     val gap = density * (if (selected) 12f else 8f)
     val leftward = at.x < anchor.x - density * LabelSideWithin
     val topLeft = Offset(if (leftward) at.x - gap - measured.size.width else at.x + gap, at.y - measured.size.height / 2f)
-    drawEdgedText(measured, topLeft, colors, edge = label(colors.backdrop, colors.backdrop))
+    drawEdgedText(measured, topLeft, colors, edge = label(colors.surface, colors.surface))
 }
 
 /**
@@ -277,8 +278,8 @@ internal fun DrawScope.drawLayerPoint(at: Offset, anchor: Offset, layer: LayerMa
  * letters. [edge] is the label laid out in the backdrop colour, for one whose spans carry their
  * own colours.
  */
-internal fun DrawScope.drawEdgedText(measured: TextLayoutResult, topLeft: Offset, colors: PlayerColors, edge: TextLayoutResult = measured) {
-    drawText(edge, colors.backdrop, topLeft, drawStyle = Stroke(width = density * LabelEdge, join = StrokeJoin.Round))
+internal fun DrawScope.drawEdgedText(measured: TextLayoutResult, topLeft: Offset, colors: AtriumTokens, edge: TextLayoutResult = measured) {
+    drawText(edge, colors.surface, topLeft, drawStyle = Stroke(width = density * LabelEdge, join = StrokeJoin.Round))
     drawText(measured, topLeft = topLeft)
 }
 
@@ -292,15 +293,15 @@ private const val LabelSideWithin = 3f
 private const val LayerDot = 4f
 
 /** The selected sound's distance and bearing, on a dashed line from the listener. */
-internal fun DrawScope.drawBearingLine(centre: Offset, at: Offset, offset: Point, colors: PlayerColors, text: TextMeasurer) {
+internal fun DrawScope.drawBearingLine(centre: Offset, at: Offset, offset: Point, colors: AtriumTokens, text: TextMeasurer) {
     drawLine(
-        colors.foreground.copy(alpha = .55f),
+        colors.text.copy(alpha = .55f),
         centre,
         at,
         strokeWidth = density * 1f,
         pathEffect = PathEffect.dashPathEffect(floatArrayOf(density * 4f, density * 4f)),
     )
-    val label = text.measure(awayLabel(offset), TextStyle(color = colors.muted, fontSize = 11.sp))
+    val label = text.measure(awayLabel(offset), TextStyle(color = colors.textMuted, fontSize = AtriumType.Annotation))
     val middle = Offset((centre.x + at.x) / 2f, (centre.y + at.y) / 2f)
     drawText(label, topLeft = middle + Offset(density * 6f, -label.size.height - density * 2f))
 }

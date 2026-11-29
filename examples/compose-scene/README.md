@@ -54,8 +54,8 @@ It has two faces that share one running engine.
 
 The player is light or dark as chosen; Auto follows the system. Appearance and ink are remembered
 between launches: in Java preferences (`atrium/app`) on desktop, in `NSUserDefaults` on iOS. The ink is one transparent layer with
-the same paint in both. Only the backdrop, text, controls and listener rings change. Monochrome
-draws every plume in the opposite of the backdrop, black on white or white on black. It gets its
+the same paint in both. Only the surface, text, controls and listener rings change. Monochrome
+draws every plume in the opposite of the surface, black on white or white on black. It gets its
 depth from tone instead of hue.
 
 **The editor** is opened from Settings, with or without a scene playing. Without one it lists the
@@ -290,6 +290,63 @@ method over them in Kotlin. `Session` keeps what a panel does (`level`, `move`, 
   placing and auditioning say theirs where they always did (`libraryFailure`, `placeFailure`,
   `layerFailure`). Commands that build a sound (add, duplicate, ambient, a new place, undo and redo
   of them) run on one thread off the UI's, in turn.
+
+## Tokens
+
+Every colour, type size, corner radius and repeated spacing is named by its role in one file,
+`ui/AtriumTokens.kt`, and read from there: `AtriumTokens.current.surface`, `AtriumType.Body`,
+`AtriumShape.Control`, `AtriumSpace.PanelGutter`, `AtriumSize.TrackRow`. `AtriumTokens` has a
+`Light` and a `Dark` instance, `AtriumTheme(appearance)` provides the one the setting asks for
+(Auto follows the system), and a panel never writes a grey. A sound's own colour is data from the
+scene, not a token: `#rrggbb` text, `parseColor`, and the ten swatches in `Identity.kt`. Text drawn
+on a sound's colour takes `onSoundColor`, black or white, whichever reads better.
+
+**The contrast rule.** `AtriumTokensContrastTest` (common, so it runs on the simulator too)
+computes the WCAG ratio of every pair of colours that are drawn one on the other, in both themes,
+blending a colour with an alpha over what lies under it. Text is held to 4.5 : 1 (WCAG 1.4.3),
+anything that says a control is there, has the keyboard or is selected to 3 : 1 (1.4.11). Three
+weaker tiers are stated in the test and say why: 1.4 for a second cue beside a stronger one (a
+scroll bar at rest, an outline of a hidden panel, the map's rings), 1.2 for what is decorative or
+disabled and must still be seen (hairlines, a slider's empty rail, disabled text; WCAG exempts
+disabled text from 4.5), 1.03 for a tint that only has to differ (zebra, hover, selected rows).
+`TokenSourceTest` (desktop) reads the source and fails on a colour literal, a `#rrggbb` string
+(but the swatches), a size written as `13.sp` or a radius written as `RoundedCornerShape(6.dp)`
+anywhere but the tokens file, and on a colour of `AtriumTokens` that no contrast pair names.
+`ControlSizeTest` fails on a pressed control under 24 dp (WCAG 2.5.8) that is not on its list,
+each entry with its reason.
+
+**To add a colour:** give it a role name and a value in both `Light` and `Dark`, add it to
+`TokenColourNames` and `colour()` in the contrast test, and add the pair it is drawn in (what it is
+on, which tier). The tests tell you if the pair is too faint. To add a size, put it in the object
+for its kind; do not write a number where a token exists.
+
+**Decisions that look wrong and are right.**
+
+- Unchosen chips, text fields and the library's search have an outline of 3.16 : 1 (light) and
+  3.06 : 1 (dark), noticeably darker than the hairlines the app had (1.25 and 1.37). The outline is
+  what says "this can be pressed", and 1.4.11 asks 3 : 1 of it. `divider` and `rail` stay faint on
+  purpose: they are decoration.
+- `textMuted` on paper is `#68696C`, not the earlier `#7A7C7F` (4.05 : 1, and 3.5 on a selected
+  row); the error line on paper is `#BF513A`, not `#D0583F` (3.94 : 1). Slightly darker, no hue
+  change.
+- The keyboard ring, the splitter and scroll bar under the pointer are 3 : 1 now (alpha .47 in
+  light, .37 in dark for the ring; .47 for the other two in light) where they were .35 and .45.
+- `divider`, `rail` and `textDisabled` share a value today and are three roles, so a disabled
+  label can be changed without touching a hairline.
+- Shades of ink inside a chart or on the map (a curve at .6, a clip at .45, the muted ear at .35)
+  are alphas computed from `text` or from a sound's colour, not tokens: they show data, and what
+  they are drawn on varies with it. The loudness ramp and the unknown-sound grey are data and live
+  in the tokens file only so that no colour is written elsewhere; the spectrum's inferno stops are
+  a copy of the offline picture's map and are numbers in `Spectrum.kt`.
+
+**Known gaps.** The dp sizes of one-off gaps and paddings (about 600 literals) are not tokens:
+only what repeats by role is. Controls under 24 dp, kept on purpose and listed in
+`ControlSizeTest`: the editor's back link (19 dp tall), the layers' ear (22) and fold arrow (14),
+the timeline's speed and zoom tabs (18), the bottom panel's tabs (23.5), a voice's row in the
+tracks (17, 13 and 14 for a layer's and a lane's), colour swatches (20), the group field (16.5) and
+library search (22.5), a take's play button (19 tall) and a layer's solo, mute and place-apart
+chips (20 tall). Not in the tree and so not in that test: the splitter's 7 dp grip and the scroll
+bar's 10 dp track, both drag-only.
 
 ## Layout
 

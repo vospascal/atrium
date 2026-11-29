@@ -1,5 +1,15 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumShape
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,11 +26,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -39,12 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import atrium.app.session.PresetDirectory
 import atrium.app.session.Session
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.ui.SmallChip
 import atrium.app.ui.listRow
@@ -81,18 +85,18 @@ internal fun Library(
 
     PaperText(
         session.libraryFailure ?: "Preview plays a sound just ahead of you until you stop it; it takes a moment to start. Add puts it in the scene there, or drag it onto the map.",
-        13,
-        Muted,
-        modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp),
+        AtriumType.Caption,
+        AtriumTokens.current.textMuted,
+        modifier = Modifier.padding(start = AtriumSpace.PanelGutter, end = AtriumSpace.PanelGutter, top = 18.dp),
     )
     session.presets.onFailure {
-        PaperText("No presets found: ${it.message}", 15, Muted, modifier = Modifier.padding(22.dp))
+        PaperText("No presets found: ${it.message}", AtriumType.BodyLarge, AtriumTokens.current.textMuted, modifier = Modifier.padding(AtriumSpace.PanelGutter))
     }
     if (tree.count > 0) {
-        SearchField(query, onChange = { query = it }, onTyping = onTyping, Modifier.padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 6.dp))
+        SearchField(query, onChange = { query = it }, onTyping = onTyping, Modifier.padding(start = AtriumSpace.PanelGutter, end = AtriumSpace.PanelGutter, top = 14.dp, bottom = 6.dp))
     }
     if (view.searching && view.shown.count == 0) {
-        PaperText("Nothing in the library matches “${query.trim()}”.", 14, Muted, modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 14.dp))
+        PaperText("Nothing in the library matches “${query.trim()}”.", AtriumType.Body, AtriumTokens.current.textMuted, modifier = Modifier.padding(start = AtriumSpace.PanelGutter, end = AtriumSpace.PanelGutter, top = 14.dp))
     }
 
     val rows = PresetRows(heard, carry, onHear = { preset ->
@@ -137,24 +141,24 @@ private fun FolderHeading(folder: PresetFolder, depth: Int, open: Boolean, onTog
         Modifier.fillMaxWidth()
             .clickable(role = Role.Button, onClickLabel = if (open) "Fold" else "Open", onClick = onToggle)
             .semantics { stateDescription = if (open) "Open" else "Folded" }
-            .padding(start = RowStart + Indent * depth, end = 22.dp, top = if (top) 16.dp else 8.dp, bottom = 6.dp),
+            .padding(start = RowStart + Indent * depth, end = AtriumSpace.PanelGutter, top = if (top) 16.dp else 8.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FoldMark(open)
         Spacer(Modifier.width(Indent - FoldMarkSize))
         if (top) {
-            PaperText(folder.title.uppercase(), 13, Muted, FontWeight.SemiBold, spacing = 2f, singleLine = true, modifier = Modifier.weight(1f))
+            PaperText(folder.title.uppercase(), AtriumType.Caption, AtriumTokens.current.textMuted, FontWeight.SemiBold, spacing = 2f, singleLine = true, modifier = Modifier.weight(1f))
         } else {
-            PaperText(folder.title, 15, Foreground, FontWeight.SemiBold, singleLine = true, modifier = Modifier.weight(1f))
+            PaperText(folder.title, AtriumType.BodyLarge, AtriumTokens.current.text, FontWeight.SemiBold, singleLine = true, modifier = Modifier.weight(1f))
         }
-        PaperText(folder.count.toString(), 13, Muted)
+        PaperText(folder.count.toString(), AtriumType.Caption, AtriumTokens.current.textMuted)
     }
 }
 
 /** A small triangle: pointing right while folded, down while open. The library's folders and the Layers panel's share it. */
 @Composable
 internal fun FoldMark(open: Boolean) {
-    val ink = Muted
+    val ink = AtriumTokens.current.textMuted
     Canvas(Modifier.size(FoldMarkSize)) {
         val path = Path().apply {
             if (open) {
@@ -183,7 +187,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit, onTyping: (Bo
     // Leaving the library with the search focused must not leave the editor's keys switched off.
     DisposableEffect(Unit) { onDispose { typing(false) } }
     Row(
-        modifier.fillMaxWidth().border(1.dp, if (focused) Foreground else Hairline, RoundedCornerShape(6.dp))
+        modifier.fillMaxWidth().border(1.dp, if (focused) AtriumTokens.current.text else AtriumTokens.current.controlOutline, RoundedCornerShape(AtriumShape.Control))
             .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -191,12 +195,12 @@ private fun SearchField(query: String, onChange: (String) -> Unit, onTyping: (Bo
             query,
             onValueChange = onChange,
             singleLine = true,
-            textStyle = TextStyle(color = Foreground, fontSize = 14.sp),
-            cursorBrush = SolidColor(Foreground),
+            textStyle = TextStyle(color = AtriumTokens.current.text, fontSize = AtriumType.Body),
+            cursorBrush = SolidColor(AtriumTokens.current.text),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             decorationBox = { field ->
                 Box(Modifier.padding(vertical = 3.dp)) {
-                    if (query.isEmpty()) PaperText("Search by name, Hz, group or note", 14, Muted, singleLine = true)
+                    if (query.isEmpty()) PaperText("Search by name, Hz, group or note", AtriumType.Body, AtriumTokens.current.textMuted, singleLine = true)
                     field()
                 }
             },
@@ -245,25 +249,25 @@ private class PresetRows(
 @Composable
 private fun PresetRow(row: Int, preset: Preset, carry: Carry<Preset>, indent: Dp, heard: Boolean, onHear: () -> Unit, onAdd: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().listRow(row, selected = heard).padding(start = RowStart + indent, end = 22.dp, top = 6.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().listRow(row, selected = heard).padding(start = RowStart + indent, end = AtriumSpace.PanelGutter, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The name can be dragged onto the map, to put the sound where it is let go.
         Column(Modifier.weight(1f).carrySource(carry, preset)) {
-            PaperText(preset.name, 18)
+            PaperText(preset.name, AtriumType.Heading)
             PaperText(
                 when {
                     preset.generated -> "Generator"
                     preset.takes > 1u -> "${preset.takes} takes, with rests"
                     else -> "Recording"
                 },
-                13,
-                Muted,
+                AtriumType.Caption,
+                AtriumTokens.current.textMuted,
             )
             // The preset's note, for the one being heard: what it is and where it comes from.
             val about = preset.about
             if (heard && about != null) {
-                PaperText(about, 13, Muted, modifier = Modifier.padding(top = 4.dp))
+                PaperText(about, AtriumType.Caption, AtriumTokens.current.textMuted, modifier = Modifier.padding(top = 4.dp))
             }
         }
         // Preview plays it just ahead of you without adding it; Add puts it in the scene.
@@ -274,6 +278,6 @@ private fun PresetRow(row: Int, preset: Preset, carry: Carry<Preset>, indent: Dp
 }
 
 /** Where a row of the library starts, and how far each folder level steps in from it. */
-private val RowStart = 14.dp
+private val RowStart = AtriumSpace.PanelEdge
 private val Indent = 12.dp
 private val FoldMarkSize = 8.dp

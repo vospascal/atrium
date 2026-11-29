@@ -1,5 +1,8 @@
 package atrium.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -23,12 +26,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.focusable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -84,8 +86,8 @@ internal fun Splitter(acrossWidth: Boolean, onDrag: (Dp) -> Unit) {
     val density = LocalDensity.current
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val line = if (hovered) Foreground.copy(alpha = .45f) else Hairline
-    val grip = if (acrossWidth) Modifier.width(SplitterGrip).fillMaxHeight() else Modifier.height(SplitterGrip).fillMaxWidth()
+    val line = if (hovered) AtriumTokens.current.splitterHover else AtriumTokens.current.divider
+    val grip = if (acrossWidth) Modifier.width(AtriumSize.SplitterGrip).fillMaxHeight() else Modifier.height(AtriumSize.SplitterGrip).fillMaxWidth()
     Box(
         grip.hoverable(hover)
             .pointerHoverIcon(resizePointer(acrossWidth))
@@ -106,8 +108,6 @@ internal fun Splitter(acrossWidth: Boolean, onDrag: (Dp) -> Unit) {
     )
 }
 
-private val SplitterGrip = 7.dp
-
 /**
  * How a row of a list looks: every other row a shade darker, so a long list
  * keeps its lines; lighter while the pointer is over it; and marked with a bar
@@ -117,10 +117,10 @@ private val SplitterGrip = 7.dp
 internal fun Modifier.listRow(index: Int, selected: Boolean = false): Modifier {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val zebra = Highlight.copy(alpha = .45f)
-    val hoverShade = Highlight
-    val chosenShade = Foreground.copy(alpha = .07f)
-    val mark = Foreground
+    val zebra = AtriumTokens.current.rowZebra
+    val hoverShade = AtriumTokens.current.rowHover
+    val chosenShade = AtriumTokens.current.rowSelected
+    val mark = AtriumTokens.current.rowSelectedMark
     return this
         .hoverable(hover)
         .drawBehind {
@@ -158,9 +158,9 @@ private fun BoxScope.Scrollbar(state: ScrollState) {
     val scope = rememberCoroutineScope()
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val thumb = Foreground.copy(alpha = if (hovered) .45f else .22f)
+    val thumb = if (hovered) AtriumTokens.current.scrollbarThumbHover else AtriumTokens.current.scrollbarThumb
     Canvas(
-        Modifier.align(Alignment.CenterEnd).width(10.dp).fillMaxHeight()
+        Modifier.align(Alignment.CenterEnd).width(AtriumSize.ScrollbarTrack).fillMaxHeight()
             .hoverable(hover)
             .pointerInput(state) {
                 detectVerticalDragGestures { change, amount ->
@@ -188,12 +188,13 @@ internal enum class PanelSide(val panelName: String) { Left("Layers panel"), Bot
  */
 @Composable
 internal fun PanelToggle(side: PanelSide, shown: Boolean, onClick: () -> Unit) {
-    val ink = Foreground
+    val ink = AtriumTokens.current.text
+    val off = AtriumTokens.current.panelToggleOff
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val hoverShade = Highlight
+    val hoverShade = AtriumTokens.current.rowHover
     Canvas(
-        Modifier.size(30.dp)
+        Modifier.size(AtriumSize.PanelToggle)
             .hoverable(hover)
             .drawBehind { if (hovered) drawRoundRect(hoverShade, cornerRadius = CornerRadius(5.dp.toPx())) }
             .clickable(role = Role.Switch, onClick = onClick)
@@ -205,16 +206,16 @@ internal fun PanelToggle(side: PanelSide, shown: Boolean, onClick: () -> Unit) {
         val frame = Size(size.width * .62f, size.height * .5f)
         val origin = Offset((size.width - frame.width) / 2, (size.height - frame.height) / 2)
         val stroke = 1.4.dp.toPx()
-        drawRoundRect(ink, origin, frame, CornerRadius(2.dp.toPx()), style = Stroke(stroke))
+        drawRoundRect(ink, origin, frame, CornerRadius(AtriumShape.Mark.toPx()), style = Stroke(stroke))
         val part = when (side) {
             PanelSide.Left -> Pair(origin, Size(frame.width * .32f, frame.height))
             PanelSide.Right -> Pair(Offset(origin.x + frame.width * .68f, origin.y), Size(frame.width * .32f, frame.height))
             PanelSide.Bottom -> Pair(Offset(origin.x, origin.y + frame.height * .62f), Size(frame.width, frame.height * .38f))
         }
         if (shown) {
-            drawRoundRect(ink, part.first, part.second, CornerRadius(2.dp.toPx()))
+            drawRoundRect(ink, part.first, part.second, CornerRadius(AtriumShape.Mark.toPx()))
         } else {
-            drawRoundRect(ink.copy(alpha = .3f), part.first, part.second, CornerRadius(2.dp.toPx()), style = Stroke(stroke))
+            drawRoundRect(off, part.first, part.second, CornerRadius(AtriumShape.Mark.toPx()), style = Stroke(stroke))
         }
     }
 }
@@ -267,7 +268,7 @@ internal fun Modifier.keyboardSlider(focus: FocusRequester, onSteps: (Int) -> Un
     var focused by remember { mutableStateOf(false) }
     val steps by rememberUpdatedState(onSteps)
     val gestures = LocalGestures.current
-    val ring = Foreground.copy(alpha = .35f)
+    val ring = AtriumTokens.current.focusRing
     return this
         .focusRequester(focus)
         .onFocusChanged { focused = it.isFocused }
@@ -281,7 +282,7 @@ internal fun Modifier.keyboardSlider(focus: FocusRequester, onSteps: (Int) -> Un
         }
         .drawBehind {
             if (focused) {
-                drawRoundRect(ring, cornerRadius = CornerRadius(6.dp.toPx()), style = Stroke(1.5.dp.toPx()))
+                drawRoundRect(ring, cornerRadius = CornerRadius(AtriumShape.Control.toPx()), style = Stroke(1.5.dp.toPx()))
             }
         }
 }
@@ -293,16 +294,16 @@ internal fun Modifier.keyboardSlider(focus: FocusRequester, onSteps: (Int) -> Un
 @Composable
 internal fun Sheet(width: Dp = 440.dp, content: @Composable ColumnScope.() -> Unit) {
     Box(
-        Modifier.fillMaxSize().background(Foreground.copy(alpha = .18f)).pointerInput(Unit) {
+        Modifier.fillMaxSize().background(AtriumTokens.current.scrim).pointerInput(Unit) {
             awaitPointerEventScope { while (true) awaitPointerEvent() }
         },
         contentAlignment = Alignment.Center,
     ) {
         Column(
             Modifier.width(width)
-                .background(Backdrop, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                .border(1.dp, Hairline, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                .padding(24.dp),
+                .background(AtriumTokens.current.surface, RoundedCornerShape(AtriumShape.Sheet))
+                .border(1.dp, AtriumTokens.current.divider, RoundedCornerShape(AtriumShape.Sheet))
+                .padding(AtriumSpace.ScreenGutter),
             content = content,
         )
     }

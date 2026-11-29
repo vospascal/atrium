@@ -1,5 +1,16 @@
 package atrium.app.player
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumShape
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumTheme
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,10 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,19 +40,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import atrium.engine.SceneFile
 import atrium.app.AgentControl
-import atrium.app.ui.dark
-import atrium.app.ui.Backdrop
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
 import atrium.app.ink.InkStill
 import atrium.app.ink.LocalInkTint
-import atrium.app.ui.LocalPlayerColors
 import atrium.app.ui.Look
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.ui.PauseIcon
 import atrium.app.ui.PlayIcon
-import atrium.app.ui.PlayerTheme
 import atrium.app.ui.node
 import atrium.app.ui.nodeTheme
 import atrium.app.ui.panel
@@ -80,11 +82,11 @@ internal fun Player(scenes: Result<List<SceneFile>>, session: Session, look: Loo
         if (session.request != null) session.play(next)
     }
 
-    PlayerTheme(look.appearance) {
-        val tint = if (look.monochrome) LocalPlayerColors.current.monochromeInk else null
+    AtriumTheme(look.appearance) {
+        val tint = if (look.monochrome) AtriumTokens.current.monochromeInk else null
         CompositionLocalProvider(LocalInkTint provides tint) {
-            val dark = LocalPlayerColors.current.dark
-            Box(Modifier.fillMaxSize().background(Backdrop).node(id = "screen.player", kind = "screen").semantics { nodeTheme = if (dark) "dark" else "light" }) {
+            val dark = AtriumTokens.current.dark
+            Box(Modifier.fillMaxSize().background(AtriumTokens.current.surface).node(id = "screen.player", kind = "screen").semantics { nodeTheme = if (dark) "dark" else "light" }) {
                 if (tab == Tab.Home && current != null) {
                     Box(Modifier.fillMaxSize().panel("panel.home")) {
                         NowPlaying(
@@ -98,7 +100,7 @@ internal fun Player(scenes: Result<List<SceneFile>>, session: Session, look: Loo
                     Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).panel("panel." + tab.name.lowercase())) {
                             when (tab) {
-                                Tab.Home -> Box(Modifier.fillMaxSize().padding(24.dp)) { Wordmark() }
+                                Tab.Home -> Box(Modifier.fillMaxSize().padding(AtriumSpace.ScreenGutter)) { Wordmark() }
                                 Tab.Scenes -> Scenes(scenes, session, onToggle = ::toggle)
                                 Tab.Settings -> Settings(session, look, control, onEdit = onEdit)
                             }
@@ -116,13 +118,13 @@ internal fun Player(scenes: Result<List<SceneFile>>, session: Session, look: Loo
 
 @Composable
 private fun PlayerTabs(selected: Tab, onSelect: (Tab) -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(1.dp).background(Hairline))
+    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(1.dp).background(AtriumTokens.current.divider))
     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
         Tab.entries.forEach { entry ->
             PaperText(
                 entry.name,
-                18,
-                if (entry == selected) Foreground else Muted,
+                AtriumType.Heading,
+                if (entry == selected) AtriumTokens.current.text else AtriumTokens.current.textMuted,
                 if (entry == selected) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier.clickable(role = Role.Tab) { onSelect(entry) }.semantics { this.selected = entry == selected }.padding(horizontal = 12.dp, vertical = 4.dp),
             )
@@ -146,19 +148,19 @@ internal fun Session.stateOf(scene: SceneFile): String = when {
 
 @Composable
 private fun MiniPlayer(scene: SceneFile, session: Session, onToggle: () -> Unit, onOpen: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(1.dp).background(Hairline))
+    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(1.dp).background(AtriumTokens.current.divider))
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).node(id = "player.mini", name = scene.title).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        InkStill(plumesFor(scene, null, null), Modifier.size(52.dp).clip(RoundedCornerShape(4.dp)).background(Backdrop))
+        InkStill(plumesFor(scene, null, null), Modifier.size(52.dp).clip(RoundedCornerShape(AtriumShape.Thumbnail)).background(AtriumTokens.current.surface))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            PaperText(scene.title, 17, weight = FontWeight.Bold)
-            PaperText(session.stateOf(scene), 14, Muted)
+            PaperText(scene.title, AtriumType.Subtitle, weight = FontWeight.Bold)
+            PaperText(session.stateOf(scene), AtriumType.Body, AtriumTokens.current.textMuted)
         }
         RoundButton(size = 48, onClick = onToggle, name = if (session.isActive(scene)) "Pause" else "Play") {
-            if (session.isActive(scene)) PauseIcon(Backdrop, 20.dp) else PlayIcon(Backdrop, 20.dp)
+            if (session.isActive(scene)) PauseIcon(AtriumTokens.current.onControlFill, 20.dp) else PlayIcon(AtriumTokens.current.onControlFill, 20.dp)
         }
     }
 }
@@ -166,7 +168,7 @@ private fun MiniPlayer(scene: SceneFile, session: Session, onToggle: () -> Unit,
 @Composable
 internal fun RoundButton(size: Int, onClick: () -> Unit, name: String? = null, content: @Composable () -> Unit) {
     Box(
-        Modifier.size(size.dp).clip(CircleShape).background(Foreground).clickable(role = Role.Button, onClick = onClick).node(name = name),
+        Modifier.size(size.dp).clip(CircleShape).background(AtriumTokens.current.controlFill).clickable(role = Role.Button, onClick = onClick).node(name = name),
         contentAlignment = Alignment.Center,
     ) { content() }
 }

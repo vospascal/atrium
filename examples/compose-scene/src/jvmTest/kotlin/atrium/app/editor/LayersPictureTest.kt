@@ -1,5 +1,8 @@
 package atrium.app.editor
 
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumTheme
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,8 +16,6 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import atrium.app.session.LayerMix
 import atrium.app.ui.Appearance
-import atrium.app.ui.Backdrop
-import atrium.app.ui.PlayerTheme
 import atrium.engine.Bout
 import atrium.engine.EmitterKind
 import atrium.engine.Position
@@ -68,8 +69,8 @@ class LayersPictureTest {
 
     @Composable
     private fun Panel(state: LayerTreeState, selection: Selection, asked: Asked, appearance: Appearance = Appearance.Light, mix: LayerMix = LayerMix().toggleMute("drum")) {
-        PlayerTheme(appearance) {
-            Column(Modifier.fillMaxSize().background(Backdrop)) {
+        AtriumTheme(appearance) {
+            Column(Modifier.fillMaxSize().background(AtriumTokens.current.surface)) {
                 LayerTreeList(
                     sounds,
                     strengths = listOf(.6f, .3f, .8f, .45f, .2f, 0f),

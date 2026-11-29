@@ -1,5 +1,8 @@
 package atrium.app.player
 
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumTheme
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,9 +18,6 @@ import atrium.app.ink.drawInk
 import atrium.app.ink.InkStyle
 import atrium.app.ink.inksFor
 import atrium.app.ui.Appearance
-import atrium.app.ui.Backdrop
-import atrium.app.ui.LocalPlayerColors
-import atrium.app.ui.PlayerTheme
 import atrium.engine.Bout
 import atrium.engine.ChannelMode
 import atrium.engine.EmitterKind
@@ -242,7 +242,7 @@ class LayersSeenPictureTest {
 
         @Composable
         fun Paper(appearance: Appearance, content: @Composable () -> Unit) {
-            PlayerTheme(appearance) { Box(Modifier.fillMaxSize().background(Backdrop)) { content() } }
+            AtriumTheme(appearance) { Box(Modifier.fillMaxSize().background(AtriumTokens.current.surface)) { content() } }
         }
 
         /**
@@ -277,7 +277,7 @@ class LayersSeenPictureTest {
             val seconds = frames.size * FrameSeconds
             return ImageComposeScene(width, height, Density(2f)) {
                 Paper(appearance) {
-                    val ring = LocalPlayerColors.current.ring
+                    val ring = AtriumTokens.current.listenerRing
                     Canvas(Modifier.fillMaxSize()) {
                         for ((layer, cell, fluid) in waters) {
                             drawInk(fluid, ByteArray(fluid.dyeColumns * fluid.dyeRows * 4), cell, seconds * layer.speed, null, layer.opacity, finish = style.finish)

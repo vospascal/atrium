@@ -1,5 +1,10 @@
 package atrium.app.editor
 
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,8 +29,6 @@ import atrium.app.bearingLabel
 import atrium.app.ink.LocalInkTint
 import atrium.app.ink.parseColor
 import atrium.app.session.Session
-import atrium.app.ui.Foreground
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperLevel
 import atrium.app.ui.PaperText
 import atrium.app.ui.node
@@ -68,11 +71,11 @@ internal fun layerLevelLabel(levelDb: Float): String {
 internal fun LayersPart(session: Session, sound: SourceDescription) {
     if (sound.layers.isEmpty()) return
     Spacer(Modifier.height(10.dp))
-    PaperText("Layers", 15)
+    PaperText("Layers", AtriumType.BodyLarge)
     PaperText(
         if (sound.layersSeparable) "Click a layer in the layers list for its colour." else "Its layers cannot be placed apart yet. Click one in the layers list for its colour.",
-        14,
-        Muted,
+        AtriumType.Body,
+        AtriumTokens.current.textMuted,
     )
     sound.layers.forEach { layer ->
         LayerFader(session, sound, layer, layer.name, coloured = true)
@@ -83,14 +86,14 @@ internal fun LayersPart(session: Session, sound: SourceDescription) {
                     SmallChip("Place apart") { session.placeLayer(sound, layer, firstPlaceApart(sound.layers)) }
                 } else {
                     SmallChip("Back to the sound") { session.placeLayer(sound, layer, null) }
-                    PaperText(placeInShort(offset), 13, Muted, singleLine = true)
+                    PaperText(placeInShort(offset), AtriumType.Caption, AtriumTokens.current.textMuted, singleLine = true)
                 }
             }
             // Room before the next layer, so each chip reads as its own layer's.
             Spacer(Modifier.height(10.dp))
         }
     }
-    session.layerFailure?.let { PaperText(it, 14, Muted, modifier = Modifier.padding(top = 6.dp)) }
+    session.layerFailure?.let { PaperText(it, AtriumType.Body, AtriumTokens.current.textMuted, modifier = Modifier.padding(top = 6.dp)) }
 }
 
 /**
@@ -102,12 +105,12 @@ internal fun LayersPart(session: Session, sound: SourceDescription) {
 @Composable
 internal fun LayerInspector(session: Session, sound: SourceDescription, layer: SoundLayer) {
     val ink = LocalInkTint.current ?: parseColor(layer.color)
-    Row(Modifier.padding(top = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(top = AtriumSpace.SectionGap), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.size(14.dp)) { drawCircle(ink) }
         Spacer(Modifier.width(10.dp))
-        PaperText(layer.name, 26, weight = FontWeight.Bold)
+        PaperText(layer.name, AtriumType.Name, weight = FontWeight.Bold)
     }
-    PaperText("A layer of ${sound.name}.", 14, Muted)
+    PaperText("A layer of ${sound.name}.", AtriumType.Body, AtriumTokens.current.textMuted)
 
     Part("Sound")
     LayerFader(session, sound, layer, "Level", coloured = false)
@@ -115,25 +118,25 @@ internal fun LayerInspector(session: Session, sound: SourceDescription, layer: S
     Part("Place")
     val offset = layer.offset
     when {
-        !sound.layersSeparable -> PaperText("The layers of ${sound.name} cannot be placed apart yet: it is heard where its sound is.", 14, Muted)
+        !sound.layersSeparable -> PaperText("The layers of ${sound.name} cannot be placed apart yet: it is heard where its sound is.", AtriumType.Body, AtriumTokens.current.textMuted)
         offset == null -> {
-            PaperText("Where its sound is", 15)
-            PaperText("Place apart gives it a place of its own a metre from its sound; drag it on the map from there.", 14, Muted)
+            PaperText("Where its sound is", AtriumType.BodyLarge)
+            PaperText("Place apart gives it a place of its own a metre from its sound; drag it on the map from there.", AtriumType.Body, AtriumTokens.current.textMuted)
             Spacer(Modifier.height(8.dp))
             ToolButton("Place apart") { session.placeLayer(sound, layer, firstPlaceApart(sound.layers)) }
         }
         else -> {
-            PaperText(fromItsSound(offset), 15)
-            PaperText(heightFromItsSound(offset.z), 14, Muted)
-            PaperText("It moves with its sound. Drag it on the map, or nudge it with the arrow keys, to move it alone.", 14, Muted)
+            PaperText(fromItsSound(offset), AtriumType.BodyLarge)
+            PaperText(heightFromItsSound(offset.z), AtriumType.Body, AtriumTokens.current.textMuted)
+            PaperText("It moves with its sound. Drag it on the map, or nudge it with the arrow keys, to move it alone.", AtriumType.Body, AtriumTokens.current.textMuted)
             Spacer(Modifier.height(8.dp))
             ToolButton("Back to the sound") { session.placeLayer(sound, layer, null) }
         }
     }
-    session.layerFailure?.let { PaperText(it, 14, Muted, modifier = Modifier.padding(top = 6.dp)) }
+    session.layerFailure?.let { PaperText(it, AtriumType.Body, AtriumTokens.current.textMuted, modifier = Modifier.padding(top = 6.dp)) }
 
     Part("Colour")
-    val ring = Foreground
+    val ring = AtriumTokens.current.text
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         LayerColors.forEach { color ->
             val chosen = swatchChosen(layer, color)
@@ -145,7 +148,7 @@ internal fun LayerInspector(session: Session, sound: SourceDescription, layer: S
     }
     Spacer(Modifier.height(8.dp))
     SmallChip("Its default colour", selected = !layer.ownColor) { session.colorLayer(sound, layer, null) }
-    Spacer(Modifier.height(22.dp))
+    Spacer(Modifier.height(AtriumSpace.SectionGap))
 }
 
 /**
@@ -186,8 +189,8 @@ private fun LayerFader(session: Session, sound: SourceDescription, layer: SoundL
     Spacer(Modifier.height(6.dp))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (coloured) Canvas(Modifier.size(8.dp)) { drawCircle(ink) }
-        PaperText(label, 14, modifier = Modifier.weight(1f))
-        PaperText(layerLevelLabel(layer.levelDb), 13, Muted)
+        PaperText(label, AtriumType.Body, modifier = Modifier.weight(1f))
+        PaperText(layerLevelLabel(layer.levelDb), AtriumType.Caption, AtriumTokens.current.textMuted)
         Spacer(Modifier.width(2.dp))
         SmallChip("S", selected = layer.solo, name = "Solo $label") { session.layer(sound, layer, layer.levelDb, !layer.solo, layer.mute) }
         SmallChip("M", selected = layer.mute, name = "Mute $label") { session.layer(sound, layer, layer.levelDb, layer.solo, !layer.mute) }

@@ -1,12 +1,16 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumTheme
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,8 +21,6 @@ import atrium.app.session.AnalysisHistory
 import atrium.app.session.Session
 import atrium.app.session.TrackMemory
 import atrium.app.ui.Appearance
-import atrium.app.ui.Backdrop
-import atrium.app.ui.PlayerTheme
 import atrium.engine.AnalysisColumn
 import atrium.engine.AnalysisScale
 import atrium.engine.Position
@@ -195,8 +197,8 @@ class BottomPanelPictureTest {
 
     @Composable
     private fun Panel(appearance: Appearance = Appearance.Light, content: @Composable () -> Unit) {
-        PlayerTheme(appearance) {
-            Box(Modifier.fillMaxSize().background(Backdrop)) { content() }
+        AtriumTheme(appearance) {
+            Box(Modifier.fillMaxSize().background(AtriumTokens.current.surface)) { content() }
         }
     }
 

@@ -1,6 +1,10 @@
 package atrium.app.editor
 
-import androidx.compose.foundation.background
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +23,6 @@ import atrium.engine.SceneFile
 import atrium.engine.SceneKind
 import atrium.engine.SourceDescription
 import kotlin.math.roundToInt
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperLevel
 import atrium.app.ui.PaperText
 import atrium.app.Point
@@ -44,7 +47,7 @@ internal fun Inspector(session: Session, scene: SceneFile, selection: Selection,
     val picked = selection.layer
     val layerOf = picked?.let { sounds.firstOrNull { sound -> sound.id == it.sound } }
     val layer = layerOf?.layers?.firstOrNull { it.key == picked.key }
-    Column(modifier.padding(horizontal = 22.dp)) {
+    Column(modifier.padding(horizontal = AtriumSpace.PanelGutter)) {
         when {
             chosen.size > 1 -> SeveralInspector(session, chosen, inStep(selection, sounds))
             chosen.size == 1 -> SoundInspector(session, chosen.single())
@@ -58,24 +61,24 @@ internal fun Inspector(session: Session, scene: SceneFile, selection: Selection,
 /** Several sounds selected: which, and what applies to all of them at once; [inStep] when two or more loop. */
 @Composable
 private fun SeveralInspector(session: Session, sounds: List<SourceDescription>, inStep: InStep?) {
-    PaperText("${sounds.size} sounds", 26, weight = FontWeight.Bold, modifier = Modifier.padding(top = 22.dp))
-    PaperText("Select one of them alone to change its sound, shape or rhythm.", 14, Muted)
+    PaperText("${sounds.size} sounds", AtriumType.Name, weight = FontWeight.Bold, modifier = Modifier.padding(top = AtriumSpace.SectionGap))
+    PaperText("Select one of them alone to change its sound, shape or rhythm.", AtriumType.Body, AtriumTokens.current.textMuted)
 
     Part("Selected")
-    sounds.forEach { PaperText(it.name, 15) }
+    sounds.forEach { PaperText(it.name, AtriumType.BodyLarge) }
 
     Part("Together")
-    PaperText("Drag one on the map and they all move; the arrow keys nudge them.", 14, Muted)
-    PaperText("Hold Alt while dragging to leave copies where you let go.", 14, Muted)
-    PaperText("Hold S to hear only these. ⌘D duplicates them; the bin under the layers removes them.", 14, Muted)
+    PaperText("Drag one on the map and they all move; the arrow keys nudge them.", AtriumType.Body, AtriumTokens.current.textMuted)
+    PaperText("Hold Alt while dragging to leave copies where you let go.", AtriumType.Body, AtriumTokens.current.textMuted)
+    PaperText("Hold S to hear only these. ⌘D duplicates them; the bin under the layers removes them.", AtriumType.Body, AtriumTokens.current.textMuted)
     if (inStep != null) {
         Spacer(Modifier.height(14.dp))
-        PaperText("A loop added or copied later starts at its own beginning. This puts the others on ${inStep.anchor.name}'s playhead.", 14, Muted)
+        PaperText("A loop added or copied later starts at its own beginning. This puts the others on ${inStep.anchor.name}'s playhead.", AtriumType.Body, AtriumTokens.current.textMuted)
         Spacer(Modifier.height(8.dp))
         ToolButton("Play in step with ${inStep.anchor.name}") { session.playInStep(inStep.anchor, inStep.joining) }
     }
 
-    Spacer(Modifier.height(22.dp))
+    Spacer(Modifier.height(AtriumSpace.SectionGap))
 }
 
 @Composable
@@ -88,7 +91,7 @@ private fun SoundInspector(session: Session, sound: SourceDescription) {
     IdentityPart(session, sound)
 
     Part("Sound")
-    PaperText(if (sound.emitterKind == EmitterKind.FIELD) "Level ${sound.spl.roundToInt()} dB, everywhere" else "Level ${sound.spl.roundToInt()} dB at 1 m", 15)
+    PaperText(if (sound.emitterKind == EmitterKind.FIELD) "Level ${sound.spl.roundToInt()} dB, everywhere" else "Level ${sound.spl.roundToInt()} dB at 1 m", AtriumType.BodyLarge)
     PaperLevel(
         ((sound.spl - QuietestLayerLevel) / (LoudestLayerLevel - QuietestLayerLevel)).coerceIn(0f, 1f),
         onChange = { session.level(sound.id, QuietestLayerLevel + it * (LoudestLayerLevel - QuietestLayerLevel)) },
@@ -104,8 +107,8 @@ private fun SoundInspector(session: Session, sound: SourceDescription) {
     ShapePart(session, sound, live)
 
     Part("Place")
-    PaperText(awayLabel(offset), 15)
-    PaperText("${oneDecimal(at.z)} m above the ground", 14, Muted)
+    PaperText(awayLabel(offset), AtriumType.BodyLarge)
+    PaperText("${oneDecimal(at.z)} m above the ground", AtriumType.Body, AtriumTokens.current.textMuted)
 
     Part("When")
     WhenPart(session, sound, live)
@@ -118,9 +121,9 @@ private fun SoundInspector(session: Session, sound: SourceDescription) {
     Part("Moves")
     // The engine reports where a sound is, not why: one that is away from where it was placed is travelling.
     val away = Point(at.x - sound.position.x, at.y - sound.position.y)
-    PaperText(if (away.groundDistanceTo(Point(0f, 0f)) > StillWithin) "Moving by itself" else "Still", 15)
+    PaperText(if (away.groundDistanceTo(Point(0f, 0f)) > StillWithin) "Moving by itself" else "Still", AtriumType.BodyLarge)
 
-    Spacer(Modifier.height(22.dp))
+    Spacer(Modifier.height(AtriumSpace.SectionGap))
 }
 
 /** Where the listener stands and faces: what every sound is heard from. */
@@ -128,17 +131,17 @@ private fun SoundInspector(session: Session, sound: SourceDescription) {
 private fun ListenerInspector(session: Session) {
     val listener = session.description?.listener ?: return
     val telemetry = session.telemetry
-    PaperText("Listener", 26, weight = FontWeight.Bold, modifier = Modifier.padding(top = 22.dp))
-    PaperText("Where every sound is heard from. Drag it on the map, turn it by its handle, or nudge it with the arrow keys.", 14, Muted)
+    PaperText("Listener", AtriumType.Name, weight = FontWeight.Bold, modifier = Modifier.padding(top = AtriumSpace.SectionGap))
+    PaperText("Where every sound is heard from. Drag it on the map, turn it by its handle, or nudge it with the arrow keys.", AtriumType.Body, AtriumTokens.current.textMuted)
 
     Part("Place")
-    PaperText("${oneDecimal(listener.x)} m east · ${oneDecimal(listener.y)} m north", 15)
-    PaperText("Ears ${oneDecimal(listener.z)} m above the ground", 14, Muted)
+    PaperText("${oneDecimal(listener.x)} m east · ${oneDecimal(listener.y)} m north", AtriumType.BodyLarge)
+    PaperText("Ears ${oneDecimal(listener.z)} m above the ground", AtriumType.Body, AtriumTokens.current.textMuted)
 
     Part("Facing")
-    PaperText(telemetry?.listenerFacing?.let(::bearingLabel) ?: "—", 15)
+    PaperText(telemetry?.listenerFacing?.let(::bearingLabel) ?: "—", AtriumType.BodyLarge)
     if (telemetry?.headTracking == HeadTrackingStatus.RECEIVING) {
-        PaperText("Head tracking turns it from here.", 14, Muted)
+        PaperText("Head tracking turns it from here.", AtriumType.Body, AtriumTokens.current.textMuted)
     }
 }
 
@@ -146,8 +149,8 @@ private fun ListenerInspector(session: Session) {
 private fun SceneInspector(session: Session, scene: SceneFile, voices: Int) {
     val description = session.description
     val telemetry = session.telemetry
-    PaperText(scene.title, 26, weight = FontWeight.Bold, modifier = Modifier.padding(top = 22.dp))
-    PaperText("Nothing selected. Pick a sound on the map or in the layers.", 14, Muted)
+    PaperText(scene.title, AtriumType.Name, weight = FontWeight.Bold, modifier = Modifier.padding(top = AtriumSpace.SectionGap))
+    PaperText("Nothing selected. Pick a sound on the map or in the layers.", AtriumType.Body, AtriumTokens.current.textMuted)
 
     Part("World")
     if (description != null && session.shows(ScenePart.Kind)) {
@@ -160,7 +163,7 @@ private fun SceneInspector(session: Session, scene: SceneFile, voices: Int) {
         PlacePart(session, description.space)
         Spacer(Modifier.height(8.dp))
     }
-    if (session.shows(ScenePart.Voices)) PaperText("$voices of $VoiceCount voices", 14, Muted)
+    if (session.shows(ScenePart.Voices)) PaperText("$voices of $VoiceCount voices", AtriumType.Body, AtriumTokens.current.textMuted)
 
     if (session.shows(ScenePart.Weather)) {
         Part("Weather")
@@ -171,7 +174,7 @@ private fun SceneInspector(session: Session, scene: SceneFile, voices: Int) {
         Part("Air")
         val temperature = description.temperatureC
         val humidity = description.humidityPct
-        PaperText("Temperature ${oneDecimal(temperature)} °C", 15)
+        PaperText("Temperature ${oneDecimal(temperature)} °C", AtriumType.BodyLarge)
         PaperLevel(
             (temperature - ColdestAir) / (WarmestAir - ColdestAir),
             onChange = { session.atmosphere(ColdestAir + it * (WarmestAir - ColdestAir), humidity) },
@@ -181,7 +184,7 @@ private fun SceneInspector(session: Session, scene: SceneFile, voices: Int) {
             range = ColdestAir..WarmestAir,
             modifier = Modifier.fillMaxWidth(),
         )
-        PaperText("Humidity ${humidity.roundToInt()} %", 15)
+        PaperText("Humidity ${humidity.roundToInt()} %", AtriumType.BodyLarge)
         PaperLevel(
             humidity / 100f,
             onChange = { session.atmosphere(temperature, it * 100f) },
@@ -189,7 +192,7 @@ private fun SceneInspector(session: Session, scene: SceneFile, voices: Int) {
             range = 0f..100f,
             modifier = Modifier.fillMaxWidth(),
         )
-        PaperText("How fast sound travels, and how much treble the air takes from a distant sound.", 14, Muted)
+        PaperText("How fast sound travels, and how much treble the air takes from a distant sound.", AtriumType.Body, AtriumTokens.current.textMuted)
     }
 
     if (!session.shows(ScenePart.Listening)) return
@@ -197,8 +200,8 @@ private fun SceneInspector(session: Session, scene: SceneFile, voices: Int) {
     ListenPart(session)
 
     Part("Output")
-    PaperText(telemetry?.output?.let { "${it.renderMode.label} · ${it.channelMode.label}" } ?: "—", 15)
-    PaperText("Volume ${((telemetry?.volume ?: 0f) * 100).roundToInt()} %", 14, Muted)
+    PaperText(telemetry?.output?.let { "${it.renderMode.label} · ${it.channelMode.label}" } ?: "—", AtriumType.BodyLarge)
+    PaperText("Volume ${((telemetry?.volume ?: 0f) * 100).roundToInt()} %", AtriumType.Body, AtriumTokens.current.textMuted)
 
     Part("Head tracking")
     PaperText(
@@ -207,7 +210,7 @@ private fun SceneInspector(session: Session, scene: SceneFile, voices: Int) {
             HeadTrackingStatus.WAITING -> "Waiting for head movement"
             else -> "Off"
         },
-        15,
+        AtriumType.BodyLarge,
     )
 }
 
@@ -218,22 +221,22 @@ private fun SceneInspector(session: Session, scene: SceneFile, voices: Int) {
 @Composable
 private fun PlacePart(session: Session, current: String?) {
     val places = remember { runCatching { listPlaces(EnvironmentDirectory) }.getOrDefault(emptyList()) }
-    PaperText("Place", 13, Muted)
+    PaperText("Place", AtriumType.Caption, AtriumTokens.current.textMuted)
     Spacer(Modifier.height(6.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         places.forEach { place -> Chip(spaceLabel(place.space), selected = place.space == current) { session.place(place.space) } }
     }
     Spacer(Modifier.height(6.dp))
     val chosen = places.firstOrNull { it.space == current }
-    PaperText(chosen?.let(::placeLine) ?: "${spaceLabel(current)}: the scene file's own environment", 14, Muted)
-    session.placeFailure?.let { PaperText(it, 14, Muted) }
+    PaperText(chosen?.let(::placeLine) ?: "${spaceLabel(current)}: the scene file's own environment", AtriumType.Body, AtriumTokens.current.textMuted)
+    session.placeFailure?.let { PaperText(it, AtriumType.Body, AtriumTokens.current.textMuted) }
 }
 
 /** A part's heading in the inspector, in small capitals with room above it. */
 @Composable
 internal fun Part(title: String) {
     Spacer(Modifier.height(24.dp))
-    PaperText(title.uppercase(), 13, Muted, FontWeight.SemiBold, spacing = 2f)
+    PaperText(title.uppercase(), AtriumType.Caption, AtriumTokens.current.textMuted, FontWeight.SemiBold, spacing = 2f)
     Spacer(Modifier.height(8.dp))
 }
 

@@ -1,5 +1,8 @@
 package atrium.app.editor
 
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,8 +15,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import atrium.engine.EditHistory
-import atrium.app.ui.Foreground
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.ui.node
 import atrium.app.session.Session
@@ -48,8 +49,8 @@ internal fun HistoryPanel(session: Session) {
             ) {
                 PaperText(
                     label,
-                    16,
-                    if (undone) Muted else Foreground,
+                    AtriumType.Action,
+                    if (undone) AtriumTokens.current.textMuted else AtriumTokens.current.text,
                     if (index == line.current) FontWeight.Bold else FontWeight.Normal,
                 )
             }

@@ -1,5 +1,8 @@
 package atrium.app.player
 
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -11,7 +14,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.sp
 import atrium.engine.HeadTrackingStatus
 import atrium.engine.RenderMode
 import atrium.engine.Telemetry
@@ -22,7 +24,6 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 import atrium.app.ink.LocalInkTint
-import atrium.app.ui.LocalPlayerColors
 import atrium.app.ink.Plume
 import atrium.app.ink.SoundInk
 import androidx.compose.ui.graphics.Color
@@ -85,7 +86,7 @@ internal fun SceneMap(
     inks: List<SoundInk>,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalPlayerColors.current
+    val colors = AtriumTokens.current
     val tint = LocalInkTint.current
     val text = rememberTextMeasurer()
     val pins = pinsFor(inks, tint)
@@ -98,14 +99,14 @@ internal fun SceneMap(
         val step = gridStep(half)
         var line = -half - (-half).mod(step)
         while (line <= half) {
-            drawLine(colors.hairline, at(line, -half), at(line, half), strokeWidth = density * .7f)
-            drawLine(colors.hairline, at(-half, line), at(half, line), strokeWidth = density * .7f)
+            drawLine(colors.rail, at(line, -half), at(line, half), strokeWidth = density * .7f)
+            drawLine(colors.rail, at(-half, line), at(half, line), strokeWidth = density * .7f)
             line += step
         }
 
         val listener = at(0f, 0f)
         for (ring in 1..3) {
-            drawCircle(colors.ring, density * 5f * ring, listener, style = Stroke(width = density * .7f))
+            drawCircle(colors.listenerRing, density * 5f * ring, listener, style = Stroke(width = density * .7f))
         }
 
         telemetry?.let { live ->
@@ -122,15 +123,15 @@ internal fun SceneMap(
                 close()
             }
             val tracked = live.headTracking == HeadTrackingStatus.RECEIVING
-            drawPath(wedge, colors.foreground.copy(alpha = if (tracked) .24f else .12f))
+            drawPath(wedge, colors.text.copy(alpha = if (tracked) .24f else .12f))
             drawLine(
-                colors.foreground.copy(alpha = if (tracked) .9f else .45f),
+                colors.text.copy(alpha = if (tracked) .9f else .45f),
                 listener,
                 at(cos(heading) * reach, sin(heading) * reach),
                 strokeWidth = density * 1.4f,
             )
             headTrackingNote(live)?.let { note ->
-                val label = text.measure(note, TextStyle(color = colors.muted, fontSize = 12.sp))
+                val label = text.measure(note, TextStyle(color = colors.textMuted, fontSize = AtriumType.Label))
                 // Along the bottom edge, clear of the pins and their names.
                 drawText(
                     label,
@@ -174,7 +175,7 @@ internal fun SceneMap(
                 if (pin.kind == PinKind.LayerHalo) return@forEach
                 if (height != ground) drawLine(pin.plume.color, ground, height, strokeWidth = density * 1.2f)
                 drawCircle(pin.plume.color, density * (if (small) 3.5f else 5f), height)
-                val label = text.measure(pin.name, TextStyle(color = if (small) colors.muted else colors.foreground, fontSize = if (small) 11.sp else 13.sp))
+                val label = text.measure(pin.name, TextStyle(color = if (small) colors.textMuted else colors.text, fontSize = if (small) AtriumType.Annotation else AtriumType.Caption))
                 // A placed layer's name on the side away from its sound, so the two names do not meet.
                 val sound = pin.joinedTo?.let { at(it.x, it.y, max(0f, it.z)) }
                 val leftward = sound != null && height.x < sound.x - density * 3f

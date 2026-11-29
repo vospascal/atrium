@@ -1,5 +1,8 @@
 package atrium.app.editor
 
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,9 +31,6 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import atrium.app.ui.Chip
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperLevel
 import atrium.app.ui.PaperText
 import atrium.app.Point
@@ -52,8 +52,8 @@ internal fun ShapePart(session: Session, sound: SourceDescription, live: SourceT
     }
     Spacer(Modifier.height(10.dp))
     if (ambient) {
-        PaperText(shapeLine(sound), 15)
-        PaperText(if (sound.arc >= AllRound) "Arc: all round" else "Arc ${sound.arc.roundToInt()}°", 15)
+        PaperText(shapeLine(sound), AtriumType.BodyLarge)
+        PaperText(if (sound.arc >= AllRound) "Arc: all round" else "Arc ${sound.arc.roundToInt()}°", AtriumType.BodyLarge)
         PaperLevel(
             (sound.arc - NarrowestArc) / (AllRound - NarrowestArc),
             onChange = { session.arc(sound.id, NarrowestArc + it * (AllRound - NarrowestArc)) },
@@ -66,8 +66,8 @@ internal fun ShapePart(session: Session, sound: SourceDescription, live: SourceT
         PaperText(
             "It has no distance or echo: its level is what is heard wherever the listener stands. " +
                 "Narrower than all round, it comes from the side its place lies on, as a shore or a tree line does.",
-            14,
-            Muted,
+            AtriumType.Body,
+            AtriumTokens.current.textMuted,
         )
         return
     }
@@ -81,7 +81,7 @@ internal fun ShapePart(session: Session, sound: SourceDescription, live: SourceT
     Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            PaperText("Width ${sound.width.roundToInt()}°", 15)
+            PaperText("Width ${sound.width.roundToInt()}°", AtriumType.BodyLarge)
             PaperLevel(
                 (sound.width - NarrowestBeam) / (AllRound - NarrowestBeam),
                 onChange = { session.beam(sound.id, NarrowestBeam + it * (AllRound - NarrowestBeam), sound.behind) },
@@ -92,7 +92,7 @@ internal fun ShapePart(session: Session, sound: SourceDescription, live: SourceT
                 modifier = Modifier.fillMaxWidth(),
             )
             if (sound.width < AllRound) {
-                PaperText("Behind ${behindLabel(sound.behind)}", 15)
+                PaperText("Behind ${behindLabel(sound.behind)}", AtriumType.BodyLarge)
                 PaperLevel(
                     (sound.behind - SilentBehind) / -SilentBehind,
                     onChange = { session.beam(sound.id, sound.width, SilentBehind + it * -SilentBehind) },
@@ -110,12 +110,12 @@ internal fun ShapePart(session: Session, sound: SourceDescription, live: SourceT
     }
     if (sound.beamHalfAngle != null) {
         Spacer(Modifier.height(4.dp))
-        PaperText("Facing ${bearingLabel(live?.facing ?: sound.facing)}. Turn it with the handle on the map.", 14, Muted)
+        PaperText("Facing ${bearingLabel(live?.facing ?: sound.facing)}. Turn it with the handle on the map.", AtriumType.Body, AtriumTokens.current.textMuted)
     }
     Spacer(Modifier.height(8.dp))
-    PaperText(if (sound.size <= 0f) "Size: a point" else "Size ${(sound.size * 100).roundToInt()} %", 15)
+    PaperText(if (sound.size <= 0f) "Size: a point" else "Size ${(sound.size * 100).roundToInt()} %", AtriumType.BodyLarge)
     PaperLevel(sound.size, onChange = { session.size(sound.id, it) }, name = "Size", modifier = Modifier.fillMaxWidth())
-    PaperText("A wider sound spreads over more loudspeakers and feeds less of the reverb; from 75 % none.", 14, Muted)
+    PaperText("A wider sound spreads over more loudspeakers and feeds less of the reverb; from 75 % none.", AtriumType.Body, AtriumTokens.current.textMuted)
 }
 
 /** The shapes to start from. Each sets a width and how much is heard behind; both can be changed after. */
@@ -166,8 +166,8 @@ internal fun beamGain(widthDegrees: Float, behindDb: Float, angle: Float): Float
 /** The beam seen from above, turned the way the sound faces, north up. */
 @Composable
 private fun Polar(width: Float, behind: Float, facing: Float) {
-    val ink = Foreground
-    val faint = Hairline
+    val ink = AtriumTokens.current.text
+    val faint = AtriumTokens.current.rail
     Canvas(Modifier.size(92.dp)) {
         val centre = Offset(size.width / 2, size.height / 2)
         val radius = size.minDimension / 2 - 2.dp.toPx()

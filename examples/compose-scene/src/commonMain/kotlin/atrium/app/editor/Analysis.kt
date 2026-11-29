@@ -1,5 +1,13 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,10 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -36,12 +42,8 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import atrium.app.session.AnalysisHistory
 import atrium.app.session.AnalysisSummary
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -67,23 +69,24 @@ internal fun AnalysisLanes(history: AnalysisHistory, now: Double, shown: Double,
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     val text = rememberTextMeasurer()
-    val ink = Foreground
-    val faint = Hairline
-    val muted = Muted
+    val ink = AtriumTokens.current.text
+    val faint = AtriumTokens.current.rail
+    val playhead = AtriumTokens.current.playhead
+    val muted = AtriumTokens.current.textMuted
     val layout = laneLayout(canvasSize, density)
     val readout = pointer?.let { readoutAt(it, layout, history, now, shown, span) }
     Column(modifier) {
         Row(
-            Modifier.fillMaxWidth().height(SummaryHeight).padding(start = 14.dp, end = 14.dp),
+            Modifier.fillMaxWidth().height(SummaryHeight).padding(start = AtriumSpace.PanelEdge, end = AtriumSpace.PanelEdge),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (summary == null) {
-                PaperText("Nothing heard yet", 11, Muted, singleLine = true)
+                PaperText("Nothing heard yet", AtriumType.Annotation, AtriumTokens.current.textMuted, singleLine = true)
             } else {
-                PaperText(summaryLine(summary), 11, Foreground, singleLine = true)
+                PaperText(summaryLine(summary), AtriumType.Annotation, AtriumTokens.current.text, singleLine = true)
             }
             Spacer(Modifier.weight(1f).width(12.dp))
-            if (readout != null) PaperText(readout, 11, Muted, singleLine = true)
+            if (readout != null) PaperText(readout, AtriumType.Annotation, AtriumTokens.current.textMuted, singleLine = true)
         }
         Canvas(
             Modifier.weight(1f).fillMaxWidth()
@@ -150,7 +153,7 @@ internal fun AnalysisLanes(history: AnalysisHistory, now: Double, shown: Double,
             summary?.let {
                 val y = levelY(it.l90Db)
                 drawLine(muted, Offset(layout.left, y), Offset(nowX, y), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
-                val label = text.measure("L90 ${it.l90Db.roundToInt()}", TextStyle(fontSize = 10.sp, color = muted))
+                val label = text.measure("L90 ${it.l90Db.roundToInt()}", TextStyle(fontSize = AtriumType.Legend, color = muted))
                 drawText(label, topLeft = Offset((nowX + 4.dp.toPx()).coerceAtMost(layout.right - label.size.width), y - label.size.height / 2f))
             }
 
@@ -193,7 +196,7 @@ internal fun AnalysisLanes(history: AnalysisHistory, now: Double, shown: Double,
                 }
             }
 
-            drawLine(ink.copy(alpha = .5f), Offset(nowX, 0f), Offset(nowX, size.height), 1.dp.toPx())
+            drawLine(playhead, Offset(nowX, 0f), Offset(nowX, size.height), 1.dp.toPx())
             pointer?.let {
                 if (it.x in layout.left..minOf(nowX, layout.right)) {
                     drawLine(ink.copy(alpha = .35f), Offset(it.x, 0f), Offset(it.x, size.height), 1.dp.toPx())
@@ -260,14 +263,14 @@ private fun DrawScope.drawLaneNames(layout: LaneLayout, text: TextMeasurer, colo
         "Ear" to layout.earTop,
     )
     for ((name, top) in names) {
-        val label = text.measure(name, TextStyle(fontSize = 11.sp, color = color))
+        val label = text.measure(name, TextStyle(fontSize = AtriumType.Annotation, color = color))
         drawText(label, topLeft = Offset(36.dp.toPx(), top - 2.dp.toPx()))
     }
 }
 
 /** A value on a lane's axis, right-aligned against the strip at height [y], with a short tick. */
 private fun DrawScope.drawTick(label: String, y: Float, layout: LaneLayout, text: TextMeasurer, color: Color) {
-    val measured = text.measure(label, TextStyle(fontSize = 9.sp, color = color))
+    val measured = text.measure(label, TextStyle(fontSize = AtriumType.Tick, color = color))
     val top = (y - measured.size.height / 2f).coerceIn(0f, size.height - measured.size.height)
     drawText(measured, topLeft = Offset(layout.left - 6.dp.toPx() - measured.size.width, top))
     drawLine(color, Offset(layout.left - 4.dp.toPx(), y), Offset(layout.left - 1.dp.toPx(), y), 1f)
@@ -278,7 +281,7 @@ private fun DrawScope.drawTick(label: String, y: Float, layout: LaneLayout, text
  * map from [floorDb] at the foot to [topDb] at the head, labelled in dB SPL.
  */
 private fun DrawScope.drawColourScale(layout: LaneLayout, floorDb: Float, topDb: Float, text: TextMeasurer, color: Color) {
-    val style = TextStyle(fontSize = 9.sp, color = color)
+    val style = TextStyle(fontSize = AtriumType.Tick, color = color)
     val top = text.measure("${topDb.roundToInt()}", style)
     val middle = text.measure("dB", style)
     val foot = text.measure("${floorDb.roundToInt()}", style)

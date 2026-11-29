@@ -1,5 +1,10 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -9,12 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -32,9 +35,6 @@ import atrium.engine.Weather
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import atrium.app.ui.Chip
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperLevel
 import atrium.app.ui.PaperText
 import atrium.app.session.Session
@@ -102,18 +102,18 @@ internal fun WeatherPart(session: Session) {
         }
     }
     Spacer(Modifier.height(8.dp))
-    PaperText(storyLine(weather.story), 14, Muted)
+    PaperText(storyLine(weather.story), AtriumType.Body, AtriumTokens.current.textMuted)
     Spacer(Modifier.height(6.dp))
     for (condition in Condition.entries) {
         val band = condition.of(weather)
         val current = now.firstOrNull()?.let(condition::of)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            PaperText(condition.label, 15, modifier = Modifier.weight(1f))
-            PaperText(bandLabel(band, weather.story), 13, Muted)
+            PaperText(condition.label, AtriumType.BodyLarge, modifier = Modifier.weight(1f))
+            PaperText(bandLabel(band, weather.story), AtriumType.Caption, AtriumTokens.current.textMuted)
             if (current != null) {
                 Spacer(Modifier.width(10.dp))
-                PaperText("now ${percent(current)}", 13)
+                PaperText("now ${percent(current)}", AtriumType.Caption)
             }
         }
         TwoHandleRange(
@@ -126,7 +126,7 @@ internal fun WeatherPart(session: Session) {
         )
         if (condition == Condition.Wind) {
             // Where the wind comes from: it decides how fast far sounds waver, across a path or along it.
-            PaperText("Wind from ${compassLabel(weather.windFrom)}", 15)
+            PaperText("Wind from ${compassLabel(weather.windFrom)}", AtriumType.BodyLarge)
             PaperLevel(
                 weather.windFrom / 360f,
                 onChange = { session.setWeather(weather.copy(windFrom = windFromAt(it))) },
@@ -162,10 +162,10 @@ private fun percent(value: Float) = "${(value * 100).roundToInt()} %"
 @Composable
 internal fun FollowsPart(follows: List<Follow>) {
     if (follows.isEmpty()) {
-        PaperText("Nothing: the weather does not change it", 15)
+        PaperText("Nothing: the weather does not change it", AtriumType.BodyLarge)
         return
     }
-    for (follow in follows) PaperText(followLine(follow), 15)
+    for (follow in follows) PaperText(followLine(follow), AtriumType.BodyLarge)
 }
 
 /** A link in words: "Activity 100 % → 0 % as rain rises". */
@@ -210,16 +210,16 @@ internal fun Overview(session: Session, now: Double, modifier: Modifier = Modifi
             delay(1000)
         }
     }
-    val ink = Foreground
-    val faint = Hairline
+    val ink = AtriumTokens.current.text
+    val faint = AtriumTokens.current.rail
     val text = androidx.compose.ui.text.rememberTextMeasurer()
-    val muted = Muted
+    val muted = AtriumTokens.current.textMuted
     val weatherShown = session.shows(ScenePart.WeatherOnTimeline)
     val seek = androidx.compose.runtime.rememberUpdatedState { fraction: Float ->
         session.seek(windowStart + fraction.coerceIn(0f, 1f) * OverviewWindow)
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        PaperText("TIMELINE", 12, Muted, androidx.compose.ui.text.font.FontWeight.SemiBold, spacing = 2f, modifier = Modifier.width(100.dp))
+        PaperText("TIMELINE", AtriumType.Label, AtriumTokens.current.textMuted, androidx.compose.ui.text.font.FontWeight.SemiBold, spacing = 2f, modifier = Modifier.width(100.dp))
         androidx.compose.foundation.Canvas(
             Modifier.weight(1f).height(40.dp)
                 .pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Hand)
@@ -247,7 +247,7 @@ internal fun Overview(session: Session, now: Double, modifier: Modifier = Modifi
             }
             val hours = (0..3).map { hour ->
                 val x = size.width * hour / 3f
-                val label = text.measure("${(windowStart / 3600).toInt() + hour}:00", androidx.compose.ui.text.TextStyle(fontSize = 10.sp, color = muted))
+                val label = text.measure("${(windowStart / 3600).toInt() + hour}:00", androidx.compose.ui.text.TextStyle(fontSize = AtriumType.Legend, color = muted))
                 label to (x - label.size.width / 2f).coerceIn(0f, (size.width - label.size.width).coerceAtLeast(0f))
             }
             // The first and last hour first: in a narrow panel the ones between give way.
@@ -263,8 +263,8 @@ internal fun Overview(session: Session, now: Double, modifier: Modifier = Modifi
         if (session.shows(ScenePart.WeatherSpeed)) WeatherSpeeds.forEach { (speed, label) ->
             PaperText(
                 label,
-                12,
-                if (session.weatherSpeed == speed) Foreground else Muted,
+                AtriumType.Label,
+                if (session.weatherSpeed == speed) AtriumTokens.current.text else AtriumTokens.current.textMuted,
                 if (session.weatherSpeed == speed) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
                 modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Tab) { session.runWeatherAt(speed) }
                     .padding(horizontal = 5.dp, vertical = 2.dp),

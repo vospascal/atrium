@@ -1,5 +1,13 @@
 package atrium.app.player
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,10 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -29,7 +35,6 @@ import kotlin.math.roundToInt
 import atrium.app.ui.Appearance
 import atrium.app.ui.Chip
 import atrium.app.ui.Look
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperLevel
 import atrium.app.ui.PaperText
 import atrium.app.session.Session
@@ -44,8 +49,8 @@ import atrium.app.bearingLabel
 @Composable
 internal fun Settings(session: Session, look: Look, control: AgentControl?, onEdit: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
-        Box(Modifier.padding(top = 22.dp)) { Wordmark() }
-        PaperText("Settings", 52, weight = FontWeight.Bold, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
+        Box(Modifier.padding(top = AtriumSpace.ScreenTop)) { Wordmark() }
+        PaperText("Settings", AtriumType.Hero, weight = FontWeight.Bold, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
 
         Section("Appearance")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -70,14 +75,14 @@ internal fun Settings(session: Session, look: Look, control: AgentControl?, onEd
             PaperText(
                 control.failure ?: control.port?.let { "Listening on 127.0.0.1:$it. A program on this computer can see and drive the app." }
                     ?: "Lets a program on this computer inspect, click and screenshot the app, and edit what plays. Off until switched on.",
-                13,
-                Muted,
+                AtriumType.Caption,
+                AtriumTokens.current.textMuted,
             )
         }
 
         if (session.engine == null) {
             Spacer(Modifier.height(28.dp))
-            PaperText("Play a scene to choose its output and volume.", 16, Muted)
+            PaperText("Play a scene to choose its output and volume.", AtriumType.Action, AtriumTokens.current.textMuted)
             return@Column
         }
 
@@ -120,8 +125,8 @@ internal fun Settings(session: Session, look: Look, control: AgentControl?, onEd
                         }
                     else -> "For headphones. Turn your head and the place stays where it is."
                 },
-                13,
-                Muted,
+                AtriumType.Caption,
+                AtriumTokens.current.textMuted,
             )
         }
 
@@ -131,7 +136,7 @@ internal fun Settings(session: Session, look: Look, control: AgentControl?, onEd
         // volume, so the two only differ while the engine catches up.
         var held by remember(session.engine) { mutableStateOf<Float?>(null) }
         val volume = held ?: session.telemetry?.volume ?: 0f
-        PaperText("${(volume * 100).roundToInt()} %", 15, Muted)
+        PaperText("${(volume * 100).roundToInt()} %", AtriumType.BodyLarge, AtriumTokens.current.textMuted)
         PaperLevel(volume, onChange = { level ->
             held = level
             session.setVolume(level)
@@ -139,14 +144,14 @@ internal fun Settings(session: Session, look: Look, control: AgentControl?, onEd
 
         Spacer(Modifier.height(24.dp))
         val peak = session.telemetry?.peaksDb?.maxOrNull()
-        PaperText("Peak ${peak?.let { "${it.roundToInt()} dBFS" } ?: "—"}", 13, Muted)
+        PaperText("Peak ${peak?.let { "${it.roundToInt()} dBFS" } ?: "—"}", AtriumType.Caption, AtriumTokens.current.textMuted)
     }
 }
 
 @Composable
 private fun Section(title: String) {
     Spacer(Modifier.height(28.dp))
-    PaperText(title.uppercase(), 13, Muted, FontWeight.SemiBold, spacing = 2f)
+    PaperText(title.uppercase(), AtriumType.Caption, AtriumTokens.current.textMuted, FontWeight.SemiBold, spacing = 2f)
     Spacer(Modifier.height(10.dp))
 }
 

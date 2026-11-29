@@ -1,5 +1,8 @@
 package atrium.app.editor
 
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
@@ -9,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import atrium.app.session.Session
 import atrium.app.ui.Chip
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.engine.Probe
 
@@ -134,7 +136,7 @@ internal fun ListenPart(session: Session) {
     val channels = outputNames(session)
     val spaced = Arrangement.spacedBy(8.dp)
 
-    PaperText("Hear only", 14, Muted)
+    PaperText("Hear only", AtriumType.Body, AtriumTokens.current.textMuted)
     Spacer(Modifier.height(6.dp))
     FlowRow(horizontalArrangement = spaced, verticalArrangement = spaced) {
         Chip("Everything", selected = probe.hearsEveryPart) { session.listenTo(probe.everyPart()) }
@@ -144,7 +146,7 @@ internal fun ListenPart(session: Session) {
     }
 
     Spacer(Modifier.height(12.dp))
-    PaperText("With", 14, Muted)
+    PaperText("With", AtriumType.Body, AtriumTokens.current.textMuted)
     Spacer(Modifier.height(6.dp))
     FlowRow(horizontalArrangement = spaced, verticalArrangement = spaced) {
         RenderEffect.entries.forEach { effect ->
@@ -154,7 +156,7 @@ internal fun ListenPart(session: Session) {
 
     if (channels.size > 1) {
         Spacer(Modifier.height(12.dp))
-        PaperText("From", 14, Muted)
+        PaperText("From", AtriumType.Body, AtriumTokens.current.textMuted)
         Spacer(Modifier.height(6.dp))
         FlowRow(horizontalArrangement = spaced, verticalArrangement = spaced) {
             Chip("Every output", selected = probe.onlyChannel == null) { session.listenTo(probe.copy(onlyChannel = null)) }
@@ -165,7 +167,7 @@ internal fun ListenPart(session: Session) {
     }
 
     Spacer(Modifier.height(8.dp))
-    PaperText("The parts heard alone add up to the whole. This is yours, like a mute: it is not saved with the scene.", 14, Muted)
+    PaperText("The parts heard alone add up to the whole. This is yours, like a mute: it is not saved with the scene.", AtriumType.Body, AtriumTokens.current.textMuted)
 }
 
 /** What the output channels playing now are called: the room's loudspeakers, or L and R on headphones. */

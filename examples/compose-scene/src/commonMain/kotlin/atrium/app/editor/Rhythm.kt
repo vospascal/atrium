@@ -1,7 +1,14 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumShape
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,11 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -41,11 +46,7 @@ import atrium.engine.SourceTelemetry
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import atrium.app.ui.Backdrop
 import atrium.app.ui.Chip
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.ui.node
 import atrium.app.ui.PlayIcon
@@ -64,8 +65,8 @@ import atrium.app.ui.listRow
 @Composable
 internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTelemetry?) {
     if (sound.takes.isEmpty()) {
-        PaperText("All the time", 15)
-        PaperText("Made fresh as it plays, so it never repeats.", 14, Muted)
+        PaperText("All the time", AtriumType.BodyLarge)
+        PaperText("Made fresh as it plays, so it never repeats.", AtriumType.Body, AtriumTokens.current.textMuted)
         return
     }
     val gap = sound.gap
@@ -78,7 +79,7 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
     }
     Spacer(Modifier.height(10.dp))
     if (resting) {
-        PaperText("Rests ${seconds(gap.shortest)} to ${seconds(gap.longest)} between takes", 15)
+        PaperText("Rests ${seconds(gap.shortest)} to ${seconds(gap.longest)} between takes", AtriumType.BodyLarge)
         TwoHandleRange(
             gap.shortest, gap.longest,
             toTrack = { sqrt((it / LongestRest).coerceIn(0f, 1f)) },
@@ -90,7 +91,7 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
         if (sound.takes.size > 1) {
             Spacer(Modifier.height(10.dp))
             val bout = sound.bout
-            PaperText(boutLine(bout.fewest.toInt(), bout.most.toInt()), 15)
+            PaperText(boutLine(bout.fewest.toInt(), bout.most.toInt()), AtriumType.BodyLarge)
             TwoHandleRange(
                 bout.fewest.toFloat(), bout.most.toFloat(),
                 toTrack = { (it - 1f) / (LongestBout - 1f) },
@@ -101,14 +102,14 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
             )
         }
     } else if (sound.takes.size > 1) {
-        PaperText("One take after another, without a rest", 14, Muted)
+        PaperText("One take after another, without a rest", AtriumType.Body, AtriumTokens.current.textMuted)
     } else {
-        PaperText("Round and round, without a rest", 14, Muted)
+        PaperText("Round and round, without a rest", AtriumType.Body, AtriumTokens.current.textMuted)
     }
 
     if (sound.takes.size > 1 || resting) {
         Spacer(Modifier.height(14.dp))
-        PaperText(if (live != null && live.take == null) "Resting" else "Sounding", 14, Muted)
+        PaperText(if (live != null && live.take == null) "Resting" else "Sounding", AtriumType.Body, AtriumTokens.current.textMuted)
         Spacer(Modifier.height(4.dp))
         sound.takes.forEachIndexed { index, take ->
             val now = live?.take?.toInt() == index
@@ -123,21 +124,21 @@ internal fun WhenPart(session: Session, sound: SourceDescription, live: SourceTe
                     }.node(name = (if (heard) "Stop " else "Play ") + take.name),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (heard) StopIcon(Foreground, 12.dp) else PlayIcon(Foreground, 14.dp, outline = true)
+                    if (heard) StopIcon(AtriumTokens.current.text, 12.dp) else PlayIcon(AtriumTokens.current.text, 14.dp, outline = true)
                 }
                 // The name on a line of its own, and its chance under it: side by side, a narrow
                 // inspector left the name a few letters a line.
                 Column(Modifier.weight(1f)) {
                     PaperText(
                         take.name,
-                        15,
-                        if (now) Foreground else if (take.chance > 0f) Foreground.copy(alpha = .8f) else Muted,
+                        AtriumType.BodyLarge,
+                        if (now) AtriumTokens.current.text else if (take.chance > 0f) AtriumTokens.current.text.copy(alpha = .8f) else AtriumTokens.current.textMuted,
                         if (now) FontWeight.Bold else FontWeight.Normal,
                         singleLine = true,
                     )
                     if (sound.takes.size > 1) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            PaperText("Chance", 12, Muted, singleLine = true)
+                            PaperText("Chance", AtriumType.Label, AtriumTokens.current.textMuted, singleLine = true)
                             Spacer(Modifier.width(6.dp))
                             ChanceSteps(take.chance) { session.chance(sound, index, it) }
                         }
@@ -221,9 +222,9 @@ internal fun TwoHandleRange(
     // The handle the arrow keys move: the one last touched, the high one to begin with.
     var active by remember { mutableStateOf(HighHandle) }
     val focus = remember { FocusRequester() }
-    val track = Hairline
-    val ink = Foreground
-    val paper = Backdrop
+    val track = AtriumTokens.current.rail
+    val ink = AtriumTokens.current.controlFill
+    val paper = AtriumTokens.current.surface
     fun set(handle: Int, asked: Float) {
         val (lowNow, highNow) = now
         // Never past the ends of the track, whichever way it was moved.
@@ -299,8 +300,8 @@ internal fun TwoHandleRange(
             val left = (maxWidth * fraction - labelWidth * fraction).coerceAtLeast(0.dp)
             PaperText(
                 label,
-                12,
-                Muted,
+                AtriumType.Label,
+                AtriumTokens.current.textMuted,
                 modifier = Modifier.offset(x = left).width(labelWidth),
                 align = when (fraction) {
                     0f -> TextAlign.Start
@@ -324,8 +325,8 @@ private const val ChanceStepCount = 4
  */
 @Composable
 private fun ChanceSteps(chance: Float, onChange: (Float) -> Unit) {
-    val ink = Foreground
-    val faint = Hairline
+    val ink = AtriumTokens.current.text
+    val faint = AtriumTokens.current.rail
     val steps = chance.roundToInt().coerceIn(0, ChanceStepCount)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.size(24.dp).clickable(role = Role.Button) { onChange(0f) }.padding(6.dp)) {
@@ -338,12 +339,12 @@ private fun ChanceSteps(chance: Float, onChange: (Float) -> Unit) {
                 drawRoundRect(
                     if (filled) ink else faint,
                     size = Size(size.width, size.height),
-                    cornerRadius = CornerRadius(2.dp.toPx()),
+                    cornerRadius = CornerRadius(AtriumShape.Mark.toPx()),
                     style = if (filled) androidx.compose.ui.graphics.drawscope.Fill else Stroke(1.dp.toPx()),
                 )
             }
         }
         Spacer(Modifier.width(6.dp))
-        PaperText(if (steps == 0) "never" else "${steps}×", 13, Muted, modifier = Modifier.width(38.dp))
+        PaperText(if (steps == 0) "never" else "${steps}×", AtriumType.Caption, AtriumTokens.current.textMuted, modifier = Modifier.width(38.dp))
     }
 }

@@ -1,5 +1,8 @@
 package atrium.app.editor
 
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -11,9 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.session.Session
 
@@ -26,12 +26,12 @@ import atrium.app.session.Session
 internal fun ChannelMeters(session: Session) {
     val telemetry = session.telemetry ?: return
     val names = channelNames(telemetry.peaksDb.size, telemetry.channelsInUse.isEmpty(), session.description?.speakers.orEmpty().associate { it.channel.toInt() to it.name })
-    val track = Hairline
-    val fill = Foreground
+    val track = AtriumTokens.current.rail
+    val fill = AtriumTokens.current.text
     Row(verticalAlignment = Alignment.CenterVertically) {
         telemetry.peaksDb.forEachIndexed { channel, peak ->
             val clipping = peak >= ClippingFrom
-            PaperText(names[channel], 11, if (clipping) Foreground else Muted, if (clipping) FontWeight.Bold else FontWeight.Normal, singleLine = true)
+            PaperText(names[channel], AtriumType.Annotation, if (clipping) AtriumTokens.current.text else AtriumTokens.current.textMuted, if (clipping) FontWeight.Bold else FontWeight.Normal, singleLine = true)
             Canvas(Modifier.padding(start = 4.dp, end = 10.dp).width(30.dp).height(8.dp)) {
                 val middle = size.height / 2
                 drawLine(track, Offset(0f, middle), Offset(size.width, middle), strokeWidth = 3.dp.toPx())

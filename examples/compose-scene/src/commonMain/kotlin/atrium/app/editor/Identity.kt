@@ -1,5 +1,13 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumType
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumTokens
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,10 +22,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
@@ -27,10 +33,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
 import atrium.engine.SourceDescription
-import atrium.app.ui.Foreground
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperText
 import atrium.app.ui.node
 import atrium.app.session.Session
@@ -49,12 +53,12 @@ internal fun IdentityPart(session: Session, sound: SourceDescription) {
     val keep = { name: String, color: String?, group: String? ->
         if (name != sound.name || color != sound.color || group != sound.group) session.identify(sound, name, color, group)
     }
-    InPlaceField(sound.name, "Name", 26, FontWeight.Bold, Modifier.padding(top = 22.dp)) { keep(it, sound.color, sound.group) }
-    InPlaceField(sound.group.orEmpty(), "Group", 14, FontWeight.Normal, placeholder = UngroupedLayers) {
+    InPlaceField(sound.name, "Name", AtriumType.Name, FontWeight.Bold, Modifier.padding(top = AtriumSpace.SectionGap)) { keep(it, sound.color, sound.group) }
+    InPlaceField(sound.group.orEmpty(), "Group", AtriumType.Body, FontWeight.Normal, placeholder = UngroupedLayers) {
         keep(sound.name, sound.color, it.ifBlank { null })
     }
     Spacer(Modifier.height(10.dp))
-    val ring = Foreground
+    val ring = AtriumTokens.current.text
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         LayerColors.forEach { color ->
             val chosen = color.equals(sound.color, ignoreCase = true)
@@ -71,7 +75,7 @@ internal fun IdentityPart(session: Session, sound: SourceDescription) {
 private fun InPlaceField(
     value: String,
     label: String,
-    size: Int,
+    size: TextUnit,
     weight: FontWeight,
     modifier: Modifier = Modifier,
     placeholder: String = "",
@@ -79,17 +83,17 @@ private fun InPlaceField(
 ) {
     var text by remember(value) { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
-    val color = if (text.isEmpty()) Muted else Foreground
+    val color = if (text.isEmpty()) AtriumTokens.current.textMuted else AtriumTokens.current.text
     BasicTextField(
         text,
         onValueChange = { text = it },
         singleLine = true,
-        textStyle = TextStyle(color = color, fontSize = size.sp, fontWeight = weight),
-        cursorBrush = SolidColor(Foreground),
+        textStyle = TextStyle(color = color, fontSize = size, fontWeight = weight),
+        cursorBrush = SolidColor(AtriumTokens.current.text),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onKeep(text.trim()) }),
         decorationBox = { field ->
-            if (text.isEmpty() && !focused) PaperText(placeholder, size, Muted, weight) else field()
+            if (text.isEmpty() && !focused) PaperText(placeholder, size, AtriumTokens.current.textMuted, weight) else field()
         },
         modifier = modifier.fillMaxWidth().node(name = label).onFocusChanged {
             if (focused && !it.isFocused) onKeep(text.trim())

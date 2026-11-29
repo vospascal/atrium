@@ -1,10 +1,12 @@
 package atrium.app.ink
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import atrium.app.ui.UnknownSoundColor
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -293,7 +295,7 @@ internal fun screenDirection(offset: Point): Float =
 /** `#rrggbb` → color; anything else → a neutral grey. */
 internal fun parseColor(hex: String): Color {
     val digits = hex.removePrefix("#")
-    val value = digits.takeIf { it.length == 6 }?.toLongOrNull(16) ?: return Color(0xFF8A9199)
+    val value = digits.takeIf { it.length == 6 }?.toLongOrNull(16) ?: return UnknownSoundColor
     return Color(0xFF000000 or value)
 }
 

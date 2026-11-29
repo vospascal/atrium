@@ -1,7 +1,16 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumSpace
+
+import atrium.app.ui.AtriumShape
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumType
+
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -25,11 +34,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,13 +61,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import atrium.app.session.LabBench
-import atrium.app.ui.Backdrop
-import atrium.app.ui.Foreground
-import atrium.app.ui.Hairline
-import atrium.app.ui.Highlight
-import atrium.app.ui.Muted
 import atrium.app.ui.PaperLevel
 import atrium.app.ui.PaperText
 import atrium.app.ui.ScrollArea
@@ -112,10 +113,10 @@ internal fun LabPanel(lab: LabBench, modifier: Modifier = Modifier) {
                 }
             }
             .onKeyEvent { event -> labKey(event, lab) }
-            .padding(start = 14.dp, end = 14.dp, top = 6.dp),
+            .padding(start = AtriumSpace.PanelEdge, end = AtriumSpace.PanelEdge, top = 6.dp),
     ) {
         when {
-            state == null -> PaperText("Nothing playing", 13, Muted)
+            state == null -> PaperText("Nothing playing", AtriumType.Caption, AtriumTokens.current.textMuted)
             lab.recording == null -> EmptyLab(lab, state)
             else -> Workbench(lab, state)
         }
@@ -139,7 +140,7 @@ private fun labKey(event: KeyEvent, lab: LabBench): Boolean {
 @Composable
 private fun EmptyLab(lab: LabBench, state: LabState) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PaperText(state.sound, 14, weight = FontWeight.Bold)
+        PaperText(state.sound, AtriumType.Body, weight = FontWeight.Bold)
         SmallChip("Open recording…") { chooseRecording()?.let(lab::openRecording) }
         if (state.savedSession) SmallChip("Reopen last session") { lab.reopen() }
     }
@@ -153,13 +154,13 @@ private fun Workbench(lab: LabBench, state: LabState) {
     val recording = lab.recording ?: return
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            PaperText(state.sound, 14, weight = FontWeight.Bold)
+            PaperText(state.sound, AtriumType.Body, weight = FontWeight.Bold)
             Spacer(Modifier.width(12.dp))
             KeptField(state.question, "What are you listening for? Does the gust fade naturally?", Modifier.weight(1f), lab::question)
         }
         Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val marked = state.passage
-            PaperText(recording.file.substringAfterLast('/') + (marked?.let { " · ${it.name}" } ?: ""), 12, Muted, singleLine = true)
+            PaperText(recording.file.substringAfterLast('/') + (marked?.let { " · ${it.name}" } ?: ""), AtriumType.Label, AtriumTokens.current.textMuted, singleLine = true)
             Spacer(Modifier.weight(1f))
             EditedField(lab.passageName, "Passage name", Modifier.width(110.dp)) { lab.passageName = it }
             SmallChip("Open recording…") { chooseRecording()?.let(lab::openRecording) }
@@ -170,7 +171,7 @@ private fun Workbench(lab: LabBench, state: LabState) {
         StatusLine(lab, state)
         Lanes(lab, state)
         if (state.passage == null) {
-            PaperText("Drag the markers round a gust with some lead-in and tail, and the run's start onto a gust of its own; then Mark passage.", 12, Muted)
+            PaperText("Drag the markers round a gust with some lead-in and tail, and the run's start onto a gust of its own; then Mark passage.", AtriumType.Label, AtriumTokens.current.textMuted)
             return@Column
         }
         CandidateBar(lab, state)
@@ -192,7 +193,7 @@ private fun StatusLine(lab: LabBench, state: LabState) {
     val line = lab.busy ?: lab.failure ?: if (!state.linesUp) {
         "The marked gust no longer lines up: a timing setting changed the gusts. Compare spacing and variation with Run freely."
     } else null
-    if (line != null) PaperText(line, 12, if (lab.failure != null && lab.busy == null) Foreground else Muted)
+    if (line != null) PaperText(line, AtriumType.Label, if (lab.failure != null && lab.busy == null) AtriumTokens.current.text else AtriumTokens.current.textMuted)
 }
 
 /** The recording's waveform and the seeded run's, each with its passage's markers. */
@@ -225,7 +226,7 @@ private fun Lanes(lab: LabBench, state: LabState) {
         },
     ) {
         if (run == null) {
-            PaperText("Running the wind…", 12, Muted, modifier = Modifier.weight(1f))
+            PaperText("Running the wind…", AtriumType.Label, AtriumTokens.current.textMuted, modifier = Modifier.weight(1f))
         } else {
             val length = lab.passageSeconds
             WaveLane(
@@ -248,7 +249,7 @@ private fun Lanes(lab: LabBench, state: LabState) {
 private fun LaneRow(label: String, trailing: (@Composable RowScope.() -> Unit)? = null, lane: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().height(44.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.width(118.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            PaperText(label, 12, Muted, singleLine = true)
+            PaperText(label, AtriumType.Label, AtriumTokens.current.textMuted, singleLine = true)
             trailing?.invoke(this)
         }
         lane()
@@ -272,10 +273,10 @@ private fun WaveLane(
     modifier: Modifier = Modifier,
     onMarker: (start: Boolean, seconds: Float) -> Unit,
 ) {
-    val ink = Foreground
-    val faint = Hairline
-    val muted = Muted
-    val mark = Highlight
+    val ink = AtriumTokens.current.text
+    val faint = AtriumTokens.current.rail
+    val muted = AtriumTokens.current.textMuted
+    val mark = AtriumTokens.current.rowHover
     val ends = rememberUpdatedState(from to to)
     val snapTo = rememberUpdatedState(moves)
     val move = rememberUpdatedState(onMarker)
@@ -346,14 +347,14 @@ private fun CandidateBar(lab: LabBench, state: LabState) {
             state.heard == null -> "Switching to ${state.asked.label}"
             else -> "Hearing ${state.heard?.label}"
         }
-        PaperText(hearing, 13, weight = FontWeight.Bold, modifier = Modifier.width(170.dp), singleLine = true)
+        PaperText(hearing, AtriumType.Caption, weight = FontWeight.Bold, modifier = Modifier.width(170.dp), singleLine = true)
         LabCandidate.entries.forEach { candidate ->
             val key = candidate.label.first()
             SmallChip("${candidate.label} ($key)", selected = state.asked == candidate, enabled = state.measuring == null) { lab.hear(candidate) }
         }
         Spacer(Modifier.width(4.dp))
         state.trims.filter { it.candidate != LabCandidate.REFERENCE }.forEach { trim ->
-            PaperText("${trim.candidate.label} ${trimLine(trim)}", 12, if (trim.rematchNeeded) Foreground else Muted, singleLine = true)
+            PaperText("${trim.candidate.label} ${trimLine(trim)}", AtriumType.Label, if (trim.rematchNeeded) AtriumTokens.current.text else AtriumTokens.current.textMuted, singleLine = true)
         }
     }
 }
@@ -365,11 +366,11 @@ private fun PlaybackBar(lab: LabBench, state: LabState) {
         SmallChip(if (state.playing) "Pause" else "Play") { lab.togglePlay() }
         SmallChip("Loop", selected = state.looping) { lab.loop(!state.looping) }
         SmallChip("Replay gust", enabled = state.measuring == null) { lab.replay() }
-        PaperText("Lab playhead ${clock(state.playheadSeconds)} / ${clock(state.loopSeconds)}", 12, Muted, singleLine = true)
+        PaperText("Lab playhead ${clock(state.playheadSeconds)} / ${clock(state.loopSeconds)}", AtriumType.Label, AtriumTokens.current.textMuted, singleLine = true)
         Spacer(Modifier.weight(1f))
         val measuring = state.measuring
         if (measuring != null) {
-            PaperText("Matching · ${measuring.label} alone · ${(state.matchProgress * 100).roundToInt()} %", 12, Foreground, singleLine = true)
+            PaperText("Matching · ${measuring.label} alone · ${(state.matchProgress * 100).roundToInt()} %", AtriumType.Label, AtriumTokens.current.text, singleLine = true)
         } else {
             SmallChip("Match levels") { lab.matchLevels() }
         }
@@ -388,14 +389,14 @@ private fun MatchReport(state: LabState) {
     }
     val reference = state.trims.firstOrNull { it.candidate == LabCandidate.REFERENCE }?.halvesApartDb
     val referenceHalves = reference?.let { " · Reference halves ${decibels(it, signed = false)} apart" } ?: ""
-    PaperText("Last match, A-weighted while sounding: $parts$referenceHalves", 12, Muted, modifier = Modifier.padding(vertical = 4.dp))
+    PaperText("Last match, A-weighted while sounding: $parts$referenceHalves", AtriumType.Label, AtriumTokens.current.textMuted, modifier = Modifier.padding(vertical = 4.dp))
 }
 
 /** The working wind's five layers: a fader, solo and mute each; undo steps back through changes. */
 @Composable
 private fun Mixer(lab: LabBench, state: LabState) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        PaperText("Mix · Editing Working", 13, weight = FontWeight.Bold)
+        PaperText("Mix · Editing Working", AtriumType.Caption, weight = FontWeight.Bold)
         Spacer(Modifier.weight(1f))
         SmallChip("Undo mix", enabled = lab.history?.undoable?.isNotEmpty() == true) { lab.undoMix() }
     }
@@ -405,7 +406,7 @@ private fun Mixer(lab: LabBench, state: LabState) {
 @Composable
 private fun FaderRow(fader: LabFader, lab: LabBench) {
     Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PaperText(fader.layer.label, 12, modifier = Modifier.width(70.dp))
+        PaperText(fader.layer.label, AtriumType.Label, modifier = Modifier.width(70.dp))
         PaperLevel(
             (fader.levelDb - QuietestDb) / (LoudestDb - QuietestDb),
             onChange = { along ->
@@ -420,7 +421,7 @@ private fun FaderRow(fader: LabFader, lab: LabBench) {
         // Pressing the level puts the layer back as the generator gives it.
         PaperText(
             decibels(fader.levelDb, signed = true, whole = true),
-            12,
+            AtriumType.Label,
             modifier = Modifier.width(52.dp).clickable(role = Role.Button) { lab.fader(fader.copy(levelDb = 0f)) },
             singleLine = true,
         )
@@ -434,14 +435,14 @@ private fun FaderRow(fader: LabFader, lab: LabBench) {
 private fun Behaviour(lab: LabBench, state: LabState) {
     PaperText(
         (if (lab.behaviourOpen) "▾ " else "▸ ") + "Behaviour",
-        13,
+        AtriumType.Caption,
         weight = FontWeight.Bold,
         modifier = Modifier.padding(top = 8.dp, bottom = 2.dp).clickable(role = Role.Button) { lab.behaviourOpen = !lab.behaviourOpen },
     )
     if (!lab.behaviourOpen) return
     state.behaviour.forEach { setting ->
         Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PaperText(setting.label, 12, modifier = Modifier.width(120.dp), singleLine = true)
+            PaperText(setting.label, AtriumType.Label, modifier = Modifier.width(120.dp), singleLine = true)
             val range = (setting.high - setting.low).coerceAtLeast(1e-6f)
             PaperLevel(
                 (setting.value - setting.low) / range,
@@ -450,13 +451,13 @@ private fun Behaviour(lab: LabBench, state: LabState) {
                 range = setting.low..setting.high,
                 modifier = Modifier.weight(1f),
             )
-            PaperText(((setting.value * 100).roundToInt() / 100f).toString(), 12, modifier = Modifier.width(52.dp), singleLine = true)
+            PaperText(((setting.value * 100).roundToInt() / 100f).toString(), AtriumType.Label, modifier = Modifier.width(52.dp), singleLine = true)
         }
-        PaperText(setting.description, 11, Muted)
+        PaperText(setting.description, AtriumType.Annotation, AtriumTokens.current.textMuted)
     }
     Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SmallChip("Run freely", selected = state.runFreely) { lab.runFreely(!state.runFreely) }
-        PaperText("The wind runs on over the rest of the recording, to compare the spacing and variation of gusts rather than one gust.", 11, Muted)
+        PaperText("The wind runs on over the rest of the recording, to compare the spacing and variation of gusts rather than one gust.", AtriumType.Annotation, AtriumTokens.current.textMuted)
     }
 }
 
@@ -474,15 +475,15 @@ private fun NotesAndVerdict(lab: LabBench, state: LabState) {
     state.notes.forEach { pinned ->
         PaperText(
             "${clock(pinned.atSeconds)} · ${pinned.heard.label} at ${clock(pinned.momentSeconds)} — ${pinned.text}",
-            12,
-            Muted,
+            AtriumType.Label,
+            AtriumTokens.current.textMuted,
         )
     }
     Spacer(Modifier.height(6.dp))
     KeptField(state.verdict, "Verdict, in your own words: the fade sounds better, but the onset is still too sharp", Modifier.fillMaxWidth(), lab::verdict)
     Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SmallChip("Save session") { lab.save() }
-        lab.savedTo?.let { PaperText("Saved to $it", 12, Muted) }
+        lab.savedTo?.let { PaperText("Saved to $it", AtriumType.Label, AtriumTokens.current.textMuted) }
     }
 }
 
@@ -490,16 +491,16 @@ private fun NotesAndVerdict(lab: LabBench, state: LabState) {
 @Composable
 private fun EditedField(value: String, placeholder: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val line = Hairline
+    val line = AtriumTokens.current.controlOutline
     BasicTextField(
         value,
         onValueChange = onChange,
         singleLine = true,
-        textStyle = TextStyle(color = Foreground, fontSize = 12.sp),
-        cursorBrush = SolidColor(Foreground),
+        textStyle = TextStyle(color = AtriumTokens.current.text, fontSize = AtriumType.Label),
+        cursorBrush = SolidColor(AtriumTokens.current.text),
         decorationBox = { field ->
-            Box(Modifier.border(1.dp, line, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 3.dp)) {
-                if (value.isEmpty() && !focused) PaperText(placeholder, 12, Muted, singleLine = true) else field()
+            Box(Modifier.border(1.dp, line, RoundedCornerShape(AtriumShape.Thumbnail)).padding(horizontal = 6.dp, vertical = 3.dp)) {
+                if (value.isEmpty() && !focused) PaperText(placeholder, AtriumType.Label, AtriumTokens.current.textMuted, singleLine = true) else field()
             }
         },
         modifier = modifier.onFocusChanged { focused = it.isFocused },
@@ -511,18 +512,18 @@ private fun EditedField(value: String, placeholder: String, modifier: Modifier =
 private fun KeptField(value: String, placeholder: String, modifier: Modifier = Modifier, onKeep: (String) -> Unit) {
     var text by remember(value) { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
-    val line = Hairline
+    val line = AtriumTokens.current.controlOutline
     BasicTextField(
         text,
         onValueChange = { text = it },
         singleLine = true,
-        textStyle = TextStyle(color = Foreground, fontSize = 12.sp),
-        cursorBrush = SolidColor(Foreground),
+        textStyle = TextStyle(color = AtriumTokens.current.text, fontSize = AtriumType.Label),
+        cursorBrush = SolidColor(AtriumTokens.current.text),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onKeep(text.trim()) }),
         decorationBox = { field ->
-            Box(Modifier.border(1.dp, line, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 3.dp)) {
-                if (text.isEmpty() && !focused) PaperText(placeholder, 12, Muted, singleLine = true) else field()
+            Box(Modifier.border(1.dp, line, RoundedCornerShape(AtriumShape.Thumbnail)).padding(horizontal = 6.dp, vertical = 3.dp)) {
+                if (text.isEmpty() && !focused) PaperText(placeholder, AtriumType.Label, AtriumTokens.current.textMuted, singleLine = true) else field()
             }
         },
         modifier = modifier.onFocusChanged {
@@ -534,7 +535,7 @@ private fun KeptField(value: String, placeholder: String, modifier: Modifier = M
 
 @Composable
 private fun Rule() {
-    val line = Hairline
+    val line = AtriumTokens.current.divider
     Canvas(Modifier.fillMaxWidth().height(1.dp)) { drawLine(line, Offset(0f, 0f), Offset(size.width, 0f), 1f) }
 }
 

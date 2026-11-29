@@ -1,5 +1,7 @@
 package atrium.app.ui
 
+import androidx.compose.runtime.getValue
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,14 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.produceState
@@ -32,7 +29,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -46,6 +42,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import atrium.app.session.LocalGestures
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -53,63 +50,6 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.sin
 import atrium.app.ScratchSettings
 import atrium.app.SettingsStore
-
-/**
- * The player's surroundings for the ink: light paper, or near-black in dark
- * mode. The ink itself is the same in both; only what frames it changes.
- */
-@Immutable
-internal data class PlayerColors(
-    val backdrop: Color,
-    val foreground: Color,
-    val monochromeInk: Color,
-    val muted: Color,
-    val hairline: Color,
-    val highlight: Color,
-    val ring: Color,
-    /** The chosen half of a two-way toggle, and its label. */
-    val chosen: Color,
-    val onChosen: Color,
-    /** The other half: filled in light mode, open in dark mode. */
-    val other: Color,
-    val onOther: Color,
-)
-
-internal val LightPlayer = PlayerColors(
-    backdrop = Color(0xFFFCFBF9),
-    foreground = Color(0xFF151515),
-    monochromeInk = Color.Black,
-    muted = Color(0xFF7A7C7F),
-    hairline = Color(0xFFE4E2DF),
-    highlight = Color(0xFFF0EFED),
-    ring = Color(0xFF6B7075).copy(alpha = .3f),
-    chosen = Color(0xFFFCFBF9),
-    onChosen = Color(0xFF151515),
-    other = Color(0xFF151515),
-    onOther = Color(0xFFFCFBF9),
-)
-
-internal val DarkPlayer = PlayerColors(
-    backdrop = Color(0xFF0E0F10),
-    foreground = Color(0xFFEDEBE7),
-    monochromeInk = Color.White,
-    muted = Color(0xFF9A9C9F),
-    hairline = Color(0xFF2A2C2E),
-    highlight = Color(0xFF1B1D1F),
-    ring = Color(0xFFE8E8E8).copy(alpha = .5f),
-    chosen = Color(0xFFF4F3F1),
-    onChosen = Color(0xFF0E0F10),
-    other = Color.Transparent,
-    onOther = Color(0xFFEDEBE7),
-)
-
-internal val LocalPlayerColors = staticCompositionLocalOf { LightPlayer }
-
-/** Whether these colours are the dark ones. */
-internal val PlayerColors.dark: Boolean get() = backdrop.luminance() < .5f
-
-/** Light, dark, or whichever the system uses. */
-internal enum class Appearance { Auto, Light, Dark }
 
 /**
  * How the player looks. Restored from [store] when created and written back
@@ -146,29 +86,11 @@ internal class Look(private val store: SettingsStore) {
     }
 }
 
-/** The player's colors for [appearance]. Auto follows the system. */
-@Composable
-internal fun PlayerTheme(appearance: Appearance, content: @Composable () -> Unit) {
-    val dark = when (appearance) {
-        Appearance.Auto -> isSystemInDarkTheme()
-        Appearance.Light -> false
-        Appearance.Dark -> true
-    }
-    val colors = if (dark) DarkPlayer else LightPlayer
-    CompositionLocalProvider(LocalPlayerColors provides colors, content = content)
-}
-
-internal val Backdrop: Color @Composable get() = LocalPlayerColors.current.backdrop
-internal val Foreground: Color @Composable get() = LocalPlayerColors.current.foreground
-internal val Muted: Color @Composable get() = LocalPlayerColors.current.muted
-internal val Hairline: Color @Composable get() = LocalPlayerColors.current.hairline
-internal val Highlight: Color @Composable get() = LocalPlayerColors.current.highlight
-
 @Composable
 internal fun PaperText(
     value: String,
-    size: Int,
-    color: Color = Foreground,
+    size: TextUnit,
+    color: Color = AtriumTokens.current.text,
     weight: FontWeight = FontWeight.Normal,
     spacing: Float = 0f,
     modifier: Modifier = Modifier,
@@ -179,7 +101,7 @@ internal fun PaperText(
     BasicText(
         value,
         modifier,
-        style = TextStyle(color = color, fontSize = size.sp, fontWeight = weight, letterSpacing = spacing.sp, textAlign = align),
+        style = TextStyle(color = color, fontSize = size, fontWeight = weight, letterSpacing = spacing.sp, textAlign = align),
         maxLines = if (singleLine) 1 else Int.MAX_VALUE,
         softWrap = !singleLine,
         overflow = if (singleLine) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip,
@@ -187,7 +109,7 @@ internal fun PaperText(
 }
 
 @Composable
-internal fun Wordmark() = PaperText("ATRIUM", 20, weight = FontWeight.Bold, spacing = 3.5f)
+internal fun Wordmark() = PaperText("ATRIUM", AtriumType.Wordmark, weight = FontWeight.Bold, spacing = 3.5f)
 
 /**
  * A choice chip: filled when [selected]. Anything reading the window gets [label] as its name,
@@ -195,16 +117,17 @@ internal fun Wordmark() = PaperText("ATRIUM", 20, weight = FontWeight.Bold, spac
  */
 @Composable
 internal fun Chip(label: String, selected: Boolean, name: String? = null, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
+    val tokens = AtriumTokens.current
+    val shape = RoundedCornerShape(AtriumShape.Pill)
     Box(
-        Modifier.border(1.dp, if (selected) Foreground else Hairline, shape)
-            .background(if (selected) Foreground else Backdrop, shape)
+        Modifier.border(1.dp, if (selected) tokens.controlFill else tokens.controlOutline, shape)
+            .background(if (selected) tokens.controlFill else tokens.surface, shape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { this.selected = selected }
             .node(name = name)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        PaperText(label, 14, if (selected) Backdrop else Foreground)
+        PaperText(label, AtriumType.Body, if (selected) tokens.onControlFill else tokens.text)
     }
 }
 
@@ -214,19 +137,20 @@ internal fun Chip(label: String, selected: Boolean, name: String? = null, onClic
  */
 @Composable
 internal fun SmallChip(label: String, selected: Boolean = false, enabled: Boolean = true, name: String? = null, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
+    val tokens = AtriumTokens.current
+    val shape = RoundedCornerShape(AtriumShape.Pill)
     Box(
-        Modifier.border(1.dp, if (selected) Foreground else Hairline, shape)
-            .background(if (selected) Foreground else Backdrop, shape)
+        Modifier.border(1.dp, if (selected) tokens.controlFill else tokens.controlOutline, shape)
+            .background(if (selected) tokens.controlFill else tokens.surface, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { this.selected = selected }
             .node(name = name)
             .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
-        PaperText(label, 12, when {
-            selected -> Backdrop
-            enabled -> Foreground
-            else -> Muted
+        PaperText(label, AtriumType.Label, when {
+            selected -> tokens.onControlFill
+            enabled -> tokens.text
+            else -> tokens.textMuted
         }, singleLine = true)
     }
 }
@@ -252,10 +176,10 @@ internal fun PaperLevel(
     val now = rememberUpdatedState(value)
     val gestures = LocalGestures.current
     val focus = remember { FocusRequester() }
-    val track = Hairline
-    val fill = Foreground
+    val track = AtriumTokens.current.rail
+    val fill = AtriumTokens.current.controlFill
     Box(
-        modifier.height(28.dp)
+        modifier.height(AtriumSize.SliderBand)
             .semantics {
                 contentDescription = name
                 progressBarRangeInfo = ProgressBarRangeInfo(range.start + value.coerceIn(0f, 1f) * (range.endInclusive - range.start), range)
@@ -338,7 +262,7 @@ internal fun LevelBarsIcon(playing: Boolean, size: Dp) {
         val start = withFrameMillis { it }
         while (true) withFrameMillis { value = (it - start) / 1000f }
     }
-    val color = Foreground
+    val color = AtriumTokens.current.text
     Canvas(Modifier.size(size)) {
         val bars = 4
         val gap = this.size.width / (bars * 2f)

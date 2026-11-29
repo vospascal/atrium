@@ -1,5 +1,11 @@
 package atrium.app.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
+import atrium.app.ui.AtriumTokens
+import atrium.app.ui.AtriumTheme
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -29,8 +33,6 @@ import atrium.app.player.SceneMap
 import atrium.app.session.LayerMix
 import atrium.app.session.Session
 import atrium.app.ui.Appearance
-import atrium.app.ui.Backdrop
-import atrium.app.ui.PlayerTheme
 import atrium.engine.Bout
 import atrium.engine.ChannelMode
 import atrium.engine.Command
@@ -146,9 +148,9 @@ class LayerPlacesPictureTest {
 
     @Composable
     private fun Paper(appearance: Appearance, tint: Color? = null, content: @Composable () -> Unit) {
-        PlayerTheme(appearance) {
+        AtriumTheme(appearance) {
             CompositionLocalProvider(LocalInkTint provides tint) {
-                Box(Modifier.fillMaxSize().background(Backdrop)) { content() }
+                Box(Modifier.fillMaxSize().background(AtriumTokens.current.surface)) { content() }
             }
         }
     }
