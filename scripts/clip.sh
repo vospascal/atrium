@@ -1,5 +1,5 @@
 #!/bin/sh
-# Sample a stretch of an online video's audio into a WAV for `analyse`.
+# Sample a stretch of an online video's audio into a WAV for `atrium-cli analyse`.
 # Only the stretch is fetched (yt-dlp --download-sections), never the whole
 # video. The WAV keeps the source's sample rate and both channels, so a
 # binaural beat (one tone per ear) survives; online audio is lossy (YouTube
@@ -79,4 +79,4 @@ ffmpeg -loglevel error -y -i "$path" \
     -map "[right]" "$root/assets/clips/channels/$stem-right.wav"
 
 echo "$path"
-echo "cargo run --release --bin analyse -- \"${path#"$root"/}\" --picture"
+echo "cargo run --release -p atrium-cli -- analyse \"${path#"$root"/}\" --picture"

@@ -259,34 +259,26 @@ mod tests {
             },
         );
         play_for(&engine, BLOCK_SECONDS);
-        let slot = |id: &str| {
-            engine
-                .scene()
-                .sources
-                .iter()
-                .find(|source| source.id == id)
-                .map(|source| source.slot)
-                .expect("the sound")
-        };
-        let muted = |slot: u16| {
+        let muted = |id: &str| {
+            let named = |source: &&crate::SourceTelemetry| source.sound.as_deref() == Some(id);
             crate::engine::test_support::telemetry_when(&engine, |telemetry| {
-                telemetry.sources.iter().any(|source| source.slot == slot)
+                telemetry.sources.iter().any(|source| named(&source))
             })
             .sources
             .iter()
-            .find(|source| source.slot == slot)
+            .find(named)
             .expect("telemetry")
             .muted
         };
-        assert!(muted(slot(&added)), "the cricket comes back muted");
-        assert!(muted(slot("frogs")), "the frogs stayed muted");
+        assert!(muted(&added), "the cricket comes back muted");
+        assert!(muted("frogs"), "the frogs stayed muted");
 
         // A new place builds the scene again, and its sounds take voices
         // again: the mute goes with each by its id.
         run(&engine, Command::ScenePlace { place: None });
         play_for(&engine, BLOCK_SECONDS);
-        assert!(muted(slot("frogs")), "the frogs are muted in the new place");
-        assert!(muted(slot(&added)), "and so is the cricket");
+        assert!(muted("frogs"), "the frogs are muted in the new place");
+        assert!(muted(&added), "and so is the cricket");
 
         run(
             &engine,
@@ -310,6 +302,6 @@ mod tests {
         .expect("created");
         assert_eq!(again, added, "the id is free again");
         play_for(&engine, BLOCK_SECONDS);
-        assert!(!muted(slot(&again)), "a new sound sounds");
+        assert!(!muted(&again), "a new sound sounds");
     }
 }

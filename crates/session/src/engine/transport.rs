@@ -3,7 +3,7 @@
 
 use std::sync::atomic::Ordering;
 
-use super::Engine;
+use super::{lock, Engine};
 use crate::api::PlannedTake;
 
 /// How far ahead `planned` looks at most (s).
@@ -23,16 +23,26 @@ impl Engine {
     }
 
     /// The takes the plan has decided for the next `seconds`, at most a
-    /// minute ahead.
+    /// minute ahead, by the sound that will utter them. A voice that is not
+    /// one of the scene's sounds, such as the preset being auditioned, is
+    /// left out.
     pub fn planned(&self, seconds: f32) -> Vec<PlannedTake> {
+        let scene = lock(&self.scene);
         self.planner()
             .upcoming(seconds.clamp(0.0, MAX_PLANNED_SECONDS) as f64)
             .into_iter()
-            .map(|(slot, planned)| PlannedTake {
-                slot: slot as u16,
-                take: planned.take,
-                starts_in: planned.at as f32,
-                seconds: planned.seconds as f32,
+            .filter_map(|(slot, planned)| {
+                let sound = scene
+                    .description
+                    .sources
+                    .iter()
+                    .find(|sound| sound.slot as usize == slot)?;
+                Some(PlannedTake {
+                    sound: sound.id.clone(),
+                    take: planned.take,
+                    starts_in: planned.at as f32,
+                    seconds: planned.seconds as f32,
+                })
             })
             .collect()
     }
@@ -52,13 +62,6 @@ mod tests {
     fn planned_takes_are_heard_and_a_shorter_rest_at_once() {
         let engine = stepped("scenes/meadow-birds.yaml");
         quiet(&engine);
-        let blackbird = engine
-            .scene()
-            .sources
-            .iter()
-            .find(|source| source.id == "blackbird")
-            .expect("a blackbird")
-            .slot;
         run(
             &engine,
             Command::SoundGap {
@@ -72,7 +75,7 @@ mod tests {
             play_for(&engine, BLOCK_FRAMES as f64 / SAMPLE_RATE as f64);
             if let Some(telemetry) = engine.latest_telemetry() {
                 for source in &telemetry.sources {
-                    if source.slot == blackbird {
+                    if source.sound.as_deref() == Some("blackbird") {
                         heard.extend(source.take);
                     }
                 }
@@ -121,7 +124,7 @@ mod tests {
         assert!(engine
             .planned(30.0)
             .iter()
-            .any(|take| take.slot == blackbird));
+            .any(|take| take.sound == "blackbird"));
         run(
             &engine,
             Command::SceneWeather {

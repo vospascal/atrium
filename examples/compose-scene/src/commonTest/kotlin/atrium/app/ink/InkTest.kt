@@ -54,7 +54,7 @@ class InkTest {
     )
 
     private fun heard(at: Position, gainDb: Float, muted: Boolean = false, signal: SourceSignal? = null) = Telemetry(
-        sources = listOf(SourceTelemetry(0u, at, gainDb, muted, Position(1f, 0f, 0f), signal, 0u)),
+        sources = listOf(SourceTelemetry("sound-0", 0u, at, gainDb, muted, Position(1f, 0f, 0f), signal, 0u)),
         peaksDb = listOf(-20f, -20f),
         output = Output(RenderMode.HRTF, ChannelMode.STEREO),
         channelsInUse = emptyList(),
@@ -87,18 +87,18 @@ class InkTest {
 
     /**
      * After a sound is removed the scene's list has a gap in its voices. Each plume
-     * still follows the sound with its own voice, not the one at the same place in the list.
+     * still follows its own sound, not the one at the same place in the list.
      */
     @Test
-    fun aPlumeFollowsItsOwnVoiceAfterAnotherWasRemoved() {
+    fun aPlumeFollowsItsOwnSoundAfterAnotherWasRemoved() {
         val three = description(3)
         val left = three.copy(sources = three.sources.filter { it.slot != 1.toUShort() })
         val west = Position(listener.x - 8f, listener.y, 0f)
-        val live = heard(west, gainDb = 0f).let { it.copy(sources = it.sources.map { source -> source.copy(slot = 2u) }) }
+        val live = heard(west, gainDb = 0f).let { it.copy(sources = it.sources.map { source -> source.copy(sound = "sound-2", slot = 2u) }) }
         val plumes = plumesFor(scene(Position(10f, 0f, 0f)), left, live)
         assertEquals(2, plumes.size)
-        assertEquals(0f, plumes[0].strength, "voice 0 is not in the telemetry")
-        assertTrue(plumes[1].strength > 0f, "the second sound left is the one in voice 2")
+        assertEquals(0f, plumes[0].strength, "sound-0 is not in the telemetry")
+        assertTrue(plumes[1].strength > 0f, "the second sound left is sound-2")
         close(PI.toFloat(), kotlin.math.abs(plumes[1].direction))
     }
 

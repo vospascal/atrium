@@ -291,7 +291,7 @@ internal class Session(private val store: SettingsStore) {
      */
     fun isHearing(soundId: String, take: Int): Boolean {
         if (heardTake != (soundId to take)) return false
-        val sounding = telemetry?.sources?.any { it.slot.toInt() == AuditionVoice && it.take != null } == true
+        val sounding = telemetry?.sources?.any { it.sound == null && it.take != null } == true
         return sounding || heardSince.elapsedNow() < BuildingTakes
     }
 
@@ -557,11 +557,15 @@ internal class Session(private val store: SettingsStore) {
 
     /**
      * How loud the scene's direct sound is over the ground between [from] and [to], on [columns]
-     * by [rows] points: every sound that is heard, or [only] the one in that slot. Null with
-     * nothing playing.
+     * by [rows] points: every sound that is heard, or [only] the one with that id. Null with
+     * nothing playing, or when the sound is gone from the scene.
      */
-    fun loudness(from: Position, to: Position, columns: Int, rows: Int, only: UShort?): LoudnessMap? =
-        engine?.loudness(from, to, columns.toUInt(), rows.toUInt(), only)
+    fun loudness(from: Position, to: Position, columns: Int, rows: Int, only: String?): LoudnessMap? =
+        try {
+            engine?.loudness(from, to, columns.toUInt(), rows.toUInt(), only)
+        } catch (_: EngineException.Refused) {
+            null
+        }
 
     /**
      * Take [sounds] out of the playing scene, as one step. Each is also dropped from the layer mix
@@ -741,9 +745,6 @@ internal data class NewScene(val kind: SceneKind)
 
 /** How many sounds the engine can play at once. */
 internal const val VoiceCount = 16
-
-/** The voice a preset or a single take is heard from on its own: the engine's last. */
-private const val AuditionVoice = 15
 
 /** How long building a take to hear it may take before it is heard (it decodes a recording). */
 private val BuildingTakes = 1.5.seconds

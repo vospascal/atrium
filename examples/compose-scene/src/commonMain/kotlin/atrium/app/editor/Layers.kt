@@ -164,7 +164,7 @@ internal fun Layers(
     val voices = session.telemetry?.sources.orEmpty()
     val mix = session.mix
     val meters = sounds.associate { sound ->
-        val voice = voices.firstOrNull { it.slot == sound.slot }
+        val voice = voices.firstOrNull { it.sound == sound.id }
         // As the sound's own meter: nothing while paused, silenced or resting between takes.
         val silent = session.paused || mix.silences(sound.id) || voice?.take == null
         sound.id to layerMeters(sound.layers.size, voice?.signal, silent)

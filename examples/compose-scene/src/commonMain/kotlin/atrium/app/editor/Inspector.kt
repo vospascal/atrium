@@ -81,7 +81,7 @@ private fun SeveralInspector(session: Session, sounds: List<SourceDescription>, 
 @Composable
 private fun SoundInspector(session: Session, sound: SourceDescription) {
     val listener = session.description?.listener ?: return
-    val live = session.telemetry?.sources?.firstOrNull { it.slot == sound.slot }
+    val live = session.telemetry?.sources?.firstOrNull { it.sound == sound.id }
     val at = live?.position ?: sound.position
     val offset = Point(at.x - listener.x, at.y - listener.y)
 

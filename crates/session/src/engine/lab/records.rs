@@ -7,7 +7,17 @@ use atrium::lab::{
 use atrium::synth::wind_behaviour::WindMove;
 
 /// One of the three things the lab switches between.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Enum,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum LabCandidate {
     /// The recording the generator is tuned towards.
@@ -39,7 +49,17 @@ impl From<Candidate> for LabCandidate {
 }
 
 /// One of the soft wind's five layers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Enum,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum LabLayer {
     Low,
@@ -74,7 +94,16 @@ impl From<Layer> for LabLayer {
 }
 
 /// One layer's strip in the working generator's mixer.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Record,
+)]
 pub struct LabFader {
     pub layer: LabLayer,
     /// Relative to the layer as the generator gives it (dB).
@@ -104,7 +133,7 @@ impl LabFader {
 
 /// A waveform to draw: the lowest and highest sample in each of equal
 /// stretches.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct LabWaveform {
     /// How long the whole is (s).
     pub seconds: f32,
@@ -123,14 +152,14 @@ impl From<&Waveform> for LabWaveform {
 }
 
 /// The reference recording, opened.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct LabRecording {
     pub file: String,
     pub waveform: LabWaveform,
 }
 
 /// Where one of the generator's moves begins: a place its markers snap to.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct LabMove {
     /// From the start of the run (s).
     pub seconds: f32,
@@ -153,7 +182,7 @@ impl From<&MoveStart> for LabMove {
 }
 
 /// A seeded run of the working generator, made offline.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct LabRun {
     pub seed: u32,
     pub waveform: LabWaveform,
@@ -173,7 +202,15 @@ impl LabRun {
 /// The passage the loop plays: where it is in the recording, and where in
 /// the seeded run the generators start. Both last as long as the recording's
 /// stretch.
-#[derive(Debug, Clone, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Record,
+)]
 pub struct LabPassage {
     /// Such as "Gust 1".
     pub name: String,
@@ -183,7 +220,8 @@ pub struct LabPassage {
 }
 
 /// What changing a setting does to the gusts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum LabSettingKind {
     /// The same gusts, heard at once.
     LevelOrColour,
@@ -192,7 +230,7 @@ pub enum LabSettingKind {
 }
 
 /// A generator setting as the Behaviour panel draws it.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct LabSetting {
     pub name: String,
     pub label: String,
@@ -222,7 +260,7 @@ impl LabSetting {
 }
 
 /// A candidate's trim and what the last match measured of it.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct LabTrim {
     pub candidate: LabCandidate,
     /// What it plays at (dB); 0 for the reference.
@@ -239,7 +277,7 @@ pub struct LabTrim {
 }
 
 /// An observation pinned to the moment it was heard.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct LabNote {
     /// Into the passage (s).
     pub at_seconds: f32,
@@ -250,7 +288,7 @@ pub struct LabNote {
 }
 
 /// The lab as it is now, for drawing every frame.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct LabState {
     /// The sound being tuned, as its preset names it.
     pub sound: String,

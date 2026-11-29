@@ -113,7 +113,7 @@ internal fun EditorMap(
     }
 
     val markers = description?.sources.orEmpty().mapIndexed { index, sound ->
-        val live = telemetry?.sources?.firstOrNull { it.slot == sound.slot }
+        val live = telemetry?.sources?.firstOrNull { it.sound == sound.id }
         val at = live?.position ?: sound.position
         val held = dragged?.takeIf { !it.copying }?.offsets?.get(sound.slot)
         val facing = live?.facing ?: sound.facing
@@ -211,8 +211,8 @@ internal fun EditorMap(
     // during which the scene's description stands still.
     // The loudest band is the loudest sound shown at 1 m, so the colours hold still while the map is moved.
     val loudest = loudestBandTop((only?.let(::listOf) ?: description?.sources.orEmpty().filterNot { session.mix.silences(it.id) }).maxOfOrNull { it.spl } ?: 0f)
-    val loudness = remember(loud, description, session.mix, frame, size, reach, only?.slot) {
-        if (!loud) null else loudnessPatch(view, size, origin, listener.z)?.let { session.loudness(it.from, it.to, it.columns, it.rows, only?.slot) }
+    val loudness = remember(loud, description, session.mix, frame, size, reach, only?.id) {
+        if (!loud) null else loudnessPatch(view, size, origin, listener.z)?.let { session.loudness(it.from, it.to, it.columns, it.rows, only?.id) }
     }
 
     Box(modifier) {

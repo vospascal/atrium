@@ -17,7 +17,9 @@
 //! the ones a threaded planner hands over, and the same seed gives the same
 //! file, bit for bit.
 //!
-//! - `settings`: what to render: how long, from when, for which output
+//! - `settings`: what to render: how long, from when, for which output; and
+//!   `prepare_scene`, which applies the output and the seed to a scene file
+//!   whether `Rendering` or a session (`atrium-cli run`) then plays it
 //! - `rendering`: the scene prepared and played into frames
 //! - `statistics`: peak and RMS per channel
 //! - `provenance`: which scene file and which commit made a file
@@ -35,5 +37,5 @@ mod tests;
 pub use files::{write_files, Written};
 pub use provenance::Provenance;
 pub use rendering::{Rendered, Rendering};
-pub use settings::{Output, RenderSettings};
+pub use settings::{Output, RenderFacts, RenderSettings};
 pub use statistics::ChannelStatistics;

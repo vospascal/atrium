@@ -25,20 +25,15 @@ pub(crate) const BLOCK_SECONDS: f64 = BLOCK_FRAMES as f64 / SAMPLE_RATE as f64;
 pub(crate) fn stepped(path: &str) -> Arc<Engine> {
     std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .expect("repository root");
-    Engine::stepped(path.into(), SAMPLE_RATE).expect("scene should play")
+    let document = SceneConfig::load(path).expect("scene should load");
+    Engine::stepped(document, SAMPLE_RATE, BLOCK_FRAMES).expect("scene should play")
 }
 
 /// `document` playing with no device.
 pub(crate) fn stepped_from(document: SceneConfig) -> Arc<Engine> {
     std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .expect("repository root");
-    Engine::start(
-        document,
-        Driving::Stepped {
-            sample_rate: SAMPLE_RATE,
-        },
-    )
-    .expect("it plays")
+    Engine::stepped(document, SAMPLE_RATE, BLOCK_FRAMES).expect("it plays")
 }
 
 /// An empty scene of `kind` playing with no device, with no file yet, as
@@ -46,13 +41,7 @@ pub(crate) fn stepped_from(document: SceneConfig) -> Arc<Engine> {
 pub(crate) fn stepped_scene(kind: SceneKind) -> Arc<Engine> {
     std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .expect("repository root");
-    Engine::start(
-        SceneConfig::empty(kind.into()),
-        Driving::Stepped {
-            sample_rate: SAMPLE_RATE,
-        },
-    )
-    .expect("it plays")
+    Engine::stepped(SceneConfig::empty(kind.into()), SAMPLE_RATE, BLOCK_FRAMES).expect("it plays")
 }
 
 /// Execute `command`, which a test expects to succeed.

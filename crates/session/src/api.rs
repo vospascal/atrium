@@ -11,7 +11,16 @@ use crate::output::Output;
 const SILENT_GAIN_DB: f32 = -120.0;
 
 /// A point in world coordinates (m).
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Record,
+)]
 pub struct Position {
     pub x: f32,
     pub y: f32,
@@ -35,7 +44,7 @@ impl From<Position> for Vec3 {
 }
 
 /// The steps a UI can undo and redo, by name.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct EditHistory {
     /// Oldest first; the last is undone next.
     pub undoable: Vec<String>,
@@ -44,7 +53,17 @@ pub struct EditHistory {
 }
 
 /// What a scene is, which decides what of it runs and what a UI shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Enum,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SceneKind {
     /// A place: its weather moves its sounds; it has daylight, air and a
@@ -75,7 +94,7 @@ impl From<SceneKind> for atrium::config::SceneKind {
 }
 
 /// The scene the engine is playing.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct SceneDescription {
     /// What the scene is: `Command::SceneKindSet` changes it.
     pub kind: SceneKind,
@@ -105,7 +124,7 @@ pub struct SceneDescription {
 }
 
 /// One loudspeaker of the room.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct Speaker {
     /// The output channel it plays; `Telemetry::peaks_db` is counted by it.
     pub channel: u16,
@@ -115,7 +134,7 @@ pub struct Speaker {
 }
 
 /// One source as it is now.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct SourceDescription {
     /// What the sound is known by in the scene file. Unlike its slot, it
     /// stays the same when sounds around it are added or removed.
@@ -182,7 +201,7 @@ pub struct SourceDescription {
 /// One layer of a sound: how it is mixed (`Command::LayerMix`), where
 /// it is heard (`Command::LayerPlace`) and how it is drawn
 /// (`Command::LayerColor`).
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct SoundLayer {
     /// What the scene file calls it, and what `Command::LayerMix` takes:
     /// `body`, `right`, `octave-1`.
@@ -228,7 +247,7 @@ impl From<atrium::config::LayerDescription> for SoundLayer {
 
 /// A setting tied to a condition: `from` when the condition is 0, `to` when
 /// it is 1, a straight line between.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct Follow {
     /// `wind`, `rain`, `storm` or `daylight`.
     pub condition: String,
@@ -242,7 +261,7 @@ pub struct Follow {
 
 /// The fewest and most times running one take is uttered before another is
 /// chosen: 1 and 1 changes every time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct Bout {
     pub fewest: u32,
     pub most: u32,
@@ -250,21 +269,22 @@ pub struct Bout {
 
 /// One thing a sound can utter, and how often it is chosen next to the
 /// others: a take with chance 3 three times as often as one with chance 1.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct Take {
     pub name: String,
     pub chance: f32,
 }
 
 /// The shortest and longest rest between two takes (s).
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct Gap {
     pub shortest: f32,
     pub longest: f32,
 }
 
 /// Whether the engine renders a source as a localized object or a diffuse field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum EmitterKind {
     /// A localized sound with propagation paths.
     Object,
@@ -370,7 +390,15 @@ impl From<atrium::config::SourceDescription> for SourceDescription {
 /// heard as it is. It belongs to the listener, like a mute: it is not saved
 /// with the scene and undo leaves it alone.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Record,
 )]
 pub struct Probe {
     /// The sound that travels straight from a source.
@@ -438,7 +466,7 @@ impl From<Probe> for atrium_core::probe::Probe {
 
 /// How loud the scene's direct sound is over a patch of ground, for a map
 /// to colour. A guide to reach: echoes, reverb and the air are left out.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct LoudnessMap {
     /// The first point, in world coordinates; its height is every point's.
     pub corner: Position,
@@ -453,7 +481,7 @@ pub struct LoudnessMap {
 }
 
 /// What the engine is doing right now.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct Telemetry {
     /// Live sources only; a removed source leaves its slot out.
     pub sources: Vec<SourceTelemetry>,
@@ -475,8 +503,16 @@ pub struct Telemetry {
 }
 
 /// One live source's state.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct SourceTelemetry {
+    /// The sound it is, by its `SourceDescription::id`; nothing for a voice
+    /// that is not one of the scene's sounds, such as the preset being
+    /// auditioned. A UI finds a sound's telemetry by this.
+    pub sound: Option<String>,
+    /// The engine voice it plays from, kept for the one thing that is about
+    /// voices and not sounds: the tracks panel draws a lane for each of the
+    /// engine's voices, the audition voice among them, which no sound names.
+    /// No command or query takes it.
     pub slot: u16,
     pub position: Position,
     /// Total gain from the source to the listener (dB): add the source's
@@ -493,7 +529,7 @@ pub struct SourceTelemetry {
 }
 
 /// Frequency balance and strength measured from the source audio.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct SourceSignal {
     /// RMS relative to this source's calibration level.
     pub relative_rms: f32,
@@ -506,8 +542,10 @@ pub struct SourceSignal {
     pub layer_rms: Vec<f32>,
 }
 
-impl From<&TelemetryFrame> for Telemetry {
-    fn from(frame: &TelemetryFrame) -> Self {
+impl Telemetry {
+    /// What `frame` reports, with each voice named by `sound_of`: the id of
+    /// the scene's sound that plays from it, if any does.
+    pub(crate) fn of(frame: &TelemetryFrame, sound_of: impl Fn(u16) -> Option<String>) -> Self {
         let source_count = (frame.source_count as usize).min(frame.sources.len());
         let channel_count = (frame.channel_count as usize).min(frame.channel_peaks.len());
         Self {
@@ -516,6 +554,7 @@ impl From<&TelemetryFrame> for Telemetry {
                 .map(|slot| {
                     let source = &frame.sources[slot];
                     SourceTelemetry {
+                        sound: sound_of(slot as u16),
                         slot: slot as u16,
                         position: Position {
                             x: source.x,
@@ -574,7 +613,7 @@ impl From<&TelemetryFrame> for Telemetry {
 }
 
 /// Why an engine call failed.
-#[derive(Debug, uniffi::Error)]
+#[derive(Debug, serde::Serialize, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum EngineError {
     /// The scene or a file it references could not be loaded or built.
@@ -652,11 +691,30 @@ mod tests {
         frame
     }
 
+    /// Voices named as a scene of three sounds would name them: the first
+    /// two play from voices 0 and 2, and voice 1 is not in the scene.
+    fn named(slot: u16) -> Option<String> {
+        match slot {
+            0 => Some("frog".into()),
+            2 => Some("robin".into()),
+            _ => None,
+        }
+    }
+
     #[test]
-    fn removed_slots_are_left_out_and_keep_their_numbers() {
-        let telemetry = Telemetry::from(&frame_with_slots(0b101, 3));
-        let slots: Vec<u16> = telemetry.sources.iter().map(|source| source.slot).collect();
-        assert_eq!(slots, [0, 2]);
+    fn removed_slots_are_left_out_and_voices_are_named_by_their_sound() {
+        let telemetry = Telemetry::of(&frame_with_slots(0b101, 3), named);
+        let sounds: Vec<Option<String>> = telemetry
+            .sources
+            .iter()
+            .map(|source| source.sound.clone())
+            .collect();
+        assert_eq!(sounds, [Some("frog".to_owned()), Some("robin".to_owned())]);
+        let unnamed = Telemetry::of(&frame_with_slots(0b10, 2), named);
+        assert_eq!(
+            unnamed.sources[0].sound, None,
+            "a voice the scene does not hold, such as an audition, has no sound"
+        );
         assert_eq!(
             telemetry.sources[1].position,
             Position {
@@ -673,7 +731,7 @@ mod tests {
         frame.sources[0].gain_db = f32::NEG_INFINITY;
         frame.sources[1].gain_db = -12.5;
         frame.sources[1].is_muted = true;
-        let telemetry = Telemetry::from(&frame);
+        let telemetry = Telemetry::of(&frame, named);
         assert_eq!(telemetry.sources[0].gain_db, SILENT_GAIN_DB);
         assert_eq!(telemetry.sources[1].gain_db, -12.5);
         assert!(telemetry.sources[1].muted && !telemetry.sources[0].muted);
@@ -681,7 +739,7 @@ mod tests {
 
     #[test]
     fn peaks_use_the_engine_meter_scale() {
-        let telemetry = Telemetry::from(&frame_with_slots(0b1, 1));
+        let telemetry = Telemetry::of(&frame_with_slots(0b1, 1), named);
         assert_eq!(telemetry.peaks_db.len(), 2);
         assert_eq!(telemetry.peaks_db[0], 0.0, "full scale is 0 dBFS");
         assert_eq!(
@@ -698,7 +756,7 @@ mod tests {
     fn the_listener_heading_becomes_a_forward_vector() {
         let mut frame = frame_with_slots(0, 0);
         frame.listener_yaw = std::f32::consts::FRAC_PI_2;
-        let telemetry = Telemetry::from(&frame);
+        let telemetry = Telemetry::of(&frame, named);
         assert!(telemetry.listener_facing.x.abs() < 1e-6);
         assert!((telemetry.listener_facing.y - 1.0).abs() < 1e-6);
         assert_eq!(telemetry.listener_facing.z, 0.0);
@@ -721,7 +779,17 @@ mod tests {
 }
 
 /// How the place's conditions move.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Enum,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Story {
     /// They stay in the middle of their bands.
@@ -753,14 +821,31 @@ impl From<Story> for atrium::plan::Story {
 }
 
 /// The lowest and highest a condition goes, each from 0 to 1.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Record,
+)]
 pub struct Band {
     pub low: f32,
     pub high: f32,
 }
 
 /// A scene's weather: the story and the band of each condition.
-#[derive(Debug, Clone, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Record,
+)]
 pub struct Weather {
     pub story: Story,
     pub wind: Band,
@@ -773,7 +858,7 @@ pub struct Weather {
 }
 
 /// Every condition at one moment, each from 0 to 1.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct Conditions {
     pub wind: f32,
     pub rain: f32,
@@ -794,10 +879,10 @@ impl From<atrium::plan::Conditions> for Conditions {
 }
 
 /// A take the plan has decided, still to come.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct PlannedTake {
-    /// The voice it will sound from.
-    pub slot: u16,
+    /// The sound that will utter it, by its `SourceDescription::id`.
+    pub sound: String,
     /// Which take, counted from 0.
     pub take: u8,
     /// How long from now it starts (s).
@@ -808,7 +893,7 @@ pub struct PlannedTake {
 
 /// 50 ms of what was heard, measured as the scene played: the analyser's
 /// definitions (`crates/analysis`), the same as a render's report.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct AnalysisColumn {
     /// When the column's first sample sounded, in the time
     /// `Engine::scene_time` reports: it lands under the playhead that played
@@ -840,7 +925,7 @@ pub struct AnalysisColumn {
 
 /// How to read `AnalysisColumn`s, from the engine, so an axis is not
 /// labelled from a copy.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
 pub struct AnalysisScale {
     /// The dB SPL a spectrum value of 0 and of 255 stand for; between them
     /// the scale is linear in dB.

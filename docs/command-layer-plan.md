@@ -1,6 +1,6 @@
 # Command layer, CLI and MCP: plan
 
-Status: proposed 2026-11-29; phase 1 built (see "Phase 1, as built"); phase 3's Rust side built (see "Phase 3 (Rust), as built"), its Kotlin side to follow. Goal (Pascal): faster development and feedback on
+Status: proposed 2026-11-29; phases 1 to 4 built (see "Phase 1, as built", "Phase 3 (Rust), as built", "Phase 3 (Kotlin), as built", "Phase 4, as built"). Goal (Pascal): faster development and feedback on
 the current solution. Claude and Pascal can drive, test and hear the same engine from the app,
 a terminal and an agent, so a change is tried and measured in minutes, not described in words.
 
@@ -202,11 +202,60 @@ Moving code and changing behaviour are separate phases (Craft standard rule 8).
   held down, or a multi-command action (`regroup`, `remove`, `duplicate`) is one gesture; inside
   one, `Session` sends `executeMerged` with `"<what>:<id>:<n>"`, outside it a plain `execute`.
 - `EngineException.Refused` / `Internal` are shown in the top bar (`Session.refusal`).
-- Session actions take sound ids; telemetry, `planned` and `loudness(only)` still speak slots, so
-  the app maps id ↔ slot through `scene()` there (a gap for phase 4's queries).
+- Session actions take sound ids; telemetry, `planned` and `loudness(only)` still spoke slots, so
+  the app mapped id ↔ slot through `scene()` there (closed in phase 4: see below).
 - JVM tests 209 → 220, iOS simulator 203, all green; the app starts.
 
-Phases 1–3 are the foundation; 4 is useful the day it lands; 5 changes how we work most;
+### Phase 4, as built
+
+`crates/cli`, package and binary `atrium-cli`; its design record is `crates/cli/README.md`.
+
+- **Subcommands**: `commands [filter] [--json]`, `describe <id> [--json]`, `run <scene>`
+  (`--cmd`, `--query`, `--script`, `--seconds`, `--render[=path]`, `--analyse`, `--save`, and every
+  option of the `render` it replaces), and `analyse`, the old binary moved with its arguments,
+  outputs and seven tests. The root crate's `render` and `analyse` binaries are deleted; run.md, the
+  READMEs, the plans that named them and `scripts/clip.sh` point at `atrium-cli`.
+- **Output**: one JSON line per command (`Outcome`, now `Serialize`) and query on standard
+  output, human words on standard error; the first failed step is exit 1 and
+  `{"error", "step"}`; a step that cannot be read is exit 2 before anything runs. For standard
+  output to be only that, the engine's and loader's `println!` diagnostics became `eprintln!`.
+- **Session crate**: `Query` (18 variants, Rust only, `Engine::query` a thin `match` over the
+  typed methods, whose records derive `Serialize`): `scene.describe`, `scene.unsaved`,
+  `edit.history`, `output.list`, `output.heard`, `telemetry.latest`, `transport.paused`,
+  `transport.time`, `transport.planned`, `weather.describe`, `weather.conditions`,
+  `weather.speed`, `loudness.map`, `analysis.columns`, `analysis.scale`, `lab.state`,
+  `lab.recording`, `lab.run`. Three differ from the plan's names because a query id may not be a
+  command's (`scene.weather`, `scene.weather_speed` and `output.probe` are commands):
+  `weather.describe`, `weather.speed`, `output.heard`; and `history` is `edit.history`, beside
+  `edit.undo`.
+- **Schemas**: `schemars` 1.2.3 (2026-10-12) derives `JsonSchema` on `Command`, `Query` and the
+  records they carry, beside serde and UniFFI; the OxiKT bindings still generate and the app builds.
+  `list_commands()` and `list_queries()` read ids, documentation and parameters from the enum's
+  schema, and label and kind from `dispatch.rs` asked about an example built from the schema
+  (not run), so nothing is a table kept by hand. A test holds the list to the examples table
+  (itself an exhaustive `match`), and another asks every query of an engine.
+- **Sounds by id in queries**: `PlannedTake` and `SourceTelemetry` carry `sound` (telemetry's is
+  none for a voice no scene sound plays from, the audition's), `loudness`'s `only` takes an id and
+  refuses an unknown one. Kept, with the reason: `SourceTelemetry::slot`, because the tracks panel
+  draws a lane per engine voice, the audition voice among them, and `SourceDescription::slot`,
+  which the app keys its markers and drags by. The Kotlin lookups of telemetry, `planned` and
+  `loudness` went by id (Ink, Layers, Inspector, the map, Tracks, `isHearing`); the app's jvm and
+  iOS tests were adapted and are green.
+- **Parity**: `Engine::stepped(document, sample_rate, block_frames)` from a prepared `SceneConfig`,
+  `advance_frames`, `frame_channels`; `RenderSettings::prepare_scene` is the one place that applies
+  headphones, a mode and the seed, and `Rendered::new` takes what a session advanced. A new
+  command, `listener.head {yaw_degrees: f64}`, turns the head from the body's facing; `--turn`
+  sends it before every block. `--start`, `--weather-speed` and `--probe` are `transport.seek`,
+  `scene.weather_speed` and `output.probe` before the first block. `atrium::offline::Rendering`
+  stays, for the engine crate's own tests.
+- **Acceptance**: fourteen renders, each made with `render` before it was deleted and with
+  `run … --render`, are the same file byte for byte (SHA-256); the sidecars differ only in git's
+  `dirty`. A 30 s headphone render of Calm took 0.87 s before and 0.86 s after (the scene built
+  in 0.48 s and 0.47 s, the 30 s advanced in 0.35 s both ways).
+- **Left**: no MCP and no control channel (phases 5 and 6); a pause does not pause `--turn`; the
+  sidecar lists options, not steps; `--start` is held to 32 bits; query answers have no schema.
+
+Phases 1–3 are the foundation; 4 was useful the day it landed; 5 changes how we work most;
 6 is thin once 5 exists; 7 needs only 1 and the analyser.
 
 ## Decisions (Pascal, 2026-11-29)

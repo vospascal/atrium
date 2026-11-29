@@ -5,7 +5,7 @@ use atrium::config::SceneConfig;
 use atrium::offline::{RenderSettings, Rendering};
 
 use super::test_support::{quiet, run, stepped, stepped_from, telemetry_when, SAMPLE_RATE};
-use super::{Engine, AUDITION_SLOT};
+use super::Engine;
 use crate::api::{EngineError, Position, Telemetry};
 use crate::Command;
 
@@ -15,11 +15,12 @@ use crate::Command;
 fn layers_and_library_change_the_playing_scene() {
     let engine = stepped("scenes/frog.yaml");
     quiet(&engine);
-    let playing = |telemetry: &Telemetry, slot: usize| {
+    // Whether the sound `sound` plays; `None` is the audition voice.
+    let playing = |telemetry: &Telemetry, sound: Option<&str>| {
         telemetry
             .sources
             .iter()
-            .any(|source| source.slot as usize == slot)
+            .any(|source| source.sound.as_deref() == sound)
     };
     let add = |preset: &str, position: Option<Position>| {
         run(
@@ -52,14 +53,14 @@ fn layers_and_library_change_the_playing_scene() {
             preset: Some("sources/creatures/cricket.yaml".into()),
         },
     );
-    telemetry_when(&engine, |telemetry| playing(telemetry, AUDITION_SLOT));
+    telemetry_when(&engine, |telemetry| playing(telemetry, None));
     assert_eq!(
         engine.scene().sources.len(),
         1,
         "an audition is not a layer"
     );
     run(&engine, Command::AuditionPreset { preset: None });
-    telemetry_when(&engine, |telemetry| !playing(telemetry, AUDITION_SLOT));
+    telemetry_when(&engine, |telemetry| !playing(telemetry, None));
 
     // Adding one: the next voice, an id from the preset's name, its group,
     // and a place 2 m ahead of a listener who faces north.
@@ -73,7 +74,7 @@ fn layers_and_library_change_the_playing_scene() {
     assert_eq!(second, "frog-2", "ids stay unique");
     assert_eq!(engine.scene().sources.len(), 3);
     telemetry_when(&engine, |telemetry| {
-        playing(telemetry, 1) && playing(telemetry, 2)
+        playing(telemetry, Some("frog")) && playing(telemetry, Some("frog-2"))
     });
 
     // A layer's mute and level.
@@ -88,7 +89,7 @@ fn layers_and_library_change_the_playing_scene() {
         telemetry
             .sources
             .iter()
-            .any(|source| source.slot == 1 && source.muted)
+            .any(|source| source.sound.as_deref() == Some("frog") && source.muted)
     });
     run(
         &engine,
@@ -107,7 +108,7 @@ fn layers_and_library_change_the_playing_scene() {
             sound: "frog".into(),
         },
     );
-    telemetry_when(&engine, |telemetry| !playing(telemetry, 1));
+    telemetry_when(&engine, |telemetry| !playing(telemetry, Some("frog")));
     let left: Vec<(String, u16)> = engine
         .scene()
         .sources
@@ -135,7 +136,7 @@ fn layers_and_library_change_the_playing_scene() {
             .is_err(),
         "a preset that is not there"
     );
-    telemetry_when(&engine, |telemetry| playing(telemetry, 1));
+    telemetry_when(&engine, |telemetry| playing(telemetry, Some("frog")));
     assert_eq!(engine.scene().sources.len(), 3);
     assert_eq!(engine.scene().sources[2].id, "frog", "added ones go last");
 
@@ -171,7 +172,9 @@ fn layers_and_library_change_the_playing_scene() {
     assert!(turned.x.abs() < 1e-6 && (turned.y - 1.0).abs() < 1e-6 && turned.z == 0.0);
     telemetry_when(&engine, |telemetry| {
         telemetry.sources.iter().any(|source| {
-            source.slot == 0 && source.facing.x.abs() < 1e-3 && source.facing.y > 0.999
+            source.sound.as_deref() == Some("frogs")
+                && source.facing.x.abs() < 1e-3
+                && source.facing.y > 0.999
         })
     });
 
@@ -193,7 +196,7 @@ fn layers_and_library_change_the_playing_scene() {
         telemetry
             .sources
             .iter()
-            .any(|source| source.slot == 1 && source.position == moved)
+            .any(|source| source.sound.as_deref() == Some("frog") && source.position == moved)
     });
     assert_eq!(info("frog-2").spl, 65.0, "only that layer");
 

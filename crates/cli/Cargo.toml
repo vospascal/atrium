@@ -1,0 +1,21 @@
+[package]
+name = "atrium-cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "One command line to a headless Atrium session: list and send the commands the app sends, step time, render to a file, analyse what was heard"
+
+[[bin]]
+name = "atrium-cli"
+path = "src/main.rs"
+
+[dependencies]
+atrium = { path = "../..", default-features = false }
+atrium-analysis = { path = "../analysis" }
+atrium-core = { path = "../core" }
+atrium-session = { path = "../session" }
+# `DeserializeOwned`: a step is read into a command or a query by the same code.
+serde = "1"
+# float_roundtrip: `analyse --compare` reads reports back from their JSON, and
+# they must compare exactly as the reports they were written from.
+serde_json = { version = "1", features = ["float_roundtrip"] }

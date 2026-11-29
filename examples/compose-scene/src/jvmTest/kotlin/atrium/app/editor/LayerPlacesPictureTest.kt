@@ -125,9 +125,9 @@ class LayerPlacesPictureTest {
     /** The pings struck: most of the sound's power is theirs for a moment, the swoosh swelling under them. */
     private val telemetry = Telemetry(
         sources = listOf(
-            SourceTelemetry(0u, calm.position, -4f, false, Position(1f, 0f, 0f), SourceSignal(.8f, .3f, .3f, listOf(.25f, .2f, .7f, .3f)), 0u),
-            SourceTelemetry(1u, air.position, -6f, false, Position(1f, 0f, 0f), SourceSignal(.5f, .1f, .6f, listOf(.5f)), 0u),
-            SourceTelemetry(2u, river.position, -8f, false, Position(1f, 0f, 0f), SourceSignal(.6f, .5f, .2f, listOf(.4f, .4f)), 0u),
+            SourceTelemetry("pad", 0u, calm.position, -4f, false, Position(1f, 0f, 0f), SourceSignal(.8f, .3f, .3f, listOf(.25f, .2f, .7f, .3f)), 0u),
+            SourceTelemetry("air", 1u, air.position, -6f, false, Position(1f, 0f, 0f), SourceSignal(.5f, .1f, .6f, listOf(.5f)), 0u),
+            SourceTelemetry("river", 2u, river.position, -8f, false, Position(1f, 0f, 0f), SourceSignal(.6f, .5f, .2f, listOf(.4f, .4f)), 0u),
         ),
         peaksDb = listOf(-20f, -20f),
         output = Output(RenderMode.HRTF, ChannelMode.STEREO),

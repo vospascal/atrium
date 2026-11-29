@@ -4,7 +4,17 @@
 use atrium_core::speaker::{ChannelMode as EngineChannelMode, RenderMode as EngineRenderMode};
 
 /// How sources are rendered to the speakers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Enum,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum RenderMode {
     /// Speakers are fixed microphones in the world; the listener is ignored.
@@ -19,7 +29,17 @@ pub enum RenderMode {
 }
 
 /// Which speakers are in use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Enum,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelMode {
     Stereo,
@@ -29,7 +49,15 @@ pub enum ChannelMode {
 
 /// A renderer and the speaker set it drives.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Record,
 )]
 pub struct Output {
     pub render_mode: RenderMode,

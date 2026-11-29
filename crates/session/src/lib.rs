@@ -5,9 +5,13 @@
 //! that reads (its queries) and does one thing, [`Engine::execute`], the
 //! records they hand out, and its error. OxiKT generates the Kotlin for
 //! desktop JVM and iOS from these declarations; the command line and agents
-//! use the same crate as a Rust library.
+//! use the same crate as a Rust library, with what Kotlin has no use for: a
+//! [`Query`] that answers any read as JSON, [`list_commands`] and
+//! [`list_queries`] with the JSON Schema of each, and an engine stepped by
+//! hand ([`Engine::stepped`]) with no sound device.
 
 mod api;
+mod catalog;
 mod command;
 mod commands;
 mod engine;
@@ -15,6 +19,7 @@ mod head_tracking;
 mod history;
 mod library;
 mod output;
+mod query;
 mod scenes;
 
 pub use api::{
@@ -23,7 +28,9 @@ pub use api::{
     SoundLayer, SourceDescription, SourceSignal, SourceTelemetry, Speaker, Story, Take, Telemetry,
     Weather,
 };
+pub use catalog::{list_commands, list_queries, CommandInfo, QueryInfo};
 pub use command::{Command, Document, Outcome};
+pub use commands::CommandKind;
 pub use engine::lab::records::{
     LabCandidate, LabFader, LabLayer, LabMove, LabNote, LabPassage, LabRecording, LabRun,
     LabSetting, LabSettingKind, LabState, LabTrim, LabWaveform,
@@ -32,6 +39,7 @@ pub use engine::Engine;
 pub use head_tracking::{head_trackers, HeadTracker, HeadTrackingStatus};
 pub use library::{list_presets, Preset};
 pub use output::{ChannelMode, Output, RenderMode};
+pub use query::Query;
 pub use scenes::{list_places, list_scenes, PlaceChoice, SceneFile, SoundSummary};
 
 uniffi::setup_scaffolding!();

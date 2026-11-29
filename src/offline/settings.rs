@@ -4,6 +4,12 @@
 use atrium_core::probe::Probe;
 use atrium_core::speaker::RenderMode;
 
+use crate::config::SceneConfig;
+
+/// The session seed of a scene that names none, rendered without `--seed`.
+/// A playing scene without one takes the time of day; a render must not.
+const DEFAULT_SEED: u64 = 1;
+
 /// Which speakers or ears a scene is rendered for. The file has as many
 /// channels as the layout: 2 on headphones and stereo, 6 for quad and 5.1
 /// (quad leaves C and LFE silent).
@@ -66,9 +72,58 @@ impl Default for RenderSettings {
 /// for callbacks up to this size before audio runs.
 const LARGEST_BLOCK_FRAMES: usize = 8192;
 
+/// What a render's files say of how it was made, apart from its settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderFacts {
+    /// The session seed every choice follows from.
+    pub seed: u64,
+    /// The mode it renders in.
+    pub render_mode: RenderMode,
+    /// The speaker layout as the scene names it: `stereo`, `quad` or `5.1`.
+    pub layout: String,
+    /// The engine's calibration: see [`Rendered::full_scale_db_spl`](super::Rendered::full_scale_db_spl).
+    pub full_scale_db_spl: f64,
+}
+
 impl RenderSettings {
+    /// `scene` as this render plays it, once the settings are checked:
+    /// headphones or the mode asked for applied to it, and the seed these
+    /// settings give, the scene's own, or a fixed one; and what the render's
+    /// files will say of them. The one place a render decides this, whether
+    /// the scene is then built by [`Rendering`](super::Rendering) or played
+    /// by a session.
+    pub fn prepare_scene(
+        &self,
+        mut scene: SceneConfig,
+    ) -> Result<(SceneConfig, RenderFacts), String> {
+        self.check()?;
+        match self.output {
+            Output::Scene => {}
+            Output::Headphones => scene = scene.for_headphones(),
+            Output::Mode(mode) => scene.speakers.render_mode = mode.as_str().to_owned(),
+        }
+        let seed = self.seed.or(scene.seed).unwrap_or(DEFAULT_SEED);
+        scene.seed = Some(seed);
+        let render_mode = RenderMode::ALL
+            .into_iter()
+            .find(|mode| mode.as_str() == scene.speakers.render_mode)
+            .ok_or_else(|| {
+                format!(
+                    "speakers.render_mode `{}` is not one of world_locked, vbap, hrtf, dbap, ambisonics",
+                    scene.speakers.render_mode
+                )
+            })?;
+        let facts = RenderFacts {
+            seed,
+            render_mode,
+            layout: scene.speakers.layout.clone(),
+            full_scale_db_spl: scene.normalization.full_scale_db_spl(),
+        };
+        Ok((scene, facts))
+    }
+
     /// Why these settings cannot be rendered, if they cannot.
-    pub(super) fn check(&self) -> Result<(), String> {
+    fn check(&self) -> Result<(), String> {
         if !(self.seconds.is_finite() && self.seconds > 0.0) {
             return Err(format!("seconds must be more than 0, not {}", self.seconds));
         }

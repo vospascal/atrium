@@ -1,6 +1,6 @@
 # The analyser: one report for a recording or a render
 
-Planned 2026-11-22, built the same day (`crates/analysis`, `src/bin/analyse.rs`); this
+Planned 2026-11-22, built the same day (`crates/analysis`, and a binary that moved into `atrium-cli` as its `analyse` subcommand, `crates/cli/src/analyse.rs`); this
 document was corrected to match what was built, with three amendments from research
 (C-weighting, McDermott and Simoncelli's texture statistics as their paper defines them,
 interaural envelope coherence) and librosa's onset method. The second of the tools ([generator-workflow.md](generator-workflow.md#the-tools-in-order)):
@@ -10,7 +10,7 @@ puts two reports side by side. Measurements report differences; only listening j
 ## What it is
 
 ```sh
-cargo run --release --bin analyse -- <file.wav|mp3>... [--from <s>] [--to <s>] [--output <report.json>] [--picture[=<path>]] [--summary <path>]
+cargo run --release -p atrium-cli -- analyse <file.wav|mp3>... [--from <s>] [--to <s>] [--output <report.json>] [--picture[=<path>]] [--summary <path>]
 ```
 
 - **Any input.** A reference recording (MP3 or WAV, mono or stereo) or a render
@@ -144,7 +144,7 @@ Other changes:
   meadow; the code's default RMS is 0.5, 100.0 dB SPL). It is written before
   `--normalise`; the analyser subtracts `gain_decibels`.
 - **`decode_channels` becomes `pub`**, for the binary.
-- **`src/bin/analyse.rs`**: a thin binary that decodes, reads the sidecar, cuts
+- **`crates/cli/src/analyse.rs`**: a thin subcommand of `atrium-cli` (it began as a binary of its own) that decodes, reads the sidecar, cuts
   `--from`/`--to`, calls `analyse`, writes the JSON and prints the summary.
 - **The old research tools stay** (`analyze_sample`, `analyze_rain`, `analyze_synth`,
   `analyze_bubbles`, `spectrogram`). They answer narrower questions about single

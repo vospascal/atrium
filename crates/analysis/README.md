@@ -50,7 +50,7 @@ comparison compares it (`Differences::heard`).
 `report` serialises to JSON (`report_version: 4`; 2 added `movement`, 3 `foreground`, 4 `heard`), which the comparison reads back as it is;
 a report JSON of another version is refused, not defaulted (`analyse --compare` names the version it reads), so a field read back always means what it says;
 `Comparison` serialises to JSON too (`comparison_version: 4`; 2 added `movement`, 3 `foreground`, 4 `heard`), and `Cut` (`cut_version: 1`). The
-binary that decodes files, reads a render's sidecar and writes all three is `src/bin/analyse.rs`;
+`atrium-cli analyse` (`crates/cli/src/analyse.rs`) decodes files, reads a render's sidecar and writes all three;
 see run.md, "Analyse a file". The cutter's is `src/bin/cut.rs` ("Cut a recording"), and the
 draft preset it writes is the engine's (`atrium::config::draft_preset`): this crate knows no
 preset. `power_while_sounding` is the gated level the engine calibrates

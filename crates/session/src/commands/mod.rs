@@ -23,3 +23,14 @@ mod sounds;
 mod tests;
 mod transport;
 mod validate;
+
+pub use dispatch::CommandKind;
+
+use crate::command::Command;
+
+/// What an undo list calls `command` and what kind of command it is, from
+/// the one `match` that decides both, without running it.
+pub(crate) fn label_and_kind(command: Command) -> (&'static str, CommandKind) {
+    let resolved = dispatch::dispatch(command);
+    (resolved.label, resolved.kind)
+}

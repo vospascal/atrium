@@ -118,42 +118,82 @@ cargo run --release -- scenes/reference-it-wasnt-always-empty.yaml --headphones 
 ```
 
 The same seed plays the same piece; a scene's `seed:` pins it. To measure it against the
-original: render it and `analyse --compare` the clip with the render.
+original: render it and `atrium-cli analyse --compare` the clip with the render.
+
+## Drive a session from the command line
+
+`atrium-cli` is one command line to a headless session: the same engine the app plays, with no
+sound device, stepped by hand. What the app sends as commands, you send as JSON; what it reads
+as queries, you read as JSON. It is how Pascal and an agent try, render and measure a change in
+one line (`crates/cli/README.md` is its design record).
+
+```sh
+cargo run --release -p atrium-cli -- commands                  # every command and query, one line each
+cargo run --release -p atrium-cli -- commands weather          # those that mention weather
+cargo run --release -p atrium-cli -- describe sound.level      # its documentation, the JSON Schema of its parameters, an example
+cargo run --release -p atrium-cli -- run scenes/frog.yaml \
+    --cmd 'sound.level={"sound":"frogs","level_db":50}' --query scene.describe
+```
+
+`run` takes its steps in the order given: `--cmd 'id={json}'`, `--query 'id={json}'` and
+`--script <file.jsonl>`, then `--seconds <n>` of time. It writes one JSON line to the standard
+output for each command (what it did: whether it changed the scene, the undo step it made, the
+sound it created) and each query (what it answered), and talks to a person on the standard
+error. It stops at the first step that fails with exit code 1 and the line
+`{"error": "...", "step": n}`; a step that is not understood, or any other usage error, exits 2
+before anything is done. A script is one JSON object per line, and time moves only where the
+script says so, so a change at 10 s is "advance 10, command, advance 20":
+
+```json
+{"advance": 10}
+{"command": "sound.level", "params": {"sound": "frogs", "level_db": 50}}
+{"query": "transport.planned", "params": {"seconds": 30}}
+{"advance": 20}
+```
+
+```sh
+cargo run --release -p atrium-cli -- run scenes/frog.yaml --script change-at-10.jsonl \
+    --headphones --render                      # 30 s, written to target/renders/
+cargo run --release -p atrium-cli -- run scenes/frog.yaml --seconds 20 --render --analyse --save target/frog-edited.yaml
+```
 
 ## Render a scene to a file
 
-`render` plays a scene into a WAV file instead of the speakers, through the real
-engine, about twenty times faster than real time. The same arguments give the same
-file, bit for bit. Files go to `target/renders/` unless `--output` says otherwise,
-each with a `.json` sidecar beside it: the scene and a hash of it, the commit and
-whether the tree was dirty, the seed and every setting, the channels in order, and
-each channel's peak and RMS.
+`atrium-cli run <scene> --seconds <n> --render` plays a scene into a WAV file instead of the
+speakers, through the real engine, about twenty times faster than real time. The same
+arguments give the same file, bit for bit. Files go to `target/renders/` unless
+`--render <path.wav>` says otherwise, each with a `.json` sidecar beside it: the scene and a
+hash of it, the commit and whether the tree was dirty, the seed and every setting, the channels
+in order, and each channel's peak and RMS. Everything the session advanced is in the file, so
+commands and a script's time are rendered too.
 
 ```sh
-cargo run --release --bin render -- scenes/meadow-birds.yaml --headphones --seconds 20
-cargo run --release --bin render -- scenes/passing-storm.yaml --seconds 20     # the scene's 5.1, in VBAP
-cargo run --release --bin render -- scenes/passing-storm.yaml --mode dbap --weather-speed 60
-cargo run --release --bin render -- scenes/nature.yaml --start 120 --seconds 10 # from 2 minutes in
-cargo run --release --bin render -- scenes/frog.yaml --headphones --turn 45     # the head turning left
-cargo run --release --bin render -- scenes/meadow-birds.yaml --headphones \
-    --probe direct,no-air-absorption --format s16 --output target/renders/dry-birds.wav
+cargo run --release -p atrium-cli -- run scenes/meadow-birds.yaml --headphones --seconds 20 --render
+cargo run --release -p atrium-cli -- run scenes/passing-storm.yaml --seconds 20 --render     # the scene's 5.1, in VBAP
+cargo run --release -p atrium-cli -- run scenes/passing-storm.yaml --mode dbap --weather-speed 60 --seconds 30 --render
+cargo run --release -p atrium-cli -- run scenes/nature.yaml --start 120 --seconds 10 --render # from 2 minutes in
+cargo run --release -p atrium-cli -- run scenes/frog.yaml --headphones --turn 45 --seconds 30 --render # the head turning left
+cargo run --release -p atrium-cli -- run scenes/meadow-birds.yaml --headphones --seconds 30 \
+    --probe direct,no-air-absorption --format s16 --render target/renders/dry-birds.wav
 ```
 
 | Option | Default | |
 |---|---|---|
-| `--seconds <n>` | 30 | How long to render |
-| `--start <s>` | 0 | Start this far into the scene, as the editor's timeline seeks |
+| `--seconds <n>` | 0 | Time advanced after the last step; with a script, what it advanced is all there is. A render needs some |
+| `--render[=<path>]` | | Write what was advanced as a WAV and its sidecar; `target/renders/<scene>-<output>-seed<seed>….wav` without a path |
+| `--start <s>` | 0 | Start this far into the scene, as the editor's timeline seeks (a `transport.seek` before the first block; the time is held as a 32-bit number, as the command's) |
 | `--sample-rate <hz>` | 48000 | |
 | `--block <frames>` | 512 | Frames per engine call, as the audio callback's buffer (1 to 8192) |
 | `--headphones` | | Binaural on two channels, as the engine's `--headphones` |
 | `--mode <name>` | the scene's | `world_locked`, `vbap`, `hrtf`, `dbap` or `ambisonics` on the scene's speakers |
 | `--seed <n>` | the scene's `seed:`, else 1 | The session seed |
 | `--probe <list>` | everything | Parts alone and effects off; see below |
-| `--turn <deg/s>` | 0 | The listener's head turning steadily, positive to the left |
-| `--weather-speed <n>` | 1 | The weather this many times as fast, from the scene's beginning |
+| `--turn <deg/s>` | 0 | The listener's head turning steadily, positive to the left: a `listener.head` command before every block |
+| `--weather-speed <n>` | 1 | The weather this many times as fast, from the scene's beginning (a `scene.weather_speed` before the first block) |
 | `--format <f32\|s16>` | `f32` | 32-bit float for analysis; 16-bit for listening, and it says how many samples clipped |
 | `--normalise[=<dBFS>]` | off | One gain on every channel so the loudest sample peaks at −1 dBFS, or the level given (`--normalise=-6`); the sidecar's `gain_decibels` says how much |
-| `--output <path>` | `target/renders/<scene>-<output>-seed<seed>….wav` | |
+| `--analyse` | | Analyse the render and print its summary (to the standard error), as `atrium-cli analyse` does |
+| `--save <scene.yaml>` | | Save the scene as it is after the steps (`scene.save`) |
 
 The channels are the layout's, in the order the app names them: L, R, C, LFE, Ls, Rs
 on 5.1 and quad (quad's C and LFE are silent), L, R on headphones and stereo.
@@ -203,7 +243,7 @@ before reading a beat into it.
 
 ## Analyse a file
 
-`analyse` measures recordings and renders the same way: level, colour, texture, events,
+`atrium-cli analyse` measures recordings and renders the same way: level, colour, texture, events,
 movement and, for two or more channels, space. Movement is how the tones and noise move:
 each partial's width, level and pitch wander and, at the ears, its phase turning (a binaural
 detune); binaural beats; how much each octave moves over seconds to minutes; the shape of
@@ -221,9 +261,9 @@ sidecar beside it gives the channel names and the calibration, so levels are in 
 an RMS of 1.0 is 0 dBFS.
 
 ```sh
-cargo run --release --bin analyse -- target/renders/meadow-birds-headphones-seed1.wav --picture
-cargo run --release --bin analyse -- assets/birds/merel/*.mp3 --summary target/analysis/merel.txt
-cargo run --release --bin analyse -- recording.wav --from 10 --to 40 --picture=target/rain.png
+cargo run --release -p atrium-cli -- analyse target/renders/meadow-birds-headphones-seed1.wav --picture
+cargo run --release -p atrium-cli -- analyse assets/birds/merel/*.mp3 --summary target/analysis/merel.txt
+cargo run --release -p atrium-cli -- analyse recording.wav --from 10 --to 40 --picture=target/rain.png
 ```
 
 | Option | Default | |
@@ -241,7 +281,7 @@ included.
 
 ## Compare files
 
-`analyse --compare` puts a reference and one or more other files side by side and says where
+`atrium-cli analyse --compare` puts a reference and one or more other files side by side and says where
 the others differ: level shape (and absolute level when both are calibrated), colour, what is
 heard (when both are calibrated: loudness, sharpness, roughness, and the eight critical bands
 whose loudness differs most), texture, events, space, movement, foreground (struck notes, noise
@@ -256,10 +296,10 @@ and its difference), writes a comparison JSON (`comparison_version` 4) and with 
 named in the legend. It reports differences; only listening judges which version is better.
 
 ```sh
-cargo run --release --bin analyse -- --compare "research papers/soft wind.mp3@0-28" \
+cargo run --release -p atrium-cli -- analyse --compare "research papers/soft wind.mp3@0-28" \
     target/renders/wind-seed1.wav --picture --summary "target/analysis/soft wind-against-wind-seed1.txt"
-cargo run --release --bin analyse -- --compare target/renders/wind-seed1.wav target/renders/wind-seed2.wav --picture
-cargo run --release --bin analyse -- --compare target/renders/wind-seed1.wav target/analysis/wind-seed1-old.json
+cargo run --release -p atrium-cli -- analyse --compare target/renders/wind-seed1.wav target/renders/wind-seed2.wav --picture
+cargo run --release -p atrium-cli -- analyse --compare target/renders/wind-seed1.wav target/analysis/wind-seed1-old.json
 ```
 
 | Option | Default | |
@@ -298,7 +338,7 @@ file, not a report JSON.
   colour; if it still sounds wrong, it is in movement, texture or the tones themselves.
 
 ```sh
-cargo run --release --bin analyse -- --compare target/renders/reference-it-wasnt-always-empty-headphones-seed1.wav@6-180 target/renders/recipe-it-wasnt-always-empty-headphones-seed1.wav@6-180 --parts --ab --match-colour
+cargo run --release -p atrium-cli -- analyse --compare target/renders/reference-it-wasnt-always-empty-headphones-seed1.wav@6-180 target/renders/recipe-it-wasnt-always-empty-headphones-seed1.wav@6-180 --parts --ab --match-colour
 ```
 
 About 70 s for two files of three minutes of stereo (the comparison 21 s, each file's split

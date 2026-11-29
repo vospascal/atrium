@@ -895,14 +895,17 @@ src/
 │                           #   levels, provenance, the WAV and its sidecar
 ├── head_tracking/          # OpenTrack UDP, Sony headphone bridge
 ├── server/                 # WebSocket telemetry and control (port 3333)
-└── bin/                    # `render` (a scene to a file), and analysis tools
-                            #   for recordings and synths
+└── bin/                    # analysis tools for recordings and synths (a scene to a file,
+                            #   and `analyse`, are `atrium-cli`)
 
 crates/
+├── cli/                    # atrium-cli: the commands and queries of a headless session,
+│                           #   `run` (render, script, save), `analyse` (crates/cli/README.md)
 ├── core/                   # atrium-core: math and panning with no I/O
 │                           #   (Vec3, listener, speakers, VBAP, DBAP, ambisonics,
 │                           #    directivity, commands, telemetry types)
-├── ffi/                    # the engine as one object for the Kotlin app
+├── session/                # the engine as one object for the Kotlin app, and the
+│                           #   commands and queries that act on it
 ├── tui/                    # terminal dashboard (`--ui`)
 └── world/                  # atrium-world: a scene's sounds as entities
                             #   (id, sound, shape, place, moves)
@@ -916,10 +919,10 @@ per file) are in [AGENTS.md](AGENTS.md).
 
 ## Rendering to a file
 
-`cargo run --release --bin render -- <scene.yaml>` plays a scene into a WAV file
-(see [run.md](run.md#render-a-scene-to-a-file)), for analysing and comparing what
-the engine plays. `src/offline/` drives the scene exactly as the audio callback
-does, block by block through `AudioScene::process_commands` and `render` (the
+`cargo run --release -p atrium-cli -- run <scene.yaml> --seconds 30 --render` plays a scene
+into a WAV file (see [run.md](run.md#render-a-scene-to-a-file)), for analysing and comparing
+what the engine plays. `atrium-cli` steps the same session the app plays (`crates/cli`), and
+`src/offline/` drives a scene exactly as the audio callback does, block by block through `AudioScene::process_commands` and `render` (the
 `SteppedOutput`), prepared as the output device prepares it (`AudioScene::prepare_for_output`),
 so a file cannot drift from what is heard; a test holds it to a scene driven by hand.
 
@@ -939,9 +942,10 @@ Decisions that look wrong and are right:
   when depends only on the seed, so the takes are the threaded planner's, which a test
   shows against a threaded planner whose clock is moved by hand. Only the air and the
   settings of generators that follow the weather are taken at every block instead of
-  every wake, as they stand at that moment. The same stepped output is what the FFI
-  engine runs on without a sound device (`Engine::stepped`, `Engine::advance`), and a
-  test holds an engine advanced by hand to the render, sample for sample.
+  every wake, as they stand at that moment. The same stepped output is what the session
+  engine runs on without a sound device (`Engine::stepped`, `Engine::advance`), which is how
+  `atrium-cli run` renders, and a test holds an engine advanced by hand to the render, sample
+  for sample.
 - **A render without a seed is not a new session.** A scene without `seed:` plays
   differently every time; rendered, it takes seed 1, so the same arguments give the
   same file.

@@ -8,7 +8,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use super::dispatch::{dispatch, Body, Dispatch, Kind, Reported};
+use super::dispatch::{dispatch, Body, CommandKind, Dispatch, Reported};
 use crate::api::{EditHistory, EngineError};
 use crate::command::{Command, Document, Outcome};
 use crate::engine::undo::Version;
@@ -90,10 +90,10 @@ impl Engine {
             None => label.to_owned(),
         };
         match kind {
-            Kind::Edit => self.run_scene_edit(&label, body, gesture),
-            Kind::LabEdit => self.run_lab_edit(&label, body, gesture),
-            Kind::Travel => self.run_travel(body),
-            Kind::Listener => {
+            CommandKind::Edit => self.run_scene_edit(&label, body, gesture),
+            CommandKind::LabEdit => self.run_lab_edit(&label, body, gesture),
+            CommandKind::Travel => self.run_travel(body),
+            CommandKind::Listener => {
                 let reported = self.guarded(body)?;
                 Ok(Outcome {
                     changed: false,
@@ -101,7 +101,7 @@ impl Engine {
                     created: reported.created,
                 })
             }
-            Kind::File => {
+            CommandKind::File => {
                 // A file is written from the scene as it stands, and what it
                 // holds is noted as saved: no edit may come between.
                 let _exclusive = lock(&self.execution);

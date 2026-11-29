@@ -15,7 +15,7 @@ together more (envelope correlation 0.26 against 0.13). The tool should show tha
 ## What it is
 
 ```sh
-cargo run --release --bin analyse -- --compare <reference> <other>... [--picture]
+cargo run --release -p atrium-cli -- analyse --compare <reference> <other>... [--picture]
 ```
 
 - **Part of `analyse`**, not a second binary: the same reading of files and sidecars, and
@@ -63,7 +63,7 @@ every axis labelled:
   halves (for the scatter floor), its timeline and its samples (for the spectrogram strip).
   New private modules (`compare/`, one file per group; `picture/comparison.rs` on
   `picture/axes.rs`); the report stays as it is.
-- In `src/bin/analyse.rs`: `--compare`, reading a report JSON as input, and the `@from-to`
+- In `crates/cli/src/analyse.rs` (it began as a binary of its own): `--compare`, reading a report JSON as input, and the `@from-to`
   range.
 - Docs: `run.md`, the crate README, `generator-workflow.md`.
 

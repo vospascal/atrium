@@ -16,9 +16,6 @@ use crate::api::{EngineError, Probe, Telemetry};
 use crate::head_tracking::HeadTrackingStatus;
 use crate::output::Output;
 
-/// Frames per block of a stepped engine, as a device's callback buffer.
-const STEPPED_BLOCK_FRAMES: usize = 512;
-
 #[uniffi::export]
 impl Engine {
     /// The outputs this scene can play on the opened device.
@@ -39,7 +36,17 @@ impl Engine {
         while let Ok(frame) = telemetry.pop() {
             latest = Some(frame);
         }
-        let mut report = Telemetry::from(latest.as_ref()?);
+        let mut report = {
+            let scene = lock(&self.scene);
+            Telemetry::of(latest.as_ref()?, |slot| {
+                scene
+                    .description
+                    .sources
+                    .iter()
+                    .find(|sound| sound.slot == slot)
+                    .map(|sound| sound.id.clone())
+            })
+        };
         report.head_tracking = match lock(&self.head_tracking).as_ref() {
             None => HeadTrackingStatus::Off,
             Some(tracking) if tracking.is_receiving() => HeadTrackingStatus::Receiving,
@@ -71,8 +78,12 @@ pub(crate) enum Driving {
     Device,
     /// The caller, who advances time with [`Engine::advance`] and receives the
     /// samples: no device is opened. The output has the scene layout's
-    /// channels, as the offline renderer assumes.
-    Stepped { sample_rate: u32 },
+    /// channels, as the offline renderer assumes, and is rendered in blocks of
+    /// `block_frames`, as a device's callback buffer.
+    Stepped {
+        sample_rate: u32,
+        block_frames: usize,
+    },
 }
 
 /// What produces the sound of the scene that plays now.
@@ -83,6 +94,7 @@ pub(crate) enum RunningOutput {
         /// Boxed: a scene is large next to the device's handle.
         output: Box<SteppedOutput>,
         sample_rate: u32,
+        block_frames: usize,
     },
 }
 
@@ -100,36 +112,71 @@ impl Driving {
 
 impl Engine {
     /// Render `seconds` of the scene that plays, from where it stands, and
-    /// return the frames, interleaved, with the scene layout's channels. Time
-    /// stands still between calls: edits made meanwhile are heard in the next
-    /// call's first block, as in the first block after an audio callback. Rust
-    /// only: nothing in the app asks for samples, so Kotlin does not carry it.
-    ///
-    /// Rendered in blocks of 512 frames, as a device asks for them, the last
-    /// one partial; the same calls always give the same samples.
+    /// return the frames, interleaved, with the scene layout's channels: the
+    /// frames of [`Engine::advance_frames`] that `seconds` come to at the
+    /// output's rate, rounded to a whole frame. A negative or NaN duration is
+    /// no frames.
     ///
     /// # Panics
     ///
     /// On an engine that plays on the sound device, which produces its own
     /// samples in real time and has none to hand back.
     pub fn advance(&self, seconds: f64) -> Vec<f32> {
+        let sample_rate = match &*lock(&self.output) {
+            RunningOutput::Stepped { sample_rate, .. } => *sample_rate,
+            RunningOutput::Device { .. } => only_stepped(),
+        };
+        self.advance_frames((seconds * sample_rate as f64).round() as usize)
+    }
+
+    /// How many channels each frame of [`Engine::advance`] has: the scene
+    /// layout's, 2 for headphones and stereo, 6 for quad and 5.1. Rust only.
+    ///
+    /// # Panics
+    ///
+    /// On an engine that plays on the sound device.
+    pub fn frame_channels(&self) -> usize {
+        match &*lock(&self.output) {
+            RunningOutput::Stepped { output, .. } => output.channels(),
+            RunningOutput::Device { .. } => only_stepped(),
+        }
+    }
+
+    /// Render the next `frames` frames of the scene that plays, from where it
+    /// stands, and return them interleaved, with the scene layout's channels.
+    /// Time stands still between calls: edits made meanwhile are heard in the
+    /// next call's first block, as in the first block after an audio
+    /// callback. Rust only: nothing in the app asks for samples, so Kotlin
+    /// does not carry it.
+    ///
+    /// Rendered in blocks of the size the engine was made with, the last one
+    /// partial; the same calls always give the same samples.
+    ///
+    /// # Panics
+    ///
+    /// On an engine that plays on the sound device, which produces its own
+    /// samples in real time and has none to hand back.
+    pub fn advance_frames(&self, frames: usize) -> Vec<f32> {
         let mut running = lock(&self.output);
         let RunningOutput::Stepped {
             output,
-            sample_rate,
+            block_frames,
+            ..
         } = &mut *running
         else {
-            panic!("only a stepped engine can be advanced: the device plays by itself");
+            only_stepped()
         };
-        // A negative or NaN duration is no frames.
-        let total_frames = (seconds * *sample_rate as f64).round() as usize;
         let channels = output.channels();
-        let mut frames = vec![0.0f32; total_frames * channels];
-        for block in frames.chunks_mut(STEPPED_BLOCK_FRAMES * channels) {
+        let mut rendered = vec![0.0f32; frames * channels];
+        for block in rendered.chunks_mut(*block_frames * channels) {
             output.render(block);
         }
-        frames
+        rendered
     }
+}
+
+fn only_stepped() -> ! {
+    panic!("only a stepped engine can be advanced: the device plays by itself");
 }
 
 /// The thread that owns the audio stream.
@@ -205,6 +252,34 @@ mod tests {
     use crate::output::{ChannelMode, RenderMode};
     use crate::Command;
     use std::time::{Duration, Instant};
+
+    /// A stepped engine is made with a rate and a block it can render at,
+    /// and advanced by frames or by seconds: the same frames, on the scene
+    /// layout's channels, a block at a time.
+    #[test]
+    fn a_stepped_engine_has_the_rate_and_block_it_was_given() {
+        let load = || atrium::config::SceneConfig::load("scenes/frog.yaml").expect("reads");
+        std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .expect("repository root");
+        for (sample_rate, block_frames) in
+            [(7_999, 512), (384_001, 512), (48_000, 0), (48_000, 8_193)]
+        {
+            assert!(
+                matches!(
+                    Engine::stepped(load(), sample_rate, block_frames),
+                    Err(EngineError::Audio(_))
+                ),
+                "{sample_rate} Hz in blocks of {block_frames}"
+            );
+        }
+        let engine = Engine::stepped(load(), 16_000, 100).expect("a rate and a block");
+        let channels = engine.frame_channels();
+        assert_eq!(channels, 2, "the frog scene is on headphones");
+        assert_eq!(engine.advance_frames(250).len(), 250 * channels);
+        assert_eq!(engine.advance(0.5).len(), 8_000 * channels);
+        assert_eq!(engine.advance(-1.0).len(), 0);
+        assert_eq!(engine.advance_frames(0).len(), 0);
+    }
 
     /// A probe is the listener's, like a mute: a scene starts whole, the
     /// probe set is the probe read, and undo leaves it alone. At zero volume.

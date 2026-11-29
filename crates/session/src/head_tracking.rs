@@ -4,7 +4,17 @@ use atrium::head_tracking::Tracker;
 
 /// A source of head turns. While one runs, the listener turns with the head,
 /// so the place stays where it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Enum,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum HeadTracker {
     /// Sony WH/WF-1000XM5 or XM6 headphones. The engine starts and stops
@@ -20,7 +30,8 @@ pub enum HeadTracker {
 }
 
 /// What head tracking is doing, so a UI can tell "switched on" from "working".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum HeadTrackingStatus {
     /// No tracker is chosen.
     Off,

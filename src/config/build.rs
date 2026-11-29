@@ -428,7 +428,7 @@ impl SceneConfig {
         for (slot, (id, entity)) in self.sounds.iter().enumerate() {
             let (built, meta) = builder.build_parts(id, entity, slot, &layer_voices, |_| Ok(()))?;
             layer_voices.record(slot as u16, &meta.layers);
-            println!(
+            eprintln!(
                 "  {} → SPL={:.0} dB, amplitude={:.4}, ref_dist={:.2}m, audible={:.2}m",
                 meta.name, meta.spl, built.amplitude, built.ref_dist, built.audible_radius,
             );

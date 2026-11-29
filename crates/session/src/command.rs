@@ -13,6 +13,8 @@
 //! key), never by their voice, which changes when a place is set or an edit is
 //! undone. What each variant does, how it is named in an undo list and
 //! whether it can be undone is decided in one place, `commands/dispatch.rs`.
+//! The JSON Schema of every command comes from this same definition
+//! (`catalog.rs`), so what an agent is told cannot drift from what is read.
 
 use crate::api::Probe;
 use crate::api::{Position, SceneKind, Weather};
@@ -27,7 +29,15 @@ use crate::output::Output;
 /// record (`SceneKindSet`, `LabFaderSet`, `LabSettingSet`): the Kotlin sealed
 /// class would then hold a class that shadows the type its own fields, or its
 /// callers, need.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Enum,
+)]
 #[serde(tag = "command", content = "params")]
 pub enum Command {
     /// Pause the scene, or play it on: its clock, the plan and the weather
@@ -185,6 +195,14 @@ pub enum Command {
     /// Let `tracker` steer the listener, or with `None` stop.
     #[serde(rename = "listener.head_tracker")]
     ListenerHeadTracker { tracker: Option<HeadTracker> },
+    /// Turn the listener's head `yaw_degrees` from the way its body faces,
+    /// as a head tracker does: positive to the left, as the listener's
+    /// heading grows (a tracker's own report has a left turn negative). The
+    /// body does not turn and nothing is saved; the next head turn, or a
+    /// tracker, replaces it. `f64`, because a steady turn run for minutes
+    /// reaches angles an `f32` cannot hold to the precision the ears hear.
+    #[serde(rename = "listener.head")]
+    ListenerHead { yaw_degrees: f64 },
 
     /// Switch to `output`, one of `Engine::outputs`.
     #[serde(rename = "output.select")]
@@ -275,7 +293,17 @@ pub enum Command {
 }
 
 /// A document with a history of its own, as two files open in an editor have.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    uniffi::Enum,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Document {
     /// The scene: its sounds, place, weather, air and listener.
@@ -285,7 +313,7 @@ pub enum Document {
 }
 
 /// What a command did.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 pub struct Outcome {
     /// Whether the command changed its document, or, for an undo or redo,
     /// moved it. Always false for what is never in a document: pausing, a

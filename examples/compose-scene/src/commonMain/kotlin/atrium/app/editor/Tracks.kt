@@ -269,7 +269,7 @@ private fun TrackLanes(
                         }
                         // What the plan has decided, still to come: open clips right of now.
                         for (planned in session.planned) {
-                            if (planned.slot.toInt() != slot) continue
+                            if (planned.sound != sound?.id) continue
                             val left = size.width * along(now + planned.startsIn)
                             val right = (size.width * along(now + planned.startsIn + planned.seconds)).coerceAtLeast(left + 2f)
                             drawRoundRect(
@@ -277,7 +277,7 @@ private fun TrackLanes(
                                 Offset(left, top), Size(right - left, height), CornerRadius(3.dp.toPx()),
                                 style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
                             )
-                            drawTakeName(sound?.takes?.getOrNull(planned.take.toInt())?.name, left, right, top, text, muted)
+                            drawTakeName(sound.takes.getOrNull(planned.take.toInt())?.name, left, right, top, text, muted)
                         }
                     }
                     drawLine(ink.copy(alpha = .5f), Offset(size.width * nowAt, 0f), Offset(size.width * nowAt, size.height), 1.dp.toPx())

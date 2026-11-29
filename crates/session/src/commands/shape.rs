@@ -204,7 +204,9 @@ mod tests {
         assert!(turned.x.abs() < 1e-6 && (turned.y - 1.0).abs() < 1e-6 && turned.z == 0.0);
         telemetry_when(&engine, |telemetry| {
             telemetry.sources.iter().any(|source| {
-                source.slot == 0 && source.facing.x.abs() < 1e-3 && source.facing.y > 0.999
+                source.sound.as_deref() == Some("frogs")
+                    && source.facing.x.abs() < 1e-3
+                    && source.facing.y > 0.999
             })
         });
         assert!(matches!(

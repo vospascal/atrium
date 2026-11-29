@@ -2,10 +2,14 @@
 
 use atrium::head_tracking::Pose;
 
-use super::validate::{direction, point};
+use super::validate::{direction, point, refuse};
 use crate::api::{EngineError, Position};
 use crate::engine::{lock, Engine};
 use crate::head_tracking::{head_trackers, HeadTracker};
+
+/// The largest head turn a command can ask for (degrees): a steady turn of a
+/// few hundred degrees a second for days.
+const MOST_HEAD_DEGREES: f64 = 1e9;
 
 impl Engine {
     /// Move the listener to `position`, facing the way it faced. Every sound
@@ -35,6 +39,27 @@ impl Engine {
         self.play_listener(&mut scene, pose)?;
         scene.document.listener = self.listener_in_file(pose);
         Ok(())
+    }
+
+    /// Turn the head `yaw_degrees` from the way the body faces, as a tracker's
+    /// packet does (`atrium::head_tracking`): the heading is the placement's
+    /// plus the turn, taken round once, and the position is where the
+    /// placement puts the listener. The placement is not changed and no
+    /// document is written: the next turn, a tracker or a move of the listener
+    /// replaces it.
+    pub(super) fn listener_head(&self, yaw_degrees: f64) -> Result<(), EngineError> {
+        if !(yaw_degrees.is_finite() && yaw_degrees.abs() <= MOST_HEAD_DEGREES) {
+            return refuse(format!(
+                "`yaw_degrees` must be a number from -{MOST_HEAD_DEGREES} to {MOST_HEAD_DEGREES}, not {yaw_degrees}"
+            ));
+        }
+        let pose = self.placement.get();
+        let yaw =
+            (pose.yaw as f64 + yaw_degrees.to_radians()).rem_euclid(std::f64::consts::TAU) as f32;
+        self.command(atrium_core::commands::Command::SetListenerPose {
+            position: pose.position,
+            yaw,
+        })
     }
 
     /// Let `tracker` steer the listener, or stop with `None`. Stopping turns
@@ -68,9 +93,61 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::test_support::{quiet, run, stepped, telemetry_when};
+    use crate::engine::test_support::{play_for, quiet, run, stepped, telemetry_when};
     use crate::head_tracking::{HeadTracker, HeadTrackingStatus};
     use crate::{Command, Engine};
+
+    /// A head turn is turned from the body's facing, positive to the left,
+    /// as a tracker turns it: the frog scene faces north, so 90° to the left
+    /// faces west and 90° to the right east, and 450° is 90° again. The scene
+    /// does not change, it is not saved and undo leaves it alone; turning the
+    /// body turns the head's starting point, and a head turn is taken from
+    /// there.
+    #[test]
+    fn a_head_turn_is_from_the_body_and_is_not_in_the_scene() {
+        let engine = stepped("scenes/frog.yaml");
+        quiet(&engine);
+        let facing = |engine: &Engine| {
+            play_for(engine, 0.05);
+            telemetry_when(engine, |_| true).listener_facing
+        };
+        let head = |yaw_degrees: f64| Command::ListenerHead { yaw_degrees };
+        let north = facing(&engine);
+        assert!(north.y > 0.99, "the scene faces north");
+
+        let outcome = run(&engine, head(90.0));
+        assert!(
+            !outcome.changed && outcome.step.is_none(),
+            "not a step of the scene"
+        );
+        let west = facing(&engine);
+        assert!(west.x < -0.99 && west.y.abs() < 1e-3, "{west:?}");
+        run(&engine, head(-90.0));
+        assert!(facing(&engine).x > 0.99, "east");
+        run(&engine, head(450.0));
+        assert!(facing(&engine).x < -0.99, "a full turn more is the same");
+        run(&engine, head(0.0));
+        assert!(
+            facing(&engine).y > 0.99,
+            "no turn faces the way the body does"
+        );
+        assert!(!engine.unsaved(), "a head turn is nothing to save");
+
+        // The body turned to face east: the head turns from there.
+        run(
+            &engine,
+            Command::ListenerFacing {
+                facing: crate::Position {
+                    x: 1.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+            },
+        );
+        run(&engine, head(90.0));
+        assert!(facing(&engine).y > 0.99, "east turned left is north");
+        assert!(engine.unsaved(), "the body's turn is in the scene");
+    }
 
     /// Binds the tracker port, so nothing else may be listening on it:
     /// `cargo test -p atrium-session -- --ignored`.

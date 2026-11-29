@@ -19,8 +19,13 @@ rtrb = "0.3"
 # Commands are plain data: the app, the command line and agents all send the
 # same JSON, and these derives are its one definition.
 serde = { version = "1", features = ["derive"] }
-# Reads a command's parameters for the name of its undo step.
+# Reads a command's parameters for the name of its undo step, and gives the
+# queries' answers as JSON.
 serde_json = "1"
+# The JSON Schema of every command and query, derived from the same types as
+# their serde form, so what an agent is told cannot drift from what is read.
+# 1.2.3 is from 2026-10-12.
+schemars = "1.2.3"
 # Exact: the generated Kotlin depends on this release's FFI layout, and OxiKT
 # 1.4 generates for 0.32.0 only.
 uniffi = "=0.32.0"

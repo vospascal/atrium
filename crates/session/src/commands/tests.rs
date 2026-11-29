@@ -150,6 +150,7 @@ fn examples(sound: &str, layer: &str, take: &str) -> Vec<Command> {
             facing: at(1.0, 0.0, 0.0),
         },
         Command::ListenerHeadTracker { tracker: None },
+        Command::ListenerHead { yaw_degrees: 30.0 },
         Command::OutputSelect {
             output: Output {
                 render_mode: RenderMode::Hrtf,
@@ -252,30 +253,31 @@ fn position(command: &Command) -> usize {
         Command::ListenerPosition { .. } => 27,
         Command::ListenerFacing { .. } => 28,
         Command::ListenerHeadTracker { .. } => 29,
-        Command::OutputSelect { .. } => 30,
-        Command::OutputVolume { .. } => 31,
-        Command::OutputProbe { .. } => 32,
-        Command::AuditionPreset { .. } => 33,
-        Command::AuditionTake { .. } => 34,
-        Command::LabOpenRecording { .. } => 35,
-        Command::LabGeneratorRun { .. } => 36,
-        Command::LabMarkPassage { .. } => 37,
-        Command::LabPlay { .. } => 38,
-        Command::LabLooping { .. } => 39,
-        Command::LabReplay => 40,
-        Command::LabHear { .. } => 41,
-        Command::LabFaderSet { .. } => 42,
-        Command::LabSettingSet { .. } => 43,
-        Command::LabRunFreely { .. } => 44,
-        Command::LabMatchLevels => 45,
-        Command::LabHoldLevelMatch { .. } => 46,
-        Command::LabPinNote { .. } => 47,
-        Command::LabQuestion { .. } => 48,
-        Command::LabVerdict { .. } => 49,
-        Command::LabSave => 50,
-        Command::LabReopen => 51,
-        Command::EditUndo { .. } => 52,
-        Command::EditRedo { .. } => 53,
+        Command::ListenerHead { .. } => 30,
+        Command::OutputSelect { .. } => 31,
+        Command::OutputVolume { .. } => 32,
+        Command::OutputProbe { .. } => 33,
+        Command::AuditionPreset { .. } => 34,
+        Command::AuditionTake { .. } => 35,
+        Command::LabOpenRecording { .. } => 36,
+        Command::LabGeneratorRun { .. } => 37,
+        Command::LabMarkPassage { .. } => 38,
+        Command::LabPlay { .. } => 39,
+        Command::LabLooping { .. } => 40,
+        Command::LabReplay => 41,
+        Command::LabHear { .. } => 42,
+        Command::LabFaderSet { .. } => 43,
+        Command::LabSettingSet { .. } => 44,
+        Command::LabRunFreely { .. } => 45,
+        Command::LabMatchLevels => 46,
+        Command::LabHoldLevelMatch { .. } => 47,
+        Command::LabPinNote { .. } => 48,
+        Command::LabQuestion { .. } => 49,
+        Command::LabVerdict { .. } => 50,
+        Command::LabSave => 51,
+        Command::LabReopen => 52,
+        Command::EditUndo { .. } => 53,
+        Command::EditRedo { .. } => 54,
         // Not part of the app's surface: it exists to panic.
         Command::TestPanic { .. } => usize::MAX,
     }
@@ -285,6 +287,33 @@ fn scratch(name: &str) -> String {
     let directory = std::env::temp_dir().join(format!("atrium-commands-{}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("scratch directory");
     directory.join(name).to_str().expect("a path").to_owned()
+}
+
+/// The list `atrium-cli commands` prints holds exactly the commands the
+/// examples hold. The examples are checked against `Command` by a `match`
+/// with no catch-all, so a command added without being listed fails to
+/// compile there and, if it were somehow left out of the schema the list is
+/// made from, fails here.
+#[test]
+fn every_command_is_listed_and_nothing_else() {
+    let mut known: Vec<String> = examples("frogs", "body", "croak")
+        .iter()
+        .filter(|command| position(command) != usize::MAX)
+        .map(|command| {
+            serde_json::to_value(command).expect("a command is JSON")["command"]
+                .as_str()
+                .expect("an id")
+                .to_owned()
+        })
+        .collect();
+    let mut listed: Vec<String> = crate::list_commands()
+        .into_iter()
+        .map(|command| command.id)
+        .filter(|id| id != "test.panic")
+        .collect();
+    known.sort_unstable();
+    listed.sort_unstable();
+    assert_eq!(listed, known);
 }
 
 #[test]
@@ -326,7 +355,7 @@ fn every_command_round_trips_through_json_with_its_own_id() {
     unique.sort();
     unique.dedup();
     assert_eq!(unique.len(), ids.len(), "ids are unique: {ids:?}");
-    assert_eq!(ids.len(), 54);
+    assert_eq!(ids.len(), 55);
 
     assert_eq!(
         serde_json::to_string(&Command::SoundLevel {
@@ -1367,6 +1396,19 @@ fn hostile(command: &Command) -> Vec<Command> {
             // A tracker that this platform lacks would be refused; none is
             // started, because the port is a machine's, not a test's.
             all.push(Command::ListenerHeadTracker { tracker: None });
+        }
+        Command::ListenerHead { .. } => {
+            all.extend(
+                NUMBERS
+                    .iter()
+                    .map(|&number| Command::ListenerHead {
+                        yaw_degrees: f64::from(number),
+                    })
+                    .chain(
+                        [f64::NAN, f64::INFINITY, f64::MAX, f64::MIN, 1e10, -1e10]
+                            .map(|yaw_degrees| Command::ListenerHead { yaw_degrees }),
+                    ),
+            );
         }
         Command::OutputVolume { .. } => {
             all.extend(numbers(&|volume| Command::OutputVolume { volume }))

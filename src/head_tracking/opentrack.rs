@@ -113,7 +113,7 @@ pub(super) fn spawn(
 ) -> std::io::Result<OpenTrackListener> {
     let socket = UdpSocket::bind(("127.0.0.1", port))?;
     socket.set_read_timeout(Some(STOP_CHECK_INTERVAL))?;
-    println!("Head tracking: listening for OpenTrack UDP on 127.0.0.1:{port}");
+    eprintln!("Head tracking: listening for OpenTrack UDP on 127.0.0.1:{port}");
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_requested = stop.clone();
@@ -133,7 +133,7 @@ pub(super) fn spawn(
                             continue;
                         };
                         if last_packet.is_none() {
-                            println!("Head tracking: receiving");
+                            eprintln!("Head tracking: receiving");
                         }
                         last_packet = Some(Instant::now());
                         receiving_now.store(true, Ordering::Relaxed);
@@ -159,7 +159,7 @@ pub(super) fn spawn(
                         if silent {
                             last_packet = None;
                             receiving_now.store(false, Ordering::Relaxed);
-                            println!("Head tracking: no packets for 2 s, holding last pose");
+                            eprintln!("Head tracking: no packets for 2 s, holding last pose");
                         }
                     }
                     Err(error) => {

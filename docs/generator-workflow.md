@@ -89,21 +89,21 @@ three-round detours.
 
 The lab is built from tools, each needing the one before:
 
-1. **The offline renderer** (`render`, built 2026-11-22): a scene to a WAV file
+1. **The offline renderer** (`atrium-cli run … --render`, built 2026-11-22 as `render`): a scene to a WAV file
    through the real render path, faster than real time and the same file for the
    same seed, with a sidecar saying how it was made. A version of a generator is
    heard and measured in place (step 4) from these files, and two versions are
    compared from two files of the same seed. `--probe` keeps one part of the render
    alone (the ambient field a wind makes, say), `--weather-speed` runs a storm past in a minute. See
    [run.md](../run.md#render-a-scene-to-a-file).
-2. **The analyser** (`analyse`, built 2026-11-22): the same measures for a reference
+2. **The analyser** (`atrium-cli analyse`, built 2026-11-22): the same measures for a reference
    recording and for a render, reading the render's sidecar to give levels in dB SPL. A
    JSON report for the comparison, a one-screen summary and a picture, made to be read
    by someone who cannot listen. Level (LAeq, LCeq, the gated level, LAFmax, L10-L90),
    colour (third octaves), texture (McDermott and Simoncelli's statistics), onsets and
    space (IACC, width, envelope coherence, ILD, ITD). See
    [run.md](../run.md#analyse-a-file) and `crates/analysis/README.md`.
-3. **The comparison** (`analyse --compare`, built 2026-11-22): a reference against one or
+3. **The comparison** (`atrium-cli analyse --compare`, built 2026-11-22): a reference against one or
    more other files, audio or report JSON, a stretch of each with `file@from-to`. Level
    shape, colour relative to Leq (band differences, tilt, centroid), texture per statistic
    class by McDermott and Simoncelli's own SNR with a floor for what chance alone gives,
@@ -128,9 +128,9 @@ The lab is built from tools, each needing the one before:
 - Listening samples of thunder:
   `THUNDER_OUT=target/thunder-samples cargo test --release --lib write_listening_samples`.
 - The generators: `src/synth/`. Their presets: `sources/`.
-- A scene to a file: `cargo run --release --bin render -- <scene.yaml>`; the code is
-  `src/offline/`.
-- A file measured: `cargo run --release --bin analyse -- <file> --picture`; the code is
-  `crates/analysis/`.
-- Files compared: `cargo run --release --bin analyse -- --compare <reference> <other>... --picture`;
+- A scene to a file: `cargo run --release -p atrium-cli -- run <scene.yaml> --seconds 30 --render`;
+  the code is `crates/cli/` and `src/offline/`.
+- A file measured: `cargo run --release -p atrium-cli -- analyse <file> --picture`; the code is
+  `crates/analysis/` and `crates/cli/src/analyse.rs`.
+- Files compared: `cargo run --release -p atrium-cli -- analyse --compare <reference> <other>... --picture`;
   the code is `crates/analysis/src/compare/`.

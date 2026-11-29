@@ -149,7 +149,7 @@ internal fun inksFor(scene: SceneFile, description: SceneDescription?, telemetry
     }
     val listener = description.listener
     return description.sources.map { built ->
-        val live = telemetry?.sources?.firstOrNull { it.slot == built.slot }
+        val live = telemetry?.sources?.firstOrNull { it.sound == built.id }
         val at = live?.position ?: built.position
         val offset = Point(at.x - listener.x, at.y - listener.y, at.z - listener.z)
         val strength = when {

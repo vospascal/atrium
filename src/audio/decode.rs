@@ -53,7 +53,7 @@ pub fn decode_file(path: &Path) -> Result<AudioBuffer, Box<dyn std::error::Error
 
     let spectral_profile = spectral_profile::compute_profile(&all_samples, sample_rate);
 
-    println!(
+    eprintln!(
         "Decoded {}: {} samples, {}Hz, {}ch → mono (RMS: {:.4})",
         path.display(),
         all_samples.len(),

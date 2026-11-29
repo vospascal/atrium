@@ -169,7 +169,6 @@ impl Engine {
 mod tests {
     use crate::api::{Bout, EngineError, Gap};
     use crate::engine::test_support::{quiet, run, stepped, telemetry_when};
-    use crate::engine::AUDITION_SLOT;
     use crate::Command;
     use atrium::config::SceneConfig;
 
@@ -269,7 +268,7 @@ mod tests {
             telemetry
                 .sources
                 .iter()
-                .any(|source| source.slot == 0 && source.muted)
+                .any(|source| source.sound.as_deref() == Some("frogs") && source.muted)
         });
         run(&engine, gap("frogs", 1.0, 2.04));
         assert_eq!(
@@ -369,7 +368,7 @@ mod tests {
             telemetry
                 .sources
                 .iter()
-                .any(|source| source.slot as usize == AUDITION_SLOT && source.take == Some(0))
+                .any(|source| source.sound.is_none() && source.take == Some(0))
         });
         assert_eq!(
             engine.scene().sources.len(),

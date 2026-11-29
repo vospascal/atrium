@@ -7,14 +7,10 @@ use atrium_core::commands::Command;
 use atrium_core::speaker::{channel_name, RenderMode};
 use atrium_core::types::Vec3;
 
-use super::settings::{Output, RenderSettings};
+use super::settings::{RenderFacts, RenderSettings};
 use super::statistics::ChannelStatistics;
 use crate::audio::stepped_output::SteppedOutput;
 use crate::config::SceneConfig;
-
-/// The session seed of a scene that names none, rendered without `--seed`.
-/// A playing scene without one takes the time of day; a render must not.
-const DEFAULT_SEED: u64 = 1;
 
 /// Commands waiting for the next block: at most a head turn and a probe.
 const COMMAND_CAPACITY: usize = 16;
@@ -24,33 +20,21 @@ pub struct Rendering {
     output: SteppedOutput,
     commands: rtrb::Producer<Command>,
     settings: RenderSettings,
-    seed: u64,
-    layout: String,
-    render_mode: RenderMode,
+    facts: RenderFacts,
     /// Where the scene puts the listener and which way it faces; a head
     /// turn turns from here.
     listener_position: Vec3,
     listener_yaw: f32,
-    full_scale_db_spl: f64,
 }
 
 impl Rendering {
     /// Build `scene` for `settings` and prepare it as the output device
     /// does when it opens: its rate, its channels, its pipelines.
     pub fn prepare(
-        mut scene: SceneConfig,
+        scene: SceneConfig,
         settings: &RenderSettings,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        settings.check()?;
-        match settings.output {
-            Output::Scene => {}
-            Output::Headphones => scene = scene.for_headphones(),
-            Output::Mode(mode) => scene.speakers.render_mode = mode.as_str().to_owned(),
-        }
-        let seed = settings.seed.or(scene.seed).unwrap_or(DEFAULT_SEED);
-        scene.seed = Some(seed);
-        let full_scale_db_spl = scene.normalization.full_scale_db_spl();
-        let layout = scene.speakers.layout.clone();
+        let (scene, mut facts) = settings.prepare_scene(scene)?;
 
         let built = scene.build_stepped()?;
         let audio = built.scene;
@@ -72,11 +56,9 @@ impl Rendering {
             built.planner.seek(settings.start);
         }
         let (commands, commands_out) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
-        let (render_mode, listener_position, listener_yaw) = (
-            audio.active_pipeline,
-            audio.listener.position,
-            audio.listener.yaw,
-        );
+        // The built scene has the last word on its mode.
+        facts.render_mode = audio.active_pipeline;
+        let (listener_position, listener_yaw) = (audio.listener.position, audio.listener.yaw);
         // On a device with the layout's channels, as the output device is.
         let output = SteppedOutput::new(
             audio,
@@ -85,26 +67,23 @@ impl Rendering {
             settings.sample_rate,
         );
         Ok(Self {
-            render_mode,
+            facts,
             listener_position,
             listener_yaw,
             output,
             commands,
             settings: settings.clone(),
-            seed,
-            layout,
-            full_scale_db_spl,
         })
     }
 
     /// The session seed the render follows.
     pub fn seed(&self) -> u64 {
-        self.seed
+        self.facts.seed
     }
 
     /// The render mode it is rendered in.
     pub fn render_mode(&self) -> RenderMode {
-        self.render_mode
+        self.facts.render_mode
     }
 
     /// Render every block, as the audio callback would: what is due handed
@@ -150,17 +129,7 @@ impl Rendering {
             rendered += frames_now;
         }
 
-        Rendered {
-            statistics: ChannelStatistics::of(&frames, channels),
-            frames,
-            channels,
-            seed: self.seed,
-            layout: self.layout,
-            render_mode: self.render_mode,
-            settings: self.settings,
-            gain_decibels: 0.0,
-            full_scale_db_spl: self.full_scale_db_spl,
-        }
+        Rendered::new(frames, channels, self.facts, self.settings)
     }
 
     fn command(&mut self, command: Command) {
@@ -176,19 +145,35 @@ impl Rendering {
 pub struct Rendered {
     frames: Vec<f32>,
     channels: usize,
-    seed: u64,
-    layout: String,
-    render_mode: RenderMode,
+    facts: RenderFacts,
     settings: RenderSettings,
     statistics: Vec<ChannelStatistics>,
     /// What [`Rendered::normalise`] raised the frames by (dB); 0 as the
     /// engine rendered them.
     gain_decibels: f64,
-    /// The engine's calibration: see [`Rendered::full_scale_db_spl`].
-    full_scale_db_spl: f64,
 }
 
 impl Rendered {
+    /// A render of `facts`, made with `settings`: `frames`, interleaved over
+    /// `channels`, as the engine rendered them. [`Rendering`] makes them
+    /// itself; a session stepped by hand, as the command line steps one, hands
+    /// over the frames it advanced.
+    pub fn new(
+        frames: Vec<f32>,
+        channels: usize,
+        facts: RenderFacts,
+        settings: RenderSettings,
+    ) -> Self {
+        Self {
+            statistics: ChannelStatistics::of(&frames, channels),
+            frames,
+            channels,
+            facts,
+            settings,
+            gain_decibels: 0.0,
+        }
+    }
+
     /// Raise (or lower) every channel by one gain so the loudest sample of
     /// the whole render peaks at `peak_decibels` dBFS. One gain for all
     /// channels keeps the balance between them, so where a sound sits is
@@ -219,7 +204,7 @@ impl Rendered {
     /// scene's `spl_reference` is rendered at RMS `target_rms`. The analyser
     /// reads levels in dB SPL from it.
     pub fn full_scale_db_spl(&self) -> f64 {
-        self.full_scale_db_spl
+        self.facts.full_scale_db_spl
     }
 
     /// Interleaved frames, every channel of the layout.
@@ -241,16 +226,16 @@ impl Rendered {
     }
 
     pub fn seed(&self) -> u64 {
-        self.seed
+        self.facts.seed
     }
 
     /// The speaker layout as the scene names it: `stereo`, `quad` or `5.1`.
     pub fn layout(&self) -> &str {
-        &self.layout
+        &self.facts.layout
     }
 
     pub fn render_mode(&self) -> RenderMode {
-        self.render_mode
+        self.facts.render_mode
     }
 
     pub fn settings(&self) -> &RenderSettings {

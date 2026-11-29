@@ -135,8 +135,8 @@ class BottomPanelPictureTest {
         // Two voices: a bird that sings in phrases, and a stream that runs throughout.
         var now = 0.0
         while (now < seconds) {
-            val bird = if (phraseAt(now) != null) SourceTelemetry(2u, Position(3f, 4f, 1f), 0f, false, Position(1f, 0f, 0f), null, (now / 12).toInt().mod(3).toUByte()) else null
-            val stream = SourceTelemetry(0u, Position(-6f, 2f, 0f), 0f, false, Position(1f, 0f, 0f), null, 0u)
+            val bird = if (phraseAt(now) != null) SourceTelemetry("bird", 2u, Position(3f, 4f, 1f), 0f, false, Position(1f, 0f, 0f), null, (now / 12).toInt().mod(3).toUByte()) else null
+            val stream = SourceTelemetry("stream", 0u, Position(-6f, 2f, 0f), 0f, false, Position(1f, 0f, 0f), null, 0u)
             session.tracks.record(now, listOfNotNull(stream, bird))
             now += 1.0 / 30
         }

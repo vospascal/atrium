@@ -11,8 +11,9 @@ use crate::engine::Engine;
 
 /// What a command does to the session, which decides where `execute` keeps
 /// it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandKind {
     /// Changes the scene document: kept in the scene's history when it
     /// changed something.
     Edit,
@@ -47,7 +48,7 @@ pub(super) type Body = Box<dyn FnOnce(&Engine) -> Result<Reported, EngineError>>
 /// and what it does.
 pub(super) struct Dispatch {
     pub(super) label: &'static str,
-    pub(super) kind: Kind,
+    pub(super) kind: CommandKind,
     pub(super) body: Body,
 }
 
@@ -55,7 +56,7 @@ impl Dispatch {
     /// A command whose body reports nothing but success.
     fn of(
         label: &'static str,
-        kind: Kind,
+        kind: CommandKind,
         body: impl FnOnce(&Engine) -> Result<(), EngineError> + 'static,
     ) -> Self {
         Self {
@@ -68,7 +69,7 @@ impl Dispatch {
     /// A command that creates a sound and gives its id.
     fn creating(
         label: &'static str,
-        kind: Kind,
+        kind: CommandKind,
         body: impl FnOnce(&Engine) -> Result<String, EngineError> + 'static,
     ) -> Self {
         Self {
@@ -86,7 +87,7 @@ impl Dispatch {
 
 /// Resolve `command`.
 pub(super) fn dispatch(command: Command) -> Dispatch {
-    use Kind::{Edit, File, LabEdit, Listener, Travel};
+    use CommandKind::{Edit, File, LabEdit, Listener, Travel};
     match command {
         Command::TransportPause { paused } => Dispatch::of("Pause", Listener, move |engine| {
             engine.transport_pause(paused)
@@ -238,6 +239,11 @@ pub(super) fn dispatch(command: Command) -> Dispatch {
         Command::ListenerHeadTracker { tracker } => {
             Dispatch::of("Head tracker", Listener, move |engine| {
                 engine.listener_head_tracker(tracker)
+            })
+        }
+        Command::ListenerHead { yaw_degrees } => {
+            Dispatch::of("Head turn", Listener, move |engine| {
+                engine.listener_head(yaw_degrees)
             })
         }
 

@@ -23,7 +23,10 @@ Kotlin can reach is declared here:
   `loudness()`, `latest_telemetry()`, `analysis()`, `analysis_scale()`, `history(document)`,
   `unsaved()`, and the lab's `lab_state()`, `lab_recording()` and `lab_run()`. And one **does**:
   `execute(command)`, with `execute_merged(command, gesture)` for a drag. Every action on a
-  session is a `Command`, below.
+  session is a `Command`, below. Rust only (not UniFFI; the app calls the typed methods):
+  `Engine::query(Query)` answers any query as JSON, `list_commands()` and `list_queries()` list
+  every command and query with the JSON Schema of its parameters, and `Engine::stepped`,
+  `advance` and `advance_frames` run a session with no sound device (below).
 - The `Command` enum and what it answers with, `Outcome`; the records it carries and returns:
   `Position`, `SceneDescription`, `SceneFile` (which says whether the
   editor wrote it), `Output`, `Telemetry`, `AnalysisColumn`, `AnalysisScale`, and the lab's
@@ -43,6 +46,8 @@ the undo step the command was recorded in, and the id of a sound it created.
 
 ```text
 src/command.rs        Command, Document, Outcome: the public contract
+src/query.rs          Query: the JSON index of the read-only methods, and Engine::query
+src/catalog.rs        list_commands, list_queries: ids, docs and parameters' JSON Schema
 src/commands/         private; what a command means
   execute.rs          around a body: checks, history, a panic put back, the outcome
   dispatch.rs         the one exhaustive match: name in an undo list, kind, body
@@ -92,14 +97,18 @@ runs Cargo itself. There is nothing to build here by hand.
 
 ## Decisions that look wrong and are right
 
-- **The engine can run with no sound device, and that is how its tests run.** `Engine::stepped(path,
-  sample_rate)` and `Engine::advance(seconds)` are Rust only (a plain `impl`, not exported:
-  nothing in the app asks for samples). A stepped engine is built with `build_stepped`, so its
+- **The engine can run with no sound device, and that is how its tests and `atrium-cli` run.**
+  `Engine::stepped(document, sample_rate, block_frames)` takes a scene file already read and
+  prepared by the caller (headphones, a mode, a seed: `atrium::offline::RenderSettings::prepare_scene`
+  is the one place that does it), and `Engine::advance(seconds)` and `advance_frames(frames)` are
+  Rust only (a plain `impl`, not exported: nothing in the app asks for samples). The block is the
+  caller's, 1 to 8192 frames, as `render --block` was. A stepped engine is built with `build_stepped`, so its
   plan has no thread, and played by `atrium::audio::stepped_output::SteppedOutput`, which
   renders a block as the cpal callback does (plan handed over, commands drained, scene
   rendered). It has the scene layout's channels, and what it renders is what
   `atrium::offline::Rendering` renders for the same scene and seed, bit for bit (a test holds
-  it to that). How the output is driven (`Driving`) is chosen once and kept when a new place
+  it to that, and `atrium-cli run --render` writes the same file `render` did, hash for hash:
+  `crates/cli/README.md`). How the output is driven (`Driving`) is chosen once and kept when a new place
   builds the scene again. Time stands still between `advance` calls, so a test moves it on
   instead of sleeping, and a stepped engine renders at the speed the machine allows. Two
   consequences: only `advance` empties the edit ring, so the ring is sized for the worst one
@@ -126,9 +135,12 @@ runs Cargo itself. There is nothing to build here by hand.
   class does not shadow a type its own fields use (`SceneKindSet`, `LabFaderSet`, `LabSettingSet`).
 - **Commands name a sound by its id, never by its voice.** A voice (`slot`) changes when a new
   place builds the scene again, when an undo brings a sound back, and when a sound is removed
-  and another added; the id is the scene file's key and stays. Telemetry and the queries
-  (`loudness`'s `only`, `planned`) still speak in voices, because that is what the audio thread
-  knows; `scene()` maps one to the other. Takes are named too (`take.chance`, `audition.take`),
+  and another added; the id is the scene file's key and stays. The queries name a sound by id
+  too: `loudness`'s `only` takes one (and refuses one the scene does not have), `planned`'s
+  takes carry `sound`, and telemetry's sources carry `sound`, with none for a voice that is not
+  one of the scene's, the audition's. Telemetry keeps `slot` beside it for the one thing that is
+  about voices and not sounds: the app's tracks panel draws a lane for each of the engine's 16
+  voices, the audition voice among them. Takes are named too (`take.chance`, `audition.take`),
   since a take's name is the key the scene file keeps its chance under.
 - **A refusal is an error that says what to fix, not a quiet `Ok`.** Before, a level that was not
   a number, a colour that was not `#rrggbb` or a sound that was not there did nothing and
@@ -266,8 +278,8 @@ runs Cargo itself. There is nothing to build here by hand.
   file is replaced. The rule is in the engine, not only in the app, so no screen can break it.
 - **Each sound in `scene()` carries the voice it plays from.** The list is the scene's sounds,
   not the engine's 16 voices. Once a sound is removed and another added, the third entry is no
-  longer in the third voice, so the app matches telemetry by `slot` and never by place in the
-  list. `sound.add` takes the lowest free voice, which is why a removed sound's voice and id
+  longer in the third voice, so the app matches telemetry by `sound` (the id) and never by place
+  in the list. `sound.add` takes the lowest free voice, which is why a removed sound's voice and id
   are reused.
 - **A sound keeps the facing it was turned to.** Before 2026-11-20 a still sound always faced
   east and an orbiting one faced its centre; nothing could turn either. `SetSourceFacing` sets
@@ -415,8 +427,10 @@ runs Cargo itself. There is nothing to build here by hand.
 - **The lab's undo covers only the mixer.** A setting, a passage, a note, the question and the
   verdict are not in it (they never were). The lab's other commands are `Listener` kind, and a
   fuller lab version would need each setting's effect (a rebuilt voice) replayed on undo.
-- **The queries still speak in voices.** `loudness`'s `only` takes a voice, and `planned` and
-  telemetry report them: that is what the audio thread knows. Only commands name sounds by id.
+- **`SourceTelemetry` and `SourceDescription` still carry the voice (`slot`).** The app keys its
+  map markers, drag state and track lanes by it, and no command or query takes one any more.
+  Keying those by id is a Kotlin refactor with no engine consumer; once it is done the field can
+  go.
 - **An undo or an edit whose restore fails half way leaves the scene between versions.** A full
   command ring in the middle of a restore is the cause; the ring is large enough that a person
   cannot reach it, but the history has moved when it happens. The error is returned.
@@ -424,8 +438,8 @@ runs Cargo itself. There is nothing to build here by hand.
   parameter made hostile (not a number, enormous, negative, empty or endless text, an unknown
   sound) to the frog scene (binaural) and Calm 2 (layers), not every combination and not every
   render mode. It found the coincident-source panic; a combination might find another.
-- **There is no `Query` enum and no JSON schema yet.** Phase 4 of `docs/command-layer-plan.md`
-  brings both with their consumer, the command line.
+- **The queries' answers have no JSON Schema.** `list_queries()` describes what a query takes;
+  what it answers is the record's own serde form (`Engine::query`), which has no schema yet.
 - **Scene paths resolve against the working directory**, as they do for the engine binary. The
   desktop Gradle `run` task sets the working directory to the repository root. An iOS host app
   would have to bundle `scenes/`, `environments/`, `sources/`, `assets/` and the HRTF set, and
@@ -491,3 +505,39 @@ runs Cargo itself. There is nothing to build here by hand.
 - **The head turns, the listener's position does not.** A tracker sends the scene's own listener
   position with every heading. Once the app can move the listener, the two have to be combined.
 - **The WebSocket server is still in the engine binary** for `web/`. This crate does not use it.
+
+## Queries and the catalog
+
+`Query` (`query.rs`) is the JSON index of the read-only methods: one variant per method, ids
+dotted like the commands (`scene.describe`, `transport.planned`, `weather.conditions`,
+`loudness.map`, `analysis.columns`, `lab.state`), `Engine::query(query)` a thin exhaustive
+`match` that calls the typed method and gives its record as JSON. It is Rust only: Kotlin keeps
+calling the typed methods, and the records those return derive `serde::Serialize` for it.
+
+`list_commands()` and `list_queries()` (`catalog.rs`) say what each takes. Nothing in them is a
+table kept by hand: ids, documentation and parameters are read from the JSON Schema `schemars`
+derives from `Command` and `Query`, the same types serde reads and `execute` matches on, so
+a variant added is listed the moment it compiles; the label and the kind of a command come from
+`dispatch.rs`, asked about an example of the command built from its own schema and not run.
+Tests hold it: every command the examples table lists (itself checked by an exhaustive `match`)
+is listed and nothing else, every id is a command's or a query's once, every example reads back
+as its own command, and every query is answered by an engine.
+
+Decisions that look wrong and are right:
+
+- **A query is never named for a command's id.** `scene.weather` is the command that sets the
+  weather, so the query that reads it is `weather.describe`; `scene.weather_speed` and
+  `weather.speed`, `output.probe` and `output.heard`. `atrium-cli describe <id>` must name one
+  thing, and a test holds the ids apart.
+- **`listener.head` takes degrees as an `f64`.** A steady turn of 45° a second reaches 27 000°
+  after ten minutes, and the render that `--turn` replaced added the turn to the heading in
+  `f64` and rounded once to `f32`. A command that carried `f32` degrees would round twice and
+  not give the same file. It is positive to the left, as the listener's heading grows; a
+  tracker's own report has a left turn negative.
+- **`transport.seek` is still `f32` seconds.** The app's playhead is; `--start 3600.1` is
+  therefore held to the nearest 0.24 ms, where the `render` it replaced held it exactly. Whole
+  seconds, and anything a few minutes in, are exact.
+- **A unit command takes `{}` for no parameters in the JSON of an agent only because the
+  command line forgives it.** serde reads a unit variant with `params` absent or `null`, not `{}`;
+  `atrium-cli` retries without an empty `params`, so the form an agent is likely to write works
+  where it can.

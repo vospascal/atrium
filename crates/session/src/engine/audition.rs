@@ -66,12 +66,9 @@ mod tests {
         let engine = stepped(&path);
         let _ = std::fs::remove_file(&path);
         quiet(&engine);
-        let last_is_planned = || {
-            engine
-                .planned(60.0)
-                .iter()
-                .any(|take| take.slot as usize == AUDITION_SLOT)
-        };
+        // The robin that plays from the last voice, the audition voice's.
+        let last = format!("{id}-{}", atrium_core::telemetry::MAX_SOURCES);
+        let last_is_planned = || engine.planned(60.0).iter().any(|take| take.sound == last);
         let mut waited = 0.0;
         while !last_is_planned() {
             assert!(waited < 5.0, "the last robin was never planned");
@@ -132,9 +129,11 @@ mod tests {
             for _ in 0..blocks {
                 play_for(&engine, BLOCK_FRAMES as f64 / SAMPLE_RATE as f64);
                 if let Some(telemetry) = engine.latest_telemetry() {
-                    if telemetry.sources.iter().any(|source| {
-                        source.slot as usize == AUDITION_SLOT && source.take.is_some()
-                    }) {
+                    if telemetry
+                        .sources
+                        .iter()
+                        .any(|source| source.sound.is_none() && source.take.is_some())
+                    {
                         return true;
                     }
                 }

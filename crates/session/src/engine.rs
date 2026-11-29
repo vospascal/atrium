@@ -62,6 +62,12 @@ const TELEMETRY_CAPACITY: usize = 4;
 /// empties the ring only when it is advanced, so anything smaller would
 /// refuse that undo there as it would on a device whose thread had stalled.
 const EDIT_CAPACITY: usize = 2 * MAX_SOURCES + 1;
+/// The rates a stepped engine renders at (Hz).
+const MIN_SAMPLE_RATE: u32 = 8_000;
+const MAX_SAMPLE_RATE: u32 = 384_000;
+/// The largest block a stepped engine renders in one call (frames): the
+/// audio buffers are reserved for callbacks up to this size.
+const MAX_BLOCK_FRAMES: usize = 8192;
 /// The voice an auditioned preset plays from: the last one, so a scene's own
 /// sounds, which fill voices from the first, reach it last.
 pub(crate) const AUDITION_SLOT: usize = MAX_SOURCES - 1;
@@ -152,19 +158,38 @@ impl Engine {
 }
 
 impl Engine {
-    /// Load the scene at `scene_path` and play it with no sound device: time
-    /// stands still until [`Engine::advance`] renders some, at `sample_rate`
-    /// Hz, on the scene layout's channels. What is rendered is what the device
-    /// would play, sample for sample. Rust only: the app plays on the device.
-    pub fn stepped(scene_path: String, sample_rate: u32) -> Result<Arc<Self>, EngineError> {
-        if sample_rate == 0 {
-            return Err(EngineError::Audio(
-                "a stepped output needs a sample rate".into(),
-            ));
+    /// Play `document`, a scene file already read and prepared by the caller
+    /// (its output, its seed), with no sound device: time stands still until
+    /// [`Engine::advance`] renders some, at `sample_rate` Hz in blocks of
+    /// `block_frames`, on the scene layout's channels. What is rendered is what
+    /// the device would play, sample for sample. Rust only: the app plays on
+    /// the device.
+    ///
+    /// A rate from 8000 to 384000 Hz and a block of 1 to 8192 frames are
+    /// accepted: the engine's buffers are reserved for callbacks up to that
+    /// size before audio runs.
+    pub fn stepped(
+        document: SceneConfig,
+        sample_rate: u32,
+        block_frames: usize,
+    ) -> Result<Arc<Self>, EngineError> {
+        if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) {
+            return Err(EngineError::Audio(format!(
+                "sample rate must be {MIN_SAMPLE_RATE} to {MAX_SAMPLE_RATE} Hz, not {sample_rate}"
+            )));
         }
-        let document = SceneConfig::load(&scene_path)
-            .map_err(|error| EngineError::Scene(error.to_string()))?;
-        Self::start(document, Driving::Stepped { sample_rate })
+        if !(1..=MAX_BLOCK_FRAMES).contains(&block_frames) {
+            return Err(EngineError::Audio(format!(
+                "block must be 1 to {MAX_BLOCK_FRAMES} frames, not {block_frames}"
+            )));
+        }
+        Self::start(
+            document,
+            Driving::Stepped {
+                sample_rate,
+                block_frames,
+            },
+        )
     }
 
     /// Build `document` and start playing it, driven as `driving` says.
@@ -298,7 +323,10 @@ impl Playing {
                     device_channels,
                 )
             }
-            Driving::Stepped { sample_rate } => {
+            Driving::Stepped {
+                sample_rate,
+                block_frames,
+            } => {
                 let output = Box::new(SteppedOutput::new(
                     built.scene,
                     planner.clone(),
@@ -310,6 +338,7 @@ impl Playing {
                     RunningOutput::Stepped {
                         output,
                         sample_rate,
+                        block_frames,
                     },
                     sample_rate,
                     device_channels,
