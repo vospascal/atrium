@@ -80,6 +80,7 @@ pub fn comparison_summary(comparison: &Comparison) -> String {
     write_movement(&mut text, comparison);
     write_foreground(&mut text, comparison);
     write_over_time(&mut text, comparison);
+    super::long_span::write(&mut text, others, &|other| other.long_span.as_ref());
     text
 }
 
@@ -102,12 +103,12 @@ type CurveRow = (Vec<Option<f64>>, Vec<Option<f64>>);
 
 /// One measure: the reference's value, and each file's with its difference.
 /// A trailing `*` marks a difference beyond its just-noticeable difference.
-pub(super) fn row(
+pub(super) fn row<T>(
     text: &mut String,
     group: &str,
     measure: &str,
-    others: &[Differences],
-    value: &dyn Fn(&Differences) -> Option<(Difference, bool)>,
+    others: &[T],
+    value: &dyn Fn(&T) -> Option<(Difference, bool)>,
     digits: usize,
 ) {
     let reference = others

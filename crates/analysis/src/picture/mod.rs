@@ -11,6 +11,7 @@
 //! - `curves`: the other panels
 //! - `comparison`: the comparison's picture, its overlays on `axes`
 //! - `cut`: the cut's picture
+//! - `long_span`: the long span's picture
 
 mod axes;
 mod canvas;
@@ -18,10 +19,12 @@ mod comparison;
 mod curves;
 mod cut;
 mod font;
+mod long_span;
 mod spectrogram;
 
 pub use comparison::comparison_picture;
 pub use cut::cut_picture;
+pub use long_span::long_span_picture;
 
 use canvas::{Canvas, BLACK, CHARACTER_WIDTH, LINE_HEIGHT, MUTED, WHITE};
 use spectrogram::{colour, grid, RANGE_DECIBELS};

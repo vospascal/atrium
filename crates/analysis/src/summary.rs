@@ -147,6 +147,9 @@ pub fn summary(heading: &str, report: &Report) -> String {
     write_space(&mut text, report);
     write_movement(&mut text, report);
     write_foreground(&mut text, report);
+    if let Some(long_span) = &report.long_span {
+        crate::long_span::write_summary(&mut text, long_span);
+    }
     write_strip(&mut text, report);
     text
 }

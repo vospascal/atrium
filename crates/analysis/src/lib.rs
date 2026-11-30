@@ -25,6 +25,7 @@ mod frequency_rows;
 mod heard;
 mod level;
 mod live;
+mod long_span;
 mod movement;
 mod notes;
 mod onsets;
@@ -47,10 +48,11 @@ mod test_signals;
 pub use analyse::analyse;
 pub use colour_match::{match_colour, BandGain, ColourMatch};
 pub use compare::{
-    band_loudness, compare, comparison_summary, parts_summary, AbsoluteLevels, BandDifference,
-    BeatLists, ClassDifference, ColourDifferences, Compared, Comparison, Difference, Differences,
-    EventDifferences, FileFacts, ForegroundDifferences, HeardBand, HeardDifferences,
-    LevelDifferences, Moment, MovementDifferences, NoiseSwellDifferences, OctaveDifference,
+    band_loudness, compare, compare_long_span, comparison_summary, long_span_comparison_summary,
+    parts_summary, AbsoluteLevels, BandDifference, BeatLists, ClassDifference, ColourDifferences,
+    Compared, Comparison, Difference, Differences, EventDifferences, FileFacts,
+    ForegroundDifferences, HeardBand, HeardDifferences, LagDifference, LevelDifferences,
+    LongSpanDifferences, Moment, MovementDifferences, NoiseSwellDifferences, OctaveDifference,
     OctaveLeadDifference, OffsetDifference, OverTimeDifferences, PartialDifference,
     PartialsDifferences, PercentileDifference, Place, PulseDifferences, RateDifference, Ratio,
     SlowBandDifference, SlowDifferences, SpaceDifferences, StrikeDifferences, SwellDifferences,
@@ -64,14 +66,16 @@ pub use cut::{
 pub use heard::{bark_to_hertz, heard, Heard};
 pub use level::power_while_sounding;
 pub use live::{Column, Live};
+pub use long_span::{long_span, long_span_summary};
 pub use parts::{split, Part, PartName, SplitSettings};
-pub use picture::{comparison_picture, cut_picture, picture};
+pub use picture::{comparison_picture, cut_picture, long_span_picture, picture};
 pub use report::{
-    BandLevel, Binaural, BinauralBand, BinauralBeat, Colour, Distribution, Events, Foreground,
-    LeadingNote, Level, LevelUnit, Levels, ModulationCorrelation, Movement, NoiseSwell,
-    NoiseSwells, OctaveLead, OverTime, Partial, PartialInteraural, Pulse, Report, Segment,
-    SignalFacts, SlowBand, SlowMovement, Space, Spread, Strike, StrikeBeat, StrikePartial, Strikes,
-    Subband, SubbandCorrelation, Swells, Texture, REPORT_VERSION,
+    BandBalance, BandLevel, Binaural, BinauralBand, BinauralBeat, ChangePoint, Colour,
+    Distribution, Drift, Events, Foreground, LagLikeness, LayerDistance, LeadingNote, Level,
+    LevelUnit, Levels, Likeness, LongSpan, LongSpanWindow, ModulationCorrelation, Movement,
+    NoiseSwell, NoiseSwells, OctaveLead, OverTime, Partial, PartialInteraural, Pulse, Report,
+    Segment, SignalFacts, SlowBand, SlowMovement, Space, Spread, Strike, StrikeBeat, StrikePartial,
+    Strikes, Subband, SubbandCorrelation, Swells, Texture, REPORT_VERSION,
 };
 pub use signal::{Settings, Signal};
 pub use summary::summary;

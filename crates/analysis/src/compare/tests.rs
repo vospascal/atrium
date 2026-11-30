@@ -757,7 +757,7 @@ fn heard_differences_round_trip_through_json() {
         &compared("ref", &reference, None),
         &[compared("file", &other, None)],
     );
-    assert_eq!(comparison.comparison_version, 4);
+    assert_eq!(comparison.comparison_version, 5);
     let text = serde_json::to_string(&comparison).expect("serialises");
     let read: Comparison = serde_json::from_str(&text).expect("reads");
     assert_eq!(read, comparison);
@@ -766,7 +766,7 @@ fn heard_differences_round_trip_through_json() {
     let report_text = serde_json::to_string(&other).expect("serialises");
     let report_read: Report = serde_json::from_str(&report_text).expect("reads");
     assert_eq!(report_read.heard, other.heard);
-    assert_eq!(report_read.report_version, 4);
+    assert_eq!(report_read.report_version, 5);
 }
 
 /// Parts compared part by part: the largest heard differences over the

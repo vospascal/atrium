@@ -11,6 +11,11 @@ pub(crate) fn nearest_midi(hertz: f64) -> i32 {
     (69.0 + 12.0 * (hertz / 440.0).log2()).round() as i32
 }
 
+/// The name of a pitch class: 0 is "C", 3 is "D#", 9 is "A".
+pub(crate) fn pitch_class_name(class: usize) -> &'static str {
+    NAMES[class % 12]
+}
+
 /// The name of MIDI note `midi`: 60 is "C4", 70 is "A#4".
 pub(crate) fn note_name(midi: i32) -> String {
     let octave = midi.div_euclid(12) - 1;
@@ -27,6 +32,8 @@ mod tests {
         assert_eq!(note_name(nearest_midi(261.63)), "C4");
         assert_eq!(note_name(nearest_midi(466.16)), "A#4");
         assert_eq!(note_name(60), "C4");
+        assert_eq!(pitch_class_name(3), "D#");
+        assert_eq!(pitch_class_name(70 % 12), "A#");
         assert_eq!(note_name(59), "B3");
         assert_eq!(note_name(36), "C2");
         assert_eq!(note_name(107), "B7");

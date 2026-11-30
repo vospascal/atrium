@@ -89,6 +89,9 @@ also run on iOS.
     level, Mute and Solo. Not done: a speaker-ring view of the whole room (SoundCraft's Renderer window; the
     map is Atrium's), a Reset on Alt-click (the engine does not know a preset's own level) and the
     horizontal scroll bar (the strips scroll with a trackpad or Shift and the wheel).
+    Heard 2026-11-30: Pascal says the fader's handle "is not feeling attached" and the slider "feels
+    off somehow"; to look at with the other UI items (check the handle tracks the pointer exactly
+    from where it was grabbed, no jump on press, and the fill meets the handle).
 
 ## Rules worth taking as they are
 

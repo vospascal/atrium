@@ -4,7 +4,7 @@
 //!
 //! - `comparison`: the types the comparison JSON holds
 //! - one file per group: `level`, `colour`, `texture`, `events`, `space`,
-//!   `movement`, `foreground`, `over_time`, `heard`
+//!   `movement`, `foreground`, `over_time`, `heard`, `long_span`
 //! - `summary`: the one-screen text
 //! - `parts`: the one-screen text of a file's parts compared part by part
 
@@ -14,6 +14,7 @@ mod events;
 mod foreground;
 mod heard;
 mod level;
+mod long_span;
 mod movement;
 mod over_time;
 mod parts;
@@ -27,12 +28,14 @@ mod tests;
 pub use comparison::{
     AbsoluteLevels, BandDifference, BeatLists, ClassDifference, ColourDifferences, Comparison,
     Difference, Differences, EventDifferences, FileFacts, ForegroundDifferences, HeardBand,
-    HeardDifferences, LevelDifferences, Moment, MovementDifferences, NoiseSwellDifferences,
-    OctaveDifference, OctaveLeadDifference, OffsetDifference, OverTimeDifferences,
-    PartialDifference, PartialsDifferences, PercentileDifference, Place, PulseDifferences,
-    RateDifference, Ratio, SlowBandDifference, SlowDifferences, SpaceDifferences,
-    StrikeDifferences, SwellDifferences, TextureClass, TextureDifferences,
+    HeardDifferences, LagDifference, LevelDifferences, LongSpanDifferences, Moment,
+    MovementDifferences, NoiseSwellDifferences, OctaveDifference, OctaveLeadDifference,
+    OffsetDifference, OverTimeDifferences, PartialDifference, PartialsDifferences,
+    PercentileDifference, Place, PulseDifferences, RateDifference, Ratio, SlowBandDifference,
+    SlowDifferences, SpaceDifferences, StrikeDifferences, SwellDifferences, TextureClass,
+    TextureDifferences,
 };
+pub use long_span::{compare_long_span, long_span_comparison_summary};
 pub use parts::parts_summary;
 pub use summary::comparison_summary;
 
@@ -109,6 +112,11 @@ fn differences(reference: &Compared, other: &Compared) -> Differences {
         foreground: foreground::compare(first, second),
         over_time: over_time::compare(first, second, lines_up),
         heard: heard::compare(first, second),
+        long_span: first
+            .long_span
+            .as_ref()
+            .zip(second.long_span.as_ref())
+            .map(|(reference, other)| compare_long_span(reference, other)),
     }
 }
 

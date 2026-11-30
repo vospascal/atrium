@@ -12,8 +12,8 @@ use crate::heard::Heard;
 
 /// The layout of [`Report`] this crate writes. A report JSON with another
 /// `report_version` is not this layout, and `analyse --compare` refuses it.
-/// 2 added `movement`, 3 `foreground`, 4 `heard`.
-pub const REPORT_VERSION: u32 = 4;
+/// 2 added `movement`, 3 `foreground`, 4 `heard`, 5 `long_span`.
+pub const REPORT_VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Report {
@@ -34,6 +34,9 @@ pub struct Report {
     /// the absolute level) and for three or more channels (speaker feeds,
     /// which nobody hears as they are).
     pub heard: Option<Heard>,
+    /// How much the piece changes over long spans. None for a file under
+    /// four minutes.
+    pub long_span: Option<LongSpan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -513,4 +516,155 @@ pub struct LeadingNote {
     pub midi: u8,
     /// The share of frames in which it is the octave's loudest, 0 to 1.
     pub share: f64,
+}
+
+/// How much a piece changes over tens of minutes: 30 s windows, each with its
+/// notes, tuning, level, brightness and layers; how alike windows are by how
+/// far apart they lie; and where the piece turns into something else. The
+/// definitions are in `long_span/mod.rs` and the crate README.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LongSpan {
+    /// Every window is this long, none overlapping; the part of the file
+    /// after the last whole window is not measured (s).
+    pub window_seconds: f64,
+    /// The unit of the windows' `laeq`.
+    pub unit: LevelUnit,
+    /// The MIDI note of the first value of a window's `note_profile`: 28 is
+    /// E1, 41.2 Hz.
+    pub first_note_midi: u8,
+    pub windows: Vec<LongSpanWindow>,
+    /// For lags of 1, 2, 4, 8, 16, 30 and 60 windows, those that fit.
+    pub likeness_by_lag: Vec<LagLikeness>,
+    /// The cosine of every two windows' note profiles, row by row: window
+    /// `i` against window `j` at `similarity[i][j]`.
+    pub similarity: Vec<Vec<f64>>,
+    /// The checkerboard novelty of the boundary before window `n`, at
+    /// `novelty[n]`: how much more alike the windows on each side of it are
+    /// to their own side than to the other. 0 where the kernel does not
+    /// fit (the first and last four boundaries).
+    pub novelty: Vec<f64>,
+    /// A peak of the novelty at or above this is a change point.
+    pub novelty_threshold: f64,
+    pub change_points: Vec<ChangePoint>,
+    pub drift: Drift,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LongSpanWindow {
+    pub start_seconds: f64,
+    /// The strongest pitch class of the note profile folded to twelve: C,
+    /// C#, … B.
+    pub tonal_centre: String,
+    /// The folded power of that class over the whole, 0 to 1 (1/12 when all
+    /// twelve are equal).
+    pub tonal_centre_share: f64,
+    /// The power-weighted median offset of the window's strongest spectral
+    /// peaks from the nearest equal-tempered note, A4 = 440 Hz, in cents: a
+    /// piece tuned 40 cents sharp reads +40. None when no peak stands clear.
+    pub tuning_cents: Option<f64>,
+    /// The octave, in scientific pitch (4 is C4 to B4), holding most of the
+    /// note profile's power, C1 to C7.
+    pub loudest_octave: i32,
+    /// A-weighted equivalent level, as the report's overall LAeq is
+    /// combined, in the report's unit.
+    pub laeq: f64,
+    /// Power-weighted mean frequency, 20 Hz to 20 kHz.
+    pub centroid_hertz: f64,
+    pub bands: BandBalance,
+    pub onsets_per_minute: f64,
+    /// The power on each semitone from `first_note_midi` up, 40 Hz to 4 kHz,
+    /// scaled to unit length.
+    pub note_profile: Vec<f64>,
+}
+
+/// The level of four bands relative to the window's whole, 20 Hz to Nyquist
+/// (dB, at least -90).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BandBalance {
+    /// 20 to 60 Hz.
+    pub sub_decibels: f64,
+    /// 60 to 250 Hz.
+    pub low_decibels: f64,
+    /// 250 Hz to 2 kHz.
+    pub middle_decibels: f64,
+    /// 2 to 12 kHz.
+    pub air_decibels: f64,
+}
+
+impl BandBalance {
+    pub(crate) fn as_array(&self) -> [f64; 4] {
+        [
+            self.sub_decibels,
+            self.low_decibels,
+            self.middle_decibels,
+            self.air_decibels,
+        ]
+    }
+}
+
+/// How alike windows `lag_seconds` apart are.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LagLikeness {
+    pub lag_seconds: f64,
+    /// The pairs of windows that far apart.
+    pub pairs: usize,
+    /// The cosine of their note profiles: 1 is the same notes in the same
+    /// proportions, 0 none in common.
+    pub notes: Likeness,
+    /// The distance between their band balances.
+    pub layers: LayerDistance,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Likeness {
+    pub mean: f64,
+    pub minimum: f64,
+    /// 10 % of the pairs are less alike than this.
+    pub p10: f64,
+}
+
+/// The mean over the four bands of the absolute difference of their
+/// balances (dB): 0 when the layers are the same.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LayerDistance {
+    pub mean_decibels: f64,
+    pub maximum_decibels: f64,
+    /// 10 % of the pairs are further apart than this.
+    pub p90_decibels: f64,
+}
+
+/// Where the piece turns into something else.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChangePoint {
+    /// The boundary between two windows, from the start of the file (s).
+    pub seconds: f64,
+    /// The novelty at the peak.
+    pub novelty: f64,
+    /// The mean likeness of windows within each side's four, less the mean
+    /// likeness between the sides.
+    pub likeness_drop: f64,
+    /// The span over which the likeness to the state before falls from 90 %
+    /// to 10 % of its drop, by linear interpolation between window centres
+    /// (s). None when it does not reach 10 % before the next change.
+    pub turn_seconds: Option<f64>,
+}
+
+/// How far the tonal centre, tuning, level and brightness wander.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Drift {
+    /// The commonest tonal centre of the windows, and the share of windows
+    /// it is the centre of.
+    pub tonal_centre: String,
+    pub tonal_centre_window_share: f64,
+    /// How often the centre differs from the window before's, per hour.
+    pub tonal_centre_changes_per_hour: f64,
+    /// The median of the windows' tuning, and its lowest and highest (cents).
+    /// None when no window has one.
+    pub tuning_median_cents: Option<f64>,
+    pub tuning_minimum_cents: Option<f64>,
+    pub tuning_maximum_cents: Option<f64>,
+    pub laeq_minimum: f64,
+    pub laeq_maximum: f64,
+    pub centroid_minimum_hertz: f64,
+    pub centroid_maximum_hertz: f64,
 }

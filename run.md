@@ -271,7 +271,7 @@ struck and ringing out with their beat if they keep one, swells of noise in a ba
 note that leads in each octave; and, for a calibrated file of one or two channels, what is
 heard: ISO 532-1 loudness (sone, mean and N5), DIN 45692 sharpness (acum) and Daniel & Weber
 roughness (asper), with the loudness per critical band. For each file it writes a JSON report
-(`target/analysis/<stem>.json`, `report_version` 4, for the comparison tool), prints a
+(`target/analysis/<stem>.json`, `report_version` 5, for the comparison tool), prints a
 one-screen summary, and with `--picture` draws a 1600 px PNG: spectrogram, LAF with L10,
 L50 and L90, onsets, and for two channels width and ILD, on one time axis. A render's
 sidecar beside it gives the channel names and the calibration, so levels are in dB SPL
@@ -291,11 +291,31 @@ cargo run --release -p atrium-cli -- analyse recording.wav --from 10 --to 40 --p
 | `--output <path>` | `target/analysis/<stem>.json` | The report; one file only |
 | `--picture[=<path>]` | off; `target/analysis/<stem>.png` | Draw the picture too |
 | `--summary <path>` | printed only | Also write the summaries of every file given to this file |
+| `--long-span` | off | Only how the file changes over long spans, for files an hour long (below) |
 
 Several files in one call give their summaries one after another in the same layout, so
 they line up row for row. The measures and their definitions are in
 `crates/analysis/README.md`. About 1.6 s for a minute of stereo at 48 kHz, picture
 included.
+
+### An hour long: `--long-span`
+
+A file of four minutes or more has a `long_span` section in its report: 30 s windows (notes,
+tonal centre, tuning, level, brightness, layers, onsets), how alike windows are by how far
+apart they lie (30 s to 30 min), and the change points where the piece turns into something
+else, with the self-similarity matrix. The whole report on an hour of stereo takes 2.4 minutes
+and 23 GB, so for an hour `--long-span` computes only this section (an hour: a couple of
+seconds, the file's own size in memory), writes `target/analysis/<stem>-long-span.json`,
+prints its summary, and with `--picture` draws the matrix:
+
+```sh
+cargo run --release -p atrium-cli -- analyse assets/clips/caAVbyTCptw-0-3600.wav --long-span --picture
+cargo run --release -p atrium-cli -- analyse --compare --long-span ref-0-3600.wav ours-600.wav
+```
+
+With `--compare` the files are audio or such a JSON; it prints the likeness at each distance,
+the change points and their turn time, and the tonal centre and tuning side by side, and
+writes `<reference>-against-<others>-long-span.json`.
 
 ## Compare files
 
@@ -303,13 +323,14 @@ included.
 the others differ: level shape (and absolute level when both are calibrated), colour, what is
 heard (when both are calibrated: loudness, sharpness, roughness, and the eight critical bands
 whose loudness differs most), texture, events, space, movement, foreground (struck notes, noise
-swells, leading notes) and the distributions over time. A report JSON of an older
+swells, leading notes), the distributions over time and, when both files are four minutes or more,
+how they change over long spans. A report JSON of an older
 `report_version` is refused: analyse the file again. Movement compares the partials as a
 whole (medians of their voices, width and wander), one to one where both files have a partial
 at the same pitch (within 3 %), and the slow movement, swells and pulse. The first file is
 the reference; each file is audio (analysed as above, its sidecar read) or a report JSON
 `analyse` wrote. It prints a one-screen comparison (the reference's value, each file's value
-and its difference), writes a comparison JSON (`comparison_version` 4) and with `--picture` a
+and its difference), writes a comparison JSON (`comparison_version` 5) and with `--picture` a
 1600 px PNG of overlays, the reference black and thick, each other file in its colour, each
 named in the legend. It reports differences; only listening judges which version is better.
 

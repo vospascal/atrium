@@ -13,7 +13,7 @@ cargo run --release -p atrium-cli -- describe <id> [--json]       # one in full:
 cargo run --release -p atrium-cli -- play [scene.yaml] [options]  # a scene on the sound device; --control <port> lets a program drive it
 cargo run --release -p atrium-cli -- send [--port <p>] '<json>'   # a request to a playing session's control channel
 cargo run --release -p atrium-cli -- run <scene.yaml> [options]   # a stepped session: steps, render, save, analyse
-cargo run --release -p atrium-cli -- analyse <file>... [options]  # the analyser: reports, --compare, --parts, --ab
+cargo run --release -p atrium-cli -- analyse <file>... [options]  # the analyser: reports, --compare, --parts, --ab, --long-span (an hour)
 cargo run --release -p atrium-cli -- goldens [name...] [options]  # render the protected scenes again; what moved, in heard terms
 cargo run --release -p atrium-cli -- mcp --automation-read-root <dir> --automation-write-root <dir> [--connect <port>]
                                                                   # the Model Context Protocol on stdio, for an agent
@@ -243,7 +243,7 @@ src/run/session.rs    the session made ready (`open`, `render`), time moving on 
 src/run/probe.rs      --probe's words
 src/run/files.rs      the render's default name, what is said of it
 src/analyse.rs        analyse: decoding, reports, the comparison (moved from the binary of that name)
-src/analyse/          its arguments, and the files --compare writes to listen to
+src/analyse/          its arguments, the files --compare writes to listen to, and long_span.rs (`--long-span`: only that section, its own JSON)
 src/goldens.rs        goldens: check, add, bless, remove
 src/goldens/          its command line, a golden's file, one render measured, the numbers kept and
                       their tolerances, the comparison, the output, sha256, date

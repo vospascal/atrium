@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::report::{LevelUnit, OctaveLead, Pulse, StrikeBeat};
 
 /// The layout of [`Comparison`] this crate writes. 2 added `movement`, 3
-/// `foreground`, 4 `heard`.
-pub(crate) const COMPARISON_VERSION: u32 = 4;
+/// `foreground`, 4 `heard`, 5 `long_span`.
+pub(crate) const COMPARISON_VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Comparison {
@@ -79,6 +79,43 @@ pub struct Differences {
     /// None unless both reports have what is heard (both calibrated, one or
     /// two channels).
     pub heard: Option<HeardDifferences>,
+    /// None unless both reports have a long span (both files four minutes
+    /// or more).
+    pub long_span: Option<LongSpanDifferences>,
+}
+
+/// How the two files change over long spans, side by side.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LongSpanDifferences {
+    /// The lags both files have pairs for, shortest first.
+    pub lags: Vec<LagDifference>,
+    pub change_points: Difference,
+    pub change_points_per_hour: Difference,
+    /// The median over the change points of how long the turn takes (s):
+    /// None unless both files have a change point with a turn.
+    pub turn_median_seconds: Option<Difference>,
+    /// The commonest tonal centre of each file.
+    pub reference_tonal_centre: String,
+    pub other_tonal_centre: String,
+    /// The share of windows with the commonest centre.
+    pub tonal_centre_window_share: Difference,
+    pub tonal_centre_changes_per_hour: Difference,
+    /// The median of the windows' tuning (cents), None unless both have one.
+    pub tuning_median_cents: Option<Difference>,
+    /// The highest window's tuning less the lowest (cents).
+    pub tuning_range_cents: Option<Difference>,
+}
+
+/// How alike windows `lag_seconds` apart are, in each file.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LagDifference {
+    pub lag_seconds: f64,
+    /// The cosine of the note profiles: the mean, and the value 10 % of the
+    /// pairs fall below.
+    pub notes_mean: Difference,
+    pub notes_p10: Difference,
+    /// The mean distance between the band balances (dB).
+    pub layers_mean_decibels: Difference,
 }
 
 /// What is heard, by the report's psychoacoustic models.

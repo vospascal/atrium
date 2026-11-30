@@ -13,11 +13,20 @@ usage: atrium-cli analyse <file.wav|mp3>... [options]
   <file>@<from>-<to>   only this stretch of the file, in seconds (file.mp3@30-60)
   --compare            compare: the first file is the reference; each file is
                        audio (analysed) or a report JSON (target/analysis/*.json)
+  --long-span          only how the file changes over long spans (30 s windows:
+                       notes, tuning, layers, likeness by distance, change points),
+                       for files an hour long, where the whole report needs tens of
+                       gigabytes; needs 4 minutes. Writes
+                       target/analysis/<stem>-long-span.json and prints its summary;
+                       --picture draws the self-similarity matrix. With --compare,
+                       the files are audio or such a JSON
   --from <s>           analyse from this time (default 0), where no @ says
   --to <s>             analyse up to this time (default: the end), where no @ says
   --output <path>      the JSON: the report (one file only; default
                        target/analysis/<stem>.json) or the comparison (default
-                       target/analysis/<reference>-against-<others>.json)
+                       target/analysis/<reference>-against-<others>.json); with
+                       --long-span, target/analysis/<stem>-long-span.json and
+                       <reference>-against-<others>-long-span.json
   --picture[=<path>]   also draw the picture (default beside the JSON, .png;
                        a path only with one file, or with --compare)
   --summary <path>     also write the printed summaries to this file
@@ -43,6 +52,8 @@ calibration, so levels are in dB SPL; without one they are in dBFS.
 pub(crate) struct Arguments {
     pub(crate) files: Vec<FileStretch>,
     pub(crate) compare: bool,
+    /// Only the long-span section, written as its own JSON.
+    pub(crate) long_span: bool,
     pub(crate) from: Option<f64>,
     pub(crate) to: Option<f64>,
     pub(crate) output: Option<PathBuf>,
@@ -65,6 +76,7 @@ impl Arguments {
         Self {
             files,
             compare: false,
+            long_span: false,
             from: None,
             to: None,
             output: None,
@@ -88,6 +100,9 @@ impl Arguments {
     pub(crate) fn check(&self) -> Result<(), String> {
         if self.files.is_empty() {
             return Err("which file? give one or more".into());
+        }
+        if self.long_span && self.listening() {
+            return Err("--long-span does not go with --parts, --ab or --match-colour".into());
         }
         if self.compare {
             if self.files.len() < 2 {
@@ -156,6 +171,7 @@ pub(super) fn parse(arguments: &[String]) -> Result<Arguments, String> {
         }
         let switch = match flag {
             "--compare" => Some(&mut parsed.compare),
+            "--long-span" => Some(&mut parsed.long_span),
             "--ab" => Some(&mut parsed.ab),
             "--match-colour" => Some(&mut parsed.match_colour),
             _ => None,
@@ -258,6 +274,16 @@ mod tests {
         assert!(arguments("a.wav@5-2").is_err());
         assert!(arguments("--compare a.wav").is_err());
         assert!(arguments("a.json").is_err());
+    }
+
+    #[test]
+    fn the_long_span_alone() {
+        let read = arguments("a.wav --long-span --picture").expect("reads");
+        assert!(read.long_span && !read.compare);
+        let read = arguments("--compare a.wav b.json --long-span").expect("reads");
+        assert!(read.long_span && read.compare);
+        assert!(arguments("--compare a.wav b.wav --long-span --parts").is_err());
+        assert!(arguments("--long-span=yes a.wav").is_err());
     }
 
     #[test]

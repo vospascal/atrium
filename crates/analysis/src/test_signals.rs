@@ -79,3 +79,19 @@ pub(crate) fn interleave(channels: &[&[f32]]) -> Vec<f32> {
         .flat_map(|frame| channels.iter().map(move |channel| channel[frame]))
         .collect()
 }
+
+/// `seconds` of the sines `(frequency, peak amplitude)` added, at `sample_rate`
+/// (the long-span tests run at 8 kHz, where a quarter of an hour is cheap).
+pub(crate) fn tones_at(sample_rate: u32, seconds: f64, tones: &[(f64, f64)]) -> Vec<f32> {
+    (0..(seconds * sample_rate as f64).round() as usize)
+        .map(|index| {
+            let time = index as f64 / sample_rate as f64;
+            tones
+                .iter()
+                .map(|(frequency, amplitude)| {
+                    amplitude * (std::f64::consts::TAU * frequency * time).sin()
+                })
+                .sum::<f64>() as f32
+        })
+        .collect()
+}

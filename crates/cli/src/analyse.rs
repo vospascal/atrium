@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 
 mod arguments;
 mod listening;
+mod long_span;
 
 pub(crate) use arguments::Arguments;
 use arguments::{parse, USAGE};
@@ -64,10 +65,11 @@ pub(crate) fn execute(
     arguments: &Arguments,
     out: &mut dyn Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if arguments.compare {
-        run_comparison(arguments, out)
-    } else {
-        run(arguments, out)
+    match (arguments.long_span, arguments.compare) {
+        (true, true) => long_span::run_comparison(arguments, out),
+        (true, false) => long_span::run(arguments, out),
+        (false, true) => run_comparison(arguments, out),
+        (false, false) => run(arguments, out),
     }
 }
 

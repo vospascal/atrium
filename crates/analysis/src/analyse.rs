@@ -23,7 +23,8 @@ const CENTROID_LOW: f64 = 20.0;
 const CENTROID_HIGH: f64 = 20_000.0;
 
 /// Analyse `signal`: levels, colour, texture, events, movement, foreground,
-/// for two or more channels space, and with a calibration what is heard.
+/// for two or more channels space, with a calibration what is heard, and for
+/// four minutes or more how it changes over long spans.
 ///
 /// # Panics
 ///
@@ -36,15 +37,17 @@ pub fn analyse(signal: &Signal, settings: &Settings) -> Report {
     // as several of them: it runs alongside.
     std::thread::scope(|scope| {
         let heard = scope.spawn(|| crate::heard::heard(signal, settings));
+        let long_span = scope.spawn(|| crate::long_span::long_span(signal, settings));
         let report = measured(signal, settings);
         Report {
             heard: heard.join().expect("what is heard does not panic"),
+            long_span: long_span.join().expect("the long span does not panic"),
             ..report
         }
     })
 }
 
-/// Every measure but what is heard.
+/// Every measure but what is heard and the long span.
 fn measured(signal: &Signal, settings: &Settings) -> Report {
     let calibration = Calibration::of(settings);
     let combination = Combination::for_channels(signal.channels);
@@ -243,6 +246,7 @@ fn measured(signal: &Signal, settings: &Settings) -> Report {
         foreground,
         over_time,
         heard: None,
+        long_span: None,
     }
 }
 

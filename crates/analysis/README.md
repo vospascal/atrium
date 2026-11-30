@@ -35,6 +35,16 @@ live.push(&block, clock_sample);       // what the output played, from that cloc
 let columns = live.take_columns();     // 50 ms each: spectrum, LAeq and LAF, onset, width, ILD
 ```
 
+And how much a piece changes over tens of minutes, for a file of four minutes or more (also on its own, for an hour):
+
+```rust
+let span = atrium_analysis::long_span(&signal, &settings);   // None under 4 min: 30 s windows, likeness by distance, change points
+let text = atrium_analysis::long_span_summary("heading", &span.unwrap());
+let png = atrium_analysis::long_span_picture("heading", &span);       // the self-similarity matrix as a grey square, the novelty under it
+let difference = atrium_analysis::compare_long_span(&reference, &other);  // lags, change points, tonal centre, tuning side by side
+let text = atrium_analysis::long_span_comparison_summary("reference", &[("other".into(), difference)]);
+```
+
 And three tools for hearing where two files differ, where the dB tables see none:
 
 ```rust
@@ -48,9 +58,9 @@ let text = atrium_analysis::parts_summary(&whole, &part_comparisons);   // part 
 comparison compares it (`Differences::heard`). `band_loudness` gives its 24 critical-band loudnesses (the summary's table, and what
 `atrium-cli goldens` keeps).
 
-`report` serialises to JSON (`report_version: 4`; 2 added `movement`, 3 `foreground`, 4 `heard`), which the comparison reads back as it is;
+`report` serialises to JSON (`report_version: 5`; 2 added `movement`, 3 `foreground`, 4 `heard`, 5 `long_span`), which the comparison reads back as it is;
 a report JSON of another version is refused, not defaulted (`analyse --compare` names the version it reads), so a field read back always means what it says;
-`Comparison` serialises to JSON too (`comparison_version: 4`; 2 added `movement`, 3 `foreground`, 4 `heard`), and `Cut` (`cut_version: 1`). The
+`Comparison` serialises to JSON too (`comparison_version: 5`; 2 added `movement`, 3 `foreground`, 4 `heard`, 5 `long_span`), and `Cut` (`cut_version: 1`). The
 `atrium-cli analyse` (`crates/cli/src/analyse.rs`) decodes files, reads a render's sidecar and writes all three;
 see run.md, "Analyse a file". The cutter's is `src/bin/cut.rs` ("Cut a recording"), and the
 draft preset it writes is the engine's (`atrium::config::draft_preset`): this crate knows no
@@ -87,6 +97,9 @@ engine they measure, and every one is tested against a signal whose answer is kn
 | Heard | Loudness (sone): mean, N5, N50; specific loudness on 240 steps of 0.1 Bark | ISO 532-1:2017, the method for time-varying sounds (Zwicker), free field, every 2 ms; N5 and N50 by the reference program's percentile. Needs the calibration; two channels are two ears, averaged |
 | | Sharpness (acum): median over time | DIN 45692:2009 on each 2 ms specific loudness pattern loud enough (≥ 0.1 sone, about 18 phon) |
 | | Roughness (asper): median over 200 ms frames; specific roughness on 47 channels, 0.5–23.5 Bark | Daniel and Weber 1997 (after Aures 1985): per channel modulation depth × correlation with the channels 1 Bark away, weighted; 1 asper = 1 kHz, 60 dB, 100 % AM at 70 Hz |
+| Long span | Per 30 s window: note profile (power per semitone, 40 Hz–4 kHz), tonal centre and its share, loudest octave C1–C7, tuning in cents, LAeq, centroid, sub / low / middle / air balance, onsets a minute | Ours, from a Hann-frame mean power spectrum (frames 2^15 at 48 kHz); the tuning from the strongest peaks' offsets from A4 = 440 Hz equal temperament, power-weighted median (see `long_span/mod.rs`) |
+| | Likeness by distance (30 s to 30 min): mean, minimum and 10th percentile of the cosine of note profiles; the band balances' mean absolute distance in dB; the whole self-similarity matrix | Ours; the cosine as in the sketch of `docs/living-recipes-plan.md` |
+| | Change points: time, likeness drop, how long the turn takes | Foote 2000, "Automatic audio segmentation using a measure of audio novelty" (ICME): a Gaussian-tapered checkerboard kernel of four windows each side on the self-similarity matrix; threshold, drop and turn ours (see `long_span/change_points.rs`) |
 | Tools | Parts: tones, transients, noise; tones and noise each low (< 300 Hz), middle, high (> 2.5 kHz), every part full length, the file's channels; the three add up to the file | Harmonic–percussive–residual separation (Driedger, Müller & Disch, ISMIR 2014; Fitzgerald, DAFx-10), tones from 0.68 s frames against the floor of the steady spectrum, transients from 21 ms frames; see `parts/mod.rs` |
 | | Colour match: one file filtered to another's long-term colour, the gain per third octave | Welch spectra (0.68 s Hann frames), smoothed in log frequency (1/6 octave half-power exponential window, Hatziantoniou & Mourjopoulos 2000), √ of their ratio, ±30 dB, applied as one zero-phase gain |
 
@@ -118,6 +131,10 @@ src/
   parts/           the split: mod.rs (split, Part, PartName), separate.rs (tones, transients),
                    framing.rs, smoothing.rs (the frames and medians), registers.rs (low, middle,
                    high), tests.rs
+  long_span/       how the piece changes over tens of minutes: mod.rs (long_span, the windows on
+                   threads), window.rs (one window's measures from its mean power spectrum),
+                   tuning.rs, likeness.rs (cosines, lags, the matrix), change_points.rs (novelty,
+                   peaks, drop, turn), drift.rs, summary.rs, tests.rs
   colour_match.rs  one file filtered to another's colour
   notes.rs         note names (C4, A#4) for the summaries
   short_time.rs    power spectra of Hann frames, one at a time
@@ -125,7 +142,7 @@ src/
   summary.rs       the one-screen text
   compare/         the comparison: mod.rs (Compared, compare), comparison.rs (the serde types),
                    one file per group (level, colour, texture, events, space, movement,
-                   foreground, over_time, heard),
+                   foreground, over_time, heard, long_span),
                    summary.rs (its one-screen text), parts.rs (the parts compared part by part:
                    parts_summary, the largest heard bands across parts, the tone share),
                    tests.rs (the acceptance checks)
@@ -134,7 +151,7 @@ src/
                    drops.rs, measures.rs, types.rs, bouts.rs; summary.rs, tests.rs
   picture/         mod.rs (layout), spectrogram.rs, curves.rs, canvas.rs, font.rs;
                    comparison.rs (the comparison's picture) on axes.rs (overlay panels);
-                   cut.rs (the cut's picture)
+                   cut.rs (the cut's picture), long_span.rs (the matrix and the novelty)
   frequency_rows.rs  the spectrogram's axis (20 Hz to 20 kHz, log) and window, picture and live
   live/            the stream: mod.rs (Live, Column), a_weighting.rs, spectrum.rs, onsets.rs
   statistics.rs    decibels, quantiles, correlation
@@ -430,6 +447,75 @@ while it was designed (`parts/mod.rs`).
 - **The channels' spectra combine as the crate's levels do** (ears averaged, speakers summed),
   and one curve is applied to every channel, so the overall level as the crate reads it matches
   too and the stereo image is kept.
+
+### Decisions that look wrong and are right, long span
+
+What it is for: `docs/living-recipes-plan.md`. A recipe that never repeats must also develop
+over tens of minutes as the references do, and the only way to say whether it does is the same
+numbers for both. The definitions are in the header of `long_span/mod.rs` and, for the change
+points, `long_span/change_points.rs`.
+
+- **The full report does not run on an hour; `analyse --long-span` does.** Measured on one
+  machine (14 cores, 96 GB): the whole report of 10 minutes of stereo at 48 kHz takes 19 s and
+  3.7 GB; of an hour (`empty-600` looped six times) 144 s and 22.9 GB, because every channel is
+  held as samples, as a whole-file spectrum and as filtered copies. Time is fine, memory is not
+  (the spec's line was a few GB). The long-span section alone, on the same hour: 2.0 s and
+  1.55 GB, of which the decoded file is 1.38 GB (f32, interleaved); it holds one window of each
+  channel per thread and nothing else. So the section is in every report of four minutes or
+  more *and* `--long-span` computes it alone from a file of any length, writing its own JSON
+  that `--compare --long-span` reads back.
+- **The channels' power spectra are combined as the report combines levels; they are not
+  mixed down first.** Two ears are averaged, speakers summed. A mono mix cancels what is
+  in antiphase (a test puts a tone in antiphase between the ears and still reads it) and its
+  level would not be the report's LAeq. The cost is one transform per channel.
+- **The note profile is power, not amplitude or decibels, and its cosine is the likeness.**
+  That is what the sketch in the plan did and the numbers reproduce it: Calm 2 (ours, 10 min)
+  0.77 at 30 s and 0.77 at 8 min (sketch 0.77 and 0.78), "it wasn't always empty" 0.99 at
+  every distance, a three-minute clip looped to six 1.00. Power makes the strongest notes
+  decide; a pad's quiet colour notes count for little, which is why the layers (band balances)
+  are a second distance.
+- **The lowest notes are smeared over their neighbours.** A semitone at 41 Hz is 2.4 Hz wide;
+  the frame resolves 1.46 Hz bins and a Hann lobe is four bins wide. The profile is right to
+  within a semitone down there, and the tuning (peak positions, interpolated) is not
+  affected: a 55 Hz partial reads to a few cents.
+- **Tuning is the median of the strongest peaks' offsets, weighted by power, from peaks 10 dB
+  over their surroundings.** A mean offset is dragged by one stray partial; an unweighted median
+  by the many faint ones. A broad partial 2–9 Hz wide still has a peak. It is None when no peak
+  stands clear (a noise window) and wraps at ±50 cents: a piece tuned 50 cents off reads as
+  either side.
+- **A band's level is floored at −90 dB re the window.** A clean render has no noise floor, so
+  its air band is at −140 dB where a recording's is at −60; without the floor the distance
+  between layers would be dominated by a hundred decibels of nothing.
+- **Onsets are counted per window with the report's detector, not once over the file.** The
+  detector's spectrogram would be 345 MB twice over for an hour; per window it is 3 MB. A
+  window's count is an integer in 30 s (2 a minute per onset) and the detector loses about one
+  onset in a window at its ends, so the number is for comparing means over many windows, not
+  windows.
+- **Whole windows only.** The part of a file after its last whole 30 s is not measured; a
+  file under four minutes (eight windows, the least that fits one kernel) has no long span.
+- **Lags are counted in windows (1, 2, 4, 8, 16, 30, 60), so a lag is a distance in the
+  file's own windows.** The mean, minimum and 10th percentile are of the cosine; the band
+  balances' distance is the mirror (mean, maximum, 90th percentile): the lowest likeness is the
+  largest distance.
+- **A change point needs a novelty of 0.10.** Novelty is in likeness units: the windows
+  around a change are 0.10 more alike to their own side than to the other. Steady material
+  scatters well under that: ours at 10 minutes peaks at 0.040 (Calm 2, whose windows are only
+  0.77 alike) and 0.016 ("it wasn't always empty"); a hard switch between two chords is
+  1.00 and a cross-fade of two minutes 0.45. The threshold is 2.5 times the busiest
+  steady piece measured; the references of an hour are in the paragraph below. It is ours, not
+  from a publication. A change within two minutes of the file's start or end is invisible: the
+  kernel needs four windows each side.
+- **A turn's time is the span from 90 % to 10 % of the likeness's drop, so a two-minute
+  cross-fade reads 70–80 s, not 120.** Hand-derived and tested: with power fading linearly
+  the likeness to the first chord is (1−u)/√((1−u)²+u²), which is 90 % of its drop at u = 0.326
+  and 10 % at 0.909. A change inside one window cannot read under 0.8 of a window (24 s). The
+  point is that a reference and a render are read the same way, not that the number is the
+  fade's length.
+- **The matrix is kept whole in the JSON** (120 × 120 for an hour: 270 kB), as are the windows'
+  profiles, so a later tool can compare windows of two files directly.
+- **The picture is the matrix on its own (`long_span_picture`), not a panel of the
+  analyser's.** That picture is built on a time axis in seconds up to a few minutes; the
+  matrix is square and wants its own scale. `analyse --long-span --picture` draws it.
 
 ## The comparison
 
