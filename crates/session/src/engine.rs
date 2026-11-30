@@ -1,5 +1,5 @@
-//! The running engine: scene, audio output, and the two rings that connect a
-//! UI to the audio thread.
+//! The running engine: scene, audio output, and the rings and slot that connect
+//! a UI to the audio thread.
 //!
 //! This file holds the object, how it starts, and what every edit shares.
 //! What a caller can ask is a [`crate::Command`], executed by
@@ -39,6 +39,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use atrium::audio::distance::DistanceModel;
 use atrium::audio::stepped_output::SteppedOutput;
 use atrium::config::{BuildResult, LayerVoices, NoFreeLayerVoice, SceneConfig, SoundBuilder};
+use atrium::engine::newest_value::{newest_value, Reader};
 use atrium::head_tracking::{HeadTracking, Placement, Pose};
 use atrium::plan::Planner;
 use atrium_core::commands::Command;
@@ -57,8 +58,6 @@ use undo::{SceneTrack, Version};
 
 /// Commands the audio thread can fall behind by before new ones are refused.
 const COMMAND_CAPACITY: usize = 256;
-/// Telemetry frames held for the UI; it only ever reads the newest.
-const TELEMETRY_CAPACITY: usize = 4;
 /// Sound changes the audio thread can fall behind by: room for the worst one
 /// command, an undo that takes every voice's sound out and puts another in
 /// its place (two edits a voice), and the audition voice. A stepped engine
@@ -107,7 +106,9 @@ pub struct Engine {
     /// Shared with head tracking, which steers the listener from its own
     /// thread; a new place puts a new ring in it.
     pub(crate) commands: Arc<Mutex<rtrb::Producer<Command>>>,
-    telemetry: Mutex<rtrb::Consumer<TelemetryFrame>>,
+    /// The newest frame the audio thread left, read when telemetry is asked
+    /// for.
+    telemetry: Mutex<Reader<TelemetryFrame>>,
     /// The ballistics of how loudly each sound reaches the listener, fed as
     /// telemetry is drained.
     level_meters: Mutex<level_meters::LevelMeters>,
@@ -303,7 +304,7 @@ struct Playing {
     /// The rate the output renders at (Hz).
     sample_rate: u32,
     commands: rtrb::Producer<Command>,
-    telemetry: rtrb::Consumer<TelemetryFrame>,
+    telemetry: Reader<TelemetryFrame>,
     edits: Edits,
     analysis: Analysis,
     outputs: Vec<Output>,
@@ -328,8 +329,8 @@ impl Playing {
         first: &[Command],
         driving: Driving,
     ) -> Result<Self, EngineError> {
-        let (telemetry_producer, telemetry) = rtrb::RingBuffer::new(TELEMETRY_CAPACITY);
-        built.scene.telemetry_out = Some(telemetry_producer);
+        let (telemetry_publisher, telemetry) = newest_value(TelemetryFrame::default());
+        built.scene.telemetry_out = Some(telemetry_publisher);
         let (mut commands, command_consumer) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
         for command in first {
             commands

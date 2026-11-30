@@ -2,7 +2,7 @@
 //!
 //! All types are fixed-size and Copy — no heap allocations, real-time safe.
 //! These live in `atrium-core` so the engine (`atrium`) and any
-//! visualization can use the same concrete types over rtrb.
+//! visualization can use the same concrete types.
 
 use crate::speaker::{ChannelMode, RenderMode};
 
@@ -107,6 +107,10 @@ pub struct TelemetryFrame {
     /// Listener heading in radians: 0 = facing +X, π/2 = facing +Y. It moves
     /// with the head while a head tracker steers the listener.
     pub listener_yaw: f32,
+    /// The audio clock's sample count at the end of the block this frame was
+    /// taken from. A reader that reads at its own pace uses the difference
+    /// between two frames' counts as the time between them.
+    pub clock_samples: u64,
 }
 
 impl Default for TelemetryFrame {
@@ -123,6 +127,7 @@ impl Default for TelemetryFrame {
             channel_count: 0,
             master_gain: 1.0,
             listener_yaw: 0.0,
+            clock_samples: 0,
         }
     }
 }

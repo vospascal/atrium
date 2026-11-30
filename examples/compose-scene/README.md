@@ -552,8 +552,7 @@ is whether Compose consumed it. After any input the handler draws three frames b
 - **The Mixer's gaps.** No Alt-click reset on the fader (the engine does not know the level a preset
   came with). No horizontal scroll bar under many strips (a trackpad or Shift and the wheel scrolls
   them). The meter is the direct sound only (no reverb, ground or air), so it can read a few dB under
-  what the analysis tab measures at the output, and a steady generator reads below its nominal level
-  (`crates/session/README.md` says why that is not explained yet). The mini map does not show a
+  what the analysis tab measures at the output. The mini map does not show a
   sound's height. A strip's fader has no keyboard route to the next strip but Tab; selecting a strip is
   by pointer only (as the Layers panel's rows are). It was checked in the running app on 2026-11-29
   through the control channel, not by hand; no one has listened to it with a screen reader.

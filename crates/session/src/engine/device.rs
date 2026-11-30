@@ -49,17 +49,16 @@ impl Engine {
         lock(&self.scene).probe.into()
     }
 
-    /// The newest telemetry since the last call, or nothing if no frame has
-    /// arrived since.
+    /// The newest telemetry: the audio thread's latest frame, whenever it is
+    /// asked and however long since it was last, or nothing before the first
+    /// frame has been rendered. Asked twice with no sound rendered between, it
+    /// gives the same frame.
     pub fn latest_telemetry(&self) -> Option<Telemetry> {
-        let mut telemetry = lock(&self.telemetry);
-        let mut latest = None;
-        while let Ok(frame) = telemetry.pop() {
-            latest = Some(frame);
-        }
+        let frame = lock(&self.telemetry).newest()?;
+        let clock_seconds = frame.clock_samples as f64 / lock(&self.device).sample_rate as f64;
         let mut report = {
             let scene = lock(&self.scene);
-            Telemetry::of(latest.as_ref()?, |slot| {
+            Telemetry::of(&frame, |slot| {
                 scene
                     .description
                     .sources
@@ -81,9 +80,10 @@ impl Engine {
                         .map(|described| described.spl)
                 },
                 self.paused.load(std::sync::atomic::Ordering::Relaxed),
-                std::time::Instant::now(),
+                clock_seconds,
             );
         }
+        report.scene_seconds = self.planner().scene_seconds_at(frame.clock_samples);
         report.head_tracking = match lock(&self.head_tracking).as_ref() {
             None => HeadTrackingStatus::Off,
             Some(tracking) if tracking.is_receiving() => HeadTrackingStatus::Receiving,

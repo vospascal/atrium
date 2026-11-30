@@ -342,3 +342,78 @@ fn same_samples(first: &[f32], second: &[f32]) -> bool {
             .zip(second)
             .all(|(first, second)| first.to_bits() == second.to_bits())
 }
+
+/// Telemetry is the newest value, not a queue: a session advanced a long way
+/// in one call, and read for the first time, gives the frame of the end of
+/// it, the same one a session advanced in small steps and read at the end
+/// gives. A ring that held the first frames and dropped the rest read the
+/// fourth frame, from the fade-in, whatever the advance.
+#[test]
+fn a_long_advance_read_once_gives_the_frame_that_small_steps_end_on() {
+    const BLOCKS: usize = 563;
+    const BLOCKS_PER_POLL: usize = 8;
+    let block = super::test_support::BLOCK_FRAMES;
+    let start = || {
+        let engine = stepped("scenes/noise-colours-test.yaml");
+        quiet(&engine);
+        engine
+    };
+
+    let at_once = start();
+    at_once.advance_frames(BLOCKS * block);
+    let at_once_frame = at_once
+        .latest_telemetry()
+        .expect("a frame after six seconds");
+
+    let in_steps = start();
+    for _ in 0..BLOCKS {
+        in_steps.advance_frames(block);
+    }
+    let in_steps_frame = in_steps
+        .latest_telemetry()
+        .expect("a frame after six seconds");
+    assert_eq!(
+        at_once_frame, in_steps_frame,
+        "one call or many, the same frame"
+    );
+    assert_eq!(
+        at_once.scene_time(),
+        in_steps.scene_time(),
+        "and the same scene time"
+    );
+
+    // The frame is the newest, from within one frame interval (6 callbacks) of the end.
+    let end_seconds = (BLOCKS * block) as f64 / SAMPLE_RATE as f64;
+    assert!(
+        (end_seconds - at_once_frame.scene_seconds) < 7.0 * block as f64 / SAMPLE_RATE as f64
+            && at_once_frame.scene_seconds <= end_seconds,
+        "the frame is from {} s of {end_seconds} s",
+        at_once_frame.scene_seconds
+    );
+    let level = |telemetry: &Telemetry| telemetry.sources[0].level_db;
+    assert!(
+        level(&at_once_frame) > 50.0,
+        "the pink noise is at its level, not in its fade-in: {} dB",
+        level(&at_once_frame)
+    );
+
+    // Asked again with nothing rendered since, the same frame.
+    assert_eq!(at_once.latest_telemetry(), Some(at_once_frame.clone()));
+
+    // A reader that polls every few blocks reads a meter close to the one a
+    // reader of the end alone reads (the release holds each reading up a
+    // little between gusts of a noise).
+    let polled = start();
+    let mut polled_frame = None;
+    for _ in 0..BLOCKS / BLOCKS_PER_POLL {
+        polled.advance_frames(BLOCKS_PER_POLL * block);
+        polled_frame = polled.latest_telemetry();
+    }
+    let polled_frame = polled_frame.expect("polled frames");
+    assert!(
+        (level(&polled_frame) - level(&at_once_frame)).abs() < 2.0,
+        "polled {} dB, read once {} dB",
+        level(&polled_frame),
+        level(&at_once_frame)
+    );
+}

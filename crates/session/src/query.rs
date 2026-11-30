@@ -47,9 +47,10 @@ pub enum Query {
     /// whether this session is stepped by hand with no device.
     #[serde(rename = "output.device")]
     OutputDevice,
-    /// The newest telemetry since the last time it was asked: each sound's
-    /// place, gain and take, each output channel's peak. Nothing if no frame
-    /// has been rendered since.
+    /// The newest telemetry: each sound's place, gain, take and level, each
+    /// output channel's peak, and the scene time of the frame. It is the
+    /// current frame however long since it was last asked; nothing until the
+    /// first frame has been rendered.
     #[serde(rename = "telemetry.latest")]
     TelemetryLatest,
     /// Whether the scene is paused.

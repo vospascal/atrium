@@ -424,14 +424,13 @@ runs Cargo itself. There is nothing to build here by hand.
   release 20 dB a second, and `peak_held_db` holds the highest level for 2 s and then falls at the
   same rate to meet the level. 0 dB SPL (the threshold of hearing) is the floor and what a sound
   silenced, resting between takes, paused or taken out reads. `latest_telemetry()` does it when
-  it drains a frame, on the control thread, with the time since the last drained frame, so the audio
+  it reads a frame, on the control thread, with the audio-clock time since the frame read last, so the audio
   thread did no extra work and the CLI, the agents and the app read one meter. A frame
   alone (`Telemetry::of`) leaves both at 0, as it leaves `head_tracking` at `Off`. Cost of
   learning: the first design put the release in Kotlin, where the app's poll is every display
-  frame and the CLI's is not; two clients would have shown two meters of one sound. Observation, not
-  explained: a steady generator reads below its nominal level (the orange noise of
-  `scenes/noises.yaml` about 8 dB under its `spl`), because `relative_rms` is measured against the
-  calibration made when the sound was built.
+  frame and the CLI's is not; two clients would have shown two meters of one sound. The release
+  and the hold run on the audio clock, not on the time between calls: see "Telemetry is the newest
+  value, not a queue", below.
 - **`head_trackers()` is decided in Rust, like `outputs()`.** The Sony bridge is a macOS program.
   On iOS nothing is offered, because the listener accepts packets from the same device only and no
   tracker on an iPhone sends them. `listener.head_tracker` refuses a tracker that is not in the list.
@@ -443,11 +442,39 @@ runs Cargo itself. There is nothing to build here by hand.
 - **`output.select` sends the channel mode and the render mode under one lock, and checks for two free
   slots first.** The audio thread then applies both in the same callback. It never renders a buffer
   with a render mode that does not support the active speaker set.
-- **The UI pulls telemetry; the engine never calls Kotlin.** `latest_telemetry()` drains the ring
-  and returns the newest frame, once per drawn frame. A push callback would cross into Kotlin from
+- **The UI pulls telemetry; the engine never calls Kotlin.** `latest_telemetry()` returns the audio
+  thread's newest frame, once per drawn frame. A push callback would cross into Kotlin from
   an engine thread. On Kotlin/Native that thread would have to attach, and UI state would be
   written off the main thread. Pulling avoids both, and the frame rate already bounds how often
   the UI can use a frame.
+- **Telemetry is the newest value, not a queue (`atrium::engine::newest_value`).** The audio thread
+  overwrites one slot, a triple buffer: wait-free, allocation-free, and the reader takes whatever is
+  newest whenever it asks, however long since it last did. Asked twice with nothing rendered between,
+  it gives the same frame. It was an rtrb ring of four frames, and a ring that nobody drains fills
+  after four frames (a quarter of a second) and drops every newer one, so `latest_telemetry()` then
+  returned a frame from the very start. A headless session (the command line's `run`, the agent
+  server), a `play --control` session no one watches and the first reading after any idle stretch
+  all read the fourth frame, from the sound's fade-in: pink noise read 45.0 dB after 0.3 s, 1 s, 6 s
+  or any other advance, where it is 54 dB. It had been written down as "a steady generator reads
+  about 8 dB under its nominal level, not explained". Levels and the meter's formula were
+  right (a render measures Leq 54.0 dB SPL at the ears for the preset's 54); the transport was
+  wrong. Cost of learning: a full ring silently froze every unread meter at its fourth frame, and
+  the symptom looked like a calibration error in the sound. A triple buffer and not a seqlock,
+  because a seqlock's torn read of a `Copy` frame this size is undefined behaviour in Rust; and no
+  crate, because the one that does this is MPL-2.0. It is the engine's only `unsafe` besides the
+  device's raw buffers.
+- **A frame carries the audio clock's time, and the meter releases on that.** Each frame holds
+  `clock_samples`, the clock's count at the end of its block (`TelemetryFrame`), and
+  `Telemetry.scene_seconds` is that moment on the scene's timeline, as `transport.time` counts it.
+  `LevelMeters` releases and holds for the audio-clock time between the frame read now and the frame
+  read last, never the wall clock: a reader that comes back after a 6 s advance finds a meter that
+  has had 6 s to fall (a peak of 70 dB is at 10 dB with its hold expired and a held peak at 50),
+  and one that polls every display frame reads the meter it always did. A hold that ends inside a
+  step falls for the rest of the step, so the same time gives the same meter however it is split
+  into readings. A clock that is behind the last frame's (a new place starts its own) counts as no
+  time. A consequence to remember: reading a meter is sampling it, so a reader that comes rarely
+  sees the level of that instant (a noise's short-time level wanders by about 1 dB), not the
+  highest it was between readings.
 - **Frequency balance travels with each source.** Fixed-size meters read the emitted mono audio
   before spatialization so each source can drive its own ink. Two broad crossovers and smoothed
   RMS windows keep the audio callback allocation-free and let the Kotlin player weight a broad

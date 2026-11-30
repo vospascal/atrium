@@ -11,6 +11,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
 
 use atrium::config::SceneConfig;
+use atrium::engine::newest_value::newest_value;
 use atrium::engine::scene::AudioScene;
 use atrium::engine::tap::output_tap;
 use atrium_core::commands::Command;
@@ -237,9 +238,12 @@ fn push_live_commands(producer: &mut rtrb::Producer<Command>, callback: usize) {
 fn violations_in(path: &str, arc_degrees: Option<f32>) -> Vec<String> {
     let (mut scene, channels) = open_scene(path, arc_degrees);
     let (mut producer, mut consumer) = rtrb::RingBuffer::<Command>::new(16);
-    // Telemetry is pushed from the callback; keep its queue attached and drained.
-    let (telemetry_producer, mut telemetry_consumer) = rtrb::RingBuffer::<TelemetryFrame>::new(8);
-    scene.telemetry_out = Some(telemetry_producer);
+    // Telemetry is published from the callback into a slot that keeps only the
+    // newest frame. The steady stretch never reads it, so it is overwritten
+    // for hundreds of callbacks with no reader; the live stretch reads it after
+    // every callback.
+    let (telemetry_publisher, mut telemetry_reader) = newest_value(TelemetryFrame::default());
+    scene.telemetry_out = Some(telemetry_publisher);
     // So is the output tap. It holds eight callbacks: the steady stretch,
     // never read, fills it and drops blocks; the live stretch reads it after
     // every callback, so blocks are written.
@@ -261,6 +265,19 @@ fn violations_in(path: &str, arc_degrees: Option<f32>) -> Vec<String> {
         heap_operations_during(&mut scene, &mut consumer, &mut output, channels, 20);
         let (steady, steady_origins) =
             heap_operations_during(&mut scene, &mut consumer, &mut output, channels, 200);
+        // Nobody read telemetry for those 221 callbacks (many frames), and what
+        // the slot holds is the newest, not one from the start: within a frame
+        // interval of the last callback.
+        let rendered_samples = scene.clock.samples();
+        match telemetry_reader.newest() {
+            Some(frame)
+                if rendered_samples - frame.clock_samples
+                    < (scene.telemetry_interval as usize * FRAMES_PER_CALLBACK) as u64 => {}
+            other => violations.push(format!(
+                "{path} {mode:?}: after {rendered_samples} samples unread the slot held {:?}, not the newest frame",
+                other.map(|frame| frame.clock_samples)
+            )),
+        }
 
         // A control surface in use: commands arrive before every callback.
         let mut live = 0;
@@ -274,7 +291,7 @@ fn violations_in(path: &str, arc_degrees: Option<f32>) -> Vec<String> {
             if live_origins.is_empty() {
                 live_origins = origins;
             }
-            while telemetry_consumer.pop().is_ok() {}
+            let _ = telemetry_reader.newest();
             while tap_reader.next_block(&mut tapped).is_some() {
                 blocks_tapped += 1;
             }
@@ -360,8 +377,8 @@ fn a_capture_in_progress_never_makes_the_audio_thread_touch_the_heap() {
     const CALLBACKS: usize = 400;
     let (mut scene, channels) = open_scene("scenes/default.yaml", None);
     let (mut producer, mut consumer) = rtrb::RingBuffer::<Command>::new(16);
-    let (telemetry_producer, mut telemetry_consumer) = rtrb::RingBuffer::<TelemetryFrame>::new(8);
-    scene.telemetry_out = Some(telemetry_producer);
+    let (telemetry_publisher, mut telemetry_reader) = newest_value(TelemetryFrame::default());
+    scene.telemetry_out = Some(telemetry_publisher);
     // Room for the whole run, as the session's tap holds seconds: nothing may
     // be dropped for want of room.
     let (tap, mut reader) = output_tap(channels, (CALLBACKS + 8) * FRAMES_PER_CALLBACK);
@@ -405,7 +422,7 @@ fn a_capture_in_progress_never_makes_the_audio_thread_touch_the_heap() {
             origins = first;
         }
         rendered.extend_from_slice(&output);
-        while telemetry_consumer.pop().is_ok() {}
+        let _ = telemetry_reader.newest();
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     stop.store(true, Ordering::Release);

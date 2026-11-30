@@ -197,7 +197,7 @@ impl AudioScene {
             self.telemetry_counter += 1;
             if self.telemetry_counter >= self.telemetry_interval {
                 self.telemetry_counter = 0;
-                if let Some(ref mut producer) = self.telemetry_out {
+                if let Some(ref mut publisher) = self.telemetry_out {
                     let mut frame =
                         compute_telemetry(&self.sources, &self.listener, &self.distance_model);
                     frame.render_mode = self.active_pipeline;
@@ -208,6 +208,7 @@ impl AudioScene {
                         crate::engine::telemetry::compute_channel_peaks(output, channels);
                     frame.channel_count = channels as u8;
                     frame.master_gain = self.master_gain;
+                    frame.clock_samples = self.clock.samples();
                     // Stamp perceptual scores from the latest analysis.
                     let scores = self.perceptual_layer.scores();
                     for i in 0..frame.source_count as usize {
@@ -215,7 +216,7 @@ impl AudioScene {
                             frame.sources[i].perceptual_score = scores[i];
                         }
                     }
-                    let _ = producer.push(frame); // silent drop if full
+                    publisher.publish(frame);
                 }
             }
         }

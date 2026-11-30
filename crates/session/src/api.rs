@@ -533,6 +533,12 @@ pub struct Telemetry {
     /// Whether a head tracker is chosen and whether it is sending. A frame
     /// alone cannot know this; `Engine::latest_telemetry` fills it in.
     pub head_tracking: HeadTrackingStatus,
+    /// The scene time (s) the frame was taken at, as `transport.time` counts
+    /// it, so a reader can tell how current the frame is. Filled in by
+    /// `Engine::latest_telemetry`, as `head_tracking` is: a frame alone
+    /// leaves it at 0.
+    #[uniffi(default = 0.0)]
+    pub scene_seconds: f64,
 }
 
 /// One live source's state.
@@ -654,6 +660,7 @@ impl Telemetry {
                 z: 0.0,
             },
             head_tracking: HeadTrackingStatus::Off,
+            scene_seconds: 0.0,
         }
     }
 }

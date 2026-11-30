@@ -1,7 +1,7 @@
 //! Real-time telemetry from the audio thread to the UI.
 //!
-//! The audio thread computes a `TelemetryFrame` every ~15 Hz and pushes it
-//! through an rtrb ring buffer to the main thread, which a session reads
+//! The audio thread computes a `TelemetryFrame` every ~15 Hz and leaves it in
+//! a newest-value slot (`crate::engine::newest_value`), which a session reads
 //! (`atrium_session::Engine::latest_telemetry`).
 //!
 //! Type definitions live in `atrium_core::telemetry` (shared with the engine).

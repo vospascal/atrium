@@ -66,8 +66,10 @@ pub struct AudioScene {
     pub sample_rate: f32,
     pub distance_model: DistanceModel,
     pub speaker_layout: SpeakerLayout,
-    /// Ring buffer producer for sending telemetry to the main thread.
-    pub telemetry_out: Option<rtrb::Producer<TelemetryFrame>>,
+    /// Where the newest telemetry frame is left for the control thread: each
+    /// one replaces the last, so a reader that does not come finds the
+    /// current frame whenever it does.
+    pub telemetry_out: Option<crate::engine::newest_value::Publisher<TelemetryFrame>>,
     /// A copy of every finished block, for measuring what is heard while it
     /// plays (`crate::engine::tap`).
     pub output_tap: Option<OutputTap>,

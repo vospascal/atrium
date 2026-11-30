@@ -1,5 +1,3 @@
-use std::time::{Duration, Instant};
-
 use super::*;
 use crate::api::{Position, SourceSignal};
 
@@ -117,16 +115,19 @@ fn a_peak_is_held_for_two_seconds_and_then_falls() {
     let held = fed(&[(70.0, 0.0), (SILENT_LEVEL_DB, 1.9)]);
     assert_eq!(held.held_db, 70.0, "still held at 1.9 s");
     assert!(held.level_db < 35.0, "while the level has fallen");
-    // The step that ends the hold only ends it; the next falls at the rate.
+    // The step that crosses the end of the hold falls for what is left after it.
     let past = fed(&[(70.0, 0.0), (SILENT_LEVEL_DB, 1.9), (SILENT_LEVEL_DB, 0.2)]);
-    assert_eq!(past.held_db, 70.0);
+    assert!(
+        (past.held_db - 68.0).abs() < 1e-3,
+        "0.1 s of fall: {past:?}"
+    );
     let falling = fed(&[
         (70.0, 0.0),
         (SILENT_LEVEL_DB, 1.9),
         (SILENT_LEVEL_DB, 0.2),
         (SILENT_LEVEL_DB, 1.0),
     ]);
-    assert!((falling.held_db - 50.0).abs() < 1e-3);
+    assert!((falling.held_db - 48.0).abs() < 1e-3);
     let down = fed(&[
         (70.0, 0.0),
         (SILENT_LEVEL_DB, 1.9),
@@ -137,6 +138,35 @@ fn a_peak_is_held_for_two_seconds_and_then_falls() {
         down.held_db, SILENT_LEVEL_DB,
         "it meets the level at the floor"
     );
+}
+
+/// A reader that comes back after a long gap finds what the time did, as one
+/// that read all along: a peak 3 s ago has fallen 20 dB a second for the one
+/// second after its 2 s hold, and the level has gone the whole 3 s.
+#[test]
+fn a_long_gap_releases_the_level_and_the_peak_as_the_time_it_covers() {
+    let after_gap = fed(&[(70.0, 0.0), (SILENT_LEVEL_DB, 3.0)]);
+    assert!(
+        (after_gap.level_db - 10.0).abs() < 1e-3,
+        "3 s of release at 20 dB a second from 70: {after_gap:?}"
+    );
+    assert!(
+        (after_gap.held_db - 50.0).abs() < 1e-3,
+        "held 2 s, then 1 s at 20 dB: {after_gap:?}"
+    );
+    assert_eq!(after_gap.hold_left, 0.0, "the hold has expired");
+    let after_three_seconds_of_a_quieter_sound = fed(&[(70.0, 0.0), (30.0, 3.0)]);
+    assert_eq!(after_three_seconds_of_a_quieter_sound.level_db, 30.0);
+    assert!((after_three_seconds_of_a_quieter_sound.held_db - 50.0).abs() < 1e-3);
+    // And a reading is the same however the time was split into readings.
+    let mut steps = vec![(70.0, 0.0)];
+    steps.extend(std::iter::repeat_n((SILENT_LEVEL_DB, 0.0625), 48));
+    let in_steps = fed(&steps);
+    assert!(
+        (in_steps.held_db - after_gap.held_db).abs() < 1e-3,
+        "{in_steps:?}"
+    );
+    assert!((in_steps.level_db - after_gap.level_db).abs() < 1e-3);
 }
 
 #[test]
@@ -176,7 +206,7 @@ fn the_held_peak_is_never_below_the_level() {
 
 #[test]
 fn update_gives_each_sound_its_own_meter_by_id() {
-    let start = Instant::now();
+    let start = 0.0;
     let mut meters = LevelMeters::default();
     let mut frame = vec![
         source("frog", -20.0, Some(1.0)),
@@ -192,7 +222,7 @@ fn update_gives_each_sound_its_own_meter_by_id() {
         source("frog", -20.0, Some(1.0)),
         source("robin", 0.0, Some(0.0)),
     ];
-    meters.update(&mut later, spl_of, false, start + Duration::from_secs(1));
+    meters.update(&mut later, spl_of, false, start + 1.0);
     assert!((later[0].level_db - 45.0).abs() < 1e-4);
     assert!((later[1].level_db - 60.0).abs() < 1e-3);
     assert!(
@@ -209,7 +239,7 @@ fn a_voice_that_is_not_a_scene_sound_has_no_meter() {
     let mut unknown = source("nobody", 0.0, Some(1.0));
     unknown.level_db = 50.0;
     let mut frame = vec![audition, unknown];
-    meters.update(&mut frame, spl_of, false, Instant::now());
+    meters.update(&mut frame, spl_of, false, 0.0);
     assert!(frame
         .iter()
         .all(|source| source.level_db == SILENT_LEVEL_DB));
@@ -221,34 +251,29 @@ fn a_voice_that_is_not_a_scene_sound_has_no_meter() {
 /// A paused scene stands still: nothing reaches the listener, whatever the last frame measured.
 #[test]
 fn a_paused_scene_reads_silent_and_releases() {
-    let start = Instant::now();
+    let start = 0.0;
     let mut meters = LevelMeters::default();
     let mut playing = vec![source("robin", 0.0, Some(1.0))];
     meters.update(&mut playing, spl_of, false, start);
     let mut paused = vec![source("robin", 0.0, Some(1.0))];
-    meters.update(
-        &mut paused,
-        spl_of,
-        true,
-        start + Duration::from_millis(500),
-    );
+    meters.update(&mut paused, spl_of, true, start + 0.5);
     assert!((paused[0].level_db - 70.0).abs() < 1e-3);
 }
 
 #[test]
 fn a_sound_taken_out_loses_its_meter_and_starts_from_silence_when_it_returns() {
-    let start = Instant::now();
+    let start = 0.0;
     let mut meters = LevelMeters::default();
     meters.update(&mut [source("robin", 0.0, Some(1.0))], spl_of, false, start);
     meters.update(
         &mut [source("frog", 0.0, Some(1.0))],
         spl_of,
         false,
-        start + Duration::from_millis(10),
+        start + 0.01,
     );
     assert!(!meters.meters.contains_key("robin"));
     let mut back = vec![source("robin", 0.0, Some(0.0))];
-    meters.update(&mut back, spl_of, false, start + Duration::from_millis(20));
+    meters.update(&mut back, spl_of, false, start + 0.02);
     assert_eq!(
         back[0].level_db, SILENT_LEVEL_DB,
         "no 80 dB left from before"

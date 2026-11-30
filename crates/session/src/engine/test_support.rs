@@ -127,18 +127,33 @@ pub(crate) fn play_for(engine: &Engine, seconds: f64) {
     engine.advance(seconds);
 }
 
-/// The newest telemetry for which `ready` holds, a block at a time for up to
+/// The newest telemetry for which `ready` holds, among frames the audio thread
+/// took after this call began (telemetry is the newest value, so a frame from
+/// before an edit would otherwise answer for it), a block at a time for up to
 /// two seconds of the scene's time. A device engine is polled on the wall
 /// clock instead.
 pub(crate) fn telemetry_when(engine: &Engine, ready: impl Fn(&Telemetry) -> bool) -> Telemetry {
+    let newest_clock = || {
+        super::lock(&engine.telemetry)
+            .newest()
+            .map(|frame| frame.clock_samples)
+    };
+    let before = newest_clock();
+    let fresh_and_ready = || {
+        if newest_clock() > before {
+            engine
+                .latest_telemetry()
+                .filter(|telemetry| ready(telemetry))
+        } else {
+            None
+        }
+    };
     match engine.driving {
         Driving::Device => {
             let deadline = Instant::now() + Duration::from_secs(2);
             loop {
-                if let Some(telemetry) = engine.latest_telemetry() {
-                    if ready(&telemetry) {
-                        return telemetry;
-                    }
+                if let Some(telemetry) = fresh_and_ready() {
+                    return telemetry;
                 }
                 assert!(Instant::now() < deadline, "the engine never reported it");
                 std::thread::sleep(Duration::from_millis(20));
@@ -149,10 +164,8 @@ pub(crate) fn telemetry_when(engine: &Engine, ready: impl Fn(&Telemetry) -> bool
             let blocks = (2.0 / block_seconds) as usize;
             for _ in 0..blocks {
                 engine.advance(block_seconds);
-                if let Some(telemetry) = engine.latest_telemetry() {
-                    if ready(&telemetry) {
-                        return telemetry;
-                    }
+                if let Some(telemetry) = fresh_and_ready() {
+                    return telemetry;
                 }
             }
             panic!("the engine never reported it in two seconds of its time");

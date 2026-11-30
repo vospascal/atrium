@@ -968,7 +968,7 @@ Control thread                          Audio thread (cpal callback)
      │                                        │    tick sources
      │                                        │    render_pipeline (active mode)
      │ ◀──── output blocks (rtrb, the tap) ───│    copy the output to the tap
-     │ ◀──────── TelemetryFrame (rtrb) ───────│    push telemetry
+     │ ◀─ TelemetryFrame (newest-value slot) ─│    publish telemetry
      │                                        │
      │                                   cpal → device
 ```
