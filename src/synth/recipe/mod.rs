@@ -585,6 +585,8 @@ struct Sounding {
     turn: Turn,
     /// Its colour notes' gain: its own colour level.
     colour_gain: f32,
+    /// Every note's gain: its own level, 1 when it names none.
+    chord_gain: f32,
     notes: [Note; MOST_NOTES],
     count: usize,
 }
@@ -622,11 +624,19 @@ impl Turn {
     }
 }
 
+/// One chord of the recipe as the voice holds it.
+struct ChordNotes {
+    notes: Vec<f64>,
+    colour: Vec<f64>,
+    colour_gain: f32,
+    chord_gain: f32,
+}
+
 pub struct RecipeSource {
     position: Vec3,
-    /// Each chord's notes and colour notes (Hz) and its colour gain, copied
-    /// from the recipe.
-    chords: Vec<(Vec<f64>, Vec<f64>, f32)>,
+    /// Each chord's notes and colour notes (Hz), its colour gain and its own
+    /// gain, copied from the recipe.
+    chords: Vec<ChordNotes>,
     voice: Voice,
     stagger: Span,
     master_gain: f32,
@@ -648,6 +658,10 @@ pub struct RecipeSource {
     planner: Planner,
     /// The next chord's turn; none once a chord holds for good.
     upcoming: Option<ChordEvent>,
+    /// The section of the latest chord turn begun: the place a section's own
+    /// kinds of ping are heard in. None before the first turn, and for a
+    /// recipe without sections.
+    section: Option<usize>,
     sounding: [Sounding; MOST_SOUNDING],
     pedal: Option<Pedalling>,
     table: Vec<f32>,
@@ -674,12 +688,11 @@ impl RecipeSource {
             chords: recipe
                 .chords()
                 .iter()
-                .map(|chord| {
-                    (
-                        chord.notes().to_vec(),
-                        chord.colour().to_vec(),
-                        10f32.powf(chord.colour_level_db() as f32 / 20.0),
-                    )
+                .map(|chord| ChordNotes {
+                    notes: chord.notes().to_vec(),
+                    colour: chord.colour().to_vec(),
+                    colour_gain: 10f32.powf(chord.colour_level_db() as f32 / 20.0),
+                    chord_gain: 10f32.powf(chord.level_db() as f32 / 20.0),
                 })
                 .collect(),
             voice,
@@ -721,6 +734,7 @@ impl RecipeSource {
             },
             planner,
             upcoming,
+            section: None,
             sounding: [Sounding::default(); MOST_SOUNDING],
             pedal: recipe.pedal().map(|pedal| Pedalling::new(pedal, seed)),
             table: timbre(voice.brightness),
@@ -741,6 +755,7 @@ impl RecipeSource {
     /// The chord whose turn has come starts sounding, in a free place or in
     /// the place of the one furthest into its fade.
     fn begin(&mut self, turn: ChordEvent, sample_rate: f32) {
+        self.section = turn.section;
         let slot = self
             .sounding
             .iter()
@@ -753,8 +768,13 @@ impl RecipeSource {
                     })
                     .unwrap_or(0)
             });
-        let (notes, colour, colour_gain) = &self.chords[turn.chord];
-        let colour_gain = *colour_gain;
+        let ChordNotes {
+            notes,
+            colour,
+            colour_gain,
+            chord_gain,
+        } = &self.chords[turn.chord];
+        let (colour_gain, chord_gain) = (*colour_gain, *chord_gain);
         let ceiling = 0.45 * sample_rate as f64;
         let voice = self.voice;
         let stagger = self.stagger;
@@ -774,6 +794,7 @@ impl RecipeSource {
         self.sounding[slot] = Sounding {
             active: true,
             colour_gain,
+            chord_gain,
             turn: Turn {
                 at: turn.at,
                 hold: turn.hold,
@@ -892,7 +913,11 @@ impl RecipeSource {
                 let (pings, planner, upcoming) = &mut self.pings[kind];
                 let (pings, due) = (*pings, *upcoming);
                 *upcoming = planner.next().expect("a planner never ends");
-                self.strike(&pings, &due);
+                // A section's own kind is skipped, not moved, while another
+                // section plays: its planner has drawn on all the same.
+                if pings.plays_in(self.section) {
+                    self.strike(&pings, &due);
+                }
             }
         }
         let mut sum = 0.0;
@@ -1145,7 +1170,7 @@ impl SoundSource for RecipeSource {
                     note.phases[side] =
                         (note.phases[side] + note.frequency * note.ratios[side] * step).fract();
                 }
-                let level = envelope * note.gain * voice_amplitude;
+                let level = envelope * note.gain * voice_amplitude * sounding.chord_gain;
                 if note.colour {
                     layers[COLOUR_LAYER] += sample * level * sounding.colour_gain;
                 } else {

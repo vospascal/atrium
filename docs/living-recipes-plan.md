@@ -112,6 +112,241 @@ Pure, as the crate is: "which state, from when, joined how" is decided in `crate
 the seed, testable without a device; the voice only follows. The same seed still gives the
 same piece, now over an hour.
 
+### Calm's two sections, measured 2026-11-30
+
+Every 5 s through three of the clip's loops (4:20–5:50, 7:50–10:00, 46:00–48:00; the loudest
+notes of each 5 s, from a throwaway sketch):
+
+```text
+… C  D  C | F  C  F  C  F | Am  D  C  D  C  D  C … D  C | F  C  F  C  F | Am  D  Am  D  Am  D …
+            the F section   bridge       the D section            the F section  (later loop)
+```
+
+- **The F section: F and C taking turns**, each 10–15 s, for 70–90 s. F is F2 C3 F3 C4 F4
+  (F3 holds most of it), C the same C as in the D section (G2 C3 G3 C4, D4 on top). F sounds
+  about 2–3 dB over D and C, which is what makes the section 1.5–2 dB louder.
+- **The D section: D taking turns with C or with A minor 7**, about 150 s. In the first loops
+  D with C, as Calm 2 plays; at 46–48 minutes D with Am7 (A2 E2 E3 C4 G4), 3–4 dB quieter.
+  The original varies inside a section too.
+- **The joins are chord changes, not crossfades.** D → F always goes D, C, F: the C both
+  sections share is the door. F → D always goes F, Am7, D: one Am7 between them, the same
+  Am7 the clip and Calm 2 begin on. So a join takes one chord's swell (the turn times
+  measured, 7–28 s), and no new fading is needed in the voice.
+- **Not exactly the same each time**: the F section 70 s in one loop, 90 s in another; the D
+  section's second chord C or Am7. Calm's loop comes round at 0.97 likeness because its
+  sections are near alike each time; ours should come round less exactly (0.8–0.9 is a guess
+  to check by ear, not a target).
+
+### The plan: sections
+
+A recipe may name **sections**. Each section is a few of the recipe's chords and how they
+take turns there; one section plays for a while, then the next begins. Without sections a
+recipe plays as now, every draw from the seed unchanged, so every recipe preset and golden
+stays bit for bit the same.
+
+```yaml
+chords:
+  - { name: Am7, notes: [A2, E3, G3, C4], colour: [C5, D5] }
+  - { name: D,   notes: [D2, A2, D3, A3, D4], colour: [E4, F4, D5, E5] }
+  - { name: C,   notes: [G2, C3, G3, C4], colour: [D4, F4, C5, G5] }
+  - { name: F,   notes: [F2, C3, F3, C4, F4], colour: [D4], level: 2.5 }   # D4 shows in the F windows; its high notes to measure
+sections:
+  - name: D
+    begins: Am7                     # its first chord: the bridge in
+    change: { Am7: { D: 1 }, D: { C: 0.6, Am7: 0.4 }, C: { D: 1 } }
+    lasts: 130..170 s
+    ends_after: C                   # it leaves only once C has sounded: C is the door to F
+  - name: F
+    begins: F
+    change: { F: { C: 1 }, C: { F: 1 } }
+    lasts: 60..100 s
+    ends_after: F                   # F, then the D section's Am7
+section_change: { D: { F: 1 }, F: { D: 1 } }   # as `change`: a chance table, or alternate
+start: D
+```
+
+- **Where it is decided:** `crates/recipe`, inside the `Planner`: it keeps which section
+  plays and since when; when the section's drawn `lasts` is over, the next turn after one of
+  its `ends_after` chords is the next section's `begins`. `ChordEvent` was unchanged at first
+  (the voice needs no section to play a chord); a `section` field joined it when a section
+  gained pings of its own (Travelling round 4, below). Allocation-free as now.
+- **Checked when resolved**, each error naming its field: a section's chords exist; its
+  `change` rows lead only to chords in that section; `begins` and `ends_after` are its own;
+  `ends_after` can be reached from `begins` (otherwise the section would never end);
+  `section_change` names sections that exist. `change` and `sections` are not both at the top
+  level.
+- **A chord's own `level`** (dB, 0 when left out), for F's 2–3 dB, in the voice where the
+  chord's notes are summed. Only if the F section measures quieter than the clip's
+  without it.
+- **`hold` and `swell` stay the recipe's**, by chord name as now (F 10..15 s); a section
+  does not set its own until a recipe needs it.
+- **Seeking** still replays from the start: an hour is about 300 turns, still cheap.
+
+What a travelling recipe (Stellar) will add, not built now (no speculative surface): a
+section's own tuning, layers in or out, pings and a pedal of its own, and then `section` on
+`ChordEvent` for the voice to follow. Calm's sections are the simplest case and come first.
+
+### Calm 3, and how it is checked
+
+`sources/recipes/calm-3.yaml`: Calm 2 with the F chord and the two sections above, its
+pings, swoosh and voice unchanged. Scene `scenes/recipe-calm-3.yaml` as Calm 2's.
+
+1. **Unit tests (crate):** sections come in turn and each lasts within its range plus at most
+   one chord; D → F always passes C then F, F → D always F, Am7, D; the same seed gives the
+   same hour; a 0.6/0.4 row gives about 60 % over 1000 turns; a recipe without sections draws
+   exactly what it drew before (the same `ChordEvent`s as today's planner for a fixed seed);
+   each resolve error names its field.
+2. **Goldens:** all 26 identical (no preset changes); Calm 3 added as a new golden.
+3. **An hour against the hour:** render 60 minutes of Calm 3 on headphones, `analyse
+   --long-span`, and `--compare --long-span` against the clip's hour. Expected: likeness
+   dips at about 2 minutes and comes back at about 4, but less than the clip's 0.97;
+   turns every 1–3 minutes; the F windows 1.5–2 dB over the D windows; the tonal centre
+   taking turns F, D.
+4. **Pascal listens** to ten minutes from a random point.
+
+### Built 2026-11-30, and what the hour showed
+
+Sections are in `crates/recipe` (`sections.rs`, the `Planner`; `crates/recipe/README.md`);
+a chord's own `level` in the voice. 55 crate tests; the no-sections draws pinned against the
+planner from before (90 turns, compared exactly); all 26 old goldens identical, Calm 3 two new
+ones. Unlike the plan: a section can run over by more than one chord when `ends_after` waits
+for a chord its table reaches only by chance; a section's `change` cannot be `alternate` (its
+chords have no order); `section_change: alternate` takes the sections in the order written.
+
+**Round 1, one D section mixing C and Am7 at random (0.6/0.4).** Over the hour the shape was
+right, but its D section's windows read as A, C or D where the clip's read D every time.
+Every 5 s through two more clip loops (5:30–8:30, 21:30–25:40) showed why: the clip's D
+section is two halves in order, D with Am7 (three Am7s, about 80 s) and then D with C (three
+or four Cs, 90–95 s), and D holds longest (about 15 s). The loop is three parts, 80 + 90 +
+70 s = 240 s.
+
+**Round 2, three sections in order** (D with Am7, D with C, F with C; D 13–16 s, Am7 and C
+10–13 s). Likeness of note profiles by distance, the hour of each:
+
+| | 30 s | 1 min | 2 min | 4 min | 8 min | 15 min | 30 min | Turns |
+|---|---|---|---|---|---|---|---|---|
+| Calm (clip) | 0.80 | 0.58 | 0.41 | 0.97 | 0.92 | 0.42 | 0.48 | 27 |
+| Calm 3 | 0.67 | 0.53 | 0.42 | 0.70 | 0.69 | 0.42 | 0.52 | 25 |
+| Calm 2 (10 min) | 0.77 | — | 0.78 | 0.75 | 0.77 | — | — | 0 |
+
+What it says: Calm 3 now travels the clip's way. It moves away by 2 minutes, comes round at 4
+and 8, less exactly than the clip (0.70 against 0.97, as wanted), and it turns as often. F
+sounds 3.1 dB over D (the clip 3.3), and C 0.9 (the clip 0.1).
+
+**The gap left is inside the chord, not in the sections.** In 5 s windows over 20 minutes, one
+chord leads clearly (its root line over 30 % of the note power) in 221 of the clip's 240
+windows and in 63 of ours. The clip's D is mostly D3 (53 % of the power in a D window, ours 38 %),
+its Am7 sits 2.2 dB under D (ours level with it), and its changes are clean where ours smear:
+Calm 2's swell out of 5–24 s and its five equal notes per chord. So the tonal centre of our
+30 s windows still wanders (D 41 of 120, C 29, A 23; the clip D 74, F 38, C 8). This is
+Calm 2's voice, shared by Calm 3, and the next thing to close. First the measure: a "chord
+clarity" in the analyser (which chord leads each few seconds, by how much, how long a change
+takes), so it is set against the clip by numbers, not by trying swells
+([[feedback-no-guessing-loops]]).
+
+**Heard by Pascal, 2026-11-30: "close enough".** The point is learning how the dynamics work,
+not a perfect clone: "can we remake the similar sounds, the feeling it gives, that's
+important". So the chord-clarity gap stays recorded here, not chased. The next recipes are
+written from the vocabulary below (new pieces with the same feeling), not copied from
+another reference minute by minute.
+
+Then crackle (a click measure in the analyser, then a crackle event kind), then a travelling
+recipe after Stellar.
+
+## What generalises: a small vocabulary, not four pieces
+
+Pascal, 2026-11-30: "most important is to learn from it, since these combinations are known in
+one way or another to be used a lot; most of the concepts are similar." So the four hours read
+as instances of a few moves that ambient music uses all the time, each with a textbook name.
+A recipe should be written in these moves, and a new piece recognised as a mix of them, rather
+than each reference copied on its own.
+
+1. **One scale holds a stretch together.** Calm's four chords (D, C, Am7, F) are all white-key
+   chords: one scale (C major, centred on D); in no 30 s window of the hour do the five
+   notes outside it carry more than 0.07 % of the note power. Whatever
+   chord sounds, the colour notes and pings fit, which is why chance can choose them.
+2. **Open fifths, no thirds.** Calm's D is D A D A D, its C is G C G C: no F♯ or E to say
+   major or minor. The colour notes (E4 F4 over D) colour it lightly. Ambiguity keeps a
+   chord from pulling anywhere, so it can hold for minutes.
+3. **Two chords rocking.** The basic unit of time is a pair taking turns every 10–15 s: D–C
+   (a whole step apart: I–♭VII), F–C (a fourth apart: IV–I in C), D–Am7 (I–v). Calm 2's whole
+   piece is one pair.
+4. **Sections are other pairs from the same scale, joined through a chord they share.** D–C
+   becomes F–C through the C both pairs have; F–C returns to D through Am7 (v of D). This is the
+   pivot chord of common-chord modulation. Here it is a move to another pair within one scale,
+   not to another key, and it is why the joins take one swell and nothing is heard to break.
+5. **Travelling: the centre moves by whole steps and major thirds.** Stellar's long-held
+   centres over the hour are D, E, C, A♯, F, D, F♯, D, C. 99 of its 120 windows are centred
+   on a note of one whole-tone scale (C D E F♯ G♯ A♯), and the three it rests on most, D
+   (31 windows), A♯ (26) and F♯ (12), are a major third apart each: an augmented triad. The
+   moves between them are whole steps (D→E, C→A♯, D→C) and major thirds (E→C, D→F♯, F♯→D),
+   the chromatic-mediant moves of film and space music. The one place outside it, F at
+   29–35 min, follows a stretch where the tuning slid 45 cents flat. Each move takes 20–60 s.
+6. **Still pieces: one chord for an hour, all life inside the minute.** "It wasn't always
+   empty" (E) and "everything you know will fade" (F♯) never move. What lives is the texture:
+   colour notes wandering in and out, bells in one, a scatter of crackle in the other.
+
+What it means for the format (built step by step as recipes need it, never ahead of one):
+sections (4) are the move Calm needs now; a recipe's own `scale` (1), to check that chords,
+colours and pings fit it and later to choose them, comes when a second recipe is written in
+the same scale; travelling (5) is sections whose `begins` moves the centre by an interval
+drawn from a set (whole step, major third), for the Stellar recipe; texture events (6, crackle)
+are a kind of event. A reference measured next (`--long-span`) should be read in these terms
+first: its scale, its pairs, its joins, its centre moves, its texture.
+
+Where it leads (Pascal, 2026-11-30, the reason for learning over cloning): **tags that
+people combine into their own piece**, rendered as dynamic output. A tag would be one of
+these moves (a time shape: still, loop of sections, travelling; a harmony: one scale, open
+fifths, pairs a step or a fourth apart, whole-step and major-third travel; a texture:
+crackle, stars, air), and a combination of tags a recipe. Not built; what it asks of the work
+now is that each move is written so it combines with the others, and named by its concept.
+`sources/recipes/travelling.yaml` is the first recipe written that way: a time shape
+(travelling) and a harmony (whole-tone ring, I–♭VII pairs) put together, copied from no piece.
+
+### Travelling, measured 2026-11-30 (30 minutes, headphones, seed 1)
+
+| | 30 s | 1 min | 2 min | 4 min | 8 min | 15 min | Turns | Level range | Brightness |
+|---|---|---|---|---|---|---|---|---|---|
+| Stellar Nurseries (hour) | 0.83 | 0.73 | 0.56 | 0.33 | 0.24 | 0.18 | 15 an hour | 17 dB | 97–558 Hz |
+| Travelling (30 min) | 0.69 | 0.60 | 0.52 | 0.28 | 0.21 | 0.13 | 7 in 30 min | 4.9 dB | 141–238 Hz |
+
+It travels as Stellar does, from moves alone: likeness falls with distance and never comes
+back, a turn every 2.5–5.5 minutes, each 11–77 s (Stellar's 20–60). The route of seed 1:
+D, C, A♯, D/E, G♯, E/D, C/D. What it does not have: Stellar's places differ far more in
+level (17 dB against 4.9) and colour (its brightness spans 97–558 Hz, ours 141–238), and its
+leading octave moves from the first to the fifth (ours the second to the fourth). The places
+of ours differ in key and register, but not in how loud or bright they are. That would need
+a section of its own voice (cutoff, brightness), the first per-section setting, if the
+places sound too alike when heard.
+
+Round 4, pings per place (Pascal: "not both at the same time; if you use one, then one of
+these"): a section may carry its own `pings`, sounding only while it plays, and
+`ChordEvent` now carries the `section` it belongs to for the voice to follow. In
+`sources/recipes/travelling.yaml` the lighter places D, E, F# ring faint high stars, the darker
+G#, A#, C low deep bells (C3-C4, ring 3-6 s, a struck bar's 2.756 mode), none at top level.
+Seed 1, first 30 minutes: D, E, G#, F#, E, D, C; the stars played 18 in D, 22 in E, 11 in F#,
+the bells 15 in G# and 11 in C, each place only its own register.
+
+Heard by Pascal, 2026-11-30: "the pipe organ sound is pretty strong there; yes it works, but
+not sure I can say I love it personally, but I get it." So the travelling works and the timbre
+does not. Why it is an organ, from how it is built, not guessed:
+
+- **Octaves and fifths stacked on one root are an organ's registration.** Each chord is
+  root, fifth, octave, twelfth, double octave (D2 A2 D3 A3 D4): an organ's 8′, 5⅓′, 4′, 2⅔′
+  and 2′ stops all drawn, a mixture, at equal levels.
+- **A steady, bright, narrow tone.** Brightness 0.4 and a 700 Hz cutoff keep the harmonics
+  up, and 15 cents of chorus is close to a single pipe. Calm's same chords sound like a pad
+  because its voice is warmer (400 Hz, brightness 0.3) and wider (27 cents across five voices).
+- Calm hides the stacking too: its colour notes and pings sit inside, and its notes wander
+  more against each other. Travelling was written for clarity ("more open") and lost that.
+
+For the vocabulary: open fifths need a soft, wide, wandering voice. On a clear, steady one,
+the same chord is an organ. A fix follows from that: Calm's voice (warm, wide), and fewer
+stacked octaves per chord (root, fifth, octave, with the top in the colour notes).
+
+Caveat: four pieces by two or three artists. The vocabulary is common practice, which is why
+it is likely to hold, but each new reference is a test of it, not an instance assumed.
+
 ## Step 3: build, then compare an hour of ours against an hour of theirs
 
 The long measurement from step 1, run on ours: likeness should fall with distance as the
@@ -141,7 +376,7 @@ change in an hour: F#, likeness 1.00 at every distance, level within 1.7 dB, no 
 on F#3, G#3, A3 and C#4 over an F#2/F#1 low end (the 46 Hz line holds most of the power). Its
 movement is the crackle: the report counts 52–74 onsets a minute, against 2–4 in the others.
 
-The crackle on its own, from a sketch (`scratchpad/crackle.py`, two minutes from 10:00: the
+The crackle on its own, from a throwaway sketch (two minutes from 10:00: the
 signal high-passed at 3 and at 6 kHz, where the music is 45 dB and more under the whole; a click
 a peak of the 0.5 ms envelope over its 50 ms running median, merged within 2 ms; to become an
 analyser measure before anything is tuned against it):

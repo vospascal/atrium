@@ -1,7 +1,8 @@
 //! Recipes: what a piece is made of, as data, and the decisions it leaves to
 //! chance, made from a seed. A recipe names its chords, how one follows
 //! another, how long each holds and how it swells in and out, and the voice
-//! that plays them (docs/recipe-design.md). [`RecipeDef`] is the recipe as a
+//! that plays them, and may divide the piece into sections that take turns
+//! (docs/recipe-design.md). [`RecipeDef`] is the recipe as a
 //! preset writes it; [`Recipe`] is the same, checked, with every note in
 //! hertz; a [`Planner`] turns a recipe and a seed into the chords' times.
 //!
@@ -15,6 +16,7 @@ mod noise;
 mod note;
 mod planner;
 mod random;
+mod sections;
 mod span;
 
 pub use api::{

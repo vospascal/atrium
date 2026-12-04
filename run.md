@@ -123,13 +123,17 @@ The bridge log is `$TMPDIR/atrium-sony-bridge.log`.
 A recipe is a preset of chords, how they change, how long each holds and how it swells,
 played by the engine's `recipe` voice (`docs/recipe-design.md`, `crates/recipe`). Calm, after
 Astral Ambience, the same idea in F, and Calm 2, whose pings and swooshes follow the measured
-original more closely (tings on a beat, each a strike with a lingering tail):
+original more closely (tings on a beat, each a strike with a lingering tail), and Calm 3,
+Calm 2 with the clip's three parts in turn (D with Am7, D with C, then F with C, about every four minutes), and Travelling, a piece of our own from the same
+moves (six places on a whole-tone ring, moving on every 3-6 minutes):
 
 ```sh
 cargo run --release -p atrium-cli -- play scenes/recipe-calm.yaml --headphones
 cargo run --release -p atrium-cli -- play scenes/recipe-calm-in-f.yaml --headphones
 cargo run --release -p atrium-cli -- play scenes/recipe-calm-2.yaml --headphones
 cargo run --release -p atrium-cli -- play scenes/recipe-calm-2-spread.yaml --headphones   # its colour, pings and swooshes placed apart
+cargo run --release -p atrium-cli -- play scenes/recipe-calm-3.yaml --headphones   # Calm 2 in three sections: D with Am7, D with C, F with C
+cargo run --release -p atrium-cli -- play scenes/recipe-travelling.yaml --headphones   # our own: six places on a whole-tone ring
 cargo run --release -p atrium-cli -- play scenes/reference-calm-serene-meditative.yaml --headphones   # the original
 cargo run --release -p atrium-cli -- play scenes/recipe-it-wasnt-always-empty.yaml --headphones   # a pedal on E2, one held chord, bells; a first version
 cargo run --release -p atrium-cli -- play scenes/reference-it-wasnt-always-empty.yaml --headphones   # its original

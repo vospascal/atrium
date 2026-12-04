@@ -247,7 +247,9 @@ whole: { level: moves 12 dB, swells: { up: about 12 s, down: about 14 s } }
 ## Open
 
 - Built so far: chords, change, hold, swell (with a stagger), per-chord colour levels, one
-  chord held for good, the chorus voice with drift, wander and a cutoff, a pedal (notes held
+  chord held for good, a chord's own level, sections that take turns (each with chords and a
+  change of its own, left by a chord change once its time is up: `living-recipes-plan.md`),
+  the chorus voice with drift, wander and a cutoff, a pedal (notes held
   from the first sample to the end, with a voice of their own), and two kinds of events, pings
   (struck notes of the chord sounding moved into a range, or of a list of their own, ringing
   out, of one or more kinds such as lower and higher; on a beat if given, in either octave
@@ -256,8 +258,9 @@ whole: { level: moves 12 dB, swells: { up: about 12 s, down: about 14 s } }
   band, white, pink or brown), and steady noises (`noise:`: each a band of white, pink or
   brown noise between fourth-order skirts, at a level against a chord note, from the first
   sample to the end, a layer of its own keyed by its name; "it wasn't always empty"'s hum,
-  the slope above it and its air). Recipes: Calm, Calm in F, Calm 2 and "it wasn't always
-  empty" (a first version). What the comparisons found: `crates/recipe/README.md`.
+  the slope above it and its air). Recipes: Calm, Calm in F, Calm 2, Calm 3 (Calm 2 with the
+  clip's three parts: D with Am7, D with C, F with C), Travelling (our own, from the vocabulary of `docs/living-recipes-plan.md`) and "it wasn't always empty" (a first version). What the comparisons
+  found: `crates/recipe/README.md`.
 
 - The syntax: the YAML above is for reading; the real form is decided when building, with
   the app's controls in mind.

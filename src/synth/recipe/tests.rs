@@ -272,6 +272,60 @@ fn a_chord_may_set_its_own_colour_level() {
     assert!((difference + 14.0).abs() < 0.3, "{difference} dB");
 }
 
+/// A chord's own `level` lifts the whole chord, its notes and its colour: +6 dB
+/// of both against a chord that names none, and a level of 0 changes no
+/// sample.
+#[test]
+fn a_chord_may_set_its_own_level() {
+    let render_with = |chord_level: &str| {
+        let mut pad = source(
+            &format!(
+                "chords: [{{ name: D, notes: [D3], colour: [B4]{chord_level} }}]\n\
+                 hold: 100 s\ncolour_level: -6\n\
+                 voice: {{ voices: 1, drift: 0, wander: 0, brightness: 0 }}"
+            ),
+            1,
+        );
+        render(7.0, RATE, |rate| pad.next_sample(rate))
+    };
+    let plain = render_with("");
+    let louder = render_with(", level: 6");
+    let note = |samples: &[f32]| amplitude_at(stretch(samples, 5.0, 7.0), RATE, 146.83);
+    let colour = |samples: &[f32]| amplitude_at(stretch(samples, 5.0, 7.0), RATE, 493.883);
+    for (name, measure) in [("note", note as fn(&[f32]) -> f64), ("colour", colour)] {
+        let difference = 20.0 * (measure(&louder) / measure(&plain)).log10();
+        assert!((difference - 6.0).abs() < 0.3, "{name}: {difference} dB");
+    }
+    assert_eq!(
+        plain,
+        render_with(", level: 0"),
+        "a level of 0 changes no sample"
+    );
+}
+
+/// A recipe with sections plays: its first chord already sounding, and a chord
+/// of the second section arriving when the first's time is up.
+#[test]
+fn a_recipe_with_sections_plays_its_sections_chords() {
+    let yaml = "
+chords: [{ name: A, notes: [A3] }, { name: B, notes: [E4] }]
+sections:
+  - { name: one, begins: A, change: { A: { A: 1 } }, lasts: 4 s }
+  - { name: two, begins: B, change: { B: { B: 1 } }, lasts: 1000 s }
+hold: 4 s
+swell: { in: 1 s, out: 1 s }
+voice: { voices: 1, drift: 0, wander: 0, brightness: 0 }
+";
+    let mut pad = source(yaml, 1);
+    let samples = render(14.0, RATE, |rate| pad.next_sample(rate));
+    let at =
+        |from: f32, to: f32, hertz: f64| amplitude_at(stretch(&samples, from, to), RATE, hertz);
+    let (a_first, b_first) = (at(3.0, 3.8, 220.0), at(3.0, 3.8, 329.63));
+    assert!(a_first > 50.0 * b_first, "{a_first} {b_first}");
+    let (a_later, b_later) = (at(11.0, 14.0, 220.0), at(11.0, 14.0, 329.63));
+    assert!(b_later > 50.0 * a_later, "{a_later} {b_later}");
+}
+
 /// Pings and a swoosh added to a recipe leave its chords as they were: the
 /// same seed gives the same chord samples with the events' layers muted.
 #[test]
@@ -318,6 +372,58 @@ fn each_kind_of_ping_rings_in_its_range_at_its_level() {
     let high = amplitude_at(struck, RATE, 587.33);
     let difference = 20.0 * (high / low).log10();
     assert!((difference + 12.0).abs() < 0.5, "{difference} dB");
+}
+
+/// Two sections of 10 s alternating, each with a kind of ping of its own
+/// (A4 in the first, E5 in the second), and one of the whole recipe (C6),
+/// each striking every 3 s with 0.3 s to fall 20 dB. Over a minute, the
+/// whole recipe's kind sounds in both sections, and each section's own
+/// only while it plays (heard a while after the section changes, for the
+/// last strike to have rung out).
+#[test]
+fn a_sections_own_pings_sound_only_while_it_plays() {
+    let yaml = "
+chords: [{ name: A, notes: [A3] }, { name: B, notes: [B3] }]
+sections:
+  - name: one
+    begins: A
+    change: { A: { A: 1 } }
+    lasts: 10 s
+    pings: [{ notes: [A4], every: 3 s, run: 1, ring: 0.3 s, level: 0 }]
+  - name: two
+    begins: B
+    change: { B: { B: 1 } }
+    lasts: 10 s
+    pings: [{ notes: [E5], every: 3 s, run: 1, ring: 0.3 s, level: 0 }]
+section_change: alternate
+hold: 10 s
+swell: { in: 1 s, out: 1 s }
+voice: { voices: 1, drift: 0, wander: 0, brightness: 0 }
+pings: [{ notes: [C6], every: 3 s, run: 1, ring: 0.3 s, level: 0 }]
+";
+    let mut pad = source(yaml, 1);
+    let mut mix = only_the_events();
+    let samples = render(62.0, RATE, |rate| pad.next_mixed(rate, &mut mix));
+    let a4 = 440.0;
+    let e5 = 659.255;
+    let c6 = 1046.502;
+    for window in 0..6 {
+        let from = 10.0 * window as f32 + 1.0;
+        let heard = stretch(&samples, from, from + 8.0);
+        let (own_a, own_e, whole) = (
+            amplitude_at(heard, RATE, a4),
+            amplitude_at(heard, RATE, e5),
+            amplitude_at(heard, RATE, c6),
+        );
+        let (this, other) = if window % 2 == 0 {
+            (own_a, own_e)
+        } else {
+            (own_e, own_a)
+        };
+        assert!(this > 20.0 * other, "window {window}: {this} {other}");
+        assert!(whole > 0.0, "window {window}: the whole recipe's kind");
+        assert!(whole > this * 1e-3, "window {window}");
+    }
 }
 
 /// A mix that leaves only the events: the chords and their colour muted.

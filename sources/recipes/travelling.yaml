@@ -1,0 +1,124 @@
+# Recipe: Travelling, a piece of our own written in the vocabulary of
+# docs/living-recipes-plan.md ("What generalises"), not a copy of a reference.
+# What it takes from them:
+#
+# - From Stellar Nurseries' hour (`analyse --long-span`): the centre travels,
+#   a new place every 3-6 minutes, never coming back the same way, the moves
+#   between places whole steps and major thirds on one whole-tone ring
+#   (C D E F# G# A#; 99 of Stellar's 120 windows sit on such a ring), the
+#   leading octave moving with the place.
+# - From Calm: in each place two chords rocking, open fifths with no third,
+#   the centre and the chord a whole step under it (I and bVII, Calm's D and
+#   C), each holding 10-20 s, and joins that are chord changes.
+#
+# Why the two fit: on a whole-tone ring the chord a whole step under each
+# centre is the next centre down. So a move by a whole step goes through a
+# chord both places share (Calm's pivot), and a move by a major third is the
+# film-music jump, crossing on the swells. Nothing new in the format: each
+# place is a section; `section_change` draws the move.
+#
+# Round 2 (Pascal: "the pipe organ sound is pretty strong"): five stacked
+# octaves and fifths at equal level on a bright, narrow voice are an organ's
+# mixture stops. Now three notes a chord (the top octave moved into the
+# colour, 12 dB under) on Calm 2's warm, wide voice.
+#
+# Round 3 (Pascal: the ping "too basic", "cheap", "very loud and middle of
+# the spectrum, so lighter would fit more"): an octave higher, about 12 dB
+# quieter, sparser, and mostly a soft detuned tail with a faint glassy
+# partial, where it was a plain sine strike.
+#
+# Round 4 (Pascal: pings per place, not both at once): the lighter places D,
+# E, F# ring faint high stars, the darker G#, A#, C low deep bells.
+
+name: Travelling
+group: Recipes
+about: >-
+  A slow journey through six places. In each, two open chords rock back and
+  forth for a few minutes, the second a step below the first; then the
+  piece moves on, a step up or down through a chord the two places share,
+  or a wider leap of a third that opens onto somewhere new. Some places sit
+  low and dark, some higher and lighter. The lighter places ring faint high
+  notes now and then like distant stars, the darker ones low deep bells,
+  and never both together. Rarely a hush of air passes. It never takes the
+  same route twice.
+synth: recipe
+chords:                     # root, fifth, octave; the octave above and the ninth on top as colour
+  - { name: C,  notes: [C2, G2, C3], colour: [C4, D4] }
+  - { name: D,  notes: [D2, A2, D3], colour: [D4, E4], level: -1 }
+  - { name: E,  notes: [E2, B2, E3], colour: [E4, F#4], level: -2 }
+  - { name: F#, notes: [F#2, C#3, F#3], colour: [F#4, G#4], level: -3 }   # the highest, lightest
+  - { name: G#, notes: [G#1, D#2, G#2], colour: [G#3, A#3], level: 1 }    # the lowest, darkest
+  - { name: A#, notes: [A#1, F2, A#2], colour: [A#3, C4] }
+sections:                   # a place: its centre, the chord a whole step under it, and its pings
+  - name: around C
+    begins: C
+    change: { C: { A#: 1 }, A#: { C: 1 } }
+    lasts: 180..360 s
+    ends_after: C
+    pings:
+      - &bell               # low and deep: a struck bar's second mode makes a warm low bell
+        range: [C3, C4]
+        every: 12..35 s
+        ring: 3..6 s
+        level: -20..-14
+        tail: { level: -8, ring: 10..16 s, detune: 4 cents }
+        partials: [{ ratio: 2.756, level: -24 }]
+  - name: around D
+    begins: D
+    change: { D: { C: 1 }, C: { D: 1 } }
+    lasts: 180..360 s
+    ends_after: D
+    pings:
+      - &star               # faint, high and lingering: stars, not a struck bell
+        range: [C6, C7]     # above the pad (round 2: C5-C6 sat in the middle, where it stood out)
+        every: 12..35 s
+        ring: 1.5..3 s      # the strike itself short ...
+        level: -28..-22     # ... and far under the pad (round 2: -16..-12, "very loud")
+        tail: { level: -6, ring: 8..14 s, detune: 5 cents }   # ... the lingering, wavering tail is what is heard
+        partials: [{ ratio: 5.404, level: -30 }]   # a struck bar's third mode, faint: glass, not a sine
+  - name: around E
+    begins: E
+    change: { E: { D: 1 }, D: { E: 1 } }
+    lasts: 180..360 s
+    ends_after: E
+    pings: [*star]
+  - name: around F#
+    begins: F#
+    change: { F#: { E: 1 }, E: { F#: 1 } }
+    lasts: 180..360 s
+    ends_after: F#
+    pings: [*star]
+  - name: around G#
+    begins: G#
+    change: { G#: { F#: 1 }, F#: { G#: 1 } }
+    lasts: 180..360 s
+    ends_after: G#
+    pings: [*bell]
+  - name: around A#
+    begins: A#
+    change: { A#: { G#: 1 }, G#: { A#: 1 } }
+    lasts: 180..360 s
+    ends_after: A#
+    pings: [*bell]
+section_change:             # a whole step (0.3 each way) or a major third (0.2 each way)
+  around C:  { around D: 0.3, around A#: 0.3, around E: 0.2, around G#: 0.2 }
+  around D:  { around E: 0.3, around C: 0.3, around F#: 0.2, around A#: 0.2 }
+  around E:  { around F#: 0.3, around D: 0.3, around G#: 0.2, around C: 0.2 }
+  around F#: { around G#: 0.3, around E: 0.3, around A#: 0.2, around D: 0.2 }
+  around G#: { around A#: 0.3, around F#: 0.3, around C: 0.2, around E: 0.2 }
+  around A#: { around C: 0.3, around G#: 0.3, around D: 0.2, around F#: 0.2 }
+start: around D
+hold: { C: 10..20 s, D: 10..20 s, E: 10..20 s, F#: 10..20 s, G#: 10..20 s, A#: 10..20 s }
+swell: { in: 3..8 s, out: 8..30 s, stagger: 0..4 s }   # slow: a join lasts as its swells, 10-40 s
+colour_level: -12
+swoosh: { every: 40..90 s, rise: 2..5 s, fall: 4..8 s, band: 1500..9000 Hz, colour: brown, level: -32 }
+voice:                      # Calm 2's: warm and wide, so open fifths are a pad, not an organ
+  voices: 5
+  detune: 27 cents
+  drift: 2..11 cents
+  drift_over: 0.5..3 s
+  wander: 8
+  wander_over: 8..20 s
+  brightness: 0.3
+  cutoff: 400 Hz
+reference_spl: 55.0         # dB SPL at 1 m: a quiet listening level, chosen

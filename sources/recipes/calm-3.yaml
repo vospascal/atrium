@@ -1,0 +1,87 @@
+# Recipe: Calm 3, Calm 2 with the clip's three sections (sources/recipes/calm-2.yaml;
+# docs/living-recipes-plan.md, "Calm's two sections, measured 2026-11-30"):
+# Astral Ambience "Calm | Serene Meditative Music for Late Nights"
+# (https://www.youtube.com/watch?v=caAVbyTCptw). The pings, the swoosh and the
+# voice are Calm 2's, unchanged; what is new is the order of the chords.
+#
+# Measured every 5 s over three of the clip's loops (4:20-5:50, 5:30-8:30,
+# 21:30-25:40, 46:00-48:00): a loop of about 240 s in three parts, in order.
+# D with A minor 7 (three Am7s, about 80 s), then D with C (three or four Cs,
+# 90-95 s), then F with C (F2 C3 F3 C4 F4, each 10-15 s, 70-90 s), and round.
+# D holds longest (about 15 s), which keeps the first two parts centred on D.
+# F sounds about 2-3 dB over D and C, which is what makes its part 1.5-2 dB
+# louder: `level: 2.5` on the chord. The joins are chord changes, as in the
+# clip: D-C to F goes C, F (the C both share is the door), F back to D
+# through one Am7. Not measured: F's high notes (D4 is the one that shows in
+# the F windows), so its colour is that note alone, at C's level.
+#
+# Round 1 had one D section mixing C and Am7 at random (0.6/0.4): its centre
+# wandered between A, C and D where the clip's holds D, so the D section
+# became the clip's two halves.
+#
+# Heard against the clip's hour: see "Calm 3, and how it is checked" in the plan.
+
+name: Calm 3
+group: Recipes
+about: >-
+  Calm with the clip's three parts, coming round about every four minutes
+  but never quite the same. First D rocks with A minor 7, then D with C,
+  over the same shimmering voices as Calm 2. Then the piece moves, through
+  C, to F: F and C taking turns, a touch louder, for a minute or so. It
+  leaves through an A minor 7 back to D. The tings on a beat of 70 a minute
+  and the hushes of noise that reach the top of the spectrum are Calm 2's.
+  It begins on A minor 7, as the clip does, and never plays the same hour
+  twice.
+synth: recipe
+chords:
+  - { name: Am7, colour_level: -10, notes: [A2, E3, G3, C4], colour: [C5, D5] }
+  - { name: D, colour_level: -20, notes: [D2, A2, D3, A3, D4], colour: [E4, F4, D5, E5] }
+  - { name: C, colour_level: -6, notes: [G2, C3, G3, C4], colour: [D4, F4, C5, G5] }
+  - { name: F, colour_level: -6, level: 2.5, notes: [F2, C3, F3, C4, F4], colour: [D4] }   # 2-3 dB over D and C
+sections:                 # in the order written, as the clip's loop: D-Am, D-C, F
+  - name: D with Am7
+    begins: Am7                  # the bridge in: the clip and Calm 2 begin on it
+    change: { Am7: { D: 1 }, D: { Am7: 1 } }
+    lasts: 60..80 s              # 80 s in two loops of the clip (3 Am7s)
+    ends_after: D
+  - name: D with C
+    begins: C
+    change: { C: { D: 1 }, D: { C: 1 } }
+    lasts: 70..90 s              # 90-95 s in the clip (3-4 Cs)
+    ends_after: C                # C is the door to F
+  - name: F
+    begins: F
+    change: { F: { C: 1 }, C: { F: 1 } }   # F and C taking turns
+    lasts: 55..80 s              # 70 s in one loop of the clip, 90 s in another
+    ends_after: F                # F, then Am7
+section_change: alternate
+start: D with Am7
+hold: { Am7: 10..13 s, D: 13..16 s, C: 10..13 s, F: 10..15 s }   # D the longest, as in the clip
+swell: { in: 2..6 s, out: 5..24 s, stagger: 0..3 s }   # notes bloom one by one
+pings:                    # the clip's tings, as measured after round 6
+  - range: [C4, D5]          # chord tones; a note fitting twice (C4 and C5) takes either
+    beat: 0.857 s            # 70 a minute: the clip's tings all fall on it
+    run: 4                   # phrases of four ...
+    gap: 2..5 beats          # ... 2 to 5 beats apart ...
+    every: 10..25 beats      # ... then a rest
+    ring: 0.15..0.35 s       # the strike alone: 20 dB down; the tail takes over
+    level: 2                 # a strike's peak 3.5-7 dB under the whole, as the clip's
+    partials: [{ ratio: 2, level: -24 }]   # its octave, 15-25 dB under in the clip
+    tail: { level: -14, ring: 6..10 s, detune: 8 cents }   # lingering, wavering
+swoosh:                   # a swell of noise reaching to the top of the spectrum
+  every: 11..30 s
+  rise: 1.6..3.1 s
+  fall: 3.6..6.4 s         # measured over the bed it reads 4.1 s, as the clip's
+  band: 2200..17800 Hz
+  colour: brown            # falling 6 dB an octave, as the clip's
+  level: -27.5             # 14.6 dB over the bed in its band (the clip 14.2)
+voice:
+  voices: 5                # spread across ±27 cents: a wide note, not two lines
+  detune: 27 cents
+  drift: 2..11 cents       # the clip's notes wander 2-11 cents ...
+  drift_over: 0.5..3 s     # ... and keep moving: the shimmer
+  wander: 8                # each note rising and falling on its own (dB)
+  wander_over: 8..20 s
+  brightness: 0.3
+  cutoff: 400 Hz           # warm: the clip's pad falls away steeply above about 400 Hz
+reference_spl: 55.0        # dB SPL at 1 m: a quiet listening level, chosen

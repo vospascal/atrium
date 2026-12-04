@@ -180,6 +180,9 @@ pub struct Partial {
 pub struct Pings {
     /// Its place in the recipe's list: each kind plans from its own seed.
     kind: usize,
+    /// The section whose own kind this is, which sounds only while that
+    /// section plays; none for a kind of the whole recipe.
+    owner: Option<usize>,
     pub notes: PingNotes,
     /// From one run to the next (s; written in beats, already in seconds).
     pub every: Span,
@@ -198,6 +201,24 @@ pub struct Pings {
 }
 
 impl Pings {
+    /// The section this kind belongs to, as an index into the recipe's
+    /// sections; none for a kind that sounds all piece long.
+    pub fn section(&self) -> Option<usize> {
+        self.owner
+    }
+
+    /// Whether a ping of this kind sounds while `current` (the section whose
+    /// chord turn came last, none for a recipe without sections) plays. A
+    /// kind of the whole recipe always does; a section's own only in it.
+    /// The kind's planner draws on either way: a ping that does not sound is
+    /// skipped, never moved or planned again.
+    pub fn plays_in(&self, current: Option<usize>) -> bool {
+        match self.owner {
+            None => true,
+            Some(owner) => current == Some(owner),
+        }
+    }
+
     /// The sines over its note, following the strike; none for a pure tone.
     pub fn partials(&self) -> &[Partial] {
         &self.partials[..self.partial_count]
@@ -414,10 +435,18 @@ impl PingsDef {
         }
     }
 
-    /// The `kind`th in the recipe's list of pings.
-    pub(crate) fn resolve(&self, a4: f64, kind: usize) -> Result<Pings, RecipeError> {
-        let field = |name: &str| format!("pings[{kind}].{name}");
-        refuse_unknown(&self.unknown, &format!("pings[{kind}]"))?;
+    /// The `kind`th in the recipe's list of pings, written at `place`
+    /// (`pings[0]`, or `sections[2].pings[0]`), and owned by the section
+    /// `owner` when it is a section's.
+    pub(crate) fn resolve(
+        &self,
+        a4: f64,
+        kind: usize,
+        owner: Option<usize>,
+        place: &str,
+    ) -> Result<Pings, RecipeError> {
+        let field = |name: &str| format!("{place}.{name}");
+        refuse_unknown(&self.unknown, place)?;
         let notes = self.notes(a4, &field)?;
         if self.partials.len() > MOST_PARTIALS {
             return Err(RecipeError::new(
@@ -448,6 +477,7 @@ impl PingsDef {
         };
         Ok(Pings {
             kind,
+            owner,
             notes,
             every: time_between(&self.every, &field("every"), (5.0, 12.0), beat_seconds)?,
             run,
@@ -668,7 +698,7 @@ mod tests {
     fn pings(yaml: &str) -> Pings {
         serde_yaml::from_str::<PingsDef>(yaml)
             .expect("parses")
-            .resolve(440.0, 0)
+            .resolve(440.0, 0, None, "pings[0]")
             .expect("valid")
     }
 
@@ -762,7 +792,7 @@ mod tests {
         assert_eq!(
             serde_yaml::from_str::<PingsDef>("{ level: -20..14 dB }")
                 .unwrap()
-                .resolve(440.0, 0)
+                .resolve(440.0, 0, None, "pings[0]")
                 .unwrap_err()
                 .field,
             "pings[0].level"
@@ -786,8 +816,8 @@ mod tests {
     #[test]
     fn each_kind_of_ping_has_its_own_times() {
         let def = serde_yaml::from_str::<PingsDef>("{}").unwrap();
-        let first = def.resolve(440.0, 0).unwrap();
-        let second = def.resolve(440.0, 1).unwrap();
+        let first = def.resolve(440.0, 0, None, "pings[0]").unwrap();
+        let second = def.resolve(440.0, 1, None, "pings[1]").unwrap();
         let times = |pings: &Pings| -> Vec<f64> {
             PingPlanner::new(pings, 9)
                 .take(10)
@@ -801,7 +831,7 @@ mod tests {
     fn mistakes_are_named() {
         let error = serde_yaml::from_str::<PingsDef>("{ range: [D5, E4] }")
             .unwrap()
-            .resolve(440.0, 1)
+            .resolve(440.0, 1, None, "pings[1]")
             .unwrap_err();
         assert_eq!(error.field, "pings[1].range");
         let error = serde_yaml::from_str::<SwooshDef>("{ band: 4000..1500 Hz }")
@@ -811,7 +841,7 @@ mod tests {
         assert_eq!(error.field, "swoosh.band");
         let error = serde_yaml::from_str::<PingsDef>("{ run: 0 }")
             .unwrap()
-            .resolve(440.0, 0)
+            .resolve(440.0, 0, None, "pings[0]")
             .unwrap_err();
         assert_eq!(error.field, "pings[0].run");
     }
@@ -895,12 +925,12 @@ mod tests {
     fn beats_without_a_beat_are_refused_by_name() {
         let error = serde_yaml::from_str::<PingsDef>("{ gap: 2..5 beats }")
             .unwrap()
-            .resolve(440.0, 0)
+            .resolve(440.0, 0, None, "pings[0]")
             .unwrap_err();
         assert_eq!(error.field, "pings[0].gap");
         let error = serde_yaml::from_str::<PingsDef>("{ every: 10..25 beats }")
             .unwrap()
-            .resolve(440.0, 2)
+            .resolve(440.0, 2, None, "pings[2]")
             .unwrap_err();
         assert_eq!(error.field, "pings[2].every");
     }
@@ -934,7 +964,7 @@ mod tests {
         let field = |yaml: &str| {
             serde_yaml::from_str::<PingsDef>(yaml)
                 .unwrap()
-                .resolve(440.0, 0)
+                .resolve(440.0, 0, None, "pings[0]")
                 .unwrap_err()
                 .field
         };
@@ -1012,7 +1042,7 @@ mod tests {
         let field = |yaml: &str| {
             serde_yaml::from_str::<PingsDef>(yaml)
                 .unwrap()
-                .resolve(440.0, 0)
+                .resolve(440.0, 0, None, "pings[0]")
                 .unwrap_err()
                 .field
         };
@@ -1062,7 +1092,7 @@ mod tests {
         let field = |yaml: &str| {
             serde_yaml::from_str::<PingsDef>(yaml)
                 .unwrap()
-                .resolve(440.0, 1)
+                .resolve(440.0, 1, None, "pings[1]")
                 .unwrap_err()
                 .field
         };
@@ -1094,5 +1124,25 @@ mod tests {
         let brown = swoosh("{ band: 1800..17800 Hz, colour: brown }");
         assert_eq!(brown.colour, NoiseColour::Brown);
         assert_eq!(brown.high_hertz, 17800.0);
+    }
+
+    /// A kind of the whole recipe sounds in every section, and before any
+    /// (a recipe without sections has none); a section's own only in its
+    /// own.
+    #[test]
+    fn a_sections_own_kind_sounds_only_in_its_section() {
+        let def = serde_yaml::from_str::<PingsDef>("{}").unwrap();
+        let whole = def.resolve(440.0, 0, None, "pings[0]").unwrap();
+        let second = def
+            .resolve(440.0, 1, Some(2), "sections[2].pings[0]")
+            .unwrap();
+        assert_eq!((whole.section(), second.section()), (None, Some(2)));
+        for current in [None, Some(0), Some(2), Some(5)] {
+            assert!(whole.plays_in(current), "{current:?}");
+        }
+        assert!(second.plays_in(Some(2)));
+        for current in [None, Some(0), Some(1), Some(3)] {
+            assert!(!second.plays_in(current), "{current:?}");
+        }
     }
 }

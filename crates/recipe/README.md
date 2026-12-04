@@ -1,15 +1,16 @@
 # atrium-recipe
 
 What a piece is made of, as data, and the decisions it leaves to chance, made from a seed.
-A recipe names its chords, how one follows another, how long each holds and how it swells,
-and the voice that plays them. The engine's `recipe` voice (`src/synth/recipe/`) plays it;
+A recipe names its chords, how one follows another (or sections that each have chords and a
+change of their own and take turns), how long each holds and how it swells, and the voice
+that plays them. The engine's `recipe` voice (`src/synth/recipe/`) plays it;
 this crate decides what plays when. The design, and the seven measured pieces it comes from,
 are in `docs/recipe-design.md` and `docs/ambient-recipes.md`.
 
 ```rust
 let recipe = serde_yaml::from_str::<RecipeDef>(yaml)?.resolve()?;   // checked, notes in Hz
 let mut planner = Planner::new(&recipe, seed);                      // the same seed, the same piece
-let turn = planner.next().unwrap();   // ChordEvent { chord, at, hold, swell_in, swell_out }
+let turn = planner.next().unwrap();   // ChordEvent { chord, at, hold, swell_in, swell_out, section }
                                       // (one chord: one turn, its hold infinite, then None)
 ```
 
@@ -18,6 +19,7 @@ chords:
   - { name: D, notes: [D2, A2, D3, A3, D4], colour: [E4, F4] }
   - { name: C, notes: [G2, C3, G3, C4], colour: [D4, F4] }
 change: alternate          # or chances: { D: { C: 0.8, Am7: 0.2 }, ... }
+                           # or, instead of `change`, sections (below)
 hold: 12..16 s             # or per chord: { D: 12..14 s, C: 10..12 s }
 swell: { in: 0.5..6 s, out: 5..24 s }
 colour_level: -10          # dB under the chord; a chord may set its own
@@ -50,6 +52,41 @@ voice: { voices: 2, detune: 27 cents, drift: 2..11 cents, wander: 4, wander_over
 
 A recipe of one chord (`sources/recipes/it-wasnt-always-empty.yaml`) holds it for good.
 
+Sections, instead of one `change` (`sources/recipes/calm-3.yaml`): parts of the piece that
+take turns, each a few of the recipe's chords and a change over them.
+
+```yaml
+chords:
+  - { name: D, notes: [D2, A2, D3, A3, D4], colour: [E4, F4, D5, E5] }
+  - { name: C, notes: [G2, C3, G3, C4], colour: [D4, F4, C5, G5] }
+  - { name: Am7, notes: [A2, E3, G3, C4], colour: [C5, D5] }
+  - { name: F, notes: [F2, C3, F3, C4, F4], colour: [D4], level: 2.5 }   # level: the whole chord, dB
+sections:
+  - name: D
+    begins: Am7                    # its first chord
+    change: { Am7: { D: 1 }, D: { C: 0.6, Am7: 0.4 }, C: { D: 1 } }   # its chords are those it has rows for
+    lasts: 130..170 s              # drawn when the section begins
+    ends_after: C                  # leaves only once C has had its turn (a chord or a list; any when left out)
+  - name: F
+    begins: F
+    change: { F: { C: 1 }, C: { F: 1 } }
+    lasts: 60..100 s
+    ends_after: F
+    pings:                         # kinds of ping that sound only while this section plays (written as `pings` above)
+      - { range: [C6, C7], every: 12..35 s, ring: 1.5..3 s, level: -28..-22 }
+section_change: { D: { F: 1 }, F: { D: 1 } }   # as `change`: chances, or alternate (the order written)
+start: D                           # a section's name here; the first written when left out
+```
+
+`hold` and `swell` stay the recipe's, by chord name. When a section's drawn `lasts` is over
+and the chord whose turn just ended is one it may leave after, the next chord is the next
+section's `begins`; until then its own `change` decides. A turn says which section it belongs
+to (`ChordEvent::section`, none for a recipe without sections), so the voice knows which
+section plays: the one of the latest chord turn whose `at` has come. A section's `pings` are
+kinds that sound only while it plays (`Pings::section`, `Pings::plays_in`); the recipe's own
+`pings` sound all piece long, as always. A section's kinds are appended to the recipe's list in
+the order written, and their errors name them (`sections[2].pings[0].range`).
+
 Notes are names in scientific pitch (`D3`, `Eb2`, `F#4`), with cents (`D3 +27c`), or
 frequencies (`528 Hz`). A value is a number or a range drawn anew each time (`12..16 s`);
 its unit may be written and must then be the field's.
@@ -68,6 +105,33 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
   held against 5.3–7.0 dB turned. The same holds for any chord that nothing but itself can
   follow (a table whose chances above 0 all lead back to it): once it arrives it holds. A
   held turn draws no hold and no swell out, which it would never use.
+- **A section is left by a chord change, not a crossfade: D to F goes D, C, F, and F to D goes
+  F, Am7, D.** The clip's joins are chord changes (measured every 5 s over three loops,
+  `docs/living-recipes-plan.md`): the C both sections share is the door into F, and one Am7,
+  the one the clip and Calm 2 begin on, stands between F and D. So a join costs one chord's
+  swell (7-28 s measured) and the voice needs no new fading and no idea of a section. Sections
+  are `ends_after` chords for that reason: a section's time being over is not enough, it may
+  only leave once the door chord has had its turn, so a section is left a little after its
+  `lasts`, never in the middle of a chord. By the same rule a section that must wait for its
+  door (D's C is 60 % each time D's turn ends, 40 % Am7 first) runs over by as many turns as it
+  takes; only with `ends_after` left out (any chord) is the overshoot less than one hold.
+- **A recipe without sections draws exactly what it drew before sections existed.** The
+  sectioned path is a branch ahead of the old one and shares only the draw itself
+  (`draw_next`); nothing in a recipe without sections consumes a random number it did not.
+  A test pins 50 turns of Calm 2's chords from seed 1 and 40 of a table with real chances
+  from seed 7, recorded from the planner before sections were added. That is what keeps every
+  recipe preset and its golden bit for bit the same: a recipe with sections is a new piece,
+  not a change to the old ones. A chord's `level` is the same: 0 dB multiplies a note by 1.
+- **A section's chords are the ones its `change` has a row for, and a row may lead only to
+  them.** There is no `chords:` list per section to fall out of step with the table; a chord
+  with no row would have nothing to follow it. `begins` and `ends_after` must be among them,
+  and `ends_after` must be reachable from `begins` through chances above 0: otherwise the
+  section would never end. A section's `change` is a table; `alternate` has no order to take
+  here (the chords are a set), so it is refused. `section_change` may be `alternate`: the
+  sections in the order written.
+- **A lone chord in a section turns again; it does not hold for good.** "Holds for good" is
+  for a recipe without sections: a section's chord is followed by something, the section's
+  time running out.
 - **A chord's `hold` is the time to the next chord's arrival, not how long it sounds.** The
   next chord swells in while this one swells out, so they overlap for as long as the fades
   last. Calm's turns, measured as "the chord loudest", are 10–14 s apart while its fades
@@ -151,6 +215,18 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
 - **Events plan from their own seeds** (the recipe's seed mixed with a constant per event and
   per kind of ping), so adding pings to a recipe leaves its chords, and its other pings,
   exactly as they were.
+- **A section's ping kinds keep drawing while their section is silent; a ping of another
+  section is skipped, not delayed.** Every kind's `PingPlanner` runs from the seed exactly as
+  it does for the recipe's own kinds, whichever section plays: which sections the piece visits
+  (itself a draw) must not move one draw of the pings, or the same seed would be a different
+  piece for each route, and a kind's strikes would depend on the chords' stream. The voice asks
+  `Pings::plays_in` of the section of the latest chord turn and skips what does not belong;
+  moving it to the section's start, or re-planning on entry, would make every join open with a
+  ping at once, which no one wrote. A ping already ringing when its section ends rings out
+  (it is a struck note: it does not know the section changed). Each section's kind is its own
+  kind with its own seed, so two places written alike (`*star` through a YAML anchor) do not
+  strike at the same times. A recipe without section pings is bit for bit what it was; the
+  chord's `section` field takes no draw.
 - **Pings are a list of kinds, not one setting with wider ranges.** Pascal hears Calm's tings
   as "higher cleaner ones and lower ones": two registers with their own pace, ring and level.
   One kind with a range of C4 to G5 would mix them evenly; two kinds keep the lower ones
@@ -233,13 +309,22 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
 ## Known gaps
 
 - Built: the chord layer of `docs/recipe-design.md` (chords, change, hold, swell, colour,
-  tuning, the voice's settings; one chord held for good), a pedal with a voice of its own,
+  tuning, the voice's settings; one chord held for good; a chord's own level; sections that
+  take turns, `docs/living-recipes-plan.md`), a pedal with a voice of its own,
   two events, pings (from the chord in a range or from a list of notes, on a beat if
   given, in either octave where a note fits twice, with partials and a tail) and swooshes
   (white, pink or brown), and steady noises in bands (a hum, an air, a sub could be one).
   Not built: other layers (arpeggios, a register cloud, a harmonic tone, a returning chord),
   a noise that moves (the clip's bed is steady; Calm's swells), per-note placement and ear detunes (the clip's G#3 is
   0.58 Hz apart between the ears), follows of conditions, a script.
+- A section sets its chords and its own kinds of ping, and nothing else: one `hold`, `swell`
+  and `colour_level` for the recipe or the chord, and the same voice, tuning, swoosh, pedal and
+  noises through every section. A section's own voice (cutoff, brightness), tuning, swoosh,
+  pedal or noise layers in or out are not built; a layer a section would bring in or out is
+  one the voice would have to fade in and out with the section, which the pings (struck, and
+  left to ring out) did not need. Travelling's places differ in how loud and bright they are by
+  little (`docs/living-recipes-plan.md`), which wants a section's own voice first. Calm 3's F section sounds only one colour note (D4); the
+  clip's higher ones are not measured.
 - No level per colour note: one colour level per chord. "it wasn't always empty" wants G#3
   and A3 about 10 dB under E3 and C#5 22 dB under; its 200 Hz cutoff happens to tilt one
   colour level of −8 dB to within 2 dB of each, which will not hold for another piece.
@@ -253,7 +338,7 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
   continuous modulation, read every 32 samples, not turns to plan. If they ever need to be
   planned ahead (seeking within a turn), they move here.
 - Seeking within a performance replays the planner from its start (`restart`); cheap for a
-  turn every 10 s, not for hours.
+  turn every 10 s (an hour of Calm 3 is about 300 turns), not for many hours.
 - Listening rounds against Calm (`analyse --compare` of the clip with a render, the render's
   first 6 s left out for its fade-in; Pascal's ears judge):
   - Round 0: "not the same as the original at all … just striking a chord and holding it".

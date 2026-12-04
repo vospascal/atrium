@@ -9,6 +9,7 @@ use serde::Deserialize;
 use crate::events::{level, Pings, PingsDef, Swoosh, SwooshDef};
 use crate::noise::{Noise, NoiseDef, BUILT_IN_LAYERS};
 use crate::note;
+use crate::sections::{self, SectionDef, Sections};
 use crate::span::{Span, SpanDef};
 use crate::RecipeError;
 
@@ -38,6 +39,8 @@ const DEFAULT_SWELL_IN_SECONDS: f64 = 3.0;
 const DEFAULT_SWELL_OUT_SECONDS: f64 = 8.0;
 /// Calm's colour notes sit about 10 dB under its chords.
 const DEFAULT_COLOUR_LEVEL_DB: f64 = -10.0;
+/// A chord at the level its notes are written for, unless it says otherwise.
+const DEFAULT_CHORD_LEVEL_DB: f64 = 0.0;
 /// A pedal note as loud as a chord note at full, unless it says otherwise.
 const DEFAULT_PEDAL_LEVEL_DB: f64 = 0.0;
 /// One move of a voice's pitch drift: slow enough to be a living pitch, not
@@ -50,7 +53,7 @@ const DEFAULT_DRIFT_SECONDS: (f64, f64) = (4.0, 12.0);
 /// ```yaml
 /// chords:
 ///   - { name: D, notes: [D2, A2, D3, A3, D4], colour: [E4, F4] }
-///   - { name: C, notes: [G2, C3, G3, C4], colour: [D4, F4] }
+///   - { name: C, notes: [G2, C3, G3, C4], colour: [D4, F4], level: 2.5 }
 /// change: alternate
 /// hold: 12..16 s
 /// swell: { in: 0.5..6 s, out: 5..24 s }
@@ -65,11 +68,19 @@ pub struct RecipeDef {
     voice: Option<VoiceDef>,
     #[serde(default)]
     chords: Vec<ChordDef>,
-    /// The chord it begins with; the first written when left out.
+    /// The chord it begins with; the first written when left out. With
+    /// `sections`, the section it begins with.
     #[serde(default)]
     start: Option<String>,
     #[serde(default)]
     change: Option<ChangeDef>,
+    /// Parts of the piece that take turns, each with chords and a change of
+    /// its own (instead of `change`).
+    #[serde(default)]
+    sections: Vec<SectionDef>,
+    /// How one section follows another, as `change` does for chords.
+    #[serde(default)]
+    section_change: Option<ChangeDef>,
     #[serde(default)]
     hold: Option<HoldDef>,
     #[serde(default)]
@@ -135,6 +146,9 @@ struct ChordDef {
     /// This chord's colour level, in place of the recipe's (dB).
     #[serde(default)]
     colour_level: Option<f64>,
+    /// The whole chord's level, notes and colour together (dB).
+    #[serde(default)]
+    level: Option<f64>,
     #[serde(flatten)]
     unknown: Unknown,
 }
@@ -143,7 +157,7 @@ struct ChordDef {
 /// chances: from each chord, how likely each other comes next.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
-enum ChangeDef {
+pub(crate) enum ChangeDef {
     Word(String),
     Table(BTreeMap<String, BTreeMap<String, f64>>),
 }
@@ -208,6 +222,7 @@ pub struct Chord {
     notes: Vec<f64>,
     colour: Vec<f64>,
     colour_level_db: f64,
+    level_db: f64,
 }
 
 impl Chord {
@@ -228,6 +243,12 @@ impl Chord {
     /// else the recipe's.
     pub fn colour_level_db(&self) -> f64 {
         self.colour_level_db
+    }
+
+    /// The whole chord's level, its colour notes with it (dB); 0 when left
+    /// out. The colour level is on top of it.
+    pub fn level_db(&self) -> f64 {
+        self.level_db
     }
 }
 
@@ -310,6 +331,9 @@ pub struct Recipe {
     pub(crate) chords: Vec<Chord>,
     pub(crate) start: usize,
     pub(crate) change: Change,
+    /// The sections that take turns, when the recipe has them; its chords'
+    /// changes are then theirs and `change` is not used.
+    pub(crate) sections: Option<Sections>,
     pub(crate) hold: Vec<Span>,
     pub(crate) swell_in: Span,
     pub(crate) swell_out: Span,
@@ -418,6 +442,23 @@ fn colour_level(value: Option<f64>, default: f64, field: &str) -> Result<f64, Re
 }
 
 impl RecipeDef {
+    /// Every kind of ping: the recipe's own first, then each section's in
+    /// the order written, so a recipe with none of the latter keeps each
+    /// kind's place, and with it its seed.
+    fn resolve_pings(&self, a4: f64) -> Result<Vec<Pings>, RecipeError> {
+        let mut resolved = Vec::new();
+        for (at, pings) in self.pings.iter().enumerate() {
+            resolved.push(pings.resolve(a4, resolved.len(), None, &format!("pings[{at}]"))?);
+        }
+        for (section, def) in self.sections.iter().enumerate() {
+            for (at, pings) in def.pings.iter().enumerate() {
+                let place = format!("sections[{section}].pings[{at}]");
+                resolved.push(pings.resolve(a4, resolved.len(), Some(section), &place)?);
+            }
+        }
+        Ok(resolved)
+    }
+
     /// The recipe ready to play, or what is wrong with it.
     pub fn resolve(&self) -> Result<Recipe, RecipeError> {
         let a4 = match &self.tuning {
@@ -476,6 +517,11 @@ impl RecipeDef {
                     colour_level_db,
                     &format!("{field}.colour_level"),
                 )?,
+                level_db: level(
+                    chord.level,
+                    &format!("{field}.level"),
+                    DEFAULT_CHORD_LEVEL_DB,
+                )?,
             });
         }
         let index_of = |name: &str, field: &str| -> Result<usize, RecipeError> {
@@ -487,55 +533,34 @@ impl RecipeDef {
                 })
         };
 
-        let start = match &self.start {
-            Some(name) => index_of(name, "start")?,
-            None => 0,
-        };
-
-        let change = match &self.change {
-            None => Change::InOrder,
-            Some(ChangeDef::Word(word)) if word.trim() == "alternate" => Change::InOrder,
-            Some(ChangeDef::Word(word)) => {
+        let chord_names: Vec<&str> = chords.iter().map(|chord| chord.name.as_str()).collect();
+        let (start, change, sections) = if self.sections.is_empty() {
+            if self.section_change.is_some() {
+                return Err(RecipeError::new(
+                    "section_change",
+                    "is only for a recipe with `sections`",
+                ));
+            }
+            let start = match &self.start {
+                Some(name) => index_of(name, "start")?,
+                None => 0,
+            };
+            let change = resolve_change(self.change.as_ref(), "change", &chord_names, "chords")?;
+            (start, change, None)
+        } else {
+            if self.change.is_some() {
                 return Err(RecipeError::new(
                     "change",
-                    format!("`{word}` is not `alternate` or a table of chances"),
-                ))
+                    "is not given with `sections`: each section has its own `change`",
+                ));
             }
-            Some(ChangeDef::Table(table)) => {
-                let mut rows = vec![Vec::new(); chords.len()];
-                for (from, targets) in table {
-                    let from_index = index_of(from, "change")?;
-                    let field = format!("change.{from}");
-                    let mut total = 0.0;
-                    for (to, weight) in targets {
-                        let to_index = index_of(to, &field)?;
-                        if !weight.is_finite() || *weight < 0.0 {
-                            return Err(RecipeError::new(
-                                format!("{field}.{to}"),
-                                "a chance is a number from 0 up",
-                            ));
-                        }
-                        total += weight;
-                        rows[from_index].push((to_index, total));
-                    }
-                    if total <= 0.0 {
-                        return Err(RecipeError::new(
-                            field,
-                            "no chord can follow: every chance is 0",
-                        ));
-                    }
-                    for (_, running) in &mut rows[from_index] {
-                        *running /= total;
-                    }
-                }
-                if let Some(stuck) = rows.iter().position(Vec::is_empty) {
-                    return Err(RecipeError::new(
-                        "change",
-                        format!("says nothing of what follows `{}`", chords[stuck].name),
-                    ));
-                }
-                Change::Table(rows)
-            }
+            let sections = sections::resolve(
+                &self.sections,
+                self.section_change.as_ref(),
+                self.start.as_deref(),
+                &chord_names,
+            )?;
+            (sections.first_chord(), Change::InOrder, Some(sections))
         };
 
         let hold = match &self.hold {
@@ -590,6 +615,7 @@ impl RecipeDef {
             chords,
             start,
             change,
+            sections,
             hold,
             swell_in,
             swell_out,
@@ -599,12 +625,7 @@ impl RecipeDef {
                 .voice
                 .as_ref()
                 .map_or(Ok(Voice::default()), |voice| voice.resolve("voice"))?,
-            pings: self
-                .pings
-                .iter()
-                .enumerate()
-                .map(|(kind, pings)| pings.resolve(a4, kind))
-                .collect::<Result<_, _>>()?,
+            pings: self.resolve_pings(a4)?,
             swoosh: self.swoosh.as_ref().map(SwooshDef::resolve).transpose()?,
             pedal: self
                 .pedal
@@ -628,6 +649,79 @@ impl RecipeDef {
         }
         Ok(recipe)
     }
+}
+
+/// How one thing follows another, as written: nothing (in order), `alternate`
+/// or a table of chances over `names` (the `kind`, `chords` or `sections`),
+/// its mistakes named under `field`.
+pub(crate) fn resolve_change(
+    def: Option<&ChangeDef>,
+    field: &str,
+    names: &[&str],
+    kind: &str,
+) -> Result<Change, RecipeError> {
+    match def {
+        None => Ok(Change::InOrder),
+        Some(ChangeDef::Word(word)) if word.trim() == "alternate" => Ok(Change::InOrder),
+        Some(ChangeDef::Word(word)) => Err(RecipeError::new(
+            field,
+            format!("`{word}` is not `alternate` or a table of chances"),
+        )),
+        Some(ChangeDef::Table(table)) => {
+            let rows = chance_rows(table, field, names, kind)?;
+            if let Some(stuck) = rows.iter().position(Vec::is_empty) {
+                return Err(RecipeError::new(
+                    field,
+                    format!("says nothing of what follows `{}`", names[stuck]),
+                ));
+            }
+            Ok(Change::Table(rows))
+        }
+    }
+}
+
+/// A table of chances as one row for each of `names`, each the chords that
+/// may follow and their running share of the chance (the last is 1). A name
+/// the table does not start from has an empty row.
+pub(crate) fn chance_rows(
+    table: &BTreeMap<String, BTreeMap<String, f64>>,
+    field: &str,
+    names: &[&str],
+    kind: &str,
+) -> Result<Vec<Vec<(usize, f64)>>, RecipeError> {
+    let index_of = |name: &str, field: &str| -> Result<usize, RecipeError> {
+        names
+            .iter()
+            .position(|known| *known == name.trim())
+            .ok_or_else(|| RecipeError::new(field, format!("`{name}` is not one of the {kind}")))
+    };
+    let mut rows = vec![Vec::new(); names.len()];
+    for (from, targets) in table {
+        let from_index = index_of(from, field)?;
+        let row_field = format!("{field}.{from}");
+        let mut total = 0.0;
+        for (to, weight) in targets {
+            let to_index = index_of(to, &row_field)?;
+            if !weight.is_finite() || *weight < 0.0 {
+                return Err(RecipeError::new(
+                    format!("{row_field}.{to}"),
+                    "a chance is a number from 0 up",
+                ));
+            }
+            total += weight;
+            rows[from_index].push((to_index, total));
+        }
+        if total <= 0.0 {
+            return Err(RecipeError::new(
+                row_field,
+                "no chord can follow: every chance is 0",
+            ));
+        }
+        for (_, running) in &mut rows[from_index] {
+            *running /= total;
+        }
+    }
+    Ok(rows)
 }
 
 impl PedalDef {
