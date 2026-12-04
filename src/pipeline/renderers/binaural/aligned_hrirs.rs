@@ -36,6 +36,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use sofar::reader::{Filter, Sofar};
 
+use super::parallax::EarDirections;
 use measured::measured_directions;
 use onset::OnsetTools;
 use triangulation::Triangulation;
@@ -234,6 +235,33 @@ impl AlignedHrirs {
         }
         blended.left_delay_samples = left_onset - self.common_onset_samples;
         blended.right_delay_samples = right_onset - self.common_onset_samples;
+    }
+}
+
+impl AlignedHrirs {
+    /// The lookup for a source whose direction from the head's centre is
+    /// `direction`, into `blended`; with `ears`, a source near enough for
+    /// parallax (`parallax`), each ear's response is the one for its own
+    /// direction instead. `scratch` is where those lookups pass through.
+    /// The onsets are always those of `direction`: the 3D Tune-In Toolkit
+    /// takes the time between the ears from the source's own direction,
+    /// "without taking into account the acoustic parallax effect"
+    /// (Cuevas-Rodriguez et al. 2019, "ITD simulation"). Allocates nothing:
+    /// it runs on the audio thread.
+    pub(super) fn fill_for_ears(
+        &self,
+        direction: [f32; 3],
+        ears: Option<EarDirections>,
+        blended: &mut BlendedHrir,
+        scratch: &mut BlendedHrir,
+    ) {
+        self.fill(direction, blended);
+        if let Some(ears) = ears {
+            self.fill(ears.left, scratch);
+            blended.left.copy_from_slice(&scratch.left);
+            self.fill(ears.right, scratch);
+            blended.right.copy_from_slice(&scratch.right);
+        }
     }
 }
 

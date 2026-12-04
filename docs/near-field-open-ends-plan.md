@@ -45,6 +45,38 @@ unit-tested (a source at 20 cm to the side gives ear directions about 23° apart
 beyond both equal the centre's). Cost: one more filter fetch per near source per update, at the
 existing update interval.
 
+Built 2026-12-05: `src/pipeline/renderers/binaural/parallax.rs`, after the paper (Cuevas-
+Rodriguez et al., PLoS ONE 14(3): e0211899, 2019, "Anechoic path: HRIR selection and
+interpolation"). What it says differs from the plan in three ways, all followed: the lookup
+is not the direction from the ear to the source but the point where that line meets the
+HRTF sphere (here the 1.4 m sphere round the head's centre), as a direction from the centre
+("the projection of the vector from the ear to the source on the HRTF sphere", Romblom and
+Cook); only the responses are per ear, the ITD stays that of the source's own direction
+("without taking into account the acoustic parallax effect"); and the paper does it at every
+distance, here it stays inside 1.2 m so far sources are bit for bit as before. The plan's
+"23° at 20 cm to the side" was wrong: 23.6° is what each ear sees of a source 20 cm straight
+ahead off the centre's direction; to the side the ears' lookups are 3.9° apart (83.5° and
+87.4°; directly ear to source 4.6°), straight ahead at 20 cm 37.6° apart (±18.8°; directly
+43.6°). At 1.2 m the projection is 0.60° off the centre's direction at worst (1.44° at 1 m,
+6.5° at 50 cm), so each ear's lookup moves from the centre's to its projection over 1.2 m to
+1.0 m, linearly in distance. Cost: two more lookups per near source per filter update (the
+centre's stays, for the onsets). Measured on `scenes/near-field.yaml`, two minutes on
+headphones, before and after (100 ms frames): the ears' level difference changes by 0.05 /
+0.07 / 0.20 / 0.26 / 0.33 / 0.43 / 0.61 dB on average in the octaves 125 Hz to 8 kHz (nearest
+tenth of the frames: 0.12 / 0.15 / 0.46 / 0.61 / 0.71 / 0.85 / 1.05 dB; 90th percentile up to
+2.3 dB at 8 kHz); the spread of the ILD over the render 3.0 -> 3.0, 5.4 -> 5.2, 7.8 -> 7.7,
+9.7 -> 9.8, 11.0 -> 11.3, 16.6 -> 16.8 dB in the octaves 125 Hz, 500 Hz, 1, 2, 4, 8 kHz; the
+ITD, from the cross-correlation of 500 Hz to 2 kHz, mean -0.114 -> -0.115 ms, s.d. 0.415 ->
+0.417 ms, the median frame unchanged and the 90th percentile of the change 0.021 ms, one
+sample. Taking each ear's onset from its own lookup instead (the plan's first idea) moves the
+same ITD by 0.042 ms at the 90th percentile: no difference worth the departure from the
+paper. A small effect: it needs listening. Near the head each ear's lookup fades back to the
+centre's direction, from 2 head radii (17.5 cm) in to 1.15 (10 cm) and inside: a projection
+through a point inside the head means nothing. Without that the wisp scene's golden, which
+flies through the head once, lost 2 dB of LAeq (6 dB off both ears inside 10 cm); with it
+LAFmax moves 0.07 dB. Goldens blessed: near-field, wisp, binaural-beat-test and
+binaural-beat-golden-ratio-delta (their tone sits 12 cm out, all of it inside 1.2 m).
+
 ## 3. The HRIR lookup dulls treble
 
 Point sources come out about 1.8 dB quieter at 8 kHz than the measured HRIR, from how the SOFA

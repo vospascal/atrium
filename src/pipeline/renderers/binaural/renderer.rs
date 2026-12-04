@@ -18,6 +18,7 @@ use super::direction::{equal_power_pan, to_sofa_coords};
 use super::equalised_share::EqualisedShare;
 use super::itd_delay::MINIMUM_DELAY_SAMPLES;
 use super::near_field::{near_field_corrections, shared_table};
+use super::parallax::parallax_directions;
 use super::source_state::{HrtfSource, BLOCK_SIZE, FILTER_UPDATE_INTERVAL};
 use crate::audio::near_field::NearFieldTable;
 use crate::pipeline::path::{PathEffectChain, PathKind, PathSet, MAX_PATHS};
@@ -32,6 +33,9 @@ pub struct HrtfRenderer {
     sources: Vec<HrtfSource>,
     /// Where a lookup of `hrirs` writes, so the audio thread allocates none.
     blended: Option<BlendedHrir>,
+    /// Where a source's nearer ear lookups write: each ear's own response
+    /// (`parallax`); `None` while there are no HRIRs.
+    ear_blended: Option<BlendedHrir>,
     /// The near-field corrections, with the HRIRs; `None` while there are
     /// none.
     near_field: Option<&'static NearFieldTable>,
@@ -75,6 +79,7 @@ impl HrtfRenderer {
             hrirs: None,
             sources: Vec::new(),
             blended: None,
+            ear_blended: None,
             near_field: None,
             diffuse_field: None,
             equaliser: None,
@@ -120,6 +125,7 @@ impl HrtfRenderer {
                 let fft_size = (BLOCK_SIZE + filter_length - 1).next_power_of_two();
                 self.input_spectrum = vec![Complex::new(0.0, 0.0); fft_size / 2 + 1];
                 self.blended = Some(BlendedHrir::new(filter_length));
+                self.ear_blended = Some(BlendedHrir::new(filter_length));
                 self.hrirs = Some(hrirs);
                 self.diffuse_field = Some(DiffuseField::new(&self.hrtf_path, &sofa, sample_rate));
                 self.equaliser = Some(HeadphoneEqualiser::for_head(
@@ -142,6 +148,7 @@ impl HrtfRenderer {
     fn clear_hrtf(&mut self) {
         self.hrirs = None;
         self.blended = None;
+        self.ear_blended = None;
         self.near_field = None;
         self.diffuse_field = None;
         self.equaliser = None;
@@ -212,7 +219,9 @@ impl Renderer for HrtfRenderer {
             .update_counter
             .is_multiple_of(FILTER_UPDATE_INTERVAL);
         if should_update {
-            if let (Some(hrirs), Some(blended)) = (&self.hrirs, &mut self.blended) {
+            if let (Some(hrirs), Some(blended), Some(ear_blended)) =
+                (&self.hrirs, &mut self.blended, &mut self.ear_blended)
+            {
                 // Find the direct path index (always first, but be safe)
                 for (pi, path) in path_slice.iter().enumerate() {
                     if path.kind != PathKind::Direct {
@@ -228,7 +237,14 @@ impl Renderer for HrtfRenderer {
                     } else {
                         (1.0, 0.0, 0.0)
                     };
-                    hrirs.fill([sx, sy, sz], blended);
+                    // A source close to the head is not in one direction
+                    // from both ears (`parallax`).
+                    let ears = if ctx.probe.near_field {
+                        parallax_directions(ctx.source_pos, ctx.listener)
+                    } else {
+                        None
+                    };
+                    hrirs.fill_for_ears([sx, sy, sz], ears, blended, ear_blended);
 
                     let hpath = &mut self.sources[source_idx].paths[pi];
                     // Hand the stream to the other slot. It last ran several

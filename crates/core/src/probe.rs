@@ -29,7 +29,9 @@ pub struct Probe {
     /// The colour a wall gives a reflection.
     pub wall_colouring: bool,
     /// What a head does to a sound inside about a metre: the near ear hears
-    /// it louder than far-off measurements say, most of all in the bass.
+    /// it louder than far-off measurements say, most of all in the bass, and
+    /// sees it from a different direction than the other ear (parallax: each
+    /// ear's response is looked up at its own line of sight).
     /// Headphones only; no other render mode has ears.
     pub near_field: bool,
     /// The headphone equalisation: the measured head's diffuse-field response

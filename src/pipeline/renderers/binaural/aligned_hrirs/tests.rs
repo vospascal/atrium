@@ -631,3 +631,43 @@ fn every_delay_asked_of_the_lines_is_one_they_can_give() {
         assert!(largest <= MAXIMUM_DELAY_SAMPLES, "{sample_rate}: {largest}");
     }
 }
+
+// ── Each ear's own direction ─────────────────────────────────────────
+
+/// With directions for the ears, each ear's response is the one for its
+/// own direction and the onsets stay the centre's; without, the lookup is
+/// the plain one, bit for bit.
+#[test]
+fn each_ear_takes_its_response_from_its_own_direction_and_the_onsets_from_the_centres() {
+    let (_, hrirs) = loaded();
+    let length = hrirs.filter_length();
+    let (mut centre, mut left_ear, mut right_ear) = (
+        BlendedHrir::new(length),
+        BlendedHrir::new(length),
+        BlendedHrir::new(length),
+    );
+    let (mut blended, mut scratch) = (BlendedHrir::new(length), BlendedHrir::new(length));
+
+    // Ears looking from somewhere other than the centre's 30° to the left.
+    let direction = unit(30.0, 0.0);
+    let ears = EarDirections {
+        left: unit(48.0, 7.0),
+        right: unit(12.0, -3.0),
+    };
+    hrirs.fill(direction, &mut centre);
+    hrirs.fill(ears.left, &mut left_ear);
+    hrirs.fill(ears.right, &mut right_ear);
+    hrirs.fill_for_ears(direction, Some(ears), &mut blended, &mut scratch);
+    assert_eq!(blended.left, left_ear.left);
+    assert_eq!(blended.right, right_ear.right);
+    assert_ne!(blended.left, centre.left);
+    assert_ne!(blended.right, centre.right);
+    assert_eq!(blended.left_delay_samples, centre.left_delay_samples);
+    assert_eq!(blended.right_delay_samples, centre.right_delay_samples);
+
+    hrirs.fill_for_ears(direction, None, &mut blended, &mut scratch);
+    assert_eq!(blended.left, centre.left);
+    assert_eq!(blended.right, centre.right);
+    assert_eq!(blended.left_delay_samples, centre.left_delay_samples);
+    assert_eq!(blended.right_delay_samples, centre.right_delay_samples);
+}

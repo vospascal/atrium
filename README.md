@@ -534,6 +534,80 @@ Known gaps:
   its first second: it starts 1.2 m above its anchor, which in that scene is
   exactly where the listener's head is.
 
+### Each ear's own direction
+
+A source close to the head is not in one direction from both ears. They sit 8.75 cm either
+side of the centre the responses are indexed from, so a source 20 cm straight ahead is 22° to
+the right of the left ear's line of sight and 22° to the left of the right ear's (acoustic
+parallax). Inside 1.2 m, each ear's response is looked up at its own direction
+(`src/pipeline/renderers/binaural/parallax.rs`), as the 3D Tune-In Toolkit does
+(Cuevas-Rodriguez et al., PLoS ONE 14(3): e0211899, 2019, "Anechoic path: HRIR selection and
+interpolation", after Romblom and Cook): the line from the ear through the source is followed
+out to the sphere the HRIRs were measured on (1.4 m round the head's centre, centred where the
+indexing is), and the direction from the centre to where it leaves is that ear's lookup. The
+ears are the ones the near-field correction uses, 8.75 cm out on the ±100° axes
+(`near_field::ear_axis`). Both lookups are made every filter update, besides the centre's:
+three blends of three responses where there was one, only for a source inside 1.2 m, and
+nothing allocates (`tests/audio_thread_allocations.rs` runs the near-field scene).
+
+Worked: a source 20 cm to the left is looked up at azimuths 83.5° (left ear) and 87.4° (right
+ear), 3.9° apart; straight ahead at 20 cm the ears look 18.8° either way, 37.6° apart; at 50 cm
+6.1° either way. Past 1.2 m both ears take the centre's direction, exactly as before.
+
+Decisions that look wrong and are right:
+
+- **To the side the ears' lookups are only 3.9° apart.** The plan expected 23°. That is
+  atan(0.0875 / 0.2) = 23.6°, what each ear sees of a source 20 cm straight *ahead*, off the
+  centre's direction. To the side the two lines of sight are nearly parallel, 4.6° apart
+  directly (82.4° and 87.0°, the ears being set back 10°), and projecting onto the 1.4 m sphere
+  narrows that to 3.9°. Straight ahead the projection gives 18.8°, not the direct 21.8°, for
+  the same reason: the sphere is far enough out that the ear's offset, seen from the centre, is
+  a smaller angle than seen from the ear.
+- **The projection onto the sphere, not the direction from the ear.** The responses are indexed
+  by the direction from the centre of the sphere they were measured on, so the ear's line of
+  sight has to be carried to that sphere. Looking up the ear-to-source direction itself would
+  be a second parallax, in the same sense, on top of the first.
+- **The onsets come from the centre's direction; only the responses are per ear.** The paper
+  takes the interaural time difference "without taking into account the acoustic parallax
+  effect" ("ITD simulation"), and it is what the renderer does (`fill_for_ears`): one more
+  lookup, for the onsets. Taking each ear's onset from its own lookup instead was tried on
+  the near-field scene and changes the ear-to-ear time by no more than one sample (p90 of
+  the change 0.042 ms against 0.021 ms with the paper's rule).
+- **The lookup moves to the centre's over 1.0 to 1.2 m though the step there is 0.6°.** Worst
+  direction at 1.2 m is 0.60°, 1.44° at 1 m, 6.5° at 50 cm and 22° at 20 cm
+  (about a·(1/d − 1/R) radians; a = 0.0875, R = 1.4). Small, but a step at the switch would be
+  a step the update crossfade has to hide whatever the spacing of the measurements, and the
+  blend is linear in distance, with each ear's direction normalised after.
+- **Only inside 1.2 m; the paper does it at every distance.** The projection is zero at
+  exactly 1.4 m, 1.9° the other way at 3 m and 3.6° from far off. It is real, and
+  smaller than the 5° spacing of the measurements, and it would change every headphone render
+  that has a source in sight. Left for its own change.
+- **Near the head the lookup fades back to the centre's direction.** A projection from an ear
+  through a point inside the head, or touching it, has no physical meaning, and a source that
+  passes through the head swings its direction wildly. So from 2 head radii (17.5 cm) in, each
+  ear's direction is moved linearly in distance to the centre's, reached at 1.15 head radii (10
+  cm, the near-field table's nearest distance) and kept inside it: there the lookup is what it
+  was before parallax, the same for both ears, and a source at the exact centre looks straight
+  ahead. Without it the wisp's golden, which flies through the head once, lost 2 dB of
+  LAeq (6 dB off both ears inside 10 cm, from a clamp that put the source 10 cm in front of
+  the face); with it LAFmax moves 0.07 dB and nothing else beyond its tolerance. The 20 cm
+  values above are outside the fade. The tone of the binaural-beat scenes, 12 cm out, is a
+  quarter of the way into the projection.
+- **The probe's `no-near-field` turns the parallax off with the corrections.** Both are what the
+  head does to a near sound, and a render with it off is, as before, the one without.
+
+Known gaps:
+
+- **Not heard yet.** On the near-field scene (two minutes on headphones, the wisp 25 to 90 cm
+  round the head) the ears' level difference in a 100 ms frame changes by 0.05 dB on average at
+  125 Hz, 0.26 dB at 1 kHz and 0.61 dB at 8 kHz, and in the loudest tenth of the frames, where
+  it is nearest, by 0.12, 0.61 and 1.05 dB (the 90th percentile there 0.24, 1.25 and 2.32 dB).
+  The whole render's level difference and its spread hardly move, and the ears' time
+  difference does not (the paper's rule): a small effect, for a listener to judge.
+- **No parallax past 1.2 m**, see above.
+- **The onset is the centre's.** What the head does to the time between the ears for a very near
+  source is not modelled beyond the measured set.
+
 ## Between the measured directions
 
 The direct sound's responses come from 710 measured directions, 5° apart on the horizon and

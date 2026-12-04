@@ -34,6 +34,18 @@ pub(super) const SWITCH_OUT_DISTANCE_METRES: f32 = 1.2;
 /// ears at ±100° their interaural figures use, as do Spagnol et al.'s.
 const EAR_SET_BACK_DEGREES: f32 = 10.0;
 
+/// The direction from the head's centre through an ear, in SOFA
+/// coordinates (forward, left, up): `side` is 1 for the left ear and −1 for
+/// the right. Each ear points 100° from straight ahead, level with the
+/// centre: (cos 100°, ±sin 100°, 0). The head is a sphere of
+/// [`HEAD_RADIUS_METRES`], so the ear sits `HEAD_RADIUS_METRES` along this
+/// axis; both the corrections here and the lookup directions
+/// (`parallax`) take their ears from this one place.
+pub(super) fn ear_axis(side: f32) -> [f32; 3] {
+    let azimuth = (90.0 + EAR_SET_BACK_DEGREES).to_radians();
+    [azimuth.cos(), side * azimuth.sin(), 0.0]
+}
+
 /// The corrections for the standard head and the shipped HRIRs, fitted the
 /// first time they are asked for. They depend on neither the device nor the
 /// scene, so every renderer shares them. Asked for when the HRIRs are loaded,
@@ -50,6 +62,38 @@ pub(super) struct EarCorrections {
     pub(super) right: EarCorrection,
 }
 
+/// A source inside [`SWITCH_OUT_DISTANCE_METRES`] of the head's centre, as
+/// every near-field decision sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct NearSource {
+    /// The unit direction from the head's centre, in SOFA coordinates. A
+    /// source at the centre has no direction; straight ahead is as good as
+    /// any, and gives both ears the same.
+    pub(super) direction: [f32; 3],
+    /// The distance from the head's centre (m).
+    pub(super) distance: f32,
+}
+
+/// Where `source_position` is relative to `listener`'s head, or `None` from
+/// [`SWITCH_OUT_DISTANCE_METRES`] on, where nothing near-field is in the
+/// signal.
+pub(super) fn near_source(source_position: Vec3, listener: &Listener) -> Option<NearSource> {
+    let (forward, left, up) = to_sofa_coords(source_position, listener);
+    let distance = (forward * forward + left * left + up * up).sqrt();
+    if distance >= SWITCH_OUT_DISTANCE_METRES.min(MEASURED_DISTANCE_METRES) {
+        return None;
+    }
+    let direction = if distance > 1e-6 {
+        [forward / distance, left / distance, up / distance]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    Some(NearSource {
+        direction,
+        distance,
+    })
+}
+
 /// The corrections for a source at `source_position` heard by `listener`,
 /// from `table`; `None` from [`SWITCH_OUT_DISTANCE_METRES`] on, where the
 /// correction is not in the signal. A source nearer than the table's nearest
@@ -59,30 +103,19 @@ pub(super) fn near_field_corrections(
     listener: &Listener,
     table: &NearFieldTable,
 ) -> Option<EarCorrections> {
-    let (forward, left, up) = to_sofa_coords(source_position, listener);
-    let distance = (forward * forward + left * left + up * up).sqrt();
-    if distance >= SWITCH_OUT_DISTANCE_METRES.min(MEASURED_DISTANCE_METRES) {
-        return None;
-    }
-    // A source at the head's centre has no direction; straight ahead is as
-    // good as any, and gives both ears the same.
-    let (forward, left) = if distance > 1e-6 {
-        (forward / distance, left / distance)
-    } else {
-        (1.0, 0.0)
-    };
-    // Each ear points 100° from straight ahead, level with the head's
-    // centre: (cos 100°, ±sin 100°, 0) in (forward, left, up). The angle to
-    // the source is the arc cosine of the two directions' dot product.
-    let ear_azimuth = (90.0 + EAR_SET_BACK_DEGREES).to_radians();
+    let source = near_source(source_position, listener)?;
+    // The angle to the source is the arc cosine of the dot product of its
+    // direction and the ear's axis.
     let incidence = |side: f32| {
-        (forward * ear_azimuth.cos() + left * side * ear_azimuth.sin())
+        let axis = ear_axis(side);
+        let [forward, left, up] = source.direction;
+        (forward * axis[0] + left * axis[1] + up * axis[2])
             .clamp(-1.0, 1.0)
             .acos()
     };
     Some(EarCorrections {
-        left: table.correction(incidence(1.0), distance),
-        right: table.correction(incidence(-1.0), distance),
+        left: table.correction(incidence(1.0), source.distance),
+        right: table.correction(incidence(-1.0), source.distance),
     })
 }
 
