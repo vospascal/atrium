@@ -591,3 +591,57 @@ fn its_speed_hovering_and_gain_change_while_it_flies() {
     let energy: f32 = (0..9_600).map(|_| wisp.next_sample(48_000.0).powi(2)).sum();
     assert_eq!(energy, 0.0);
 }
+
+/// Anchored at a listener's feet with a small territory and a column it
+/// keeps clear (`sources/creatures/wisp-close.yaml`), the wisp spends most of
+/// its time inside 1.2 m of the ears, where the near-field correction is in
+/// the signal, never closer than its inner radius allows, and now and then
+/// flies out past 2 m, so near and far can be heard against each other.
+#[test]
+fn a_close_wisp_stays_near_the_head_and_sometimes_leaves() {
+    let mut source = WispSource::new(Vec3::new(0.0, 0.0, 0.0), 1);
+    source.range = 0.9;
+    source.inner_range = 0.25;
+    source.far_range = 3.0;
+    source.far_chance = 0.15;
+    source.min_height = 0.9;
+    source.max_height = 1.6;
+    source.max_speed = 1.2;
+    source.hover_time_min = 1.0;
+    source.hover_time_max = 4.0;
+    let ears = Vec3::new(0.0, 0.0, 1.2);
+    let (mut buffers, mut near, mut far) = (0usize, 0usize, 0usize);
+    let mut closest = f32::INFINITY;
+    let mut closest_horizontal = f32::INFINITY;
+    fly(&mut source, 1800.0, |wisp| {
+        let offset = wisp.position() - ears;
+        let distance = offset.length();
+        buffers += 1;
+        if distance < 1.2 {
+            near += 1;
+        }
+        if distance > 2.0 {
+            far += 1;
+        }
+        closest = closest.min(distance);
+        closest_horizontal =
+            closest_horizontal.min((offset.x * offset.x + offset.y * offset.y).sqrt());
+    });
+    let near_share = near as f32 / buffers as f32;
+    let far_share = far as f32 / buffers as f32;
+    eprintln!(
+        "close wisp, 30 min: inside 1.2 m {:.0} %, past 2 m {:.0} %, closest {closest:.2} m (horizontal {closest_horizontal:.2} m)",
+        near_share * 100.0,
+        far_share * 100.0
+    );
+    assert!(
+        near_share > 0.6,
+        "inside 1.2 m only {:.0} %",
+        near_share * 100.0
+    );
+    assert!(far_share > 0.03, "past 2 m only {:.1} %", far_share * 100.0);
+    assert!(
+        closest_horizontal >= 0.25 - 1e-4,
+        "came within {closest_horizontal:.3} m of the axis"
+    );
+}

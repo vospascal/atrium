@@ -122,6 +122,7 @@ dependencies = [
  "atrium-recipe",
  "atrium-world",
  "cpal",
+ "libmysofa-sys",
  "realfft",
  "rtrb",
  "serde",

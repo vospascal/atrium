@@ -183,6 +183,7 @@ sets one), from the start of the scene, 30 s unless said.
 | `recipe-calm`, `recipe-calm-2`, `recipe-calm-2-spread`, `recipe-calm-in-f`, `recipe-it-wasnt-always-empty` | `scenes/recipe-*.yaml`, headphones | the recipes: chords (30 s holds two changes, at 12 s and about 25 s), struck notes, swooshes, the colour; the spread one is the same piece with its layers placed apart |
 | `recipe-calm-3`, `recipe-calm-3-join` | `scenes/recipe-calm-3.yaml`, headphones; the second **200 s** | Calm 2 in three sections, D with Am7, D with C, F with C: the first 30 s are the first section's opening; the 200 s reach the join into D with C and the second section's turns (re-blessed 2026-11-30 when the D section was split in two) (added 2026-11-30, after the first list) |
 | `recipe-travelling` | `scenes/recipe-travelling.yaml`, headphones | Travelling's first place, around D (D and C rocking); its first move comes after 3-6 minutes, past any golden's length (added 2026-11-30) |
+| `near-field` | `scenes/near-field.yaml`, headphones | the wisp hovering 25-90 cm round the head (inside the 1.2 m where the near-field correction works), now and then out to 3 m (added 2026-12-04) |
 | `soft-wind-only`, `field-wind-only`, `canopy-wind-only`, `storm-wind-only` | headphones | the wind generators, one kind each |
 | `river-only` | headphones | the river |
 | `synth-test` | headphones | waves, rain (both versions) and field wind together |

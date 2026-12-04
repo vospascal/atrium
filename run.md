@@ -20,6 +20,7 @@ choice is Settings → Output, and it is remembered.
 ```sh
 cargo run --release -p atrium-cli -- play --headphones scenes/nature.yaml  # the meadow, binaural
 cargo run --release -p atrium-cli -- play --headphones scenes/wisp.yaml    # one wisp flying around your head
+cargo run --release -p atrium-cli -- play --headphones scenes/near-field.yaml   # a wisp hovering 25-90 cm from your head, now and then out to 3 m
 cargo run --release -p atrium-cli -- play scenes/frog.yaml                 # one frog, front-right; binaural by itself
 ```
 

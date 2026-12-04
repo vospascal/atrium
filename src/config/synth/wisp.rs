@@ -12,6 +12,12 @@ use crate::synth::wisp::WispSource;
 pub(in crate::config) struct WispSynthParams {
     /// Horizontal radius of its territory around the source position (m).
     pub range: Option<f32>,
+    /// Horizontal radius it keeps out of around the source position (m).
+    pub inner_range: Option<f32>,
+    /// How far out it flies now and then, past `range` (m) ...
+    pub far_range: Option<f32>,
+    /// ... with this chance per new spot (0 to 1).
+    pub far_chance: Option<f32>,
     pub min_height: Option<f32>,
     pub max_height: Option<f32>,
     /// Top speed in a dart (m/s).
@@ -35,6 +41,15 @@ impl WispSynthParams {
         let mut generator = WispSource::new(position, self.seed.unwrap_or(default_seed));
         if let Some(value) = self.range {
             generator.range = value.max(0.0);
+        }
+        if let Some(value) = self.inner_range {
+            generator.inner_range = value.clamp(0.0, generator.range);
+        }
+        if let Some(value) = self.far_range {
+            generator.far_range = value.max(generator.range);
+        }
+        if let Some(value) = self.far_chance {
+            generator.far_chance = value.clamp(0.0, 1.0);
         }
         if let Some(value) = self.min_height {
             generator.min_height = value.max(0.0);

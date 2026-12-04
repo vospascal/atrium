@@ -1,7 +1,10 @@
 //! HrtfRenderer — binaural rendering to stereo headphones via HRTF convolution.
 //!
 //! The **direct path** gets full HRTF convolution: the HRIR for the source's
-//! direction is loaded from a SOFA file and applied via overlap-add FFT.
+//! direction is blended from the SOFA file's neighbouring measurements, which
+//! are first aligned in time so that blending keeps the treble
+//! (`aligned_hrirs`), and applied via overlap-add FFT; each ear's onset is
+//! given back by a delay line (`itd_delay`).
 //! Two convolver pairs (A/B double-buffer) enable click-free IR crossfading
 //! when the source direction changes.
 //!
@@ -26,6 +29,7 @@
 //! otherwise hear on top of its own. A diffuse field then reaches the ears
 //! flat. The probe can switch it off (`equalised_share`).
 
+mod aligned_hrirs;
 mod diffuse_field;
 mod direction;
 mod equalised_share;

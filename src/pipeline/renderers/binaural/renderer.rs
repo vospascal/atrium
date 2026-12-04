@@ -2,18 +2,21 @@
 //! headphone equalisation of the direct sound, and the ambient bus heard
 //! through the head's diffuse field.
 
+use std::sync::Arc;
+
 use realfft::num_complex::Complex;
-use sofar::reader::{Filter, OpenOptions, Sofar};
+use sofar::reader::OpenOptions;
 
 use atrium_core::directivity::directivity_gain;
 use atrium_core::panner::distance_gain_at_model;
 use atrium_core::probe::Probe;
 use atrium_core::speaker::SpeakerLayout;
 
+use super::aligned_hrirs::{AlignedHrirs, BlendedHrir};
 use super::diffuse_field::{AmbientArcs, DiffuseField, HeadphoneEqualiser};
 use super::direction::{equal_power_pan, to_sofa_coords};
 use super::equalised_share::EqualisedShare;
-use super::itd_delay::DELAY_BUF_SIZE;
+use super::itd_delay::MINIMUM_DELAY_SAMPLES;
 use super::near_field::{near_field_corrections, shared_table};
 use super::source_state::{HrtfSource, BLOCK_SIZE, FILTER_UPDATE_INTERVAL};
 use crate::audio::near_field::NearFieldTable;
@@ -23,9 +26,12 @@ use crate::pipeline::renderer::{OutputBuffer, Renderer};
 use crate::pipeline::renderers::field::{AmbientArc, FieldEncoding};
 
 pub struct HrtfRenderer {
-    sofa: Option<Sofar>,
+    /// The direct sound's HRIRs, aligned in time so that blending them keeps
+    /// the treble (`aligned_hrirs`); `None` while there are none.
+    hrirs: Option<Arc<AlignedHrirs>>,
     sources: Vec<HrtfSource>,
-    filter: Option<Filter>,
+    /// Where a lookup of `hrirs` writes, so the audio thread allocates none.
+    blended: Option<BlendedHrir>,
     /// The near-field corrections, with the HRIRs; `None` while there are
     /// none.
     near_field: Option<&'static NearFieldTable>,
@@ -66,9 +72,9 @@ impl HrtfRenderer {
     pub fn new(hrtf_path: &str) -> Self {
         Self {
             hrtf_path: hrtf_path.to_owned(),
-            sofa: None,
+            hrirs: None,
             sources: Vec::new(),
-            filter: None,
+            blended: None,
             near_field: None,
             diffuse_field: None,
             equaliser: None,
@@ -96,11 +102,25 @@ impl HrtfRenderer {
             .open(&self.hrtf_path)
         {
             Ok(sofa) => {
-                let filter_length = sofa.filter_len();
+                let hrirs = match AlignedHrirs::shared(
+                    &self.hrtf_path,
+                    &sofa,
+                    sample_rate,
+                    MINIMUM_DELAY_SAMPLES,
+                ) {
+                    Ok(hrirs) => hrirs,
+                    Err(error) => {
+                        eprintln!("HRTF not available: {error}");
+                        self.clear_hrtf();
+                        return;
+                    }
+                };
+                let filter_length = hrirs.filter_length();
                 // One forward FFT per block is shared by both ears' convolvers.
                 let fft_size = (BLOCK_SIZE + filter_length - 1).next_power_of_two();
                 self.input_spectrum = vec![Complex::new(0.0, 0.0); fft_size / 2 + 1];
-                self.filter = Some(Filter::new(filter_length));
+                self.blended = Some(BlendedHrir::new(filter_length));
+                self.hrirs = Some(hrirs);
                 self.diffuse_field = Some(DiffuseField::new(&self.hrtf_path, &sofa, sample_rate));
                 self.equaliser = Some(HeadphoneEqualiser::for_head(
                     &self.hrtf_path,
@@ -109,19 +129,23 @@ impl HrtfRenderer {
                 ));
                 self.arcs = Some(AmbientArcs::for_head(&self.hrtf_path, &sofa, sample_rate));
                 self.equalisation_heard = None;
-                self.sofa = Some(sofa);
                 self.near_field = Some(shared_table());
             }
             Err(error) => {
                 eprintln!("HRTF not available: {error}");
-                self.sofa = None;
-                self.filter = None;
-                self.near_field = None;
-                self.diffuse_field = None;
-                self.equaliser = None;
-                self.arcs = None;
+                self.clear_hrtf();
             }
         }
+    }
+
+    /// Leave the renderer without HRTFs.
+    fn clear_hrtf(&mut self) {
+        self.hrirs = None;
+        self.blended = None;
+        self.near_field = None;
+        self.diffuse_field = None;
+        self.equaliser = None;
+        self.arcs = None;
     }
 }
 
@@ -136,10 +160,9 @@ impl Renderer for HrtfRenderer {
         path_effects: &mut [PathEffectChain],
         out: &mut OutputBuffer,
     ) {
-        let sofa = match &self.sofa {
-            Some(s) => s,
-            None => return,
-        };
+        if self.hrirs.is_none() {
+            return;
+        }
 
         if source_idx >= self.sources.len() {
             return;
@@ -189,7 +212,7 @@ impl Renderer for HrtfRenderer {
             .update_counter
             .is_multiple_of(FILTER_UPDATE_INTERVAL);
         if should_update {
-            if let Some(ref mut filter) = self.filter {
+            if let (Some(hrirs), Some(blended)) = (&self.hrirs, &mut self.blended) {
                 // Find the direct path index (always first, but be safe)
                 for (pi, path) in path_slice.iter().enumerate() {
                     if path.kind != PathKind::Direct {
@@ -205,7 +228,7 @@ impl Renderer for HrtfRenderer {
                     } else {
                         (1.0, 0.0, 0.0)
                     };
-                    sofa.filter(sx, sy, sz, filter);
+                    hrirs.fill([sx, sy, sz], blended);
 
                     let hpath = &mut self.sources[source_idx].paths[pi];
                     // Hand the stream to the other slot. It last ran several
@@ -220,20 +243,18 @@ impl Renderer for HrtfRenderer {
                     } else {
                         (&mut second[0], &first[0])
                     };
-                    incoming.left.set_response(&filter.left);
-                    incoming.right.set_response(&filter.right);
+                    incoming.left.set_response(&blended.left);
+                    incoming.right.set_response(&blended.right);
                     incoming.left.adopt_overlap_from(&outgoing.left);
                     incoming.right.adopt_overlap_from(&outgoing.right);
                     hpath.active = new_active;
                     hpath.xfade_remaining = BLOCK_SIZE;
 
-                    // Clamp to buffer capacity: SOFA delays × high sample rates
-                    // (e.g. 0.7 ms × 96 kHz = 67 samples) can exceed the 64-sample
-                    // ring; unclamped they would wrap and read future samples.
-                    let sr = self.sample_rate;
-                    let max_delay = (DELAY_BUF_SIZE - 2) as f32;
-                    hpath.itd_left.target_delay_samples = (filter.ldelay * sr).min(max_delay);
-                    hpath.itd_right.target_delay_samples = (filter.rdelay * sr).min(max_delay);
+                    // Each ear's onset, given back after the blend: the
+                    // responses start together, the lines make them start
+                    // when the measured ones did.
+                    hpath.itd_left.set_target(blended.left_delay_samples);
+                    hpath.itd_right.set_target(blended.right_delay_samples);
                 }
             }
         }
@@ -553,10 +574,10 @@ impl Renderer for HrtfRenderer {
         if let Some(arcs) = self.arcs.as_mut() {
             arcs.ensure_sources(source_count);
         }
-        if let Some(ref sofa) = self.sofa {
+        if let Some(ref hrirs) = self.hrirs {
             while self.sources.len() < source_count {
                 let source_idx = self.sources.len();
-                self.sources.push(HrtfSource::new(sofa, source_idx));
+                self.sources.push(HrtfSource::new(hrirs, source_idx));
             }
         }
     }

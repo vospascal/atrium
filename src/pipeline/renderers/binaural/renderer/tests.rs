@@ -1,3 +1,4 @@
+use super::super::itd_delay::{ItdDelay, MINIMUM_DELAY_SAMPLES};
 use super::*;
 use crate::audio::convolver::Convolver;
 use atrium_core::directivity::DirectivityPattern;
@@ -145,7 +146,7 @@ impl Scene {
 fn loaded_renderer(scene: &Scene) -> HrtfRenderer {
     let mut renderer = HrtfRenderer::new(&sofa_file());
     renderer.ensure_topology(1, &scene.layout, SAMPLE_RATE);
-    assert!(renderer.sofa.is_some(), "default.sofa must load");
+    assert!(renderer.hrirs.is_some(), "default.sofa must load");
     renderer
 }
 
@@ -213,6 +214,62 @@ fn impulse_response(yaw: f32, direction: Vec3) -> (Vec<f32>, Vec<f32>) {
 
 fn level_difference_db(louder: &[f32], quieter: &[f32]) -> f32 {
     10.0 * (energy(louder) / energy(quieter)).log10()
+}
+
+/// The rendered impulse response at a measured direction is the measured
+/// HRIR: aligned, blended (to itself, there), and put back by the delay
+/// lines. This is the end-to-end check of the whole chain: the delays are
+/// right (the ears' time difference at 90°, the latency straight ahead, which
+/// is the same as when the HRIRs were convolved as measured), and the lines'
+/// fractional delays leave the treble in. Measured error against the HRIR,
+/// as a share of its energy: under 0.1 % everywhere.
+#[test]
+fn at_a_measured_direction_the_rendered_response_is_the_measured_hrir() {
+    let sofa = sofar::reader::OpenOptions::new()
+        .sample_rate(SAMPLE_RATE)
+        .open(sofa_file())
+        .expect("default.sofa must load");
+    let mut measured = sofar::reader::Filter::new(sofa.filter_len());
+    for (azimuth, elevation) in [
+        (0.0f32, 0.0f32),
+        (90.0, 0.0),
+        (270.0, 0.0),
+        (180.0, 0.0),
+        (45.0, 0.0),
+        (300.0, 30.0),
+        (60.0, -20.0),
+        (144.0, 50.0),
+    ] {
+        let (azimuth, elevation) = (azimuth.to_radians(), elevation.to_radians());
+        let direction = Vec3::new(
+            elevation.cos() * azimuth.cos(),
+            elevation.cos() * azimuth.sin(),
+            elevation.sin(),
+        );
+        sofa.filter_nointerp(direction.x, direction.y, direction.z, &mut measured);
+        let (left, right) = impulse_response(0.0, direction);
+        for (rendered, expected, ear) in [
+            (&left, &measured.left, "left"),
+            (&right, &measured.right, "right"),
+        ] {
+            let error: f32 = expected
+                .iter()
+                .zip(rendered.iter())
+                .map(|(wanted, got)| (wanted - got).powi(2))
+                .sum::<f32>();
+            let share = error / energy(expected);
+            assert!(
+                share < 1e-3,
+                "{azimuth:.2} rad, {elevation:.2} rad, {ear}: error is {share:.5} of the energy"
+            );
+            // And the onset sits where the measured one does.
+            assert_eq!(
+                interaural_lag(expected, &rendered[..expected.len()], 6),
+                0,
+                "{azimuth:.2} rad, {ear}: the render is early or late"
+            );
+        }
+    }
 }
 
 /// SOFA frame: x forward, y LEFT, z up. World: yaw 0 faces +X and +Y is
@@ -427,14 +484,17 @@ fn stationary_source_equals_plain_hrir_convolution() {
         signal_at: noise,
     };
 
-    let sofa = renderer.sofa.as_ref().unwrap();
-    let mut filter = Filter::new(sofa.filter_len());
-    sofa.filter(0.0, 1.0, 0.0, &mut filter);
-    assert_eq!((filter.ldelay, filter.rdelay), (0.0, 0.0));
+    // The reference is the textbook chain: the aligned HRIRs of that
+    // direction convolved, then each ear delayed by its onset.
+    let hrirs = renderer.hrirs.as_ref().unwrap();
+    let mut filter = BlendedHrir::new(hrirs.filter_length());
+    hrirs.fill([0.0, 1.0, 0.0], &mut filter);
     let mut reference_left = Convolver::new();
     let mut reference_right = Convolver::new();
     reference_left.init(BLOCK_SIZE, &filter.left);
     reference_right.init(BLOCK_SIZE, &filter.right);
+    let mut reference_left_delay = ItdDelay::new(filter.left_delay_samples);
+    let mut reference_right_delay = ItdDelay::new(filter.right_delay_samples);
 
     let frames = 512;
     for buffer in 0..12 {
@@ -458,6 +518,10 @@ fn stationary_source_equals_plain_hrir_convolution() {
             reference_left.process(&input, &mut expected_left);
             reference_right.process(&input, &mut expected_right);
             for index in 0..BLOCK_SIZE {
+                expected_left[index] = reference_left_delay.process(expected_left[index]);
+                expected_right[index] = reference_right_delay.process(expected_right[index]);
+            }
+            for index in 0..BLOCK_SIZE {
                 worst = worst
                     .max((left[start + index] - expected_left[index]).abs())
                     .max((right[start + index] - expected_right[index]).abs());
@@ -476,7 +540,7 @@ fn stationary_source_equals_plain_hrir_convolution() {
 fn crossfade_continues_across_buffers_shorter_than_a_block() {
     let scene = Scene::new();
     let mut renderer = loaded_renderer(&scene);
-    let filter_length = renderer.sofa.as_ref().unwrap().filter_len();
+    let filter_length = renderer.hrirs.as_ref().unwrap().filter_length();
     let silence = vec![0.0f32; filter_length];
     let mut unit = vec![0.0f32; filter_length];
     unit[0] = 1.0;
@@ -491,6 +555,9 @@ fn crossfade_continues_across_buffers_shorter_than_a_block() {
         path.active = 1;
         path.xfade_remaining = BLOCK_SIZE;
         path.prev_gain = 1.0;
+        // Whole delays, so the weights come out whole, a delay later.
+        path.itd_left = ItdDelay::new(MINIMUM_DELAY_SAMPLES);
+        path.itd_right = ItdDelay::new(MINIMUM_DELAY_SAMPLES);
     }
     // Skip filter updates for the next calls (1 and 2 are not multiples of 4).
     renderer.sources[0].update_counter = 1;
@@ -515,8 +582,13 @@ fn crossfade_continues_across_buffers_shorter_than_a_block() {
         );
         weights.extend(split_channels(&block).0);
     }
+    let delay = MINIMUM_DELAY_SAMPLES as usize;
     for (index, weight) in weights.iter().enumerate() {
-        let expected = (index + 1) as f32 / BLOCK_SIZE as f32;
+        let expected = if index < delay {
+            0.0
+        } else {
+            (index - delay + 1) as f32 / BLOCK_SIZE as f32
+        };
         assert!(
             (weight - expected).abs() < 1e-5,
             "sample {index}: weight {weight}, expected {expected}"
@@ -617,7 +689,7 @@ fn hrirs_are_resampled_to_the_device_rate() {
     let scene = Scene::new();
     let mut renderer = HrtfRenderer::new(&sofa_file());
     assert!(
-        renderer.sofa.is_none(),
+        renderer.hrirs.is_none(),
         "nothing is loaded before the device rate is known"
     );
 
@@ -625,10 +697,10 @@ fn hrirs_are_resampled_to_the_device_rate() {
         renderer.ensure_topology(1, &scene.layout, sample_rate);
         assert_eq!(renderer.sources.len(), 1);
         renderer
-            .sofa
+            .hrirs
             .as_ref()
             .expect("default.sofa must load")
-            .filter_len()
+            .filter_length()
     };
     let at_48_khz = filter_length_at(48_000.0);
     let at_96_khz = filter_length_at(96_000.0);

@@ -89,6 +89,15 @@ pub struct WispSource {
     // ── Tuning knobs ────────────────────────────────────────────────────
     /// Horizontal radius of the territory around the anchor (m).
     pub range: f32,
+    /// Horizontal radius it keeps out of around the anchor (m), 0 for none:
+    /// anchored at a listener's feet, it never flies through the head.
+    pub inner_range: f32,
+    /// How far out it flies now and then, past `range` (m).
+    pub far_range: f32,
+    /// The chance that a new spot lies between `range` and `far_range`; 0
+    /// (the default) draws nothing for it, so a territory without one plans
+    /// the flight it always did.
+    pub far_chance: f32,
     /// Lowest flight height above the anchor (m).
     pub min_height: f32,
     /// Highest flight height above the anchor (m).
@@ -134,6 +143,9 @@ impl WispSource {
             white_noise_scale: 1.0,
             sample_rate_cached: 0.0,
             range: 6.0,
+            inner_range: 0.0,
+            far_range: 0.0,
+            far_chance: 0.0,
             min_height,
             max_height: 3.0,
             max_speed: 7.0,
@@ -152,15 +164,52 @@ impl WispSource {
         self.velocity.length()
     }
 
-    /// Pick a new spot inside the territory: uniform over the disc, uniform in
-    /// height.
+    /// Pick a new spot inside the territory: uniform over the disc (or the
+    /// ring outside `inner_range`), uniform in height; now and then, with
+    /// `far_chance`, over the ring out to `far_range` instead.
     fn choose_target(&mut self) {
         let angle = self.rng.next_f32() * TAU;
-        // √ of a uniform value spreads targets evenly over the disc's area
-        // instead of crowding the centre.
-        let radius = self.range * self.rng.next_f32().sqrt();
+        let far = self.far_chance > 0.0 && self.rng.next_f32() < self.far_chance;
+        let (inner, outer) = if far {
+            (self.range, self.far_range.max(self.range))
+        } else {
+            (self.inner_range.min(self.range), self.range)
+        };
+        // √ of a uniform value spreads targets evenly over the area instead
+        // of crowding the centre. Without an inner radius the expression is
+        // the one it always was, so existing flights draw the same spots.
+        let radius = if inner > 0.0 {
+            (inner * inner + (outer * outer - inner * inner) * self.rng.next_f32()).sqrt()
+        } else {
+            outer * self.rng.next_f32().sqrt()
+        };
         let height = self.min_height + (self.max_height - self.min_height) * self.rng.next_f32();
         self.target = Vec3::new(radius * angle.cos(), radius * angle.sin(), height);
+    }
+
+    /// Out of the column it keeps clear, if it strayed in: put back on its
+    /// edge, with the inward part of its speed taken away, so it slides
+    /// round the column instead of through it.
+    fn keep_out(&mut self) {
+        if self.inner_range <= 0.0 {
+            return;
+        }
+        let horizontal = (self.offset.x * self.offset.x + self.offset.y * self.offset.y).sqrt();
+        if horizontal >= self.inner_range {
+            return;
+        }
+        let (outward_x, outward_y) = if horizontal > 1e-6 {
+            (self.offset.x / horizontal, self.offset.y / horizontal)
+        } else {
+            (1.0, 0.0)
+        };
+        self.offset.x = outward_x * self.inner_range;
+        self.offset.y = outward_y * self.inner_range;
+        let inward_speed = self.velocity.x * outward_x + self.velocity.y * outward_y;
+        if inward_speed < 0.0 {
+            self.velocity.x -= inward_speed * outward_x;
+            self.velocity.y -= inward_speed * outward_y;
+        }
     }
 
     /// Advance one sample: its two layers before the mix, whose sum the
@@ -304,6 +353,7 @@ impl SoundSource for WispSource {
             self.velocity = self.velocity * (self.max_speed / speed);
         }
         self.offset = self.offset + self.velocity * dt;
+        self.keep_out();
 
         // Smooth the speed the sound follows (~80 ms), so the wingbeat glides
         // instead of stepping once per buffer.

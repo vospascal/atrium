@@ -18,6 +18,18 @@ far can be compared. A creature that really does that (a fly or a bee) fits
 [[world-real-no-exaggeration]] better than the wisp. Measure how many seconds it spends inside
 1.2 m before Pascal listens. A small change: a scene, maybe a flight range on the wisp preset.
 
+Built 2026-12-04: `scenes/near-field.yaml` with `sources/creatures/wisp-close.yaml`. The wisp
+gained three flight settings, each changing nothing when left out (all goldens identical):
+`inner_range` (a column round its anchor it keeps clear, so anchored at the listener's feet
+it never flies through the head; it slides round the column's edge), `far_range` and
+`far_chance` (one new spot in seven out to 3 m). Measured over 30 minutes of flight
+(`a_close_wisp_stays_near_the_head_and_sometimes_leaves`): inside 1.2 m of the ears 82 % of
+the time (the room wisp about 2 %), past 2 m 10 %, never nearer than 25 cm. Two minutes on
+headphones: 59 dBA, and the ears' level difference moving by 3-4 dB (s.d.) even below 1 kHz,
+where a far source barely differs between the ears. Its sound is still the wisp's whirr (noise
+pulsed at 48-82 Hz, 700 Hz-1.8 kHz), not a fly's buzz; a fly or bee voice would be new
+generator work, only if the whirr does not show the near field well enough.
+
 ## 2. Each ear's own direction to a very near source (acoustic parallax)
 
 Now both ears' HRIRs are looked up for the direction from the head's centre. For a far source
@@ -50,6 +62,89 @@ one, per third octave, for the 710 KEMAR directions and between them. Then choos
 
 The measurement decides; the second is the textbook fix if the first's steps are heard. Goldens
 change for every headphone scene: blessed with the measured reason.
+
+Measured 2026-12-04: `sofar`'s `filter` (blended) against `filter_nointerp` (nearest
+measured) at 48 kHz, every 1° of azimuth at seven elevations (2,520 directions, both ears;
+a throwaway program, not kept). The mean of blended over nearest, per third octave:
+
+| Elevation | 2 kHz | 4 kHz | 6.3 kHz | 8 kHz | 12.5 kHz | 16 kHz | Worst at 8 kHz |
+|---|---|---|---|---|---|---|---|
+| −30° | −0.1 | −0.4 | −0.9 | −1.2 | −2.4 | −3.0 | −7.1 |
+| −15° | −0.2 | −0.4 | −1.7 | −2.7 | −1.6 | −4.0 | −7.2 |
+| 0° | 0.0 | −0.2 | −0.4 | −0.6 | −1.8 | −2.5 | −3.4 |
+| 15° | −0.2 | −1.2 | −2.8 | −4.0 | −7.0 | −7.1 | −14.5 |
+| 30° | −0.3 | −0.8 | −1.7 | −1.8 | −2.1 | −2.8 | −6.0 |
+| 45° | −3.0 | −7.7 | −4.1 | −2.7 | −3.6 | −6.0 | −6.8 (−18 at 4 kHz) |
+| 60° | −0.6 | −1.0 | −0.7 | −1.1 | −1.8 | −2.3 | −4.2 |
+
+A different direction alone would differ up and down and average near 0; these are all
+losses, growing with frequency: cancellation. The file's delays are all 0, so the onsets are
+inside the responses, as assumed. It is worse than the 1.8 dB noted: on the horizon small, a
+few dB in the top octave; above and below, 1–4 dB at 8 kHz, and at 45° (where the measured
+directions are furthest apart) 3–8 dB from 2 kHz up, which takes the elevation cues
+themselves.
+
+What it means for the choice: the crossfade between filter updates is one block, so
+switching to the nearest measured direction would step 5° (on the horizon; 7–10° higher up)
+in a few milliseconds, at an angle larger than the 1–2° anyone can hear in front. A moving
+source, like the close wisp, would step. So: **align, then blend**, as the textbook fix
+(time-aligned interpolation, Wenzel and Foster 1993): the measured responses each moved to a
+common onset once at load, blended between the nearest measured directions, and the blended
+onset given back through the ITD delay line the renderer already has (today it carries the
+file's zero delays).
+
+**Built 2026-12-04: align, then blend**, in `src/pipeline/renderers/binaural/aligned_hrirs.rs`
+(design record: the README's "Between the measured directions"). At load each of the 710
+measured responses has its onset found per ear (the envelope's first reach of a tenth of its
+peak, between samples) and is moved to a common onset; a lookup blends the aligned responses of
+the triangle of measured directions around the source, and its onsets with the same weights, and
+the ITD delay line puts each ear's blended onset back. The same measurement as above, the new
+lookup against the nearest measured response (2,520 directions, both ears, mean in dB per
+third octave; the unit test `the_blend_keeps_the_treble_of_the_nearest_measured_response`
+prints it, and `the_measurement_sees_the_loss_of_the_readers_own_blend` reproduces the old
+table to the digit, so the two are the same measurement):
+
+| Elevation | 2 kHz | 4 kHz | 6.3 kHz | 8 kHz | 12.5 kHz | 16 kHz | Worst at 8 kHz |
+|---|---|---|---|---|---|---|---|
+| −30° | 0.0 | 0.0 | −0.1 | −0.1 | −0.2 | −0.2 | −5.0 |
+| −15° | −0.1 | −0.4 | −1.0 | −1.7 | +1.0 | −1.0 | −6.5 |
+| 0° | 0.0 | −0.1 | −0.1 | −0.2 | −0.2 | −0.3 | −4.3 |
+| 15° | 0.0 | −0.4 | −0.8 | −1.5 | +0.3 | −0.3 | −10.8 |
+| 30° | 0.0 | 0.0 | 0.0 | 0.0 | −0.3 | −0.2 | −1.0 |
+| 45° | 0.0 | 0.0 | 0.0 | 0.0 | −0.3 | −0.2 | −1.5 |
+| 60° | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | −0.5 |
+
+Against the table above: the horizon's −0.6 dB at 8 kHz and −2.5 at 16 kHz are −0.2 and −0.3;
+at 45° the 3–8 dB from 2 kHz up is 0.0 to −0.3; at ±30° and 60° everything is within 0.3 dB. The
+rows ±15° keep −1 to −2 dB at 8 kHz and are not loss: they are exactly halfway between two rows
+of measurements, "nearest" there is always the same one of the two, and those rows differ from
+each other by 2.2 dB at 8 kHz on average (+10° against +20°, left ear, measured); the blend sits
+0.6 dB above the lower row, which is where a blend of two different directions goes (0.5 dB short of
+the middle, the pinna's reflections having moved). The worst single direction is the genuine
+difference between the blend and the nearest, not a loss, and did not all improve (0° row −3.4
+to −4.3, the others −14.5 to −10.8, −7.1 to −5.0, −7.2 to −6.5, −6.0 to −1.0, −6.9 to −1.5,
+−4.2 to −0.5).
+
+Things the plan did not foresee, and the build had to answer:
+
+- **The ITD line's linear interpolation was itself a treble loss.** It was never exercised (the
+  file's delays are zero). With real, fractional onsets it takes |cos(ω/2)| at a half-sample
+  delay: 1.25 dB at 8 kHz and 6 dB at 16 kHz at 48 kHz, which is the loss this section
+  removes. It now reads by a 16-tap Kaiser (β = 5) windowed sinc, flat within 0.02 dB to 16 kHz
+  at any fraction (a test), and its ring is 128 samples (delays of 7 to 119) so that the
+  onsets fit at 96 kHz.
+- **The measured positions had to be read from the file.** `sofar` does not expose them, and
+  recovering them by sampling gives each cell's centroid, which for the lowest row (whose cell
+  reaches the south pole) is many degrees off. `aligned_hrirs/measured.rs` reads
+  `SourcePosition` with libmysofa directly (`libmysofa-sys`, the library `sofar` wraps): 710
+  directions on rows −40° to 90°, a test.
+- **The shipped set stops at −40°.** The triangulation needs a closed sphere, so the pole below
+  is given the mean of the lowest ring, aligned.
+- **Straight ahead has the same latency as before.** The common onset sits 7 samples (the
+  least the line can delay) before the earliest measured onset, so every delay asked of the line
+  is one it can give, and onset = common onset + delay exactly. At a measured direction the
+  rendered impulse response is the measured HRIR within 0.1 % of its energy and without a lag
+  (a test over eight measured directions).
 
 ## Order and checks
 

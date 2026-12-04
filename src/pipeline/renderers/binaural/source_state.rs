@@ -1,7 +1,6 @@
 //! Convolution state the renderer keeps per source and per path.
 
-use sofar::reader::{Filter, Sofar};
-
+use super::aligned_hrirs::{AlignedHrirs, BlendedHrir};
 use super::itd_delay::ItdDelay;
 use crate::audio::convolver::Convolver;
 use crate::audio::near_field::EarFilter;
@@ -22,7 +21,7 @@ pub(super) struct HrtfPath {
     pub(super) active: usize,
     /// Samples remaining in crossfade (0 = no crossfade active).
     pub(super) xfade_remaining: usize,
-    /// Per-ear ITD delay lines (from SOFA delay metadata).
+    /// Per-ear delay lines: each ear's blended HRIR onset.
     pub(super) itd_left: ItdDelay,
     pub(super) itd_right: ItdDelay,
     pub(super) prev_gain: f32,
@@ -47,10 +46,9 @@ pub(super) struct HrtfSource {
 }
 
 impl HrtfSource {
-    pub(super) fn new(sofa: &Sofar, source_idx: usize) -> HrtfSource {
-        let filt_len = sofa.filter_len();
-        let mut init_filter = Filter::new(filt_len);
-        sofa.filter(0.0, 1.0, 0.0, &mut init_filter);
+    pub(super) fn new(hrirs: &AlignedHrirs, source_idx: usize) -> HrtfSource {
+        let mut init_filter = BlendedHrir::new(hrirs.filter_length());
+        hrirs.fill([0.0, 1.0, 0.0], &mut init_filter);
         let mut paths = Vec::with_capacity(MAX_PATHS);
         for _ in 0..MAX_PATHS {
             let mut a_left = Convolver::new();
@@ -74,8 +72,8 @@ impl HrtfSource {
                 ],
                 active: 0,
                 xfade_remaining: 0,
-                itd_left: ItdDelay::new(),
-                itd_right: ItdDelay::new(),
+                itd_left: ItdDelay::new(init_filter.left_delay_samples),
+                itd_right: ItdDelay::new(init_filter.right_delay_samples),
                 prev_gain: 0.0,
                 previous_pan_gains: None,
             });

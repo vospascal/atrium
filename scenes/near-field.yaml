@@ -1,0 +1,52 @@
+# Scene: Near field (headphones)
+# The wisp hovering round your head in an open meadow (sources/creatures/
+# wisp-close.yaml): 25-90 cm from you most of the time, now and then out to
+# 3 m, so a sound close to the head can be heard against the same sound far.
+# docs/near-field-open-ends-plan.md, step 1.
+#   cargo run --release -p atrium-cli -- play scenes/near-field.yaml --headphones
+#
+# Listen for: when it is beside one ear, that ear far louder than the other,
+# the low wingbeat too (far away, only the high part differs between the
+# ears); how that fades as it flies out to a few metres.
+
+environment: environments/meadow.yaml
+atrium: rooms/atrium_6x4.yaml
+
+listener:
+  position: [0.0, 0.0, 1.2]   # centre of the room, ears at 1.2 m
+  yaw_degrees: 90.0           # facing +Y (the front speakers)
+
+# +12 dB: at 1.0 this scene peaks at 0.02 of full scale (measured), which
+# needs the amplifier turned far up. At 4.0 it peaks near 0.08.
+master_gain: 1.0
+
+distance_model:
+  model: inverse
+  ref_distance: 1.0
+  max_distance: 40.0
+  rolloff: 1.0
+
+speakers:
+  layout: "5.1"
+  render_mode: world_locked    # speakers as microphones: arrival delays + Doppler
+  positions:
+    fl: [-3.0, 2.0, 0.0]
+    fr: [3.0, 2.0, 0.0]
+    c:  [0.0, 2.0, 0.0]
+    rl: [-3.0, -2.0, 0.0]
+    rr: [3.0, -2.0, 0.0]
+
+normalization:
+  target_rms: 0.1
+  spl_reference: 94.0
+  spl_threshold: 0
+
+sounds:
+  wisp:
+    name: Wisp, close
+    color: "#f2c94c"
+    group: Creatures
+    sound: { preset: sources/creatures/wisp-close.yaml }
+    place: [0.0, 0.0, 0.0]   # at the listener's feet: its territory is round the head
+
+atmosphere: atmospheres/default.yaml

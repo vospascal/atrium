@@ -1,0 +1,32 @@
+# Wisp, close: the wisp (sources/creatures/wisp.yaml), its territory around
+# the listener's head instead of a room, to hear the near field
+# (docs/near-field-open-ends-plan.md, step 1). Anchored at the listener's feet
+# (the scene places it at [0, 0, 0] under ears at 1.2 m): it hovers 25-90 cm
+# from the head's axis, at 0.9-1.6 m high, and one new spot in seven lies out
+# to 3 m. Measured over 30 minutes (src/synth/wisp/tests.rs): inside 1.2 m of
+# the ears, where the near-field correction is in the signal, 82 % of the
+# time; past 2 m 10 %; never nearer than 25 cm.
+
+name: Wisp, close
+group: Creatures
+synth: wisp
+
+# ── Flight ──────────────────────────────────────────────────────────────────
+range: 0.9            # territory radius around the position (m)
+inner_range: 0.25     # the column round the head it keeps clear (m)
+far_range: 3.0        # now and then it flies out this far ...
+far_chance: 0.15      # ... one new spot in seven
+min_height: 0.9       # ears at 1.2 m: from 30 cm under them ...
+max_height: 1.6       # ... to 40 cm over
+max_speed: 1.2        # an insect near a head, not a dart across a room (m/s)
+hover_time_min: 1.0
+hover_time_max: 4.0
+
+# ── Sound ───────────────────────────────────────────────────────────────────
+wing_gain: 0.9
+hum_gain: 0.18
+master_gain: 1.0
+
+reference_spl: 50.0   # dB SPL at 1 m: 62 dB at its nearest 25 cm, quieter than the room wisp's 62 at 1 m
+width: 360
+spread: 0.0           # a point: it must be easy to place

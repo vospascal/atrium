@@ -30,6 +30,9 @@ serde_yaml = "0.9"
 # Symphonia: only enable the codecs/formats we need
 symphonia = { version = "0.5", features = ["mp3", "wav", "pcm", "aac", "ogg", "vorbis"] }
 sofar = "0.2.1"
+# The same C library `sofar` wraps, used directly for one thing `sofar` does not
+# expose: the positions the HRIRs were measured at (`aligned_hrirs/measured.rs`).
+libmysofa-sys = "0.2.1"
 realfft = "3.5"
 
 # Profiling spans (optional, zero-cost when disabled). The subscriber that

@@ -338,6 +338,7 @@ fn audio_callback_never_touches_the_heap() {
         // changed while it plays.
         ("scenes/synth-test.yaml", Some(90.0)),
         ("scenes/wisp.yaml", None),
+        ("scenes/near-field.yaml", None),
         // Two voices that are one sound's two layers.
         ("scenes/binaural-beat-test.yaml", None),
         // A recipe: its planner asked for the next chord on the audio thread.

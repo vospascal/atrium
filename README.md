@@ -534,6 +534,98 @@ Known gaps:
   its first second: it starts 1.2 m above its anchor, which in that scene is
   exactly where the listener's head is.
 
+## Between the measured directions
+
+The direct sound's responses come from 710 measured directions, 5° apart on the horizon and
+10° to 30° apart higher up, and a source is almost never on one. The SOFA reader (`sofar`)
+makes the response between two by adding their neighbours sample by sample, and the shipped
+set keeps each response's onset inside the response. Two responses that start at different
+times, added, cancel the frequencies where the difference is half a period. Measured against
+the nearest measured response at 48 kHz (2,520 directions): on the horizon 0.6 dB down at 8 kHz
+and 2.5 dB at 16 kHz, 1 to 4 dB at 8 kHz above and below it, and 3 to 8 dB from 2 kHz up at 45°
+elevation. Taking the nearest direction instead would step 5° to 10° at each filter update,
+and a moving source, the close wisp, would be heard to step.
+
+So the renderer **aligns, then blends** (Wenzel and Foster 1993;
+`src/pipeline/renderers/binaural/aligned_hrirs.rs`). When the HRIRs are loaded, each ear's
+onset of each measured response is found and the response moved so that all start at one
+sample. A lookup finds the triangle of measured directions around the source and blends their
+aligned responses by the source's barycentric weights, and their onsets by the same weights.
+The convolver gets the blended response, and each ear's delay line (`itd_delay.rs`) puts the
+blended onset back. Against the nearest measured response the mean loss is now 0.0 to −0.3 dB
+from 1 to 16 kHz on the horizon and at ±30°, 45° and 60° (table in
+`docs/near-field-open-ends-plan.md`, section 3; a unit test holds it within 0.5 dB).
+
+Decisions that look wrong and are right:
+
+- **The measured directions are read with libmysofa, a second time.** `sofar` has no way to
+  list them. Recovering them by asking (as `diffuse_field` does for its solid angles) finds
+  each cell's centroid, and the lowest row's cell reaches the south pole: it would be tens of
+  degrees off. One `unsafe` call sequence in `aligned_hrirs/measured.rs` reads `SourcePosition`
+  from the file; the responses still come from `sofar`, resampled and levelled like every other
+  part of the headphone render.
+- **The onset is the envelope's first reach of a tenth of its peak, between samples.** The
+  envelope is the analytic signal's magnitude, which is smooth; a threshold crossing of the
+  rectified response lands anywhere within a tenth of a sample or more depending on where the
+  samples fall on the oscillation, and linear interpolation of the sampled envelope was off by
+  up to 0.07 sample, so the envelope is evaluated between samples from the spectrum itself and
+  searched. The tenth was chosen by sweeping 2 % to 70 % against the same measurement: 2 %
+  sits on the noise floor and loses 0.6 to 1 dB at 8 to 16 kHz on the horizon; from 5 % to
+  20 % the loss is 0.2 to 0.3 dB; above 30 % it rises at 4 to 5 kHz at ±15°. Cross-correlating
+  against a reference was not tried: the shadowed ear's response is smoothed, so its best lag
+  is not its first arrival.
+- **The delay line reads by a windowed sinc, not by interpolating two samples.** Before this
+  its delays were always zero and the interpolation never ran. A delay half a sample off a
+  whole number averaged two samples takes |cos(ω/2)|: 1.25 dB at 8 kHz and 6 dB at 16 kHz at
+  48 kHz, the loss this removes from the other side. The 16-tap Kaiser sinc is flat within
+  0.02 dB to 16 kHz at any fraction. It cannot delay by less than 7 samples (it reaches 7
+  samples ahead of its centre), so the aligned responses start 7 samples before the earliest
+  measured onset: onset = common onset + delay exactly, and straight ahead has the same
+  latency as the unaligned set (at a measured direction the rendered impulse response is the
+  measured HRIR within 0.1 % of its energy, a test).
+- **Triangles, not the nearest few.** The triangles are the sphere's Delaunay triangulation
+  (`hull.rs`), so the weights are continuous across edges: the two triangles that share one
+  agree, the third corner's weight being zero there. A weighting over the k nearest with a
+  cut-off at the k+1st was tried on paper and fails at the centre of a quadrilateral of
+  co-circular points, which a regular grid is full of: four directions are equally near, every
+  weight is zero. Those quadrilaterals have two equally good diagonals; the points are nudged a
+  millionth of a radian, once, only for building, so that one is chosen and every lookup agrees.
+  Three responses is the fewest that cover the sphere, and the fewest smear pinna notches.
+- **The pole below is made up, from the mean of the lowest ring.** The shipped set stops at
+  −40°. A closed triangulation needs the south pole, and the lowest ring is a flat 56-sided
+  polygon with no good tiling. The pole gets the ring's mean aligned response and onset
+  (left and right ears alike: the ring is symmetric). A pole measured within 1° is used as
+  measured; the shipped set's zenith is.
+- **The rows at ±15° still read −1 to −2 dB at 8 kHz, and are not loss.** They are exactly
+  halfway between two rows 10° apart; the nearest is always the same one of the two; and the two
+  differ by 2.2 dB there on average (left ear, +10° against +20°). A blend between them lies
+  0.6 dB above the lower row, 0.5 dB short of the middle in dB, the pinna's reflections having
+  moved between the rows. The test holds those rows to 2 dB, the rest to 0.5.
+- **The ears' time difference is 0.61 ms by onset, 0.73 ms by correlation.** At 90° the onsets
+  differ by 29.4 samples; the waveforms' cross-correlation peaks at 35, because the shadowed ear's
+  response is smoothed. Both are in the output: the delay carries the first, the aligned
+  responses the rest. The test that the render at a measured direction equals the measured
+  HRIR is what says they add up.
+- **The alignment is shared by every renderer** of a file at a rate and built once, 0.28 s for
+  1,420 onsets, never on the audio thread; each lookup is 1,418 triangle tests at worst, a
+  blend of three 558-tap responses per ear, and allocates nothing
+  (`tests/audio_thread_allocations.rs`).
+
+Known gaps:
+
+- **Pinna notches are blended, not moved.** Alignment fixes the direct sound's arrival, not the
+  reflections in the pinna, whose delays change with elevation. Between two rows the notch
+  between them is filled in rather than shifted: the worst single direction at 8 kHz is still
+  −10.8 dB from the nearest (at +15°).
+- **Nothing is measured below −40°.** A source there is blended between the lowest ring and a
+  pole that is that ring's mean.
+- **A source's first buffers use the wrong direction.** Sources after the first start their
+  filter-update counter at their index, so for up to three buffers they play the initial
+  hard-left response before their first lookup. Not changed here.
+- **The onset is one number per ear.** Low frequencies of the shadowed ear arrive later than
+  its first arrival; the delay carries only the first.
+- **One head for everyone**, as ever.
+
 ## Two ear canals
 
 The headphone renderer's measured responses (`assets/hrtf/default.sofa`, MIT
