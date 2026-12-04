@@ -545,15 +545,6 @@ internal class InkFluid(
         }
     }
 
-    /** Lets [plumes] flow for [seconds] at 30 steps a second: how a scene looks once it is going. */
-    fun settle(plumes: List<Plume>, seconds: Float = 8f) {
-        var time = 0f
-        while (time < seconds) {
-            step(plumes, 1f / 30)
-            time += 1f / 30
-        }
-    }
-
     /** Total pigment in the water, per water cell of area. */
     fun totalInk(): Float = amount.sum() / (detail * detail)
 

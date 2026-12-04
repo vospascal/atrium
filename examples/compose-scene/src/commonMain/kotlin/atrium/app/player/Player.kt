@@ -5,7 +5,6 @@ import androidx.compose.runtime.setValue
 
 import atrium.app.ui.AtriumSpace
 
-import atrium.app.ui.AtriumShape
 
 import atrium.app.ui.AtriumTokens
 import atrium.app.ui.AtriumTheme
@@ -23,9 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -40,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import atrium.engine.SceneFile
 import atrium.app.AgentControl
-import atrium.app.ink.InkStill
 import atrium.app.ink.LocalInkTint
 import atrium.app.ui.Look
 import atrium.app.ui.PaperText
@@ -51,7 +47,6 @@ import atrium.app.ui.nodeTheme
 import atrium.app.ui.panel
 import atrium.app.session.Session
 import atrium.app.ui.Wordmark
-import atrium.app.ink.plumesFor
 
 private enum class Tab { Home, Scenes, Settings }
 
@@ -153,8 +148,6 @@ private fun MiniPlayer(scene: SceneFile, session: Session, onToggle: () -> Unit,
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).node(id = "player.mini", name = scene.title).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        InkStill(plumesFor(scene, null, null), Modifier.size(52.dp).clip(RoundedCornerShape(AtriumShape.Thumbnail)).background(AtriumTokens.current.surface))
-        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             PaperText(scene.title, AtriumType.Subtitle, weight = FontWeight.Bold)
             PaperText(session.stateOf(scene), AtriumType.Body, AtriumTokens.current.textMuted)

@@ -28,7 +28,6 @@ import atrium.engine.SourceSignal
 import atrium.engine.Telemetry
 import kotlin.math.atan2
 import kotlin.math.ceil
-import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.sin
@@ -385,35 +384,6 @@ internal fun InkField(
             )
         }
         drawListener(Offset(size.width / 2, size.height * ListenerHeight), seconds, ring)
-    }
-}
-
-/**
- * A still of a scene's ink, for covers: its sounds left flowing for a few
- * seconds from clear water. The listener point moves away from where the
- * sounds lean, so a scene whose sounds all lie one way still fills its
- * square.
- */
-@Composable
-internal fun InkStill(plumes: List<Plume>, modifier: Modifier = Modifier) {
-    val tint = LocalInkTint.current
-    var canvas by remember { mutableStateOf(IntSize.Zero) }
-    val still = remember(plumes, canvas) {
-        if (canvas.width == 0 || canvas.height == 0) return@remember null
-        val lean = plumes.fold(Offset.Zero) { sum, plume ->
-            sum + Offset(cos(plume.direction), sin(plume.direction)) * plume.strength
-        } / max(1f, plumes.sumOf { it.strength.toDouble() }.toFloat())
-        val middle = Offset(canvas.width / 2f, canvas.height / 2f)
-        Water(
-            canvas,
-            listener = middle - Offset(lean.x * canvas.width, lean.y * canvas.height) * .42f,
-            reach = max(canvas.width, canvas.height) * 1.1f,
-            cellsAcross = 40,
-        ).also { it.fluid.settle(plumes) }
-    }
-    Canvas(modifier.onSizeChanged { canvas = it }) {
-        val current = still ?: return@Canvas
-        drawInk(current.fluid, current.pixels, current.cell, 0f, tint)
     }
 }
 

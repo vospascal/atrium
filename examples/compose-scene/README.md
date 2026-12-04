@@ -40,8 +40,7 @@ It has two faces that share one running engine.
   own, for each layer placed apart. It frames the farthest pin with a third of its distance and a
   metre to spare, at least 3 m, so a room-sized scene fills it. Prev, Play and Next move through
   the scenes.
-- **Scenes** lists every scene in `scenes/`. Each cover is a still of that scene's own ink, drawn
-  from its file, so nothing has to be painted by hand. A mini player sits above the tabs.
+- **Scenes** lists every scene in `scenes/` by name and its sounds. A mini player sits above the tabs.
 - **Settings** has the appearance (Auto, Light or Dark), the ink (Color or Monochrome), the
   output, head tracking, the volume, and the way into the editor. Head tracking is for
   headphones: the listener turns with your head, so the place stays where it is. On macOS it
@@ -607,12 +606,12 @@ is whether Compose consumed it. After any input the handler draws three frames b
   simulator. An Xcode app still has to bundle the scene files and start in their directory.
   See `crates/session/README.md`.
 - **The ink is a Navier–Stokes simulation (`InkFluid.kt`).** It is Stam's "Stable Fluids" with
-  vorticity confinement. The scene covers use one 112-cell water grid whose ink drains into the centre. Zen 2 and Zen 3 use separate 68- and
+  vorticity confinement. Zen 2 and Zen 3 use separate 68- and
   104-cell grids so the slower wash and nearer ribbons can drift at different speeds. The dye
   grids start at twice the water resolution. On larger canvases Zen 2 and Zen 3 increase that to
   at most three times for the veil and six times for the sharper layer. The dye
   moves by MacCormack advection, so its edges stay sharp like ink instead of blurring like smoke.
-  The cover grid costs about 1.1 ms a step on desktop. Zen 2 and Zen 3 have not been profiled on a device. A Skia shader
+  Zen 2 and Zen 3 have not been profiled on a device. A Skia shader
   (`InkShader.kt`) upscales the dye, keeps thin veils clear, deepens dense ink and draws dark
   lines where sheets fold. The fluid parameters were tuned by eye from rendered stills, not
   watched live. A slight stair-step can still show along folds that cross the water grid. The
