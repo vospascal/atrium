@@ -9,6 +9,7 @@
 pub(crate) enum Value {
     Boolean(bool),
     Integer(i64),
+    Real(f64),
     String(String),
     Data(Vec<u8>),
     Array(Vec<Value>),
@@ -88,6 +89,11 @@ fn flatten(value: &Value, objects: &mut Vec<Vec<u8>>) -> usize {
         Value::Integer(integer) => {
             let mut bytes = vec![0x13];
             bytes.extend_from_slice(&integer.to_be_bytes());
+            bytes
+        }
+        Value::Real(real) => {
+            let mut bytes = vec![0x23];
+            bytes.extend_from_slice(&real.to_be_bytes());
             bytes
         }
         Value::String(text) => {
@@ -221,6 +227,13 @@ impl Reader<'_> {
                     i64::try_from(raw).ok()?
                 }))
             }
+            0x2 => match low {
+                2 => Some(Value::Real(f64::from(f32::from_bits(
+                    self.unsigned(at + 1, 4)? as u32,
+                )))),
+                3 => Some(Value::Real(f64::from_bits(self.unsigned(at + 1, 8)?))),
+                _ => None,
+            },
             0x4 | 0x5 => {
                 let (length, start) = length(at + 1)?;
                 let slice = self.bytes.get(start..start.checked_add(length)?)?;
@@ -312,6 +325,7 @@ mod tests {
             ("timingProtocol", Value::String("NTP".into())),
             ("timingPort", Value::Integer(50_123)),
             ("negative", Value::Integer(-5)),
+            ("Start-Position-Seconds", Value::Real(12.25)),
             ("isMedia", Value::Boolean(true)),
             ("shk", Value::Data((0..32).collect())),
             (
@@ -321,6 +335,21 @@ mod tests {
             ("sessionUUID", Value::String("A".repeat(36))),
         ]);
         assert_eq!(decode(&encode(&value)), Some(value));
+    }
+
+    /// A real as `plistlib` writes 0.5: marker 0x23, eight bytes.
+    #[test]
+    fn a_real_is_read() {
+        let mut bytes = b"bplist00".to_vec();
+        bytes.push(0x23);
+        bytes.extend_from_slice(&0.5f64.to_be_bytes());
+        bytes.push(8);
+        bytes.extend_from_slice(&[0; 6]);
+        bytes.extend_from_slice(&[1, 1]);
+        bytes.extend_from_slice(&1u64.to_be_bytes());
+        bytes.extend_from_slice(&0u64.to_be_bytes());
+        bytes.extend_from_slice(&17u64.to_be_bytes());
+        assert_eq!(decode(&bytes), Some(Value::Real(0.5)));
     }
 
     #[test]

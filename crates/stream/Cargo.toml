@@ -6,6 +6,8 @@ publish = false
 description = "Atrium's sound to network receivers (AirPlay, Google Cast): which receivers are on the network and which channel layouts each can be sent"
 
 [dependencies]
+# Atrium's own Dolby Digital encoder: what a surround stream carries.
+atrium-ac3 = { path = "../ac3" }
 # Apache-2.0 OR MIT: browsing the local network's DNS-SD announcements.
 mdns-sd = "0.22"
 serde = { version = "1", features = ["derive"] }
@@ -18,3 +20,7 @@ sha2 = "0.10"
 num-bigint = "0.4"
 # Apache-2.0 OR MIT: keys and nonces from the system's randomness.
 getrandom = "0.3"
+# BSD-3-Clause (dalek): an Apple TV's lasting pairing signs with Ed25519 and
+# agrees each connection's keys with X25519.
+ed25519-dalek = "2"
+x25519-dalek = { version = "2", features = ["static_secrets"] }

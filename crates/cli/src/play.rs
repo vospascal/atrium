@@ -45,49 +45,13 @@ pub fn main(arguments: &[String]) -> i32 {
     }
 }
 
-/// Play `config` on the AirPlay receiver whose name holds `name`, in stereo,
-/// until interrupted. The engine renders with no device, as fast as the
-/// stream lets it: the stream holds it to real time.
-fn play_on_receiver(
-    mut config: SceneConfig,
-    name: &str,
-    arguments: &Arguments,
-) -> Result<(), String> {
+/// Play `config` on the receiver whose name holds `name` until
+/// interrupted: a video input (an Apple TV) in the scene's own speaker
+/// layout, a music input in stereo. The engine renders with no device, as
+/// fast as the stream lets it: the stream holds it to real time.
+fn play_on_receiver(config: SceneConfig, name: &str, arguments: &Arguments) -> Result<(), String> {
     println!("Looking for `{name}` on the network…");
-    let wanted = name.to_lowercase();
-    let receivers = atrium_stream::receivers(std::time::Duration::from_secs(3))
-        .map_err(|error| error.to_string())?;
-    let receiver = receivers
-        .iter()
-        .find(|receiver| receiver.name.to_lowercase().contains(&wanted))
-        .ok_or_else(|| {
-            let names: Vec<&str> = receivers
-                .iter()
-                .map(|receiver| receiver.name.as_str())
-                .collect();
-            format!(
-                "no receiver named like `{name}` answered; found: {}",
-                if names.is_empty() {
-                    "none".to_owned()
-                } else {
-                    names.join(", ")
-                }
-            )
-        })?;
-    // Two channels: binaural if asked, else the scene's own speakers drawn
-    // as a stereo pair.
-    atrium_session::fit_to_stereo(&mut config);
-    let sample_rate = atrium_stream::Stream::SAMPLE_RATE;
-    let block_frames = 352;
-    let engine =
-        Engine::stepped(config, sample_rate, block_frames).map_err(|error| error.to_string())?;
-    if let Some(full_scale_db_spl) = arguments.full_scale_db_spl {
-        engine
-            .execute(Command::OutputCalibration {
-                full_scale_db_spl: Some(full_scale_db_spl),
-            })
-            .map_err(|error| error.to_string())?;
-    }
+    let receiver = crate::receivers::find(name)?;
     // Ctrl+C ends the loop, so the stream is dropped and says goodbye to the
     // receiver instead of leaving it to notice the silence.
     let interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -98,17 +62,112 @@ fn play_on_receiver(
         })
         .map_err(|error| format!("Ctrl+C could not be caught: {error}"))?;
     }
+    let playing = || !interrupted.load(std::sync::atomic::Ordering::Relaxed);
+    if receiver.route == atrium_stream::Route::AirPlayVideo {
+        play_surround(config, &receiver, arguments, playing)
+    } else {
+        play_stereo(config, &receiver, arguments, playing)
+    }?;
+    println!("Stopped; {} was told.", receiver.name);
+    Ok(())
+}
+
+/// A stepped engine for `config` at `sample_rate`, calibrated as asked.
+fn stepped_engine(
+    config: SceneConfig,
+    sample_rate: u32,
+    block_frames: usize,
+    arguments: &Arguments,
+) -> Result<std::sync::Arc<Engine>, String> {
+    let engine =
+        Engine::stepped(config, sample_rate, block_frames).map_err(|error| error.to_string())?;
+    if let Some(full_scale_db_spl) = arguments.full_scale_db_spl {
+        engine
+            .execute(Command::OutputCalibration {
+                full_scale_db_spl: Some(full_scale_db_spl),
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(engine)
+}
+
+/// Two channels over AirPlay 2: binaural if asked, else the scene's own
+/// speakers drawn as a stereo pair.
+fn play_stereo(
+    mut config: SceneConfig,
+    receiver: &atrium_stream::Receiver,
+    arguments: &Arguments,
+    playing: impl Fn() -> bool,
+) -> Result<(), String> {
+    atrium_session::fit_to_stereo(&mut config);
+    let block_frames = 352;
+    let engine = stepped_engine(
+        config,
+        atrium_stream::Stream::SAMPLE_RATE,
+        block_frames,
+        arguments,
+    )?;
     let mut stream = atrium_stream::Stream::open(receiver)?;
     println!(
         "Playing on {} (AirPlay 2, stereo, at the receiver's own volume) until Ctrl+C.",
         receiver.name
     );
-    while !interrupted.load(std::sync::atomic::Ordering::Relaxed) {
-        let frames = engine.advance_frames(block_frames);
-        stream.write(&frames)?;
+    while playing() {
+        stream.write(&engine.advance_frames(block_frames))?;
     }
-    drop(stream);
-    println!("Stopped; {} was told.", receiver.name);
+    Ok(())
+}
+
+/// The scene's own speaker layout as live Dolby Digital, which the video
+/// input fetches and hands on over HDMI. It needs a pairing kept by
+/// `atrium-cli pair`.
+fn play_surround(
+    config: SceneConfig,
+    receiver: &atrium_stream::Receiver,
+    arguments: &Arguments,
+    playing: impl Fn() -> bool,
+) -> Result<(), String> {
+    let pairings = atrium_stream::Pairings::standard()?;
+    let credentials = pairings.get(receiver)?.ok_or_else(|| {
+        format!(
+            "{name} is not paired yet: run `atrium-cli pair \"{name}\"` and type the PIN it shows",
+            name = receiver.name
+        )
+    })?;
+    let layout = atrium_session::surround_layout(&config);
+    let channels = atrium_session::engine_channels(layout)
+        .ok_or_else(|| format!("the engine does not render {layout}"))?;
+    // 10 ms at a time.
+    let block_frames = 480;
+    let engine = stepped_engine(
+        config,
+        atrium_stream::SurroundStream::SAMPLE_RATE,
+        block_frames,
+        arguments,
+    )?;
+    let mut stream = atrium_stream::SurroundStream::open(receiver, &credentials, layout)?;
+    println!(
+        "Playing on {} ({layout}, Dolby Digital over AirPlay, at the receiver's own volume) until \
+         Ctrl+C. It starts in a few seconds and plays about six seconds behind.",
+        receiver.name
+    );
+    let mut sent = Vec::with_capacity(block_frames * channels.len());
+    let mut state = None;
+    while playing() {
+        let rendered = engine.advance_frames(block_frames);
+        let width = rendered.len() / block_frames;
+        sent.clear();
+        for frame in rendered.chunks_exact(width) {
+            sent.extend(channels.iter().map(|&channel| frame[channel]));
+        }
+        stream.write(&sent)?;
+        if stream.state() != state.as_deref() {
+            state = stream.state().map(str::to_owned);
+            if let Some(state) = &state {
+                println!("{}: {state}", receiver.name);
+            }
+        }
+    }
     Ok(())
 }
 

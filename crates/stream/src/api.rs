@@ -5,6 +5,8 @@ use std::net::IpAddr;
 
 use serde::Serialize;
 
+pub use atrium_ac3::{Front, Layout, Surround};
+
 /// The protocol a receiver is reached by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,35 +25,13 @@ impl fmt::Display for Protocol {
     }
 }
 
-/// A channel layout a receiver can be sent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Layout {
-    /// Left and right.
-    Stereo,
-    /// Front and rear pairs and a subwoofer.
-    FourOne,
-    /// Front pair, centre, rear pair and a subwoofer.
-    FiveOne,
-}
-
-impl fmt::Display for Layout {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Layout::Stereo => "2.0",
-            Layout::FourOne => "4.1",
-            Layout::FiveOne => "5.1",
-        })
-    }
-}
-
 /// How a receiver takes sound, which decides the layouts it can be sent.
 ///
 /// A music input (AirPlay audio, a Cast speaker or group) takes two
 /// channels whatever is behind it. A video input (an Apple TV, a Cast device
 /// with a picture) plays a Dolby Digital stream and hands its channels on
-/// over HDMI, so it can be sent 4.1 or 5.1; whether what it is plugged into
-/// plays them is learnt only by playing.
+/// over HDMI, so it can be sent any layout AC-3 carries, mono to 5.1;
+/// whether what it is plugged into plays them is learnt only by playing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Route {
@@ -71,13 +51,25 @@ pub enum Route {
 }
 
 impl Route {
-    /// The layouts this route carries, the fullest first.
+    /// The layouts worth offering for this route, the fullest first: the
+    /// usual speaker sets. It may carry more; [`Route::carries`] says.
     pub fn layouts(self) -> &'static [Layout] {
         match self {
             Route::AirPlayVideo | Route::CastVideo => {
-                &[Layout::FiveOne, Layout::FourOne, Layout::Stereo]
+                &[Layout::FIVE_ONE, Layout::FOUR_ONE, Layout::STEREO]
             }
-            Route::AirPlayAudio { .. } | Route::CastAudio | Route::CastGroup => &[Layout::Stereo],
+            Route::AirPlayAudio { .. } | Route::CastAudio | Route::CastGroup => &[Layout::STEREO],
+        }
+    }
+
+    /// Whether this route carries `layout`: a video input any AC-3 layout,
+    /// a music input stereo alone.
+    pub fn carries(self, layout: Layout) -> bool {
+        match self {
+            Route::AirPlayVideo | Route::CastVideo => layout.is_coded(),
+            Route::AirPlayAudio { .. } | Route::CastAudio | Route::CastGroup => {
+                layout == Layout::STEREO
+            }
         }
     }
 
@@ -112,7 +104,7 @@ pub struct Receiver {
 }
 
 impl Receiver {
-    /// The layouts it can be sent, the fullest first.
+    /// The layouts worth offering it, the fullest first.
     pub fn layouts(&self) -> &'static [Layout] {
         self.route.layouts()
     }

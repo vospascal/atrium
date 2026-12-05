@@ -46,8 +46,8 @@ pub use library::{list_presets, Preset};
 pub use output::{ChannelMode, Output, RenderMode};
 pub use query::Query;
 pub use receivers::{
-    fit_to_stereo, network_receivers, NetworkReceiver, ReceiverLayout, ReceiverProtocol,
-    ReceiversError,
+    engine_channels, fit_to_stereo, network_receivers, surround_layout, NetworkReceiver,
+    ReceiverLayout, ReceiverProtocol, ReceiversError,
 };
 pub use scenes::{list_places, list_scenes, PlaceChoice, SceneFile, SoundSummary};
 pub use step::Step;

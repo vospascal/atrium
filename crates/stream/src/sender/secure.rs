@@ -83,16 +83,38 @@ impl Direction {
 /// The two directions of the control connection from the pairing's secret:
 /// (ours to the receiver, the receiver's to us).
 pub(crate) fn control_keys(secret: &[u8]) -> (Direction, Direction) {
+    directions(
+        secret,
+        b"Control-Salt",
+        b"Control-Write-Encryption-Key",
+        b"Control-Read-Encryption-Key",
+    )
+}
+
+/// The two directions of the event connection, on which the receiver
+/// sends requests and we answer: (ours, the receiver's). The keys are named
+/// from the receiver's side, so ours is the "read" key.
+pub(crate) fn event_keys(secret: &[u8]) -> (Direction, Direction) {
+    directions(
+        secret,
+        b"Events-Salt",
+        b"Events-Read-Encryption-Key",
+        b"Events-Write-Encryption-Key",
+    )
+}
+
+/// Two directions keyed from `secret` by HKDF-SHA512 with `salt`.
+fn directions(secret: &[u8], salt: &[u8], ours: &[u8], theirs: &[u8]) -> (Direction, Direction) {
     let derive = |info: &[u8]| {
         let mut key = [0u8; 32];
-        Hkdf::<Sha512>::new(Some(b"Control-Salt"), secret)
+        Hkdf::<Sha512>::new(Some(salt), secret)
             .expand(info, &mut key)
             .expect("32 bytes is a valid HKDF length");
         key
     };
     (
-        Direction::new(&derive(b"Control-Write-Encryption-Key")),
-        Direction::new(&derive(b"Control-Read-Encryption-Key")),
+        Direction::new(&derive(ours)),
+        Direction::new(&derive(theirs)),
     )
 }
 

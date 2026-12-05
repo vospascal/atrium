@@ -1,8 +1,9 @@
-//! AirPlay 2's transient pairing: HomeKit's pair-setup (SRP-6a, 3072-bit
-//! group, SHA-512) with the fixed PIN 3939 and the transient flag, stopping
-//! after the fourth message. Its shared secret keys the encrypted control
-//! connection. Nothing is stored: every stream pairs afresh, so the
-//! receiver never has to be told about Atrium.
+//! HomeKit's pair-setup, its first four messages: SRP-6a (3072-bit group,
+//! SHA-512) proving a PIN. AirPlay 2's transient pairing is these four with
+//! the fixed PIN 3939 and the transient flag; its shared secret keys the
+//! encrypted control connection and nothing is stored, so the receiver
+//! never has to be told about Atrium. A lasting pairing (an Apple TV's,
+//! `homekit`) proves the PIN on its screen and goes on to swap keys.
 //!
 //! From HomeKit Accessory Protocol's pair-setup and the open notes on AirPlay
 //! 2 senders (the PIN, the flag, the `X-Apple-HKP: 4` header). The Denon
@@ -29,15 +30,18 @@ const PRIME_BYTES: usize = 384;
 
 const USERNAME: &[u8] = b"Pair-Setup";
 /// The PIN every transient pairing uses.
-const PIN: &[u8] = b"3939";
+pub(crate) const TRANSIENT_PIN: &[u8] = b"3939";
 
 /// TLV8 item types.
 const METHOD: u8 = 0;
+pub(crate) const IDENTIFIER: u8 = 1;
 const SALT: u8 = 2;
-const PUBLIC_KEY: u8 = 3;
+pub(crate) const PUBLIC_KEY: u8 = 3;
 const PROOF: u8 = 4;
-const STATE: u8 = 6;
-const ERROR: u8 = 7;
+pub(crate) const ENCRYPTED: u8 = 5;
+pub(crate) const STATE: u8 = 6;
+pub(crate) const ERROR: u8 = 7;
+pub(crate) const SIGNATURE: u8 = 10;
 const FLAGS: u8 = 19;
 /// The flag that makes a pairing transient: no keys are exchanged or kept.
 const TRANSIENT: u8 = 0x10;
@@ -79,6 +83,12 @@ pub(crate) fn first_message() -> Vec<u8> {
     tlv(&[(METHOD, &[0]), (STATE, &[1]), (FLAGS, &[TRANSIENT])])
 }
 
+/// The first message of a lasting pair-setup, proven with the PIN the
+/// receiver shows.
+pub(crate) fn first_lasting_message() -> Vec<u8> {
+    tlv(&[(METHOD, &[0]), (STATE, &[1])])
+}
+
 /// The client's side of SRP, from the receiver's salt and public key.
 pub(crate) struct Client {
     /// The third message: our public key and proof.
@@ -105,8 +115,9 @@ fn padded(number: &BigUint) -> Vec<u8> {
 
 impl Client {
     /// Answer the second message with `private` (32 random bytes) as our
-    /// secret exponent; an error names what the receiver said instead.
-    pub(crate) fn answer(second: &[u8], private: &[u8; 32]) -> Result<Self, String> {
+    /// secret exponent, proving `pin`; an error names what the receiver
+    /// said instead.
+    pub(crate) fn answer(second: &[u8], private: &[u8; 32], pin: &[u8]) -> Result<Self, String> {
         if let Some(error) = tlv_value(second, ERROR) {
             return Err(format!("the receiver refused to pair (error {error:?})"));
         }
@@ -123,7 +134,7 @@ impl Client {
         let multiplier =
             BigUint::from_bytes_be(&hash(&[&prime.to_bytes_be(), &padded(&generator)]));
         let scrambler = BigUint::from_bytes_be(&hash(&[&padded(&public), &padded(&server_key)]));
-        let inner = hash(&[USERNAME, b":", PIN]);
+        let inner = hash(&[USERNAME, b":", pin]);
         let exponent = BigUint::from_bytes_be(&hash(&[&salt, &inner]));
         let subtract = (&multiplier * generator.modpow(&exponent, &prime)) % &prime;
         let base = (&server_key % &prime + &prime - subtract) % &prime;
@@ -192,7 +203,8 @@ mod tests {
         let prime = BigUint::parse_bytes(PRIME.as_bytes(), 16).unwrap();
         let generator = BigUint::from(GENERATOR);
         let salt = [7u8; 16];
-        let exponent = BigUint::from_bytes_be(&hash(&[&salt, &hash(&[USERNAME, b":", PIN])]));
+        let exponent =
+            BigUint::from_bytes_be(&hash(&[&salt, &hash(&[USERNAME, b":", TRANSIENT_PIN])]));
         let verifier = generator.modpow(&exponent, &prime);
         let server_private = BigUint::from_bytes_be(&[9u8; 32]);
         let multiplier =
@@ -205,7 +217,7 @@ mod tests {
             (PUBLIC_KEY, &server_public.to_bytes_be()),
         ]);
 
-        let client = Client::answer(&second, &[5u8; 32]).expect("answers");
+        let client = Client::answer(&second, &[5u8; 32], TRANSIENT_PIN).expect("answers");
         let client_public =
             BigUint::from_bytes_be(&tlv_value(&client.message, PUBLIC_KEY).unwrap());
         let scrambler =
@@ -225,9 +237,14 @@ mod tests {
 
     #[test]
     fn a_wrong_proof_or_an_error_is_refused() {
-        assert!(Client::answer(&tlv(&[(STATE, &[2]), (ERROR, &[2])]), &[1; 32]).is_err());
+        assert!(Client::answer(
+            &tlv(&[(STATE, &[2]), (ERROR, &[2])]),
+            &[1; 32],
+            TRANSIENT_PIN
+        )
+        .is_err());
         let second = tlv(&[(STATE, &[2]), (SALT, &[1; 16]), (PUBLIC_KEY, &[3; 384])]);
-        let client = Client::answer(&second, &[1; 32]).expect("answers");
+        let client = Client::answer(&second, &[1; 32], TRANSIENT_PIN).expect("answers");
         assert!(client
             .finish(&tlv(&[(STATE, &[4]), (PROOF, &[0; 64])]))
             .is_err());

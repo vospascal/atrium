@@ -24,13 +24,26 @@ const IDENTITY: &str = "User-Agent: AirPlay/381.13\r\nDACP-ID: 41545249554D0001\
 /// The request's bytes: method, URL, the sequence number, the sender's
 /// identity, `headers`, and `body` with its length.
 pub(crate) fn request_bytes(
+    protocol: &str,
     method: &str,
     url: &str,
     sequence: u32,
     headers: &[(&str, String)],
     body: &[u8],
 ) -> Vec<u8> {
-    let mut text = format!("{method} {url} RTSP/1.0\r\nCSeq: {sequence}\r\n{IDENTITY}");
+    let mut text = format!("{method} {url} {protocol}\r\nCSeq: {sequence}\r\n");
+    if headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("User-Agent"))
+    {
+        text.extend(
+            IDENTITY
+                .split_inclusive("\r\n")
+                .filter(|line| !line.starts_with("User-Agent")),
+        );
+    } else {
+        text.push_str(IDENTITY);
+    }
     for (name, value) in headers {
         text.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -40,12 +53,15 @@ pub(crate) fn request_bytes(
     bytes
 }
 
-/// A whole reply off the front of `plain`, or `None` until it has arrived.
-pub(crate) fn take_reply(plain: &mut Vec<u8>) -> Option<Reply> {
+/// A request or reply off the front of `plain`, or `None` until it has
+/// arrived whole: its first line, headers (names in lower case) and body.
+pub(crate) fn take_message(
+    plain: &mut Vec<u8>,
+) -> Option<(String, BTreeMap<String, String>, Vec<u8>)> {
     let end = plain.windows(4).position(|window| window == b"\r\n\r\n")?;
     let head = String::from_utf8_lossy(&plain[..end]).into_owned();
     let mut lines = head.split("\r\n");
-    let status = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
+    let first = lines.next()?.to_owned();
     let headers: BTreeMap<String, String> = lines
         .filter_map(|line| {
             let (name, value) = line.split_once(':')?;
@@ -61,6 +77,13 @@ pub(crate) fn take_reply(plain: &mut Vec<u8>) -> Option<Reply> {
     }
     let body = plain[end + 4..end + 4 + length].to_vec();
     plain.drain(..end + 4 + length);
+    Some((first, headers, body))
+}
+
+/// A whole reply off the front of `plain`, or `None` until it has arrived.
+pub(crate) fn take_reply(plain: &mut Vec<u8>) -> Option<Reply> {
+    let (first, headers, body) = take_message(plain)?;
+    let status = first.split_whitespace().nth(1)?.parse().ok()?;
     Some(Reply {
         status,
         headers,
@@ -103,8 +126,32 @@ impl Rtsp {
         headers: &[(&str, String)],
         body: &[u8],
     ) -> Result<Reply, String> {
+        self.exchange("RTSP/1.0", method, url, headers, body)
+    }
+
+    /// The same as an HTTP/1.1 request: an AirPlay video input takes its
+    /// playback requests (`/play`, `/playback-info`) as HTTP on the same
+    /// connection.
+    pub(crate) fn http(
+        &mut self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &[u8],
+    ) -> Result<Reply, String> {
+        self.exchange("HTTP/1.1", method, url, headers, body)
+    }
+
+    fn exchange(
+        &mut self,
+        protocol: &str,
+        method: &str,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &[u8],
+    ) -> Result<Reply, String> {
         self.sequence += 1;
-        let mut bytes = request_bytes(method, url, self.sequence, headers, body);
+        let mut bytes = request_bytes(protocol, method, url, self.sequence, headers, body);
         if let Some((ours, _)) = &mut self.keys {
             bytes = ours.seal(&bytes);
         }
@@ -134,7 +181,10 @@ impl Rtsp {
             }
         };
         if reply.status != 200 {
-            return Err(format!("{method}: the receiver answered {}", reply.status));
+            return Err(format!(
+                "{method} {url}: the receiver answered {}",
+                reply.status
+            ));
         }
         Ok(reply)
     }
@@ -147,6 +197,7 @@ mod tests {
     #[test]
     fn a_request_counts_and_says_its_body_length() {
         let bytes = request_bytes(
+            "RTSP/1.0",
             "POST",
             "/pair-setup",
             3,

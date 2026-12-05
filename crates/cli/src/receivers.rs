@@ -23,6 +23,31 @@ app a program is started from (Terminal, iTerm, Claude) find devices on the loca
 once allowed. Turn that app on in System Settings → Privacy & Security → Local Network, then run
 this again.";
 
+/// The receiver whose name holds `name` (any case), after listening for
+/// three seconds; an error lists what answered.
+pub(crate) fn find(name: &str) -> Result<atrium_stream::Receiver, String> {
+    let wanted = name.to_lowercase();
+    let receivers =
+        atrium_stream::receivers(Duration::from_secs(3)).map_err(|error| error.to_string())?;
+    let names: Vec<String> = receivers
+        .iter()
+        .map(|receiver| receiver.name.clone())
+        .collect();
+    receivers
+        .into_iter()
+        .find(|receiver| receiver.name.to_lowercase().contains(&wanted))
+        .ok_or_else(|| {
+            format!(
+                "no receiver named like `{name}` answered; found: {}",
+                if names.is_empty() {
+                    "none".to_owned()
+                } else {
+                    names.join(", ")
+                }
+            )
+        })
+}
+
 pub fn main(arguments: &[String]) -> i32 {
     let mut seconds = 3.0;
     let mut json = false;

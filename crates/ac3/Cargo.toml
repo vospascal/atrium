@@ -1,0 +1,8 @@
+[package]
+name = "atrium-ac3"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A Dolby Digital (AC-3) encoder written from ATSC A/52, for sending 5.1 and 4.1 to receivers"
+
+[dependencies]

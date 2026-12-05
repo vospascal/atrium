@@ -4,24 +4,40 @@ Atrium's sound to receivers on the network, AirPlay and Google Cast, whichever d
 behind them: a receiver, a speaker, a TV box. Built so far:
 
 - **Finding receivers** and deciding, from what each announces, **which channel layouts it can
-  be sent** (5.1, 4.1 or 2.0). `atrium-cli receivers` and the app's Settings → Receivers list
-  them (the session crate's `network_receivers`).
+  be sent**: a music input stereo, a video input any layout AC-3 carries (mono to 5.1).
+  `atrium-cli receivers` and the app's Settings → Receivers list them (the session crate's
+  `network_receivers`).
 - **Stereo to an AirPlay 2 receiver** (`Stream`): `atrium-cli play <scene> --receiver denon`
   (Ctrl+C ends it with a goodbye to the receiver), and from the app, Settings → Receivers →
   Play here (the session's `output.receiver`). First heard on a Denon AVR-X2800H on 2026-12-05.
+- **A live Dolby Digital stream served as HLS** (`LiveStream`): any player that fetches HLS
+  can play it. Nothing in it knows about AirPlay, so a Cast device can use it as it is.
+- **Surround to an Apple TV** (`SurroundStream`): a live stream the Apple TV plays and hands on
+  over HDMI. `atrium-cli pair "Living Room"` once (it shows a PIN), then
+  `atrium-cli play <scene> --receiver "Living Room"` plays the scene in its own speaker
+  layout. First heard on 2026-12-05: meadow birds in 5.1, Apple TV HD on tvOS 26.6 into the
+  Denon. Pairings are kept by `Pairings`, one owner-only file per receiver.
 
 ```text
 src/
-  lib.rs           facade: receivers(listening) → Vec<Receiver>
-  api.rs           Receiver, Protocol, Route (how it takes sound), Layout
+  lib.rs           facade: receivers(), Stream, LiveStream, SurroundStream, Pairing, Playback
+  api.rs           Receiver, Protocol, Route (how it takes sound); Layout is atrium-ac3's
+  pairings.rs      lasting pairings kept on disk, one owner-only file per receiver
   announcement.rs  one announced service, resolved: what any browser hands on
   browse.rs        listening to the network (mdns-sd): the one impure part
   airplay.rs       AirPlay receivers from `_airplay._tcp` and `_raop._tcp`
   cast.rs          Cast receivers from `_googlecast._tcp`
-  sender/          stereo to an AirPlay 2 receiver, private behind `Stream`
-    mod.rs         the steps in order: pair, SETUP session, SETUP stream, RECORD, packets
-    pairing.rs     transient pair-setup (SRP-6a, SHA-512, PIN 3939), TLV8
-    secure.rs      the encrypted control connection, sealed audio packets
+  live/            a live AC-3 stream as HLS, for any player: private behind `LiveStream`
+    mod.rs         encode, pack, hold the writer to real time
+    segments.rs    packed-audio segments and the live playlist (pure)
+    server.rs      the playlist and segments over HTTP, byte ranges answered
+  sender/          AirPlay 2, private behind `Stream`, `Pairing` and `Playback`
+    mod.rs         stereo: pair, SETUP session, SETUP stream, RECORD, packets
+    session.rs     the session both routes open: timing, the event connection answered
+    video.rs       a video input: lasting pairing, then a URL queued on its play queue
+    homekit.rs     lasting pair-setup (M5/M6, Ed25519) and pair-verify (X25519)
+    pairing.rs     pair-setup's SRP part (SHA-512; transient PIN 3939), TLV8
+    secure.rs      the encrypted control and event connections, sealed audio packets
     plist.rs       binary property lists, as far as the set-up needs
     alac.rs        Apple Lossless frames, uncompressed
     rtsp.rs        requests and replies on the control connection
@@ -32,12 +48,13 @@ src/
 
 1. **Find receivers and their layouts.** Done.
 2. Stereo to AirPlay's music input (done, heard on the Denon), then to Cast.
-3. A Dolby Digital (AC-3) encoder of our own, from the public ATSC A/52 specification: one
-   encoder for 2.0, 4.1 (2/2 + LFE) and 5.1 (3/2 + LFE). No FFmpeg, no GPL or LGPL.
-4. 4.1 and 5.1 to video inputs: the stream served from Atrium, fetched and played by the box,
-   its channels handed on over HDMI.
-5. The engine's 4.1 layout and a network receiver as an output; a picker in the Mac and
-   iPhone app.
+3. A Dolby Digital (AC-3) encoder of our own, from the public ATSC A/52 specification, for
+   every layout AC-3 carries (mono to 5.1). No FFmpeg, no GPL or LGPL. Done: `crates/ac3`,
+   checked against Apple's decoder.
+4. Surround to video inputs: the stream served from Atrium, fetched and played by the box, its
+   channels handed on over HDMI. Done for the Apple TV, from the CLI (heard 2026-12-05).
+5. The engine's 4.1 layout; surround from the app (the session's `output.receiver` sends
+   stereo only so far), with the pairing in Settings; a layout picker. Then Cast video.
 
 ## Decisions that look wrong and are right
 
@@ -81,16 +98,55 @@ src/
 - **The user agent is an AirPlay sender's (`AirPlay/381.13`).** It is what the set-up the Denon
   accepted sent; receivers may judge a sender by it. The session SETUP's `ekey` and `eiv` are
   random and unused with `et` 0, kept because that set-up is the one heard.
-- **Every stream pairs afresh, and nothing is stored.** Transient pairing needs no PIN from the
-  user and leaves nothing on the receiver.
+- **A music input pairs afresh for every stream, and nothing is stored.** Transient pairing
+  needs no PIN from the user and leaves nothing on the receiver.
+- **An Apple TV pairs once, with a PIN, and the pairing is kept.** It refuses transient
+  pairing (470). A lasting HomeKit pairing (pair-setup M1–M6, then pair-verify on every
+  connection) is what it takes; the file holds a secret seed, so it is written owner-only and
+  `Credentials`' debug form leaves the seed out.
+- **A URL is queued on the Apple TV's play queue, not sent to `POST /play`.** tvOS 18 and
+  later accept `/play` with a 200 and do nothing; `/playback-info` answers 500 (pyatv and
+  node-appletv-remote report the same). What works: a second SETUP with a remote-control
+  stream (type 130), then `/command`s on it (`insertPlayQueueItem`, `setProperty`, `setRate`),
+  each a plist nested in `params.data`. It cost an afternoon of `/play` variants to learn; the
+  route was found in node-appletv-remote (MIT), read and not copied.
+- **The event connection is encrypted and every request on it answered.** The receiver
+  connects nothing itself: we open its event port, key it from the pairing (`Events-Salt`; our
+  side writes with the "read" key, the names are the receiver's), and answer each request with
+  200. Its playback state comes on it (`loading`, `paused`, `stopped`, an error).
+- **A pause we did not ask for is answered with play.** An Apple TV that is asleep when an
+  item is queued wakes, gets ready and pauses. Nothing in Atrium pauses, so a `paused` state is
+  the receiver's own and `setRate` goes again. AirPlay alone wakes it (and it wakes the
+  amplifier over HDMI); no amplifier command is needed. A live stream is never reported as
+  `playing`: it stays `loading` while it plays, so the state is shown, not trusted.
+- **HLS packed audio, not MPEG-TS or fragmented MP4.** Apple's HLS takes AC-3 frames as they
+  are, each segment led by an ID3 tag with its start time
+  (`com.apple.streaming.transportStreamTimestamp`). No container to write, nothing to demux.
+- **One-second segments, six made before the player is told.** A live player starts three
+  segments from the newest; with only three made it ran dry. Six give it room, at about six
+  seconds behind the engine, which is no matter for a scene but rules out playing along live.
+- **The server answers byte ranges.** Apple's player asks for ranges and stalls on a server
+  that answers the whole file each time (Python's `http.server` does; it cost a run to see).
+- **A debug build cannot stream.** The encoder runs slower than real time unoptimised, so the
+  player runs dry. Stream from a release build.
+- **`ATRIUM_AIRPLAY_DEBUG` prints the receiver's events and what the server served.** It was
+  how every step above was found; a receiver that misbehaves next is read the same way.
 - **Binary plists are written here.** The set-up uses six kinds of value; the format is a page.
   Encryption is not: it is RustCrypto's (`chacha20poly1305`, `hkdf`, `sha2`), with
   `num-bigint` for SRP.
 
 ## Known gaps
 
-- **Only the Denon has been tried.** A receiver that wants a PIN (HomeKit pairing kept with a
-  device) or PTP timing instead of NTP is not handled; its refusal is the error.
+- **Only the Denon (music input) and one Apple TV HD on tvOS 26.6 (video input) have been
+  tried.** A music input that wants a PIN, or PTP timing instead of NTP, is not handled; its
+  refusal is the error.
+- **The app sends stereo only.** Surround is wired in the CLI; the app needs the pairing in
+  Settings and `output.receiver` to open a `SurroundStream` for a video input.
+- **The engine renders 5.1, quad and stereo**, so a scene goes out as 5.1, 4.0 or 2.0. The
+  other AC-3 layouts (4.1, 3.0, 2.1 and the rest) wait for engine layouts; one rear speaker
+  (2/1, 3/1) has none.
+- **Latency is about six seconds**: HLS's own. A low-latency route would be AirPlay's
+  buffered audio stream with AC-3 in it, not tried.
 
 - **The iPhone.** iOS lets an app listen to multicast itself only with Apple's multicast
   entitlement, which Apple grants on request. Without it, the iPhone app has to browse through

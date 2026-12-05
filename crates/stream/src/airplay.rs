@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn an_apple_tv_takes_a_stream_as_video() {
         assert_eq!(route(0x39f7), Route::AirPlayVideo);
-        assert_eq!(route(0x39f7).layouts()[0], Layout::FiveOne);
+        assert_eq!(route(0x39f7).layouts()[0], Layout::FIVE_ONE);
     }
 
     /// Audio, buffered audio and HomeKit pairing but no video, as an AirPlay 2
@@ -155,7 +155,7 @@ mod tests {
     fn a_speaker_is_a_music_input_that_may_ask_to_pair() {
         let speaker = (1 << 9) | (1 << 40) | (1 << 41) | (1 << 46);
         assert_eq!(route(speaker), Route::AirPlayAudio { asks_to_pair: true });
-        assert_eq!(route(speaker).layouts(), &[Layout::Stereo]);
+        assert_eq!(route(speaker).layouts(), &[Layout::STEREO]);
         assert_eq!(
             route(1 << 9),
             Route::AirPlayAudio {
@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(route(apple_tv), Route::AirPlayVideo);
         assert_eq!(
             route(apple_tv).layouts(),
-            &[Layout::FiveOne, Layout::FourOne, Layout::Stereo]
+            &[Layout::FIVE_ONE, Layout::FOUR_ONE, Layout::STEREO]
         );
     }
 
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(receivers[0].name, "Denon AVR-X2800H");
         assert_eq!(receivers[0].id, "0005CDAABBCC");
         assert_eq!(receivers[0].model.as_deref(), Some("AVR-X2800H"));
-        assert_eq!(receivers[0].best_layout(), Layout::Stereo);
+        assert_eq!(receivers[0].best_layout(), Layout::STEREO);
         assert_eq!(receivers[1].name, "Kitchen");
         assert_eq!(receivers[1].model.as_deref(), Some("AirPort10,115"));
     }

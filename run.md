@@ -36,11 +36,19 @@ cargo run --release -p atrium-cli -- play scenes/frog.yaml                 # one
 
 `atrium-cli receivers` lists the AirPlay and Google Cast receivers on the local network and the
 channel layouts each can be sent: a music input (a receiver's or speaker's AirPlay, a Cast
-speaker) takes 2.0, a video input (an Apple TV, a Cast device with a picture) 5.1, 4.1 or 2.0.
-Nothing is sent yet. `--json` gives one object per receiver; `crates/stream/README.md` has the plan.
+speaker) takes 2.0, a video input (an Apple TV, a Cast device with a picture) any layout
+Dolby Digital carries, mono to 5.1. `play --receiver <name>` plays a scene on an AirPlay music
+input in stereo, and on an Apple TV in the scene's own speaker layout (5.1, quad as 4.0, stereo)
+as live Dolby Digital, about six seconds behind. An Apple TV is paired once with `pair <name>`
+(type the PIN it shows); the pairing is kept in `~/Library/Application Support/Atrium/pairings`.
+Stream from a release build: a debug build encodes too slowly. `--json` gives one object per
+receiver; `crates/stream/README.md` has the plan.
 
 ```sh
 cargo run --release -p atrium-cli -- receivers
+cargo run --release -p atrium-cli -- play --receiver "Denon AVR-X2800H" scenes/meadow-birds.yaml
+cargo run --release -p atrium-cli -- pair "Living Room"
+cargo run --release -p atrium-cli -- play --receiver "Living Room" scenes/meadow-birds.yaml
 ```
 
 ## Drive a playing session

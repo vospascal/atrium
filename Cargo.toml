@@ -1,6 +1,7 @@
 [workspace]
 members = [
     ".",
+    "crates/ac3",
     "crates/analysis",
     "crates/cli",
     "crates/core",

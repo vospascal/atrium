@@ -67,11 +67,11 @@ mod tests {
     #[test]
     fn a_picture_means_a_video_input() {
         assert_eq!(route(1 | 4, 8009), Route::CastVideo);
-        assert_eq!(route(1 | 4, 8009).layouts()[0], Layout::FiveOne);
+        assert_eq!(route(1 | 4, 8009).layouts()[0], Layout::FIVE_ONE);
         assert_eq!(route(4, 8009), Route::CastAudio);
         assert_eq!(route(4 | 32, 8009), Route::CastGroup);
         assert_eq!(route(4, 32_187), Route::CastGroup);
-        assert_eq!(route(4, 8009).layouts(), &[Layout::Stereo]);
+        assert_eq!(route(4, 8009).layouts(), &[Layout::STEREO]);
     }
 
     #[test]

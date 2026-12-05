@@ -16,22 +16,27 @@
 //! as ticks; `README.md` has the steps that led here.
 
 mod alac;
+mod homekit;
 mod packets;
 mod pairing;
 mod plist;
 mod rtsp;
 mod secure;
+mod session;
+mod video;
 
-use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread::JoinHandle;
+pub use homekit::Credentials;
+pub use video::PlaybackInfo;
+pub(crate) use video::{PendingPairing, Playback};
+
+use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant, SystemTime};
 
 use chacha20poly1305::ChaCha20Poly1305;
 use packets::{FRAMES_PER_PACKET, SAMPLE_RATE};
 use plist::Value;
 use rtsp::Rtsp;
+use session::{unspecified, Session};
 
 pub(crate) use packets::SAMPLE_RATE as STREAM_SAMPLE_RATE;
 
@@ -40,6 +45,9 @@ const LEAD_SECONDS: f64 = 0.5;
 
 /// RTP payload type of a realtime audio stream.
 const REALTIME: i64 = 96;
+/// The stream type of a remote control, on which a video input takes
+/// play-queue commands.
+const REMOTE_CONTROL: i64 = 130;
 /// SETUP's codec type for Apple Lossless, and its format bit for 44.1 kHz
 /// 16-bit stereo.
 const APPLE_LOSSLESS: i64 = 2;
@@ -53,13 +61,11 @@ pub(crate) struct Sender {
     rtsp: Rtsp,
     url: String,
     stream_connection: i64,
-    /// Held open for the stream's life: the receiver's events come on it.
-    _events: TcpStream,
+    /// The session: our clock's answers and the receiver's events.
+    _session: Session,
     audio: UdpSocket,
     control: UdpSocket,
     cipher: ChaCha20Poly1305,
-    timing_running: Arc<AtomicBool>,
-    timing: Option<JoinHandle<()>>,
     source: u32,
     sequence: u16,
     first_timestamp: u32,
@@ -132,7 +138,7 @@ impl Sender {
                 &pairing::first_message(),
             )?
             .body;
-        let client = pairing::Client::answer(&second, &random()?)?;
+        let client = pairing::Client::answer(&second, &random()?, pairing::TRANSIENT_PIN)?;
         let fourth = rtsp
             .request("POST", "/pair-setup", &pairing_headers, &client.message)?
             .body;
@@ -143,40 +149,10 @@ impl Sender {
             UdpSocket::bind(SocketAddr::new(unspecified(local), 0))
                 .map_err(|error| format!("no {purpose} port: {error}"))
         };
-        let timing_socket = bound("timing")?;
-        let timing_port = local_port(&timing_socket)?;
-        let timing_running = Arc::new(AtomicBool::new(true));
-        let timing = Some(answer_timing(timing_socket, timing_running.clone()));
         let control = bound("control")?;
-
-        let session_number = u32::from_be_bytes(random()?);
-        let url = format!("rtsp://{local}/{session_number}");
+        let session = Session::set_up(&mut rtsp, &secret, local, remote)?;
+        let (url, session_number) = (session.url.clone(), session.number);
         let plist_header = [(BINARY_PLIST.0, BINARY_PLIST.1.to_owned())];
-        let session = plist::dictionary([
-            ("deviceID", Value::String(DEVICE_ID.into())),
-            ("macAddress", Value::String(DEVICE_ID.into())),
-            ("sessionUUID", Value::String(uuid()?)),
-            ("groupUUID", Value::String(uuid()?)),
-            ("timingProtocol", Value::String("NTP".into())),
-            ("timingPort", Value::Integer(timing_port)),
-            ("model", Value::String("Atrium".into())),
-            ("name", Value::String("Atrium".into())),
-            ("sourceVersion", Value::String("381.13".into())),
-            ("isMultiSelectAirPlay", Value::Boolean(true)),
-            ("groupContainsGroupLeader", Value::Boolean(false)),
-            ("et", Value::Integer(0)),
-            // Sent as the set-up the Denon accepted sent them: unused with `et` 0.
-            ("ekey", Value::Data(random::<72>()?.to_vec())),
-            ("eiv", Value::Data(random::<16>()?.to_vec())),
-        ]);
-        let reply = rtsp.request("SETUP", &url, &plist_header, &plist::encode(&session))?;
-        let reply = plist::decode(&reply.body).ok_or("SETUP: the reply could not be read")?;
-        let event_port = port_of(reply.get("eventPort"), "event port")?;
-        let events = TcpStream::connect_timeout(
-            &SocketAddr::new(remote, event_port),
-            Duration::from_secs(5),
-        )
-        .map_err(|error| format!("could not reach the event port: {error}"))?;
 
         let key: [u8; 32] = random()?;
         let stream_connection = i64::from(u32::from_be_bytes(random()?));
@@ -228,12 +204,10 @@ impl Sender {
             rtsp,
             url,
             stream_connection,
-            _events: events,
+            _session: session,
             audio,
             control,
             cipher: secure::audio_cipher(&key),
-            timing_running,
-            timing,
             source: session_number.rotate_right(7),
             sequence: (session_number & 0xFFFF) as u16,
             first_timestamp,
@@ -321,38 +295,5 @@ impl Drop for Sender {
             &plist::encode(&stream),
         );
         let _ = self.rtsp.request("TEARDOWN", &self.url, &[], &[]);
-        self.timing_running.store(false, Ordering::Relaxed);
-        if let Some(timing) = self.timing.take() {
-            let _ = timing.join();
-        }
     }
-}
-
-/// The any-address of `local`'s family.
-fn unspecified(local: IpAddr) -> IpAddr {
-    match local {
-        IpAddr::V4(_) => IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
-        IpAddr::V6(_) => IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
-    }
-}
-
-/// Answer the receiver's timing requests on `socket` until `running` is
-/// cleared: it measures our clock against its own with them.
-fn answer_timing(socket: UdpSocket, running: Arc<AtomicBool>) -> JoinHandle<()> {
-    std::thread::spawn(move || {
-        let _ = socket.set_read_timeout(Some(Duration::from_millis(200)));
-        let mut request = [0u8; 128];
-        while running.load(Ordering::Relaxed) {
-            if let Ok((length, from)) = socket.recv_from(&mut request) {
-                let received = packets::ntp(SystemTime::now());
-                if let Some(reply) = packets::timing_reply(
-                    &request[..length],
-                    received,
-                    packets::ntp(SystemTime::now()),
-                ) {
-                    let _ = socket.send_to(&reply, from);
-                }
-            }
-        }
-    })
 }

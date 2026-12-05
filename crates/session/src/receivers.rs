@@ -59,6 +59,46 @@ pub fn fit_to_stereo(config: &mut SceneConfig) {
     }
 }
 
+/// The layout a video input (it takes any AC-3 layout) is sent for
+/// `config`: the scene's own speakers. 5.1 as it is, quad as 4.0, stereo
+/// and headphones as 2.0.
+pub fn surround_layout(config: &SceneConfig) -> atrium_stream::Layout {
+    match config.speakers.layout.as_str() {
+        "5.1" => atrium_stream::Layout::FIVE_ONE,
+        "quad" => atrium_stream::Layout::new(
+            atrium_stream::Front::Pair,
+            atrium_stream::Surround::Pair,
+            false,
+        ),
+        _ => atrium_stream::Layout::STEREO,
+    }
+}
+
+/// For each channel `layout` carries, in its order, the engine output
+/// channel it comes from: the engine's channels are in 5.1's order (L, R,
+/// C, LFE, Ls, Rs; stereo the first two, quad the 5.1 slots with C and LFE
+/// silent). `None` for a layout the engine does not render: one rear
+/// speaker.
+pub fn engine_channels(layout: atrium_stream::Layout) -> Option<Vec<usize>> {
+    use atrium_stream::{Front, Surround};
+    let mut channels = Vec::with_capacity(layout.channels());
+    if layout.front != Front::Centre {
+        channels.extend([0, 1]);
+    }
+    if layout.front != Front::Pair {
+        channels.push(2);
+    }
+    if layout.lfe {
+        channels.push(3);
+    }
+    match layout.surround {
+        Surround::None => {}
+        Surround::Pair => channels.extend([4, 5]),
+        Surround::Single => return None,
+    }
+    Some(channels)
+}
+
 /// The protocol a receiver is reached by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ReceiverProtocol {
@@ -117,10 +157,11 @@ impl From<atrium_stream::Receiver> for NetworkReceiver {
         let layouts = receiver
             .layouts()
             .iter()
-            .map(|layout| match layout {
-                atrium_stream::Layout::Stereo => ReceiverLayout::Stereo,
-                atrium_stream::Layout::FourOne => ReceiverLayout::FourOne,
-                atrium_stream::Layout::FiveOne => ReceiverLayout::FiveOne,
+            .filter_map(|&layout| match layout {
+                atrium_stream::Layout::STEREO => Some(ReceiverLayout::Stereo),
+                atrium_stream::Layout::FOUR_ONE => Some(ReceiverLayout::FourOne),
+                atrium_stream::Layout::FIVE_ONE => Some(ReceiverLayout::FiveOne),
+                _ => None,
             })
             .collect();
         let address = receiver
@@ -215,5 +256,23 @@ mod tests {
         headphones.speakers.render_mode = "hrtf".into();
         fit_to_stereo(&mut headphones);
         assert_eq!(headphones.speakers.render_mode, "hrtf");
+    }
+
+    #[test]
+    fn a_scene_is_sent_in_its_own_layout_from_its_own_channels() {
+        let mut config = SceneConfig::empty(atrium::config::SceneKind::Nature);
+        config.speakers.layout = "5.1".into();
+        assert_eq!(surround_layout(&config), atrium_stream::Layout::FIVE_ONE);
+        assert_eq!(
+            engine_channels(atrium_stream::Layout::FIVE_ONE),
+            Some(vec![0, 1, 2, 3, 4, 5])
+        );
+        config.speakers.layout = "quad".into();
+        let quad = surround_layout(&config);
+        assert_eq!(quad.to_string(), "4.0");
+        assert_eq!(engine_channels(quad), Some(vec![0, 1, 4, 5]));
+        config.speakers.layout = "headphones".into();
+        assert_eq!(engine_channels(surround_layout(&config)), Some(vec![0, 1]));
+        assert_eq!(engine_channels("2/1".parse().unwrap()), None);
     }
 }

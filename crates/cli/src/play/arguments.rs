@@ -14,9 +14,11 @@ is scenes/default.yaml when none is named. The options may come before or after 
                           computer's volume at its top (about 80 for a laptop's speakers, 100
                           for headphones): the scene is raised so each sound is heard at its
                           real level, and held under full scale where the device cannot play it
-  --receiver <name>       play on an AirPlay receiver on the network instead of this device, in
-                          stereo (`atrium-cli receivers` lists them; part of the name is enough).
-                          Its own volume is left where it is
+  --receiver <name>       play on a receiver on the network instead of this device
+                          (`atrium-cli receivers` lists them; part of the name is enough): an
+                          AirPlay music input in stereo, an Apple TV in the scene's own speaker
+                          layout (5.1, quad as 4.0, stereo) as Dolby Digital, once paired with
+                          `atrium-cli pair`. Its own volume is left where it is
   --ui                    a terminal dashboard of the output's channels and sources
   --profile <mode>        time the audio render's spans: fmt (in the terminal), perfetto
                           (trace.pftrace) or flame (tracing.folded); needs a build with

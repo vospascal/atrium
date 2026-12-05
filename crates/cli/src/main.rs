@@ -5,6 +5,7 @@ mod analyse;
 mod client;
 mod goldens;
 mod mcp;
+mod pair;
 mod play;
 mod receivers;
 mod reference;
@@ -37,6 +38,8 @@ usage: atrium-cli <command> [options]
                               `--remove` change the list
   receivers [--json]          the AirPlay and Google Cast receivers on the network, and the
                               channel layouts each can be sent
+  pair <name>                 pair once with an Apple TV, by the PIN it shows, so `play
+                              --receiver` can send it surround
 
 `atrium-cli <command> --help` says the rest.
 ";
@@ -54,6 +57,7 @@ fn main() {
         Some("analyse") => analyse::main(rest),
         Some("goldens") => goldens::main(rest),
         Some("receivers") => receivers::main(rest),
+        Some("pair") => pair::main(rest),
         Some("--help" | "-h" | "help") => {
             print!("{USAGE}");
             0
