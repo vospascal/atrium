@@ -77,6 +77,9 @@ internal fun Settings(session: Session, look: Look, control: AgentControl?, onEd
             )
         }
 
+        Section("Receivers")
+        ReceiverList(session.receivers)
+
         if (session.engine == null) {
             Spacer(Modifier.height(28.dp))
             PaperText("Play a scene to choose its output and volume.", AtriumType.Action, AtriumTokens.current.textMuted)

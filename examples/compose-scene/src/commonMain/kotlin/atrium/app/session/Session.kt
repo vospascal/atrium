@@ -780,6 +780,9 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
     var calibration by mutableStateOf(store.read(CalibrationKey)?.toFloatOrNull())
         private set
 
+    /** The AirPlay and Google Cast receivers on the network, found when Settings asks; no scene needs to play. */
+    val receivers = atrium.app.player.ReceiverSearch()
+
     /** Say this device plays full scale at [fullScaleDbSpl] dB SPL, or with null take the calibration away. */
     fun chooseCalibration(fullScaleDbSpl: Float?) {
         calibration = fullScaleDbSpl

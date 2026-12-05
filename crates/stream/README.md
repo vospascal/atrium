@@ -3,7 +3,8 @@
 Atrium's sound to receivers on the network, AirPlay and Google Cast, whichever device is
 behind them: a receiver, a speaker, a TV box. Built so far: **finding receivers** and deciding,
 from what each announces, **which channel layouts it can be sent** (5.1, 4.1 or 2.0).
-`atrium-cli receivers` lists them. Nothing is sent yet.
+`atrium-cli receivers` and the app's Settings → Receivers list them (the session crate's
+`network_receivers`). Nothing is sent yet.
 
 ```text
 src/

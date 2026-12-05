@@ -15,6 +15,9 @@ Kotlin can reach is declared here:
   folders inside it, with a name, a group, a note when the preset has one (`about`) and
   whether each is a recording or a generator.
 - `head_trackers()`: the head trackers that can work on this platform.
+- `network_receivers(listening_seconds)`: the AirPlay and Google Cast receivers on the local
+  network and the layouts each can be sent (`atrium_stream`). It blocks while it listens, so the
+  app calls it off the UI thread; it needs no engine, and nothing is sent to them yet.
 - `list_places(directory)`: the places a scene can play in, Dry first and then each environment
   file, with its size and whether the sky is open (`PlaceChoice`).
 - `Engine`: load a scene and play it, or start an empty one of a kind (`Engine::new_scene`). It

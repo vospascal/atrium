@@ -44,11 +44,14 @@ It has two faces that share one running engine.
   calibrated dB SPL and only how loud you listen is yours to turn.
 - **Scenes** lists every scene in `scenes/` by name and its sounds. A mini player sits above the tabs.
 - **Settings** has the appearance (Auto, Light or Dark), the ink (Color or Monochrome), the
-  output, the calibration, head tracking, the volume, and the way into the editor. The
+  receivers, the output, the calibration, head tracking, the volume, and the way into the editor. The
   calibration says how loud this output plays full scale with the computer's volume at its top
   (Laptop speakers 80 dB SPL, Headphones 100, or a slider from 60 to 120): the scene's levels are
   calibrated dB SPL, so without it a laptop plays a quiet scene unheard. It belongs to the device,
-  so it is remembered across scenes and restarts, and every scene that starts is told it again. Head tracking is for
+  so it is remembered across scenes and restarts, and every scene that starts is told it again.
+  Receivers lists, on a press, the AirPlay and Google Cast receivers on the network (it listens for
+  3 s, with or without a scene playing): each with its protocol, model and address, the layouts it
+  can be sent (5.1, 4.1, 2.0) and why, a music input or a video input. Sending to one comes next. Head tracking is for
   headphones: the listener turns with your head, so the place stays where it is. On macOS it
   offers Sony headphones (WH/WF-1000XM5 or XM6, started by the app) and any tracker that sends
   OpenTrack UDP to port 4242. The choice holds across scenes until the app closes. Settings says

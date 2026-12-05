@@ -1,7 +1,7 @@
 //! The Atrium session: one [`Engine`] object, and the [`Command`]s that act on it.
 //!
 //! This crate is the whole surface the Kotlin Multiplatform app can reach:
-//! [`list_scenes`], [`list_presets`], [`head_trackers`], one [`Engine`] object
+//! [`list_scenes`], [`list_presets`], [`head_trackers`], [`network_receivers`], one [`Engine`] object
 //! that reads (its queries) and does one thing, [`Engine::execute`], the
 //! records they hand out, and its error. OxiKT generates the Kotlin for
 //! desktop JVM and iOS from these declarations; the command line and agents
@@ -21,6 +21,7 @@ mod history;
 mod library;
 mod output;
 mod query;
+mod receivers;
 mod scenes;
 mod step;
 mod ui_control;
@@ -44,6 +45,9 @@ pub use head_tracking::{head_trackers, HeadTracker, HeadTrackingStatus};
 pub use library::{list_presets, Preset};
 pub use output::{ChannelMode, Output, RenderMode};
 pub use query::Query;
+pub use receivers::{
+    network_receivers, NetworkReceiver, ReceiverLayout, ReceiverProtocol, ReceiversError,
+};
 pub use scenes::{list_places, list_scenes, PlaceChoice, SceneFile, SoundSummary};
 pub use step::Step;
 pub use ui_control::{UiControl, UiError};

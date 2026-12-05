@@ -15,6 +15,8 @@ atrium = { path = "../..", default-features = false }
 atrium-analysis = { path = "../analysis" }
 atrium-core = { path = "../core" }
 atrium-world = { path = "../world" }
+# The AirPlay and Cast receivers on the network, for Settings to list.
+atrium-stream = { path = "../stream" }
 rtrb = "0.3"
 # Commands are plain data: the app, the command line and agents all send the
 # same JSON, and these derives are its one definition.
