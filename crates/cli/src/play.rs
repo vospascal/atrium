@@ -72,6 +72,27 @@ fn play_on_receiver(config: SceneConfig, name: &str, arguments: &Arguments) -> R
     Ok(())
 }
 
+/// The pairing `atrium-cli pair` kept for `receiver`, which asks for a PIN.
+fn kept_pairing(receiver: &atrium_stream::Receiver) -> Result<atrium_stream::Credentials, String> {
+    atrium_stream::Pairings::standard()?
+        .get(receiver)?
+        .ok_or_else(|| {
+            format!(
+                "{name} is not paired yet: run `atrium-cli pair \"{name}\"` and type its PIN",
+                name = receiver.name
+            )
+        })
+}
+
+/// What the receiver shows while `config` plays: the scene's title (from
+/// its file name if it has none), by Atrium.
+fn now_playing(config: &SceneConfig, arguments: &Arguments) -> atrium_stream::NowPlaying {
+    atrium_stream::NowPlaying {
+        title: config.summary(&arguments.scene).title,
+        artist: "Atrium".to_owned(),
+    }
+}
+
 /// A stepped engine for `config` at `sample_rate`, calibrated as asked.
 fn stepped_engine(
     config: SceneConfig,
@@ -100,6 +121,7 @@ fn play_stereo(
     playing: impl Fn() -> bool,
 ) -> Result<(), String> {
     atrium_session::fit_to_stereo(&mut config);
+    let now_playing = now_playing(&config, arguments);
     let block_frames = 352;
     let engine = stepped_engine(
         config,
@@ -107,7 +129,12 @@ fn play_stereo(
         block_frames,
         arguments,
     )?;
-    let mut stream = atrium_stream::Stream::open(receiver)?;
+    let pairing = if receiver.route.pairs_with_pin() {
+        Some(kept_pairing(receiver)?)
+    } else {
+        None
+    };
+    let mut stream = atrium_stream::Stream::open(receiver, &now_playing, pairing.as_ref())?;
     println!(
         "Playing on {} (AirPlay 2, stereo, at the receiver's own volume) until Ctrl+C.",
         receiver.name
@@ -127,13 +154,8 @@ fn play_surround(
     arguments: &Arguments,
     playing: impl Fn() -> bool,
 ) -> Result<(), String> {
-    let pairings = atrium_stream::Pairings::standard()?;
-    let credentials = pairings.get(receiver)?.ok_or_else(|| {
-        format!(
-            "{name} is not paired yet: run `atrium-cli pair \"{name}\"` and type the PIN it shows",
-            name = receiver.name
-        )
-    })?;
+    let credentials = kept_pairing(receiver)?;
+    let now_playing = now_playing(&config, arguments);
     let layout = atrium_session::surround_layout(&config);
     let channels = atrium_session::engine_channels(layout)
         .ok_or_else(|| format!("the engine does not render {layout}"))?;
@@ -145,7 +167,8 @@ fn play_surround(
         block_frames,
         arguments,
     )?;
-    let mut stream = atrium_stream::SurroundStream::open(receiver, &credentials, layout)?;
+    let mut stream =
+        atrium_stream::SurroundStream::open(receiver, &credentials, layout, &now_playing)?;
     println!(
         "Playing on {} ({layout}, Dolby Digital over AirPlay, at the receiver's own volume) until \
          Ctrl+C. It starts in a few seconds and plays about six seconds behind.",

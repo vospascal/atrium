@@ -7,15 +7,22 @@
 //! The `features` bits used, where the open AirPlay specification
 //! (openairplay.github.io/airplay-spec/features.html) and pyatv's flags
 //! agree: 0 video, 4 HTTP live streams (the page; pyatv does not name it),
-//! 9 audio, 43 system pairing and 46 HomeKit pairing.
+//! 9 audio.
+//!
+//! Whether a PIN is needed comes from the status flags (`flags` on
+//! `_airplay._tcp`, `sf` on `_raop._tcp`), as pyatv reads them: 0x8, a PIN
+//! is required, or 0x200, the receiver pairs once and keeps it. The Apple
+//! TV here announces 0x100644 (0x200 set); the Denon 0x4 (neither).
 
 use crate::announcement::{Announcement, AIRPLAY, RAOP};
 use crate::api::{Protocol, Receiver, Route};
 
 const VIDEO: u64 = 1 << 0;
 const HTTP_LIVE_STREAMS: u64 = 1 << 4;
-const SYSTEM_PAIRING: u64 = 1 << 43;
-const HOMEKIT_PAIRING: u64 = 1 << 46;
+/// Status flags: a PIN is required, or a pairing kept (pyatv's
+/// `PIN_REQUIRED` and `LEGACY_PAIRING_BIT`).
+const PIN_REQUIRED: u64 = 0x8;
+const KEPT_PAIRING: u64 = 0x200;
 
 /// The `features` TXT value as one 64-bit mask: "0x5A7FFFF7,0x1E" is the low
 /// 32 bits, a comma, and the high 32. `None` when it is not hexadecimal.
@@ -39,14 +46,32 @@ pub(crate) fn features(value: &str) -> Option<u64> {
     Some(u64::from(low) | (u64::from(high) << 32))
 }
 
-/// How a device whose `features` are `mask` takes sound.
-pub(crate) fn route(mask: u64) -> Route {
+/// Whether the status flags `value` (hexadecimal, "0x100644") say the
+/// receiver must be paired with a PIN before it plays.
+pub(crate) fn needs_pin(value: &str) -> bool {
+    let digits = value.trim();
+    let digits = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+        .unwrap_or(digits);
+    u64::from_str_radix(digits, 16).is_ok_and(|flags| flags & (PIN_REQUIRED | KEPT_PAIRING) != 0)
+}
+
+/// The status flags of `announcement`: `flags` on `_airplay._tcp`, `sf` on
+/// `_raop._tcp`.
+fn status_flags(announcement: &Announcement) -> Option<&str> {
+    announcement
+        .value("flags")
+        .or_else(|| announcement.value("sf"))
+}
+
+/// How a device whose `features` are `mask` takes sound; a music input
+/// `needs_pin` when its status flags say so.
+pub(crate) fn route(mask: u64, needs_pin: bool) -> Route {
     if mask & VIDEO != 0 && mask & HTTP_LIVE_STREAMS != 0 {
         Route::AirPlayVideo
     } else {
-        Route::AirPlayAudio {
-            asks_to_pair: mask & (SYSTEM_PAIRING | HOMEKIT_PAIRING) != 0,
-        }
+        Route::AirPlayAudio { needs_pin }
     }
 }
 
@@ -71,7 +96,7 @@ pub(crate) fn receivers(announcements: &[Announcement]) -> Vec<Receiver> {
             Receiver {
                 name: announcement.instance.clone(),
                 protocol: Protocol::AirPlay,
-                route: route(mask),
+                route: route(mask, status_flags(announcement).is_some_and(needs_pin)),
                 model: announcement.value("model").map(str::to_owned),
                 id: announcement
                     .value("deviceid")
@@ -101,7 +126,7 @@ pub(crate) fn receivers(announcements: &[Announcement]) -> Vec<Receiver> {
             name: name.to_owned(),
             protocol: Protocol::AirPlay,
             route: Route::AirPlayAudio {
-                asks_to_pair: false,
+                needs_pin: status_flags(announcement).is_some_and(needs_pin),
             },
             model: announcement.value("am").map(str::to_owned),
             id: if id.is_empty() { name.to_owned() } else { id },
@@ -145,41 +170,70 @@ mod tests {
     /// video and live streams, so a video input that can be sent 5.1.
     #[test]
     fn an_apple_tv_takes_a_stream_as_video() {
-        assert_eq!(route(0x39f7), Route::AirPlayVideo);
-        assert_eq!(route(0x39f7).layouts()[0], Layout::FIVE_ONE);
+        assert_eq!(route(0x39f7, true), Route::AirPlayVideo);
+        assert_eq!(route(0x39f7, true).layouts()[0], Layout::FIVE_ONE);
     }
 
-    /// Audio, buffered audio and HomeKit pairing but no video, as an AirPlay 2
-    /// speaker or receiver announces: two channels, and it asks to pair.
+    /// Audio but no video, as an AirPlay 2 speaker or receiver announces:
+    /// two channels, with a PIN or without as its flags say.
     #[test]
-    fn a_speaker_is_a_music_input_that_may_ask_to_pair() {
+    fn a_speaker_is_a_music_input_with_or_without_a_pin() {
         let speaker = (1 << 9) | (1 << 40) | (1 << 41) | (1 << 46);
-        assert_eq!(route(speaker), Route::AirPlayAudio { asks_to_pair: true });
-        assert_eq!(route(speaker).layouts(), &[Layout::STEREO]);
         assert_eq!(
-            route(1 << 9),
-            Route::AirPlayAudio {
-                asks_to_pair: false
-            }
+            route(speaker, true),
+            Route::AirPlayAudio { needs_pin: true }
+        );
+        assert_eq!(route(speaker, true).layouts(), &[Layout::STEREO]);
+        assert_eq!(
+            route(1 << 9, false),
+            Route::AirPlayAudio { needs_pin: false }
         );
         // Pictures without live streams are not a video input for sound.
-        assert!(matches!(route(1 << 0), Route::AirPlayAudio { .. }));
+        assert!(matches!(route(1 << 0, false), Route::AirPlayAudio { .. }));
+    }
+
+    /// pyatv's rule: 0x8 (a PIN required) or 0x200 (a pairing kept).
+    #[test]
+    fn a_pin_is_needed_when_the_flags_say_so() {
+        assert!(needs_pin("0x8"));
+        assert!(needs_pin("0x200"));
+        assert!(needs_pin("0X100644"), "the Apple TV here");
+        assert!(!needs_pin("0x4"), "the Denon here");
+        assert!(!needs_pin("0x80"), "a password (AirPlay 1) is not a PIN");
+        assert!(!needs_pin("loud"));
     }
 
     /// What the two receivers on the first network this ran on announce
     /// (2026-12-05, read with `dns-sd -L`): a Denon AVR-X2800H, AirPlay 2
-    /// with no video (a music input that asks to pair), and an Apple TV HD
-    /// (AppleTV5,3) with video and live streams (a video input).
+    /// with no video and flags 0x4 (a music input, no PIN), and an Apple TV
+    /// HD (AppleTV5,3) with video and live streams (a video input).
     #[test]
     fn a_denon_receiver_is_stereo_and_an_apple_tv_takes_five_one() {
-        let denon = features("0x445F8A00,0x801C340").expect("hex");
-        assert_eq!(route(denon), Route::AirPlayAudio { asks_to_pair: true });
-        let apple_tv = features("0x5A7FDFD5,0x3C175FDE").expect("hex");
-        assert_eq!(route(apple_tv), Route::AirPlayVideo);
+        let found = receivers(&[
+            announced(
+                AIRPLAY,
+                "Denon AVR-X2800H",
+                &[("features", "0x445F8A00,0x801C340"), ("flags", "0x4")],
+            ),
+            announced(
+                AIRPLAY,
+                "Living Room",
+                &[("features", "0x5A7FDFD5,0x3C175FDE"), ("flags", "0x100644")],
+            ),
+        ]);
+        assert_eq!(found[0].route, Route::AirPlayAudio { needs_pin: false });
+        assert_eq!(found[1].route, Route::AirPlayVideo);
         assert_eq!(
-            route(apple_tv).layouts(),
+            found[1].route.layouts(),
             &[Layout::FIVE_ONE, Layout::FOUR_ONE, Layout::STEREO]
         );
+    }
+
+    /// A speaker found only by its sound service reads `sf` for the same.
+    #[test]
+    fn a_sound_only_speaker_reads_sf() {
+        let found = receivers(&[announced(RAOP, "112233445566@Kitchen", &[("sf", "0x8")])]);
+        assert_eq!(found[0].route, Route::AirPlayAudio { needs_pin: true });
     }
 
     /// One device announced twice is one receiver; a speaker that announces

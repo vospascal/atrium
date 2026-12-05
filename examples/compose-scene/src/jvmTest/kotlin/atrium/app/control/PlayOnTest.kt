@@ -16,13 +16,19 @@ import kotlin.test.assertTrue
 
 internal fun denonReceiver() = NetworkReceiver(
     "Denon AVR-X2800H", ReceiverProtocol.AIR_PLAY, "Denon AVR-X2800H", listOf(ReceiverLayout.STEREO),
-    "AirPlay music input, two channels", true, false, false, "192.168.1.3:7000",
+    "AirPlay music input, two channels", false, false, "192.168.1.3:7000",
 )
 
 internal fun appleTvReceiver(paired: Boolean) = NetworkReceiver(
     "Living Room", ReceiverProtocol.AIR_PLAY, "AppleTV5,3",
     listOf(ReceiverLayout.FIVE_ONE, ReceiverLayout.FOUR_ONE, ReceiverLayout.STEREO),
-    "AirPlay video input: a Dolby stream, passed on over HDMI", false, true, paired, "192.168.1.5:7000",
+    "AirPlay video input: a Dolby stream, passed on over HDMI", true, paired, "192.168.1.5:7000",
+)
+
+/** A speaker with no screen whose flags ask for a PIN: stereo, paired once like an Apple TV. */
+internal fun speakerWithPin(paired: Boolean) = NetworkReceiver(
+    "Kitchen", ReceiverProtocol.AIR_PLAY, "AirPort10,115", listOf(ReceiverLayout.STEREO),
+    "AirPlay music input, two channels", true, paired, "192.168.1.8:7000",
 )
 
 /**
@@ -227,7 +233,7 @@ class PlayOnTest {
         var startFails: String? = null
         var finishFails: String? = null
 
-        fun found() = listOf(denonReceiver(), appleTvReceiver(paired))
+        fun found() = listOf(denonReceiver(), appleTvReceiver(paired), speakerWithPin(paired))
     }
 
     private fun AppFixture.network(network: Network) {
@@ -265,6 +271,24 @@ class PlayOnTest {
         assertEquals(listOf(appleTvAddress to "4721"), network.finished)
         assertTrue(!fixture.has("output.pair.pin"), "the dialog closes")
         fixture.until("sent") { fixture.listens().any { it.playOn == appleTvAddress } }
+    }
+
+    /** A speaker that asks for a PIN gets the same dialog, saying where a speaker's PIN is; paired, it plays. */
+    @Test
+    fun aSpeakerThatAsksForAPinIsPairedTheSameWay() = AppFixture().use { fixture ->
+        fixture.openPage("listening")
+        val network = Network()
+        fixture.network(network)
+        fixture.press("output.playon")
+        fixture.until("listed") { fixture.has("output.playon.192.168.1.8:7000") }
+        fixture.press("output.playon.192.168.1.8:7000")
+        fixture.until("the PIN field") { fixture.has("output.pair.pin") }
+        assertEquals(listOf("192.168.1.8:7000"), network.started)
+        assertTrue(fixture.inspect().any { "or the one set for it in its own app" in it.name }, "says where a speaker's PIN is")
+        fixture.typeInto("output.pair.pin", "123456")
+        fixture.press("output.pair.finish")
+        fixture.until("chosen") { fixture.app.session.output.playOn?.address == "192.168.1.8:7000" }
+        assertEquals(listOf("192.168.1.8:7000" to "123456"), network.finished)
     }
 
     @Test

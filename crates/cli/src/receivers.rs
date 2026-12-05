@@ -109,8 +109,11 @@ pub fn main(arguments: &[String]) -> i32 {
         );
         println!("  layouts  {}", layouts.join(", "));
         println!("  why      {}", receiver.route.reason());
-        if let atrium_stream::Route::AirPlayAudio { asks_to_pair: true } = receiver.route {
-            println!("  pairing  asks the sender to pair first (AirPlay 2)");
+        if receiver.route.pairs_with_pin() {
+            println!(
+                "  pairing  once, with a PIN: atrium-cli pair \"{}\"",
+                receiver.name
+            );
         }
         let addresses: Vec<String> = receiver.addresses.iter().map(ToString::to_string).collect();
         println!(

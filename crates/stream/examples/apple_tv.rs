@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use atrium_stream::{Credentials, Layout, Pairing, Playback, Receiver, SurroundStream};
+use atrium_stream::{Credentials, Layout, NowPlaying, Pairing, Playback, Receiver, SurroundStream};
 
 fn find(name: &str) -> Result<Receiver, String> {
     atrium_stream::receivers(Duration::from_secs(3))
@@ -54,7 +54,11 @@ fn main() -> Result<(), String> {
                 [layout] => layout.parse().map_err(|error| format!("{error}"))?,
                 _ => return Err("one layout at most".into()),
             };
-            let mut stream = SurroundStream::open(&find(name)?, &credentials, layout)?;
+            let now_playing = NowPlaying {
+                title: "Channel check".to_owned(),
+                artist: "Atrium".to_owned(),
+            };
+            let mut stream = SurroundStream::open(&find(name)?, &credentials, layout, &now_playing)?;
             let seconds: u64 = seconds.parse().map_err(|_| "seconds: a whole number")?;
             let rate = SurroundStream::SAMPLE_RATE as usize;
             let channels = layout.channels();

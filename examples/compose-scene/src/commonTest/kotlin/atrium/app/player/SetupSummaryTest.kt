@@ -23,11 +23,11 @@ import kotlin.test.assertTrue
 class SetupSummaryTest {
     private val denon = NetworkReceiver(
         "Denon AVR-X2800H", ReceiverProtocol.AIR_PLAY, "Denon AVR-X2800H", listOf(ReceiverLayout.STEREO),
-        "AirPlay music input, two channels", true, false, false, "192.168.1.3:7000",
+        "AirPlay music input, two channels", false, false, "192.168.1.3:7000",
     )
     private val appleTv = NetworkReceiver(
         "Living Room", ReceiverProtocol.AIR_PLAY, "AppleTV5,3", listOf(ReceiverLayout.FIVE_ONE, ReceiverLayout.FOUR_ONE, ReceiverLayout.STEREO),
-        "AirPlay video input: a Dolby stream, passed on over HDMI", false, true, true, "192.168.1.5:7000",
+        "AirPlay video input: a Dolby stream, passed on over HDMI", true, true, "192.168.1.5:7000",
     )
     private val surround = setupForSpeakers("Living room", OutputMode.SURROUND51, Room(5f, 6f, 2.6f))
     private val stereo = setupForSpeakers("Desk", OutputMode.STEREO, Room(2.5f, 2f, 2.4f))

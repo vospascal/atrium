@@ -40,7 +40,7 @@ import kotlinx.coroutines.launch
 
 /** What Now playing asks about before it does something: pair a receiver, or cast in stereo. */
 internal sealed interface OutputPrompt {
-    /** An Apple TV that is not paired: it shows a PIN on its screen, and that is typed here. */
+    /** A receiver that asks for a PIN and is not paired (an Apple TV, or a speaker whose flags say so): its PIN is typed here. */
     class PairReceiver(val receiver: NetworkReceiver) : OutputPrompt
 
     /** A receiver that takes stereo only was picked for a layout it cannot carry: [confirm] casts in stereo. */
@@ -53,7 +53,7 @@ internal sealed interface OutputPrompt {
  * how it sounds, play on says where it goes. Everything can be chosen with nothing playing; it is then kept for
  * the next scene. While a scene plays a choice builds it again, which takes a moment: the cards say so. The
  * engine's refusal, or why a receiver that did not answer plays on this computer, is written under them.
- * [onPrompt] opens what must be asked first: the PIN of an Apple TV that is not paired, and the question
+ * [onPrompt] opens what must be asked first: the PIN of a receiver that asks for one and is not paired, and the question
  * before a layout is cast in stereo.
  */
 @Composable
@@ -124,7 +124,7 @@ internal fun OutputCards(session: Session, onPrompt: (OutputPrompt) -> Unit, mod
 }
 
 /**
- * Send the sound to [receiver]: an Apple TV that is not paired asks for its PIN first; a receiver that takes
+ * Send the sound to [receiver]: one that asks for a PIN and is not paired asks for it first; a receiver that takes
  * stereo only, for a layout it cannot carry, asks before the setup is cast as its front pair; otherwise it goes
  * at once. The setup itself is never changed.
  */
@@ -187,7 +187,10 @@ internal fun ConfirmSheet(question: String, body: String?, confirm: String, idPr
     }
 }
 
-/** Pairing with an Apple TV: it shows a PIN on its screen, which is typed here. */
+/**
+ * Pairing with a receiver that asks for a PIN: an Apple TV shows it on its screen; a speaker without one has the PIN
+ * set in its own app. Either way it is typed here, once: the pairing is kept.
+ */
 @Composable
 private fun PairSheet(receiver: NetworkReceiver, session: Session, onPrompt: (OutputPrompt) -> Unit, onDone: () -> Unit) {
     val search = session.output.receivers
@@ -205,7 +208,10 @@ private fun PairSheet(receiver: NetworkReceiver, session: Session, onPrompt: (Ou
                 AtriumType.BodyLarge, muted,
             )
             pairing.stage == PairingStage.ASKING -> PaperText("Asking ${receiver.name} for a PIN…", AtriumType.BodyLarge, muted)
-            else -> PaperText("Type the PIN ${receiver.name} shows on the screen.", AtriumType.BodyLarge, muted)
+            else -> PaperText(
+                "Type the PIN ${receiver.name} shows on its screen, or the one set for it in its own app.",
+                AtriumType.BodyLarge, muted,
+            )
         }
         if (pairing != null && pairing.stage != PairingStage.ASKING) {
             Spacer(Modifier.height(12.dp))
@@ -251,5 +257,5 @@ private fun PairSheet(receiver: NetworkReceiver, session: Session, onPrompt: (Ou
     }
 }
 
-/** The most digits a PIN has: an Apple TV shows four. */
+/** The most digits a PIN has: an Apple TV shows four; a speaker's own app may set more. */
 private const val PinLength = 8

@@ -11,6 +11,9 @@ behind them: a receiver, a speaker, a TV box. Built so far:
   (Ctrl+C ends it with a goodbye to the receiver), and from the app's Play on (the session's
   `output.listen`). First heard on a Denon
   AVR-X2800H on 2026-12-05.
+- **Now playing**: the scene's title, by "Atrium", for the receiver's screen (`NowPlaying`).
+  To a music input as AirPlay text before RECORD; in a live stream as ID3 title and artist in
+  every segment. Built 2026-12-05, not yet seen on the Denon or the Apple TV.
 - **A live Dolby Digital stream served as HLS** (`LiveStream`): any player that fetches HLS
   can play it. Nothing in it knows about AirPlay, so a Cast device can use it as it is.
 - **Surround to an Apple TV** (`SurroundStream`): a live stream the Apple TV plays and hands on
@@ -30,10 +33,11 @@ src/
   cast.rs          Cast receivers from `_googlecast._tcp`
   live/            a live AC-3 stream as HLS, for any player: private behind `LiveStream`
     mod.rs         encode, pack, hold the writer to real time
-    segments.rs    packed-audio segments and the live playlist (pure)
+    segments.rs    packed-audio segments (timestamp, title) and the live playlist (pure)
     server.rs      the playlist and segments over HTTP, byte ranges answered
   sender/          AirPlay 2, private behind `Stream`, `Pairing` and `Playback`
-    mod.rs         stereo: pair, SETUP session, SETUP stream, RECORD, packets
+    mod.rs         stereo: pair (transient, or verify a kept pairing), SETUP session and stream, RECORD, packets
+    now_playing.rs the title and artist as DMAP, for the receiver's screen
     session.rs     the session both routes open: timing, the event connection answered
     video.rs       a video input: lasting pairing, then a URL queued on its play queue
     homekit.rs     lasting pair-setup (M5/M6, Ed25519) and pair-verify (X25519)
@@ -77,8 +81,12 @@ src/
   bits 26, 30, 38 and 48. This crate reads only:
   - 0, video;
   - 4, HTTP live streams (named only by the specification);
-  - 9, audio;
-  - 43 and 46, system and HomeKit pairing.
+  - 9, audio.
+- **Whether a PIN is needed comes from the status flags, not the features.** pyatv's rule:
+  `flags` (or `sf` on `_raop._tcp`) with 0x8, a PIN required, or 0x200, a pairing kept. The
+  features' pairing bits (43, 46) were read first and said the Denon "asks to pair"; it takes
+  transient pairing and its flags are 0x4. The Apple TV's are 0x100644 (0x200 set). A password
+  (0x80, AirPlay 1) is not a PIN and is not handled.
 - **mdns-sd, not the system's Bonjour.** Chosen for one pure-Rust path on macOS and Linux, with
   nothing to install. Bonjour would have needed no crate and found the devices at once (it
   keeps a cache); mdns-sd asks afresh and hears them in about 1.1 to 1.5 s. Hence the 3 s
@@ -100,8 +108,11 @@ src/
 - **The user agent is an AirPlay sender's (`AirPlay/381.13`).** It is what the set-up the Denon
   accepted sent; receivers may judge a sender by it. The session SETUP's `ekey` and `eiv` are
   random and unused with `et` 0, kept because that set-up is the one heard.
-- **A music input pairs afresh for every stream, and nothing is stored.** Transient pairing
-  needs no PIN from the user and leaves nothing on the receiver.
+- **A music input pairs afresh for every stream, and nothing is stored, unless it asks for a
+  PIN.** Transient pairing needs nothing from the user and leaves nothing on the receiver. One
+  whose flags ask for a PIN is paired once like an Apple TV (`Pairing`, the same pair-setup)
+  and every stream begins with pair-verify (`video::verify`, shared). Built 2026-12-05 with no
+  such speaker on the network: tried on none yet.
 - **An Apple TV pairs once, with a PIN, and the pairing is kept.** It refuses transient
   pairing (470). A lasting HomeKit pairing (pair-setup M1–M6, then pair-verify on every
   connection) is what it takes; the file holds a secret seed, so it is written owner-only and
@@ -133,6 +144,16 @@ src/
   time and the player runs dry. The desktop app builds the engine with the dev profile, so the
   workspace's `Cargo.toml` gives `atrium-ac3` and `atrium-stream` `opt-level = 3` there, as it
   does the engine.
+- **Now playing is sent once, before RECORD, and a refusal is let go.** The stream matters, the
+  title does not: a receiver that shows nothing may answer SET_PARAMETER with an error, and the
+  stream goes on. It is not sent only to receivers whose `md` says they show text, although
+  pyatv checks: `md` is in the `_raop._tcp` record, which a receiver found by `_airplay._tcp`
+  is not built from, and both receivers here announce it. The text is the DMAP item pyatv
+  sends (`mlit` holding `minm` and `asar`), its lengths in bytes: pyatv counts letters, which
+  is wrong for "één". No progress (a live scene has no end) and no artwork yet.
+- **The title is in every segment, not only the first.** A live player joins three segments
+  from the newest and never fetches the first; each tag carrying it costs about 40 bytes a
+  second.
 - **`ATRIUM_AIRPLAY_DEBUG` prints the receiver's events and what the server served.** It was
   how every step above was found; a receiver that misbehaves next is read the same way.
 - **Binary plists are written here.** The set-up uses six kinds of value; the format is a page.
@@ -142,11 +163,17 @@ src/
 ## Known gaps
 
 - **Only the Denon (music input) and one Apple TV HD on tvOS 26.6 (video input) have been
-  tried.** A music input that wants a PIN, or PTP timing instead of NTP, is not handled; its
-  refusal is the error.
+  tried.** A music input that wants a PIN is paired as above but untried; one that wants PTP
+  timing instead of NTP is not handled, and its refusal is the error.
 - **The engine renders 5.1, quad and stereo**, so a scene goes out as 5.1, 4.0 or 2.0. The
   other AC-3 layouts (4.1, 3.0, 2.1 and the rest) wait for engine layouts; one rear speaker
   (2/1, 3/1) has none.
+- **Now playing on the Apple TV is a guess until it is seen.** The title rides in the stream
+  as ID3 timed metadata (`TIT2`, `TPE1` after the timestamp in each segment's tag), which HLS
+  players read from packed audio; whether tvOS shows it for an AirPlay URL is not known. If it
+  does not, the next thing to try is metadata on the queue item, for which no source read
+  gives the keys. The playlist's `#EXT-X-SESSION-DATA` (`com.apple.hls.title`) was not used:
+  the HLS specification allows it only in a master playlist, and ours is a media playlist.
 - **Latency is about six seconds**: HLS's own. A low-latency route would be AirPlay's
   buffered audio stream with AC-3 in it, not tried.
 

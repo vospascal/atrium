@@ -4,8 +4,9 @@
 //!
 //! A music input takes two channels (the scene is built for them,
 //! `receivers::fit_to_stereo`) as AirPlay audio. A video input (an Apple TV)
-//! takes the scene in its own layout as a live Dolby Digital stream, which
-//! needs a lasting pairing made once with a PIN (`receivers::pair_start`).
+//! takes the scene in its own layout as a live Dolby Digital stream. Both
+//! play with a lasting pairing made once with a PIN when they ask for one
+//! (`receivers::pair_receiver_start`): the Apple TV always does.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -145,22 +146,26 @@ impl ReceiverThread {
 /// input, the scene's layout to a paired video input.
 fn open(receiver: &atrium_stream::Receiver, document: &SceneConfig) -> Result<Sink, String> {
     match receiver.route {
-        Route::AirPlayAudio { .. } => {
-            atrium_stream::Stream::open(receiver).map(|stream| Sink::Stereo(Box::new(stream)))
+        Route::AirPlayAudio { needs_pin } => {
+            let pairing = if needs_pin {
+                Some(kept_pairing(receiver)?)
+            } else {
+                None
+            };
+            atrium_stream::Stream::open(receiver, &now_playing(document), pairing.as_ref())
+                .map(|stream| Sink::Stereo(Box::new(stream)))
         }
         Route::AirPlayVideo => {
-            let credentials = atrium_stream::Pairings::standard()?
-                .get(receiver)?
-                .ok_or_else(|| {
-                    format!(
-                        "{} is not paired yet: pair it in Settings → Receivers with the PIN it shows",
-                        receiver.name
-                    )
-                })?;
+            let credentials = kept_pairing(receiver)?;
             let layout = crate::receivers::surround_layout(document);
             let channels = crate::receivers::engine_channels(layout)
                 .ok_or_else(|| format!("the engine does not render {layout}"))?;
-            let stream = atrium_stream::SurroundStream::open(receiver, &credentials, layout)?;
+            let stream = atrium_stream::SurroundStream::open(
+                receiver,
+                &credentials,
+                layout,
+                &now_playing(document),
+            )?;
             Ok(Sink::Surround {
                 stream: Box::new(stream),
                 channels,
@@ -173,11 +178,52 @@ fn open(receiver: &atrium_stream::Receiver, document: &SceneConfig) -> Result<Si
     }
 }
 
+/// The pairing made once with `receiver`'s PIN and kept for this user.
+fn kept_pairing(receiver: &atrium_stream::Receiver) -> Result<atrium_stream::Credentials, String> {
+    atrium_stream::Pairings::standard()?
+        .get(receiver)?
+        .ok_or_else(|| {
+            format!(
+                "{} is not paired yet: pair it from Play on with its PIN",
+                receiver.name
+            )
+        })
+}
+
+/// What the receiver shows while `document` plays: its title, by Atrium. A
+/// scene without a title (one never saved from the app) shows "Atrium".
+fn now_playing(document: &SceneConfig) -> atrium_stream::NowPlaying {
+    atrium_stream::NowPlaying {
+        title: document
+            .title
+            .clone()
+            .unwrap_or_else(|| "Atrium".to_owned()),
+        artist: "Atrium".to_owned(),
+    }
+}
+
 impl Drop for ReceiverThread {
     fn drop(&mut self) {
         self.running.store(false, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_receiver_shows_the_scene_title_or_atrium() {
+        let mut document = SceneConfig::empty(atrium::config::SceneKind::Nature);
+        assert_eq!(now_playing(&document).title, "Atrium");
+        document.title = Some("Meadow Birds".to_owned());
+        let shown = now_playing(&document);
+        assert_eq!(
+            (shown.title.as_str(), shown.artist.as_str()),
+            ("Meadow Birds", "Atrium")
+        );
     }
 }

@@ -1,12 +1,16 @@
 //! A live stream's Dolby Digital cut into HLS "packed audio" segments: the
 //! AC-3 syncframes as they are, each segment led by an ID3 tag that says
 //! when it starts (Apple's `com.apple.streaming.transportStreamTimestamp`,
-//! a 33-bit 90 kHz time), and a playlist of the newest few.
+//! a 33-bit 90 kHz time) and, when there is something to show, what is
+//! playing (`TIT2` title, `TPE1` artist: ID3 timed metadata, which an HLS
+//! player reads from packed audio), and a playlist of the newest few.
 //!
 //! Pure: what is in the stream, not how it is served.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+
+use crate::api::NowPlaying;
 
 /// Syncframes in a segment: 32 of 1536 frames at 48 kHz, 1.024 s.
 pub(crate) const FRAMES_PER_SEGMENT: u64 = 32;
@@ -31,14 +35,34 @@ pub(crate) struct Segments {
     finished: VecDeque<Arc<Vec<u8>>>,
     filling: Vec<u8>,
     frames_filling: u64,
+    /// The ID3 frames saying what is playing, put in every segment's tag:
+    /// a player joining late reads them from the first segment it fetches.
+    now_playing: Vec<u8>,
 }
 
 impl Segments {
+    /// A stream whose every segment says it is `now_playing`.
+    pub(crate) fn showing(now_playing: &NowPlaying) -> Self {
+        let mut frames = Vec::new();
+        for (id, text) in [
+            (b"TIT2", &now_playing.title),
+            (b"TPE1", &now_playing.artist),
+        ] {
+            if !text.is_empty() {
+                text_frame(id, text, &mut frames);
+            }
+        }
+        Self {
+            now_playing: frames,
+            ..Self::default()
+        }
+    }
+
     /// Add one syncframe; every [`FRAMES_PER_SEGMENT`]th finishes a segment.
     pub(crate) fn push(&mut self, frame: &[u8]) {
         if self.frames_filling == 0 {
             let sequence = self.first + self.finished.len() as u64;
-            self.filling = timestamp_tag(sequence);
+            self.filling = segment_tag(sequence, &self.now_playing);
         }
         self.filling.extend_from_slice(frame);
         self.frames_filling += 1;
@@ -99,20 +123,36 @@ pub(crate) fn sequence_of(path: &str) -> Option<u64> {
 }
 
 /// The ID3v2.4 tag that starts segment `sequence`: one PRIV frame holding
-/// the segment's start in 90 kHz ticks, as eight big-endian bytes.
-fn timestamp_tag(sequence: u64) -> Vec<u8> {
+/// the segment's start in 90 kHz ticks, as eight big-endian bytes, then the
+/// frames `now_playing` (none, or what [`text_frame`] makes).
+fn segment_tag(sequence: u64, now_playing: &[u8]) -> Vec<u8> {
     let samples = sequence * FRAMES_PER_SEGMENT * atrium_ac3::FRAME_SAMPLES as u64;
     let ticks = (samples * 90_000 / u64::from(atrium_ac3::SAMPLE_RATE)) & ((1 << 33) - 1);
     let mut private = TIMESTAMP_OWNER.to_vec();
     private.extend_from_slice(&ticks.to_be_bytes());
-    let mut frame = b"PRIV".to_vec();
-    frame.extend_from_slice(&syncsafe(private.len()));
-    frame.extend_from_slice(&[0, 0]);
-    frame.extend_from_slice(&private);
+    let mut frames = Vec::with_capacity(10 + private.len() + now_playing.len());
+    frame(b"PRIV", &private, &mut frames);
+    frames.extend_from_slice(now_playing);
     let mut tag = b"ID3\x04\x00\x00".to_vec();
-    tag.extend_from_slice(&syncsafe(frame.len()));
-    tag.extend_from_slice(&frame);
+    tag.extend_from_slice(&syncsafe(frames.len()));
+    tag.extend_from_slice(&frames);
     tag
+}
+
+/// One ID3v2.4 frame: its four-letter id, its size, no flags, `contents`.
+fn frame(id: &[u8; 4], contents: &[u8], out: &mut Vec<u8>) {
+    out.extend_from_slice(id);
+    out.extend_from_slice(&syncsafe(contents.len()));
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(contents);
+}
+
+/// A text frame (`TIT2`, `TPE1`): encoding 3, UTF-8, then the text.
+fn text_frame(id: &[u8; 4], text: &str, out: &mut Vec<u8>) {
+    let mut contents = Vec::with_capacity(1 + text.len());
+    contents.push(3);
+    contents.extend_from_slice(text.as_bytes());
+    frame(id, &contents, out);
 }
 
 /// `size` in ID3's four seven-bit bytes.
@@ -136,7 +176,7 @@ mod tests {
     fn a_segment_is_a_tag_then_its_frames() {
         let segments = filled(FRAMES_PER_SEGMENT);
         let segment = segments.segment(0).expect("finished");
-        let tag = timestamp_tag(0);
+        let tag = segment_tag(0, &[]);
         assert_eq!(tag.len(), 10 + 10 + 45 + 8);
         assert_eq!(&segment[..tag.len()], &tag[..]);
         assert_eq!(segment.len(), tag.len() + 3 * FRAMES_PER_SEGMENT as usize);
@@ -146,10 +186,45 @@ mod tests {
     /// Segment n starts n × 1.024 s in: 92 160 ticks of 90 kHz each.
     #[test]
     fn each_segment_says_when_it_starts() {
-        let tag = timestamp_tag(3);
+        let tag = segment_tag(3, &[]);
         let ticks = u64::from_be_bytes(tag[tag.len() - 8..].try_into().unwrap());
         assert_eq!(ticks, 3 * 92_160);
         assert!((SEGMENT_SECONDS - 1.024).abs() < 1e-12);
+    }
+
+    #[test]
+    fn every_segment_says_what_is_playing_after_its_timestamp() {
+        let mut segments = Segments::showing(&NowPlaying {
+            title: "Wei".to_owned(),
+            artist: "Atrium".to_owned(),
+        });
+        for frame in 0..FRAMES_PER_SEGMENT * 2 {
+            segments.push(&[0x0B, 0x77, frame as u8]);
+        }
+        let timestamp_only = segment_tag(1, &[]).len();
+        let text = b"TIT2\0\0\0\x04\0\0\x03WeiTPE1\0\0\0\x07\0\0\x03Atrium";
+        let segment = segments.segment(1).expect("finished");
+        assert_eq!(&segment[10..timestamp_only], &segment_tag(1, &[])[10..]);
+        assert_eq!(&segment[timestamp_only..timestamp_only + text.len()], text);
+        let size = segment[6..10]
+            .iter()
+            .fold(0usize, |size, &byte| (size << 7) | usize::from(byte));
+        assert_eq!(
+            size,
+            timestamp_only - 10 + text.len(),
+            "the tag's size counts every frame"
+        );
+        assert_eq!(&segment[timestamp_only + text.len()..][..2], &[0x0B, 0x77]);
+    }
+
+    #[test]
+    fn nothing_to_show_leaves_only_the_timestamp() {
+        let mut segments = Segments::showing(&NowPlaying {
+            title: String::new(),
+            artist: String::new(),
+        });
+        segments.push(&[0x0B, 0x77]);
+        assert!(segments.now_playing.is_empty());
     }
 
     #[test]

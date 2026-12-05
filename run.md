@@ -39,8 +39,9 @@ channel layouts each can be sent: a music input (a receiver's or speaker's AirPl
 speaker) takes 2.0, a video input (an Apple TV, a Cast device with a picture) any layout
 Dolby Digital carries, mono to 5.1. `play --receiver <name>` plays a scene on an AirPlay music
 input in stereo, and on an Apple TV in the scene's own speaker layout (5.1, quad as 4.0, stereo)
-as live Dolby Digital, about six seconds behind. An Apple TV is paired once with `pair <name>`
-(type the PIN it shows); the pairing is kept in `~/Library/Application Support/Atrium/pairings`.
+as live Dolby Digital, about six seconds behind. A receiver that asks for a PIN (an Apple TV,
+some speakers: `receivers` says which) is paired once with `pair <name>` (type the PIN it shows,
+or the one set in its own app); the pairing is kept in `~/Library/Application Support/Atrium/pairings`.
 The encoder is optimised in every build, so the app streams too. `--json` gives one object per
 receiver; `crates/stream/README.md` has the plan.
 
@@ -48,8 +49,8 @@ In the app, Settings → Now playing has two choices. **Listening setup** is how
 headphones, or speakers in your room (stereo, 2.1, quad or 5.1, placed by hand) with a renderer
 and a calibration. You make and edit setups in Settings → Room setup. **Play on** is where the sound goes:
 this computer or a receiver. Every scene plays on them. A receiver that takes stereo only asks
-before casting a larger setup as its front pair. An Apple TV asks for the PIN it shows the
-first time you pick it. In a setup's editor, Test speaker plays a short bird call from that
+before casting a larger setup as its front pair. A receiver that asks for a PIN (an Apple TV
+shows it on its screen; a speaker has it in its own app) asks for it the first time you pick it. In a setup's editor, Test speaker plays a short bird call from that
 speaker alone (a soft low pulse from the subwoofer).
 
 ```sh

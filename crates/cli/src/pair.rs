@@ -1,14 +1,15 @@
-//! `atrium-cli pair`: a lasting pairing with an AirPlay video input (an
-//! Apple TV), made once with the PIN it shows and kept for every later
-//! `play --receiver`.
+//! `atrium-cli pair`: a lasting pairing with an AirPlay receiver that asks
+//! for a PIN (an Apple TV, or a speaker whose flags say so), made once and
+//! kept for every later `play --receiver`.
 
 const USAGE: &str = "\
 usage: atrium-cli pair <name>
 
-Pair with the AirPlay video input (an Apple TV) whose name holds <name>: it shows a PIN on its
-screen; type it here. The pairing is kept for this user (in Application Support on macOS), so
-`atrium-cli play --receiver <name>` can send it surround sound from then on. Music inputs (an
-AirPlay receiver's own input) need no pairing.
+Pair with the AirPlay receiver whose name holds <name> and asks for a PIN: an Apple TV shows one
+on its screen; a speaker without a screen has the one set in its own app. Type it here. The
+pairing is kept for this user (in Application Support on macOS), so `atrium-cli play --receiver
+<name>` plays on it from then on. `atrium-cli receivers` says which ask; the rest need no
+pairing.
 ";
 
 pub fn main(arguments: &[String]) -> i32 {
@@ -35,15 +36,15 @@ pub fn main(arguments: &[String]) -> i32 {
 fn pair(name: &str) -> Result<(), String> {
     println!("Looking for `{name}` on the network…");
     let receiver = crate::receivers::find(name)?;
-    if receiver.route != atrium_stream::Route::AirPlayVideo {
+    if !receiver.route.pairs_with_pin() {
         return Err(format!(
-            "{} is not an AirPlay video input; it needs no pairing",
+            "{} asks for no PIN; it needs no pairing",
             receiver.name
         ));
     }
     let pairing = atrium_stream::Pairing::start(&receiver)?;
     println!(
-        "{} is showing a PIN; type it and press return:",
+        "Type the PIN {} shows (or the one set in its app) and press return:",
         receiver.name
     );
     let mut pin = String::new();

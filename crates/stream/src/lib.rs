@@ -20,7 +20,7 @@ mod sender;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
-pub use api::{Front, Layout, Protocol, Receiver, Route, Surround};
+pub use api::{Front, Layout, NowPlaying, Protocol, Receiver, Route, Surround};
 pub use browse::BrowseError;
 pub use pairings::Pairings;
 pub use sender::{Credentials, PlaybackInfo};
@@ -35,16 +35,29 @@ impl Stream {
     /// The rate the stream takes (Hz): 44 100, AirPlay's own.
     pub const SAMPLE_RATE: u32 = sender::STREAM_SAMPLE_RATE;
 
-    /// Pair with `receiver` and start a stereo stream to it. So far AirPlay
-    /// 2 only; a receiver that refuses says why in the error.
-    pub fn open(receiver: &Receiver) -> Result<Self, String> {
+    /// Pair with `receiver` and start a stereo stream to it, showing
+    /// `now_playing` where the receiver can. A receiver that
+    /// [needs a PIN](Route::pairs_with_pin) plays with the `pairing` made
+    /// once with it ([`Pairing`]); the rest pair afresh and take `None`. So
+    /// far AirPlay 2 only; a receiver that refuses says why in the error.
+    pub fn open(
+        receiver: &Receiver,
+        now_playing: &NowPlaying,
+        pairing: Option<&Credentials>,
+    ) -> Result<Self, String> {
         if receiver.protocol != Protocol::AirPlay {
             return Err(format!(
                 "{}: sending to Google Cast is not built yet",
                 receiver.name
             ));
         }
-        let sender = sender::Sender::open(address_of(receiver)?)
+        if receiver.route.pairs_with_pin() && pairing.is_none() {
+            return Err(format!(
+                "{} asks for a PIN: pair it once first",
+                receiver.name
+            ));
+        }
+        let sender = sender::Sender::open(address_of(receiver)?, now_playing, pairing)
             .map_err(|error| format!("{}: {error}", receiver.name))?;
         Ok(Self { sender })
     }
@@ -66,8 +79,10 @@ fn address_of(receiver: &Receiver) -> Result<std::net::SocketAddr, String> {
     Ok(std::net::SocketAddr::new(*address, receiver.port))
 }
 
-/// A lasting pairing with an AirPlay video input (an Apple TV), begun: it
-/// shows a PIN on its screen until [`Pairing::finish`] is given it.
+/// A lasting pairing with an AirPlay receiver that asks for a PIN (an Apple
+/// TV, or a speaker whose flags say so), begun: it shows a PIN (on its
+/// screen, or the one set in its own app is meant) until
+/// [`Pairing::finish`] is given it.
 pub struct Pairing {
     pending: sender::PendingPairing,
     name: String,
@@ -131,9 +146,15 @@ impl LiveStream {
     pub const SAMPLE_RATE: u32 = atrium_ac3::SAMPLE_RATE;
 
     /// Serve `layout` (any [`Layout`] AC-3 carries), on the local address
-    /// that reaches `player`.
-    pub fn start(layout: Layout, player: IpAddr) -> Result<Self, String> {
-        let live = live::Live::start(layout, bit_rate(layout), local_address_toward(player)?)?;
+    /// that reaches `player`, saying it is `now_playing` (ID3 title and
+    /// artist in every segment, for a player that shows them).
+    pub fn start(layout: Layout, player: IpAddr, now_playing: &NowPlaying) -> Result<Self, String> {
+        let live = live::Live::start(
+            layout,
+            bit_rate(layout),
+            local_address_toward(player)?,
+            now_playing,
+        )?;
         Ok(Self { live })
     }
 
@@ -196,11 +217,13 @@ impl SurroundStream {
     /// How often the receiver is told we are still here.
     const FEEDBACK: Duration = Duration::from_secs(2);
 
-    /// Get ready to send `layout` to `receiver`, paired as `credentials`.
+    /// Get ready to send `layout` to `receiver`, paired as `credentials`,
+    /// saying it is `now_playing` where the receiver shows it.
     pub fn open(
         receiver: &Receiver,
         credentials: &Credentials,
         layout: Layout,
+        now_playing: &NowPlaying,
     ) -> Result<Self, String> {
         if !receiver.route.carries(layout) {
             return Err(format!("{} cannot be sent {layout}", receiver.name));
@@ -213,7 +236,7 @@ impl SurroundStream {
         }
         let address = address_of(receiver)?;
         Ok(Self {
-            live: LiveStream::start(layout, address.ip())?,
+            live: LiveStream::start(layout, address.ip(), now_playing)?,
             address,
             name: receiver.name.clone(),
             credentials: credentials.clone(),

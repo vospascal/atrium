@@ -25,6 +25,16 @@ impl fmt::Display for Protocol {
     }
 }
 
+/// What a receiver shows while it plays a stream: on a Denon its screen and
+/// the HEOS app. A receiver that shows nothing ignores it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NowPlaying {
+    /// The scene's title ("Meadow Birds").
+    pub title: String,
+    /// Who it is by: "Atrium".
+    pub artist: String,
+}
+
 /// How a receiver takes sound, which decides the layouts it can be sent.
 ///
 /// A music input (AirPlay audio, a Cast speaker or group) takes two
@@ -35,10 +45,11 @@ impl fmt::Display for Protocol {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Route {
-    /// AirPlay's music input: two channels. AirPlay 2 receivers may ask the
-    /// sender to pair first.
+    /// AirPlay's music input: two channels. One that `needs_pin` is paired
+    /// once with a PIN ([`crate::Pairing`]) and plays with that pairing; the
+    /// rest pair afresh for every stream, with nothing to type.
     #[serde(rename = "airplay_audio")]
-    AirPlayAudio { asks_to_pair: bool },
+    AirPlayAudio { needs_pin: bool },
     /// AirPlay's video input: a stream it fetches and plays, Dolby included.
     #[serde(rename = "airplay_video")]
     AirPlayVideo,
@@ -71,6 +82,15 @@ impl Route {
                 layout == Layout::STEREO
             }
         }
+    }
+
+    /// Whether it is paired once with a PIN before it plays: an AirPlay
+    /// video input always, a music input when its flags say so.
+    pub fn pairs_with_pin(self) -> bool {
+        matches!(
+            self,
+            Route::AirPlayVideo | Route::AirPlayAudio { needs_pin: true }
+        )
     }
 
     /// In a few words, why it carries those.

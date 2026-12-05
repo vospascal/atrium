@@ -1,5 +1,5 @@
 //! An AirPlay video input (an Apple TV): paired once with the PIN on its
-//! screen, then told to play a URL, which it fetches itself. A Dolby
+//! screen (as a music input that asks for a PIN is, `verify` serving both), then told to play a URL, which it fetches itself. A Dolby
 //! Digital stream is handed on over HDMI as it is, so the receiver behind
 //! the Apple TV decodes the channels.
 //!
@@ -32,6 +32,20 @@ fn lasting_headers() -> [(&'static str, String); 2] {
         ("Content-Type", "application/octet-stream".to_owned()),
         ("X-Apple-HKP", "3".to_owned()),
     ]
+}
+
+/// Prove the pairing `credentials` to the receiver on `rtsp` (pair-verify),
+/// and the shared secret that keys the connection from then on.
+pub(super) fn verify(rtsp: &mut Rtsp, credentials: &Credentials) -> Result<Vec<u8>, String> {
+    let headers = lasting_headers();
+    let verify = homekit::Verify::new(random()?);
+    let second = rtsp
+        .http("POST", "/pair-verify", &headers, &verify.first_message())?
+        .body;
+    let (third, shared) = verify.answer(credentials, &second)?;
+    let fourth = rtsp.http("POST", "/pair-verify", &headers, &third)?.body;
+    homekit::verified(&fourth)?;
+    Ok(shared)
 }
 
 /// A pairing begun: the receiver is showing its PIN.
@@ -119,14 +133,7 @@ impl Playback {
         url: &str,
     ) -> Result<Self, String> {
         let (mut rtsp, local) = connect(address)?;
-        let headers = lasting_headers();
-        let verify = homekit::Verify::new(random()?);
-        let second = rtsp
-            .http("POST", "/pair-verify", &headers, &verify.first_message())?
-            .body;
-        let (third, shared) = verify.answer(credentials, &second)?;
-        let fourth = rtsp.http("POST", "/pair-verify", &headers, &third)?.body;
-        homekit::verified(&fourth)?;
+        let shared = verify(&mut rtsp, credentials)?;
         rtsp.encrypt(super::secure::control_keys(&shared));
         let airplay = Session::set_up(&mut rtsp, &shared, local, address.ip())?;
         rtsp.request("POST", "/feedback", &[], &[])?;

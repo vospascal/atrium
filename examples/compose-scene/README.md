@@ -354,9 +354,10 @@ draw which output mode, what a receiver carries, what makes a setup valid: `rend
   **placement** of the speakers for each layout that was placed by hand, a **calibration** and a **head tracker**. A
   first start has **Headphones** and **Desk** (a stereo pair in a 2.5 × 2 × 2.4 m room).
 - **Play on** is where the sound goes: **This computer**, or a receiver found on the network (opening the card
-  looks for them). It is chosen apart from the setup, and neither reaches into the other. A receiver that is an
-  Apple TV and not paired asks for its PIN there, in a dialog (`pairReceiverStart`, `pairReceiverFinish`), and
-  is chosen once it is paired. A receiver that plays stereo only (an AirPlay music input), for a setup with more than two
+  looks for them). It is chosen apart from the setup, and neither reaches into the other. A receiver that asks for
+  a PIN and is not paired (an Apple TV, or a speaker whose flags ask, `pairsWithPin`) asks for it there, in a dialog
+  (`pairReceiverStart`, `pairReceiverFinish`) that says where a speaker's PIN is (set in its own app), and is
+  chosen once it is paired. A receiver that plays stereo only (an AirPlay music input), for a setup with more than two
   channels, asks first: "Denon plays stereo only. Cast Living room in stereo?" with **Cast in stereo** and **Cancel**.
   The setup is never changed: it is sent whole and the engine casts its front pair, which the line under the
   title says ("Stereo (cast) · DBAP"). Choosing a larger setup while such a receiver is chosen asks the same.

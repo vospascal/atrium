@@ -35,15 +35,17 @@ pub(crate) struct Live {
 }
 
 impl Live {
-    /// Encode `layout` at `bit_rate` kbps and serve it on `local`.
+    /// Encode `layout` at `bit_rate` kbps and serve it on `local`, every
+    /// segment saying it is `now_playing`.
     pub(crate) fn start(
         layout: atrium_ac3::Layout,
         bit_rate: u32,
         local: IpAddr,
+        now_playing: &crate::api::NowPlaying,
     ) -> Result<Self, String> {
         let encoder =
             atrium_ac3::Encoder::new(layout, bit_rate).map_err(|error| error.to_string())?;
-        let segments = Arc::new(Mutex::new(Segments::default()));
+        let segments = Arc::new(Mutex::new(Segments::showing(now_playing)));
         let server = Server::start(local, segments.clone())?;
         Ok(Self {
             encoder,

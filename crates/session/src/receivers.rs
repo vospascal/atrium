@@ -52,7 +52,8 @@ pub fn receiver_carries(receiver: &NetworkReceiver, output_mode: crate::OutputMo
     use crate::OutputMode;
     match receiver.protocol {
         ReceiverProtocol::Cast => false,
-        ReceiverProtocol::AirPlay if receiver.pairs_with_pin => true,
+        // A video input: AC-3 carries every speaker layout.
+        ReceiverProtocol::AirPlay if receiver.layouts.contains(&ReceiverLayout::FiveOne) => true,
         ReceiverProtocol::AirPlay => matches!(
             output_mode,
             OutputMode::Headphones | OutputMode::Stereo | OutputMode::ScenesOwn
@@ -152,10 +153,8 @@ pub struct NetworkReceiver {
     pub layouts: Vec<ReceiverLayout>,
     /// In a few words, why those: a music input or a video input.
     pub reason: String,
-    /// Whether it asks the sender to pair first (AirPlay 2).
-    pub asks_to_pair: bool,
-    /// Whether it pairs once with a PIN it shows (an Apple TV's video
-    /// input) before it can be played on: `pair_receiver_start`.
+    /// Whether it is paired once with a PIN before it can be played on (an
+    /// Apple TV, or a speaker that asks for one): `pair_receiver_start`.
     pub pairs_with_pin: bool,
     /// Whether that pairing is made and kept.
     pub paired: bool,
@@ -201,7 +200,7 @@ impl From<atrium_stream::Receiver> for NetworkReceiver {
                 || format!("{}:{}", receiver.host, receiver.port),
                 |address| format!("{address}:{}", receiver.port),
             );
-        let pairs_with_pin = receiver.route == atrium_stream::Route::AirPlayVideo;
+        let pairs_with_pin = receiver.route.pairs_with_pin();
         let paired = pairs_with_pin
             && atrium_stream::Pairings::standard()
                 .and_then(|pairings| pairings.get(&receiver))
@@ -213,10 +212,6 @@ impl From<atrium_stream::Receiver> for NetworkReceiver {
                 atrium_stream::Protocol::AirPlay => ReceiverProtocol::AirPlay,
                 atrium_stream::Protocol::Cast => ReceiverProtocol::Cast,
             },
-            asks_to_pair: matches!(
-                receiver.route,
-                atrium_stream::Route::AirPlayAudio { asks_to_pair: true }
-            ),
             reason: receiver.route.reason().to_owned(),
             layouts,
             address,
@@ -247,14 +242,16 @@ pub fn network_receivers(listening_seconds: f64) -> Result<Vec<NetworkReceiver>,
 /// A pairing begun: the receiver shows its PIN until it is finished.
 static PAIRING: Mutex<Option<(String, atrium_stream::Pairing)>> = Mutex::new(None);
 
-/// Begin pairing with the video input at `address` (as
-/// [`NetworkReceiver::address`] gives it): it shows a PIN on its screen,
+/// Begin pairing with the receiver at `address` that asks for a PIN (an
+/// Apple TV, or a speaker whose flags say so; (as
+/// [`NetworkReceiver::address`] gives it): it shows a PIN on its screen (a
+/// speaker without one has its PIN set in its own app),
 /// which [`pair_receiver_finish`] takes. It talks to the receiver: call it
 /// off the UI thread.
 #[uniffi::export]
 pub fn pair_receiver_start(address: String) -> Result<(), ReceiversError> {
     let receiver = find(&address).map_err(ReceiversError::Network)?;
-    if receiver.route != atrium_stream::Route::AirPlayVideo {
+    if !receiver.route.pairs_with_pin() {
         return Err(ReceiversError::Network(format!(
             "{} needs no pairing",
             receiver.name
@@ -293,14 +290,14 @@ pub fn pair_receiver_finish(address: String, pin: String) -> Result<(), Receiver
 mod tests {
     use super::*;
 
-    /// The Denon on the first network, as the crate found it: stereo, asks
-    /// to pair, and its IPv4 address shown before its IPv6 one.
+    /// The Denon on the first network, as the crate found it: stereo, no
+    /// PIN, and its IPv4 address shown before its IPv6 one.
     #[test]
     fn a_receiver_is_handed_on_with_its_ipv4_address() {
         let found = atrium_stream::Receiver {
             name: "Denon AVR-X2800H".into(),
             protocol: atrium_stream::Protocol::AirPlay,
-            route: atrium_stream::Route::AirPlayAudio { asks_to_pair: true },
+            route: atrium_stream::Route::AirPlayAudio { needs_pin: false },
             model: Some("Denon AVR-X2800H".into()),
             id: "8CA96F35F03B".into(),
             host: "Denon-AVR-X2800H.local.".into(),
@@ -312,7 +309,6 @@ mod tests {
         };
         let receiver = NetworkReceiver::from(found);
         assert_eq!(receiver.layouts, [ReceiverLayout::Stereo]);
-        assert!(receiver.asks_to_pair);
         assert!(!receiver.pairs_with_pin && !receiver.paired);
         assert_eq!(receiver.address, "192.168.1.3:7000");
         assert_eq!(receiver.reason, "AirPlay music input, two channels");
@@ -329,7 +325,6 @@ mod tests {
             model: None,
             layouts: vec![ReceiverLayout::Stereo],
             reason: String::new(),
-            asks_to_pair: true,
             pairs_with_pin: false,
             paired: false,
             address: "192.168.1.3:7000".into(),
@@ -341,6 +336,11 @@ mod tests {
         };
         let cast = NetworkReceiver {
             protocol: ReceiverProtocol::Cast,
+            ..denon.clone()
+        };
+        // A speaker that asks for a PIN still takes two channels.
+        let speaker_with_pin = NetworkReceiver {
+            pairs_with_pin: true,
             ..denon.clone()
         };
         for mode in [
@@ -356,6 +356,7 @@ mod tests {
             OutputMode::Surround51,
         ] {
             assert!(!receiver_carries(&denon, mode), "{mode:?}");
+            assert!(!receiver_carries(&speaker_with_pin, mode), "{mode:?}");
             assert!(receiver_carries(&apple_tv, mode), "{mode:?}");
         }
         assert!(!receiver_carries(&cast, OutputMode::Stereo));

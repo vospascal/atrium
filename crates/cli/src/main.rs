@@ -38,8 +38,8 @@ usage: atrium-cli <command> [options]
                               `--remove` change the list
   receivers [--json]          the AirPlay and Google Cast receivers on the network, and the
                               channel layouts each can be sent
-  pair <name>                 pair once with an Apple TV, by the PIN it shows, so `play
-                              --receiver` can send it surround
+  pair <name>                 pair once, by its PIN, with a receiver that asks for one (an
+                              Apple TV, some speakers), so `play --receiver` can play on it
 
 `atrium-cli <command> --help` says the rest.
 ";

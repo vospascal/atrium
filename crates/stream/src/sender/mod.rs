@@ -1,14 +1,17 @@
 //! Stereo to an AirPlay 2 receiver, as a "realtime" stream:
 //!
-//! 1. transient pairing on the receiver's port, which keys the connection
-//!    (`pairing`), then everything on it encrypted (`secure`);
+//! 1. pairing on the receiver's port, which keys the connection: transient
+//!    (`pairing`, nothing to type), or a pairing made once with a PIN and
+//!    verified (`homekit`) for a receiver that asks for one; then
+//!    everything on it encrypted (`secure`);
 //! 2. SETUP of the session (our clock's port, NTP timing) and connecting to
 //!    the receiver's event port;
 //! 3. SETUP of the stream: Apple Lossless at 44.1 kHz, 352 frames a packet,
 //!    and the key its packets are sealed with;
-//! 4. RECORD, then sealed packets over UDP, a sync packet a second on its
+//! 4. what is playing (`now_playing`), as text the receiver may show;
+//! 5. RECORD, then sealed packets over UDP, a sync packet a second on its
 //!    control port, and answers to its timing requests;
-//! 5. TEARDOWN on drop.
+//! 6. TEARDOWN on drop.
 //!
 //! The receiver's own volume is never set: it stays where its owner left it.
 //! Found on a Denon AVR-X2800H (2026-12-05), which refuses AirPlay 1 (403),
@@ -17,6 +20,7 @@
 
 mod alac;
 mod homekit;
+mod now_playing;
 mod packets;
 mod pairing;
 mod plist;
@@ -115,9 +119,31 @@ fn local_port(socket: &UdpSocket) -> Result<i64, String> {
 
 const BINARY_PLIST: (&str, &str) = ("Content-Type", "application/x-apple-binary-plist");
 
+/// Transient pairing: pair-setup with the PIN every sender uses, leaving
+/// nothing on the receiver. The secret it gives keys the connection.
+fn transient_pairing(rtsp: &mut Rtsp) -> Result<Vec<u8>, String> {
+    let headers = [
+        ("Content-Type", "application/octet-stream".to_owned()),
+        ("X-Apple-HKP", "4".to_owned()),
+    ];
+    let second = rtsp
+        .request("POST", "/pair-setup", &headers, &pairing::first_message())?
+        .body;
+    let client = pairing::Client::answer(&second, &random()?, pairing::TRANSIENT_PIN)?;
+    let fourth = rtsp
+        .request("POST", "/pair-setup", &headers, &client.message)?
+        .body;
+    client.finish(&fourth)
+}
+
 impl Sender {
-    /// Pair with the receiver at `address` and set a stream up.
-    pub(crate) fn open(address: SocketAddr) -> Result<Self, String> {
+    /// Pair with the receiver at `address` (with `pairing` if it was paired
+    /// with a PIN, else transiently), set a stream up and show `now_playing`.
+    pub(crate) fn open(
+        address: SocketAddr,
+        now_playing: &crate::api::NowPlaying,
+        pairing: Option<&Credentials>,
+    ) -> Result<Self, String> {
         let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(5))
             .map_err(|error| format!("could not reach {address}: {error}"))?;
         tcp.set_read_timeout(Some(Duration::from_secs(5)))
@@ -126,23 +152,10 @@ impl Sender {
         let remote = address.ip();
         let mut rtsp = Rtsp::new(tcp);
 
-        let pairing_headers = [
-            ("Content-Type", "application/octet-stream".to_owned()),
-            ("X-Apple-HKP", "4".to_owned()),
-        ];
-        let second = rtsp
-            .request(
-                "POST",
-                "/pair-setup",
-                &pairing_headers,
-                &pairing::first_message(),
-            )?
-            .body;
-        let client = pairing::Client::answer(&second, &random()?, pairing::TRANSIENT_PIN)?;
-        let fourth = rtsp
-            .request("POST", "/pair-setup", &pairing_headers, &client.message)?
-            .body;
-        let secret = client.finish(&fourth)?;
+        let secret = match pairing {
+            Some(credentials) => video::verify(&mut rtsp, credentials)?,
+            None => transient_pairing(&mut rtsp)?,
+        };
         rtsp.encrypt(secure::control_keys(&secret));
 
         let bound = |purpose: &str| {
@@ -198,8 +211,23 @@ impl Sender {
             ))
             .map_err(|error| error.to_string())?;
 
-        rtsp.request("RECORD", &url, &[], &[])?;
         let first_timestamp = session_number.rotate_left(13);
+        let sequence = (session_number & 0xFFFF) as u16;
+        // A receiver that shows nothing may refuse it; the stream matters,
+        // the title does not, so a refusal is let go.
+        let _ = rtsp.request(
+            "SET_PARAMETER",
+            &url,
+            &[
+                ("Content-Type", now_playing::CONTENT_TYPE.to_owned()),
+                (
+                    "RTP-Info",
+                    format!("seq={sequence};rtptime={first_timestamp}"),
+                ),
+            ],
+            &now_playing::dmap(now_playing),
+        );
+        rtsp.request("RECORD", &url, &[], &[])?;
         Ok(Self {
             rtsp,
             url,
@@ -209,7 +237,7 @@ impl Sender {
             control,
             cipher: secure::audio_cipher(&key),
             source: session_number.rotate_right(7),
-            sequence: (session_number & 0xFFFF) as u16,
+            sequence,
             first_timestamp,
             timestamp: first_timestamp,
             pending: Vec::with_capacity(FRAMES_PER_PACKET * 4),

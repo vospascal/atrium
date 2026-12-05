@@ -158,9 +158,10 @@ runs Cargo itself. There is nothing to build here by hand.
   gives way to the setup's. A stepped session refuses a receiver (it plays on no device).
   Receivers are found by the last search, by address or by part of the name; with none found
   yet, it searches for three seconds first. If the stream stops by itself (the receiver goes
-  away), the thread says so on stderr and the scene goes quiet; nothing tells the app yet. An
-  Apple TV is paired once with the PIN it shows (`pair_receiver_start`, `pair_receiver_finish`)
-  and the pairing kept by `atrium_stream::Pairings`, owner-only.
+  away), the thread says so on stderr and the scene goes quiet; nothing tells the app yet. A
+  receiver that asks for a PIN (an Apple TV always; a speaker when its flags say so,
+  `NetworkReceiver::pairs_with_pin`) is paired once with it (`pair_receiver_start`,
+  `pair_receiver_finish`) and the pairing kept by `atrium_stream::Pairings`, owner-only.
 
 - **The speaker test is mixed after the device's gain, and not captured.** Clicking a speaker
   (`output.test_speaker`) plays a short blackbird call from it alone, or a soft 55 Hz pulse
