@@ -175,3 +175,26 @@ become wholly monaural (reasoned, not measured).
 - **A long, slow change.** A session moves its beat linearly over nine hours and stops; that
   fits the future timeline mode (cues at set times) better than the dynamic mode.
 - **Rates, not pitches.** 1.618 and 7.83 Hz are beat rates here; neither is heard as a pitch.
+
+## Maybe later: stages and isochronic pulses
+
+Noted 2026-12-05 from reading Sound-Therapy-App (github.com/Dorson/Sound-Therapy-App, MIT, a
+web app that makes everything in code). Kept to look at again; not decided as useful, and
+nothing is built. Its effect claims ("DMT Release", "Glymphatic Pulse") are not taken over:
+as in `focus-tones.md`, no effect is measured.
+
+**Stages: a session that moves on.** Its preset is a short list of stages, each setting
+several things at once: the tone's pitch, the beat, a low-pass cutoff on the drone, an
+isochronic rate and a noise level. The session's length is split evenly over the stages and
+every change ramps (a few seconds). "Meditation" is alpha 10 Hz at 90 Hz → theta 6 Hz at
+60 Hz → 4 Hz at 40 Hz, the drone darkening (800 → 500 → 300 Hz) as it goes. Ours moves only the
+beat, once, in a straight line. A few stages moving several settings together sits between
+that and the timeline mode, and looks like a recipe's `sections` with time running one way
+instead of chance choosing the next.
+
+**Isochronic pulses: the speaker version.** No difference between the ears: one sine
+(their base pitch fixed) struck at the beat rate, a 5 ms attack, 0.3 s decay, no sustain,
+gated by a square wave at the rate. It survives the 5.1 room where a binaural beat cannot
+("Headphones only" above). Before it is believed, measure what the room's reverb does to the
+gaps between strikes: at 10 Hz there is 0.1 s between them, shorter than the atrium's tail.
+`tone-and-noise-movement.md` compares monaural, AM and isochronic beats.

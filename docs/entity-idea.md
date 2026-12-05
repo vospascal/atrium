@@ -124,6 +124,53 @@ An entity is always in a state, and the state is what makes it feel alive.
 - **It can be asked.** At any moment the entity can say what it is doing: singing its third
   phrase, or resting with six seconds to go.
 
+## Events: what one entity hears of another
+
+Added 2026-12-05, from reading Boodler (Andrew Plotkin's soundscape tool, LGPL, idea only, no
+code taken). Still an idea: nothing is built.
+
+"It has a cause" has two halves, and only one exists today.
+
+- **A condition is a level.** Dawn, rain, wind strength: a value that moves slowly, and a
+  setting that follows it. That is `Follow` in `crates/world`, and it covers "sings more at
+  dawn".
+- **An event is a moment.** The blackbird finished a phrase. Thunder struck. A dog barked.
+  Nothing in a scene can say that today, so no entity can answer another.
+
+What events would give a place:
+
+- **Call and response.** A robin answers a blackbird a second or two after its phrase ends,
+  sometimes, not always.
+- **One sets off the others.** A dog barks, and the dogs further off join in.
+- **A fright and a return.** Thunder strikes and the birds fall silent, then start again one
+  by one over the next minute, not all at once.
+
+How Boodler does it, and what is worth keeping:
+
+- **An event has a dotted name**: `bird.blackbird.phrase-end`, `weather.thunder.strike`.
+  Listening to `bird` hears every bird; listening to the whole name hears only that one.
+- **Events travel up, settings travel down.** Boodler keeps its sounds in a tree of groups.
+  A setting made on a group is seen by everything inside it. An event sent inside a group is
+  heard in that group and every group around it, never in the groups beside it. For us the
+  groups would be the folders a scene already has, so "the birds in the hedge" can answer
+  each other without the whole meadow joining in.
+- **Listening is a choice.** An entity hears nothing unless its kind says what it listens
+  for, and what it does then: answer with a take, fall silent for a while, sound more often.
+
+How it fits what we have: a reaction is a change to the entity's rhythm (its gap, its chance
+of a take, a rest), so events add a cause without adding a second way to make sound. The
+decision stays pure: given the events of the last moment and the entity's state, what should
+it do next, testable without a device.
+
+Open:
+
+- **Does distance matter?** A real bird answers what it can hear. An event could carry where
+  it happened, so only entities within reach of it react. Truer, and more work.
+- **Is the listener an entity?** "The frogs stop when something comes near" is an event the
+  listener sends by moving.
+- **Who writes the reactions:** the kind (all blackbirds answer robins) or the individual
+  (this one does), or both, the individual changing only what differs.
+
 ## What you see
 
 Because the entity is the source, every part of the editor shows the entity and not a file.
