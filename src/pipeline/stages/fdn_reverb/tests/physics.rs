@@ -1,5 +1,5 @@
 use super::*;
-use crate::pipeline::stages::fdn_reverb::damping::MAXIMUM_LOOP_GAIN;
+use crate::pipeline::stages::fdn_reverb::damping::{one_pole, MAXIMUM_LOOP_GAIN};
 
 // ── End-to-end physics: mixing matrix, damping, measured decay ──────────
 
@@ -26,7 +26,7 @@ fn stereo_stage(config: FdnConfig, rt60_low_high: Option<(f32, f32)>) -> FdnReve
     let mut fdn = FdnReverbStage::with_config(config);
     fdn.init(&ctx);
     if let Some((rt60_low, rt60_high)) = rt60_low_high {
-        fdn.compute_damping(SAMPLE_RATE, rt60_low, rt60_high);
+        fdn.compute_damping(SAMPLE_RATE, rt60_low, rt60_low, rt60_high);
     }
     fdn
 }
@@ -176,20 +176,26 @@ fn hadamard_is_orthonormal_energy_preserving_and_self_inverse() {
     }
 }
 
-/// Analytic one-pole gain |H(e^{jω})| = k / √(1 + p² − 2p·cos ω).
+/// Analytic gain of the whole damping filter, one-pole and shelf.
 fn damping_gain(filter: &DampingFilter, frequency_hz: f64, sample_rate: f32) -> f64 {
-    let angle = std::f64::consts::TAU * frequency_hz / f64::from(sample_rate);
-    let pole = f64::from(filter.p);
-    f64::from(filter.k) / (1.0 + pole * pole - 2.0 * pole * angle.cos()).sqrt()
+    filter.gain(std::f64::consts::TAU * frequency_hz / f64::from(sample_rate))
+}
+
+/// The largest gain of the whole filter over frequency: its peak, which
+/// must stay below 1 for the loop to be passive.
+fn peak_damping_gain(filter: &DampingFilter) -> f64 {
+    (0..=4096)
+        .map(|point| filter.gain(std::f64::consts::PI * point as f64 / 4096.0))
+        .fold(0.0, f64::max)
 }
 
 /// Steady-state amplitude of the filter's response to a unit sine at
 /// `frequency_hz` (48 kHz), measured by quadrature correlation over the
-/// last 960 samples — a whole number of periods at both 500 Hz and 4 kHz.
+/// last 1920 samples — a whole number of periods at 125 Hz, 500 Hz and 4 kHz.
 fn measured_sine_gain(filter: DampingFilter, frequency_hz: f64) -> f64 {
     let mut filter = filter;
     let angle_per_sample = std::f64::consts::TAU * frequency_hz / f64::from(SAMPLE_RATE);
-    let (settle, window) = (4800, 960);
+    let (settle, window) = (9600, 1920);
     let (mut in_phase, mut quadrature) = (0.0f64, 0.0f64);
     for sample in 0..settle + window {
         let angle = angle_per_sample * sample as f64;
@@ -202,9 +208,8 @@ fn measured_sine_gain(filter: DampingFilter, frequency_hz: f64) -> f64 {
     2.0 * in_phase.hypot(quadrature) / window as f64
 }
 
-/// The damping filter must hit the Jot per-pass gain at the frequencies the
-/// two RT60s are defined at: 10^(−3m/(RT60_low·fs)) at 500 Hz and
-/// 10^(−3m/(RT60_high·fs)) at 4 kHz.
+/// The one-pole part, solved for the Jot per-pass gains at 500 Hz and
+/// 4 kHz: 10^(−3m/(RT60_low·fs)) and 10^(−3m/(RT60_high·fs)).
 ///
 /// Hand derivation, 2237-sample line at 48 kHz, RT60 2.0 s / 1.2 s:
 ///   g_low  = 10^(−3·2237/96000) = 10^(−0.069906) = 0.85132
@@ -215,63 +220,63 @@ fn measured_sine_gain(filter: DampingFilter, frequency_hz: f64) -> f64 {
 ///   p = 1 + s − √(s·(2 + s)) = 1.54856 − 1.18240 = 0.36617
 ///   k = g_low·√((1 − p)² + 2p·v_low) = 0.85132·√(0.40174 + 0.00157) = 0.54064
 ///   DC gain k/(1 − p) = 0.85298 (the peak, < 1); Nyquist k/(1 + p) = 0.39574.
-/// The gains are measured by driving the filter with 500 Hz and 4 kHz sines.
-/// Every line at 44.1, 48 and 96 kHz must meet both targets analytically,
-/// with its peak (DC) gain below 1.
 #[test]
-fn damping_filter_hits_jot_gain_at_500_hz_and_4_khz() {
+fn the_one_pole_hits_jot_gain_at_500_hz_and_4_khz() {
+    let angle = |frequency: f64| std::f64::consts::TAU * frequency / 48_000.0;
+    let (gain, pole) = one_pole(0.85132, 0.76470, angle(500.0), angle(4000.0));
+    assert!((pole - 0.36617).abs() < 1e-4, "pole {pole}");
+    assert!((gain - 0.54064).abs() < 1e-4, "gain {gain}");
+    assert!((gain / (1.0 - pole) - 0.85298).abs() < 1e-4);
+    assert!((gain / (1.0 + pole) - 0.39574).abs() < 1e-4);
+}
+
+/// The whole damping filter, one-pole and low shelf, meets the Jot per-pass
+/// gain of each of its three RT60s at the frequency it is defined at:
+/// 125 Hz, 500 Hz and 4 kHz. With a bass RT60 of 1.0 s, 2.0 s at 500 Hz
+/// and 1.2 s at 4 kHz (a glass hall's shape), on the 2237-sample line at
+/// 48 kHz the gains are 10^(−3·2237/48000) = 0.72474, 0.85132 and 0.76470,
+/// measured by driving the filter with sines; on every line at 44.1, 48 and
+/// 96 kHz they are met analytically, and the filter's peak gain is below 1.
+/// And with the bass as long as the mids (2.0 s at 125 Hz too), likewise:
+/// the shelf then only takes away the one-pole's small rise below 500 Hz.
+#[test]
+fn damping_filter_hits_jot_gain_at_125_hz_500_hz_and_4_khz() {
     let mut fdn = FdnReverbStage::new();
     fdn.compute_delays(SAMPLE_RATE);
-    fdn.compute_damping(SAMPLE_RATE, 2.0, 1.2);
-
+    fdn.compute_damping(SAMPLE_RATE, 1.0, 2.0, 1.2);
     let line = BASE_DELAYS.iter().position(|&delay| delay == 2237).unwrap();
     let filter = fdn.damping[line];
-    assert!((filter.p - 0.36617).abs() < 1e-4, "pole {}", filter.p);
-    assert!((filter.k - 0.54064).abs() < 1e-4, "gain {}", filter.k);
-    let dc_gain = filter.k / (1.0 - filter.p);
-    let nyquist_gain = filter.k / (1.0 + filter.p);
-    assert!((dc_gain - 0.85298).abs() < 1e-4, "DC gain {dc_gain}");
-    assert!(
-        (nyquist_gain - 0.39574).abs() < 1e-4,
-        "Nyquist gain {nyquist_gain}"
-    );
-    let low_output = measured_sine_gain(filter, 500.0);
-    let high_output = measured_sine_gain(filter, 4000.0);
-    assert!(
-        (low_output - 0.85132).abs() < 2e-4,
-        "500 Hz loop gain should be 0.85132, got {low_output}"
-    );
-    assert!(
-        (high_output - 0.76470).abs() < 2e-4,
-        "4 kHz loop gain should be 0.76470, got {high_output}"
-    );
+    for (frequency, expected) in [(125.0, 0.72474), (500.0, 0.85132), (4000.0, 0.76470)] {
+        let measured = measured_sine_gain(filter, frequency);
+        assert!(
+            (measured - expected).abs() < 5e-4,
+            "{frequency} Hz loop gain should be {expected}, got {measured}"
+        );
+    }
 
-    // Every line and sample rate: the design points equal
-    // room_acoustics::jot_feedback_gain, the documented home of the formula.
-    for sample_rate in [44_100.0f32, 48_000.0, 96_000.0] {
-        let mut fdn = FdnReverbStage::new();
-        fdn.compute_delays(sample_rate);
-        fdn.compute_damping(sample_rate, 2.0, 1.2);
-        for (index, filter) in fdn.damping.iter().enumerate() {
-            let delay_seconds = fdn.delays[index] as f32 / sample_rate;
-            let low_gain = damping_gain(filter, 500.0, sample_rate);
-            let high_gain = damping_gain(filter, 4000.0, sample_rate);
-            let expected_low = f64::from(room_acoustics::jot_feedback_gain(delay_seconds, 2.0));
-            let expected_high = f64::from(room_acoustics::jot_feedback_gain(delay_seconds, 1.2));
-            assert!(
-                (low_gain - expected_low).abs() < 1e-5,
-                "{sample_rate} Hz line {index}: 500 Hz gain {low_gain} vs {expected_low}"
-            );
-            assert!(
-                (high_gain - expected_high).abs() < 1e-5,
-                "{sample_rate} Hz line {index}: 4 kHz gain {high_gain} vs {expected_high}"
-            );
-            let peak_gain = filter.k / (1.0 - filter.p);
-            assert!(
-                (0.0..1.0).contains(&filter.p) && peak_gain < 1.0,
-                "{sample_rate} Hz line {index}: pole {} peak gain {peak_gain}",
-                filter.p
-            );
+    for rt60_bass in [1.0f32, 2.0] {
+        for sample_rate in [44_100.0f32, 48_000.0, 96_000.0] {
+            let mut fdn = FdnReverbStage::new();
+            fdn.compute_delays(sample_rate);
+            fdn.compute_damping(sample_rate, rt60_bass, 2.0, 1.2);
+            for (index, filter) in fdn.damping.iter().enumerate() {
+                let delay_seconds = fdn.delays[index] as f32 / sample_rate;
+                for (frequency, rt60) in [(125.0, rt60_bass), (500.0, 2.0), (4000.0, 1.2)] {
+                    let gain = damping_gain(filter, frequency, sample_rate);
+                    let expected =
+                        f64::from(room_acoustics::jot_feedback_gain(delay_seconds, rt60));
+                    assert!(
+                        (gain - expected).abs() < 1e-5,
+                        "{sample_rate} Hz line {index}, bass {rt60_bass} s: {frequency} Hz gain {gain} vs {expected}"
+                    );
+                }
+                let peak = peak_damping_gain(filter);
+                assert!(
+                    (0.0..1.0).contains(&filter.p) && peak < 1.0,
+                    "{sample_rate} Hz line {index}: pole {} peak gain {peak}",
+                    filter.p
+                );
+            }
         }
     }
 }
@@ -280,7 +285,9 @@ fn damping_filter_hits_jot_gain_at_500_hz_and_4_khz() {
 /// must still give a passive loop with the 500 Hz gain exact.
 /// - 10 s / 0.1 s asks for up to 48 dB per pass between 500 Hz and 4 kHz;
 ///   a one-pole spans at most ≈ 18 dB. The pole stops where DC decays at
-///   2 × the 500 Hz RT60 (g_dc = √g_low), so 4 kHz is under-damped, never over.
+///   2 × the 500 Hz RT60 (g_dc = √g_low), so 4 kHz is under-damped, never
+///   over; the shelf then brings 125 Hz back to the bass RT60 (here the
+///   500 Hz one), so the DC gain ends below that cap.
 /// - RT60_high ≥ RT60_low: no damping, p = 0 and k = g_low (flat).
 /// - Infinite or near-infinite RT60: loop gain capped at 0.9999, not 1.
 #[test]
@@ -289,21 +296,26 @@ fn damping_filter_stays_passive_when_targets_are_unreachable() {
         let mut fdn = FdnReverbStage::new();
         fdn.compute_delays(sample_rate);
 
-        fdn.compute_damping(sample_rate, 10.0, 0.1);
+        fdn.compute_damping(sample_rate, 10.0, 10.0, 0.1);
         for (index, filter) in fdn.damping.iter().enumerate() {
             let delay_seconds = fdn.delays[index] as f32 / sample_rate;
             let expected_low = f64::from(room_acoustics::jot_feedback_gain(delay_seconds, 10.0));
             let target_high = f64::from(room_acoustics::jot_feedback_gain(delay_seconds, 0.1));
             let low_gain = damping_gain(filter, 500.0, sample_rate);
             let high_gain = damping_gain(filter, 4000.0, sample_rate);
-            let peak_gain = f64::from(filter.k) / (1.0 - f64::from(filter.p));
+            let peak_gain = peak_damping_gain(filter);
+            let bass_gain = damping_gain(filter, 125.0, sample_rate);
             assert!(
                 (low_gain - expected_low).abs() < 1e-5,
                 "{sample_rate} Hz line {index}: 500 Hz gain {low_gain} vs {expected_low}"
             );
             assert!(
-                (peak_gain - expected_low.sqrt()).abs() < 1e-4,
-                "{sample_rate} Hz line {index}: DC gain {peak_gain} should sit at the cap {}",
+                (bass_gain - expected_low).abs() < 1e-5,
+                "{sample_rate} Hz line {index}: 125 Hz gain {bass_gain} vs {expected_low}"
+            );
+            assert!(
+                peak_gain <= expected_low.sqrt() + 1e-6,
+                "{sample_rate} Hz line {index}: peak gain {peak_gain} over the cap {}",
                 expected_low.sqrt()
             );
             assert!(
@@ -313,7 +325,7 @@ fn damping_filter_stays_passive_when_targets_are_unreachable() {
             assert!(filter.p < 1.0 && peak_gain < 1.0);
         }
 
-        fdn.compute_damping(sample_rate, 1.0, 2.0);
+        fdn.compute_damping(sample_rate, 1.0, 1.0, 2.0);
         for (index, filter) in fdn.damping.iter().enumerate() {
             let delay_seconds = fdn.delays[index] as f32 / sample_rate;
             assert_eq!(filter.p, 0.0, "line {index}: no HF damping requested");
@@ -323,9 +335,9 @@ fn damping_filter_stays_passive_when_targets_are_unreachable() {
         }
 
         for (rt60_low, rt60_high) in [(f32::INFINITY, f32::INFINITY), (1.0e6, 0.6e6)] {
-            fdn.compute_damping(sample_rate, rt60_low, rt60_high);
+            fdn.compute_damping(sample_rate, rt60_low, rt60_low, rt60_high);
             for filter in &fdn.damping {
-                let peak_gain = filter.k / (1.0 - filter.p);
+                let peak_gain = peak_damping_gain(filter);
                 assert!(
                     peak_gain < 1.0 && peak_gain > 0.9998,
                     "RT60 {rt60_low}: peak gain {peak_gain}"
@@ -395,6 +407,29 @@ fn measured_mid_band_rt60_matches_override() {
         (measured - 2.0).abs() < 0.2,
         "500 Hz band should decay with the 2.0 s override, got {measured:.3} s"
     );
+}
+
+/// The third band, end to end: with the bass set to decay in 1.0 s, the
+/// mids in 2.0 s and the highs in 1.2 s (a glass hall's shape), the 125 Hz
+/// octave of the real impulse response decays in 1.0 s and the 500 Hz
+/// octave still in 2.0 s, within 20 % and 10 %. LFOs frozen to isolate the
+/// filters.
+///
+/// Measured 1.16 s and 2.15 s. The gain at 125 Hz is pinned exactly
+/// (`damping_filter_hits_jot_gain_at_125_hz_500_hz_and_4_khz`); across the
+/// octave the filter's decay runs from 0.92 s at 88 Hz to 1.15 s at 177 Hz,
+/// as the shelf rises toward the mids, and a T20 fit follows the slow edge,
+/// as it does at 4 kHz (`measured_high_band_rt60_matches_hf_decay_ratio`);
+/// the method also reads the flat 2.0 s mids 7 % long.
+#[test]
+fn measured_bass_rt60_follows_the_bass_band() {
+    let mut fdn = without_modulation(stereo_stage(FdnConfig::default(), None));
+    fdn.compute_damping(SAMPLE_RATE, 1.0, 2.0, 1.2);
+    let response = impulse_response(&mut fdn, (2.0 * SAMPLE_RATE) as usize);
+    let bass = measured_rt60(&response, Some(125.0));
+    let mids = measured_rt60(&response, Some(500.0));
+    assert!((bass - 1.0).abs() < 0.2, "125 Hz band: {bass:.3} s");
+    assert!((mids - 2.0).abs() < 0.2, "500 Hz band: {mids:.3} s");
 }
 
 /// `FdnConfig::rt60_seconds` documents that "the 4 kHz decay is derived via

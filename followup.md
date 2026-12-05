@@ -30,10 +30,6 @@ Each plugs in through an existing contract (`PathResolver`, `PathEffect`,
 
 ## From the paper synthesis (`docs/paper-synthesis.md`)
 
-- **Three-band reverb decay** (Carpentier 2017, IRCAM Spat). The FDN damping
-  filter matches the decay time at 500 Hz and 4 kHz. A third band would let
-  bass decay differently, which matters for glass (bass-absorbing) against
-  stone.
 - **Early-to-late handoff.** The pre-delay comes from the mean free path or an
   explicit value; it is not matched to where the image-source reflections end.
 - **VBAP over a convex hull** (Choi 2012). Only relevant with height speakers;

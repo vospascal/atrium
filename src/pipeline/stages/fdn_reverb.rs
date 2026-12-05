@@ -1,8 +1,9 @@
 //! FDN (Feedback Delay Network) late reverb.
 //!
 //! Based on Jot & Chaigne (1991). 16 parallel delay lines coupled through a
-//! 16×16 Hadamard mixing matrix, with one-pole lowpass damping per line for
-//! frequency-dependent decay (highs fade faster than lows).
+//! 16×16 Hadamard mixing matrix, with damping per line for frequency-dependent
+//! decay in three bands: a one-pole low-pass for 500 Hz and 4 kHz and a low
+//! shelf for 125 Hz (`damping`).
 //!
 //! Chain order: Direct (0–3ms) → EarlyReflections (3–50ms) → FdnReverb (50ms+)
 
@@ -39,17 +40,19 @@ const PRE_DELAY_MAXIMUM_SECONDS: f32 = 0.250;
 ///
 /// Fully physics-based gain staging:
 /// - **Send**: d²/(d²+d_c²) per source (bounded reverberant energy fraction)
-/// - **Decay**: Sabine RT60 → Jot per-line damping gains, met at 500 Hz and 4 kHz
+/// - **Decay**: Sabine RT60 → Jot per-line damping gains, met at 125 Hz, 500 Hz
+///   and 4 kHz
 /// - **Output normalization**: derived from steady-state energy buildup of the
 ///   16-line feedback network (1/RMS over lines of the per-line white-noise
 ///   build-up), so the d/d_c send law directly controls perceived wet level
 ///   without an arbitrary wet knob.
 ///
-/// High-frequency decay is derived from per-wall material absorption
-/// coefficients via Sabine's equation at 500 Hz (low) and 4 kHz (high), and
-/// each line's damping filter is solved to hit both at those frequencies, so
-/// rooms with absorptive surfaces (carpet, acoustic tile) naturally produce
-/// faster HF decay than hard-walled rooms.
+/// The decay in each band is derived from per-wall material absorption
+/// coefficients via Sabine's equation at 125 Hz (bass), 500 Hz (low) and
+/// 4 kHz (high), and each line's damping filter is solved to hit all three,
+/// so rooms with absorptive surfaces (carpet, acoustic tile) naturally
+/// produce faster HF decay than hard-walled rooms, and glass walls, which
+/// absorb bass, a faster bass decay than stone.
 pub struct FdnReverbStage {
     /// Delay line buffers — dynamically sized to accommodate delays at any
     /// sample rate. At 48 kHz the buffer is 4096 samples; at 96 kHz it grows
@@ -99,7 +102,9 @@ pub struct FdnReverbStage {
 }
 
 /// Sabine RT60 band indices for FDN damping.
-/// Band 2 = 500 Hz (low-frequency reference), band 5 = 4 kHz (HF decay).
+/// Band 0 = 125 Hz (bass decay), band 2 = 500 Hz (low-frequency reference),
+/// band 5 = 4 kHz (HF decay).
+const RT60_BASS_BAND: usize = 0;
 const RT60_HIGH_BAND: usize = 5;
 
 impl Default for FdnReverbStage {
@@ -225,24 +230,26 @@ impl FdnReverbStage {
     /// Compute per-line one-pole damping filters for frequency-dependent decay,
     /// and derive structural output normalization from the loop gains.
     ///
-    /// Each line's filter meets the Jot per-pass gain of `rt60_low` at 500 Hz
-    /// and of `rt60_high` at 4 kHz, the frequencies the two RT60s describe
-    /// (Sabine bands 2 and 5, or override and override × `HF_DECAY_RATIO`);
-    /// see `DampingFilter::design` for the closed form and its edge cases.
+    /// Each line's filter meets the Jot per-pass gain of `rt60_bass` at
+    /// 125 Hz, of `rt60_low` at 500 Hz and of `rt60_high` at 4 kHz, the
+    /// frequencies the three RT60s describe (Sabine bands 0, 2 and 5, or, with
+    /// an override, the override times the materials' bass ratio, the
+    /// override, and the override × `HF_DECAY_RATIO`); see
+    /// `DampingFilter::design`.
     ///
     /// Output normalization divides out the network's steady-state energy
     /// build-up: per line the white-noise mean of 1/(1 − |H(e^{jω})|²) over
-    /// frequency (`DampingFilter::white_noise_energy_buildup`, exact for the
-    /// one-pole), RMS-averaged across lines (Hadamard is orthonormal, so lines
-    /// don't add coherently).
+    /// frequency (`DampingFilter::white_noise_energy_buildup`), RMS-averaged
+    /// across lines (Hadamard is orthonormal, so lines don't add coherently).
     ///
     /// Reference: Jot, "Digital Delay Networks for Designing Artificial Reverberators",
     /// AES 90th Convention (1991), §3.2; extended in Jot's PhD thesis (1992), Ch. 4.
-    fn compute_damping(&mut self, sample_rate: f32, rt60_low: f32, rt60_high: f32) {
+    fn compute_damping(&mut self, sample_rate: f32, rt60_bass: f32, rt60_low: f32, rt60_high: f32) {
         let mut sum_energy_buildup = 0.0f32;
 
         for (filter, &delay_samples) in self.damping.iter_mut().zip(self.delays.iter()) {
-            *filter = DampingFilter::design(delay_samples, sample_rate, rt60_low, rt60_high);
+            *filter =
+                DampingFilter::design(delay_samples, sample_rate, rt60_bass, rt60_low, rt60_high);
             sum_energy_buildup += filter.white_noise_energy_buildup();
         }
 
@@ -361,12 +368,28 @@ impl MixStage for FdnReverbStage {
             RT60_HIGH_BAND,
         );
 
+        let sabine_at = |band: usize| {
+            room_acoustics::sabine_rt60_at_band(
+                volume,
+                &wall_areas,
+                &ctx.environment.wall_materials,
+                &ctx.environment.atmosphere,
+                band,
+            )
+        };
+        let rt60_bass = sabine_at(RT60_BASS_BAND);
+
         // Explicit RT60 override (e.g. "atrium tuned to 3.5 s") bypasses the
         // geometry/material Sabine decay. HF decays a bit faster for a bright
-        // but non-sizzly tail. Guard against non-positive values.
-        let rt60_high = match self.rt60_override {
-            Some(rt60) if rt60 > 0.0 => rt60 * HF_DECAY_RATIO,
-            _ => rt60_high,
+        // but non-sizzly tail. The bass keeps the materials' own ratio to the
+        // mids, so glass walls still lose their bass faster than stone ones
+        // at any decay the designer sets. Guard against non-positive values.
+        let (rt60_bass, rt60_high) = match self.rt60_override {
+            Some(rt60) if rt60 > 0.0 => (
+                rt60 * rt60_bass / sabine_at(room_acoustics::MID_BAND_INDEX),
+                rt60 * HF_DECAY_RATIO,
+            ),
+            _ => (rt60_bass, rt60_high),
         };
 
         // Pre-delay: an explicit override (e.g. 20 ms) wins; otherwise the mean
@@ -384,7 +407,7 @@ impl MixStage for FdnReverbStage {
         self.send_hpf = (self.hpf_cutoff_hz > 0.0)
             .then(|| Biquad::highpass(self.hpf_cutoff_hz, ctx.sample_rate));
 
-        self.compute_damping(ctx.sample_rate, rt60_low, rt60_high);
+        self.compute_damping(ctx.sample_rate, rt60_bass, rt60_low, rt60_high);
         self.initialized = true;
     }
 
@@ -463,7 +486,7 @@ impl MixStage for FdnReverbStage {
         self.write_pos = 0;
         self.pre_delay_write_pos = 0;
         for d in &mut self.damping {
-            d.state = 0.0;
+            d.clear();
         }
         if let Some(hpf) = self.send_hpf.as_mut() {
             hpf.reset();
@@ -480,17 +503,8 @@ impl MixStage for FdnReverbStage {
 impl FdnReverbStage {
     /// Diagnostic snapshot of FDN internal state for pipeline analysis.
     pub fn diagnostics(&self) -> FdnDiagnostics {
-        let mut loop_gains = [0.0f32; NUM_LINES];
-        for i in 0..NUM_LINES {
-            // Effective loop gain per line: k / (1 - p) approximation at DC
-            let k = self.damping[i].k;
-            let p = self.damping[i].p;
-            loop_gains[i] = if (1.0 - p).abs() > f32::EPSILON {
-                k / (1.0 - p)
-            } else {
-                k
-            };
-        }
+        // Each line's loop gain at DC, one-pole and shelf together.
+        let loop_gains = self.damping.map(|filter| filter.gain(0.0) as f32);
         FdnDiagnostics {
             output_normalization: self.output_normalization,
             pre_delay_samples: self.pre_delay_samples,

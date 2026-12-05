@@ -116,7 +116,7 @@ fn parameter_sweep_reflectivity_and_hf_ratio() {
             let mut fdn = FdnReverbStage::new();
             fdn.compute_delays(sample_rate);
             fdn.compute_pre_delay(sample_rate, volume, surface_area, 343.42);
-            fdn.compute_damping(sample_rate, rt60_low, rt60_high);
+            fdn.compute_damping(sample_rate, rt60_low, rt60_low, rt60_high);
             fdn.initialized = true;
 
             // Feed a single impulse and measure the tail energy.
@@ -240,7 +240,7 @@ fn energy_breakdown_early_vs_late() {
             let mut fdn = FdnReverbStage::new();
             fdn.compute_delays(sample_rate);
             fdn.compute_pre_delay(sample_rate, volume, surface_area, 343.42);
-            fdn.compute_damping(sample_rate, rt60, rt60_high);
+            fdn.compute_damping(sample_rate, rt60, rt60, rt60_high);
             fdn.initialized = true;
 
             let frames = 48000; // 1 second

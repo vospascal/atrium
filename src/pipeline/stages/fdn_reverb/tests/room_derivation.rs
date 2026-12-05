@@ -203,3 +203,83 @@ fn pre_delay_clamped_minimum() {
         fdn.pre_delay_samples
     );
 }
+
+/// The FDN initialised in `environment`, with `rt60_override`.
+fn initialised(environment: &Environment, rt60_override: Option<f32>) -> FdnReverbStage {
+    let layout = SpeakerLayout::new(&[], None, 2);
+    let listener = Listener::new(environment.centre(), 0.0);
+    let mut fdn = FdnReverbStage::with_config(FdnConfig {
+        rt60_seconds: rt60_override,
+        ..FdnConfig::default()
+    });
+    fdn.init(&MixContext {
+        listener: &listener,
+        layout: &layout,
+        sample_rate: 48000.0,
+        channels: 2,
+        environment,
+        master_gain: 1.0,
+        render_channels: 2,
+        reverb_input: None,
+        measurement_mode: false,
+    });
+    fdn
+}
+
+/// The RT60 each line's filter gives at `frequency_hz`, from its per-pass
+/// gain: inverting Jot's 10^(−3·delay/RT60).
+fn line_rt60(fdn: &FdnReverbStage, line: usize, frequency_hz: f64) -> f64 {
+    let gain = fdn.damping[line].gain(std::f64::consts::TAU * frequency_hz / 48_000.0);
+    let delay_seconds = fdn.delays[line] as f64 / 48_000.0;
+    -3.0 * delay_seconds / gain.log10()
+}
+
+/// Glass walls absorb bass (α 0.35 at 125 Hz, 0.18 at 500 Hz) and stone
+/// does not (0.02, 0.03): in the atrium's 14 × 10 × 9 m box, glass walls
+/// and roof over a stone floor, every line's bass decays in Sabine's 125 Hz
+/// RT60 and its mids in the 500 Hz one, the bass the shorter; all stone,
+/// the bass is the longer. With the atrium's own 1.6 s override the mids
+/// take 1.6 s and the bass keeps the materials' ratio.
+#[test]
+fn glass_loses_its_bass_faster_than_stone() {
+    let (low, high) = (Vec3::ZERO, Vec3::new(14.0, 10.0, 9.0));
+    let mut glass = Environment::uniform(low, high, WallMaterial::glass());
+    glass.wall_materials[crate::pipeline::environment::FLOOR_WALL_INDEX] = WallMaterial::stone();
+    let stone = Environment::uniform(low, high, WallMaterial::stone());
+    let sabine = |environment: &Environment, band: usize| {
+        let (volume, _) = room_acoustics::room_geometry(environment.min, environment.max);
+        f64::from(room_acoustics::sabine_rt60_at_band(
+            volume,
+            &room_acoustics::wall_surface_areas(environment.min, environment.max),
+            &environment.wall_materials,
+            &environment.atmosphere,
+            band,
+        ))
+    };
+    for (environment, bass_shorter) in [(&glass, true), (&stone, false)] {
+        let bass = sabine(environment, RT60_BASS_BAND);
+        let mids = sabine(environment, room_acoustics::MID_BAND_INDEX);
+        assert_eq!(
+            bass < mids,
+            bass_shorter,
+            "Sabine: bass {bass:.2} s, mids {mids:.2} s"
+        );
+        eprintln!(
+            "Sabine: bass {bass:.3} s, mids {mids:.3} s, ratio {:.3}",
+            bass / mids
+        );
+        let fdn = initialised(environment, None);
+        let overridden = initialised(environment, Some(1.6));
+        for line in 0..NUM_LINES {
+            assert!((line_rt60(&fdn, line, 125.0) - bass).abs() < 1e-3 * bass);
+            assert!((line_rt60(&fdn, line, 500.0) - mids).abs() < 1e-3 * mids);
+            assert!((line_rt60(&overridden, line, 500.0) - 1.6).abs() < 2e-3);
+            let wanted_bass = 1.6 * bass / mids;
+            assert!(
+                (line_rt60(&overridden, line, 125.0) - wanted_bass).abs() < 2e-3 * wanted_bass,
+                "line {line}: bass {} s, wanted {wanted_bass} s",
+                line_rt60(&overridden, line, 125.0)
+            );
+        }
+    }
+}
