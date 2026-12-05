@@ -1,0 +1,4 @@
+[mcp_servers.serena]
+command = "/bin/sh"
+args = ["-c", 'export PATH="$PATH:$HOME/.local/bin"; exec serena "$@"', "serena", "start-mcp-server", "--context", "codex", "--project-from-cwd", "--open-web-dashboard", "false"]
+startup_timeout_sec = 60
