@@ -33,7 +33,9 @@ import androidx.compose.ui.unit.dp
 import atrium.engine.SceneFile
 import atrium.app.ink.InkField
 import atrium.app.ink.InkStyle
+import atrium.app.ui.PaperLevel
 import atrium.app.ui.PaperText
+import kotlin.math.roundToInt
 import atrium.app.session.Session
 import atrium.app.ui.Wordmark
 import atrium.app.ink.inksFor
@@ -108,6 +110,19 @@ internal fun NowPlaying(
                         }
                         Spacer(Modifier.width(40.dp))
                         PaperText("Next", AtriumType.Heading, weight = FontWeight.SemiBold, modifier = Modifier.clickable(role = Role.Button) { onStep(1) }.padding(12.dp))
+                    }
+                    // The listening volume, at hand under the transport while a scene plays: the same
+                    // one Settings has, so moving either moves both.
+                    if (playing) {
+                        Spacer(Modifier.height(20.dp))
+                        val volume = rememberListeningVolume(session)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            PaperText("Volume", AtriumType.Caption, AtriumTokens.current.textMuted, FontWeight.SemiBold)
+                            Spacer(Modifier.width(14.dp))
+                            PaperLevel(volume.level, onChange = volume::set, name = "Volume", modifier = Modifier.width(260.dp))
+                            Spacer(Modifier.width(14.dp))
+                            PaperText("${(volume.level * 100).roundToInt()} %", AtriumType.Caption, AtriumTokens.current.textMuted, modifier = Modifier.width(44.dp))
+                        }
                     }
                     Spacer(Modifier.height(28.dp))
                 }

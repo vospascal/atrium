@@ -39,7 +39,9 @@ It has two faces that share one running engine.
   heard; a sound with layers has a halo for each layer at its pin, and a small pin, joined to its
   own, for each layer placed apart. It frames the farthest pin with a third of its distance and a
   metre to spare, at least 3 m, so a room-sized scene fills it. Prev, Play and Next move through
-  the scenes.
+  the scenes. While a scene plays, the volume sits under them: the same listening volume as in
+  Settings (yours, so not saved in the scene and not undone), since the scene's levels are
+  calibrated dB SPL and only how loud you listen is yours to turn.
 - **Scenes** lists every scene in `scenes/` by name and its sounds. A mini player sits above the tabs.
 - **Settings** has the appearance (Auto, Light or Dark), the ink (Color or Monochrome), the
   output, head tracking, the volume, and the way into the editor. Head tracking is for

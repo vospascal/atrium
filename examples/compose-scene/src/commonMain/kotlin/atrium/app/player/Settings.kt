@@ -1,7 +1,5 @@
 package atrium.app.player
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 
 import atrium.app.ui.AtriumSpace
 
@@ -20,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -131,16 +128,9 @@ internal fun Settings(session: Session, look: Look, control: AgentControl?, onEd
         }
 
         Section("Volume")
-        // Once touched, the level shows what was set rather than the engine's
-        // report from up to a frame interval ago. Nothing else changes the
-        // volume, so the two only differ while the engine catches up.
-        var held by remember(session.engine) { mutableStateOf<Float?>(null) }
-        val volume = held ?: session.telemetry?.volume ?: 0f
-        PaperText("${(volume * 100).roundToInt()} %", AtriumType.BodyLarge, AtriumTokens.current.textMuted)
-        PaperLevel(volume, onChange = { level ->
-            held = level
-            session.setVolume(level)
-        }, name = "Volume", modifier = Modifier.fillMaxWidth())
+        val volume = rememberListeningVolume(session)
+        PaperText("${(volume.level * 100).roundToInt()} %", AtriumType.BodyLarge, AtriumTokens.current.textMuted)
+        PaperLevel(volume.level, onChange = volume::set, name = "Volume", modifier = Modifier.fillMaxWidth())
 
         Spacer(Modifier.height(24.dp))
         val peak = session.telemetry?.peaksDb?.maxOrNull()
