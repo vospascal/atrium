@@ -39,6 +39,10 @@ pub(super) struct HrtfSource {
     /// for some sources when the source count shares a factor with the
     /// interval — with 2 sources, source 1 would never update its direction.
     pub(super) update_counter: usize,
+    /// Whether the direct path has had its first lookup. Until then it holds
+    /// the response it was built with, which is no direction of its own, so
+    /// the first buffer looks up whatever the counter says and starts on it.
+    pub(super) looked_up: bool,
     /// Each ear's near-field correction of the direct path, out of the
     /// signal while the source is far.
     pub(super) near_field_left: EarFilter,
@@ -84,6 +88,7 @@ impl HrtfSource {
             // Stagger initial phases so at most one source recomputes its
             // HRTF filter per buffer (for source counts ≤ the interval).
             update_counter: source_idx % FILTER_UPDATE_INTERVAL,
+            looked_up: false,
             near_field_left: EarFilter::new(),
             near_field_right: EarFilter::new(),
         }

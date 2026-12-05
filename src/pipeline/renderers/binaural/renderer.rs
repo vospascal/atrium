@@ -215,9 +215,11 @@ impl Renderer for HrtfRenderer {
 
         // Update HRTF filter for the direct path only — reflections use cheap
         // stereo panning and don't need convolution.
-        let should_update = self.sources[source_idx]
-            .update_counter
-            .is_multiple_of(FILTER_UPDATE_INTERVAL);
+        let first_lookup = !self.sources[source_idx].looked_up;
+        let should_update = first_lookup
+            || self.sources[source_idx]
+                .update_counter
+                .is_multiple_of(FILTER_UPDATE_INTERVAL);
         if should_update {
             if let (Some(hrirs), Some(blended), Some(ear_blended)) =
                 (&self.hrirs, &mut self.blended, &mut self.ear_blended)
@@ -247,6 +249,20 @@ impl Renderer for HrtfRenderer {
                     hrirs.fill_for_ears([sx, sy, sz], ears, blended, ear_blended);
 
                     let hpath = &mut self.sources[source_idx].paths[pi];
+                    if first_lookup {
+                        // Nothing has been heard through the response it
+                        // was built with, so both slots start on this
+                        // direction: no crossfade from it, no glide.
+                        for slot in &mut hpath.conv {
+                            slot.left.set_response(&blended.left);
+                            slot.right.set_response(&blended.right);
+                        }
+                        hpath.xfade_remaining = 0;
+                        hpath.itd_left.start_at(blended.left_delay_samples);
+                        hpath.itd_right.start_at(blended.right_delay_samples);
+                        self.sources[source_idx].looked_up = true;
+                        continue;
+                    }
                     // Hand the stream to the other slot. It last ran several
                     // buffers ago, so its own overlap tail is stale: it takes
                     // over the outgoing slot's tail instead. Both slots then
@@ -611,6 +627,7 @@ impl Renderer for HrtfRenderer {
         self.equalisation_heard = None;
         for (source_idx, src) in self.sources.iter_mut().enumerate() {
             src.update_counter = source_idx % FILTER_UPDATE_INTERVAL;
+            src.looked_up = false;
             src.near_field_left.reset();
             src.near_field_right.reset();
             for path in &mut src.paths {

@@ -337,6 +337,39 @@ fn hard_left_source_reaches_left_ear_earlier_and_louder() {
     );
 }
 
+/// A source whose filter updates are staggered (every source after the
+/// first) is heard from its own direction in its first buffer, not through
+/// the left-hand response every source is built with until its turn.
+#[test]
+fn a_staggered_source_is_heard_from_its_direction_at_once() {
+    let scene = Scene::new();
+    let mut renderer = loaded_renderer(&scene);
+    renderer.sources[0].update_counter = 1;
+    renderer.sources[0].paths[0].prev_gain = 1.0;
+    let listener = Listener::new(Vec3::ZERO, 0.0);
+    let source_position = Vec3::new(0.0, -1.0, 0.0);
+    let paths = direct_path(&listener, source_position);
+    let mut signal = TestSignal {
+        sample_index: 0,
+        signal_at: noise,
+    };
+    let (block, _) = scene.render(
+        &mut renderer,
+        &mut signal,
+        &listener,
+        source_position,
+        &paths,
+        0.0,
+        512,
+    );
+    let (left, right) = split_channels(&block);
+    let ild = level_difference_db(&right, &left);
+    assert!(
+        ild > 9.0,
+        "a source due right is louder on the right from the first buffer, got {ild:.2} dB"
+    );
+}
+
 /// Straight ahead: both ears identical in level and time.
 #[test]
 fn source_straight_ahead_is_symmetric() {
@@ -559,8 +592,10 @@ fn crossfade_continues_across_buffers_shorter_than_a_block() {
         path.itd_left = ItdDelay::new(MINIMUM_DELAY_SAMPLES);
         path.itd_right = ItdDelay::new(MINIMUM_DELAY_SAMPLES);
     }
-    // Skip filter updates for the next calls (1 and 2 are not multiples of 4).
+    // Skip filter updates for the next calls (1 and 2 are not multiples of 4,
+    // and the source has had its first lookup).
     renderer.sources[0].update_counter = 1;
+    renderer.sources[0].looked_up = true;
 
     let listener = Listener::new(Vec3::ZERO, 0.0);
     let source_position = Vec3::new(0.0, 1.0, 0.0);

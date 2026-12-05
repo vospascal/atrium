@@ -107,6 +107,13 @@ impl ItdDelay {
             delay_samples.clamp(MINIMUM_DELAY_SAMPLES, MAXIMUM_DELAY_SAMPLES);
     }
 
+    /// Delay by `delay_samples` from now on, without a glide: for a line
+    /// that has carried nothing yet.
+    pub(super) fn start_at(&mut self, delay_samples: f32) {
+        self.set_target(delay_samples);
+        self.delay_samples = self.target_delay_samples;
+    }
+
     /// Write a sample and read it back, delayed.
     #[inline]
     pub(super) fn process(&mut self, input: f32) -> f32 {

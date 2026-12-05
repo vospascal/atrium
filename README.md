@@ -684,6 +684,12 @@ Decisions that look wrong and are right:
   1,420 onsets, never on the audio thread; each lookup is 1,418 triangle tests at worst, a
   blend of three 558-tap responses per ear, and allocates nothing
   (`tests/audio_thread_allocations.rs`).
+- **Every source looks up its direction on its first buffer, out of turn.** Lookups are
+  staggered so that at most one source of four refreshes its response in a buffer, and a
+  source's turn comes when its counter does. Until its first lookup it holds the response it
+  was built with, which is hard left, so sources after the first were heard from the left for
+  up to three buffers. The first lookup now ignores the counter and starts both slots and the
+  onsets on the direction with no crossfade, since nothing has been heard through the old one.
 
 Known gaps:
 
@@ -693,9 +699,6 @@ Known gaps:
   −10.8 dB from the nearest (at +15°).
 - **Nothing is measured below −40°.** A source there is blended between the lowest ring and a
   pole that is that ring's mean.
-- **A source's first buffers use the wrong direction.** Sources after the first start their
-  filter-update counter at their index, so for up to three buffers they play the initial
-  hard-left response before their first lookup. Not changed here.
 - **The onset is one number per ear.** Low frequencies of the shadowed ear arrive later than
   its first arrival; the delay carries only the first.
 - **One head for everyone**, as ever.
