@@ -24,11 +24,12 @@ turbulence_brightness: 0.10
 
 # Reference-matched spectral balance: very little low pressure, then a broad
 # close-textured wash concentrated around 4-16 kHz.
-low_gain: 0.02
+low_gain: 0.12
 body_gain: 0.55
 mid_gain: 1.05
 presence_gain: 2.25
 air_gain: 0.11
+rustle_gain: 0.17
 master_gain: 1.0
 
 reference_spl: 42.0

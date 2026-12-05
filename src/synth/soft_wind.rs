@@ -6,6 +6,42 @@
 //! `soft_wind` therefore keeps a persistent mid/upper texture and lets gusts
 //! open the high bands more than they change total gain.
 //!
+//! # Layers
+//!
+//! Anything generated has more than one layer. This has six, each a thing a
+//! soft breeze does, and each tuned against a measure of the reference
+//! (`analyse --compare "research papers/soft wind.mp3@0-28"`):
+//!
+//! - `low`: the rumble of the air, 35-110 Hz, flat across it as the
+//!   reference's third octaves are (40-125 Hz within 2 dB). Set by its
+//!   third-octave levels and its low subbands' M2 and M3 (the share of
+//!   envelope variance and its skew): the gust pushes it up and it flutters.
+//! - `body`: 260-1,350 Hz, the low-mid weight of the wind.
+//! - `mid`: 500-2,800 Hz, a persistent texture that brightens with gusts.
+//! - `presence`: 4-12 kHz, the broad wash that holds the centroid at the
+//!   reference's 5.9 kHz.
+//! - `air`: white noise above 4 kHz, the faint top.
+//! - `rustle`: sparse grains of 3-7 kHz noise, the grass and leaves a gust
+//!   sets off: few in a lull, many at a peak. Set by M3 and M4 (skew and
+//!   kurtosis) of the 4-10 kHz subbands: a steady noise layer there
+//!   measures Gaussian (kurtosis 3.0), the reference's up to 3.8, and its
+//!   high bands move together (C 0.4-0.5 between 6 and 9 kHz).
+//!
+//! One shared gust moves all of them (`gust`): a low-frequency body that
+//! swells and flutters, the low bands most, the bright ones least, rising
+//! quickly and falling slowly so every band's level is skewed positive. One
+//! gust moves everything, which is why the bands' envelopes correlate (C at
+//! one subband apart 0.26 in the reference, 0.13 with independent bands; the
+//! shared gust gives about 0.22). It runs on three time scales, because the
+//! reference's modulation is a mixture: slow swells (a few seconds; the low
+//! bands' level sd of 2.0 dB, broadband level L10-L90 of 2.6 dB), ruffles
+//! (0.5-4 Hz; the 0.5-2 Hz modulation power of 2.5-2.7 % of the envelope
+//! variance) and a flutter (2-12 Hz; in the reference the 58 Hz band's
+//! envelope variance sits mostly at 3-13 Hz, about three quarters of it,
+//! where a plain noise band of the same width has about half). The weather
+//! driver's own gust (rare, from the behaviour) and eddies stay on top, as
+//! before.
+//!
 //! Every control trajectory advances per audio sample. Graphics FPS and audio
 //! callback size cannot affect the generated signal.
 
@@ -18,8 +54,58 @@ use atrium_core::types::Vec3;
 use super::field_wind::WindDriver;
 use super::noise::{white_noise_density_scale, OnePoleHP, OnePoleLP, PinkNoiseFull, Rng};
 
-/// Its layers: low, body, mid, presence and air.
-const LAYERS: usize = 5;
+mod gust;
+mod rustle;
+
+use gust::SharedGust;
+use rustle::Rustle;
+
+/// Its layers: low, body, mid, presence, air and rustle.
+const LAYERS: usize = 6;
+
+/// The low layer's band. The reference's third octaves from 40 to 125 Hz sit
+/// within 2 dB of each other (about 35 dB under its overall level), so the
+/// layer is a flat rumble over that range, not the 100-280 Hz band it began
+/// as: a rumble below 100 Hz is what its low subbands (35-87 Hz) carry, and
+/// the part of the gust they follow.
+const LOW_HIGH_PASS_HZ: f32 = 35.0;
+const LOW_LOW_PASS_HZ: f32 = 110.0;
+
+/// How far the one shared gust moves each layer, in decibels between a lull
+/// and the strongest gust (the gust's level runs 0 to 1; the layer sits at
+/// its tuned gain at one half). The low bands move most: in the reference
+/// the 63 Hz octave's one-second level has a standard deviation of 2.0 dB,
+/// the 250 Hz-8 kHz octaves 0.8 to 1.3 dB.
+const GUST_DEPTH_DB: [[f32; 3]; 5] = [
+    [3.0, 3.0, 14.0],
+    [1.5, 2.0, 5.0],
+    [0.5, 1.6, 3.0],
+    [0.5, 2.0, 2.0],
+    [0.5, 2.0, 2.0],
+];
+
+/// Rustle grains per second in a lull and at the strongest gust, and the
+/// steepness with which the rate rises between them (the gust level raised
+/// to this power). Dense enough at the peak that the grains overlap and the
+/// layer's kurtosis stays at the reference's 3.8 for its sparsest band
+/// (9.4 kHz) instead of the 6 or more that a few strong grains give.
+const RUSTLE_LULL_RATE: f32 = 4.0;
+const RUSTLE_PEAK_RATE: f32 = 150.0;
+const RUSTLE_STEEPNESS: i32 = 3;
+
+/// The rate at which rustle grains arrive when the shared gust is at `gust`
+/// (`0..1`), per second. Steep: the grains at the peak are 25 times as many
+/// as in a lull (`0.1`: 4.1 a second, `0.9`: 110).
+fn rustle_rate(gust: f32) -> f32 {
+    RUSTLE_LULL_RATE + (RUSTLE_PEAK_RATE - RUSTLE_LULL_RATE) * gust.powi(RUSTLE_STEEPNESS)
+}
+
+/// How strong the average rustle grain is when the shared gust is at `gust`:
+/// a stronger gust shakes the leaves harder, so grains are both more
+/// frequent and louder at its peak.
+fn rustle_strength(gust: f32) -> f32 {
+    0.25 + 0.75 * gust * gust
+}
 
 /// A diffuse, bright soft-wind field with restrained level modulation.
 ///
@@ -56,6 +142,10 @@ pub struct SoftWindSource {
     air_lp: OnePoleLP,
     air_lp2: OnePoleLP,
 
+    /// The one gust every layer follows, and the rustle it sets off.
+    shared_gust: SharedGust,
+    rustle: Rustle,
+
     /// Hard instantaneous airflow bounds in metres/second.
     pub min_speed: f32,
     pub max_speed: f32,
@@ -70,7 +160,12 @@ pub struct SoftWindSource {
     pub mid_gain: f32,
     pub presence_gain: f32,
     pub air_gain: f32,
+    pub rustle_gain: f32,
     pub master_gain: f32,
+    /// How far the shared gust moves the layers, as a share of the tuned
+    /// depth in `GUST_DEPTH_DB`: 0 holds every layer steady, 1 is the tuned
+    /// depth.
+    pub shared_gust_depth: f32,
 
     /// Keeps the white air layer at its 48 kHz density per Hz.
     white_noise_scale: f32,
@@ -89,9 +184,9 @@ impl SoftWindSource {
         Self {
             driver,
             low_noise: PinkNoiseFull::new(seed.wrapping_add(1)),
-            low_hp: OnePoleHP::new(100.0, 48_000.0),
-            low_hp2: OnePoleHP::new(100.0, 48_000.0),
-            low_lp: OnePoleLP::new(280.0, 48_000.0),
+            low_hp: OnePoleHP::new(LOW_HIGH_PASS_HZ, 48_000.0),
+            low_hp2: OnePoleHP::new(LOW_HIGH_PASS_HZ, 48_000.0),
+            low_lp: OnePoleLP::new(LOW_LOW_PASS_HZ, 48_000.0),
             body_noise: PinkNoiseFull::new(seed.wrapping_add(3)),
             body_hp: OnePoleHP::new(260.0, 48_000.0),
             body_hp2: OnePoleHP::new(260.0, 48_000.0),
@@ -110,6 +205,8 @@ impl SoftWindSource {
             air_hp: OnePoleHP::new(4_000.0, 48_000.0),
             air_lp: OnePoleLP::new(10_000.0, 48_000.0),
             air_lp2: OnePoleLP::new(10_000.0, 48_000.0),
+            shared_gust: SharedGust::new(seed.wrapping_add(13)),
+            rustle: Rustle::new(seed.wrapping_add(17)),
             min_speed,
             max_speed,
             gust_strength: 0.25,
@@ -117,12 +214,14 @@ impl SoftWindSource {
             turbulence_depth: 0.35,
             gust_brightness: 0.18,
             turbulence_brightness: 0.10,
-            low_gain: 0.02,
+            low_gain: 0.12,
             body_gain: 0.55,
             mid_gain: 1.05,
             presence_gain: 2.25,
             air_gain: 0.11,
+            rustle_gain: 0.17,
             master_gain: 1.0,
+            shared_gust_depth: 1.0,
             white_noise_scale: 1.0,
             position,
             sample_rate_cached: 0.0,
@@ -175,9 +274,9 @@ impl SoftWindSource {
     }
 
     fn retune(&mut self, sample_rate: f32) {
-        self.low_hp.set_cutoff(100.0, sample_rate);
-        self.low_hp2.set_cutoff(100.0, sample_rate);
-        self.low_lp.set_cutoff(280.0, sample_rate);
+        self.low_hp.set_cutoff(LOW_HIGH_PASS_HZ, sample_rate);
+        self.low_hp2.set_cutoff(LOW_HIGH_PASS_HZ, sample_rate);
+        self.low_lp.set_cutoff(LOW_LOW_PASS_HZ, sample_rate);
         self.body_hp.set_cutoff(260.0, sample_rate);
         self.body_hp2.set_cutoff(260.0, sample_rate);
         self.body_lp.set_cutoff(1_350.0, sample_rate);
@@ -197,9 +296,11 @@ impl SoftWindSource {
         self.air_lp2
             .set_cutoff(10_000.0_f32.min(sample_rate * 0.45), sample_rate);
         self.white_noise_scale = white_noise_density_scale(sample_rate);
+        self.shared_gust.retune(sample_rate);
+        self.rustle.retune(sample_rate);
     }
 
-    /// Advance one sample: its five layers before the mix, and the level
+    /// Advance one sample: its six layers before the mix, and the level
     /// gain their sum is multiplied by after it (then the master gain).
     /// `None` while the air is still: nothing sounds and nothing is mixed.
     /// Always inlined, so `next_mixed` compiles to the one function it was.
@@ -258,12 +359,27 @@ impl SoftWindSource {
             ),
         );
 
+        // The one gust: every layer rises and falls with it, the low ones
+        // most, and it sets off the rustle.
+        let level = self.shared_gust.next();
+        let gust_gain = |layer: usize| {
+            let [swell, ruffle, flutter] = GUST_DEPTH_DB[layer];
+            let decibels = (swell * (level.swell - 0.5)
+                + ruffle * (level.ruffle - 0.5)
+                + flutter * (level.flutter - 0.5))
+                * self.shared_gust_depth;
+            10.0_f32.powf(decibels / 20.0)
+        };
+        let gust = 0.7 * level.swell + 0.3 * level.ruffle;
+        let rustle = self.rustle.next(rustle_rate(gust), rustle_strength(gust));
+
         let layers = [
-            self.low_gain * low,
-            self.body_gain * body * (0.94 + 0.06 * state.weather),
-            self.mid_gain * mid * (0.62 + 0.42 * brightness),
-            self.presence_gain * presence * (0.24 + 1.00 * brightness.powf(1.20)),
-            self.air_gain * air * (0.16 + 0.90 * brightness.powf(1.45)),
+            self.low_gain * low * gust_gain(0),
+            self.body_gain * body * (0.94 + 0.06 * state.weather) * gust_gain(1),
+            self.mid_gain * mid * (0.62 + 0.42 * brightness) * gust_gain(2),
+            self.presence_gain * presence * (0.24 + 1.00 * brightness.powf(1.20)) * gust_gain(3),
+            self.air_gain * air * (0.16 + 0.90 * brightness.powf(1.45)) * gust_gain(4),
+            self.rustle_gain * rustle,
         ];
 
         // The level floor stays high. These independent contributions are in
@@ -281,7 +397,7 @@ impl SoundSource for SoftWindSource {
         self.next_mixed(sample_rate, &mut LayerMix::untouched())
     }
 
-    /// Five layers, in this order: low, body, mid, presence and air.
+    /// Six layers, in this order: low, body, mid, presence, air and rustle.
     fn layer_count(&self) -> usize {
         LAYERS
     }

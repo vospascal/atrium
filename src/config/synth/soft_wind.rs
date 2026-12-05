@@ -31,6 +31,8 @@ pub(in crate::config) struct SoftWindSynthParams {
     pub mid_gain: Option<f32>,
     pub presence_gain: Option<f32>,
     pub air_gain: Option<f32>,
+    pub rustle_gain: Option<f32>,
+    pub shared_gust_depth: Option<f32>,
     pub master_gain: Option<f32>,
     pub seed: Option<u64>,
 }
@@ -102,6 +104,12 @@ impl SoftWindSynthParams {
         if let Some(value) = self.air_gain {
             generator.air_gain = value.max(0.0);
         }
+        if let Some(value) = self.rustle_gain {
+            generator.rustle_gain = value.max(0.0);
+        }
+        if let Some(value) = self.shared_gust_depth {
+            generator.shared_gust_depth = value.clamp(0.0, 2.0);
+        }
         if let Some(value) = self.master_gain {
             generator.master_gain = value.clamp(0.0, 2.0);
         }
@@ -110,4 +118,4 @@ impl SoftWindSynthParams {
 }
 
 /// The keys of the layers the generator hands over, in its order.
-pub(super) const LAYERS: &[&str] = &["low", "body", "mid", "presence", "air"];
+pub(super) const LAYERS: &[&str] = &["low", "body", "mid", "presence", "air", "rustle"];

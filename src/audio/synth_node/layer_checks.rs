@@ -54,7 +54,12 @@ fn focus_tone() -> FocusToneSource {
 /// layers; its fingerprint is of its first three seconds as made
 /// (2026-11-23). Rain v2's is of 2026-12-05, when its filters took their
 /// 48 kHz poles at every rate: the same filters at 48 kHz, worked out in
-/// another order, so the bits moved.
+/// another order, so the bits moved. The soft wind's is of 2026-12-05, when
+/// it took a rumble, a shared gust and a rustle layer (a sixth layer; the
+/// sound changed on purpose, see `goldens/soft-wind-only.json`). The
+/// river's is of 2026-12-05, when each layer took its own copy of the
+/// output filters: the same filters, summed after instead of before, so the
+/// bits moved (river-only stays within its golden's tolerance).
 pub(super) type Made = Box<dyn Fn() -> Box<dyn SoundSource>>;
 pub(super) fn layered() -> Vec<(&'static str, usize, u64, Made)> {
     let place = Vec3::ZERO;
@@ -67,8 +72,8 @@ pub(super) fn layered() -> Vec<(&'static str, usize, u64, Made)> {
         ),
         (
             "soft wind",
-            5,
-            0xcbe22b5076edd44c,
+            6,
+            0xc4896a194615459f,
             Box::new(move || Box::new(SoftWindSource::new(place, 1.0, 5.0, SEED))),
         ),
         (
@@ -104,7 +109,7 @@ pub(super) fn layered() -> Vec<(&'static str, usize, u64, Made)> {
         (
             "river",
             4,
-            0xfb6bc63427c97006,
+            0x182e9c17c492c090,
             Box::new(move || Box::new(RiverSource::new(place, 0.4, 1.2, SEED))),
         ),
         (
@@ -279,12 +284,14 @@ fn largest_step(samples: &[f32]) -> f32 {
 fn solo_and_mute_are_that_layer_and_do_not_click() {
     // Soloed: the presence layer alone is the output with every other muted.
     let soloed = render(&mut node(made_soft_wind(), &[(3, SOLO)]), 1.0);
-    let others_muted: Vec<(usize, LayerSetting)> =
-        [0, 1, 2, 4].iter().map(|&layer| (layer, MUTED)).collect();
+    let others_muted: Vec<(usize, LayerSetting)> = [0, 1, 2, 4, 5]
+        .iter()
+        .map(|&layer| (layer, MUTED))
+        .collect();
     let alone = render(&mut node(made_soft_wind(), &others_muted), 1.0);
     assert_eq!(soloed, alone, "a soloed layer is that layer alone");
     // Muted: the output is the untouched one less that layer.
-    let all_muted: Vec<(usize, LayerSetting)> = (0..5).map(|layer| (layer, MUTED)).collect();
+    let all_muted: Vec<(usize, LayerSetting)> = (0..6).map(|layer| (layer, MUTED)).collect();
     assert!(render(&mut node(made_soft_wind(), &all_muted), 1.0)
         .iter()
         .all(|&sample| sample == 0.0));

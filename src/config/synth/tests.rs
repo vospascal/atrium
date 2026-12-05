@@ -664,7 +664,7 @@ fn every_synth_names_the_layers_it_hands_over() {
         match kind {
             "focus_tone" => assert_eq!(shown, ["528 Hz", "264 Hz", "132 Hz"]),
             "binaural_beat" => assert_eq!(shown, ["left ear 108 Hz", "right ear 115 Hz"]),
-            "soft_wind" => assert_eq!(shown, ["low", "body", "mid", "presence", "air"]),
+            "soft_wind" => assert_eq!(shown, ["low", "body", "mid", "presence", "air", "rustle"]),
             "noise_colour" => assert_eq!(shown, ["deep", "bright"]),
             _ => {}
         }

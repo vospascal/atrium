@@ -43,9 +43,16 @@ fn entity() -> Entity {
     }
 }
 
-/// The soft wind from its preset, drawn from `seed`.
+/// The soft wind from its preset, drawn from `seed`, with its shared gust
+/// and rustle off. These tests check the lab's mechanics (loops, trims, the
+/// loudness match), and the matcher reads a level that swells over seconds
+/// 0.2 dB off (halves of the loop 0.3 dB apart) where the trim test's
+/// tolerance is 0.1 dB.
 fn soft_wind(seed: u64) -> SoftWindSource {
-    soft_wind_of(&entity(), seed).expect("the soft wind builds")
+    let mut wind = soft_wind_of(&entity(), seed).expect("the soft wind builds");
+    wind.shared_gust_depth = 0.0;
+    wind.rustle_gain = 0.0;
+    wind
 }
 
 /// `seconds` of `generator`, a copy of it played on from where it is.

@@ -221,3 +221,152 @@ fn parameters_are_clamped_and_routed() {
     wind.set_synth_param(SynthParam::MasterGain, 5.0);
     assert_eq!(wind.master_gain, 2.0);
 }
+
+/// `seconds` of the six stems of a soft wind at `sample_rate`, one vector
+/// per layer, as the engine reads them.
+fn render_stems(wind: &mut SoftWindSource, seconds: f32, sample_rate: f32) -> Vec<Vec<f32>> {
+    let mut mix = LayerMix::untouched();
+    let mut stems = [0.0_f32; MOST_LAYERS];
+    let mut layers = vec![Vec::new(); LAYERS];
+    for _ in 0..(seconds * sample_rate) as usize {
+        assert!(wind.next_stems(sample_rate, &mut mix, &mut stems));
+        for (layer, samples) in layers.iter_mut().enumerate() {
+            samples.push(stems[layer]);
+        }
+    }
+    layers
+}
+
+/// The mean square of each 50 ms window, after the first five seconds (the
+/// filters start from silence and the weather from an arbitrary point).
+fn window_powers(samples: &[f32], sample_rate: f32) -> Vec<f64> {
+    samples[(5.0 * sample_rate) as usize..]
+        .chunks_exact((0.05 * sample_rate) as usize)
+        .map(|window| {
+            window
+                .iter()
+                .map(|&value| (value as f64).powi(2))
+                .sum::<f64>()
+                / window.len() as f64
+        })
+        .collect()
+}
+
+fn correlation(first: &[f64], second: &[f64]) -> f64 {
+    let count = first.len() as f64;
+    let mean_first = first.iter().sum::<f64>() / count;
+    let mean_second = second.iter().sum::<f64>() / count;
+    let covariance: f64 = first
+        .iter()
+        .zip(second)
+        .map(|(a, b)| (a - mean_first) * (b - mean_second))
+        .sum();
+    let variance_first: f64 = first.iter().map(|a| (a - mean_first).powi(2)).sum();
+    let variance_second: f64 = second.iter().map(|b| (b - mean_second).powi(2)).sum();
+    covariance / (variance_first * variance_second).sqrt()
+}
+
+/// One gust moves everything: the 50 ms envelopes of the body and the
+/// presence layers, two independent noises, rise and fall together. With the
+/// shared gust off, and the weather driver's own gusts, eddies and brightness
+/// off too (they move every layer together as well), only the slow weather
+/// level is left, and the comparison is of how the levels change from one
+/// window to the next, which that slow level does not touch.
+#[test]
+fn layer_envelopes_correlate_under_the_shared_gust() {
+    let sample_rate = 16_000.0;
+    let correlate = |depth: f32| {
+        let mut wind = SoftWindSource::new(Vec3::ZERO, 3.0, 3.0, 21);
+        wind.shared_gust_depth = depth;
+        wind.set_behaviour(crate::synth::wind_behaviour::WindBehaviour {
+            rest: (1.0e6, 1.0e6),
+            events: Vec::new(),
+        });
+        wind.turbulence_depth = 0.0;
+        wind.gust_brightness = 0.0;
+        wind.turbulence_brightness = 0.0;
+        let layers = render_stems(&mut wind, 120.0, sample_rate);
+        // Compare the changes from one window to the next: the slow weather
+        // moves every layer's level together and would hide the rest.
+        let changes = |samples: &[f32]| -> Vec<f64> {
+            let powers = window_powers(samples, sample_rate);
+            powers.windows(2).map(|pair| pair[1] - pair[0]).collect()
+        };
+        correlation(&changes(&layers[1]), &changes(&layers[3]))
+    };
+    let shared = correlate(1.0);
+    let alone = correlate(0.0);
+    assert!(
+        shared > 0.4,
+        "correlation under the shared gust {shared:.2}"
+    );
+    assert!(
+        alone.abs() < 0.15,
+        "independent noises correlate {alone:.2}"
+    );
+}
+
+/// The low rumble is skewed positive: it spends most of the time low and the
+/// gust pushes it up (the reference's 35-87 Hz envelopes measure +0.2 to
+/// +0.25). The 50 ms level of a noise band 75 Hz wide is skewed a little by
+/// itself (skewness 0.84 measured); the gust adds to that (1.17).
+#[test]
+fn the_rumble_is_skewed_positive_under_the_gust() {
+    let skew = |depth: f32| {
+        let sample_rate = 8_000.0;
+        let mut wind = SoftWindSource::new(Vec3::ZERO, 3.0, 3.0, 22);
+        wind.shared_gust_depth = depth;
+        let layers = render_stems(&mut wind, 240.0, sample_rate);
+        let powers: Vec<f64> = window_powers(&layers[0], sample_rate)
+            .iter()
+            .map(|power| power.sqrt())
+            .collect();
+        let count = powers.len() as f64;
+        let mean = powers.iter().sum::<f64>() / count;
+        let variance = powers.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / count;
+        let third = powers.iter().map(|v| (v - mean).powi(3)).sum::<f64>() / count;
+        third / variance.powf(1.5)
+    };
+    let gusty = skew(1.0);
+    let steady = skew(0.0);
+    assert!(gusty > 0.3, "gusty skewness {gusty:.2}");
+    assert!(gusty > steady + 0.2, "gusty {gusty:.2}, steady {steady:.2}");
+}
+
+/// The sixth layer is the rustle, and the stems sum to the whole: one source
+/// read as stems, the other as a mix, make the same samples.
+#[test]
+fn six_layers_and_their_stems_sum_to_the_whole() {
+    let mut whole = SoftWindSource::new(Vec3::ZERO, 1.0, 6.0, 31);
+    let mut stemmed = whole.clone();
+    assert_eq!(whole.layer_count(), 6);
+    assert!(whole.layers_separable());
+    let mut mix = LayerMix::untouched();
+    let mut stems = [0.0_f32; MOST_LAYERS];
+    let mut rustle_heard = false;
+    for _ in 0..96_000 {
+        let expected = whole.next_sample(48_000.0);
+        assert!(stemmed.next_stems(48_000.0, &mut mix, &mut stems));
+        let sum: f32 = stems[..LAYERS].iter().sum();
+        assert!(
+            (sum - expected).abs() <= 1e-6 + 1e-5 * expected.abs(),
+            "{sum} against {expected}"
+        );
+        rustle_heard |= stems[5] != 0.0;
+    }
+    assert!(rustle_heard, "the rustle layer is silent");
+}
+
+/// A clone is the whole state: played on, it makes the samples the original
+/// makes, rustle grains and gust included.
+#[test]
+fn a_clone_plays_on_identically() {
+    let mut wind = SoftWindSource::new(Vec3::ZERO, 1.0, 6.0, 32);
+    for _ in 0..30_000 {
+        wind.next_sample(48_000.0);
+    }
+    let mut clone = wind.clone();
+    for _ in 0..96_000 {
+        assert_eq!(wind.next_sample(48_000.0), clone.next_sample(48_000.0));
+    }
+}

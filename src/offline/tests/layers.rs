@@ -67,6 +67,7 @@ fn layers_come_back_from_the_scene_file_and_render_the_same() {
             ("mid".to_string(), 0.0, false, true),
             ("presence".to_string(), -6.0, false, false),
             ("air".to_string(), 3.5, true, false),
+            ("rustle".to_string(), 0.0, false, false),
         ]
     );
 
@@ -104,6 +105,6 @@ fn an_unknown_layer_is_refused() {
     let refused = config.build().err().expect("refused").to_string();
     assert_eq!(
         refused,
-        "sound `soft-wind` has no layer `treble`; its layers are low, body, mid, presence, air"
+        "sound `soft-wind` has no layer `treble`; its layers are low, body, mid, presence, air, rustle"
     );
 }
