@@ -31,10 +31,8 @@ internal enum class InkLayer(
     val sway: Float = 0f,
     val confinement: Float = 1f,
     val core: Float = 1f,
-    val band: InkBand = InkBand.Full,
+    val band: InkBand,
 ) {
-    /** One still layer for scene covers: ink that stays where it was released. */
-    Cover(112, 1f, 1f, 1f, 0f, 2, 7f),
     Veil(68, 1.55f, .80f, .42f, -.22f, 3, 7f, band = InkBand.Low),
     Ribbon(104, 1.08f, 1f, .82f, .15f, 6, 3f, band = InkBand.High),
     SmokeVeil(68, 1.52f, .78f, .56f, -.24f, 3, 7f, sway = .26f, confinement = 1.35f, band = InkBand.Low),
@@ -57,9 +55,8 @@ private val SurroundAngles = FloatArray(SpringsPerPlume) { it * (2 * PI / Spring
  *
  * Each sounding source is a spring at the edge of the water, where its
  * direction leaves the listener: it releases ink in its color and pushes
- * water inward. Zen balances those springs at the listener. The layered modes
- * balance them at the perimeter, and their layers steer in different directions
- * so the listener sits within the flow. Louder sources release more ink and
+ * water inward. Outlets at the perimeter balance those springs, and the
+ * layers steer in different directions so the listener sits within the flow. Louder sources release more ink and
  * push harder, and moving sources stir eddies. When a source falls silent its
  * spring stops, the water comes to rest, and the remaining ink fades.
  *
@@ -80,11 +77,10 @@ internal class InkFluid(
     val listenerY: Float = rows / 2f,
     val reach: Float = max(columns, rows) * .72f,
     val detail: Int = 2,
-    private val layer: InkLayer = InkLayer.Cover,
+    private val layer: InkLayer,
 ) {
     private val cells = columns * rows
-    private val throughFlow = layer != InkLayer.Cover
-    private val outletRadius = max(DrainRadius, min(columns, rows) * .18f)
+    private val outletRadius = max(MinimumOutletRadius, min(columns, rows) * .18f)
 
     private var velocityX = FloatArray(cells)
     private var velocityY = FloatArray(cells)
@@ -137,13 +133,11 @@ internal class InkFluid(
         if (dt <= 0f) return
         clock += dt
         wanted.fill(0f)
-        var released = 0f
         var surroundWater = 0f
         for (slot in 0 until MaxPlumes) {
             val plume = plumes.getOrNull(slot)
             val extent = when {
                 plume == null || plume.strength <= 0f -> null
-                !throughFlow -> PlumeExtent.Point
                 else -> plume.extent
             }
             val firstSpring = slot * SpringsPerPlume
@@ -155,14 +149,10 @@ internal class InkFluid(
                 if (plume != null) easedBearing[slot] = plume.direction
             }
             if (plume == null || extent == null) continue
-            val bearing = if (!throughFlow) {
-                plume.direction
-            } else {
-                // Follow the shorter arc when motion crosses the angle seam.
-                val delta = plume.direction - easedBearing[slot]
-                easedBearing[slot] += atan2(sin(delta), cos(delta)) * min(1f, dt * 11f)
-                easedBearing[slot]
-            }
+            // Follow the shorter arc when motion crosses the angle seam.
+            val delta = plume.direction - easedBearing[slot]
+            easedBearing[slot] += atan2(sin(delta), cos(delta)) * min(1f, dt * 11f)
+            val bearing = easedBearing[slot]
             val angles = when (extent) {
                 PlumeExtent.Point -> null
                 PlumeExtent.Fan -> FanAngles
@@ -189,7 +179,6 @@ internal class InkFluid(
                 plumeWater += spring(firstSpring + part, slot + part * .41f, plume, angle, heading + layer.turn, 1f / parts, weight, dt)
             }
             when {
-                !throughFlow -> released += plumeWater
                 extent == PlumeExtent.Surround -> surroundWater += plumeWater
                 else -> {
                     val outletBearing = bearing + layer.turn
@@ -198,7 +187,6 @@ internal class InkFluid(
                 }
             }
         }
-        if (released > 0f) splatWanted(listenerX, listenerY, DrainRadius, -released)
         if (surroundWater > 0f) {
             // Four broad outlets keep the surround field balanced in every direction.
             val share = -surroundWater / 4f
@@ -240,13 +228,11 @@ internal class InkFluid(
         val beam = plume.beamHalfAngle
         val width = when {
             field -> 1.45f
-            throughFlow && beam != null -> .46f + .42f * (beam / (PI / 2).toFloat()).coerceIn(0f, 1f)
+            beam != null -> .46f + .42f * (beam / (PI / 2).toFloat()).coerceIn(0f, 1f)
             else -> 1f
         }
-        // Zen has one layer, so frequency balance shapes the same plume instead of splitting it.
-        val frequencyBalance = if (layer.band == InkBand.Full) plume.signal?.frequencyBalance ?: 0f else 0f
-        val radius = SpringRadius * (.6f + .6f * strength) * layer.width * width * (1f - .26f * frequencyBalance)
-        val jet = JetSpeed * (.4f + .6f * strength) * (1f + .12f * frequencyBalance) * when {
+        val radius = SpringRadius * (.6f + .6f * strength) * layer.width * width
+        val jet = JetSpeed * (.4f + .6f * strength) * when {
             surround -> .56f
             field -> .72f
             else -> 1f
@@ -262,15 +248,13 @@ internal class InkFluid(
         }
         lastSpringX[index] = springX
         lastSpringY[index] = springY
-        if (throughFlow) {
-            // Positions arrive in discrete telemetry frames. Keep momentum
-            // between updates so a moving source leaves a continuous wake.
-            val follow = min(1f, dt * 5.5f)
-            easedDragX[index] += (dragX - easedDragX[index]) * follow
-            easedDragY[index] += (dragY - easedDragY[index]) * follow
-            dragX = easedDragX[index]
-            dragY = easedDragY[index]
-        }
+        // Positions arrive in discrete telemetry frames. Keep momentum
+        // between updates so a moving source leaves a continuous wake.
+        val follow = min(1f, dt * 5.5f)
+        easedDragX[index] += (dragX - easedDragX[index]) * follow
+        easedDragY[index] += (dragY - easedDragY[index]) * follow
+        dragX = easedDragX[index]
+        dragY = easedDragY[index]
         val inwardX = -cos(heading) * jet
         val inwardY = -sin(heading) * jet
         splat(springX, springY, radius) { cell, weight ->
@@ -520,23 +504,15 @@ internal class InkFluid(
         return result
     }
 
-    /** A uniform fade in the layered modes. The original Zen also absorbs dye at its drain. */
+    /** A uniform fade. */
     private fun fadeDye(dt: Float) {
-        val fade = exp(-(if (throughFlow) ThroughFlowDissipation else Dissipation) * dt)
-        val drain2 = DrainRadius * DrainRadius
+        val fade = exp(-Dissipation * dt)
         val constant = LinearFade * dt
         for (y in 0 until dyeRows) for (x in 0 until dyeColumns) {
             val cell = y * dyeColumns + x
             val before = amount[cell]
             if (before <= 0f) continue
-            val absorbed = if (throughFlow) {
-                1f
-            } else {
-                val dx = (x + .5f) / detail - listenerX
-                val dy = (y + .5f) / detail - listenerY
-                exp(-Absorption * exp(-(dx * dx + dy * dy) / drain2) * dt)
-            }
-            val after = max(0f, before * fade * absorbed - constant)
+            val after = max(0f, before * fade - constant)
             val keep = after / before
             amount[cell] = after
             red[cell] *= keep
@@ -598,7 +574,7 @@ internal class InkFluid(
 
         private const val Inset = 2.5f
         private const val SpringRadius = 3.2f
-        private const val DrainRadius = 3.5f
+        private const val MinimumOutletRadius = 3.5f
         private const val DyeCore = .55f
         private const val JetSpeed = 12f
         private const val SpringFlow = 260f
@@ -608,10 +584,8 @@ internal class InkFluid(
         private const val Confinement = 7f
         private const val Damping = .2f
         private const val LinearDrag = .4f
-        private const val Dissipation = .08f
-        private const val ThroughFlowDissipation = .22f
+        private const val Dissipation = .22f
         private const val LinearFade = .004f
-        private const val Absorption = 3f
         private const val Opacity = 1.3f
         private const val PressureIterations = 30
 

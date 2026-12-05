@@ -37,7 +37,7 @@ import atrium.app.toPoint
 
 internal enum class PlumeExtent { Point, Fan, Surround }
 
-internal enum class InkBand { Full, Low, High }
+internal enum class InkBand { Low, High }
 
 internal enum class InkStyle(val layers: List<InkLayer>, val finish: InkFinish = InkFinish.Dye) {
     Layered(listOf(InkLayer.Veil, InkLayer.Ribbon)),
@@ -45,10 +45,7 @@ internal enum class InkStyle(val layers: List<InkLayer>, val finish: InkFinish =
 }
 
 /** The level and frequency balance of a plume from the current audio window. */
-internal data class PlumeSignal(val strength: Float, val lowShare: Float, val highShare: Float) {
-    /** Bass-heavy to treble-heavy, with midrange and balanced sounds in the middle. */
-    val frequencyBalance: Float get() = (highShare - lowShare).coerceIn(-1f, 1f)
-}
+internal data class PlumeSignal(val strength: Float, val lowShare: Float, val highShare: Float)
 
 /**
  * One sound drawn as ink: it flows toward the listener and becomes denser
@@ -85,7 +82,6 @@ internal data class Plume(
         if (strength <= 0f) return this
         val measured = signal ?: return this
         val bandShare = when (band) {
-            InkBand.Full -> return copy(strength = measured.strength)
             InkBand.Low -> measured.lowShare
             InkBand.High -> measured.highShare
         }
@@ -311,7 +307,7 @@ private class Water(
     listener: Offset,
     reach: Float,
     cellsAcross: Int,
-    val layer: InkLayer = InkLayer.Cover,
+    val layer: InkLayer,
     detail: Int = 2,
 ) {
     val cell = InkFluid.cellSize(size.width.toFloat(), size.height.toFloat(), cellsAcross)

@@ -130,7 +130,7 @@ class InkTest {
     }
 
     @Test
-    fun audioLevelAndFrequencyDriveEachZenMode() {
+    fun audioLevelAndFrequencyDriveEachInkStyle() {
         val sounds = scene(Position(10f, 0f, 0f))
         fun plume(level: Float, lowShare: Float, highShare: Float, gainDb: Float = 0f, muted: Boolean = false) = plumesFor(
             sounds, description(1, spl = 50f),
@@ -142,10 +142,6 @@ class InkTest {
         val mids = plume(1f, 0f, 0f)
         val quiet = plume(.2f, .95f, .02f)
         val distant = plume(1f, .95f, .02f, gainDb = -15f)
-        val zen = InkLayer.Cover.band
-        close(2f / 3f, low.forBand(zen).strength)
-        close(low.forBand(zen).strength, high.forBand(zen).strength)
-
         for (style in InkStyle.entries.filter { it.layers.size == 2 }) {
             val (wash, detail) = style.layers.map { it.band }
             assertTrue(low.forBand(wash).strength > low.forBand(detail).strength, "$style bass")

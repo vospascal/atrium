@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 class InkFluidTest {
     private val east = Plume(0f, 1f, Color.Blue)
 
-    private fun water() = InkFluid(64, 64, listenerX = 32f, listenerY = 32f, reach = 28f)
+    private fun water() = InkFluid(64, 64, listenerX = 32f, listenerY = 32f, reach = 28f, layer = InkLayer.Veil)
 
     private fun InkFluid.run(seconds: Float, plumes: (Float) -> List<Plume>) {
         var time = 0f
@@ -17,18 +17,6 @@ class InkFluidTest {
             step(plumes(time), 1f / 60)
             time += 1f / 60
         }
-    }
-
-    @Test
-    fun inkStartsAtTheSoundAndReachesTheListener() {
-        val water = water()
-        water.run(.5f) { listOf(east) }
-        val atSound = water.inkNear(32f + 28f, 32f, 6f)
-        val atListener = water.inkNear(32f, 32f, 5f)
-        assertTrue(atSound > 0f && atListener < atSound * .01f, "released at the sound first: sound $atSound, listener $atListener")
-        water.run(8f) { listOf(east) }
-        assertTrue(water.inkNear(32f, 32f, 6f) > .05f, "after a few seconds it has flowed in to the listener")
-        assertTrue(water.inkNear(32f - 18f, 32f, 8f) < water.inkNear(32f + 14f, 32f, 8f) * .1f, "and not past it to the far side")
     }
 
     @Test
@@ -46,16 +34,6 @@ class InkFluidTest {
         val loud = water().apply { run(3f) { listOf(east) } }
         val quiet = water().apply { run(3f) { listOf(east.copy(strength = .3f)) } }
         assertTrue(loud.totalInk() > quiet.totalInk() * 2f)
-    }
-
-    @Test
-    fun lowerFrequenciesWidenTheCoverPlumeAtTheSameLevel() {
-        val bass = east.copy(signal = PlumeSignal(1f, .94f, .01f)).forBand(InkLayer.Cover.band)
-        val treble = east.copy(signal = PlumeSignal(1f, .01f, .94f)).forBand(InkLayer.Cover.band)
-        val broad = water().apply { step(listOf(bass), 1f / 30f) }
-        val narrow = water().apply { step(listOf(treble), 1f / 30f) }
-        assertTrue(narrow.inkNear(60f, 32f, 1f) > 0f)
-        assertTrue(broad.inkNear(60f, 37f, 1f) > narrow.inkNear(60f, 37f, 1f))
     }
 
     @Test
@@ -101,7 +79,6 @@ class InkFluidTest {
         assertEquals(2, InkLayer.Ribbon.dyeDetail(860f, 104))
         assertEquals(6, InkLayer.Ribbon.dyeDetail(1727f, 104))
         assertEquals(3, InkLayer.Veil.dyeDetail(1727f, 68))
-        assertEquals(2, InkLayer.Cover.dyeDetail(1727f, 112))
     }
 
     /**
