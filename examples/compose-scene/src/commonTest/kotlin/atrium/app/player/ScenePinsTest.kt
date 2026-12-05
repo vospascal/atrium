@@ -41,4 +41,13 @@ class ScenePinsTest {
     fun monochromeTintsEveryPin() {
         assertEquals(setOf(Color.White), pinsFor(listOf(robin, calm), Color.White).map { it.plume.color }.toSet())
     }
+
+    /** The map's nodes: every pin it draws by name (not a layer's halo), a placed layer with its sound's name, and the listener. */
+    @Test
+    fun theMapNamesWhatItDraws() {
+        assertEquals(
+            listOf("Robin" to Point(3f, 4f), "Calm 2" to Point(-2f, 5f, 1f), "pings of Calm 2" to Point(-6f, 9f, 1f), "Listener" to Point(0f, 0f, 0f)),
+            pinNodes(pinsFor(listOf(robin, calm), null)),
+        )
+    }
 }

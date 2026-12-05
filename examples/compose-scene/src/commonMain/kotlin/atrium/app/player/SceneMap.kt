@@ -4,6 +4,19 @@ import atrium.app.ui.AtriumTokens
 import atrium.app.ui.AtriumType
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import atrium.app.ui.node
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -45,8 +58,18 @@ internal enum class PinKind {
     LayerHalo,
 }
 
-/** A pin on the map, relative to the listener (m); a placed layer's is joined to its sound's pin at [joinedTo]. */
-internal data class Pin(val name: String, val offset: Point, val plume: Plume, val kind: PinKind = PinKind.Sound, val joinedTo: Point? = null)
+/**
+ * A pin on the map, relative to the listener (m); a placed layer's is joined to its sound's pin at
+ * [joinedTo], and [of] is that sound's name.
+ */
+internal data class Pin(
+    val name: String,
+    val offset: Point,
+    val plume: Plume,
+    val kind: PinKind = PinKind.Sound,
+    val joinedTo: Point? = null,
+    val of: String? = null,
+)
 
 /**
  * The pins for [inks], each in its plume's colour or in [tint]. A sound drawn layer by layer
@@ -59,12 +82,27 @@ internal fun pinsFor(inks: List<SoundInk>, tint: Color?): List<Pin> = inks.flatM
     if (sound.layers.isEmpty()) return@flatMap listOf(Pin(sound.name, sound.offset, inked(sound.plume)))
     listOf(Pin(sound.name, sound.offset, inked(sound.plume), PinKind.Layered)) + sound.layers.map { layer ->
         if (layer.placed) {
-            Pin(layer.name, layer.offset, inked(layer.plume), PinKind.PlacedLayer, joinedTo = sound.offset)
+            Pin(layer.name, layer.offset, inked(layer.plume), PinKind.PlacedLayer, joinedTo = sound.offset, of = sound.name)
         } else {
             Pin(layer.name, sound.offset, inked(layer.plume), PinKind.LayerHalo)
         }
     }
 }
+
+/**
+ * What the map says as nodes, so a screen reader or an agent finds what it draws: each pin it draws
+ * (a layer's halo is not one) by name, a placed layer as "pings of Calm 2", and the listener, each
+ * with where it stands (m from the listener, raised to its height as it is drawn). As the editor's
+ * map does; these take no action, since the player's map selects nothing.
+ */
+internal fun pinNodes(pins: List<Pin>): List<Pair<String, Point>> =
+    pins.filter { it.kind != PinKind.LayerHalo }.map { pin ->
+        val name = pin.of?.let { "${pin.name} of $it" } ?: pin.name
+        name to Point(pin.offset.x, pin.offset.y, max(0f, pin.offset.z))
+    } + ("Listener" to Point(0f, 0f, 0f))
+
+/** The size of the node over each pin (dp): the least a pointer or a finger is asked to hit. */
+private val PinNodeSize = 28.dp
 
 /** How far the listener's facing wedge reaches (dp), and how wide it opens to each side. */
 private const val FacingReach = 56f
@@ -91,8 +129,10 @@ internal fun SceneMap(
     val text = rememberTextMeasurer()
     val pins = pinsFor(inks, tint)
     val half = mapHalfSide(pins)
+    var drawn by remember { mutableStateOf(Size.Zero) }
 
-    Canvas(modifier) {
+    Box(modifier.onSizeChanged { drawn = Size(it.width.toFloat(), it.height.toFloat()) }) {
+    Canvas(Modifier.matchParentSize()) {
         val projection = Projection(size, half * 2, half * 2)
         fun at(x: Float, y: Float, z: Float = 0f) = projection.project(Point(x + half, y + half, z))
 
@@ -182,6 +222,19 @@ internal fun SceneMap(
                 val gap = density * (if (small) 7f else 9f)
                 drawText(label, topLeft = Offset(if (leftward) height.x - gap - label.size.width else height.x + gap, height.y - label.size.height / 2f))
             }
+    }
+    if (drawn != Size.Zero) {
+        val projection = Projection(drawn, half * 2, half * 2)
+        val nodeHalf = with(LocalDensity.current) { PinNodeSize.toPx() / 2f }
+        pinNodes(pins).forEachIndexed { index, (name, point) ->
+            val at = projection.project(Point(point.x + half, point.y + half, point.z))
+            Box(
+                Modifier.offset { IntOffset((at.x - nodeHalf).roundToInt(), (at.y - nodeHalf).roundToInt()) }
+                    .size(PinNodeSize)
+                    .node(id = "player.pin.$index", name = name, kind = "pin"),
+            )
+        }
+    }
     }
 }
 
