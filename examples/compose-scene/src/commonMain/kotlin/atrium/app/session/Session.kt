@@ -12,9 +12,9 @@ import atrium.engine.EditHistory
 import atrium.engine.Engine
 import atrium.engine.EngineException
 import atrium.engine.HeadTracker
+import atrium.engine.ListeningSetup
 import atrium.engine.LoudnessMap
 import atrium.engine.Outcome
-import atrium.engine.Output
 import atrium.engine.Position
 import atrium.engine.Preset
 import atrium.engine.Probe
@@ -46,15 +46,17 @@ import atrium.app.SettingsStore
  * set to volume 0 as soon as it starts, for a run an agent drives while nobody listens.
  */
 @Stable
-internal class Session(private val store: SettingsStore, internal val silent: Boolean = false) {
+internal class Session(
+    store: SettingsStore,
+    internal val silent: Boolean = false,
+    private val makeEngine: EngineMaker = RealEngines,
+) {
     /** The scene asked for; a new request restarts even the same scene. */
     var request by mutableStateOf<PlayRequest?>(null)
         private set
     var engine by mutableStateOf<Engine?>(null)
         internal set
     var description by mutableStateOf<SceneDescription?>(null)
-        internal set
-    var outputs by mutableStateOf<List<Output>>(emptyList())
         internal set
     /** The newest frame; kept between frames so the screens never blank. */
     var telemetry by mutableStateOf<Telemetry?>(null)
@@ -70,13 +72,6 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
     /** Why the chosen tracker did not start; null while it runs or is off. */
     var headTrackingFailure by mutableStateOf<String?>(null)
         private set
-    /**
-     * The output last chosen in Settings. It belongs to this device and not to a scene, so it
-     * outlives a scene and a restart: every scene starts on it when it can be played here.
-     */
-    var chosenOutput by mutableStateOf(outputSaved(store.read(OutputKey)))
-        private set
-
     /** Whether the playing scene is paused: its clock, its plan and its weather stand still. */
     var paused by mutableStateOf(false)
         internal set
@@ -223,6 +218,18 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
     /** The generator lab, under the map; it builds in turn with every other build. */
     val lab = LabBench(building, gestures, { engine }) { if (paused) togglePause() }
 
+    /** How the person listens: the listening setups, the one chosen and where the sound goes. It is the person's, not the scene's. */
+    val output = OutputSettings(
+        store, building, { engine }, ::tell,
+        rebuilt = { running -> refresh(running) },
+        followTracker = { tracker -> if (tracker != headTracker) chooseHeadTracker(tracker) },
+    )
+
+    init {
+        // The chosen setup brings its head tracker: it is asked for from the first scene on.
+        headTracker = output.selected.headTracker
+    }
+
     private var requests = 0
 
     fun play(scene: SceneFile) {
@@ -242,6 +249,18 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
 
     fun stop() {
         request = null
+    }
+
+    /**
+     * Make the engine for [request], on the listening setup and receiver chosen: the scene is built once, on
+     * them, and not on its own speakers first and rebuilt after. Starting blocks while audio is decoded and the
+     * device opens, so this is called off the UI thread.
+     */
+    internal fun startEngine(request: PlayRequest): Engine {
+        val (setup, receiver) = output.forNextScene()
+        val started = makeEngine.make(request.scene, request.new, setup, receiver?.address)
+        output.started(started, setup, receiver)
+        return started
     }
 
     /** Whether [scene] is the one asked for: starting, playing, or failed to start. */
@@ -605,7 +624,6 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
             }
             if (engine !== running) return@launch
             refresh(running)
-            outputs = running.outputs()
         }
     }
 
@@ -703,8 +721,6 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
             if (engine !== running) return@launch
             refresh(running)
             weather = running.weather()
-            // A step that changed the place built the scene again, on the device as it is now.
-            outputs = running.outputs()
         }
     }
 
@@ -742,26 +758,13 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
         if (ids.isEmpty()) hearAlone(emptySet()) else hearingAlone = held.copy(ids = ids, mutedBefore = held.mutedBefore - soundId)
     }
 
-    /** Play on [output] from now on: the scene that plays, and every scene started after it. */
-    fun chooseOutput(output: Output) {
-        chosenOutput = output
-        store.write(OutputKey, output.saved())
-        tell(Command.OutputSelect(output))
-    }
-
-    /** Switch a scene that just started to the chosen output, when it can be played here. */
-    internal fun followChosenOutput() {
-        val chosen = chosenOutput?.takeIf { it in outputs } ?: return
-        tell(Command.OutputSelect(chosen))
-    }
-
     /** Let [tracker] turn the listener with the head, or switch it off with null. */
     fun chooseHeadTracker(tracker: HeadTracker?) {
         headTracker = tracker
         engine?.let(::followHeadTracker)
     }
 
-    /** Give [running] the chosen tracker. A failure is kept for Settings to show. */
+    /** Give [running] the chosen tracker. A failure is kept for the setup editor to show. */
     internal fun followHeadTracker(running: Engine) {
         headTrackingFailure = try {
             running.execute(Command.ListenerHeadTracker(headTracker))
@@ -769,69 +772,6 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
         } catch (refused: EngineException.HeadTracking) {
             refused.message
         }
-    }
-
-    /**
-     * How loud this device plays digital full scale, in dB SPL where you sit with the computer's volume at its
-     * top, or null for none. The engine raises the scene by its full scale less this, so its calibrated levels
-     * are heard at their level. It belongs to this device and not to a scene, so it outlives a scene and a
-     * restart, as [chosenOutput] does.
-     */
-    var calibration by mutableStateOf(store.read(CalibrationKey)?.toFloatOrNull())
-        private set
-
-    /** The AirPlay and Google Cast receivers on the network, found when Settings asks; no scene needs to play. */
-    val receivers = atrium.app.player.ReceiverSearch()
-
-    /** The receiver the playing scene was sent to, with the engine it was sent from: a new scene plays here again. */
-    private var sentTo by mutableStateOf<Pair<Engine, String>?>(null)
-
-    /** The address of the receiver the scene plays on, or null when it plays on this device. */
-    val playingOn: String? get() = sentTo?.takeIf { it.first === engine }?.second
-
-    /** The receiver being switched to, or "" for this device, while the switch is under way. */
-    var switchingTo by mutableStateOf<String?>(null)
-        private set
-
-    /** Why the last switch of receiver failed; null when it did not. */
-    var receiverFailure by mutableStateOf<String?>(null)
-        private set
-
-    /**
-     * Play the scene on the receiver at [address] (as the receiver list gives it) instead of this device, or
-     * with null here again. The engine pairs with the receiver and builds the scene again in stereo, which
-     * takes a moment, so this runs off the UI thread. The receiver's own volume is left as it is.
-     */
-    fun playOn(address: String?) {
-        val running = engine ?: return
-        if (address == playingOn || switchingTo != null) return
-        switchingTo = address ?: ""
-        building.launch {
-            receiverFailure = try {
-                running.execute(Command.OutputReceiver(address))
-                sentTo = address?.let { running to it }
-                null
-            } catch (failure: EngineException) {
-                failure.message
-            }
-            switchingTo = null
-            if (engine !== running) return@launch
-            refresh(running)
-            outputs = running.outputs()
-            followCalibration()
-        }
-    }
-
-    /** Say this device plays full scale at [fullScaleDbSpl] dB SPL, or with null take the calibration away. */
-    fun chooseCalibration(fullScaleDbSpl: Float?) {
-        calibration = fullScaleDbSpl
-        store.write(CalibrationKey, fullScaleDbSpl?.toString() ?: "")
-        tell(Command.OutputCalibration(fullScaleDbSpl))
-    }
-
-    /** Give a scene that just started the device's calibration: its full scale is its own, so the gain is worked out again. */
-    internal fun followCalibration() {
-        calibration?.let { tell(Command.OutputCalibration(it)) }
     }
 
     /** Set the master volume, 0 to 1. It is the listener's own, like a mute: not saved, not undone. */
@@ -907,5 +847,15 @@ internal const val PresetDirectory = "sources"
 /** Where the environments a scene can play in are, relative to the working directory, like the scenes. */
 internal const val EnvironmentDirectory = "environments"
 
-private const val OutputKey = "output"
-private const val CalibrationKey = "calibration"
+/**
+ * How an engine is made for a scene on a listening setup, sent to the receiver at [playOn] (null: this
+ * computer): the real one, or in a test one that only notes what it was asked for.
+ */
+internal fun interface EngineMaker {
+    fun make(scene: SceneFile, new: NewScene?, setup: ListeningSetup, playOn: String?): Engine
+}
+
+/** The engine of the Rust crate: a scene file's own, or an empty scene of a kind. */
+private val RealEngines = EngineMaker { scene, new, setup, playOn ->
+    if (new == null) Engine(scene.path, setup, playOn) else Engine.newScene(new.kind, setup, playOn)
+}

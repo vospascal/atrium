@@ -143,11 +143,12 @@ internal fun SaveAsDialog(scene: SceneFile, session: Session, onDone: () -> Unit
 /**
  * A button in a tool bar: a label in a thin frame. [strong] fills it, for the
  * one action a bar or a dialog is for. [name] is what anything reading the window calls it
- * where the label is a symbol or carries one ("❚❚  Pause", "−"). [hint] is said beside it when the
+ * where the label is a symbol or carries one ("❚❚  Pause", "−"). [id] is the one a script
+ * comes back to. [hint] is said beside it when the
  * pointer rests on it: what it would do, or when it is not [enabled] why not (see [Hint]).
  */
 @Composable
-internal fun ToolButton(label: String, strong: Boolean = false, enabled: Boolean = true, name: String? = null, hint: String? = null, onClick: () -> Unit) {
+internal fun ToolButton(label: String, strong: Boolean = false, enabled: Boolean = true, name: String? = null, hint: String? = null, id: String? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(AtriumShape.Control)
     val ink = if (enabled) AtriumTokens.current.text else AtriumTokens.current.textDisabled
     Hint(hint) {
@@ -155,7 +156,7 @@ internal fun ToolButton(label: String, strong: Boolean = false, enabled: Boolean
             Modifier.border(1.dp, ink, shape)
                 .background(if (strong && enabled) AtriumTokens.current.controlFill else AtriumTokens.current.surface, shape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .node(name = name)
+                .node(id = id, name = name)
                 .hinted(hint)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {

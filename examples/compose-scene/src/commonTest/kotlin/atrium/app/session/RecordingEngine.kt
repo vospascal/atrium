@@ -30,6 +30,9 @@ internal class RecordingEngine(var scene: SceneDescription) : Engine(NoHandle) {
     val calls = mutableListOf<Pair<Command, String?>>()
     var refusal: EngineException? = null
 
+    /** Why the receiver asked for when the engine was made did not answer, as [receiverFailure] says it; null when it did. */
+    var unanswered: String? = null
+
     /** The reason a command cannot run now, or null when it can: set by a test to draw a control disabled. */
     var unavailable: (Command) -> String? = { null }
 
@@ -63,6 +66,8 @@ internal class RecordingEngine(var scene: SceneDescription) : Engine(NoHandle) {
     override fun unsaved() = calls.isNotEmpty()
 
     override fun scene() = scene
+
+    override fun receiverFailure(): String? = unanswered
 
     override fun weather(): atrium.engine.Weather? = null
 

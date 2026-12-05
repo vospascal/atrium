@@ -15,13 +15,13 @@ cargo run --release -p atrium-cli -- play --ui scenes/nature.yaml        # with 
 
 `--headphones` plays any scene binaurally on two channels, whatever speakers the scene
 names. There is one file per scene, not a second one for headphones. In the app the same
-choice is Settings → Output, and it is remembered.
+choice is a listening setup with the Headphones output (Settings → Room setup, chosen in Settings → Now playing), and it is remembered.
 
 Scenes are calibrated in dB SPL, so a quiet one plays 60–70 dB under full scale: with the
 computer's volume at its top, say how loud the device plays full scale with `--full-scale`
 (about 80 for a laptop's speakers, 100 for headphones) and each sound is heard at its real
 level; what the device cannot play that loud is held under full scale. In the app it is
-Settings → Calibration, and it is remembered.
+Settings → Room setup → the setup's Calibration, and it is remembered with the setup.
 
 ```sh
 cargo run --release -p atrium-cli -- play --full-scale 80 scenes/meadow-birds.yaml   # on a laptop's speakers
@@ -41,8 +41,16 @@ Dolby Digital carries, mono to 5.1. `play --receiver <name>` plays a scene on an
 input in stereo, and on an Apple TV in the scene's own speaker layout (5.1, quad as 4.0, stereo)
 as live Dolby Digital, about six seconds behind. An Apple TV is paired once with `pair <name>`
 (type the PIN it shows); the pairing is kept in `~/Library/Application Support/Atrium/pairings`.
-Stream from a release build: a debug build encodes too slowly. `--json` gives one object per
+The encoder is optimised in every build, so the app streams too. `--json` gives one object per
 receiver; `crates/stream/README.md` has the plan.
+
+In the app, Settings → Now playing has two choices. **Listening setup** is how it should sound:
+headphones, or speakers in your room (stereo, 2.1, quad or 5.1, placed by hand) with a renderer
+and a calibration. You make and edit setups in Settings → Room setup. **Play on** is where the sound goes:
+this computer or a receiver. Every scene plays on them. A receiver that takes stereo only asks
+before casting a larger setup as its front pair. An Apple TV asks for the PIN it shows the
+first time you pick it. In a setup's editor, Test speaker plays a short bird call from that
+speaker alone (a soft low pulse from the subwoofer).
 
 ```sh
 cargo run --release -p atrium-cli -- receivers
@@ -107,7 +115,7 @@ The wisp scene is the harder test: it flies around and overhead, so turn your
 head to follow it and it should stay where it is in the world.
 
 The app in `examples/compose-scene` has the same choices under
-Settings → Head tracking, and switches them while a scene plays.
+Settings → Room setup → a headphones setup → Head tracking, and switches them while a scene plays.
 
 ### AirPods setup
 

@@ -140,7 +140,7 @@ internal class ControlChannel(private val handler: UiControl, private val firstP
         if (buildingStandby) return
         buildingStandby = true
         builder.launch {
-            val built = runCatching { Engine.newScene(SceneKind.LISTENING) }
+            val built = runCatching { Engine.newScene(SceneKind.LISTENING, null, null) }
             SwingUtilities.invokeLater {
                 buildingStandby = false
                 val engine = built.getOrNull()

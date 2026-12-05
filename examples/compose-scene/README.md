@@ -7,7 +7,10 @@ involved and no WebSocket is used.
 
 It has two faces that share one running engine.
 
-**The player** has three tabs:
+**The player** has three tabs: **Home**, **Scenes** and **Settings**. The Settings tab has its own pages: **Now
+playing** (Play on, the listening setup, the volume), **Room setup**, **Appearance** and **Tools**. In a window
+720 dp wide or more they are a sidebar beside the page open. In the narrow player window the two choices come
+first and a list opens the other three, each with a way back.
 
 - **Home** is the scene now playing. The ink shows it as ink in water: each sound is a spring at
   the edge where it lies, releasing ink in its scene color, and you are the rings at the centre.
@@ -39,26 +42,27 @@ It has two faces that share one running engine.
   heard; a sound with layers has a halo for each layer at its pin, and a small pin, joined to its
   own, for each layer placed apart. It frames the farthest pin with a third of its distance and a
   metre to spare, at least 3 m, so a room-sized scene fills it. Prev, Play and Next move through
-  the scenes. While a scene plays, the volume sits under them: the same listening volume as in
-  Settings (yours, so not saved in the scene and not undone), since the scene's levels are
-  calibrated dB SPL and only how loud you listen is yours to turn.
+  the scenes. While a scene plays, the listening volume sits under them with the peak (yours, so not
+  saved in the scene and not undone), since the scene's levels are calibrated dB SPL and only how loud
+  you listen is yours to turn.
 - **Scenes** lists every scene in `scenes/` by name and its sounds. A mini player sits above the tabs.
-- **Settings** has the appearance (Auto, Light or Dark), the ink (Color or Monochrome), the
-  receivers, the output, the calibration, head tracking, the volume, and the way into the editor. The
-  calibration says how loud this output plays full scale with the computer's volume at its top
+- **Settings → Now playing** (the top of the narrow Settings tab) has a line saying what plays ("5.1 surround ·
+  Automatic", or "Stereo (cast) · DBAP" when the sound goes to a receiver that takes a pair), two dropdown cards,
+  **Play on** and **Listening setup** (see **Listening setups** below), and while a scene plays the volume and
+  the loudest peak. The cards are there with nothing playing, too.
+- **Room setup** is the listening setups (below). **Appearance** has the theme (System, Light or Dark) and the
+  scene ink (Color or Monochrome). **Tools** has **Open editor ↗** and, where the platform has a control
+  channel, **Agent control** with "Listening on 127.0.0.1:port" while it is on. Head tracking and calibration
+  belong to a listening setup and are chosen in its editor: head tracking is for headphones (the listener
+  turns with your head, so the place stays where it is). On macOS it offers Sony headphones (WH/WF-1000XM5
+  or XM6, started by the app), AirPods and any tracker that sends OpenTrack UDP to port 4242. The setup in use brings its
+  tracker with it, and the editor says whether head movement is arriving. The 3D map draws where you face as
+  a wedge at the centre that turns with your head, with a line along its bottom edge giving the status and
+  the compass bearing you face; on a headphone output that line also says when head tracking is off.
+  The calibration says how loud the output plays full scale with the computer's volume at its top
   (Laptop speakers 80 dB SPL, Headphones 100, or a slider from 60 to 120): the scene's levels are
-  calibrated dB SPL, so without it a laptop plays a quiet scene unheard. It belongs to the device,
-  so it is remembered across scenes and restarts, and every scene that starts is told it again.
-  Receivers lists, on a press, the AirPlay and Google Cast receivers on the network (it listens for
-  3 s, with or without a scene playing): each with its protocol, model and address, the layouts it
-  can be sent (5.1, 4.1, 2.0) and why, a music input or a video input. Sending to one comes next. Head tracking is for
-  headphones: the listener turns with your head, so the place stays where it is. On macOS it
-  offers Sony headphones (WH/WF-1000XM5 or XM6, started by the app) and any tracker that sends
-  OpenTrack UDP to port 4242. The choice holds across scenes until the app closes. Settings says
-  whether head movement is arriving, and the 3D map draws where you face as a wedge at the
-  centre that turns with your head, with a line along its bottom edge giving the status and
-  the compass bearing you face. On a headphone output that line also says when head tracking
-  is off. `run.md` has the headphone setup the Sony bridge needs.
+  calibrated dB SPL, so without it a laptop plays a quiet scene unheard. `run.md` has the headphone setup
+  the Sony bridge needs.
 
 The player is light or dark as chosen; Auto follows the system. Appearance and ink are remembered
 between launches: in Java preferences (`atrium/app`) on desktop, in `NSUserDefaults` on iOS. The ink is one transparent layer with
@@ -66,7 +70,7 @@ the same paint in both. Only the surface, text, controls and listener rings chan
 draws every plume in the opposite of the surface, black on white or white on black. It gets its
 depth from tone instead of hue.
 
-**The editor** is opened from Settings, with or without a scene playing. Without one it lists the
+**The editor** is opened from Tools, with or without a scene playing. Without one it lists the
 scenes to open; Open… (⌘O) in its top bar switches to another scene at any time, and asks first
 when the one open has changes that are not saved. Under the list, **New scene** asks only the
 kind and starts an empty one: **Nature** starts in the meadow, **Listening session** in the dry
@@ -338,6 +342,73 @@ it: "Layer place · pings", "Layer colour · pings"; a whole drag of a layer is 
 with the scene. When the engine refuses a place (all 16 of the scene's layer voices are in use, or
 the sound's layers cannot be told apart) the inspector says so in plain words and nothing changes.
 
+## Listening setups
+
+A scene says what is heard; how it is heard is yours, and the same for every scene. So the app keeps
+**listening setups**, by name, and two choices apart from them. The engine owns the rules (which renderer can
+draw which output mode, what a receiver carries, what makes a setup valid: `rendererRefusal`, `receiverCarries`,
+`setupCheck`, `automaticRenderer`); the app words them and never decides them.
+
+- **A setup** is the engine's `ListeningSetup`: a name, an **output mode** (Headphones, Stereo, 2.1, Quad, 5.1 or
+  Scene's own), a **renderer** (Automatic by default), the **room** and **seat** (shared by every layout in it), a
+  **placement** of the speakers for each layout that was placed by hand, a **calibration** and a **head tracker**. A
+  first start has **Headphones** and **Desk** (a stereo pair in a 2.5 × 2 × 2.4 m room).
+- **Play on** is where the sound goes: **This computer**, or a receiver found on the network (opening the card
+  looks for them). It is chosen apart from the setup, and neither reaches into the other. A receiver that is an
+  Apple TV and not paired asks for its PIN there, in a dialog (`pairReceiverStart`, `pairReceiverFinish`), and
+  is chosen once it is paired. A receiver that plays stereo only (an AirPlay music input), for a setup with more than two
+  channels, asks first: "Denon plays stereo only. Cast Living room in stereo?" with **Cast in stereo** and **Cancel**.
+  The setup is never changed: it is sent whole and the engine casts its front pair, which the line under the
+  title says ("Stereo (cast) · DBAP"). Choosing a larger setup while such a receiver is chosen asks the same.
+- **Choosing** while a scene plays sends `Command.OutputListen(setup, playOn)` off the UI thread (it builds the
+  scene again, and on a receiver it pairs and opens a stream: seconds), the cards say "Switching…", and a
+  refusal is written under them in the engine's words. With nothing playing, a choice is only kept, for the next scene.
+  Afterwards the app tells the engine the setup's calibration again (a new scene has its own full scale) and the session
+  follows the setup's head tracker.
+- **Room setup** lists the setups: name, what it is ("Room speakers · 5.1 · In use"), **Edit**, and a ⋯ menu with
+  **Rename**, **Duplicate** and **Delete**. Delete is not offered for the setup in use and the menu says why in words
+  ("Desk is in use: choose another setup first."). **New setup** asks headphones or room speakers and a name, then opens
+  the editor. Nothing is kept until Save.
+- **The editor** has, in order: **← Back to setups** and the name; **Sound** (the output mode as cards, the renderer as chips
+  with the ones that cannot draw this mode greyed and the engine's reason written under the chips, head tracking
+  for headphones only, and **Calibration**, folded away); **Room** (width, depth, height, seat from the left wall,
+  seat from the front wall) for speakers; **Speaker positions** (a floor plan with the speakers and the seat to
+  drag, and a panel for the one pressed with **Bearing (°)**, **Distance (m)** and **Test speaker**). There are no
+  layout tabs: the output mode chooses the layout, and moving a speaker writes that layout's placement alone.
+  The footer is **Default setup** (this layout's speakers at the standard's places), **Discard changes** and
+  **Save setup**, which is not offered until something changed. For the setup in use Save plays it at once.
+- **Where it is kept.** The setups are one string in the settings store (`listening.setups`), the chosen one's name
+  another (`listening.setup`), and the receiver's address and name (`listening.playon`, `listening.playon.name`). The
+  text format is our own (`SetupCodec.kt`, header `atrium listening setups 1`) and not the engine's record, so that a
+  newer engine with another field cannot make the saved ones unreadable. Text that is not ours gives the defaults, a
+  block that makes no sense is left out and the others stay. The keys of the first version (`output.*`) are not read and
+  are left in the preferences.
+- **A scene starts on the chosen setup.** `Session.startEngine` hands the setup and the receiver to the engine's
+  constructor (`Engine(scenePath, setup, playOn)`, `Engine.newScene(kind, setup, playOn)`), so the scene is built once.
+  A test gives the session an `EngineMaker` to see what was asked for. A receiver that did not answer is played on this
+  computer by the engine; `engine.receiverFailure()` says why, the app shows it and keeps the choice.
+
+**Decisions that look wrong and are right.**
+
+- *Save of the setup in use plays it first.* The setup that plays is sent to the engine before it is kept, and the
+  engine's refusal (a speaker outside the room, on the seat) is shown in the editor and nothing is kept. Any other
+  setup is judged in Kotlin only (`setupRefusal`: a name no other setup has, then the engine's own `setupCheck`), because
+  asking the engine would rebuild a scene that is not on it.
+- *The test sound waits for Save and for the setup in use.* A speaker moved and not saved cannot be heard where it is
+  drawn, because the engine plays what it was given, and only the setup that plays has its speakers to play from. The
+  button says which: "Choose this setup in Settings → Now playing to hear each speaker", "Save to hear the speakers where you put them".
+- *Positions are per layout, the room is not.* Switching 5.1 to stereo and back finds each layout's speakers where they were
+  put; a layout never placed stands at the standard's places and writes nothing until a speaker moves. Moving the room's walls
+  or the seat holds every layout's speakers inside the room.
+- *A room size on its way to a number does not move anything.* "" and "0" are typed on the way to 0.8; only a size in
+  0.5 to 100 m takes the speakers in to the walls.
+- *A name is the identity.* Save replaces the setup it was opened from, so renaming one does not leave the old name; two
+  setups cannot share a name; the one in use is remembered by name and keeps being the one in use when it is renamed.
+- *A renderer that cannot draw the mode stays in the list, greyed.* The reason is also written under the chips so a person
+  without a pointer reads it; changing the mode to one that cannot draw the renderer falls back to Automatic.
+- *Cast in stereo changes what is sent, not the setup.* The app does not make a stereo copy of a 5.1 setup: the engine narrows it.
+- *The test sound runs on the UI thread, a switch does not.* The test is a queued command; choosing rebuilds the scene.
+
 ## How the app changes the engine
 
 There is one way: `engine.execute(Command.X(…))`, or `engine.executeMerged(Command.X(…), gesture)`
@@ -502,7 +573,7 @@ desktop only (the iOS app has no switch and no `ui.*`). An agent reaches it thro
 
 - `--control <port>` as a program argument (`./gradlew run --args="--control 0"`), or
 - `ATRIUM_CONTROL_PORT=<port>` in the environment, or
-- Settings → **Agent control**, which shows the port while it is on.
+- Tools → **Agent control**, which shows the port while it is on.
 
 `0` picks a free port. The app prints `Control channel: 127.0.0.1:<port>` to standard error, and
 `cargo run --release -p atrium-cli -- send --port <port> '{"method":"ui.inspect"}'` is a client.
@@ -554,12 +625,27 @@ the app says them as nodes too, over the pixels and taking no press (`MapNodes` 
 - **Layers**: each folder (`layers.folder.<path>`, "Weather folder"), sound (`layers.row.<id>`, "Rain")
   and layer (`layers.row.<id>/<key>`, "hiss of Rain") is a `row` that says whether it is `selected` and
   `muted`; its ear is a switch ("Mute Rain", `layers.ear.<id>`) and its triangle a button ("Fold Rain").
+- **The Settings tab's pages**: `settings.listening|room-setup|appearance|tools` (in a wide window the sidebar's tabs,
+  `selected`; in the narrow one the list's rows, without `listening`, whose choices are the list's top), and
+  `page.back` is "← Settings". Appearance:
+  `appearance.theme.auto|light|dark`, `appearance.ink.color|monochrome`. Tools: `tools.editor`, `tools.agent`, `tools.agent.port`.
+- **Settings → Now playing's choices**: `output.line` (what plays), `output.playon` and `output.setup` (the cards, named
+  "Play on: This computer"), their menu rows `output.playon.here`, `output.playon.<address>`, `output.playon.look`,
+  `output.playon.note`, `output.setup.<name>`, `output.note` (a refusal), the stereo question `output.ask.question|confirm|cancel`
+  and the pairing dialog `output.pair.pin|finish|again|cancel|failure`.
+- **Room setup**: `setups.new`, and for each setup `setups.row.<name>` (`selected` is in use), `setups.summary.<name>`,
+  `setups.edit.<name>`, `setups.more.<name>` and in its menu `setups.rename|duplicate|delete.<name>` (a disabled one carries
+  its reason as `detail`); dialogs `setups.new.*`, `setups.rename.*` and `setups.delete-ask.*`. The editor is `setup.editor`
+  with `.back`, `.name`, `.mode.<mode>`, `.renderer.<renderer>` (a greyed one carries its reason as `detail`), `.tracker.*`,
+  `.calibration` and `.calibration.<off|laptop|headphones>`, `.room.width|depth|height|seat-left|seat-front` (fields; their text
+  is `detail`), `.speaker.<channel>` and `.seat` (pins: a click presses, a drag moves), `.bearing`, `.distance`, `.readout`,
+  `.test`, `.test-note`, `.default`, `.discard`, `.save` and `.failure`.
 - **Parts of the window** with ids `ui.inspect` can be limited to: `panel.topbar`, `panel.layers`,
   `panel.library`, `panel.history`, `panel.inspector`, `panel.bottom`, `map` in the editor, and `panel.palette`
   while the command palette is open (its field `palette.field`, "Command", and each action a button
   `palette.action.<id>`, named by its label and shortcut, "Save (⌘S)", so no name is a top bar button's;
   the highlighted row is `selected`, and a disabled one carries its reason as `detail`);
-  `panel.home`, `panel.scenes`, `panel.settings` in the player. Every screen is `screen.player` or
+  `panel.home`, `panel.scenes`, `panel.room-setup`, `panel.appearance`, `panel.tools` (and `panel.settings` for a phone's list) in the player. Every screen is `screen.player` or
   `screen.editor`.
 - Inspector sliders are `slider` nodes named after their label ("Level", "Wind from") whose `value`
   is in the numbers the label shows, with a set-progress action; chips say whether they are `selected`.
@@ -577,7 +663,7 @@ theme, the app is drawn **offscreen** by an `ImageComposeScene` over the same en
 (`control/Picture.kt`) without touching the window. That picture has the engine's state, the layout,
 the ink setting and the mode (player or editor) of the window, in the theme asked for; it does **not**
 have what a screen keeps for itself: the player's tab, the editor's selected sound and left-panel tab, an
-open dialog; these start at their defaults (a screenshot of Settings at 900 × 600 shows Home).
+open dialog; these start at their defaults (a screenshot of Room setup at 900 × 600 shows Now playing).
 
 **How a click or a key is sent.** As **AWT events given to Skiko's heavyweight canvas inside the window's
 layer**, which is where Compose Desktop's own mouse and key listeners are (Skiko forwards
@@ -588,6 +674,14 @@ have focus. Nothing uses a node's semantic click action, since that skips the hi
 is whether Compose consumed it. After any input the handler draws three frames before it answers.
 
 ## Known gaps
+
+- **The setup editor is built against fakes only.** Its tests drive the floor plan with synthetic pointer events
+  over a recording engine; nothing was played on a speaker or a receiver, and no Apple TV was paired from
+  it. The test sound, choosing a receiver and the pairing flow are untried against the real engine and hardware, and
+  the dropdown menus were exercised only in a scene drawn without a window. A speaker's and the seat's height are kept
+  from the standard and not editable. The editor has no undo; Discard changes is the way back. The saved setups live in
+  this device's preferences and are not shared between devices. Google Cast receivers are listed and greyed: sending to
+  them is not built.
 
 - **The Mixer's gaps.** No Alt-click reset on the fader (the engine does not know the level a preset
   came with). No horizontal scroll bar under many strips (a trackpad or Shift and the wheel scrolls

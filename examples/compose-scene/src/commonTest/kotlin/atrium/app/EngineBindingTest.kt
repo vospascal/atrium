@@ -13,7 +13,7 @@ import kotlin.test.assertFailsWith
 class EngineBindingTest {
     @Test
     fun aMissingSceneIsATypedErrorAndStartsNoAudio() {
-        val error = assertFailsWith<EngineException.Scene> { Engine("scenes/does-not-exist.yaml") }
+        val error = assertFailsWith<EngineException.Scene> { Engine("scenes/does-not-exist.yaml", null, null) }
         assertContains(error.message.orEmpty(), "does-not-exist")
     }
 
@@ -22,7 +22,7 @@ class EngineBindingTest {
         assertFailsWith<EngineException.Scene> { listScenes("no/such/directory") }
     }
 
-    /** Settings draws one chip per tracker, so a tracker listed twice would show twice. */
+    /** The setup editor draws one chip per tracker, so a tracker listed twice would show twice. */
     @Test
     fun eachHeadTrackerOnOfferIsListedOnce() {
         val offered = headTrackers()

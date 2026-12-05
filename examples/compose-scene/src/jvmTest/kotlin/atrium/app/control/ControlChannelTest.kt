@@ -28,7 +28,7 @@ class ControlChannelTest {
     @Test
     fun uiRequestsReachTheHandlerOverTheSocket() = AppFixture().use { fixture ->
         val channel = ControlChannel(fixture.control)
-        val engine = Engine.newScene(SceneKind.LISTENING)
+        val engine = Engine.newScene(SceneKind.LISTENING, null, null)
         try {
             channel.attach(engine)
             channel.turn(true)
@@ -56,8 +56,8 @@ class ControlChannelTest {
     @Test
     fun theChannelFollowsTheEngineOnTheSamePort() = AppFixture().use { fixture ->
         val channel = ControlChannel(fixture.control)
-        val first = Engine.newScene(SceneKind.LISTENING)
-        val second = Engine.newScene(SceneKind.NATURE)
+        val first = Engine.newScene(SceneKind.LISTENING, null, null)
+        val second = Engine.newScene(SceneKind.NATURE, null, null)
         try {
             channel.attach(first)
             channel.turn(true)

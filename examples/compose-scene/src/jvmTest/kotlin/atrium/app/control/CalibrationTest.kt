@@ -6,58 +6,72 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Settings' calibration: how loud this output plays full scale, so a scene is heard at its real level. */
+/**
+ * A setup's calibration: how loud its output plays full scale, so a scene is heard at its real level. It is the
+ * setup's, chosen in the editor under Calibration (folded away until asked for) and applied with the setup.
+ */
 class CalibrationTest {
-    /** The player's Settings tab, with the meadow playing. */
-    private fun inSettings(block: (AppFixture) -> Unit) = AppFixture().use { fixture ->
-        fixture.app.editing = false
-        val tab = fixture.inspect().first { it.name == "Settings" && it.role == "tab" }
-        fixture.ask("ui.click", """{"x":${tab.rect.centreX},"y":${tab.rect.centreY}}""")
+    /** The editor of the setup in use (Desk, which the meadow plays on), tall enough that all of it is drawn. */
+    private fun inEditor(block: (AppFixture) -> Unit) = AppFixture(heightDp = 2600).use { fixture ->
+        val output = fixture.app.session.output
+        output.choose(output.setups[1])
+        fixture.until("desk playing") { output.playing?.name == "Desk" && !output.switching }
+        fixture.engine.calls.clear()
+        fixture.openPage("room-setup")
+        fixture.press("setups.edit.Desk")
+        fixture.press("setup.editor.calibration")
         block(fixture)
     }
 
-    private fun AppFixture.click(name: String) {
-        val node = inspect("panel.settings").first { it.name == name }
-        ask("ui.click", """{"x":${node.rect.centreX},"y":${node.rect.centreY}}""")
-    }
-
-    private fun AppFixture.calibrations() = engine.calls.map { it.first }.filterIsInstance<Command.OutputCalibration>()
+    private fun AppFixture.calibrations() = sent<Command.OutputCalibration>()
 
     @Test
-    fun offUntilChosenAndNoSliderMeanwhile() = inSettings { fixture ->
-        val nodes = fixture.inspect("panel.settings")
-        assertTrue(nodes.any { it.name == "Off" && it.state.selected == true }, "off at first")
-        assertTrue(nodes.none { it.role == "slider" && it.name == "Full scale" })
-        assertNull(fixture.app.session.calibration)
+    fun offUntilChosenAndNoSliderMeanwhile() = inEditor { fixture ->
+        assertEquals(true, fixture.node("setup.editor.calibration.off").state.selected, "off at first")
+        assertTrue(fixture.inspect().none { it.role == "slider" && it.name == "Full scale" })
+        assertNull(fixture.app.session.output.calibration)
     }
 
-    /** Laptop speakers say 80 dB SPL to the engine, keep it for the next scene and the next start, and show the slider. */
+    /** Laptop speakers say 80 dB SPL: the slider appears, Save plays the setup with it, and the engine is told it again after the build. */
     @Test
-    fun aPresetTellsTheEngineAndIsKept() = inSettings { fixture ->
-        fixture.click("Laptop speakers")
+    fun aPresetIsTheSetupsAndSaveTellsTheEngine() = inEditor { fixture ->
+        fixture.press("setup.editor.calibration.laptop")
+        assertEquals(80.0, fixture.inspect().single { it.role == "slider" && it.name == "Full scale" }.state.value)
+        assertTrue(fixture.inspect().any { it.name == "Full scale is 80 dB SPL" })
+        assertEquals("Calibration: 80 dB SPL", fixture.said("setup.editor.calibration"))
+        assertNull(fixture.app.session.output.calibration, "kept only by Save")
+
+        fixture.press("setup.editor.save")
+        fixture.until("the engine told") { fixture.calibrations().isNotEmpty() }
         assertEquals(80f, fixture.calibrations().last().fullScaleDbSpl)
-        assertEquals(80f, fixture.app.session.calibration)
-        val slider = fixture.inspect("panel.settings").single { it.role == "slider" && it.name == "Full scale" }
-        assertEquals(80.0, slider.state.value)
-        assertTrue(fixture.inspect("panel.settings").any { it.name == "Full scale is 80 dB SPL" })
+        assertEquals(80f, fixture.sent<Command.OutputListen>().last().setup?.calibration, "it travels with the setup")
+        assertEquals(80f, fixture.app.session.output.calibration)
 
-        fixture.app.session.followCalibration()
+        fixture.app.session.output.followSetup()
         assertEquals(80f, fixture.calibrations().last().fullScaleDbSpl, "a scene that starts is told again")
+    }
 
-        fixture.click("Off")
-        assertNull(fixture.calibrations().last().fullScaleDbSpl)
+    @Test
+    fun choosingASetupWithoutOneClearsTheEnginesCalibration() = inEditor { fixture ->
+        fixture.press("setup.editor.calibration.laptop")
+        fixture.press("setup.editor.save")
+        fixture.until("kept") { fixture.app.session.output.calibration == 80f }
+        fixture.until("told") { fixture.calibrations().isNotEmpty() }
+        val output = fixture.app.session.output
+        output.choose(output.setups[0])
+        fixture.until("headphones playing") { output.playing?.name == "Headphones" && !output.switching }
+        fixture.until("told none") { fixture.calibrations().last().fullScaleDbSpl == null }
         val before = fixture.calibrations().size
-        fixture.app.session.followCalibration()
+        output.followSetup()
         assertEquals(before, fixture.calibrations().size, "with none, a new scene is told nothing")
     }
 
     /** The slider sets whole decibels: a click three quarters along 60 to 120 is 105. */
     @Test
-    fun theSliderSetsWholeDecibels() = inSettings { fixture ->
-        fixture.click("Headphones")
-        val slider = fixture.inspect("panel.settings").single { it.role == "slider" && it.name == "Full scale" }
+    fun theSliderSetsWholeDecibels() = inEditor { fixture ->
+        fixture.press("setup.editor.calibration.headphones")
+        val slider = fixture.inspect().single { it.role == "slider" && it.name == "Full scale" }
         fixture.ask("ui.click", """{"x":${slider.rect.x + slider.rect.width * .75},"y":${slider.rect.centreY}}""")
-        val set = fixture.calibrations().last().fullScaleDbSpl ?: error("a calibration")
-        assertEquals(105f, set)
+        assertEquals("Calibration: 105 dB SPL", fixture.said("setup.editor.calibration"))
     }
 }

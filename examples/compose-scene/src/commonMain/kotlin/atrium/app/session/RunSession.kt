@@ -5,7 +5,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameMillis
 import atrium.engine.Document
 import atrium.app.AgentControl
-import atrium.engine.Engine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -31,10 +30,7 @@ internal fun RunSession(session: Session, control: AgentControl?) {
         // not be abandoned half-way, or the started engine would play on
         // until garbage collection; so it always completes and is closed below.
         val started = withContext(Dispatchers.Default + NonCancellable) {
-            runCatching {
-                val new = request.new
-                if (new == null) Engine(request.scene.path) else Engine.newScene(new.kind)
-            }
+            runCatching { session.startEngine(request) }
         }
         val running = started.getOrElse { failure ->
             session.failure = failure.message ?: failure.toString()
@@ -51,13 +47,11 @@ internal fun RunSession(session: Session, control: AgentControl?) {
             session.history = running.history(Document.SCENE)
             session.resetTransport()
             session.description = running.scene()
-            session.outputs = running.outputs()
             session.engine = running
             if (session.silent) session.setVolume(0f)
             control?.attach(running)
             session.status = "Playing ${request.scene.title}"
-            session.followChosenOutput()
-            session.followCalibration()
+            session.output.followSetup()
             // The engine that played before has closed by now and let go of the
             // tracker's port, so this one can take it.
             if (session.headTracker != null) session.followHeadTracker(running)
@@ -94,7 +88,8 @@ internal fun RunSession(session: Session, control: AgentControl?) {
             session.planned = emptyList()
             session.probe = null
             session.history = null
-            session.outputs = emptyList()
+            session.output.playing = null
+            session.output.playingOn = null
             session.telemetry = null
             running.close()
         }

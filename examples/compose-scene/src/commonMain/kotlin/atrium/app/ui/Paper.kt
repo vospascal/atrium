@@ -114,11 +114,12 @@ internal fun Wordmark() = PaperText("ATRIUM", AtriumType.Wordmark, weight = Font
 
 /**
  * A choice chip: filled when [selected]. Anything reading the window gets [label] as its name,
- * or [name] where the label alone would not tell it from another chip's. A chip that is not
- * [enabled] is drawn in the disabled colours and says why in [hint] (see [Hint]).
+ * or [name] where the label alone would not tell it from another chip's, and the id [id] where a
+ * script is to come back to it. A chip that is not [enabled] is drawn in the disabled colours and says
+ * why in [hint] (see [Hint]).
  */
 @Composable
-internal fun Chip(label: String, selected: Boolean, name: String? = null, enabled: Boolean = true, hint: String? = null, onClick: () -> Unit) {
+internal fun Chip(label: String, selected: Boolean, name: String? = null, enabled: Boolean = true, hint: String? = null, id: String? = null, onClick: () -> Unit) {
     val tokens = AtriumTokens.current
     val shape = RoundedCornerShape(AtriumShape.Pill)
     Hint(hint) {
@@ -127,7 +128,7 @@ internal fun Chip(label: String, selected: Boolean, name: String? = null, enable
                 .background(if (selected && enabled) tokens.controlFill else tokens.surface, shape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { this.selected = selected }
-                .node(name = name)
+                .node(id = id, name = name)
                 .hinted(hint)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
