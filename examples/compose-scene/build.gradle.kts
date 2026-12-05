@@ -1,3 +1,5 @@
+import org.gradle.language.jvm.tasks.ProcessResources
+
 plugins {
     kotlin("multiplatform") version "2.4.21"
     kotlin("plugin.compose") version "2.4.21"
@@ -46,6 +48,20 @@ kotlin {
 compose.desktop {
     application {
         mainClass = "atrium.app.MainKt"
+        nativeDistributions {
+            packageName = "Atrium"
+            packageVersion = "1.0.0"
+            macOS {
+                iconFile.set(atriumRoot.resolve("assets/branding/atrium-open-summit.icns"))
+            }
+        }
+    }
+}
+
+tasks.named<ProcessResources>("jvmProcessResources") {
+    from(atriumRoot.resolve("assets/branding")) {
+        include("atrium-open-summit-icon.png", "atrium-menubarTemplate.png", "atrium-menubarTemplate@2x.png")
+        into("branding")
     }
 }
 

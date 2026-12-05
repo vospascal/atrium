@@ -26,10 +26,15 @@ fun main(args: Array<String>) {
         System.err.println(unreadable.message)
         exitProcess(2)
     }
+    if (isMacOS) System.setProperty("apple.awt.enableTemplateImages", "true")
     application {
         val state = rememberWindowState(size = PlayerWindow)
         val app = remember { AppState(platformSettings(), options.sceneDirectory, options.silent) }
         Window(onCloseRequest = ::exitApplication, title = "Atrium", state = state) {
+            DisposableEffect(window) {
+                val branding = installMacBranding(window, ::exitApplication)
+                onDispose { branding?.close() }
+            }
             LaunchedEffect(window) { window.minimumSize = Dimension(360, 640) }
             // The control channel is the desktop's own: it reads this window and draws this app. It is off
             // until `--control`, ATRIUM_CONTROL_PORT or the switch in Settings turns it on.

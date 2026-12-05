@@ -482,6 +482,10 @@ cd examples/compose-scene
 The player lists `scenes/` from the repository root. To list another directory, pass it as the
 program argument.
 
+On macOS, the menu-bar icon opens a menu with **Open Atrium** and **Quit Atrium**. The app uses
+the Open Summit artwork in the Dock. To build the local `Atrium.app` bundle with the same icon,
+run `./gradlew createDistributable`.
+
 ```sh
 ./gradlew jvmTest iosSimulatorArm64Test
 ```
