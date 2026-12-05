@@ -239,13 +239,9 @@ impl Renderer for HrtfRenderer {
                     } else {
                         (1.0, 0.0, 0.0)
                     };
-                    // A source close to the head is not in one direction
-                    // from both ears (`parallax`).
-                    let ears = if ctx.probe.near_field {
-                        parallax_directions(ctx.source_pos, ctx.listener)
-                    } else {
-                        None
-                    };
+                    // A source is not in one direction from both ears
+                    // (`parallax`).
+                    let ears = parallax_directions(ctx.source_pos, ctx.listener);
                     hrirs.fill_for_ears([sx, sy, sz], ears, blended, ear_blended);
 
                     let hpath = &mut self.sources[source_idx].paths[pi];

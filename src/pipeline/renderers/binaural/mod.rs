@@ -16,8 +16,9 @@
 //! that** gets each ear corrected by the rigid sphere's distance variation
 //! function (`near_field`), so a source beside the head is heard beside it
 //! and not merely loud. Reflections arrive from image sources far away and
-//! never need it. Each ear also looks its own response up at the direction
-//! it sees such a source from (`parallax`), not the head centre's.
+//! never need it. At every distance each ear looks its own response up at
+//! the direction it sees the source from (`parallax`), not the head
+//! centre's.
 //!
 //! **Ambient sound** has no direction to look up. It joins one bus, and two
 //! fixed filters derived from all the measured directions together give

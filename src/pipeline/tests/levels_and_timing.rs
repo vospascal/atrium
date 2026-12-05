@@ -104,8 +104,11 @@ fn world_locked_doubling_source_to_speaker_distance_drops_6_02_db() {
 /// Direct level end to end: 4 m → 8 m on the same azimuth drops the whole
 /// output by 20·log10(2) = 6.02 dB. At 0 m heights the ISO 9613-2 ground
 /// bands do not depend on distance (q = 1 for any d > 0), so the ground
-/// filter is identical for both. (The HRIR lookup is distance-independent:
-/// libmysofa clamps the query radius; checked separately during the audit.)
+/// filter is identical for both. On headphones the lookup is not quite the
+/// same: each ear looks the source up where its own line of sight meets the
+/// measured 1.4 m sphere (`binaural/parallax.rs`), 2.3° off straight ahead
+/// at 4 m and 2.9° at 8 m, and that 0.6° turn of each ear's response moves
+/// the level by 0.09 dB. So the headphones are held to 0.15 dB.
 #[test]
 fn doubling_listener_distance_drops_6_02_db_in_listener_centric_modes() {
     let rig = Rig::free_field(48_000.0);
@@ -121,8 +124,9 @@ fn doubling_listener_distance_drops_6_02_db_in_listener_centric_modes() {
     for mode in [RenderMode::Vbap, RenderMode::Hrtf, RenderMode::Ambisonics] {
         let measured_db = tone_power_db(&rig, mode, Vec3::new(0.0, 4.0, 0.0), 4096)
             - tone_power_db(&rig, mode, Vec3::new(0.0, 8.0, 0.0), 4096);
+        let tolerance_db = if mode == RenderMode::Hrtf { 0.15 } else { 0.05 };
         assert!(
-            (measured_db - expected_db).abs() < 0.05,
+            (measured_db - expected_db).abs() < tolerance_db,
             "{mode:?}: 4 m → 8 m dropped {measured_db:.3} dB, expected {expected_db:.3} dB"
         );
     }

@@ -17,13 +17,15 @@
 //! a device. It uses the ears the near-field corrections use
 //! (`near_field::ear_axis`).
 //!
-//! From [`SWITCH_OUT_DISTANCE_METRES`] on there is nothing to decide and the
-//! renderer looks the centre's direction up for both ears, as before. Just
-//! inside it the projected direction still differs from the centre's by
-//! under 0.6° (the worst direction at 1.2 m, computed in the tests), so each
-//! ear's direction is moved from the centre's to its projection over the
-//! last 20 cm, linearly in distance: the lookup then has no step at the
-//! switch, whatever the HRIRs' spacing.
+//! It holds at every distance, not only near the head. The measured
+//! responses already hold the parallax of a source 1.4 m away; a source at
+//! another distance needs the one its own lines of sight meet. At exactly
+//! 1.4 m the projection is the centre's direction; farther away it moves the
+//! other way, by asin(a / R) = 3.6° at most for a source very far off (the
+//! two ears' lines of sight are then parallel, each 8.75 cm off the
+//! centre's, and meet the sphere 3.6° from it), 1.9° at 3 m. Stopping at
+//! some distance would leave every source beyond it a few degrees off what
+//! the same toolkit gives, and a step where it stopped.
 //!
 //! Near the head the other way: a projection from an ear through a point
 //! inside the head, or touching it, has no physical meaning, and a source
@@ -36,15 +38,8 @@
 use atrium_core::listener::Listener;
 use atrium_core::types::Vec3;
 
-use super::near_field::{
-    ear_axis, near_source, MEASURED_DISTANCE_METRES, SWITCH_OUT_DISTANCE_METRES,
-};
+use super::near_field::{ear_axis, head_relative_source, MEASURED_DISTANCE_METRES};
 use crate::audio::near_field::{HEAD_RADIUS_METRES, NEAREST_NORMALISED_DISTANCE};
-
-/// Inside this distance (m) each ear looks up its own projected direction
-/// in full; from here to [`SWITCH_OUT_DISTANCE_METRES`] it is blended
-/// toward the centre's.
-const FULL_PARALLAX_DISTANCE_METRES: f32 = 1.0;
 
 /// From this many head radii out (17.5 cm) each ear looks up its own
 /// projection in full; inward it is blended toward the centre's direction,
@@ -60,27 +55,21 @@ pub(super) struct EarDirections {
 }
 
 /// The directions to look each ear's HRIR up at for a source at
-/// `source_position` heard by `listener`; `None` from
-/// [`SWITCH_OUT_DISTANCE_METRES`] on, where both ears take the centre's. A
-/// source at the near-field table's nearest distance or inside it, in the
-/// head or touching it, gets the centre's direction for both ears.
-pub(super) fn parallax_directions(
-    source_position: Vec3,
-    listener: &Listener,
-) -> Option<EarDirections> {
-    let source = near_source(source_position, listener)?;
+/// `source_position` heard by `listener`. A source at the near-field
+/// table's nearest distance or inside it, in the head or touching it, gets
+/// the centre's direction for both ears.
+pub(super) fn parallax_directions(source_position: Vec3, listener: &Listener) -> EarDirections {
+    let source = head_relative_source(source_position, listener);
     let nearest = NEAREST_NORMALISED_DISTANCE * HEAD_RADIUS_METRES;
     let position = source
         .direction
         .map(|axis| axis * source.distance.max(nearest));
     // How much of the projection each ear looks up: 1 from the full-parallax
-    // distances out, 0 at the switch-out distance and again at the nearest
-    // distance and inside it, linear in distance between.
-    let outer = (SWITCH_OUT_DISTANCE_METRES - source.distance)
-        / (SWITCH_OUT_DISTANCE_METRES - FULL_PARALLAX_DISTANCE_METRES);
-    let inner =
-        (source.distance - nearest) / (FULL_PARALLAX_HEAD_RADII * HEAD_RADIUS_METRES - nearest);
-    let share = outer.min(inner).clamp(0.0, 1.0);
+    // distance out, 0 at the nearest distance and inside it, linear in
+    // distance between.
+    let share = ((source.distance - nearest)
+        / (FULL_PARALLAX_HEAD_RADII * HEAD_RADIUS_METRES - nearest))
+        .clamp(0.0, 1.0);
     let direction_for = |side: f32| {
         let ear = ear_axis(side).map(|axis| axis * HEAD_RADIUS_METRES);
         let projected = projected_direction(ear, position, MEASURED_DISTANCE_METRES);
@@ -91,10 +80,10 @@ pub(super) fn parallax_directions(
         }
         unit(blended)
     };
-    Some(EarDirections {
+    EarDirections {
         left: direction_for(1.0),
         right: direction_for(-1.0),
-    })
+    }
 }
 
 /// The direction from the head's centre to where the line from `ear` through

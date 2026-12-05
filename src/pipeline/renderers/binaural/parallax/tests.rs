@@ -6,7 +6,7 @@ fn listener() -> Listener {
     Listener::new(Vec3::ZERO, 0.0)
 }
 
-fn directions(position: Vec3) -> Option<EarDirections> {
+fn directions(position: Vec3) -> EarDirections {
     parallax_directions(position, &listener())
 }
 
@@ -62,14 +62,14 @@ fn at(azimuth: f32, elevation: f32) -> [f32; 3] {
 /// sphere, a point 1.4 m out, narrows that to 3.9°.
 #[test]
 fn a_source_beside_the_head_is_looked_up_at_each_ear_from_nearly_the_same_side() {
-    let left_side = directions(Vec3::new(0.0, 0.2, 0.0)).expect("near");
+    let left_side = directions(Vec3::new(0.0, 0.2, 0.0));
     assert!((azimuth(left_side.left) - 83.48).abs() < 0.01);
     assert!((azimuth(left_side.right) - 87.40).abs() < 0.01);
     let apart = azimuth(left_side.right) - azimuth(left_side.left);
     assert!((apart - 3.915).abs() < 0.01, "{apart}° apart");
 
     // To the right it is the mirror image, ears exchanged.
-    let right_side = directions(Vec3::new(0.0, -0.2, 0.0)).expect("near");
+    let right_side = directions(Vec3::new(0.0, -0.2, 0.0));
     for axis in 0..3 {
         let mirrored = |direction: [f32; 3]| [direction[0], -direction[1], direction[2]][axis];
         assert!((right_side.left[axis] - mirrored(left_side.right)).abs() < 1e-6);
@@ -88,11 +88,11 @@ fn a_source_beside_the_head_is_looked_up_at_each_ear_from_nearly_the_same_side()
 /// and the ears' directions are mirror images.
 #[test]
 fn a_source_ahead_is_seen_from_each_side_in_mirror_image() {
-    let near = directions(Vec3::new(0.2, 0.0, 0.0)).expect("near");
+    let near = directions(Vec3::new(0.2, 0.0, 0.0));
     assert!((azimuth(near.left) + 18.78).abs() < 0.01, "{:?}", near.left);
     assert!((azimuth(near.right) - 18.78).abs() < 0.01);
 
-    let ahead = directions(Vec3::new(0.5, 0.0, 0.0)).expect("near");
+    let ahead = directions(Vec3::new(0.5, 0.0, 0.0));
     assert!(
         (azimuth(ahead.left) + 6.12).abs() < 0.01,
         "{:?}",
@@ -115,9 +115,8 @@ fn the_median_plane_gives_mirror_images() {
         let up = Vec3::new(0.0, 0.0, 1.0);
         for degrees in [0.0f32, 30.0, 90.0, 135.0, 180.0, 250.0] {
             let direction = forward * degrees.to_radians().cos() + up * degrees.to_radians().sin();
-            for distance in [0.05f32, 0.12, 0.2, 0.5, 1.0, 1.19] {
-                let ears = parallax_directions(listener.position + direction * distance, &listener)
-                    .expect("inside the switch-out distance");
+            for distance in [0.05f32, 0.12, 0.2, 0.5, 1.0, 1.19, 3.0, 40.0] {
+                let ears = parallax_directions(listener.position + direction * distance, &listener);
                 let mirrored = [ears.right[0], -ears.right[1], ears.right[2]];
                 assert!(
                     angle_between(ears.left, mirrored) < 1e-3,
@@ -135,51 +134,61 @@ fn the_median_plane_gives_mirror_images() {
 #[test]
 fn the_directions_are_the_heads_not_the_rooms() {
     let turned = Listener::new(Vec3::new(1.0, 2.0, 1.2), std::f32::consts::FRAC_PI_2);
-    let ears = parallax_directions(Vec3::new(1.0, 2.5, 1.2), &turned).expect("near");
+    let ears = parallax_directions(Vec3::new(1.0, 2.5, 1.2), &turned);
     assert!((azimuth(ears.left) + 6.12).abs() < 0.01, "{:?}", ears.left);
     assert!((azimuth(ears.right) - 6.12).abs() < 0.01);
 }
 
-/// From the switch-out distance on there are no directions to decide: the
-/// renderer looks the centre's direction up for both ears, exactly as it did
-/// before parallax. Just inside, the two are the centre's to within a
-/// hundredth of a degree.
+/// At the measured distance the projection is the centre's direction for
+/// both ears; farther off it is past it, the other way from nearer in, and
+/// for a very far source it is asin(a / R) = 3.58° off at the worst
+/// direction: lines of sight parallel to the centre's, 8.75 cm to one
+/// side, meet the 1.4 m sphere that far round it. At 3 m, worked the same
+/// way as the near distances below, a·(1/R − 1/d) = 0.0875 · (0.7143 −
+/// 0.3333) = 0.0333 rad = 1.91°.
 #[test]
-fn from_the_switch_out_distance_both_ears_take_the_centres() {
-    for direction in [
-        Vec3::new(1.0, 0.0, 0.0),
-        Vec3::new(0.0, -1.0, 0.0),
-        Vec3::new(-0.6, 0.8, 0.0),
-        Vec3::new(0.0, 0.0, 1.0),
-    ] {
-        for distance in [
-            SWITCH_OUT_DISTANCE_METRES,
-            1.3,
-            MEASURED_DISTANCE_METRES,
-            5.0,
-            300.0,
-        ] {
-            assert_eq!(directions(direction * distance), None, "at {distance} m");
+fn beyond_the_measured_distance_the_ears_look_past_the_centre() {
+    let worst = |distance: f32| {
+        let mut worst = 0.0f32;
+        for azimuth_degrees in (0..360).step_by(3) {
+            for elevation_degrees in (-90..=90).step_by(10) {
+                let centre = at(azimuth_degrees as f32, elevation_degrees as f32);
+                let ears = directions(vec3(centre.map(|axis| axis * distance)));
+                worst = worst
+                    .max(angle_between(ears.left, centre))
+                    .max(angle_between(ears.right, centre));
+            }
         }
-        let centre = [direction.x, direction.y, direction.z];
-        let inside = directions(direction * (SWITCH_OUT_DISTANCE_METRES - 1e-3)).expect("inside");
-        for ear in [inside.left, inside.right] {
-            let off = angle_between(ear, centre);
-            assert!(off < 0.01, "{off}° from the centre's just inside");
-        }
+        worst
+    };
+    assert!(worst(MEASURED_DISTANCE_METRES) < 0.01);
+    let far = (HEAD_RADIUS_METRES / MEASURED_DISTANCE_METRES)
+        .asin()
+        .to_degrees();
+    assert!((far - 3.58).abs() < 0.01);
+    for (distance, expected) in [(3.0, 1.91), (10_000.0, far)] {
+        let measured = worst(distance);
+        assert!(
+            (measured - expected).abs() < 0.05,
+            "{measured}° at {distance} m, worked {expected}°"
+        );
     }
+    // A source to the left, nearer than the sphere and farther than it:
+    // nearer, the left ear looks it up ahead of the centre's 90° (the
+    // worked 83.5° at 20 cm); farther, behind it.
+    assert!(azimuth(directions(Vec3::new(0.0, 0.5, 0.0)).left) < 90.0);
+    assert!(azimuth(directions(Vec3::new(0.0, 5.0, 0.0)).left) > 90.0);
 }
 
-/// Without the blend, how far from the centre's direction an ear's
-/// projection is, at the worst direction over the whole sphere. To first
+/// How far from the centre's direction an ear's projection is, at the worst
+/// direction over the whole sphere. To first
 /// order it is a·(1/d − 1/R) radians (a line of sight shifted sideways by
 /// the ear's offset a, seen from the centre at d, against the same shift
 /// seen at R): at 1.2 m 0.0875 · (0.8333 − 0.7143) = 0.0104 rad = 0.60°, at
 /// 1 m 1.43°, at 50 cm 6.5°; at 20 cm the first order is short (21.5°
-/// against the exact 22.4°). It is why the lookup moves over the last 20 cm
-/// to the centre's, and why 0.6° there is small enough to need no more.
+/// against the exact 22.4°).
 #[test]
-fn the_projection_is_off_the_centre_by_under_a_degree_at_the_switch_out() {
+fn the_projection_is_off_the_centre_as_worked_to_first_order() {
     let ear = ear_axis(1.0).map(|axis| axis * HEAD_RADIUS_METRES);
     let worst = |distance: f32| {
         let mut worst = 0.0f32;
@@ -193,12 +202,7 @@ fn the_projection_is_off_the_centre_by_under_a_degree_at_the_switch_out() {
         }
         worst
     };
-    let at_switch_out = worst(SWITCH_OUT_DISTANCE_METRES);
-    assert!(
-        (0.55..0.65).contains(&at_switch_out),
-        "{at_switch_out}° at the switch-out"
-    );
-    for (distance, expected) in [(1.0, 1.44), (0.5, 6.5), (0.2, 22.4)] {
+    for (distance, expected) in [(1.2, 0.60), (1.0, 1.44), (0.5, 6.5), (0.2, 22.4)] {
         let measured = worst(distance);
         assert!(
             (measured - expected).abs() < 0.1,
@@ -223,52 +227,37 @@ fn a_source_on_the_measured_sphere_projects_to_itself() {
     }
 }
 
-/// Between 1.0 m and the switch-out the directions move from the full
-/// projection to the centre's without a step: nowhere does half a
-/// centimetre of travel change a lookup by more than a tenth of a degree, and both
-/// ends are met exactly.
+/// From 2 head radii out the lookup is the full projection at every
+/// distance, and it moves without a step. To first order the projection is
+/// a·(1/d − 1/R) off the centre's, so a percent more distance moves it by
+/// 0.01·a/d: 0.25° at 20 cm, 0.04° at 1.2 m. Nowhere from 20 cm to 20 m
+/// does a percent move it by more than one and a half times that (the
+/// worst, 0.29° at 20 cm straight ahead, where the ears look in from the
+/// side).
 #[test]
-fn the_lookup_moves_continuously_from_the_projection_to_the_centre() {
+fn outside_the_head_the_lookup_is_the_projection_at_every_distance() {
     let ear = ear_axis(1.0).map(|axis| axis * HEAD_RADIUS_METRES);
     for (azimuth_degrees, elevation_degrees) in [(90.0f32, 0.0f32), (0.0, 0.0), (45.0, 20.0)] {
         let centre = at(azimuth_degrees, elevation_degrees);
-        let lookup = |distance: f32| {
-            parallax_directions(vec3(centre) * distance, &listener())
-                .expect("near")
-                .left
-        };
-        // Inside 1 m, the full projection.
-        let full = projected_direction(
-            ear,
-            centre.map(|axis| axis * 0.99),
-            MEASURED_DISTANCE_METRES,
-        );
-        assert!(angle_between(lookup(0.99), full) < 1e-3);
-        // Under a tenth of a degree per half centimetre (the projection
-        // itself moves 0.025° there, the blend 0.036°), across 1.0 m too.
-        let mut previous = lookup(0.97);
-        let mut distance = 0.97;
-        while distance < SWITCH_OUT_DISTANCE_METRES - 0.005 {
-            distance += 0.005;
+        let lookup = |distance: f32| directions(vec3(centre) * distance).left;
+        for distance in [0.2, 0.99, 1.2, 3.0, 50.0] {
+            let full = projected_direction(
+                ear,
+                centre.map(|axis| axis * distance),
+                MEASURED_DISTANCE_METRES,
+            );
+            assert!(angle_between(lookup(distance), full) < 1e-3, "{distance} m");
+        }
+        let mut distance = 0.2f32;
+        let mut previous = lookup(distance);
+        while distance < 20.0 {
+            distance *= 1.01;
             let next = lookup(distance);
             let step = angle_between(previous, next);
-            assert!(
-                step < 0.1,
-                "{step}° from {} to {distance} m",
-                distance - 0.005
-            );
+            let first_order = (0.01 * HEAD_RADIUS_METRES / distance).to_degrees();
+            assert!(step < 1.5 * first_order, "{step}° at {distance} m");
             previous = next;
         }
-        // Half way through the blend, 1.1 m, the lookup has moved half
-        // way from the centre's direction to the full projection there.
-        let full_there =
-            projected_direction(ear, centre.map(|axis| axis * 1.1), MEASURED_DISTANCE_METRES);
-        let whole = angle_between(full_there, centre);
-        let moved = angle_between(lookup(1.1), centre);
-        assert!(
-            (moved - whole / 2.0).abs() < 0.01,
-            "moved {moved}° of {whole}°"
-        );
     }
 }
 
@@ -288,7 +277,7 @@ fn inside_the_head_both_ears_take_the_centres_direction() {
         at(0.0, 0.0),
     ] {
         for distance in [0.001, 0.04, 0.08, nearest] {
-            let ears = directions(vec3(centre.map(|axis| axis * distance))).expect("near");
+            let ears = directions(vec3(centre.map(|axis| axis * distance)));
             assert!(angle_between(ears.left, centre) < 1e-3, "{distance} m");
             assert!(angle_between(ears.right, centre) < 1e-3, "{distance} m");
         }
@@ -296,9 +285,9 @@ fn inside_the_head_both_ears_take_the_centres_direction() {
         let source = centre.map(|axis| axis * 0.18);
         let ear = ear_axis(1.0).map(|axis| axis * HEAD_RADIUS_METRES);
         let full = projected_direction(ear, source, MEASURED_DISTANCE_METRES);
-        assert!(angle_between(directions(vec3(source)).unwrap().left, full) < 1e-3);
+        assert!(angle_between(directions(vec3(source)).left, full) < 1e-3);
     }
-    let at_centre = directions(Vec3::ZERO).expect("near");
+    let at_centre = directions(Vec3::ZERO);
     assert_eq!(at_centre.left, [1.0, 0.0, 0.0]);
     assert_eq!(at_centre.right, [1.0, 0.0, 0.0]);
 }
@@ -314,11 +303,7 @@ fn the_lookup_leaves_the_centre_continuously_from_the_nearest_distance() {
     let ear = ear_axis(1.0).map(|axis| axis * HEAD_RADIUS_METRES);
     for (azimuth_degrees, elevation_degrees) in [(100.0f32, 0.0f32), (0.0, 0.0), (45.0, 20.0)] {
         let centre = at(azimuth_degrees, elevation_degrees);
-        let lookup = |distance: f32| {
-            directions(vec3(centre.map(|axis| axis * distance)))
-                .expect("near")
-                .left
-        };
+        let lookup = |distance: f32| directions(vec3(centre.map(|axis| axis * distance))).left;
         let mut previous = lookup(nearest - 0.005);
         let mut distance = nearest - 0.005;
         while distance < full + 0.02 {

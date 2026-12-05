@@ -259,9 +259,8 @@ impl AlignedHrirs {
 
 impl AlignedHrirs {
     /// The lookup for a source whose direction from the head's centre is
-    /// `direction`, into `blended`; with `ears`, a source near enough for
-    /// parallax (`parallax`), each ear's response is the one for its own
-    /// direction instead. `scratch` is where those lookups pass through.
+    /// `direction`, into `blended`, each ear's response the one for its own
+    /// line of sight, `ears` (`parallax`). `scratch` is where those lookups pass through.
     /// The onsets are always those of `direction`: the 3D Tune-In Toolkit
     /// takes the time between the ears from the source's own direction,
     /// "without taking into account the acoustic parallax effect"
@@ -270,17 +269,15 @@ impl AlignedHrirs {
     pub(super) fn fill_for_ears(
         &self,
         direction: [f32; 3],
-        ears: Option<EarDirections>,
+        ears: EarDirections,
         blended: &mut BlendedHrir,
         scratch: &mut BlendedHrir,
     ) {
         self.fill(direction, blended);
-        if let Some(ears) = ears {
-            self.fill(ears.left, scratch);
-            blended.left.copy_from_slice(&scratch.left);
-            self.fill(ears.right, scratch);
-            blended.right.copy_from_slice(&scratch.right);
-        }
+        self.fill(ears.left, scratch);
+        blended.left.copy_from_slice(&scratch.left);
+        self.fill(ears.right, scratch);
+        blended.right.copy_from_slice(&scratch.right);
     }
 }
 

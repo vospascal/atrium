@@ -1,4 +1,5 @@
 use super::super::itd_delay::{ItdDelay, MINIMUM_DELAY_SAMPLES};
+use super::super::near_field::MEASURED_DISTANCE_METRES;
 use super::*;
 use crate::audio::convolver::Convolver;
 use atrium_core::directivity::DirectivityPattern;
@@ -63,8 +64,7 @@ fn direct_path(listener: &Listener, source_position: Vec3) -> PathSet {
 ///
 /// The probe has the near field and the headphone equalisation off: these
 /// tests are about the measured HRIRs and the machinery that convolves
-/// them, with sources at 1 m, inside the distance the near-field correction
-/// starts at. Each source is rendered alone, without the callback's end
+/// them. Each source is rendered alone, without the callback's end
 /// where the equaliser filters the sum. The near field and the equaliser
 /// have their own tests (`binaural/near_field/tests.rs`,
 /// `src/pipeline/tests/headphone_equalisation.rs`).
@@ -178,18 +178,21 @@ fn interaural_lag(left: &[f32], right: &[f32], max_lag: i32) -> i32 {
         .unwrap()
 }
 
-/// Impulse response of the HRTF renderer for a source 1 m away in
-/// `direction` (world frame), listener at the origin with `yaw`.
+/// Impulse response of the HRTF renderer for a source in `direction`
+/// (world frame) at the distance the HRIRs were measured at, listener at
+/// the origin with `yaw`. There each ear's line of sight meets the measured
+/// sphere where the centre's does (`parallax`), so the lookup is the
+/// measured direction's for both ears. The response is scaled back by the
+/// inverse distance law to what it is at the 1 m reference.
 ///
 /// The first 1024-sample buffer is silent: it loads this direction's HRIR
-/// (crossfading away from the initial one) and settles the gain ramp at
-/// unity (1 m = reference distance). The impulse is the first sample of
-/// the second buffer, which has no filter update and no ramp.
+/// and settles the gain ramp. The impulse is the first sample of the second
+/// buffer, which has no filter update and no ramp.
 fn impulse_response(yaw: f32, direction: Vec3) -> (Vec<f32>, Vec<f32>) {
     let scene = Scene::new();
     let mut renderer = loaded_renderer(&scene);
     let listener = Listener::new(Vec3::ZERO, yaw);
-    let source_position = direction.normalize();
+    let source_position = direction.normalize() * MEASURED_DISTANCE_METRES;
     let paths = direct_path(&listener, source_position);
     let mut signal = TestSignal {
         sample_index: 0,
@@ -209,7 +212,11 @@ fn impulse_response(yaw: f32, direction: Vec3) -> (Vec<f32>, Vec<f32>) {
     let (silent, _) = render();
     assert!(silent.iter().all(|sample| *sample == 0.0));
     let (block, _) = render();
-    split_channels(&block)
+    let reference: Vec<f32> = block
+        .iter()
+        .map(|sample| sample * MEASURED_DISTANCE_METRES)
+        .collect();
+    split_channels(&reference)
 }
 
 fn level_difference_db(louder: &[f32], quieter: &[f32]) -> f32 {
@@ -559,11 +566,13 @@ fn reflection_from_front_left_pans_by_its_lateral_component() {
 fn stationary_source_equals_plain_hrir_convolution() {
     let scene = Scene::new();
     let mut renderer = loaded_renderer(&scene);
-    // The initial IR is the (0, 1, 0) direction, so a source due left at
-    // 1 m needs no direction change and, with the ramp settled, unity gain.
-    renderer.sources[0].paths[0].prev_gain = 1.0;
+    // A source due left at the measured distance, where both ears look it
+    // up at the centre's direction (`parallax`), with the ramp settled at
+    // its inverse-law gain.
+    let gain = 1.0 / MEASURED_DISTANCE_METRES;
+    renderer.sources[0].paths[0].prev_gain = gain;
     let listener = Listener::new(Vec3::ZERO, 0.0);
-    let source_position = Vec3::new(0.0, 1.0, 0.0);
+    let source_position = Vec3::new(0.0, MEASURED_DISTANCE_METRES, 0.0);
     let paths = direct_path(&listener, source_position);
     let mut signal = TestSignal {
         sample_index: 0,
@@ -609,8 +618,8 @@ fn stationary_source_equals_plain_hrir_convolution() {
             }
             for index in 0..BLOCK_SIZE {
                 worst = worst
-                    .max((left[start + index] - expected_left[index]).abs())
-                    .max((right[start + index] - expected_right[index]).abs());
+                    .max((left[start + index] - gain * expected_left[index]).abs())
+                    .max((right[start + index] - gain * expected_right[index]).abs());
             }
         }
         assert!(worst < 1e-4, "buffer {buffer}: max deviation {worst}");

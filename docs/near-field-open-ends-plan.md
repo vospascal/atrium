@@ -191,6 +191,15 @@ delay from their cross-correlation with the measured response (Nam, Abel and Smi
 worst 8 kHz third octave against the nearest went from −10.8 dB to −5.4. The README's
 headphone section has the decisions.
 
+### Afterwards (2026-12-05): parallax at every distance
+
+The 1.2 m limit is gone: each ear's response is looked up at its own projection at every
+distance, as the paper does. At 1.4 m that is the centre's direction; at 3 m each ear looks
+1.9° past it, and from far off 3.6°. It no longer belongs to the probe's near-field switch,
+which is now the distance variation function alone. Cost on the nature scene within noise
+(474 against 477 µs a callback); eight headphone goldens blessed, the largest move 0.27 dB of
+one ear's LAeq.
+
 ## Order and checks
 
 1, then 3, then 2: the scene first, so the other two can be heard where they matter; the treble

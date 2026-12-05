@@ -62,10 +62,10 @@ pub(super) struct EarCorrections {
     pub(super) right: EarCorrection,
 }
 
-/// A source inside [`SWITCH_OUT_DISTANCE_METRES`] of the head's centre, as
-/// every near-field decision sees it.
+/// A source as the head sees it: its direction and distance from the
+/// head's centre.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct NearSource {
+pub(super) struct HeadRelativeSource {
     /// The unit direction from the head's centre, in SOFA coordinates. A
     /// source at the centre has no direction; straight ahead is as good as
     /// any, and gives both ears the same.
@@ -74,24 +74,31 @@ pub(super) struct NearSource {
     pub(super) distance: f32,
 }
 
-/// Where `source_position` is relative to `listener`'s head, or `None` from
-/// [`SWITCH_OUT_DISTANCE_METRES`] on, where nothing near-field is in the
-/// signal.
-pub(super) fn near_source(source_position: Vec3, listener: &Listener) -> Option<NearSource> {
+/// Where `source_position` is relative to `listener`'s head, at any
+/// distance.
+pub(super) fn head_relative_source(
+    source_position: Vec3,
+    listener: &Listener,
+) -> HeadRelativeSource {
     let (forward, left, up) = to_sofa_coords(source_position, listener);
     let distance = (forward * forward + left * left + up * up).sqrt();
-    if distance >= SWITCH_OUT_DISTANCE_METRES.min(MEASURED_DISTANCE_METRES) {
-        return None;
-    }
     let direction = if distance > 1e-6 {
         [forward / distance, left / distance, up / distance]
     } else {
         [1.0, 0.0, 0.0]
     };
-    Some(NearSource {
+    HeadRelativeSource {
         direction,
         distance,
-    })
+    }
+}
+
+/// Where `source_position` is relative to `listener`'s head, or `None` from
+/// [`SWITCH_OUT_DISTANCE_METRES`] on, where nothing near-field is in the
+/// signal.
+fn near_source(source_position: Vec3, listener: &Listener) -> Option<HeadRelativeSource> {
+    let source = head_relative_source(source_position, listener);
+    (source.distance < SWITCH_OUT_DISTANCE_METRES.min(MEASURED_DISTANCE_METRES)).then_some(source)
 }
 
 /// The corrections for a source at `source_position` heard by `listener`,

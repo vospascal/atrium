@@ -515,10 +515,6 @@ Decisions that look wrong and are right:
 
 Known gaps:
 
-- **Acoustic parallax.** Each ear sees a near source from a different
-  direction than the head's centre does, and the HRIR is still chosen from
-  the centre: up to 26° off at 20 cm (23° more than the 1.4 m measurements
-  already contain) and 10° at 50 cm (6.5° more).
 - **One head for everyone.** The sphere is 8.75 cm, the measured head is
   KEMAR's; neither is the listener's.
 - **A sphere has no pinna and no shoulders.** Above a few kHz near the ear
@@ -536,10 +532,10 @@ Known gaps:
 
 ### Each ear's own direction
 
-A source close to the head is not in one direction from both ears. They sit 8.75 cm either
+A source is not in one direction from both ears. They sit 8.75 cm either
 side of the centre the responses are indexed from, so a source 20 cm straight ahead is 22° to
 the right of the left ear's line of sight and 22° to the left of the right ear's (acoustic
-parallax). Inside 1.2 m, each ear's response is looked up at its own direction
+parallax). At every distance, each ear's response is looked up at its own direction
 (`src/pipeline/renderers/binaural/parallax.rs`), as the 3D Tune-In Toolkit does
 (Cuevas-Rodriguez et al., PLoS ONE 14(3): e0211899, 2019, "Anechoic path: HRIR selection and
 interpolation", after Romblom and Cook): the line from the ear through the source is followed
@@ -547,12 +543,16 @@ out to the sphere the HRIRs were measured on (1.4 m round the head's centre, cen
 indexing is), and the direction from the centre to where it leaves is that ear's lookup. The
 ears are the ones the near-field correction uses, 8.75 cm out on the ±100° axes
 (`near_field::ear_axis`). Both lookups are made every filter update, besides the centre's:
-three blends of three responses where there was one, only for a source inside 1.2 m, and
-nothing allocates (`tests/audio_thread_allocations.rs` runs the near-field scene).
+three blends of three responses where there was one, for every point source, and nothing
+allocates (`tests/audio_thread_allocations.rs` runs the near-field scene). On the nature scene
+a callback costs the same within the measurement's noise (474 against 477 µs per 512 frames at
+48 kHz): the lookups are a few thousand multiply-adds every fourth buffer, the convolutions
+hundreds of thousands every buffer.
 
 Worked: a source 20 cm to the left is looked up at azimuths 83.5° (left ear) and 87.4° (right
 ear), 3.9° apart; straight ahead at 20 cm the ears look 18.8° either way, 37.6° apart; at 50 cm
-6.1° either way. Past 1.2 m both ears take the centre's direction, exactly as before.
+6.1° either way. At exactly 1.4 m both ears take the centre's direction; farther off they
+look past it, the other way, by 1.9° at 3 m and up to 3.6° (asin(a / R)) from far off.
 
 Decisions that look wrong and are right:
 
@@ -573,15 +573,18 @@ Decisions that look wrong and are right:
   lookup, for the onsets. Taking each ear's onset from its own lookup instead was tried on
   the near-field scene and changes the ear-to-ear time by no more than one sample (p90 of
   the change 0.042 ms against 0.021 ms with the paper's rule).
-- **The lookup moves to the centre's over 1.0 to 1.2 m though the step there is 0.6°.** Worst
-  direction at 1.2 m is 0.60°, 1.44° at 1 m, 6.5° at 50 cm and 22° at 20 cm
-  (about a·(1/d − 1/R) radians; a = 0.0875, R = 1.4). Small, but a step at the switch would be
-  a step the update crossfade has to hide whatever the spacing of the measurements, and the
-  blend is linear in distance, with each ear's direction normalised after.
-- **Only inside 1.2 m; the paper does it at every distance.** The projection is zero at
-  exactly 1.4 m, 1.9° the other way at 3 m and 3.6° from far off. It is real, and
-  smaller than the 5° spacing of the measurements, and it would change every headphone render
-  that has a source in sight. Left for its own change.
+- **At every distance, not only near the head, and not with the near-field corrections.** The
+  measured responses hold the parallax of a source 1.4 m away and no other; a source at 3 m
+  belongs 1.9° further round for each ear, one far off 3.6°. That is smaller than the 5°
+  spacing of the measurements, but it is what the paper does, and the first version stopped at
+  1.2 m with a blend over the last 20 cm (worst direction 0.60° at 1.2 m, about a·(1/d − 1/R)
+  radians) only to keep far renders as they were. Every headphone golden with a source in it
+  moved when it went: eight of them, by at most 0.27 dB in one ear's LAeq (the frog), 0.3 dB
+  on a LAFmax and 0.5 dB in a third octave above 10 kHz, where a few degrees move the pinna's
+  notches. Because it is how the responses are read
+  and not a part of the sound, like the blending between measured directions, the probe's
+  `no-near-field` no longer turns it off; that switch is the distance variation function
+  alone.
 - **Near the head the lookup fades back to the centre's direction.** A projection from an ear
   through a point inside the head, or touching it, has no physical meaning, and a source that
   passes through the head swings its direction wildly. So from 2 head radii (17.5 cm) in, each
@@ -593,8 +596,6 @@ Decisions that look wrong and are right:
   the face); with it LAFmax moves 0.07 dB and nothing else beyond its tolerance. The 20 cm
   values above are outside the fade. The tone of the binaural-beat scenes, 12 cm out, is a
   quarter of the way into the projection.
-- **The probe's `no-near-field` turns the parallax off with the corrections.** Both are what the
-  head does to a near sound, and a render with it off is, as before, the one without.
 
 Known gaps:
 
@@ -604,7 +605,6 @@ Known gaps:
   it is nearest, by 0.12, 0.61 and 1.05 dB (the 90th percentile there 0.24, 1.25 and 2.32 dB).
   The whole render's level difference and its spread hardly move, and the ears' time
   difference does not (the paper's rule): a small effect, for a listener to judge.
-- **No parallax past 1.2 m**, see above.
 - **The onset is the centre's.** What the head does to the time between the ears for a very near
   source is not modelled beyond the measured set.
 
