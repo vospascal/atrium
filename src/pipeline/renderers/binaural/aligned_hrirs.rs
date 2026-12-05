@@ -14,7 +14,7 @@
 //!
 //! So: **align, then blend** (Wenzel and Foster 1993). Once, when the HRIRs
 //! are loaded, each measured response becomes its minimum-phase version and
-//! a delay (`minimum_phase`), and every minimum-phase version is moved to
+//! a delay (`split`), and every minimum-phase version is moved to
 //! start at the same sample, the delays kept beside them. A lookup blends the
 //! aligned responses of the triangle of measured directions around the
 //! source (`triangulation`) and blends their delays with the same weights.
@@ -37,7 +37,7 @@
 
 mod hull;
 mod measured;
-mod minimum_phase;
+mod split;
 mod triangulation;
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -46,7 +46,7 @@ use sofar::reader::{Filter, Sofar};
 
 use super::parallax::EarDirections;
 use measured::measured_directions;
-use minimum_phase::MinimumPhase;
+use split::MinimumPhase;
 use triangulation::Triangulation;
 
 /// A pole with no measurement within this many degrees gets a response of
@@ -143,7 +143,7 @@ impl AlignedHrirs {
         for direction in &measured {
             sofa.filter_nointerp(direction[0], direction[1], direction[2], &mut filter);
             // Each response as its minimum-phase version and the delay at
-            // which that lines up with it (`minimum_phase`). The file's own
+            // which that lines up with it (`split`). The file's own
             // delays, which the shipped set leaves at zero, are part of when
             // the sound reaches each ear.
             let lag = splitter.split(&filter.left[..filter_length], &mut minimum);

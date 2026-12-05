@@ -304,7 +304,7 @@ fn octave_level_difference_db(spectra: &EarSpectra, centre: f64) -> f64 {
 ///
 /// That time difference moves by 0.62 samples (13 µs: 33.96 to 33.34 at
 /// 48 kHz), where with the measured waveforms it moved by 0.03. The
-/// responses are minimum phase (`aligned_hrirs::minimum_phase`), whose time
+/// responses are minimum phase (`aligned_hrirs::split`), whose time
 /// between the ears varies a little with frequency, and the equaliser
 /// weighs the frequencies differently; the time differences a listener can
 /// tell apart at the side are 40 µs and more.

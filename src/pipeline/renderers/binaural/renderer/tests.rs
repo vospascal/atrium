@@ -241,7 +241,7 @@ fn third_octave_levels_db(response: &[f32]) -> Vec<f32> {
 /// HRIR as the ear takes it: its magnitude, every third octave from 250 Hz
 /// to 16 kHz within 0.1 dB, started where the measured one lines up best
 /// with it. The waveform is the minimum-phase version of the measured one
-/// (`aligned_hrirs::minimum_phase`), so not the same samples. This is the
+/// (`aligned_hrirs::split`), so not the same samples. This is the
 /// end-to-end check of the whole chain: the delays are right (the ears'
 /// time difference at 90°, the latency straight ahead), and the lines'
 /// fractional delays leave the treble in.

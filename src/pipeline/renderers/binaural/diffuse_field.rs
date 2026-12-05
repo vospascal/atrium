@@ -28,7 +28,6 @@ mod arc;
 mod ear_filters;
 mod equaliser;
 mod inverse;
-mod minimum_phase;
 mod statistics;
 mod third_octave;
 

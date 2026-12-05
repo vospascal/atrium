@@ -35,6 +35,7 @@ mod diffuse_field;
 mod direction;
 mod equalised_share;
 mod itd_delay;
+mod minimum_phase;
 mod near_field;
 mod parallax;
 mod renderer;

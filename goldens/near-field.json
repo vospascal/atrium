@@ -13,14 +13,14 @@
   "samples": {
     "channels": 2,
     "frames": 1440000,
-    "sha256": "f4cd4d4921e7a05262a2665ff392a617da827f5a3dc11e5656131a768134d9f2"
+    "sha256": "87510780ee3ff086beccb20b056541501ecd029f434f86559e7fdab5a8f15578"
   },
   "blessed": {
     "date": "2026-12-05",
-    "commit": "49ab2a09f64af199b7d6818c992c81dec2d6703c",
+    "commit": "2896e81153d5b3f4f1c4a4d407a5deaaeefa1324",
     "dirty": true,
     "platform": "macos-aarch64",
-    "reason": "HRIRs loaded as minimum phase plus a cross-correlation delay: blends of them no longer dig notches between rows (worst 8 kHz against the nearest -10.8 to -5.4 dB); peaks a little lower, bass phase against the room moved where the set holds the loudspeaker's roll-off"
+    "reason": "the HRIR split shares the diffuse field's cepstrum, which floors the log magnitude 100 dB under the peak: the deepest bass moves by a tenth of a decibel"
   },
   "numbers": [
     {"name": "loudness band 1 from 0 Hz", "value": 0.0828, "unit": "sone/Bark"},
@@ -32,7 +32,7 @@
     {"name": "loudness band 7 from 630 Hz", "value": 0.3716, "unit": "sone/Bark"},
     {"name": "loudness band 8 from 770 Hz", "value": 0.3771, "unit": "sone/Bark"},
     {"name": "loudness band 9 from 920 Hz", "value": 0.3843, "unit": "sone/Bark"},
-    {"name": "loudness band 10 from 1080 Hz", "value": 0.3807, "unit": "sone/Bark"},
+    {"name": "loudness band 10 from 1080 Hz", "value": 0.3808, "unit": "sone/Bark"},
     {"name": "loudness band 11 from 1270 Hz", "value": 0.3782, "unit": "sone/Bark"},
     {"name": "loudness band 12 from 1480 Hz", "value": 0.3779, "unit": "sone/Bark"},
     {"name": "loudness band 13 from 1720 Hz", "value": 0.3973, "unit": "sone/Bark"},
@@ -50,7 +50,7 @@
     {"name": "loudness mean", "value": 9.07, "unit": "sone"},
     {"name": "loudness N5", "value": 19.695, "unit": "sone"},
     {"name": "sharpness", "value": 1.3765, "unit": "acum"},
-    {"name": "roughness", "value": 2.9408, "unit": "asper"},
+    {"name": "roughness", "value": 2.9406, "unit": "asper"},
     {"name": "LAeq", "value": 59.71, "unit": "dB SPL"},
     {"name": "Leq", "value": 62.27, "unit": "dB SPL"},
     {"name": "LCeq", "value": 61.96, "unit": "dB SPL"},
@@ -59,11 +59,11 @@
     {"name": "LAeq L", "value": 60.48, "unit": "dB SPL"},
     {"name": "LAeq R", "value": 58.77, "unit": "dB SPL"},
     {"name": "third octave 25 Hz", "value": -2.45, "unit": "dB SPL"},
-    {"name": "third octave 31.5 Hz", "value": -1.78, "unit": "dB SPL"},
+    {"name": "third octave 31.5 Hz", "value": -1.74, "unit": "dB SPL"},
     {"name": "third octave 40 Hz", "value": 0.99, "unit": "dB SPL"},
-    {"name": "third octave 50 Hz", "value": 5.31, "unit": "dB SPL"},
-    {"name": "third octave 63 Hz", "value": 11.49, "unit": "dB SPL"},
-    {"name": "third octave 80 Hz", "value": 19.16, "unit": "dB SPL"},
+    {"name": "third octave 50 Hz", "value": 5.32, "unit": "dB SPL"},
+    {"name": "third octave 63 Hz", "value": 11.5, "unit": "dB SPL"},
+    {"name": "third octave 80 Hz", "value": 19.17, "unit": "dB SPL"},
     {"name": "third octave 100 Hz", "value": 50.26, "unit": "dB SPL"},
     {"name": "third octave 125 Hz", "value": 47.47, "unit": "dB SPL"},
     {"name": "third octave 160 Hz", "value": 55.77, "unit": "dB SPL"},
@@ -90,7 +90,7 @@
     {"name": "third octave 20000 Hz", "value": 29.1, "unit": "dB SPL"},
     {"name": "centroid", "value": 1560.5, "unit": "Hz"},
     {"name": "width", "value": 0.854, "unit": "1 - IACC"},
-    {"name": "onsets per minute", "value": 206.0, "unit": "/min"},
+    {"name": "onsets per minute", "value": 208.0, "unit": "/min"},
     {"name": "struck notes per minute", "value": 10.0, "unit": "/min"},
     {"name": "noise swells", "value": 10.0, "unit": "swells"},
     {"name": "level swells", "value": 3.0, "unit": "swells"}

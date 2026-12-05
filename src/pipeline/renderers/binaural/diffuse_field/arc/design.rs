@@ -40,10 +40,12 @@ use realfft::num_complex::Complex;
 
 use super::super::ear_filters::{echo_delay_phase, EarFilters, FADE_OUT_SECONDS, LEAD_IN_SECONDS};
 use super::super::inverse::{held_smoothed_power, EqualiserFilters, HELD_ABOVE_HZ, HELD_BELOW_HZ};
-use super::super::minimum_phase::{minimum_phase_spectrum, to_time, truncated_with_fade_out};
 use super::super::statistics::DiffuseStatistics;
 use super::super::third_octave::{third_octave_bins, RunningSum};
 use super::horizon::{ArcSpectra, Horizon};
+use crate::pipeline::renderers::binaural::minimum_phase::{
+    minimum_phase_spectrum, to_time, truncated_with_fade_out,
+};
 
 /// The interaural time difference is never taken as more than this, either
 /// way: the ±1 ms over which the ear compares its two inputs, more than the

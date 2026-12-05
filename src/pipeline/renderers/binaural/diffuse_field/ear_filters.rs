@@ -54,9 +54,11 @@
 
 use realfft::num_complex::Complex;
 
-use super::minimum_phase::{minimum_phase_spectrum, to_time, truncated_with_fade_out};
 use super::statistics::DiffuseStatistics;
 use super::third_octave::{third_octave_bins, RunningSum};
+use crate::pipeline::renderers::binaural::minimum_phase::{
+    minimum_phase_spectrum, to_time, truncated_with_fade_out,
+};
 
 /// Below this the set's own coherence is not taken. The MIT KEMAR
 /// measurement loudspeaker gave little bass (the diffuse response is 13 dB

@@ -25,18 +25,15 @@ use std::sync::Arc;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
+use crate::pipeline::renderers::binaural::minimum_phase::{minimum_phase_spectrum, to_time};
+
 pub(super) struct MinimumPhase {
     size: usize,
     forward: Arc<dyn RealToComplex<f64>>,
     inverse: Arc<dyn ComplexToReal<f64>>,
     time: Vec<f64>,
     spectrum: Vec<Complex<f64>>,
-    measured_spectrum: Vec<Complex<f64>>,
 }
-
-/// The magnitude a spectrum's logarithm is floored at, far below anything
-/// the measurement resolves: the cepstrum of a zero is not defined.
-const SMALLEST_MAGNITUDE: f64 = 1e-9;
 
 impl MinimumPhase {
     /// Tools for responses up to `response_length` samples long. The
@@ -51,7 +48,6 @@ impl MinimumPhase {
             size,
             time: forward.make_input_vec(),
             spectrum: forward.make_output_vec(),
-            measured_spectrum: forward.make_output_vec(),
             forward,
             inverse,
         }
@@ -61,68 +57,47 @@ impl MinimumPhase {
     /// `minimum` (as long as `response`), and the delay in samples at which it
     /// lines up with `response`.
     pub(super) fn split(&mut self, response: &[f32], minimum: &mut [f32]) -> f32 {
-        let size = self.size;
-        self.load(response);
+        self.time.fill(0.0);
+        for (slot, value) in self.time.iter_mut().zip(response) {
+            *slot = *value as f64;
+        }
         self.forward
             .process(&mut self.time, &mut self.spectrum)
             .expect("forward transform of an HRIR");
-        self.measured_spectrum.copy_from_slice(&self.spectrum);
-
-        // The real cepstrum: the inverse transform of the log magnitude.
-        for bin in &mut self.spectrum {
-            *bin = Complex::new(bin.norm().max(SMALLEST_MAGNITUDE).ln(), 0.0);
-        }
-        self.back();
-        // Folded onto its causal half, it is the cepstrum of the
-        // minimum-phase response with that magnitude (Oppenheim and Schafer,
-        // "Discrete-Time Signal Processing", 3rd ed., section 13.5).
-        for (index, value) in self.time.iter_mut().enumerate() {
-            if index > 0 && index < size / 2 {
-                *value *= 2.0;
-            } else if index > size / 2 {
-                *value = 0.0;
-            }
-        }
-        self.forward
-            .process(&mut self.time, &mut self.spectrum)
-            .expect("forward transform of a cepstrum");
-        for bin in &mut self.spectrum {
-            *bin = bin.exp();
-        }
-        let minimum_spectrum = self.spectrum.clone();
-        self.back();
-        for (sample, value) in minimum.iter_mut().zip(&self.time) {
-            *sample = *value as f32;
-        }
+        let power: Vec<f64> = self.spectrum.iter().map(|bin| bin.norm_sqr()).collect();
+        let minimum_spectrum = minimum_phase_spectrum(&power, self.size);
 
         // Their cross-correlation, from the two spectra: the lag at which
         // the measured response is most like the minimum-phase one.
-        for ((bin, measured), minimum) in self
-            .spectrum
-            .iter_mut()
-            .zip(&self.measured_spectrum)
-            .zip(&minimum_spectrum)
-        {
-            *bin = measured * minimum.conj();
+        for (bin, minimum) in self.spectrum.iter_mut().zip(&minimum_spectrum) {
+            *bin *= minimum.conj();
         }
-        self.back();
+        self.spectrum[0].im = 0.0;
+        let last = self.spectrum.len() - 1;
+        self.spectrum[last].im = 0.0;
+        self.inverse
+            .process(&mut self.spectrum, &mut self.time)
+            .expect("inverse transform of a cross-spectrum");
+
+        for (sample, value) in minimum.iter_mut().zip(to_time(minimum_spectrum, self.size)) {
+            *sample = value as f32;
+        }
+
         let latest_lag = response.len();
-        let (peak, _) = self.time[..latest_lag].iter().enumerate().fold(
-            (0, f64::NEG_INFINITY),
-            |best, (lag, value)| {
-                if *value > best.1 {
-                    (lag, *value)
-                } else {
-                    best
-                }
-            },
-        );
+        let correlation = &self.time[..latest_lag];
+        let peak = (0..latest_lag)
+            .max_by(|a, b| correlation[*a].total_cmp(&correlation[*b]))
+            .unwrap_or(0);
         // Between samples, by the parabola through the peak and its
         // neighbours.
         if peak == 0 || peak + 1 >= latest_lag {
             return peak as f32;
         }
-        let (before, at, after) = (self.time[peak - 1], self.time[peak], self.time[peak + 1]);
+        let (before, at, after) = (
+            correlation[peak - 1],
+            correlation[peak],
+            correlation[peak + 1],
+        );
         let curvature = before - 2.0 * at + after;
         let offset = if curvature < 0.0 {
             (0.5 * (before - after) / curvature).clamp(-0.5, 0.5)
@@ -130,26 +105,5 @@ impl MinimumPhase {
             0.0
         };
         (peak as f64 + offset) as f32
-    }
-
-    fn load(&mut self, response: &[f32]) {
-        self.time.fill(0.0);
-        for (slot, value) in self.time.iter_mut().zip(response) {
-            *slot = *value as f64;
-        }
-    }
-
-    /// Back to the time domain from `self.spectrum` into `self.time`.
-    fn back(&mut self) {
-        self.spectrum[0].im = 0.0;
-        let last = self.spectrum.len() - 1;
-        self.spectrum[last].im = 0.0;
-        self.inverse
-            .process(&mut self.spectrum, &mut self.time)
-            .expect("inverse transform of an HRIR");
-        let scale = 1.0 / self.size as f64;
-        for value in &mut self.time {
-            *value *= scale;
-        }
     }
 }

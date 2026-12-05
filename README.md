@@ -692,8 +692,8 @@ Decisions that look wrong and are right:
   difference moves by 13 µs (it moved by 0.6 µs with the measured waveforms): a minimum-phase
   pair's time between the ears varies a little with frequency, and the equaliser weighs the
   frequencies differently.
-- **The alignment is shared by every renderer** of a file at a rate and built once, under half
-  a second for 1,420 responses, never on the audio thread; each lookup is 1,418 triangle tests at worst, a
+- **The alignment is shared by every renderer** of a file at a rate and built once, in under a
+  second for 1,420 responses, never on the audio thread; each lookup is 1,418 triangle tests at worst, a
   blend of three 558-tap responses per ear, and allocates nothing
   (`tests/audio_thread_allocations.rs`).
 - **Every source looks up its direction on its first buffer, out of turn.** Lookups are

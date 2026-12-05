@@ -4,7 +4,7 @@ use realfft::RealFftPlanner;
 use sofar::reader::{Filter, OpenOptions, Sofar};
 
 use super::measured::measured_directions;
-use super::minimum_phase::MinimumPhase;
+use super::split::MinimumPhase;
 use super::triangulation::Triangulation;
 use super::*;
 use crate::pipeline::renderers::binaural::itd_delay::MINIMUM_DELAY_SAMPLES;

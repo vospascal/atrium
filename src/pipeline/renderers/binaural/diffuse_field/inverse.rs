@@ -46,9 +46,11 @@
 //! The level is set by the target: a diffuse field reaches each ear at unit
 //! gain, as loud as the mono signal that made it.
 
-use super::minimum_phase::{minimum_phase_spectrum, to_time, truncated_with_fade_out};
 use super::statistics::DiffuseStatistics;
 use super::third_octave::{third_octave_bins, RunningSum};
+use crate::pipeline::renderers::binaural::minimum_phase::{
+    minimum_phase_spectrum, to_time, truncated_with_fade_out,
+};
 
 /// Below this the correction is held: the lowest third octave above the
 /// 86 Hz that a 512-sample response at 44.1 kHz resolves.

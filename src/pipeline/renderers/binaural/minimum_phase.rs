@@ -1,9 +1,11 @@
 //! A filter from a magnitude alone: the minimum-phase response with that
 //! magnitude, and the way back from a spectrum to a response.
 //!
-//! Both the ambient sound's ear filters and the headphone equaliser are
+//! The ambient sound's ear filters and the headphone equaliser are
 //! specified by a magnitude per frequency (a measured power, or its
-//! inverse), and both are realised the same way.
+//! inverse), and the direct sound's HRIRs are blended as the minimum-phase
+//! versions of the measured ones (`aligned_hrirs::split`): all are realised
+//! the same way.
 
 use realfft::num_complex::Complex;
 use realfft::RealFftPlanner;
