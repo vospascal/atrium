@@ -30,6 +30,7 @@ pub use events::{
 };
 pub use noise::{Noise, NoiseColour};
 pub use planner::{ChordEvent, Planner};
+pub use sections::SectionVoice;
 pub use span::Span;
 
 use std::fmt;

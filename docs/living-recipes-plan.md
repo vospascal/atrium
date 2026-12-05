@@ -347,6 +347,25 @@ stacked octaves per chord (root, fifth, octave, with the top in the colour notes
 Caveat: four pieces by two or three artists. The vocabulary is common practice, which is why
 it is likely to hold, but each new reference is a test of it, not an instance assumed.
 
+Built 2026-12-05, the places' own voices: a section may carry `voice: { brightness, cutoff,
+level }` over the recipe's (a setting left out is the recipe's; `level` is dB added to its
+chords'), and a chord keeps its section's voice while it rings, through the join. In
+`sources/recipes/travelling.yaml` the lighter places D, E, F# are brighter (0.45-0.5), open
+(1200-2000 Hz) and a little softer (-4 to -6 dB); the darker G#, A#, C warmer (0.1-0.15),
+closed (220-280 Hz) and fuller (+4 to +5 dB), on Calm 2's wide voice (never past 0.5: not the
+organ). Same 30 minutes, headphones, seed 1, 60 windows of 30 s:
+
+| | LAeq | Range | Centroid |
+|---|---|---|---|
+| Before | 38.0-42.6 dB | 4.5 dB | 101-165 Hz |
+| Built | 39.6-49.2 dB | 9.6 dB | 90-198 Hz |
+| Stellar Nurseries (hour) | | 17 dB | 97-558 Hz |
+
+The level is where we wanted it (8-12 dB). The centroid is not: it stops near 200 Hz, the
+chords' fundamentals (92-165 Hz) carry the energy, and opening the light places' cutoffs from
+900-1400 Hz to 1500-3000 Hz moved the highest window only from 195 to 201 Hz. The rest would
+be brightness over 0.5 (the organ) or louder colour notes (a recipe setting). Not yet heard.
+
 ## Step 3: build, then compare an hour of ours against an hour of theirs
 
 The long measurement from step 1, run on ours: likeness should fall with distance as the

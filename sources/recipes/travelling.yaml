@@ -29,6 +29,25 @@
 #
 # Round 4 (Pascal: pings per place, not both at once): the lighter places D,
 # E, F# ring faint high stars, the darker G#, A#, C low deep bells.
+#
+# Round 5 (measured, not heard): the places differed in key and register but
+# not in loudness or colour. 30 minutes, headphones, seed 1, `analyse
+# --long-span`, 60 windows of 30 s: LAeq 38.0-42.6 dB (4.5 dB), centroid
+# 101-165 Hz. Stellar Nurseries, the reference, spans 17 dB and 97-558 Hz. So
+# each place has a `voice:` of its own over the recipe's, the first
+# per-section setting (brightness, cutoff, level), on Calm 2's warm wide
+# voice as the base: never past brightness 0.5, never narrower, so no organ.
+# The lighter places (D, E, F#) are brighter, open higher, and a little softer
+# (-4 to -6 dB); the darker (G#, A#, C) are warmer, close higher notes off
+# (220-280 Hz), and fuller (+4 to +5 dB). Now LAeq 39.6-49.2 dB (9.6 dB),
+# centroid 90-198 Hz. By tonal centre (each window's strongest note, so only a
+# guide to the place): D 39.7-43.3 dB / 121-171 Hz, E 39.6-43.0 / 151-198,
+# G# 42.6-48.2 / 90-122, A# 46.4-49.2 / 101-106. The centroid stops near
+# 200 Hz with brightness held to 0.5: opening the light places' cutoffs from
+# 900-1400 Hz to 1500-3000 Hz moved its highest window only from 195 to
+# 201 Hz, so what is left is brightness (the organ again) or the colour
+# notes' level (a recipe setting, not a place's). Not reached: Stellar's
+# 558 Hz.
 
 name: Travelling
 group: Recipes
@@ -49,12 +68,13 @@ chords:                     # root, fifth, octave; the octave above and the nint
   - { name: F#, notes: [F#2, C#3, F#3], colour: [F#4, G#4], level: -3 }   # the highest, lightest
   - { name: G#, notes: [G#1, D#2, G#2], colour: [G#3, A#3], level: 1 }    # the lowest, darkest
   - { name: A#, notes: [A#1, F2, A#2], colour: [A#3, C4] }
-sections:                   # a place: its centre, the chord a whole step under it, and its pings
+sections:                   # a place: its centre, the chord a whole step under it, its voice and its pings
   - name: around C
     begins: C
     change: { C: { A#: 1 }, A#: { C: 1 } }
     lasts: 180..360 s
     ends_after: C
+    voice: { brightness: 0.15, cutoff: 280 Hz, level: 4 }
     pings:
       - &bell               # low and deep: a struck bar's second mode makes a warm low bell
         range: [C3, C4]
@@ -68,6 +88,7 @@ sections:                   # a place: its centre, the chord a whole step under 
     change: { D: { C: 1 }, C: { D: 1 } }
     lasts: 180..360 s
     ends_after: D
+    voice: { brightness: 0.45, cutoff: 1200 Hz, level: -4 }
     pings:
       - &star               # faint, high and lingering: stars, not a struck bell
         range: [C6, C7]     # above the pad (round 2: C5-C6 sat in the middle, where it stood out)
@@ -81,24 +102,28 @@ sections:                   # a place: its centre, the chord a whole step under 
     change: { E: { D: 1 }, D: { E: 1 } }
     lasts: 180..360 s
     ends_after: E
+    voice: { brightness: 0.5, cutoff: 1500 Hz, level: -5 }
     pings: [*star]
   - name: around F#
     begins: F#
     change: { F#: { E: 1 }, E: { F#: 1 } }
     lasts: 180..360 s
     ends_after: F#
+    voice: { brightness: 0.5, cutoff: 2000 Hz, level: -6 }
     pings: [*star]
   - name: around G#
     begins: G#
     change: { G#: { F#: 1 }, F#: { G#: 1 } }
     lasts: 180..360 s
     ends_after: G#
+    voice: { brightness: 0.1, cutoff: 220 Hz, level: 5 }
     pings: [*bell]
   - name: around A#
     begins: A#
     change: { A#: { G#: 1 }, G#: { A#: 1 } }
     lasts: 180..360 s
     ends_after: A#
+    voice: { brightness: 0.15, cutoff: 260 Hz, level: 4 }
     pings: [*bell]
 section_change:             # a whole step (0.3 each way) or a major third (0.2 each way)
   around C:  { around D: 0.3, around A#: 0.3, around E: 0.2, around G#: 0.2 }

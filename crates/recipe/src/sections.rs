@@ -7,8 +7,11 @@
 
 use serde::Deserialize;
 
-use crate::api::{chance_rows, refuse_unknown, resolve_change, Change, ChangeDef, Unknown};
-use crate::events::PingsDef;
+use crate::api::{
+    brightness, chance_rows, cutoff, refuse_unknown, resolve_change, Change, ChangeDef, Unknown,
+    Voice,
+};
+use crate::events::{level, PingsDef};
 use crate::span::{Span, SpanDef};
 use crate::RecipeError;
 
@@ -21,6 +24,7 @@ use crate::RecipeError;
 /// lasts: 130..170 s
 /// ends_after: C                   # it leaves only once C has had its turn
 /// pings: [{ range: [C6, C7] }]    # kinds of ping that sound only here
+/// voice: { brightness: 0.4, cutoff: 600 Hz, level: -2 }   # how it sounds here
 /// ```
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct SectionDef {
@@ -42,8 +46,44 @@ pub(crate) struct SectionDef {
     /// recipe's own `pings` are written.
     #[serde(default)]
     pub(crate) pings: Vec<PingsDef>,
+    /// What of the recipe's voice changes while this section plays.
+    #[serde(default)]
+    voice: Option<SectionVoiceDef>,
     #[serde(flatten)]
     unknown: Unknown,
+}
+
+/// The settings of the recipe's voice a place may change, as written; each
+/// left out is the recipe's own. Not the voice's whole: the number of voices,
+/// the detune and the drift belong to the instrument, not to a place in the
+/// piece.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+struct SectionVoiceDef {
+    /// 0 a soft, nearly pure tone; 1 a bright one.
+    #[serde(default)]
+    brightness: Option<f64>,
+    /// The low-pass's corner (Hz).
+    #[serde(default)]
+    cutoff: Option<SpanDef>,
+    /// Added to every chord's level (dB) while the section plays.
+    #[serde(default)]
+    level: Option<f64>,
+    #[serde(flatten)]
+    unknown: Unknown,
+}
+
+/// How a section sounds: the recipe's voice with what the section's `voice:`
+/// sets over it. A chord that sounds from this section keeps these for as
+/// long as it rings, through the next section's join.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SectionVoice {
+    /// 0 to 1, as the voice's.
+    pub brightness: f64,
+    /// The low-pass's corner (Hz), if it has one.
+    pub cutoff_hertz: Option<f64>,
+    /// Added to the chords' own levels (dB); 0 when the section sets none.
+    pub level_db: f64,
 }
 
 /// One name, or a list of them.
@@ -67,6 +107,7 @@ pub(crate) struct Section {
     /// For each of the recipe's chords, whether the section may leave after
     /// its turn.
     pub(crate) ends_after: Vec<bool>,
+    pub(crate) voice: SectionVoice,
 }
 
 /// The sections of a recipe and how they follow one another.
@@ -86,12 +127,14 @@ impl Sections {
 }
 
 /// The sections as the recipe writes them, checked against its `chord_names`;
-/// `start` names the section it begins with (the first when left out).
+/// `start` names the section it begins with (the first when left out), and
+/// each section's `voice` is laid over the recipe's own, `base`.
 pub(crate) fn resolve(
     defs: &[SectionDef],
     section_change: Option<&ChangeDef>,
     start: Option<&str>,
     chord_names: &[&str],
+    base: &Voice,
 ) -> Result<Sections, RecipeError> {
     let mut names: Vec<&str> = Vec::with_capacity(defs.len());
     for (index, def) in defs.iter().enumerate() {
@@ -108,7 +151,7 @@ pub(crate) fn resolve(
     let list = defs
         .iter()
         .enumerate()
-        .map(|(index, def)| resolve_section(def, index, chord_names))
+        .map(|(index, def)| resolve_section(def, index, chord_names, base))
         .collect::<Result<Vec<_>, _>>()?;
     let start = match start {
         None => 0,
@@ -131,6 +174,7 @@ fn resolve_section(
     def: &SectionDef,
     index: usize,
     chord_names: &[&str],
+    base: &Voice,
 ) -> Result<Section, RecipeError> {
     let field = format!("sections[{index}]");
     refuse_unknown(&def.unknown, &field)?;
@@ -240,7 +284,33 @@ fn resolve_section(
         rows,
         lasts,
         ends_after,
+        voice: resolve_voice(def.voice.as_ref(), &format!("{field}.voice"), base)?,
     })
+}
+
+/// A section's `voice`, its mistakes named under `field`, over `base`.
+fn resolve_voice(
+    def: Option<&SectionVoiceDef>,
+    field: &str,
+    base: &Voice,
+) -> Result<SectionVoice, RecipeError> {
+    let mut voice = SectionVoice {
+        brightness: base.brightness,
+        cutoff_hertz: base.cutoff_hertz,
+        level_db: 0.0,
+    };
+    let Some(def) = def else {
+        return Ok(voice);
+    };
+    refuse_unknown(&def.unknown, field)?;
+    if let Some(value) = def.brightness {
+        voice.brightness = brightness(value, &format!("{field}.brightness"))?;
+    }
+    if let Some(span) = &def.cutoff {
+        voice.cutoff_hertz = Some(cutoff(span, &format!("{field}.cutoff"))?);
+    }
+    voice.level_db = level(def.level, &format!("{field}.level"), 0.0)?;
+    Ok(voice)
 }
 
 /// Whether a chord marked in `goal` is `from` or can follow it, through
@@ -269,7 +339,7 @@ fn reaches(rows: &[Vec<(usize, f64)>], from: usize, goal: &[bool]) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::api::{Recipe, RecipeDef};
-    use crate::RecipeError;
+    use crate::{RecipeError, Voice};
 
     fn recipe(yaml: &str) -> Result<Recipe, RecipeError> {
         serde_yaml::from_str::<RecipeDef>(yaml)
@@ -486,6 +556,128 @@ start: D
         };
         assert_eq!(times(&with, 0), times(&without, 0));
         assert_ne!(times(&with, 1), times(&with, 2), "each kind its own stream");
+    }
+
+    /// Calm 3's two sections over a recipe voice of brightness 0.3 and a
+    /// 400 Hz cutoff, `first` and `second` the text of each section's
+    /// `voice:` (none when empty).
+    fn voiced(first: &str, second: &str) -> Result<Recipe, RecipeError> {
+        let line = |text: &str| {
+            if text.is_empty() {
+                String::new()
+            } else {
+                format!("    voice: {text}\n")
+            }
+        };
+        broken(|text| {
+            text.replace(
+                "    lasts: 130..170 s\n",
+                &format!("    lasts: 130..170 s\n{}", line(first)),
+            )
+            .replace(
+                "    lasts: 60..100 s\n",
+                &format!("    lasts: 60..100 s\n{}", line(second)),
+            ) + "voice: { brightness: 0.3, cutoff: 400 Hz }\n"
+        })
+    }
+
+    /// A section sets what it names and inherits the rest: nothing set is
+    /// the recipe's own voice at 0 dB; each of the three may be set alone.
+    #[test]
+    fn a_section_sets_its_own_brightness_cutoff_and_level() {
+        let calm = voiced("", "{ brightness: 0.45, cutoff: 600 Hz, level: -2.5 }").unwrap();
+        let voices: Vec<_> = calm.section_voices().copied().collect();
+        assert_eq!(voices.len(), 2);
+        assert_eq!(voices[0].brightness, 0.3);
+        assert_eq!(voices[0].cutoff_hertz, Some(400.0));
+        assert_eq!(voices[0].level_db, 0.0);
+        assert_eq!(voices[1].brightness, 0.45);
+        assert_eq!(voices[1].cutoff_hertz, Some(600.0));
+        assert_eq!(voices[1].level_db, -2.5);
+
+        let alone = voiced("{ brightness: 0.1 }", "{ level: 1.5 }").unwrap();
+        let voices: Vec<_> = alone.section_voices().copied().collect();
+        assert_eq!(
+            (
+                voices[0].brightness,
+                voices[0].cutoff_hertz,
+                voices[0].level_db
+            ),
+            (0.1, Some(400.0), 0.0)
+        );
+        assert_eq!(
+            (
+                voices[1].brightness,
+                voices[1].cutoff_hertz,
+                voices[1].level_db
+            ),
+            (0.3, Some(400.0), 1.5)
+        );
+        let cutoff = voiced("{ cutoff: 250 Hz }", "{}").unwrap();
+        let first = cutoff.section_voices().next().unwrap();
+        assert_eq!(first.cutoff_hertz, Some(250.0));
+        assert_eq!(first.brightness, 0.3);
+    }
+
+    /// With no voice anywhere a section sounds as the default voice does,
+    /// whose cutoff is none; a section's cutoff gives it one. A recipe
+    /// without sections has none to list.
+    #[test]
+    fn a_section_inherits_the_default_voice_and_a_recipe_without_sections_has_none() {
+        let calm = broken(|text| text).unwrap();
+        let first = calm.section_voices().next().unwrap();
+        assert_eq!(first.brightness, Voice::default().brightness);
+        assert_eq!(first.cutoff_hertz, None);
+        let cut = broken(|text| {
+            text.replace(
+                "    lasts: 60..100 s\n",
+                "    lasts: 60..100 s\n    voice: { cutoff: 900 Hz }\n",
+            )
+        })
+        .unwrap();
+        let cutoffs: Vec<_> = cut
+            .section_voices()
+            .map(|voice| voice.cutoff_hertz)
+            .collect();
+        assert_eq!(cutoffs, [None, Some(900.0)]);
+        assert_eq!(recipe(CHORDS).unwrap().section_voices().count(), 0);
+    }
+
+    #[test]
+    fn a_sections_voice_mistakes_are_named_by_place() {
+        let field = |first: &str, second: &str| voiced(first, second).unwrap_err().field;
+        assert_eq!(field("", "{ cutoff: 10 Hz }"), "sections[1].voice.cutoff");
+        assert_eq!(
+            field("{ cutoff: 300..400 Hz }", ""),
+            "sections[0].voice.cutoff"
+        );
+        assert_eq!(field("", "{ cutoff: 400 dB }"), "sections[1].voice.cutoff");
+        assert_eq!(
+            field("{ brightness: 1.5 }", ""),
+            "sections[0].voice.brightness"
+        );
+        assert_eq!(
+            field("", "{ brightness: -0.1 }"),
+            "sections[1].voice.brightness"
+        );
+        assert_eq!(field("", "{ level: 13 }"), "sections[1].voice.level");
+        // Not the instrument's own settings: those stay the recipe's.
+        assert_eq!(field("", "{ voices: 3 }"), "sections[1].voice.voices");
+        assert_eq!(
+            field("", "{ detune: 10 cents }"),
+            "sections[1].voice.detune"
+        );
+    }
+
+    /// A section's voice is not a decision: the chords' turns are the same
+    /// with it and without.
+    #[test]
+    fn a_sections_voice_does_not_move_the_plan() {
+        let plain = voiced("", "").unwrap();
+        let voiced = voiced("{ brightness: 0.1 }", "{ cutoff: 900 Hz, level: -3 }").unwrap();
+        let turns =
+            |recipe: &Recipe| -> Vec<_> { crate::Planner::new(recipe, 3).take(60).collect() };
+        assert_eq!(turns(&plain), turns(&voiced));
     }
 
     #[test]

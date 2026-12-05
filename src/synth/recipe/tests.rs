@@ -1447,3 +1447,184 @@ fn crackle_layers_are_stems_and_leave_the_others_as_they_were() {
         .fold(0.0f32, f32::max);
     assert!(largest < 1e-6, "{largest}");
 }
+
+/// Two sections of one chord each, `one` then `two`, A holding 8 s, B arriving
+/// at 8 s and the two swelling over each other for 6 s (A fading out as B
+/// rises), as `render`ed for 16 s: A alone is heard from 5 to 7.5 s (the
+/// onset is over at 4 s), the join from 10.5 to 11.5 s, B alone from 14.5 to
+/// 15.8 s. `first` and `second` are the text a section's `voice:` has (a
+/// whole flow mapping), none when empty.
+fn two_places(chords: &str, voice: &str, first: &str, second: &str) -> Vec<f32> {
+    let section = |name: &str, begins: &str, lasts: &str, voice: &str| {
+        let voice = if voice.is_empty() {
+            String::new()
+        } else {
+            format!(", voice: {voice}")
+        };
+        format!("  - {{ name: {name}, begins: {begins}, change: {{ {begins}: {{ {begins}: 1 }} }}, lasts: {lasts}{voice} }}\n")
+    };
+    let yaml = format!(
+        "chords: [{chords}]\nsections:\n{}{}hold: 8 s\nswell: {{ in: 6 s, out: 6 s }}\n\
+         voice: {voice}\n",
+        section("one", "A", "6 s", first),
+        section("two", "B", "1000 s", second),
+    );
+    let mut pad = source(&yaml, 1);
+    render(16.0, RATE, |rate| pad.next_sample(rate))
+}
+
+const ALONE_A: (f32, f32) = (5.0, 7.5);
+const JOIN: (f32, f32) = (10.5, 11.5);
+const ALONE_B: (f32, f32) = (14.5, 15.8);
+
+/// The level of `hertz` over `of` in a stretch (dB).
+fn over(samples: &[f32], window: (f32, f32), hertz: f64, of: f64) -> f64 {
+    let heard = stretch(samples, window.0, window.1);
+    20.0 * (amplitude_at(heard, RATE, hertz) / amplitude_at(heard, RATE, of)).log10()
+}
+
+/// A 2-pole Butterworth's gain at `hertz` against its corner (dB).
+fn low_pass_db(hertz: f64, corner: f64) -> f64 {
+    -10.0 * (1.0 + (hertz / corner).powi(4)).log10()
+}
+
+/// A section's `brightness` reaches its chords: A3 as one voice has its
+/// second harmonic at 2^-(2 - brightness) of its first (the timbre's own
+/// k^-(2-b)), so −12.04 dB in the recipe's soft voice (0) and −6.02 dB in a
+/// section of brightness 1; a section that sets none keeps the recipe's.
+#[test]
+fn a_sections_brightness_reaches_its_chords() {
+    let chords = "{ name: A, notes: [A3] }, { name: B, notes: [A3] }";
+    let voice = "{ voices: 1, drift: 0, wander: 0, brightness: 0 }";
+    let samples = two_places(chords, voice, "", "{ brightness: 1 }");
+    let soft = over(&samples, ALONE_A, 440.0, 220.0);
+    let bright = over(&samples, ALONE_B, 440.0, 220.0);
+    assert!((soft + 12.04).abs() < 0.15, "{soft} dB");
+    assert!((bright + 6.02).abs() < 0.15, "{bright} dB");
+}
+
+/// A section's `cutoff` reaches its chords: a recipe with none, and a section
+/// of 400 Hz, takes C6 (1046.5 Hz) down by 10·log10(1 + (1046.5/400)⁴) =
+/// 16.8 dB against A2 (110 Hz, 0.03 dB down), where the section without one
+/// leaves them as they were.
+#[test]
+fn a_sections_cutoff_reaches_its_chords() {
+    let chords = "{ name: A, notes: [A2, C6] }, { name: B, notes: [A2, C6] }";
+    let voice = "{ voices: 1, drift: 0, wander: 0, brightness: 0 }";
+    let samples = two_places(chords, voice, "", "{ cutoff: 400 Hz }");
+    let open = over(&samples, ALONE_A, 1046.502, 110.0);
+    let warm = over(&samples, ALONE_B, 1046.502, 110.0);
+    assert!(open.abs() < 0.1, "{open} dB");
+    let expected = low_pass_db(1046.502, 400.0) - low_pass_db(110.0, 400.0);
+    assert!((expected + 16.8).abs() < 0.1, "{expected}");
+    assert!(
+        (warm - expected).abs() < 0.3,
+        "{warm} dB against {expected}"
+    );
+}
+
+/// A section's `level` is added to its chords' own, notes and colour alike:
+/// chords of +2 dB in a section of −6 dB sound 6 dB under the same chords in
+/// a section that sets none.
+#[test]
+fn a_sections_level_is_added_to_its_chords() {
+    let chords = "{ name: A, notes: [A3], colour: [C5], level: 2 }, \
+                  { name: B, notes: [A3], colour: [C5], level: 2 }";
+    let voice = "{ voices: 1, drift: 0, wander: 0, brightness: 0 }";
+    let samples = two_places(chords, voice, "", "{ level: -6 }");
+    for (name, hertz) in [("note", 220.0), ("colour", 523.251)] {
+        let level =
+            |window: (f32, f32)| amplitude_at(stretch(&samples, window.0, window.1), RATE, hertz);
+        let difference = 20.0 * (level(ALONE_B) / level(ALONE_A)).log10();
+        assert!((difference + 6.0).abs() < 0.15, "{name}: {difference} dB");
+    }
+}
+
+/// A section's voice that says what the recipe's does changes no sample, and
+/// neither does one that sets the level to 0 dB: the shared timbre and
+/// low-pass are the recipe's own, bit for bit.
+#[test]
+fn a_section_voice_the_recipe_already_has_changes_nothing() {
+    let chords = "{ name: A, notes: [A2, E3, C5] }, { name: B, notes: [B2, F#3, D5] }";
+    let voice = "{ voices: 2, drift: 3, wander: 4, brightness: 0.3, cutoff: 400 Hz }";
+    let plain = two_places(chords, voice, "", "");
+    let same = "{ brightness: 0.3, cutoff: 400 Hz, level: 0 }";
+    assert_eq!(plain, two_places(chords, voice, same, same));
+    assert_ne!(
+        plain,
+        two_places(chords, voice, "", "{ brightness: 0.4 }"),
+        "while a different one does"
+    );
+}
+
+/// During a join each chord keeps the cutoff of its own section: A2 with A5
+/// under 300 Hz, E3 with E6 under 1500 Hz, over a recipe cutoff of 600 Hz that
+/// neither uses. The upper note over the lower, which is the same at any
+/// point of the swell, is 10·log10((1 + (110/300)⁴) / (1 + (880/300)⁴)) =
+/// −18.7 dB for A and −2.0 dB for E, alone, and the same in the join where
+/// both ring.
+#[test]
+fn a_join_keeps_each_chords_own_cutoff() {
+    let chords = "{ name: A, notes: [A2, A5] }, { name: B, notes: [E3, E6] }";
+    let voice = "{ voices: 1, drift: 0, wander: 0, brightness: 0, cutoff: 600 Hz }";
+    let samples = two_places(chords, voice, "{ cutoff: 300 Hz }", "{ cutoff: 1500 Hz }");
+    let a_expected = low_pass_db(880.0, 300.0) - low_pass_db(110.0, 300.0);
+    let b_expected = low_pass_db(1318.51, 1500.0) - low_pass_db(164.814, 1500.0);
+    assert!((a_expected + 18.7).abs() < 0.1 && (b_expected + 2.0).abs() < 0.1);
+    let a = |window| over(&samples, window, 880.0, 110.0);
+    let b = |window| over(&samples, window, 1318.51, 164.814);
+    assert!((a(ALONE_A) - a_expected).abs() < 0.4, "{}", a(ALONE_A));
+    assert!((b(ALONE_B) - b_expected).abs() < 0.4, "{}", b(ALONE_B));
+    assert!(
+        (a(JOIN) - a_expected).abs() < 0.4,
+        "A in the join: {}",
+        a(JOIN)
+    );
+    assert!(
+        (b(JOIN) - b_expected).abs() < 0.4,
+        "B in the join: {}",
+        b(JOIN)
+    );
+}
+
+/// During a join each chord keeps the timbre of its own section: A3 in the
+/// soft voice (second harmonic −12.04 dB under its first) and D4 in a
+/// section of brightness 1 (−6.02 dB), each as it is alone, while both ring.
+#[test]
+fn a_join_keeps_each_chords_own_colour() {
+    let chords = "{ name: A, notes: [A3] }, { name: B, notes: [D4] }";
+    let voice = "{ voices: 1, drift: 0, wander: 0, brightness: 0 }";
+    let samples = two_places(chords, voice, "", "{ brightness: 1 }");
+    let a = |window| over(&samples, window, 440.0, 220.0);
+    let b = |window| over(&samples, window, 587.330, 293.665);
+    assert!((a(JOIN) + 12.04).abs() < 0.3, "A in the join: {}", a(JOIN));
+    assert!((b(JOIN) + 6.02).abs() < 0.3, "B in the join: {}", b(JOIN));
+    assert!((a(ALONE_A) + 12.04).abs() < 0.15 && (b(ALONE_B) + 6.02).abs() < 0.15);
+}
+
+/// A join between sections of different timbre, cutoff and level makes no
+/// click: its largest step between neighbouring samples is under the two
+/// chords' alone, which sum to the most it could be of two held chords
+/// (a swap of timbre or a retuned filter under a sounding chord would jump
+/// by a good part of its peak, tens of times that).
+#[test]
+fn a_join_between_places_makes_no_click() {
+    let chords = "{ name: A, notes: [A2, E3, A3], colour: [A4] }, \
+                  { name: B, notes: [E3, B3, E4], colour: [E5] }";
+    let voice =
+        "{ voices: 3, detune: 20 cents, drift: 3, wander: 3, brightness: 0.3, cutoff: 400 Hz }";
+    let samples = two_places(
+        chords,
+        voice,
+        "{ brightness: 0.1, cutoff: 250 Hz, level: 3 }",
+        "{ brightness: 0.5, cutoff: 900 Hz, level: -3 }",
+    );
+    let steps = |window: (f32, f32)| largest_step(stretch(&samples, window.0, window.1));
+    let (alone_a, alone_b) = (steps((5.0, 8.0)), steps((14.0, 16.0)));
+    let joining = steps((7.9, 14.1));
+    assert!(
+        joining < alone_a + alone_b,
+        "{joining} against {alone_a} + {alone_b}"
+    );
+    assert!(joining > 0.0);
+}

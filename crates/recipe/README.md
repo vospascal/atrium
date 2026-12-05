@@ -79,6 +79,7 @@ sections:
     change: { F: { C: 1 }, C: { F: 1 } }
     lasts: 60..100 s
     ends_after: F
+    voice: { brightness: 0.45, cutoff: 1200 Hz, level: -4 }   # only these three; the rest is the recipe's
     pings:                         # kinds of ping that sound only while this section plays (written as `pings` above)
       - { range: [C6, C7], every: 12..35 s, ring: 1.5..3 s, level: -28..-22 }
 section_change: { D: { F: 1 }, F: { D: 1 } }   # as `change`: chances, or alternate (the order written)
@@ -92,7 +93,11 @@ to (`ChordEvent::section`, none for a recipe without sections), so the voice kno
 section plays: the one of the latest chord turn whose `at` has come. A section's `pings` are
 kinds that sound only while it plays (`Pings::section`, `Pings::plays_in`); the recipe's own
 `pings` sound all piece long, as always. A section's kinds are appended to the recipe's list in
-the order written, and their errors name them (`sections[2].pings[0].range`).
+the order written, and their errors name them (`sections[2].pings[0].range`). A section's
+`voice:` sets its `brightness`, its `cutoff` and a `level` (dB, added to its chords' own while
+it plays); a setting left out is the recipe's, a section without `voice:` is the recipe's voice
+at 0 dB, and the engine reads the resolved result by section index (`Recipe::section_voices`).
+Its mistakes name the field (`sections[2].voice.cutoff`), ranges as the recipe voice's.
 
 Notes are names in scientific pitch (`D3`, `Eb2`, `F#4`), with cents (`D3 +27c`), or
 frequencies (`528 Hz`). A value is a number or a range drawn anew each time (`12..16 s`);
@@ -234,6 +239,23 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
   kind with its own seed, so two places written alike (`*star` through a YAML anchor) do not
   strike at the same times. A recipe without section pings is bit for bit what it was; the
   chord's `section` field takes no draw.
+- **A section's voice is brightness, cutoff and level, not the whole voice, and it belongs to
+  its chords, not to the moment.** Measured over 30 minutes, Travelling's places differed in
+  key and register but not in loudness or colour (LAeq 38.0-42.6 dB, centroid 101-165 Hz,
+  against Stellar Nurseries' 17 dB and 97-558 Hz), so a place got the three settings that
+  make a place sound lighter or darker, louder or softer. The number of voices, the detune
+  and the drift are the instrument (Calm 2's warm, wide voice, which ended the organ), and a
+  section that changed them would be a different instrument. A chord keeps its section's
+  voice for as long as it rings: during a join (10-40 s) the two sections' chords overlap,
+  and a global cutoff or timbre following "the section now" would retune or swap a sounding
+  chord (a click, and the old chord's colour gone before it has faded). So the voice never
+  asks which section plays for these; each chord took its section's when it began, and the
+  engine filters chords by cutoff, not by chord (`LowPass`): chords of one cutoff are summed
+  into one filter, so a recipe whose sections set no cutoff is one filter before and after,
+  bit for bit (the goldens say so), and one with several has one more per distinct cutoff,
+  never one per chord. `level` is added in dB to the chord's own before it becomes a gain;
+  at 0 dB it is the chord's gain exactly. `level` is capped at +12 dB as a chord's is and has
+  no floor: a section may be as quiet as it likes.
 - **Pings are a list of kinds, not one setting with wider ranges.** Pascal hears Calm's tings
   as "higher cleaner ones and lower ones": two registers with their own pace, ring and level.
   One kind with a range of C4 to G5 would mix them evenly; two kinds keep the lower ones
@@ -378,13 +400,16 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
   runs scenes, and none has a crackle yet: the layer's audio-thread code allocates nothing
   (no `Vec`, `Box` or `String`; the click's peak is found by running a filter on the stack),
   but a scene with one should join the list when it exists.
-- A section sets its chords and its own kinds of ping, and nothing else: one `hold`, `swell`
-  and `colour_level` for the recipe or the chord, and the same voice, tuning, swoosh, pedal and
-  noises through every section. A section's own voice (cutoff, brightness), tuning, swoosh,
-  pedal or noise layers in or out are not built; a layer a section would bring in or out is
-  one the voice would have to fade in and out with the section, which the pings (struck, and
-  left to ring out) did not need. Travelling's places differ in how loud and bright they are by
-  little (`docs/living-recipes-plan.md`), which wants a section's own voice first. Calm 3's F section sounds only one colour note (D4); the
+- A section sets its chords, its own kinds of ping and its voice's brightness, cutoff and
+  level, and nothing else: one `hold`, `swell` and `colour_level` for the recipe or the chord,
+  and the same tuning, swoosh, pedal, noises and voices-detune-drift through every section.
+  A section's own tuning, swoosh, pedal or noise layers in or out are not built; a layer a
+  section would bring in or out is one the voice would have to fade in and out with the
+  section, which the pings (struck, and left to ring out) did not need. The pedal's and the
+  noises' timbre and cutoff are the recipe's too: a section's `voice:` colours the chords and
+  their colour notes only. Travelling's places now differ in how loud and bright they are
+  (LAeq 9.6 dB, centroid 90-198 Hz over 30 minutes; the centroid stops near 200 Hz with
+  brightness held to 0.5, `sources/recipes/travelling.yaml`). Calm 3's F section sounds only one colour note (D4); the
   clip's higher ones are not measured.
 - No level per colour note: one colour level per chord. "it wasn't always empty" wants G#3
   and A3 about 10 dB under E3 and C#5 22 dB under; its 200 Hz cutoff happens to tilt one

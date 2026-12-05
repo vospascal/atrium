@@ -7,10 +7,10 @@ use serde::de::IgnoredAny;
 use serde::Deserialize;
 
 use crate::crackle::{Crackle, CrackleDef};
-use crate::events::{level, Pings, PingsDef, Swoosh, SwooshDef};
+use crate::events::{level, one_value, Pings, PingsDef, Swoosh, SwooshDef};
 use crate::noise::{Noise, NoiseDef, BUILT_IN_LAYERS};
 use crate::note;
-use crate::sections::{self, SectionDef, Sections};
+use crate::sections::{self, SectionDef, SectionVoice, Sections};
 use crate::span::{Span, SpanDef};
 use crate::RecipeError;
 
@@ -389,6 +389,15 @@ impl Recipe {
         &self.voice
     }
 
+    /// How each section sounds, by section index, as it plays over the
+    /// recipe's [`Voice`]: what the section's `voice:` sets and, for the rest,
+    /// the recipe's own. Empty for a recipe without sections.
+    pub fn section_voices(&self) -> impl Iterator<Item = &SectionVoice> {
+        self.sections
+            .iter()
+            .flat_map(|sections| sections.list.iter().map(|section| &section.voice))
+    }
+
     /// How much later than its chord each note may begin (s).
     pub fn swell_stagger(&self) -> Span {
         self.swell_stagger
@@ -545,6 +554,10 @@ impl RecipeDef {
                 })
         };
 
+        let voice = self
+            .voice
+            .as_ref()
+            .map_or(Ok(Voice::default()), |voice| voice.resolve("voice"))?;
         let chord_names: Vec<&str> = chords.iter().map(|chord| chord.name.as_str()).collect();
         let (start, change, sections) = if self.sections.is_empty() {
             if self.section_change.is_some() {
@@ -571,6 +584,7 @@ impl RecipeDef {
                 self.section_change.as_ref(),
                 self.start.as_deref(),
                 &chord_names,
+                &voice,
             )?;
             (sections.first_chord(), Change::InOrder, Some(sections))
         };
@@ -639,10 +653,7 @@ impl RecipeDef {
             swell_out,
             swell_stagger,
             colour_level_db,
-            voice: self
-                .voice
-                .as_ref()
-                .map_or(Ok(Voice::default()), |voice| voice.resolve("voice"))?,
+            voice,
             pings: self.resolve_pings(a4)?,
             swoosh: self.swoosh.as_ref().map(SwooshDef::resolve).transpose()?,
             pedal: self
@@ -817,20 +828,15 @@ impl VoiceDef {
                 }
             }
         };
-        let brightness = self.brightness.unwrap_or(defaults.brightness);
-        if !(0.0..=1.0).contains(&brightness) {
-            return Err(RecipeError::new(field("brightness"), "runs from 0 to 1"));
-        }
-        let cutoff_hertz = match &self.cutoff {
-            None => None,
-            Some(span) => {
-                let hertz = fixed(Some(span), &field("cutoff"), "Hz", 0.0)?;
-                if hertz < 20.0 {
-                    return Err(RecipeError::new(field("cutoff"), "is at least 20 Hz"));
-                }
-                Some(hertz)
-            }
-        };
+        let brightness = brightness(
+            self.brightness.unwrap_or(defaults.brightness),
+            &field("brightness"),
+        )?;
+        let cutoff_hertz = self
+            .cutoff
+            .as_ref()
+            .map(|span| cutoff(span, &field("cutoff")))
+            .transpose()?;
         let drift_seconds = match &self.drift_over {
             Some(span) => positive(
                 span.resolve(&field("drift_over"), "s", 0.0)?,
@@ -869,6 +875,23 @@ impl VoiceDef {
             cutoff_hertz,
         })
     }
+}
+
+/// A voice's brightness as written, checked: 0 to 1.
+pub(crate) fn brightness(value: f64, field: &str) -> Result<f64, RecipeError> {
+    if !(0.0..=1.0).contains(&value) {
+        return Err(RecipeError::new(field, "runs from 0 to 1"));
+    }
+    Ok(value)
+}
+
+/// A voice's low-pass corner as written, checked: one value, at least 20 Hz.
+pub(crate) fn cutoff(def: &SpanDef, field: &str) -> Result<f64, RecipeError> {
+    let hertz = one_value(def, field, "Hz")?;
+    if hertz < 20.0 {
+        return Err(RecipeError::new(field, "is at least 20 Hz"));
+    }
+    Ok(hertz)
 }
 
 /// A span that cannot be zero: a hold or a wander's move of 0 s would never end.

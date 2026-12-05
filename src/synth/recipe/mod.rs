@@ -604,8 +604,14 @@ struct Sounding {
     turn: Turn,
     /// Its colour notes' gain: its own colour level.
     colour_gain: f32,
-    /// Every note's gain: its own level, 1 when it names none.
+    /// Every note's gain: its own level plus its section's, 1 when neither
+    /// names one.
     chord_gain: f32,
+    /// Its section's timbre (an index into [`RecipeSource::tables`]) and
+    /// low-pass ([`RecipeSource::filters`]), kept for as long as it rings:
+    /// a join between two sections is two chords each in its own colour.
+    table: usize,
+    filter: usize,
     notes: [Note; MOST_NOTES],
     count: usize,
 }
@@ -648,7 +654,61 @@ struct ChordNotes {
     notes: Vec<f64>,
     colour: Vec<f64>,
     colour_gain: f32,
-    chord_gain: f32,
+    /// The chord's own level (dB), its section's added when it begins.
+    level_db: f32,
+}
+
+/// How a section's chords sound: which timbre, which low-pass, how much
+/// louder. Made in [`RecipeSource::new`] from the recipe's section voices.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    table: usize,
+    filter: usize,
+    level_db: f32,
+}
+
+/// The low-pass of one cutoff, a filter for each of the two layers the
+/// chords sound in. Every chord with this cutoff is summed into `input`
+/// before it, so the chords of one cutoff are filtered together (one filter
+/// for a recipe whose sections set none) and a chord of another cutoff
+/// stays out of it: during a join each chord is warm as its own section
+/// says, and nothing is retuned under a sounding chord.
+struct LowPass {
+    /// The corner (Hz); none passes the sound as it is.
+    corner_hertz: Option<f64>,
+    /// The layers' samples this sample, not yet filtered.
+    input: [f32; 2],
+    filters: [Biquad; 2],
+    rate: f32,
+}
+
+impl LowPass {
+    fn new(corner_hertz: Option<f64>) -> Self {
+        Self {
+            corner_hertz,
+            input: [0.0; 2],
+            filters: [Biquad::default(); 2],
+            rate: 0.0,
+        }
+    }
+
+    /// The layers' sum this sample through the corner, and `input` cleared
+    /// for the next.
+    fn process(&mut self, sample_rate: f32) -> [f32; 2] {
+        let mut layers = std::mem::take(&mut self.input);
+        if let Some(corner) = self.corner_hertz {
+            if self.rate != sample_rate {
+                self.rate = sample_rate;
+                for filter in &mut self.filters {
+                    filter.tune_low_pass(corner, sample_rate, BUTTERWORTH);
+                }
+            }
+            for (layer, filter) in layers.iter_mut().zip(&mut self.filters) {
+                *layer = filter.process(*layer);
+            }
+        }
+        layers
+    }
 }
 
 pub struct RecipeSource {
@@ -659,6 +719,14 @@ pub struct RecipeSource {
     voice: Voice,
     stagger: Span,
     master_gain: f32,
+    /// How each section's chords sound, by section index; empty for a recipe
+    /// without sections, whose chords sound as the recipe's voice.
+    places: Vec<Place>,
+    /// Each timbre the chords sound in, one for each distinct brightness
+    /// (the recipe's first), and each low-pass, one for each distinct cutoff
+    /// (the recipe's first); a section is given an index into each.
+    tables: Vec<Vec<f32>>,
+    filters: Vec<LowPass>,
     /// Each kind of ping, its planner and its next ping; made here, never
     /// grown.
     pings: Vec<(Pings, PingPlanner, PingEvent)>,
@@ -685,7 +753,6 @@ pub struct RecipeSource {
     section: Option<usize>,
     sounding: [Sounding; MOST_SOUNDING],
     pedal: Option<Pedalling>,
-    table: Vec<f32>,
     sine: Vec<f32>,
     random: Rng,
     /// The swoosh's noise, from its own stream, so a recipe given a swoosh
@@ -693,10 +760,18 @@ pub struct RecipeSource {
     noise: Rng,
     time: f64,
     control_countdown: u32,
-    /// One low-pass per layer, when the voice has a cutoff, and the rate it
-    /// was tuned for.
-    filters: [Biquad; 2],
-    filter_rate: f32,
+}
+
+/// The index of `value` in `known`, added when it is not there: for the
+/// brightnesses and cutoffs the sections share.
+fn index_or_push<T: PartialEq>(known: &mut Vec<T>, value: T) -> usize {
+    known
+        .iter()
+        .position(|seen| *seen == value)
+        .unwrap_or_else(|| {
+            known.push(value);
+            known.len() - 1
+        })
 }
 
 impl RecipeSource {
@@ -704,6 +779,18 @@ impl RecipeSource {
         let mut planner = Planner::new(recipe, seed);
         let upcoming = planner.next();
         let voice = *recipe.voice();
+        // Compared as bits: a brightness or a cutoff is shared by sections
+        // that wrote the same number, and 0.0 is not -0.0 here.
+        let mut brightnesses = vec![voice.brightness.to_bits()];
+        let mut cutoffs = vec![voice.cutoff_hertz.map(f64::to_bits)];
+        let places = recipe
+            .section_voices()
+            .map(|section| Place {
+                table: index_or_push(&mut brightnesses, section.brightness.to_bits()),
+                filter: index_or_push(&mut cutoffs, section.cutoff_hertz.map(f64::to_bits)),
+                level_db: section.level_db as f32,
+            })
+            .collect();
         Self {
             position,
             chords: recipe
@@ -713,8 +800,17 @@ impl RecipeSource {
                     notes: chord.notes().to_vec(),
                     colour: chord.colour().to_vec(),
                     colour_gain: 10f32.powf(chord.colour_level_db() as f32 / 20.0),
-                    chord_gain: 10f32.powf(chord.level_db() as f32 / 20.0),
+                    level_db: chord.level_db() as f32,
                 })
+                .collect(),
+            places,
+            tables: brightnesses
+                .iter()
+                .map(|bits| timbre(f64::from_bits(*bits)))
+                .collect(),
+            filters: cutoffs
+                .iter()
+                .map(|bits| LowPass::new(bits.map(f64::from_bits)))
                 .collect(),
             voice,
             stagger: recipe.swell_stagger(),
@@ -763,7 +859,6 @@ impl RecipeSource {
             section: None,
             sounding: [Sounding::default(); MOST_SOUNDING],
             pedal: recipe.pedal().map(|pedal| Pedalling::new(pedal, seed)),
-            table: timbre(voice.brightness),
             sine: (0..TABLE_SIZE)
                 .map(|index| {
                     (std::f64::consts::TAU * index as f64 / TABLE_SIZE as f64).sin() as f32
@@ -773,8 +868,6 @@ impl RecipeSource {
             noise: Rng::new(seed ^ 0x0000_5A5A_7E15),
             time: 0.0,
             control_countdown: 0,
-            filters: [Biquad::default(); 2],
-            filter_rate: 0.0,
         }
     }
 
@@ -794,13 +887,24 @@ impl RecipeSource {
                     })
                     .unwrap_or(0)
             });
+        // A chord of a recipe without sections sounds as the recipe's voice.
+        let place = turn
+            .section
+            .and_then(|section| self.places.get(section))
+            .copied()
+            .unwrap_or(Place {
+                table: 0,
+                filter: 0,
+                level_db: 0.0,
+            });
         let ChordNotes {
             notes,
             colour,
             colour_gain,
-            chord_gain,
+            level_db,
         } = &self.chords[turn.chord];
-        let (colour_gain, chord_gain) = (*colour_gain, *chord_gain);
+        let colour_gain = *colour_gain;
+        let chord_gain = 10f32.powf((*level_db + place.level_db) / 20.0);
         let ceiling = 0.45 * sample_rate as f64;
         let voice = self.voice;
         let stagger = self.stagger;
@@ -821,6 +925,8 @@ impl RecipeSource {
             active: true,
             colour_gain,
             chord_gain,
+            table: place.table,
+            filter: place.filter,
             turn: Turn {
                 at: turn.at,
                 hold: turn.hold,
@@ -1177,7 +1283,6 @@ impl SoundSource for RecipeSource {
         let step = 1.0 / sample_rate as f64;
         let voices = self.voice.voices;
         let voice_amplitude = VOICE_AMPLITUDE / voices as f32;
-        let mut layers = [0.0f32; 2];
         for sounding in self.sounding.iter_mut().filter(|sounding| sounding.active) {
             if sounding.turn.ended(self.time) {
                 sounding.active = false;
@@ -1190,7 +1295,11 @@ impl SoundSource for RecipeSource {
                     // Not yet begun, or gone: its phases wait.
                     continue;
                 }
-                let table = if note.pure { &self.sine } else { &self.table };
+                let table = if note.pure {
+                    &self.sine
+                } else {
+                    &self.tables[sounding.table]
+                };
                 let mut sample = 0.0;
                 for side in 0..voices {
                     sample += read(table, note.phases[side]);
@@ -1198,10 +1307,11 @@ impl SoundSource for RecipeSource {
                         (note.phases[side] + note.frequency * note.ratios[side] * step).fract();
                 }
                 let level = envelope * note.gain * voice_amplitude * sounding.chord_gain;
+                let input = &mut self.filters[sounding.filter].input;
                 if note.colour {
-                    layers[COLOUR_LAYER] += sample * level * sounding.colour_gain;
+                    input[COLOUR_LAYER] += sample * level * sounding.colour_gain;
                 } else {
-                    layers[CHORDS_LAYER] += sample * level;
+                    input[CHORDS_LAYER] += sample * level;
                 }
             }
         }
@@ -1210,16 +1320,16 @@ impl SoundSource for RecipeSource {
         } else {
             1.0
         };
-        if let Some(corner) = self.voice.cutoff_hertz {
-            if self.filter_rate != sample_rate {
-                self.filter_rate = sample_rate;
-                for filter in &mut self.filters {
-                    filter.tune_low_pass(corner, sample_rate, BUTTERWORTH);
-                }
-            }
-            for (layer, filter) in layers.iter_mut().zip(&mut self.filters) {
-                *layer = filter.process(*layer);
-            }
+        // Each cutoff's chords through its own low-pass, then together; a
+        // recipe with one cutoff is one filter, as it always was.
+        let mut filters = self.filters.iter_mut();
+        let mut layers = filters
+            .next()
+            .map_or([0.0; 2], |filter| filter.process(sample_rate));
+        for filter in filters {
+            let more = filter.process(sample_rate);
+            layers[CHORDS_LAYER] += more[CHORDS_LAYER];
+            layers[COLOUR_LAYER] += more[COLOUR_LAYER];
         }
         let mut all = [0.0f32; MOST_LAYERS];
         all[CHORDS_LAYER] = layers[CHORDS_LAYER];
