@@ -44,10 +44,17 @@ also run on iOS.
    names are unique ("Mute Rain", not "ear"); colour is never the only signal; anything done by
    dragging can be done without (arrow keys move the selected pin); a change away from focus (a
    mute by shortcut, "Saved") is announced.
-6. **Keyboard first:** a command palette over the `Command` enum (labels exist); holding ⌘Z undoes
-   once (auto-repeat only for zoom-like commands); single-key shortcuts off while a text field has
-   focus; real focus on Layers and Library rows; Esc closes a popup and returns focus. Small, the
-   palette medium.
+6. **Keyboard first:** ~~a command palette~~ DONE 2026-12-05: ⌘K opens it in the editor, over one
+   list of the editor's actions (label, shortcut, enabled and reason, run) that the key handler
+   reads too (`examples/compose-scene/.../editor/EditorActions.kt`, `CommandPalette.kt`); typing
+   filters by word prefix, then by letters in order; arrows, Enter, a click and Esc; the editor's
+   keys, S included, are off while it is open. It lists the top bar's actions and the bottom
+   panel's tabs, not the engine's `Command` enum. Not done: holding ⌘Z undoes once (auto-repeat
+   only for zoom-like commands); single-key shortcuts off while a text field has focus (done by flag
+   for the library's search, Save as and the palette; other fields not audited); real focus on
+   Layers and Library rows; Esc closes a popup and returns focus (done for the palette only, and it
+   returns focus to the editor's keys, not to the field that had it before; Save as and Open have
+   no Esc). Small each.
 7. **Layers panel additions (PhotoCraft):** drag across several ears to mute many; a lock against
    accidental map drags per layer or folder; a colour label on a folder; a filter at the top, as the
    Library has; long names elided with a tooltip; a new sound lands in the selected open folder.

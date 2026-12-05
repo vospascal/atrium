@@ -63,9 +63,14 @@ internal class SceneSurface(private val widthPixels: Int, private val heightPixe
         return handled
     }
 
+    /** Each character as the AWT key-typed event a window's keyboard makes, which is what a text field takes text from. */
+    @OptIn(InternalComposeUiApi::class)
     override fun type(text: String) {
+        val source = javax.swing.JPanel()
         for (character in text) {
-            scene.sendKeyEvent(composeKey(KeyAction(KeyEvent.VK_UNDEFINED, character, emptySet()), KeyEventType.KeyDown))
+            val typed = KeyEvent(source, KeyEvent.KEY_TYPED, clock / 1_000_000, 0, KeyEvent.VK_UNDEFINED, character)
+            scene.sendKeyEvent(ComposeKeyEvent(Key(KeyEvent.VK_UNDEFINED), KeyEventType.Unknown, character.code, nativeEvent = typed))
+            clock += 8_000_000
         }
     }
 

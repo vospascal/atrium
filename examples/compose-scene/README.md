@@ -113,6 +113,25 @@ panel or list gets them by using it.
   from the repository is written by hand and keeps its comments, so its first save asks for a
   name and writes a copy beside it. That copy is the editor's own, and later saves replace it.
   Mutes, volume, output and head tracking are yours and are not saved with the scene.
+- **The command palette** is ⌘K (Ctrl+K off macOS) in a scene's editor: a search field with the keys
+  and under it every action of the editor by name with its shortcut written beside it (Save ⌘S,
+  Save as… ⇧⌘S, Open… ⌘O, Undo ⌘Z, Redo ⇧⌘Z, Duplicate ⌘D, Play/Pause Space, Show/hide panels
+  Tab; then the three panel toggles, the bottom panel's four tabs, Hear the whole scene and Back to
+  player, which have no key). Typing filters: each word typed must start a word of the label ("sav
+  as" finds Save as…, "red" finds Redo), and when one does not, the letters typed in order anywhere
+  in the label still match ("svs"); case does not matter, and what is left keeps the list's fixed
+  order. Up and Down move the highlight (round at both ends), Enter or a click runs the highlighted
+  row and closes, Escape or a click outside closes and gives the keys back to the editor. An action
+  that cannot run now is drawn faint with its reason under it, the one the app already gives
+  (Undo and Redo ask the engine; Duplicate says "Select a sound first"), and Enter on it does
+  nothing. While it is open the editor's own keys are off (Space and Tab type into the field, ⌘S
+  saves nothing), and the S that hears a selection alone is too. **One list**: `EditorActions.kt`
+  (`editorActions`) is the list of actions with each one's label, shortcuts, `enabled` and `reason`
+  and what it runs; the key handler in `Editor.kt` finds the action a key means through that list
+  (`actionForKey`) and names no key itself but the S of hearing alone, so a shortcut and its row
+  cannot disagree (`EditorActionsTest`, and `CommandPaletteTest` reads `Editor.kt` to hold it).
+  The filter, the highlight and the order are pure and tested without a window. The palette is
+  `CommandPalette.kt`.
 - **The bottom panel** under the map has the timeline, the meters and the zoom on top, then the
   ruler, then four tabs: **Tracks** and **Analysis** on the ruler's time axis, the **Lab**
   on its own playhead, and the **Mixer**, which has no time axis and so no ruler. The tab chosen is
@@ -295,7 +314,7 @@ for a sound whose layers can be told apart (a recipe, the winds, waves, rain, wi
 orange noise), **Place apart** gives the layer a place of its own, a metre east of its sound (or
 north, west or south, the first where none of its layers stands), drawn on the map at once to be
 dragged from there; a placed layer says where it is in a few words ("2.1 m W · 0.6 m up") and has
-**Back to the sound**. A sound whose layers cannot be placed apart (the river, rain v2, a
+**Back to the sound**. A sound whose layers cannot be placed apart (rain v2, a
 recording) says so in one line, and its Place apart is disabled with the engine's reason (hover
 it); so is every Place apart while all 16 layer voices are in use. A layer selected on its own, in the layers list or on the
 map, has an inspector of its own: its level, its place (where it is from its sound and how far
@@ -356,7 +375,7 @@ method over them in Kotlin. `Session` keeps what a panel does (`level`, `move`, 
   that ask: **Undo** and **Redo** (enabled they say the step: "Undo Sound level · Frogs"; disabled,
   "there is nothing to undo"), **Add** and **Preview** in the library and **Duplicate** in the layers
   bar ("all 16 voices are in use"), **Place apart** of each layer ("the scene's 16 placed layers are
-  all in use", "the layers of River cannot be placed apart yet"), **All the time** and **Now and then**
+  all in use", "the layers of Rain cannot be placed apart yet"), **All the time** and **Now and then**
   of a sound with no takes ("Pink noise has no takes, so it has no rests between them"), and the
   *never* ring of a take's chance when it is the last that can be chosen. The weather and the air
   are not drawn in a listening session at all (`SceneParts`), so they are never disabled there; the
@@ -523,7 +542,10 @@ the app says them as nodes too, over the pixels and taking no press (`MapNodes` 
   and layer (`layers.row.<id>/<key>`, "hiss of Rain") is a `row` that says whether it is `selected` and
   `muted`; its ear is a switch ("Mute Rain", `layers.ear.<id>`) and its triangle a button ("Fold Rain").
 - **Parts of the window** with ids `ui.inspect` can be limited to: `panel.topbar`, `panel.layers`,
-  `panel.library`, `panel.history`, `panel.inspector`, `panel.bottom`, `map` in the editor;
+  `panel.library`, `panel.history`, `panel.inspector`, `panel.bottom`, `map` in the editor, and `panel.palette`
+  while the command palette is open (its field `palette.field`, "Command", and each action a button
+  `palette.action.<id>`, named by its label and shortcut, "Save (⌘S)", so no name is a top bar button's;
+  the highlighted row is `selected`, and a disabled one carries its reason as `detail`);
   `panel.home`, `panel.scenes`, `panel.settings` in the player. Every screen is `screen.player` or
   `screen.editor`.
 - Inspector sliders are `slider` nodes named after their label ("Level", "Wind from") whose `value`
@@ -566,7 +588,7 @@ is whether Compose consumed it. After any input the handler draws three frames b
   records the commands; Pascal dragged layers and folders in the running app on 2026-11-29 and all of
   it worked.
   A layer placed apart of an ambient sound is heard, and drawn, as a point at its place, not all
-  round. The river's and rain v2's layers cannot be placed apart (their layers meet in filters,
+  round. Rain v2's layers cannot be placed apart (its layers meet in a filter,
   not gains), and a recording has none. A layer's height above its sound
   is kept from the scene file and by drags; the app does not set it.
 - **A quiet layer is drawn louder than it is heard, on purpose.** Drawn at its share of the

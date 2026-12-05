@@ -23,8 +23,8 @@ internal class Memory : SettingsStore {
  * engine's own tests'; this one says every command changed the scene, names its steps by number and
  * gives back the description it is given, with a layer's place as `LayerPlace` set it.
  * [refusal] is thrown by the next command, as the engine would. A mute is kept in the description, as the
- * engine reports it, and [check] says every command can run, except an undo with no steps, a redo (this
- * history has none to redo) and what [unavailable] names, with the reason it gives.
+ * engine reports it, and [check] says every command can run, except an undo with no steps, a redo before any
+ * undo was sent and what [unavailable] names, with the reason it gives.
  */
 internal class RecordingEngine(var scene: SceneDescription) : Engine(NoHandle) {
     val calls = mutableListOf<Pair<Command, String?>>()
@@ -52,7 +52,7 @@ internal class RecordingEngine(var scene: SceneDescription) : Engine(NoHandle) {
     override fun check(command: Command): Availability {
         val reason = unavailable(command) ?: when (command) {
             is Command.EditUndo -> "there is nothing to undo".takeIf { calls.isEmpty() }
-            is Command.EditRedo -> "there is nothing to redo"
+            is Command.EditRedo -> "there is nothing to redo".takeIf { calls.none { it.first is Command.EditUndo } }
             else -> null
         }
         return Availability(reason == null, reason)
