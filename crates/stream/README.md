@@ -62,7 +62,10 @@ src/
   the system (`NWBrowser`) and hand the announcements to this crate. `Announcement` is the seam
   for that, and it is crate-private until that consumer exists.
 - **Sandboxes block it.** In a sandbox without multicast sockets (Claude Code's own) it hears
-  nothing and says nobody answered. macOS also asks once for permission to find devices on the
-  local network, and while that is unanswered nothing is heard either.
+  nothing and says nobody answered. On macOS local network access belongs to the app a program
+  is started from (Terminal, iTerm, Claude): until that app is allowed in System Settings →
+  Privacy & Security → Local Network, nothing is heard, so `atrium-cli receivers` says so when
+  it finds nobody. It cost a commit to learn: the binary that found both receivers from one
+  process found none from a terminal hosted by another.
 - **Cast's TXT keys beyond `fn`, `md`, `id` and `ca` are unread**, and their meanings were not
   found. Nothing has been tested against a real Cast device: none was on the first network.

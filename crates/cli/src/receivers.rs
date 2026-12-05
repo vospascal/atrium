@@ -15,6 +15,14 @@ passes on over HDMI. Nothing is sent to them.
   --json          one JSON object per receiver, on a line of its own
 ";
 
+/// What to check when nothing answers on macOS: a blocked network looks
+/// exactly like an empty one, because macOS drops the packets silently.
+const LOCAL_NETWORK_HINT: &str = "\
+If there are receivers on this network, macOS may be keeping this program off it: it lets the
+app a program is started from (Terminal, iTerm, Claude) find devices on the local network only
+once allowed. Turn that app on in System Settings → Privacy & Security → Local Network, then run
+this again.";
+
 pub fn main(arguments: &[String]) -> i32 {
     let mut seconds = 3.0;
     let mut json = false;
@@ -57,6 +65,9 @@ pub fn main(arguments: &[String]) -> i32 {
     }
     if receivers.is_empty() {
         println!("No AirPlay or Google Cast receiver answered within {seconds} s.");
+        if cfg!(target_os = "macos") {
+            println!("{LOCAL_NETWORK_HINT}");
+        }
         return 0;
     }
     for receiver in &receivers {
