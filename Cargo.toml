@@ -62,6 +62,15 @@ opt-level = 3
 [profile.dev.package.atrium-core]
 opt-level = 3
 
+# The Dolby Digital encoder and the stream that sends it, for the same reason:
+# unoptimized the encoder runs slower than real time and an Apple TV played
+# from the app would run dry (`crates/stream/README.md`).
+[profile.dev.package.atrium-ac3]
+opt-level = 3
+
+[profile.dev.package.atrium-stream]
+opt-level = 3
+
 # The analyser's tests measure minutes of noise; unoptimized they take minutes.
 [profile.dev.package.atrium-analysis]
 opt-level = 3
