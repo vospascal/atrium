@@ -1,4 +1,5 @@
-//! First-order reflections via image-source method (Allen & Berkley, 1979).
+//! First-order reflections via image-source method (Allen & Berkley, 1979),
+//! and the second-order ones off each wall and then the floor.
 //!
 //! `ReflectionCore` is the shared delay-buffer engine used by
 //! WorldLockedRenderer (per-speaker reflections).
@@ -10,11 +11,21 @@
 //! left them: a source moving through the room gives its reflections the
 //! Doppler shift of their own paths instead of a click every buffer, and a
 //! face that starts or stops reflecting fades in or out over the buffer.
+//!
+//! Besides the six faces' taps there are four more, for the reflection off
+//! each wall that reaches the target by way of the floor. For a target
+//! raised above the floor it arrives after the wall's own reflection, as
+//! the floor bounce arrives after the direct sound. For a target standing on
+//! the floor it arrives with it and doubles it, as a hard floor doubles the
+//! pressure of everything at it.
 
-use crate::pipeline::environment::{Environment, FLOOR_WALL_INDEX, WALL_COUNT};
+use crate::pipeline::environment::{
+    Environment, FLOOR_WALL_INDEX, WALL_AND_FLOOR_COUNT, WALL_COUNT,
+};
 use atrium_core::types::Vec3;
 
-const MAX_TAPS: usize = WALL_COUNT;
+/// A tap for each face, then one for each wall by way of the floor.
+const MAX_TAPS: usize = WALL_COUNT + WALL_AND_FLOOR_COUNT;
 
 /// One face's tap: where it is now and how far it moves each sample until
 /// the end of the buffer.
@@ -104,18 +115,32 @@ impl ReflectionCore {
         ref_distance: f32,
         frames: usize,
     ) {
-        let images = environment.image_sources(source_pos);
+        let first_order = environment.image_sources(source_pos);
+        let via_floor = environment.wall_and_floor_images(source_pos);
+        let floor_gain = environment.wall_reflection_gain(FLOOR_WALL_INDEX);
         let direct_dist = source_pos.distance_to(target_pos);
         // A delay is read between two samples, the later one up to a sample
         // further back.
         let longest = (self.capacity - 2) as f32;
         self.floor_tap_active = false;
 
-        for (wall_index, image) in images.iter().enumerate() {
-            let target = self.tap_target(
-                environment,
-                wall_index,
-                *image,
+        // The faces' own taps, then each wall's by way of the floor, which
+        // loses what the wall and the floor both take.
+        let images: [(Vec3, f32); MAX_TAPS] = std::array::from_fn(|slot| {
+            if slot < WALL_COUNT {
+                (first_order[slot], environment.wall_reflection_gain(slot))
+            } else {
+                let wall = slot - WALL_COUNT;
+                (
+                    via_floor[wall],
+                    environment.wall_reflection_gain(wall) * floor_gain,
+                )
+            }
+        });
+        for (slot, (image, amplitude_refl)) in images.into_iter().enumerate() {
+            let target = tap_target(
+                amplitude_refl,
+                image,
                 target_pos,
                 direct_dist,
                 sample_rate,
@@ -123,10 +148,10 @@ impl ReflectionCore {
                 ref_distance,
                 longest,
             );
-            if target.is_some() && wall_index == FLOOR_WALL_INDEX {
+            if target.is_some() && slot == FLOOR_WALL_INDEX {
                 self.floor_tap_active = true;
             }
-            let tap = &mut self.taps[wall_index];
+            let tap = &mut self.taps[slot];
             let (delay, gain) = match target {
                 Some(target) => target,
                 // Nothing to hear: fade out where it is.
@@ -160,44 +185,6 @@ impl ReflectionCore {
             };
         }
         self.started = true;
-    }
-
-    /// The delay (samples) and gain the tap of face `wall_index` should
-    /// have, or `None` where that face sends nothing back to `target_pos`.
-    #[allow(clippy::too_many_arguments)]
-    fn tap_target(
-        &self,
-        environment: &Environment,
-        wall_index: usize,
-        image: Vec3,
-        target_pos: Vec3,
-        direct_dist: f32,
-        sample_rate: f32,
-        speed_of_sound: f32,
-        ref_distance: f32,
-        longest: f32,
-    ) -> Option<(f32, f32)> {
-        // Amplitude gain of this face, from its material.
-        let amplitude_refl = environment.wall_reflection_gain(wall_index);
-        if amplitude_refl <= 0.0 {
-            return None;
-        }
-        let image_dist = image.distance_to(target_pos);
-        if image_dist < 0.1 || image_dist < direct_dist {
-            return None;
-        }
-        let delay_samples = (image_dist - direct_dist) / speed_of_sound * sample_rate;
-        // Under a sample late the bounce arrives with the direct sound (a
-        // target on the floor): not a tap.
-        if delay_samples < 1.0 || delay_samples > longest {
-            return None;
-        }
-        // Relative spherical-spreading attenuation for the longer reflected
-        // path. Without this every tap arrived at full wall-gain amplitude,
-        // and 6 near-unattenuated taps summed with the direct signal pushed
-        // sustained tones into overload (+16 dB worst case).
-        let distance_ratio = (direct_dist.max(ref_distance) / image_dist).min(1.0);
-        Some((delay_samples, amplitude_refl * distance_ratio))
     }
 
     #[inline]
@@ -235,6 +222,41 @@ impl ReflectionCore {
         self.started = false;
         self.floor_tap_active = false;
     }
+}
+
+/// The delay (samples) and gain of the tap for the image at `image`, whose
+/// faces send back `amplitude_refl` of it, or `None` where nothing of it
+/// reaches `target_pos` as a tap of its own.
+#[allow(clippy::too_many_arguments)]
+fn tap_target(
+    amplitude_refl: f32,
+    image: Vec3,
+    target_pos: Vec3,
+    direct_dist: f32,
+    sample_rate: f32,
+    speed_of_sound: f32,
+    ref_distance: f32,
+    longest: f32,
+) -> Option<(f32, f32)> {
+    if amplitude_refl <= 0.0 {
+        return None;
+    }
+    let image_dist = image.distance_to(target_pos);
+    if image_dist < 0.1 || image_dist < direct_dist {
+        return None;
+    }
+    let delay_samples = (image_dist - direct_dist) / speed_of_sound * sample_rate;
+    // Under a sample late the bounce arrives with the direct sound (a
+    // target on the floor): not a tap.
+    if delay_samples < 1.0 || delay_samples > longest {
+        return None;
+    }
+    // Relative spherical-spreading attenuation for the longer reflected
+    // path. Without this every tap arrived at full wall-gain amplitude,
+    // and 6 near-unattenuated taps summed with the direct signal pushed
+    // sustained tones into overload (+16 dB worst case).
+    let distance_ratio = (direct_dist.max(ref_distance) / image_dist).min(1.0);
+    Some((delay_samples, amplitude_refl * distance_ratio))
 }
 
 #[cfg(test)]
@@ -311,13 +333,19 @@ mod tests {
 
         let (has_floor_tap, tap_count, gain) = floor_tap(WallMaterial::stone());
         assert!(has_floor_tap);
-        assert_eq!(tap_count, 6);
+        assert_eq!(
+            tap_count, 10,
+            "six faces and four walls by way of the floor"
+        );
         let gain = gain.expect("the floor tap is 65.99 samples late");
         assert!((gain - 0.87909).abs() < 1e-4, "floor tap gain {gain}");
 
         let (has_floor_tap, tap_count, gain) = floor_tap(WallMaterial::open());
         assert!(!has_floor_tap, "an open floor sends nothing back");
-        assert_eq!(tap_count, 5, "an absorbing face gets no tap");
+        assert_eq!(
+            tap_count, 5,
+            "an absorbing face gets no tap, nor do the walls by way of it"
+        );
         assert_eq!(gain, None);
     }
 
@@ -342,13 +370,21 @@ mod tests {
         //   -X wall: image (-5,5,5), 9 m  → 0.9/9      = 0.1000
         //   +X wall: image (15,5,5), 11 m → 0.9/11     = 0.0818
         //   ±Y, ±Z:  image dist √101 ≈ 10.05 m → 0.9/10.05 = 0.0896 (×4)
-        let expected_sum = 0.9 / 9.0 + 0.9 / 11.0 + 4.0 * (0.9 / 101.0f32.sqrt());
+        // and by way of the floor (z = −5), each wall's amplitude times the
+        // floor's, 0.81:
+        //   −X: (−5,5,−5), √181 = 13.45 m → 0.81/13.45 = 0.0602
+        //   +X: (15,5,−5), √221 = 14.87 m → 0.81/14.87 = 0.0545
+        //   ±Y: (5,∓5,−5) and (5,15,−5), √201 = 14.18 m → 0.0571 (×2)
+        let expected_sum = 0.9 / 9.0
+            + 0.9 / 11.0
+            + 4.0 * (0.9 / 101.0f32.sqrt())
+            + 0.81 * (1.0 / 181.0f32.sqrt() + 1.0 / 221.0f32.sqrt() + 2.0 / 201.0f32.sqrt());
         let expected_peak = 4.0 * (0.9 / 101.0f32.sqrt()); // 4 coincident ±Y/±Z taps
 
         let (sum, peak) = impulse_response_stats(&mut core, 4096);
         assert!(
             (sum - expected_sum).abs() < 0.01,
-            "tap amplitude sum should be ~{expected_sum:.3} (was 5.4 before the fix), got {sum:.3}"
+            "tap amplitude sum should be ~{expected_sum:.3}, got {sum:.3}"
         );
         assert!(
             (peak - expected_peak).abs() < 0.01,
@@ -375,16 +411,21 @@ mod tests {
         );
 
         // DC input at 1.0: steady-state wet output = coherent sum of tap gains.
-        // Hand-computed: 0.9·(2/8 + 2/12 + 4·2/√104) ≈ 1.08 — the worst-case
-        // coherent sum sits near the direct level (energy sum Σg² ≈ 0.20 of
-        // direct). Before the fix this was 6 × 0.9 = 5.4 (+15 dB overload).
+        // Hand-computed, first order: 0.9·(2/8 + 2/12 + 4·2/√104) ≈ 1.08;
+        // the walls by way of the floor add 0.81·2·(1/√149 + 1/√269 +
+        // 2/√204) = 0.46, so 1.54 — the worst-case coherent sum, every tap in
+        // phase, half as much again as the direct level (the energy sum Σg²
+        // is 0.25 of direct). Before the distance attenuation the first order
+        // alone was 6 × 0.9 = 5.4 (+15 dB overload).
+        let expected = 0.9 * (2.0 / 8.0 + 2.0 / 12.0 + 4.0 * 2.0 / 104.0f32.sqrt())
+            + 0.81 * 2.0 * (1.0 / 149.0f32.sqrt() + 1.0 / 269.0f32.sqrt() + 2.0 / 204.0f32.sqrt());
         let mut last = 0.0f32;
         for _ in 0..8192 {
             last = core.process_sample(1.0);
         }
         assert!(
-            (last - 1.08).abs() < 0.02,
-            "steady-state reflection sum should be ~1.08 (was 5.4 before the fix), got {last:.2}"
+            (last - expected).abs() < 0.01,
+            "steady-state reflection sum should be ~{expected:.2}, got {last:.2}"
         );
     }
 
@@ -436,6 +477,10 @@ mod tests {
     ///   −X image (−5,5,5): 9 m   → 8 m extra   → 1118.18 samples, gain 1/9
     ///   ±Y, ±Z images:     √101 m → 9.05 m extra → 1264.92 samples, gain 4/√101
     ///   +X image (15,5,5): 11 m  → 10 m extra  → 1397.72 samples, gain 1/11
+    /// and by way of the floor, each wall's image at z = −5:
+    ///   −X (−5,5,−5): √181 m → 1740.68 samples, gain 1/√181
+    ///   ±Y (5,∓5,−5)…: √201 m → 1841.80 samples, gain 2/√201
+    ///   +X (15,5,−5): √221 m → 1938.08 samples, gain 1/√221
     /// Each lands between two samples in proportion to its fraction.
     #[test]
     fn tap_delays_equal_path_difference_over_speed_of_sound() {
@@ -456,6 +501,9 @@ mod tests {
             (late(8.0), 1.0 / 9.0),
             (late(101.0f32.sqrt() - 1.0), 4.0 / 101.0f32.sqrt()),
             (late(10.0), 1.0 / 11.0),
+            (late(181.0f32.sqrt() - 1.0), 1.0 / 181.0f32.sqrt()),
+            (late(201.0f32.sqrt() - 1.0), 2.0 / 201.0f32.sqrt()),
+            (late(221.0f32.sqrt() - 1.0), 1.0 / 221.0f32.sqrt()),
         ];
         for (delay, gain) in expected {
             let fraction = delay.fract();
@@ -469,20 +517,22 @@ mod tests {
             );
         }
         let echo_count = response.iter().filter(|x| x.abs() > 1e-9).count();
-        assert_eq!(echo_count, 6, "three arrival times, each on two samples");
+        assert_eq!(echo_count, 12, "six arrival times, each on two samples");
     }
 
     /// Wall reflectivity is energy-domain: the tap amplitude carries √R, so
     /// halving the reflected energy lowers every echo by 1/√2 (−3.01 dB).
+    /// The floor here reflects nothing, so every echo is off one face.
     #[test]
     fn tap_amplitude_is_square_root_of_energy_reflectivity() {
         let echo_energy = |reflectivity: f32| -> f32 {
             let mut core = ReflectionCore::new(65536);
-            let environment = room(
+            let mut environment = room(
                 Vec3::new(0.0, 0.0, 0.0),
                 Vec3::new(10.0, 10.0, 10.0),
                 reflectivity,
             );
+            environment.wall_materials[FLOOR_WALL_INDEX] = WallMaterial::open();
             core.update(
                 &environment,
                 Vec3::new(5.0, 5.0, 5.0),
@@ -660,5 +710,70 @@ mod tests {
             core.process_sample(0.0);
         }
         assert!(core.taps[0].silent());
+    }
+
+    /// A speaker raised 2 m in a 10 × 10 × 4 room hears the −X wall's
+    /// reflection of a source at (5, 5, 2) twice: off the wall, and off the
+    /// wall and then the floor. Speaker (8, 5, 2), direct 3 m:
+    ///   −X image (−5, 5, 2): 13 m, 10 m late → 1397.72 samples,
+    ///     gain √0.64 · 3/13 = 0.18462
+    ///   by way of the floor, (−5, 5, −2): √(13² + 4²) = 13.6015 m,
+    ///     10.6015 m late → 1481.79 samples, gain √0.64 · √0.25 · 3/13.6015
+    ///     = 0.08822 (a floor of reflectivity 0.25).
+    /// On the floor, at (8, 5, 0), the two paths are as long, so the wall's
+    /// reflection arrives once, at the sum of the two gains: the floor
+    /// doubles what reaches it, less what it absorbs.
+    #[test]
+    fn a_raised_speaker_hears_each_wall_again_by_way_of_the_floor() {
+        let mut environment = room(Vec3::ZERO, Vec3::new(10.0, 10.0, 4.0), 0.64);
+        environment.wall_materials[FLOOR_WALL_INDEX] = WallMaterial::with_reflectivity(0.25);
+        let source = Vec3::new(5.0, 5.0, 2.0);
+        let wall_tap = |target: Vec3| {
+            let mut core = ReflectionCore::new(65536);
+            core.update(
+                &environment,
+                source,
+                target,
+                SAMPLE_RATE,
+                SPEED_OF_SOUND,
+                1.0,
+                512,
+            );
+            (core.taps[0], core.taps[WALL_COUNT])
+        };
+        let late = |extra_metres: f32| extra_metres / SPEED_OF_SOUND * SAMPLE_RATE;
+
+        let (wall, via_floor) = wall_tap(Vec3::new(8.0, 5.0, 2.0));
+        assert!((wall.delay_samples - late(10.0)).abs() < 1e-2);
+        assert!((wall.gain - 0.8 * 3.0 / 13.0).abs() < 1e-5);
+        let path = (13.0f32 * 13.0 + 16.0).sqrt();
+        assert!((via_floor.delay_samples - late(path - 3.0)).abs() < 1e-2);
+        assert!((via_floor.gain - 0.8 * 0.5 * 3.0 / path).abs() < 1e-5);
+
+        let on_floor = Vec3::new(8.0, 5.0, 0.0);
+        let (wall, via_floor) = wall_tap(on_floor);
+        assert!((wall.delay_samples - via_floor.delay_samples).abs() < 1e-3);
+        let direct = source.distance_to(on_floor);
+        let image = Vec3::new(-5.0, 5.0, 2.0).distance_to(on_floor);
+        assert!((wall.gain + via_floor.gain - 0.8 * 1.5 * direct / image).abs() < 1e-5);
+    }
+
+    /// With an open floor nothing comes by way of it.
+    #[test]
+    fn an_open_floor_sends_no_wall_back_by_way_of_it() {
+        let mut environment = room(Vec3::ZERO, Vec3::new(10.0, 10.0, 4.0), 0.64);
+        environment.wall_materials[FLOOR_WALL_INDEX] = WallMaterial::open();
+        let mut core = ReflectionCore::new(65536);
+        core.update(
+            &environment,
+            Vec3::new(5.0, 5.0, 2.0),
+            Vec3::new(8.0, 5.0, 2.0),
+            SAMPLE_RATE,
+            SPEED_OF_SOUND,
+            1.0,
+            512,
+        );
+        assert!(core.taps[WALL_COUNT..].iter().all(ReflectionTap::silent));
+        assert!(!core.taps[0].silent());
     }
 }

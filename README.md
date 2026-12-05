@@ -68,6 +68,31 @@ each step depends on the render mode.
 in the room gets the same speaker feed. `vbap` and `ambisonics` are rendered for
 one listening position.
 
+### World-locked reflections
+
+Each speaker hears the room through its own taps (`src/pipeline/stages/reflections.rs`): one
+for each of the six faces, from the image sources, and one for each of the four walls by way of
+the floor, the wall's image mirrored under the floor. A tap is the delay its path asks for, to
+the fraction of a sample, read between samples like the arrival delay, and it glides: worked out
+once a buffer, its delay and gain move in a straight line, sample by sample, to the next
+buffer's values. A tone from a source walking at 4.7 m/s changes from sample to sample no more
+than a smooth signal of its level can (a test), where whole-sample taps set once a buffer
+stepped by up to its whole amplitude at buffer edges.
+
+Decisions that look wrong and are right:
+
+- **A speaker on the floor hears each wall twice as loud, not twice.** Off a wall and off the
+  wall and the floor are paths of the same length to a point on the floor, so they arrive
+  together and add: a hard floor doubles the pressure of everything that reaches a point on it.
+  The default scene's speakers stand on its stone floor, and its `default-world_locked` golden
+  is 2.3 dB louder overall for it (2026-12-05). A raised speaker hears the second path later, as
+  it hears the floor bounce after the direct sound.
+- **Only the walls by way of the floor.** The ceiling and the walls by way of each other are
+  second order too, and are left to the late reverb. The floor is the face every speaker stands
+  near, and the one a listener's ear hears in every reflection.
+- **A face that starts or stops reflecting fades over one buffer**, from where its path is,
+  rather than gliding in from a delay it never had.
+
 ### Voices
 
 The renderer works on voices, not sources. With `N` source slots it keeps

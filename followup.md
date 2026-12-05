@@ -8,13 +8,6 @@ checked against the code on that date.
 Judge each by one question: does it make an environment more believable to
 listen to?
 
-## Known gaps in what exists
-
-### WorldLocked has no second-order floor bounce
-
-For speakers raised above the floor, each wall reflection should also arrive
-via the floor. Only first-order images are rendered.
-
 ## Extensions the pipeline is shaped for
 
 Each plugs in through an existing contract (`PathResolver`, `PathEffect`,

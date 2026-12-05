@@ -22,6 +22,10 @@ pub const WALL_COUNT: usize = 6;
 /// `PathContribution::wall_index`.
 pub const FLOOR_WALL_INDEX: usize = 4;
 
+/// The walls whose reflections can also come via the floor: the four
+/// vertical faces, −X, +X, −Y, +Y, the first four in face order.
+pub const WALL_AND_FLOOR_COUNT: usize = 4;
+
 /// An image closer than this to the receiver is not a usable reflection.
 const NEAREST_IMAGE_METRES: f32 = 0.1;
 
@@ -84,6 +88,18 @@ impl Environment {
             Vec3::new(source.x, source.y, 2.0 * self.min.z - source.z),
             Vec3::new(source.x, source.y, 2.0 * self.max.z - source.z),
         ]
+    }
+
+    /// The images of the second-order paths off each of the four walls and
+    /// then the floor, in wall order (−X, +X, −Y, +Y): each wall's image
+    /// mirrored across the floor. Off a wall and then the floor, or the floor
+    /// and then the wall, is one path: the mirrors along two perpendicular
+    /// faces commute.
+    pub fn wall_and_floor_images(&self, source: Vec3) -> [Vec3; WALL_AND_FLOOR_COUNT] {
+        let walls = self.image_sources(source);
+        std::array::from_fn(|wall| {
+            Vec3::new(walls[wall].x, walls[wall].y, 2.0 * self.min.z - source.z)
+        })
     }
 
     /// Broadband amplitude gain of the reflection off face `wall_index`.
@@ -251,5 +267,27 @@ mod tests {
 
         let open = Environment::anechoic(min, max);
         assert!(!open.floor_bounce_is_rendered(raised_source, raised_target));
+    }
+
+    /// Box (−6, −5, 0) … (6, 5, 4), source at (3, 2, 1): each wall's image
+    /// at the source's height mirrored across the floor at z = 0, so at
+    /// z = −1, and the same point whichever face is taken first.
+    #[test]
+    fn a_wall_and_then_the_floor_is_the_wall_image_under_the_floor() {
+        let environment =
+            Environment::anechoic(Vec3::new(-6.0, -5.0, 0.0), Vec3::new(6.0, 5.0, 4.0));
+        let source = Vec3::new(3.0, 2.0, 1.0);
+        let images = environment.wall_and_floor_images(source);
+        let expected = [
+            Vec3::new(-15.0, 2.0, -1.0),
+            Vec3::new(9.0, 2.0, -1.0),
+            Vec3::new(3.0, -12.0, -1.0),
+            Vec3::new(3.0, 8.0, -1.0),
+        ];
+        let floor_first = environment.image_sources(source)[FLOOR_WALL_INDEX];
+        for (wall, (image, expected)) in images.iter().zip(expected).enumerate() {
+            assert_eq!(*image, expected, "wall {wall}");
+            assert_eq!(*image, environment.image_sources(floor_first)[wall]);
+        }
     }
 }
