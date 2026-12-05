@@ -2,14 +2,16 @@
 //! swells of noise are compared as a whole, by the medians each report
 //! already holds (and over the listed swells for their edges), their rates
 //! a minute; the strikes' frequency as a ratio, as a centroid is, since two
-//! pieces seldom strike the same notes. Leading notes compare octave by
-//! octave, every octave either file reports.
+//! pieces seldom strike the same notes. The crackle compares number by
+//! number (its rates a second, so files of different lengths compare), each
+//! only where both files have it. Leading notes compare octave by octave,
+//! every octave either file reports.
 
 use super::comparison::{
-    Difference, ForegroundDifferences, NoiseSwellDifferences, OctaveLeadDifference, Ratio,
-    StrikeDifferences,
+    ClickBandDifference, ClickDifferences, ClickRateDifference, Difference, ForegroundDifferences,
+    NoiseSwellDifferences, OctaveLeadDifference, Ratio, StrikeDifferences,
 };
-use crate::report::{NoiseSwell, OctaveLead, Report, Spread};
+use crate::report::{ClickEars, ClickSteadiness, Clicks, NoiseSwell, OctaveLead, Report, Spread};
 use crate::statistics::quantile;
 
 pub(super) fn compare(reference: &Report, other: &Report) -> ForegroundDifferences {
@@ -104,6 +106,70 @@ pub(super) fn compare(reference: &Report, other: &Report) -> ForegroundDifferenc
     ForegroundDifferences {
         strikes,
         noise_swells,
+        clicks: clicks(&first.clicks, &second.clicks),
         leading_notes,
+    }
+}
+
+fn clicks(reference: &Clicks, other: &Clicks) -> ClickDifferences {
+    let rates = reference
+        .rates
+        .iter()
+        .filter_map(|first| {
+            let second = other
+                .rates
+                .iter()
+                .find(|rate| rate.rise_decibels == first.rise_decibels)?;
+            Some(ClickRateDifference {
+                rise_decibels: first.rise_decibels,
+                per_second: Difference::of(first.per_second, second.per_second),
+            })
+        })
+        .collect();
+    let colour = reference
+        .colour
+        .iter()
+        .zip(&other.colour)
+        .flat_map(|(first, second)| {
+            first.bands.iter().filter_map(|band| {
+                let found = second
+                    .bands
+                    .iter()
+                    .find(|candidate| candidate.low_hertz == band.low_hertz)?;
+                Some(ClickBandDifference {
+                    low_hertz: band.low_hertz,
+                    high_hertz: band.high_hertz,
+                    relative_decibels: Difference::of(
+                        band.relative_decibels,
+                        found.relative_decibels,
+                    ),
+                })
+            })
+        })
+        .collect();
+    let steadiness = |pick: fn(&ClickSteadiness) -> f64| {
+        Difference::of_both(
+            reference.steadiness.as_ref().map(pick),
+            other.steadiness.as_ref().map(pick),
+        )
+    };
+    let ears = |pick: fn(&ClickEars) -> f64| {
+        Difference::of_both(
+            reference.ears.as_ref().map(pick),
+            other.ears.as_ref().map(pick),
+        )
+    };
+    ClickDifferences {
+        rates,
+        gap_variation: Difference::of_both(reference.gap_variation, other.gap_variation),
+        min_per_ten_seconds: steadiness(|steadiness| steadiness.min_per_ten_seconds),
+        max_per_ten_seconds: steadiness(|steadiness| steadiness.max_per_ten_seconds),
+        colour,
+        ear_correlation: ears(|ears| ears.correlation_median),
+        ear_level_difference_decibels: ears(|ears| ears.level_difference_median_decibels),
+        hiss_decibels_under: Difference::of_both(
+            reference.hiss_decibels_under,
+            other.hiss_decibels_under,
+        ),
     }
 }

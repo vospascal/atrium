@@ -58,9 +58,9 @@ let text = atrium_analysis::parts_summary(&whole, &part_comparisons);   // part 
 comparison compares it (`Differences::heard`). `band_loudness` gives its 24 critical-band loudnesses (the summary's table, and what
 `atrium-cli goldens` keeps).
 
-`report` serialises to JSON (`report_version: 5`; 2 added `movement`, 3 `foreground`, 4 `heard`, 5 `long_span`), which the comparison reads back as it is;
+`report` serialises to JSON (`report_version: 6`; 2 added `movement`, 3 `foreground`, 4 `heard`, 5 `long_span`, 6 the foreground's `clicks`), which the comparison reads back as it is;
 a report JSON of another version is refused, not defaulted (`analyse --compare` names the version it reads), so a field read back always means what it says;
-`Comparison` serialises to JSON too (`comparison_version: 5`; 2 added `movement`, 3 `foreground`, 4 `heard`, 5 `long_span`), and `Cut` (`cut_version: 1`). The
+`Comparison` serialises to JSON too (`comparison_version: 6`; 2 added `movement`, 3 `foreground`, 4 `heard`, 5 `long_span`, 6 the foreground's `clicks`), and `Cut` (`cut_version: 1`). The
 `atrium-cli analyse` (`crates/cli/src/analyse.rs`) decodes files, reads a render's sidecar and writes all three;
 see run.md, "Analyse a file". The cutter's is `src/bin/cut.rs` ("Cut a recording"), and the
 draft preset it writes is the engine's (`atrium::config::draft_preset`): this crate knows no
@@ -93,6 +93,7 @@ engine they measure, and every one is tested against a signal whose answer is kn
 | | Pulse 1–50 Hz: rate, depth, 10–90 % rise, 90–10 % decay | Ours: the power envelope's strongest rate, folded into its average cycle |
 | Foreground | Struck notes: when, frequency, partials, prominence, ring; gaps; a steady beat | Ours: 85 ms frames, 150 Hz–6 kHz; a peak 8 dB over the largest level of its bins 1.0 to 0.15 s before, rising 8 dB over its neighbours' rise; the ring to −20 dB from a fitted line; the beat by a Rayleigh test, 1/3–5 Hz, p < 0.01 |
 | | Noise swells: band, rise, fall, height over the bed, flatness; gaps | Ours: per third octave 500 Hz–16 kHz, the 1 s smoothed level over its 30 s median, a run over 1.5 dB reaching 6 dB for 1 s; adjacent bands joined; kept when the band's flatness says noise |
+| | Crackle, per channel: clicks a second rising 6, 10, 15, 20, 25 dB; the variation of the gaps between 10 dB clicks; 10 dB clicks per 10 s (least, most); the strong clicks' colour re 1-2 kHz; the ears' correlation and level difference at them; the hiss under the whole | Ours, from the sketch in `docs/living-recipes-plan.md`: the 0.5 ms envelope of the channel above 3 kHz over its 50 ms running median, peaks within 2 ms merged (see `foreground/clicks.rs`) |
 | | Leading notes per octave C2–B7: the notes loudest most often, how often that changes, the octave's level | Ours: 4 s Hann frames every 2 s, notes ±50 cents against A4 = 440 Hz; an octave reported when its loudest note holds on average a quarter of its power |
 | Heard | Loudness (sone): mean, N5, N50; specific loudness on 240 steps of 0.1 Bark | ISO 532-1:2017, the method for time-varying sounds (Zwicker), free field, every 2 ms; N5 and N50 by the reference program's percentile. Needs the calibration; two channels are two ears, averaged |
 | | Sharpness (acum): median over time | DIN 45692:2009 on each 2 ms specific loudness pattern loud enough (≥ 0.1 sone, about 18 phon) |
@@ -123,8 +124,8 @@ src/
                    channel's spectrum, then the report), one file per measure: lines.rs (lines,
                    clusters, widths), baseband.rs (a band at 400 Hz, complex), partials.rs (level,
                    pitch, interaural), beats.rs, slow.rs, swells.rs, pulse.rs
-  foreground/      what stands out over the bed, on the channels' mean: mod.rs, one file per
-                   measure: strikes.rs, noise_swells.rs, leading.rs
+  foreground/      what stands out over the bed, on the channels' mean (the clicks per channel):
+                   mod.rs, one file per measure: strikes.rs, noise_swells.rs, clicks.rs, leading.rs
   heard/           what is heard: mod.rs (Heard, heard, bark_to_hertz; the ears on threads),
                    loudness.rs (ISO 532-1, block for block), sharpness.rs (DIN 45692),
                    roughness.rs (Daniel and Weber), tests.rs
@@ -325,9 +326,63 @@ docs/tone-and-noise-movement.md; the definitions are in each file's header.
 - **An octave has a leading note only when that note holds a quarter of its power.** Noise has a
   "loudest note" too, and in white noise it is the top one, whose band is 1.89 times as wide in
   hertz as the bottom one's; its share of the octave is 0.09–0.14.
-- **The foreground is measured on the channels' mean.** What stands out in one ear stands out in
-  the mean, at most 6 dB lower, and every measure here is relative. Per ear would double the cost
-  and give two lists to reconcile.
+- **The foreground is measured on the channels' mean, except the clicks.** What stands out in
+  one ear stands out in the mean, at most 6 dB lower, and every measure here is relative. Per ear
+  would double the cost and give two lists to reconcile. A crackle's ears are independent (the
+  original's two ears correlate 0.15–0.34 around a strong click): the mean would halve the height
+  of every click and say nothing of the ears.
+
+### Decisions that look wrong and are right, clicks
+
+The definition is in the header of `foreground/clicks.rs`; it is the sketch's, kept, because the
+sketch's numbers (the plan, "A fourth reference") are what a crackle generator is set from.
+
+- **The clicks are found per channel and the numbers combined as the crate combines ears: the
+  rates and the 10 s counts are means of the channels', the gaps pooled.** A pair is the ears
+  or L and R of a speaker layout (`pair_of`); one channel is itself; any other layout reads its
+  first channel (a 5.1 file's LFE and surrounds would dilute the rate). `Clicks::channels` says
+  which.
+- **The rate at 6 dB is mostly the hiss's own statistics on real material; 10 dB and up are
+  clicks.** A 0.5 ms window of noise above 3 kHz holds as few as 5 independent values when the
+  recording's high end is band-limited, and its envelope then crosses 6 dB over its median by
+  chance: Astral Ambience "Calm" (`gP3BBaoU0_E-1200-1380`, no crackle) reads 8.6 a second at 6
+  dB, 0.02 at 10 and none above. White noise to 24 kHz reads none at 6 dB (the tests). The 6 dB
+  row is the sketch's "hiss" and is kept for comparing like with like; a crackle's claim rests on
+  the 10 dB row and the gap variation.
+- **Hiss is the RMS outside ±2 ms of every click, not the median envelope.** The median of a
+  24-sample RMS of noise reads 0.12 dB under the noise's power, and the test of a known hiss
+  under a loud tone wants the power. Faint ticks under 6 dB stay in the hiss, as in the sketch.
+- **The height is over the median, with the median floored at 10⁻⁶.** A clean render has no
+  noise floor: its rounding noise at −140 dBFS would be a hiss for a click to "rise" 100 dB over.
+  The floor is −120 dBFS, below any hiss that is heard.
+- **Peaks within 2 ms merge by suppression, not by chaining.** Chaining joins click after click
+  of a dense crackle into one; suppression keeps the largest of each 2 ms and then the next
+  largest beyond it. The cost: in a Poisson train at 14 a second about 4 % of clicks fall within
+  2 ms of a larger one and are not counted (the rate test allows for it).
+- **The high-pass is a fourth-order Butterworth gain on the whole-file transform, zero-phase**,
+  like every filter here. A brick wall at 3 kHz rings before each click and spreads it over
+  2 ms; this one is −24 dB an octave under the corner and does not smear the click's start. How far
+  it keeps a pad out of the detection is the plan's figure (45 dB and more under the whole above
+  3 kHz), not measured here.
+- **The colour sums power over the clicks before taking the octaves' ratio.** One click's 5 ms
+  window is a single periodogram, whose bins scatter by 5.6 dB by chance; summed over dozens of
+  clicks it is a Welch average. The loudest clicks count most. It is read from the channel
+  unfiltered (so 1-2 kHz exists), which means music under a click is in it too: a piece whose
+  pad is loud at 1-2 kHz reads its clicks duller than they are.
+- **Ears are the correlation, signed, in ±2.5 ms of the click, of the high-passed channels, and
+  the median over the strong clicks of either ear.** Independent clicks read 0 (the test: under
+  0.15), an inverted copy −1. The window holds 240 samples, so the same click over each ear's own
+  hiss reads under 1: 0.99 at 30 dB over the hiss (tested), about 0.84 at 17 dB (by the same
+  energy count, not tested). The original's 0.15–0.34 is the plan's figure, not reproduced here.
+- **The tests build clicks as 12-sample bursts, not single samples.** A single sample's
+  energy falls across two 0.5 ms windows by luck of alignment and read 6.0 to 9.4 dB for one
+  amplitude; a burst of 0.25 ms lies wholly in one window wherever it falls, and reads its built
+  height within 2 dB (0.7 on the mean). The tests state the height in dB over the hiss from the
+  burst's energy, the Butterworth's passed share (0.878) and the median of a chi-squared mean
+  square (0.972).
+- **A file under a second has no clicks measured**, and a silent file reads none: rates 0, no
+  hiss. One under 10 s has no steadiness; under ten gaps no variation; under five strong clicks
+  no colour or ears. Each is a None, never a default.
 
 ### Decisions that look wrong and are right, heard
 
@@ -750,6 +805,11 @@ reads it both ways: every 100 ms width and ILD identical, every 3 s LAeq identic
 - **Leading notes are read against A4 = 440 Hz**: a piece tuned more than 50 cents off reads as
   the neighbouring notes.
 - **The foreground has no picture panel and is not in the live stream.**
+- **The clicks are not yet checked against the original they were sketched from**: the
+  crackle numbers in the plan (3–4 clicks a second at 10 dB, a gap variation of 1.02–1.04, 50 dB
+  of hiss) came from a throwaway script, and the definition here is that script's as written, not
+  run on the same two minutes. The 3 kHz corner's slope, the 5 ms colour window and the 15 dB
+  "strong" line are the sketch's and untuned. A crackle thinner than 6 dB is not seen at all.
 
 - **Heard: binaural loudness summation is not modelled**, the ears are averaged; and an HRTF
   render's head filtering is counted again by ISO 532-1's ear transmission, so near 2–5 kHz it

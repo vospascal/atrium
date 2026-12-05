@@ -1266,6 +1266,8 @@ fn write_foreground(text: &mut String, comparison: &Comparison) {
         );
     }
 
+    write_clicks(text, others);
+
     let mut octaves: Vec<i32> = others
         .iter()
         .flat_map(|other| other.foreground.leading_notes.iter())
@@ -1382,6 +1384,108 @@ fn write_foreground(text: &mut String, comparison: &Comparison) {
 /// A measure compared as a ratio: the reference's value, each file's, and
 /// in the difference column `change` of the file's over the reference's.
 /// No row when no file has it, as for the onsets' intervals.
+/// The crackle: clicks a second at each height, then how random, steady,
+/// coloured and heard alike they are, a row each where either file has it.
+fn write_clicks(text: &mut String, others: &[Differences]) {
+    let mut rises: Vec<f64> = others
+        .iter()
+        .flat_map(|other| other.foreground.clicks.rates.iter())
+        .map(|rate| rate.rise_decibels)
+        .collect();
+    rises.sort_by(f64::total_cmp);
+    rises.dedup();
+    for rise in rises {
+        row(
+            text,
+            "",
+            &format!("clicks per s over {rise:.0} dB"),
+            others,
+            &|other| {
+                other
+                    .foreground
+                    .clicks
+                    .rates
+                    .iter()
+                    .find(|rate| rate.rise_decibels == rise)
+                    .map(|rate| (rate.per_second, false))
+            },
+            1,
+        );
+    }
+    type Pick = fn(&Differences) -> Option<Difference>;
+    let rows: [(&str, Pick, usize); 6] = [
+        (
+            "  gap variation",
+            |other| other.foreground.clicks.gap_variation,
+            2,
+        ),
+        (
+            "  10 dB clicks/10 s, least",
+            |other| other.foreground.clicks.min_per_ten_seconds,
+            1,
+        ),
+        (
+            "  10 dB clicks/10 s, most",
+            |other| other.foreground.clicks.max_per_ten_seconds,
+            1,
+        ),
+        (
+            "  ear correlation",
+            |other| other.foreground.clicks.ear_correlation,
+            2,
+        ),
+        (
+            "  ear level difference (dB)",
+            |other| other.foreground.clicks.ear_level_difference_decibels,
+            1,
+        ),
+        (
+            "  hiss under whole (dB)",
+            |other| other.foreground.clicks.hiss_decibels_under,
+            1,
+        ),
+    ];
+    for (measure, pick, digits) in rows {
+        if others.iter().all(|other| pick(other).is_none()) {
+            continue;
+        }
+        row(
+            text,
+            "",
+            measure,
+            others,
+            &|other| pick(other).map(|found| (found, false)),
+            digits,
+        );
+    }
+    let mut lows: Vec<f64> = others
+        .iter()
+        .flat_map(|other| other.foreground.clicks.colour.iter())
+        .map(|band| band.low_hertz)
+        .collect();
+    lows.sort_by(f64::total_cmp);
+    lows.dedup();
+    for low in lows {
+        let high = 2.0 * low;
+        row(
+            text,
+            "",
+            &format!("  click {}-{} kHz re 1-2 (dB)", low / 1000.0, high / 1000.0),
+            others,
+            &|other| {
+                other
+                    .foreground
+                    .clicks
+                    .colour
+                    .iter()
+                    .find(|band| band.low_hertz == low)
+                    .map(|band| (band.relative_decibels, false))
+            },
+            1,
+        );
+    }
+}
+
 fn ratio_row(
     text: &mut String,
     measure: &str,

@@ -12,8 +12,9 @@ use crate::heard::Heard;
 
 /// The layout of [`Report`] this crate writes. A report JSON with another
 /// `report_version` is not this layout, and `analyse --compare` refuses it.
-/// 2 added `movement`, 3 `foreground`, 4 `heard`, 5 `long_span`.
-pub const REPORT_VERSION: u32 = 5;
+/// 2 added `movement`, 3 `foreground`, 4 `heard`, 5 `long_span`, 6 the
+/// foreground's `clicks`.
+pub const REPORT_VERSION: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Report {
@@ -397,11 +398,13 @@ pub struct Segment {
 }
 
 /// What stands out over the bed: notes struck and ringing out, swells of
-/// noise in a band, and the note that leads in each octave.
+/// noise in a band, the clicks of a crackle, and the note that leads in each
+/// octave.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Foreground {
     pub strikes: Strikes,
     pub noise_swells: NoiseSwells,
+    pub clicks: Clicks,
     /// The octaves C2–B2 up to C7–B7 that hold tones, lowest first.
     pub leading_notes: Vec<OctaveLead>,
 }
@@ -495,6 +498,81 @@ pub struct NoiseSwell {
     /// arithmetic mean of one frame's power): about 0.56 for noise, near 0
     /// for a tone.
     pub flatness: f64,
+}
+
+/// Crackle: the clicks over the hiss above 3 kHz, like a record player's. Each
+/// channel is measured on its own (the two ears, or L and R of a speaker
+/// layout; one channel alone; the first of any other layout), and the
+/// numbers combine as written on each field.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Clicks {
+    /// How many channels were measured: 1 or 2.
+    pub channels: usize,
+    /// Clicks a second rising at least each of 6, 10, 15, 20 and 25 dB over
+    /// the 50 ms median of the 0.5 ms envelope, the mean over the channels'
+    /// rates. Empty for a file under a second.
+    pub rates: Vec<ClickRate>,
+    /// The coefficient of variation of the gaps between clicks of 10 dB or
+    /// more, the channels' gaps pooled: about 1 for a Poisson process (rain
+    /// on a roof), far under 1 for a rhythm. None under ten gaps.
+    pub gap_variation: Option<f64>,
+    /// None under one whole 10 s window.
+    pub steadiness: Option<ClickSteadiness>,
+    /// None under five clicks of 15 dB or more.
+    pub colour: Option<ClickColour>,
+    /// Two channels only; None under five clicks of 15 dB or more.
+    pub ears: Option<ClickEars>,
+    /// The level of the signal above 3 kHz between the clicks, under the
+    /// whole file's level (dB, larger is quieter), the mean over the
+    /// channels. None for a silent file.
+    pub hiss_decibels_under: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClickRate {
+    /// The least rise over the median that counts (dB).
+    pub rise_decibels: f64,
+    pub per_second: f64,
+}
+
+/// Clicks of 10 dB or more in each whole window of 10 s, the mean over the
+/// channels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClickSteadiness {
+    pub windows: usize,
+    pub min_per_ten_seconds: f64,
+    pub max_per_ten_seconds: f64,
+}
+
+/// The spectrum of the strong clicks (15 dB or more), the mean power of a
+/// 5 ms window around each, taken from the channel as it is, not filtered.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClickColour {
+    /// The clicks it is taken over.
+    pub clicks: usize,
+    /// The octaves above 2 kHz under the Nyquist frequency, lowest first.
+    pub bands: Vec<ClickBand>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClickBand {
+    pub low_hertz: f64,
+    pub high_hertz: f64,
+    /// Its level against the octave 1-2 kHz (dB).
+    pub relative_decibels: f64,
+}
+
+/// Whether the two ears hear the same clicks, over the strong clicks of
+/// either (15 dB or more, two within 2 ms one click).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClickEars {
+    pub clicks: usize,
+    /// The median over the clicks of the correlation of the two channels
+    /// above 3 kHz in ±2.5 ms around it: 1 is the same click in both.
+    pub correlation_median: f64,
+    /// The median of |left − right| in the level above 3 kHz of those
+    /// windows (dB).
+    pub level_difference_median_decibels: f64,
 }
 
 /// One octave from C to B and the note that leads in it.

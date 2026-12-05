@@ -272,11 +272,12 @@ each partial's width, level and pitch wander and, at the ears, its phase turning
 detune); binaural beats; how much each octave moves over seconds to minutes; the shape of
 the swells; and a periodic pulse from 1 to 50 Hz (what each tells:
 `docs/tone-and-noise-movement.md`); and what stands out over the bed, the foreground: notes
-struck and ringing out with their beat if they keep one, swells of noise in a band, and the
-note that leads in each octave; and, for a calibrated file of one or two channels, what is
+struck and ringing out with their beat if they keep one, swells of noise in a band, the clicks
+of a crackle (rate by height, how random and steady, colour, ears, hiss) and the note that
+leads in each octave; and, for a calibrated file of one or two channels, what is
 heard: ISO 532-1 loudness (sone, mean and N5), DIN 45692 sharpness (acum) and Daniel & Weber
 roughness (asper), with the loudness per critical band. For each file it writes a JSON report
-(`target/analysis/<stem>.json`, `report_version` 5, for the comparison tool), prints a
+(`target/analysis/<stem>.json`, `report_version` 6, for the comparison tool), prints a
 one-screen summary, and with `--picture` draws a 1600 px PNG: spectrogram, LAF with L10,
 L50 and L90, onsets, and for two channels width and ILD, on one time axis. A render's
 sidecar beside it gives the channel names and the calibration, so levels are in dB SPL
@@ -328,14 +329,14 @@ writes `<reference>-against-<others>-long-span.json`.
 the others differ: level shape (and absolute level when both are calibrated), colour, what is
 heard (when both are calibrated: loudness, sharpness, roughness, and the eight critical bands
 whose loudness differs most), texture, events, space, movement, foreground (struck notes, noise
-swells, leading notes), the distributions over time and, when both files are four minutes or more,
+swells, crackle, leading notes), the distributions over time and, when both files are four minutes or more,
 how they change over long spans. A report JSON of an older
 `report_version` is refused: analyse the file again. Movement compares the partials as a
 whole (medians of their voices, width and wander), one to one where both files have a partial
 at the same pitch (within 3 %), and the slow movement, swells and pulse. The first file is
 the reference; each file is audio (analysed as above, its sidecar read) or a report JSON
 `analyse` wrote. It prints a one-screen comparison (the reference's value, each file's value
-and its difference), writes a comparison JSON (`comparison_version` 5) and with `--picture` a
+and its difference), writes a comparison JSON (`comparison_version` 6) and with `--picture` a
 1600 px PNG of overlays, the reference black and thick, each other file in its colour, each
 named in the legend. It reports differences; only listening judges which version is better.
 

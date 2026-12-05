@@ -655,6 +655,84 @@ fn swells_of_noise_against_none() {
     );
 }
 
+/// Hiss with a 12-sample burst every `gap` seconds, 0.3 in amplitude over
+/// hiss of 0.01: far over 25 dB, so every burst counts at every rise.
+fn bursts_every(gap: f64, seconds: f64) -> Vec<f32> {
+    let mut signal = Noise::new(31).white(0.01, seconds);
+    let mut time = gap;
+    while time < seconds - 0.1 {
+        let start = (time * RATE as f64) as usize;
+        for (index, sample) in signal[start..start + 12].iter_mut().enumerate() {
+            *sample += if index % 2 == 0 { 0.3 } else { -0.3 };
+        }
+        time += gap;
+    }
+    signal
+}
+
+/// Clicks every 0.25 s against clicks every 0.5 s, 20 s each: 4 a second
+/// against 2 at every rise (−2), gaps of an even rhythm in both (a variation
+/// near 0, no difference to speak of), against itself nothing; against a
+/// file with no clicks the rates fall to 0 and the number that needs clicks
+/// (the variation) is not compared. The summary says so, and a report with
+/// clicks survives JSON.
+#[test]
+fn a_crackle_against_a_sparser_one_and_none() {
+    let dense = report(&bursts_every(0.25, 20.0), 1, None);
+    let sparse = report(&bursts_every(0.5, 20.0), 1, None);
+    let hiss = report(&Noise::new(32).white(0.01, 20.0), 1, None);
+    let comparison = compare(
+        &compared("dense", &dense, None),
+        &[
+            compared("dense", &dense, None),
+            compared("sparse", &sparse, None),
+            compared("hiss", &hiss, None),
+        ],
+    );
+
+    let itself = &comparison.others[0].foreground.clicks;
+    assert_eq!(itself.rates.len(), 5);
+    assert!(itself
+        .rates
+        .iter()
+        .all(|rate| rate.per_second.difference == 0.0));
+    assert_eq!(itself.gap_variation.expect("79 gaps").difference, 0.0);
+    assert!(itself.gap_variation.unwrap().reference < 0.05, "{itself:?}");
+    assert!(itself.hiss_decibels_under.is_some());
+
+    let against = &comparison.others[1].foreground.clicks;
+    for rate in &against.rates {
+        assert!(
+            (rate.per_second.reference - 4.0).abs() < 0.2
+                && (rate.per_second.other - 2.0).abs() < 0.2
+                && (rate.per_second.difference + 2.0).abs() < 0.1,
+            "{rate:?}"
+        );
+    }
+    let colour = &against.colour;
+    assert_eq!(colour.len(), 3);
+    assert!(colour
+        .iter()
+        .all(|band| band.relative_decibels.difference.abs() < 3.0));
+
+    let none = &comparison.others[2].foreground.clicks;
+    assert!(none.rates.iter().all(|rate| rate.per_second.other == 0.0));
+    assert!(none.gap_variation.is_none() && none.colour.is_empty());
+    assert!(none.min_per_ten_seconds.is_none() || none.min_per_ten_seconds.unwrap().other == 0.0);
+
+    let text = comparison_summary(&comparison);
+    assert!(text.contains("clicks per s over 10 dB"), "{text}");
+    assert!(text.contains("gap variation"), "{text}");
+    let alone = crate::summary("dense", &dense);
+    assert!(alone.contains("clicks a second above 3 kHz"), "{alone}");
+    assert!(alone.contains("4.0 over 10 dB"), "{alone}");
+    assert!(alone.contains("a rhythm"), "{alone}");
+
+    let read: Report =
+        serde_json::from_str(&serde_json::to_string(&dense).expect("serialises")).expect("reads");
+    assert_eq!(read.foreground.clicks, dense.foreground.clicks);
+}
+
 /// `report` with what is heard set by hand: the specific loudness of every
 /// 0.1 Bark step in critical band b is `loudness(b)`, the specific
 /// roughness of every channel `roughness`.
@@ -757,7 +835,7 @@ fn heard_differences_round_trip_through_json() {
         &compared("ref", &reference, None),
         &[compared("file", &other, None)],
     );
-    assert_eq!(comparison.comparison_version, 5);
+    assert_eq!(comparison.comparison_version, 6);
     let text = serde_json::to_string(&comparison).expect("serialises");
     let read: Comparison = serde_json::from_str(&text).expect("reads");
     assert_eq!(read, comparison);
@@ -766,7 +844,7 @@ fn heard_differences_round_trip_through_json() {
     let report_text = serde_json::to_string(&other).expect("serialises");
     let report_read: Report = serde_json::from_str(&report_text).expect("reads");
     assert_eq!(report_read.heard, other.heard);
-    assert_eq!(report_read.report_version, 5);
+    assert_eq!(report_read.report_version, 6);
 }
 
 /// Parts compared part by part: the largest heard differences over the

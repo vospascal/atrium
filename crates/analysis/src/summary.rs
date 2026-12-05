@@ -7,7 +7,7 @@
 use std::fmt::Write;
 
 use crate::notes::{nearest_midi, note_name};
-use crate::report::{Movement, Report, Spread, Subband};
+use crate::report::{Clicks, Movement, Report, Spread, Subband};
 use crate::statistics::quantile;
 
 /// Labels are this wide, so every row's values start in the same column.
@@ -584,6 +584,8 @@ fn write_foreground(text: &mut String, report: &Report) {
         );
     }
 
+    write_clicks(text, &foreground.clicks);
+
     let octaves = &foreground.leading_notes;
     if octaves.is_empty() {
         let _ = writeln!(
@@ -636,6 +638,98 @@ fn spread_words(spread: Option<Spread>, digits: usize, unit: &str) -> String {
             spread.median, spread.p10, spread.p90
         )
     })
+}
+
+/// The crackle: how many clicks over the hiss, how random and steady, what
+/// colour, whether the ears hear the same ones.
+fn write_clicks(text: &mut String, clicks: &Clicks) {
+    if clicks.rates.is_empty() {
+        let _ = writeln!(text, "{:<LABEL$}not measured: under 1 s", "crackle");
+        return;
+    }
+    let channels = match clicks.channels {
+        1 => "the channel".to_owned(),
+        2 => "mean of the 2 ears".to_owned(),
+        count => format!("mean of {count} channels"),
+    };
+    let rates: Vec<String> = clicks
+        .rates
+        .iter()
+        .map(|rate| format!("{:.1} over {:.0} dB", rate.per_second, rate.rise_decibels))
+        .collect();
+    let _ = writeln!(
+        text,
+        "{:<LABEL$}clicks a second above 3 kHz, rising over the 50 ms median of the 0.5 ms envelope: {} ({channels})",
+        "crackle",
+        rates.join(" | ")
+    );
+    let ten_decibels = clicks
+        .rates
+        .iter()
+        .find(|rate| rate.rise_decibels == 10.0)
+        .map_or(0.0, |rate| rate.per_second);
+    if ten_decibels == 0.0 {
+        let _ = writeln!(text, "{:>LABEL$}no click of 10 dB or more", "");
+        return;
+    }
+    let variation = clicks.gap_variation.map_or("-".to_owned(), |variation| {
+        format!(
+            "{variation:.2} ({})",
+            if variation > 0.8 {
+                "random, as rain on a roof"
+            } else if variation < 0.4 {
+                "a rhythm"
+            } else {
+                "between random and a rhythm"
+            }
+        )
+    });
+    let steady = clicks.steadiness.map_or("-".to_owned(), |steadiness| {
+        format!(
+            "{:.1} to {:.1} in {} windows",
+            steadiness.min_per_ten_seconds, steadiness.max_per_ten_seconds, steadiness.windows
+        )
+    });
+    let _ = writeln!(
+        text,
+        "{:>LABEL$}gaps between 10 dB clicks vary {variation} (1 = random, 0 = a rhythm) | 10 dB clicks per 10 s: {steady}",
+        ""
+    );
+    let colour = clicks.colour.as_ref().map_or("-".to_owned(), |colour| {
+        let bands: Vec<String> = colour
+            .bands
+            .iter()
+            .map(|band| {
+                format!(
+                    "{}-{} kHz {:+.1}",
+                    band.low_hertz / 1000.0,
+                    band.high_hertz / 1000.0,
+                    band.relative_decibels
+                )
+            })
+            .collect();
+        format!(
+            "{} dB against 1-2 kHz (from {} clicks)",
+            bands.join(", "),
+            colour.clicks
+        )
+    });
+    let ears = match (clicks.ears, clicks.channels) {
+        (Some(ears), _) => format!(
+            "correlation {:.2} (1 = the same click in both), level differs {:.1} dB (medians of {} clicks)",
+            ears.correlation_median, ears.level_difference_median_decibels, ears.clicks
+        ),
+        (None, 2) => "-".to_owned(),
+        (None, _) => "one channel".to_owned(),
+    };
+    let hiss = clicks.hiss_decibels_under.map_or("-".to_owned(), |hiss| {
+        format!("{hiss:.1} dB under the whole")
+    });
+    let _ = writeln!(
+        text,
+        "{:>LABEL$}strong clicks (15 dB): colour {colour} | ears {ears} | hiss above 3 kHz {hiss}",
+        ""
+    );
 }
 
 /// 562 Hz, 1.8 kHz: a frequency in prose.

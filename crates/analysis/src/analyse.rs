@@ -62,7 +62,7 @@ fn measured(signal: &Signal, settings: &Settings) -> Report {
         .map(|index| signal.channel(index))
         .collect();
     let mut movement = MovementBuilder::new(&channel_samples, rate, pair);
-    let foreground = crate::foreground::foreground(&channel_samples, rate);
+    let foreground = crate::foreground::foreground(&channel_samples, rate, pair);
 
     let mut channel_inputs = Vec::with_capacity(signal.channels);
     let mut channel_band_powers = Vec::with_capacity(signal.channels);

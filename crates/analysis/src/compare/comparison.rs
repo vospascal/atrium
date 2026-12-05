@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::report::{LevelUnit, OctaveLead, Pulse, StrikeBeat};
 
 /// The layout of [`Comparison`] this crate writes. 2 added `movement`, 3
-/// `foreground`, 4 `heard`, 5 `long_span`.
-pub(crate) const COMPARISON_VERSION: u32 = 5;
+/// `foreground`, 4 `heard`, 5 `long_span`, 6 the foreground's `clicks`.
+pub(crate) const COMPARISON_VERSION: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Comparison {
@@ -505,6 +505,7 @@ pub struct PulseDifferences {
 pub struct ForegroundDifferences {
     pub strikes: StrikeDifferences,
     pub noise_swells: NoiseSwellDifferences,
+    pub clicks: ClickDifferences,
     /// Every octave either file reports, lowest first.
     pub leading_notes: Vec<OctaveLeadDifference>,
 }
@@ -540,6 +541,40 @@ pub struct NoiseSwellDifferences {
     pub fall_median_seconds: Option<Difference>,
     /// Over the band's level around it (dB).
     pub height_median_decibels: Option<Difference>,
+}
+
+/// The crackle of each file, number by number. Each is None unless both
+/// files have it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClickDifferences {
+    /// Clicks a second at each rise both files count, lowest first.
+    pub rates: Vec<ClickRateDifference>,
+    /// The variation of the gaps between clicks of 10 dB or more.
+    pub gap_variation: Option<Difference>,
+    /// The least and the most clicks of 10 dB or more per 10 s window.
+    pub min_per_ten_seconds: Option<Difference>,
+    pub max_per_ten_seconds: Option<Difference>,
+    /// The octaves above 2 kHz both files report, against 1-2 kHz (dB).
+    pub colour: Vec<ClickBandDifference>,
+    /// The median correlation of the ears around strong clicks.
+    pub ear_correlation: Option<Difference>,
+    /// The median level difference of the ears around strong clicks (dB).
+    pub ear_level_difference_decibels: Option<Difference>,
+    /// The hiss above 3 kHz under the whole file (dB).
+    pub hiss_decibels_under: Option<Difference>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClickRateDifference {
+    pub rise_decibels: f64,
+    pub per_second: Difference,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClickBandDifference {
+    pub low_hertz: f64,
+    pub high_hertz: f64,
+    pub relative_decibels: Difference,
 }
 
 /// One octave in either file.

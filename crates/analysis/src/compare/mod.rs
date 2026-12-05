@@ -26,14 +26,14 @@ mod texture;
 mod tests;
 
 pub use comparison::{
-    AbsoluteLevels, BandDifference, BeatLists, ClassDifference, ColourDifferences, Comparison,
-    Difference, Differences, EventDifferences, FileFacts, ForegroundDifferences, HeardBand,
-    HeardDifferences, LagDifference, LevelDifferences, LongSpanDifferences, Moment,
-    MovementDifferences, NoiseSwellDifferences, OctaveDifference, OctaveLeadDifference,
-    OffsetDifference, OverTimeDifferences, PartialDifference, PartialsDifferences,
-    PercentileDifference, Place, PulseDifferences, RateDifference, Ratio, SlowBandDifference,
-    SlowDifferences, SpaceDifferences, StrikeDifferences, SwellDifferences, TextureClass,
-    TextureDifferences,
+    AbsoluteLevels, BandDifference, BeatLists, ClassDifference, ClickBandDifference,
+    ClickDifferences, ClickRateDifference, ColourDifferences, Comparison, Difference, Differences,
+    EventDifferences, FileFacts, ForegroundDifferences, HeardBand, HeardDifferences, LagDifference,
+    LevelDifferences, LongSpanDifferences, Moment, MovementDifferences, NoiseSwellDifferences,
+    OctaveDifference, OctaveLeadDifference, OffsetDifference, OverTimeDifferences,
+    PartialDifference, PartialsDifferences, PercentileDifference, Place, PulseDifferences,
+    RateDifference, Ratio, SlowBandDifference, SlowDifferences, SpaceDifferences,
+    StrikeDifferences, SwellDifferences, TextureClass, TextureDifferences,
 };
 pub use long_span::{compare_long_span, long_span_comparison_summary};
 pub use parts::parts_summary;

@@ -28,7 +28,8 @@ impl Noise {
         }
     }
 
-    fn uniform(&mut self) -> f64 {
+    /// A uniform number in (0, 1).
+    pub(crate) fn uniform(&mut self) -> f64 {
         self.state ^= self.state >> 12;
         self.state ^= self.state << 25;
         self.state ^= self.state >> 27;
