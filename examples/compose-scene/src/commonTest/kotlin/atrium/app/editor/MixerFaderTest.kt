@@ -41,14 +41,54 @@ class MixerFaderTest {
         assertTrue(abs(fine - coarse * FaderFineFactor) < .06f, "$fine against $coarse")
     }
 
-    /** The drag is cumulative: many small moves are as far as one long one, to the resolution the fader writes. */
+    /**
+     * A drag is measured from the press: three hundred steps of a third of a pixel on a 300 px travel
+     * are as far as one move of 100 px. Added up step by step, each rounded to a twentieth of a dB, the
+     * same steps came to 30 dB instead of 26.65 (each 0.089 dB rounded to 0.1): the cap ran ahead of
+     * the pointer.
+     */
     @Test
-    fun smallMovesAddUpToOneBigOne() {
+    fun theCapStaysUnderThePointer() {
+        val drag = FaderDrag(40f, pressedAt = 200f, travel = 300f, fine = false)
         var level = 40f
-        repeat(50) { level = draggedLevel(level, -1f, 100f, fine = false) }
-        assertTrue(abs(level - draggedLevel(40f, -50f, 100f, fine = false)) < .1f)
+        var y = 200f
+        repeat(300) {
+            y -= 1f / 3f
+            level = drag.levelAt(y, fine = false)
+        }
+        assertEquals(draggedLevel(40f, -100f, 300f, fine = false), level)
+        var stepped = 40f
+        repeat(300) { stepped = draggedLevel(stepped, -1f / 3f, 300f, fine = false) }
+        assertTrue(abs(stepped - level) > 3f, "the old way, step by step, drifts: $stepped against $level")
         // No level written into the scene is longer than a twentieth of a dB.
         assertEquals(level, kotlin.math.round(level * 20f) / 20f)
+    }
+
+    /** The first level of a drag counts the distance moved before the drag began (the touch slop). */
+    @Test
+    fun theSlopIsNotLost() {
+        val drag = FaderDrag(60f, pressedAt = 100f, travel = 80f, fine = false)
+        assertEquals(draggedLevel(60f, -9f, 80f, fine = false), drag.levelAt(91f, fine = false))
+    }
+
+    /** ⌘ pressed mid-drag goes on from where the fader is, a tenth as fast; let go, full speed again. */
+    @Test
+    fun aFineDragGoesOnFromWhereTheFaderIs() {
+        val drag = FaderDrag(50f, pressedAt = 100f, travel = 100f, fine = false)
+        assertEquals(60f, drag.levelAt(87.5f, fine = false))
+        assertEquals(60f, drag.levelAt(87.5f, fine = true), "pressing ⌘ moves nothing")
+        assertEquals(61f, drag.levelAt(75f, fine = true))
+        assertEquals(61f, drag.levelAt(75f, fine = false), "letting it go moves nothing")
+        assertEquals(71f, drag.levelAt(62.5f, fine = false))
+    }
+
+    /** Pushed past the top, the cap waits there until the pointer is back on it. */
+    @Test
+    fun pastAnEndTheCapWaitsForThePointer() {
+        val drag = FaderDrag(90f, pressedAt = 100f, travel = 80f, fine = false)
+        assertEquals(LoudestLayerLevel, drag.levelAt(40f, fine = false))
+        assertEquals(LoudestLayerLevel, drag.levelAt(85f, fine = false), "5 dB past the top is 5 px above the cap")
+        assertEquals(LoudestLayerLevel - 5f, drag.levelAt(95f, fine = false))
     }
 
     @Test

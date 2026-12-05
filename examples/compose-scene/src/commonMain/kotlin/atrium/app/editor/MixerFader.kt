@@ -18,7 +18,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -68,6 +67,32 @@ internal fun draggedLevel(level: Float, movedDown: Float, travel: Float, fine: B
     val factor = if (fine) FaderFineFactor else 1f
     val moved = level - movedDown / travel * (LoudestLayerLevel - QuietestLayerLevel) * factor
     return ((moved / FaderResolution).roundToInt() * FaderResolution).coerceIn(QuietestLayerLevel, LoudestLayerLevel)
+}
+
+/**
+ * One drag of a fader, from the press at [pressedAt] (pixels down the fader) on a level of [level]. Each
+ * level it gives is measured from the press, not added up from the pointer's steps, so the cap stays
+ * under the pointer: rounding each step to [FaderResolution] on its own made slow drags lag or run
+ * ahead, and the distance moved before the drag began (the touch slop) was lost. When ⌘ or Ctrl is
+ * pressed or let go during the drag, the drag starts again from where the fader is.
+ */
+internal class FaderDrag(level: Float, pressedAt: Float, private val travel: Float, fine: Boolean) {
+    private var fromLevel = level
+    private var fromY = pressedAt
+    private var wasFine = fine
+    private var last = level
+
+    /** The level with the pointer at [y] (pixels down the fader), [fine] or not. */
+    fun levelAt(y: Float, fine: Boolean): Float {
+        if (fine != wasFine) {
+            fromLevel = last
+            fromY = y
+            wasFine = fine
+        }
+        // Pushed past an end, the fader waits there until the pointer comes back to it.
+        last = draggedLevel(fromLevel, y - fromY, travel, fine)
+        return last
+    }
 }
 
 /** The level after [steps] arrow presses (negative is down; Shift counts ten each). */
@@ -132,12 +157,10 @@ internal fun Fader(
                         val moved = awaitTouchSlopOrCancellation(down.id) { pointer, _ -> pointer.consume() } ?: return@awaitEachGesture
                         gestures.begin()
                         try {
-                            var current = now.value
-                            current = draggedLevel(current, moved.positionChange().y, travel, currentEvent.isFine())
-                            change.value(current)
+                            val faderDrag = FaderDrag(now.value, down.position.y, travel, currentEvent.isFine())
+                            change.value(faderDrag.levelAt(moved.position.y, currentEvent.isFine()))
                             drag(moved.id) { pointer ->
-                                current = draggedLevel(current, pointer.positionChange().y, travel, currentEvent.isFine())
-                                change.value(current)
+                                change.value(faderDrag.levelAt(pointer.position.y, currentEvent.isFine()))
                                 pointer.consume()
                             }
                         } finally {

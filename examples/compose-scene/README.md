@@ -168,7 +168,10 @@ panel or list gets them by using it.
   - **The fader** sets the sound's own level, dB SPL at 1 m (everywhere, for an ambient sound), from 20 to
     100 dB as the inspector's Level slider does, evenly spaced, with the same `Session.level`, so a drag
     is **one undo step** ("Sound level · Frogs") through the same gesture the inspector's slider uses.
-    Only a press that moves sets anything. An arrow key moves it half a dB, ten times that with Shift;
+    Only a press that moves sets anything. The cap stays under the pointer: each level is measured from
+    where the press began (`FaderDrag`), not added up from the pointer's steps; added up, each step
+    rounded to 0.05 dB on its own made a slow drag lag or run ahead, and the touch slop was lost, which
+    is what "the handle doesn't feel attached" was (Pascal, 2026-11-30). An arrow key moves it half a dB, ten times that with Shift;
     ⌘ or Ctrl while dragging moves it a tenth as far; the value is written under it ("At 1 m 65.0"). A
     Alt or Option click does *not* reset it: the engine does not know the level a preset came with
     (`SourceDescription.spl` is the scene's), so there is nothing to reset to.
@@ -513,6 +516,9 @@ the app says them as nodes too, over the pixels and taking no press (`MapNodes` 
   its name (`frogs`, "Frogs"), each placed layer (`rain/hiss`, "hiss of Rain"), and `Listener`, each centred
   where it is drawn, with `click` and `drag` actions. A click at a pin's centre goes through the map's own
   hit test, as a person's does.
+- **The player's 3D map**: each pin it draws as `player.pin.<n>` with the sound's name ("Robin"), a placed
+  layer's as "pings of Calm 2", and "Listener", centred where each is drawn (`pinNodes` in
+  `player/SceneMap.kt`). They have no actions: the player's map selects nothing.
 - **Layers**: each folder (`layers.folder.<path>`, "Weather folder"), sound (`layers.row.<id>`, "Rain")
   and layer (`layers.row.<id>/<key>`, "hiss of Rain") is a `row` that says whether it is `selected` and
   `muted`; its ear is a switch ("Mute Rain", `layers.ear.<id>`) and its triangle a button ("Fold Rain").
