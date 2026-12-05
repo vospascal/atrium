@@ -114,7 +114,7 @@ This is version 1, the foundation. It changes nothing you hear. The design it fo
   heard nowhere, would have gone to the audio thread. Kept apart, each change does only its own
   work, as `Moved` and `Identity` already did for a sound.
 - **The crate does not check that a layer can be placed.** Whether a generator's layers can be
-  told apart is the engine's to know (the river's cannot: they meet in its output filters), so
+  told apart is the engine's to know (rain v2's cannot: they meet in its output filter), so
   the engine refuses a place it cannot play, naming the sound and the layer, as it refuses an
   unknown layer key.
 - **There is no reader for the layout before entities.** The 13 scenes in the repository

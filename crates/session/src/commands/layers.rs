@@ -384,7 +384,7 @@ mod tests {
     /// Calm 2's four layers placed take voices 0 to 3, and three copies of
     /// it take 4 to 15, each placed as the original. A fourth copy, and a
     /// layer of a fifth recipe, find all sixteen held and are refused with
-    /// nothing changed. The river's layers cannot be told apart, and a place
+    /// nothing changed. Rain v2's layers cannot be told apart, and a place
     /// for one is refused. The second copy removed gives its four back (8 to
     /// 11), so the fifth recipe's chords take 8, the lowest. Built again as
     /// a point (a recipe is ambient as made), the pad keeps its places in
@@ -476,27 +476,27 @@ mod tests {
         assert_eq!(engine.scene(), with_fifth, "nothing changed");
         assert_eq!(lock(&engine.scene).document.sounds, file_with_fifth);
 
-        let river = run(
+        let rain = run(
             &engine,
             Command::SoundAdd {
-                preset: "sources/water/river.yaml".into(),
+                preset: "sources/weather/synth-rain-v2.yaml".into(),
                 position: None,
             },
         )
         .created
-        .expect("a river");
+        .expect("a rain");
         play_for(&engine, BLOCK_SECONDS);
         assert!(
             !engine
                 .scene()
                 .sources
                 .iter()
-                .find(|source| source.id == river)
-                .expect("the river")
+                .find(|source| source.id == rain)
+                .expect("the rain")
                 .layers_separable
         );
         assert!(
-            refused_alike(&engine, place(&river, "spray", Some(at(1.0, 0.0, 0.0))))
+            refused_alike(&engine, place(&rain, "drops", Some(at(1.0, 0.0, 0.0))))
                 .contains("cannot be placed apart")
         );
 
