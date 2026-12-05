@@ -178,6 +178,19 @@ Things the plan did not foresee, and the build had to answer:
   rendered impulse response is the measured HRIR within 0.1 % of its energy and without a lag
   (a test over eight measured directions).
 
+### Afterwards (2026-12-05): minimum phase, and the notches between rows
+
+The notches left open above were measured properly by leaving a row of the set out and
+answering for it from the rows either side, 20° apart, against what was measured there (RMS dB,
+2–16 kHz, 1/24 octave). The aligned measured waveforms: 2.24 on average, 7.98 at worst.
+Blending log magnitudes: 2.2, about 6. Warping the spectra to move the notches: 2.1, about 6.
+Minimum-phase versions of the responses, blended as before: 2.07 and 6.26. So the gain was
+never in moving notches: summing measured waveforms digs notches of its own, and minimum-phase
+responses do not. The set is now loaded as minimum-phase responses with a delay each, the
+delay from their cross-correlation with the measured response (Nam, Abel and Smith 2008); the
+worst 8 kHz third octave against the nearest went from −10.8 dB to −5.4. The README's
+headphone section has the decisions.
+
 ## Order and checks
 
 1, then 3, then 2: the scene first, so the other two can be heard where they matter; the treble

@@ -622,11 +622,11 @@ and a moving source, the close wisp, would be heard to step.
 
 So the renderer **aligns, then blends** (Wenzel and Foster 1993;
 `src/pipeline/renderers/binaural/aligned_hrirs.rs`). When the HRIRs are loaded, each ear's
-onset of each measured response is found and the response moved so that all start at one
-sample. A lookup finds the triangle of measured directions around the source and blends their
-aligned responses by the source's barycentric weights, and their onsets by the same weights.
-The convolver gets the blended response, and each ear's delay line (`itd_delay.rs`) puts the
-blended onset back. Against the nearest measured response the mean loss is now 0.0 to −0.3 dB
+measured response becomes its minimum-phase version and a delay, and every minimum-phase
+response is moved to start at one sample. A lookup finds the triangle of measured directions
+around the source and blends their aligned responses by the source's barycentric weights, and
+their delays by the same weights. The convolver gets the blended response, and each ear's delay
+line (`itd_delay.rs`) puts the blended delay back. Against the nearest measured response the mean loss is now 0.0 to −0.3 dB
 from 1 to 16 kHz on the horizon and at ±30°, 45° and 60° (table in
 `docs/near-field-open-ends-plan.md`, section 3; a unit test holds it within 0.5 dB).
 
@@ -638,25 +638,35 @@ Decisions that look wrong and are right:
   degrees off. One `unsafe` call sequence in `aligned_hrirs/measured.rs` reads `SourcePosition`
   from the file; the responses still come from `sofar`, resampled and levelled like every other
   part of the headphone render.
-- **The onset is the envelope's first reach of a tenth of its peak, between samples.** The
-  envelope is the analytic signal's magnitude, which is smooth; a threshold crossing of the
-  rectified response lands anywhere within a tenth of a sample or more depending on where the
-  samples fall on the oscillation, and linear interpolation of the sampled envelope was off by
-  up to 0.07 sample, so the envelope is evaluated between samples from the spectrum itself and
-  searched. The tenth was chosen by sweeping 2 % to 70 % against the same measurement: 2 %
-  sits on the noise floor and loses 0.6 to 1 dB at 8 to 16 kHz on the horizon; from 5 % to
-  20 % the loss is 0.2 to 0.3 dB; above 30 % it rises at 4 to 5 kHz at ±15°. Cross-correlating
-  against a reference was not tried: the shadowed ear's response is smoothed, so its best lag
-  is not its first arrival.
+- **The blended responses are minimum phase, not the measured waveforms.** To the ear a
+  head-related response is its minimum-phase version started some time later (Kulkarni,
+  Isabelle and Colburn 1999). The measured waveforms, even moved to a common onset, still carry
+  the pinna's reflections at delays that differ from one direction to the next, and summed they
+  cancel where those meet out of phase, digging notches neither direction has. Measured by
+  leaving a row of the set out and answering for it from the rows either side, 20° apart (RMS
+  dB, 2–16 kHz, against what was measured there): the measured waveforms aligned at their
+  onsets 2.24 on average and 7.98 at worst; the minimum-phase versions 2.07 and 6.26 (a test).
+  Two other ways were measured and not taken: blending the log magnitudes themselves came
+  within 0.1 dB of minimum phase but needs a transform at every lookup, and warping the spectra
+  to move the notches did no better than either. Against the nearest measured response the
+  worst 8 kHz third octave went from −10.8 dB (+15°) to −5.4 (−15°).
+- **Each delay is where the minimum-phase response lines up with the measured one.** The peak
+  of their cross-correlation, between samples by a parabola (Nam, Abel and Smith 2008). The
+  first onset, which the set was aligned by before (the envelope's first reach of a tenth of its
+  peak), is too early for the ear in shadow, whose low frequencies arrive later than its first
+  sound. The measured waveform carried that lateness inside it; the minimum-phase version does
+  not, so the delay has to. The responses are moved to their common start by whole samples:
+  a minimum-phase response is at full strength on its first sample, and moving it by a fraction
+  rings before it.
 - **The delay line reads by a windowed sinc, not by interpolating two samples.** Before this
   its delays were always zero and the interpolation never ran. A delay half a sample off a
   whole number averaged two samples takes |cos(ω/2)|: 1.25 dB at 8 kHz and 6 dB at 16 kHz at
   48 kHz, the loss this removes from the other side. The 16-tap Kaiser sinc is flat within
   0.02 dB to 16 kHz at any fraction. It cannot delay by less than 7 samples (it reaches 7
-  samples ahead of its centre), so the aligned responses start 7 samples before the earliest
-  measured onset: onset = common onset + delay exactly, and straight ahead has the same
-  latency as the unaligned set (at a measured direction the rendered impulse response is the
-  measured HRIR within 0.1 % of its energy, a test).
+  samples ahead of its centre), so the aligned responses start 7 to 8 samples before the
+  earliest delay, a whole number: delay = common start + line delay exactly, and at a measured
+  direction the rendered impulse response has the measured magnitude within 0.1 dB in every
+  third octave from 250 Hz to 16 kHz and lines up with the measured HRIR at lag 0 (a test).
 - **Triangles, not the nearest few.** The triangles are the sphere's Delaunay triangulation
   (`hull.rs`), so the weights are continuous across edges: the two triangles that share one
   agree, the third corner's weight being zero there. A weighting over the k nearest with a
@@ -675,13 +685,15 @@ Decisions that look wrong and are right:
   differ by 2.2 dB there on average (left ear, +10° against +20°). A blend between them lies
   0.6 dB above the lower row, 0.5 dB short of the middle in dB, the pinna's reflections having
   moved between the rows. The test holds those rows to 2 dB, the rest to 0.5.
-- **The ears' time difference is 0.61 ms by onset, 0.73 ms by correlation.** At 90° the onsets
-  differ by 29.4 samples; the waveforms' cross-correlation peaks at 35, because the shadowed ear's
-  response is smoothed. Both are in the output: the delay carries the first, the aligned
-  responses the rest. The test that the render at a measured direction equals the measured
-  HRIR is what says they add up.
-- **The alignment is shared by every renderer** of a file at a rate and built once, 0.28 s for
-  1,420 onsets, never on the audio thread; each lookup is 1,418 triangle tests at worst, a
+- **The ears' time difference at the side is 0.68 ms, against 0.72 by the measured waveforms'
+  cross-correlation.** At 90° the two delays differ by 32.6 samples and the measured ears'
+  cross-correlation peaks at 34.7: 43 µs short, under the 90 µs that is just noticeable. The
+  first onsets came to 29.4, 110 µs short. With the headphone equaliser on, the broadband time
+  difference moves by 13 µs (it moved by 0.6 µs with the measured waveforms): a minimum-phase
+  pair's time between the ears varies a little with frequency, and the equaliser weighs the
+  frequencies differently.
+- **The alignment is shared by every renderer** of a file at a rate and built once, under half
+  a second for 1,420 responses, never on the audio thread; each lookup is 1,418 triangle tests at worst, a
   blend of three 558-tap responses per ear, and allocates nothing
   (`tests/audio_thread_allocations.rs`).
 - **Every source looks up its direction on its first buffer, out of turn.** Lookups are
@@ -693,14 +705,15 @@ Decisions that look wrong and are right:
 
 Known gaps:
 
-- **Pinna notches are blended, not moved.** Alignment fixes the direct sound's arrival, not the
-  reflections in the pinna, whose delays change with elevation. Between two rows the notch
-  between them is filled in rather than shifted: the worst single direction at 8 kHz is still
-  −10.8 dB from the nearest (at +15°).
+- **Pinna notches between rows are blended, not moved.** Minimum phase stops the blend digging
+  notches of its own, but a notch that sits at different frequencies in two rows still comes
+  out as two shallower notches between them. Moving it, by warping the spectra onto each other
+  before blending, was measured and gained nothing over minimum phase (above). What is left is
+  2.1 dB RMS from a left-out row 20° from its neighbours; the shipped rows are 10° apart.
 - **Nothing is measured below −40°.** A source there is blended between the lowest ring and a
   pole that is that ring's mean.
-- **The onset is one number per ear.** Low frequencies of the shadowed ear arrive later than
-  its first arrival; the delay carries only the first.
+- **The delay is one number per ear.** The shadowed ear's low frequencies arrive later than its
+  high ones; one delay, at the best match of the whole response, sits between them.
 - **One head for everyone**, as ever.
 
 ## Two ear canals
@@ -833,14 +846,6 @@ Known gaps:
   holds there is the measurement loudspeaker, not the head, and the
   equaliser stops following it, so point sources lose their deep bass as
   before (ambient sound does not).
-- **The SOFA reader dulls the treble of point sources.** It interpolates
-  between measured directions by blending neighbouring responses sample by
-  sample; responses arriving at slightly different times blended lose
-  treble, 1.8 dB at 8 kHz over the sphere on average (the ambient
-  measurement counts the measured directions themselves and does not). The
-  equaliser divides out the measured responses' colour, not this, so a
-  point source between measured directions stays a little dull. Nobody has
-  fixed it.
 - **The steepest third octave is short.** From 14.3 to 16 kHz the smoothed
   inverse of so steep a fall leaves the diffuse field 1.07 dB down; above
   16 kHz it is not followed at all.

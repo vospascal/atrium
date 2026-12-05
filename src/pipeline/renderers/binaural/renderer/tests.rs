@@ -216,13 +216,35 @@ fn level_difference_db(louder: &[f32], quieter: &[f32]) -> f32 {
     10.0 * (energy(louder) / energy(quieter)).log10()
 }
 
+/// Each third octave's level of `response`, 250 Hz to 16 kHz, dB.
+fn third_octave_levels_db(response: &[f32]) -> Vec<f32> {
+    let size = 4096;
+    let mut planner = realfft::RealFftPlanner::<f32>::new();
+    let forward = planner.plan_fft_forward(size);
+    let mut time = forward.make_input_vec();
+    time[..response.len()].copy_from_slice(response);
+    let mut spectrum = forward.make_output_vec();
+    forward.process(&mut time, &mut spectrum).unwrap();
+    let bin_hz = SAMPLE_RATE / size as f32;
+    (0..=18)
+        .map(|band| {
+            let centre = 250.0 * 2f32.powf(band as f32 / 3.0);
+            let lowest = (centre / 2f32.powf(1.0 / 6.0) / bin_hz).ceil() as usize;
+            let highest = (centre * 2f32.powf(1.0 / 6.0) / bin_hz).floor() as usize;
+            let power: f32 = (lowest..=highest).map(|bin| spectrum[bin].norm_sqr()).sum();
+            10.0 * power.log10()
+        })
+        .collect()
+}
+
 /// The rendered impulse response at a measured direction is the measured
-/// HRIR: aligned, blended (to itself, there), and put back by the delay
-/// lines. This is the end-to-end check of the whole chain: the delays are
-/// right (the ears' time difference at 90°, the latency straight ahead, which
-/// is the same as when the HRIRs were convolved as measured), and the lines'
-/// fractional delays leave the treble in. Measured error against the HRIR,
-/// as a share of its energy: under 0.1 % everywhere.
+/// HRIR as the ear takes it: its magnitude, every third octave from 250 Hz
+/// to 16 kHz within 0.1 dB, started where the measured one lines up best
+/// with it. The waveform is the minimum-phase version of the measured one
+/// (`aligned_hrirs::minimum_phase`), so not the same samples. This is the
+/// end-to-end check of the whole chain: the delays are right (the ears'
+/// time difference at 90°, the latency straight ahead), and the lines'
+/// fractional delays leave the treble in.
 #[test]
 fn at_a_measured_direction_the_rendered_response_is_the_measured_hrir() {
     let sofa = sofar::reader::OpenOptions::new()
@@ -252,17 +274,15 @@ fn at_a_measured_direction_the_rendered_response_is_the_measured_hrir() {
             (&left, &measured.left, "left"),
             (&right, &measured.right, "right"),
         ] {
-            let error: f32 = expected
-                .iter()
-                .zip(rendered.iter())
-                .map(|(wanted, got)| (wanted - got).powi(2))
-                .sum::<f32>();
-            let share = error / energy(expected);
-            assert!(
-                share < 1e-3,
-                "{azimuth:.2} rad, {elevation:.2} rad, {ear}: error is {share:.5} of the energy"
-            );
-            // And the onset sits where the measured one does.
+            let wanted = third_octave_levels_db(expected);
+            let got = third_octave_levels_db(&rendered[..expected.len()]);
+            for (band, (wanted, got)) in wanted.iter().zip(&got).enumerate() {
+                assert!(
+                    (wanted - got).abs() < 0.1,
+                    "{azimuth:.2} rad, {elevation:.2} rad, {ear}, band {band}: {got:.2} dB against {wanted:.2}"
+                );
+            }
+            // And it sits where the measured one lines up with it.
             assert_eq!(
                 interaural_lag(expected, &rendered[..expected.len()], 6),
                 0,

@@ -4,7 +4,7 @@ use realfft::RealFftPlanner;
 use sofar::reader::{Filter, OpenOptions, Sofar};
 
 use super::measured::measured_directions;
-use super::onset::OnsetTools;
+use super::minimum_phase::MinimumPhase;
 use super::triangulation::Triangulation;
 use super::*;
 use crate::pipeline::renderers::binaural::itd_delay::MINIMUM_DELAY_SAMPLES;
@@ -99,114 +99,146 @@ fn every_listed_direction_is_its_own_response() {
     assert_eq!(seen.len(), 710);
 }
 
-// ── Finding an onset, moving a response ──────────────────────────────
+// ── Minimum phase and a delay ─────────────────────────────────────────
 
-/// A band-limited pulse: a Gaussian envelope of width `SIGMA` samples on a
-/// carrier of 1 radian per sample (7.6 kHz at 48 kHz), peaking at sample
-/// `peak`, fractional. Its envelope has one lobe, as a head's first arrival
-/// has; its spectrum is down by 150 dB at Nyquist.
-const SIGMA: f32 = 3.0;
-
-fn pulse(length: usize, peak: f32) -> Vec<f32> {
-    (0..length)
-        .map(|index| {
-            let distance = index as f32 - peak;
-            (-distance * distance / (2.0 * SIGMA * SIGMA)).exp() * distance.cos()
-        })
+/// `response` delayed by `delay_samples`, any fraction, by a phase ramp:
+/// exact for a band-limited response, the end wrapping round to the start.
+fn delayed(response: &[f32], delay_samples: f32) -> Vec<f32> {
+    let size = 4 * response.len().next_power_of_two();
+    let mut planner = RealFftPlanner::<f64>::new();
+    let forward = planner.plan_fft_forward(size);
+    let inverse = planner.plan_fft_inverse(size);
+    let mut time = forward.make_input_vec();
+    for (slot, value) in time.iter_mut().zip(response) {
+        *slot = *value as f64;
+    }
+    let mut spectrum = forward.make_output_vec();
+    forward.process(&mut time, &mut spectrum).unwrap();
+    for (bin, value) in spectrum.iter_mut().enumerate() {
+        let phase = -2.0 * std::f64::consts::PI * bin as f64 * delay_samples as f64 / size as f64;
+        *value *= realfft::num_complex::Complex::from_polar(1.0, phase);
+    }
+    spectrum[0].im = 0.0;
+    spectrum[size / 2].im = 0.0;
+    inverse.process(&mut spectrum, &mut time).unwrap();
+    time[..response.len()]
+        .iter()
+        .map(|value| (*value / size as f64) as f32)
         .collect()
 }
 
-/// The onset follows a delay of any fraction: the same pulse delayed by
-/// 0, 0.1, … 3 samples starts that much later, to a hundredth of a sample.
-/// A threshold crossing of the rectified response, or of the sampled
-/// envelope with linear interpolation, wanders by 0.05 to 0.1 with the
-/// fraction.
+/// The measured response for `direction`, the left ear's.
+fn measured_left(sofa: &Sofar, direction: [f32; 3]) -> Vec<f32> {
+    let mut filter = Filter::new(sofa.filter_len());
+    sofa.filter_nointerp(direction[0], direction[1], direction[2], &mut filter);
+    filter.left.into_vec()
+}
+
+/// A minimum-phase response delayed by 20 to 23 samples in tenths: the
+/// split finds that delay to a twentieth of a sample, and gives the
+/// minimum-phase response back, its energy whole.
 #[test]
-fn the_onset_follows_a_fractional_delay() {
-    let mut tools = OnsetTools::new(256);
-    let reference = tools.onset(&pulse(256, 60.0));
+fn the_split_finds_the_delay_of_a_minimum_phase_response() {
+    let sofa = open_sofa(SAMPLE_RATE);
+    let length = sofa.filter_len();
+    let mut splitter = MinimumPhase::new(length);
+    let mut minimum = vec![0.0f32; length];
+    splitter.split(&measured_left(&sofa, unit(30.0, 10.0)), &mut minimum);
+    let energy = |response: &[f32]| response.iter().map(|sample| sample * sample).sum::<f32>();
+    let mut again = vec![0.0f32; length];
     for tenth in 0..=30 {
-        let delay = tenth as f32 / 10.0;
-        let onset = tools.onset(&pulse(256, 60.0 + delay));
+        let delay = 20.0 + tenth as f32 / 10.0;
+        let found = splitter.split(&delayed(&minimum, delay), &mut again);
         assert!(
-            (onset - reference - delay).abs() < 0.01,
-            "delayed by {delay}: onset moved {}",
-            onset - reference
+            (found - delay).abs() < 0.05,
+            "delayed by {delay}, found {found}"
+        );
+        let error: f32 = again
+            .iter()
+            .zip(&minimum)
+            .map(|(a, b)| (a - b).powi(2))
+            .sum();
+        assert!(
+            error < 1e-3 * energy(&minimum),
+            "delayed by {delay}: {}",
+            error / energy(&minimum)
         );
     }
 }
 
-/// The onset is where the envelope reaches a tenth of its peak: for a
-/// Gaussian envelope, σ·sqrt(2 ln 10) = 2.146 σ before the peak (to the
-/// accuracy the Hilbert envelope of a pulse on a carrier has).
+/// A minimum-phase response has the measured magnitude: every third octave
+/// from 1 to 16 kHz within a hundredth of a decibel, at measured directions
+/// all round.
 #[test]
-fn the_onset_is_where_the_envelope_reaches_a_tenth_of_its_peak() {
-    let mut tools = OnsetTools::new(256);
-    let onset = tools.onset(&pulse(256, 60.0));
-    let expected = 60.0 - SIGMA * (2.0 * 10f32.ln()).sqrt();
-    assert!((onset - expected).abs() < 0.1, "onset {onset}, {expected}");
-    assert_eq!(tools.onset(&vec![0.0; 256]), 0.0);
-}
-
-/// Delaying by a fraction of a sample and back is the identity, and a
-/// delay moves the onset by as much, keeping the response's energy.
-#[test]
-fn a_response_delayed_by_a_fraction_keeps_its_shape_and_energy() {
-    let mut tools = OnsetTools::new(256);
-    let original = pulse(256, 60.0);
-    let mut moved = vec![0.0; 256];
-    tools.delayed(&original, 3.4, &mut moved);
-    let mut expected = pulse(256, 63.4);
-    for (sample, wanted) in moved.iter().zip(&mut expected) {
-        assert!((sample - *wanted).abs() < 2e-3, "{sample} against {wanted}");
-    }
-    let energy = |response: &[f32]| response.iter().map(|sample| sample * sample).sum::<f32>();
-    assert!((energy(&moved) / energy(&original) - 1.0).abs() < 1e-3);
-    let mut back = vec![0.0; 256];
-    tools.delayed(&moved, -3.4, &mut back);
-    for (sample, wanted) in back.iter().zip(&original) {
-        assert!((sample - wanted).abs() < 2e-3);
-    }
-}
-
-// ── The aligned set ──────────────────────────────────────────────────
-
-/// Every aligned response starts at the common sample, both ears.
-#[test]
-fn every_aligned_response_starts_at_the_common_sample() {
-    let (_, hrirs) = loaded();
-    let mut tools = OnsetTools::new(hrirs.filter_length);
-    let span = hrirs.filter_length;
-    // The measured responses; the pole's is a mean of aligned ones, whose
-    // envelope starts a fraction of a sample off.
-    let measured = measured_directions(&sofa_path()).unwrap().len();
-    for (responses, name) in [(&hrirs.left, "left"), (&hrirs.right, "right")] {
-        for (index, response) in responses.chunks_exact(span).take(measured).enumerate() {
-            let onset = tools.onset(response);
+fn the_minimum_phase_response_has_the_measured_magnitude() {
+    let sofa = open_sofa(SAMPLE_RATE);
+    let length = sofa.filter_len();
+    let mut splitter = MinimumPhase::new(length);
+    let mut minimum = vec![0.0f32; length];
+    for (azimuth, elevation) in [
+        (0.0, 0.0),
+        (90.0, 0.0),
+        (270.0, 0.0),
+        (135.0, -30.0),
+        (60.0, 50.0),
+    ] {
+        let measured = measured_left(&sofa, unit(azimuth, elevation));
+        splitter.split(&measured, &mut minimum);
+        let (wanted, got) = (band_levels_db(&measured), band_levels_db(&minimum));
+        for band in 0..13 {
             assert!(
-                (onset - hrirs.common_onset_samples).abs() < 0.1,
-                "{name} response {index}: starts at {onset}, not {}",
-                hrirs.common_onset_samples
+                (wanted[band] - got[band]).abs() < 0.01,
+                "{azimuth}°, {elevation}°, {} Hz: {:.3} against {:.3}",
+                BAND_CENTRES_HZ[band],
+                got[band],
+                wanted[band]
             );
         }
     }
 }
 
-/// The delays given back are what the lines need to make each ear start
-/// when the measured response did: at a measured direction, the blend's
-/// delay is the measured onset less the common one, and no earlier than the
-/// least the lines can give.
+// ── The aligned set ──────────────────────────────────────────────────
+
+/// Every aligned response is silent before the common sample, which is a
+/// whole one, and from it on is its minimum-phase response, its tail cut
+/// short by no more than a ten-thousandth of its energy.
 #[test]
-fn at_a_measured_direction_the_delay_is_the_measured_onset() {
+fn every_aligned_response_starts_at_the_common_sample() {
     let (sofa, hrirs) = loaded();
-    let mut tools = OnsetTools::new(hrirs.filter_length);
+    let span = hrirs.filter_length;
+    let common = hrirs.common_onset_samples;
+    assert_eq!(common.fract(), 0.0);
+    let common = common as usize;
+    let mut splitter = MinimumPhase::new(span);
+    let mut minimum = vec![0.0f32; span];
+    let energy = |response: &[f32]| response.iter().map(|sample| sample * sample).sum::<f32>();
+    let directions = measured_directions(&sofa_path()).unwrap();
+    for (index, direction) in directions.iter().enumerate() {
+        splitter.split(&measured_left(&sofa, *direction), &mut minimum);
+        let aligned = &hrirs.left[index * span..][..span];
+        assert!(aligned[..common].iter().all(|sample| *sample == 0.0));
+        assert_eq!(&aligned[common..], &minimum[..span - common]);
+        let lost = energy(&minimum[span - common..]) / energy(&minimum);
+        assert!(lost < 1e-4, "response {index}: {lost} of its energy cut");
+    }
+}
+
+/// The delays given back are what the lines need to make each ear's
+/// minimum-phase response sit where it lines up with the measured one: at a
+/// measured direction, the blend's delay is that lag less the common onset,
+/// and no earlier than the least the lines can give.
+#[test]
+fn at_a_measured_direction_the_delay_is_where_the_minimum_phase_response_lines_up() {
+    let (sofa, hrirs) = loaded();
+    let mut splitter = MinimumPhase::new(hrirs.filter_length);
+    let mut minimum = vec![0.0f32; hrirs.filter_length];
     let mut filter = Filter::new(hrirs.filter_length);
     let mut blended = BlendedHrir::new(hrirs.filter_length);
     for direction in measured_directions(&sofa_path()).unwrap() {
         sofa.filter_nointerp(direction[0], direction[1], direction[2], &mut filter);
         hrirs.fill(direction, &mut blended);
-        let left = tools.onset(&filter.left) - hrirs.common_onset_samples;
-        let right = tools.onset(&filter.right) - hrirs.common_onset_samples;
+        let left = splitter.split(&filter.left, &mut minimum) - hrirs.common_onset_samples;
+        let right = splitter.split(&filter.right, &mut minimum) - hrirs.common_onset_samples;
         assert!((blended.left_delay_samples - left).abs() < 1e-3);
         assert!((blended.right_delay_samples - right).abs() < 1e-3);
         assert!(blended.left_delay_samples >= MINIMUM_DELAY_SAMPLES - 1e-3);
@@ -327,8 +359,10 @@ fn the_blend_keeps_the_treble_of_the_nearest_measured_response() {
             );
         }
         // Nearest and blend are different directions, and one pinna notch
-        // moved is a loss of several decibels in one third octave.
-        assert!(*worst > -11.0, "{elevation}°: worst at 8 kHz {worst:.1} dB");
+        // moved is a loss of several decibels in one third octave. Measured
+        // −5.4 dB at worst (−15°); blending the measured waveforms instead
+        // of their minimum-phase versions dug −10.8 at +15°.
+        assert!(*worst > -6.0, "{elevation}°: worst at 8 kHz {worst:.1} dB");
     }
 }
 
@@ -580,30 +614,53 @@ fn straight_down_is_the_mean_of_the_lowest_ring_and_symmetric() {
     let mut measured = Filter::new(sofa.filter_len());
     sofa.filter_nointerp(0.0, 0.0, 1.0, &mut measured);
     hrirs.fill([0.0, 0.0, 1.0], &mut blended);
-    let mut tools = OnsetTools::new(hrirs.filter_length);
-    let onset = tools.onset(&measured.left) - hrirs.common_onset_samples;
-    assert!((blended.left_delay_samples - onset).abs() < 1e-3);
+    let mut minimum = vec![0.0f32; hrirs.filter_length];
+    let lag = MinimumPhase::new(hrirs.filter_length).split(&measured.left, &mut minimum);
+    assert!((blended.left_delay_samples - (lag - hrirs.common_onset_samples)).abs() < 1e-3);
 }
 
-/// The ears' time difference on the horizon at the side: the delays the
-/// lookup hands the lines differ by the measured responses' onset
-/// difference, 0.61 ms for this head by the envelope's tenth of its peak
-/// (the waveforms' cross-correlation puts it at 0.73 ms, the contralateral
-/// response being smoothed by the head's shadow; both are in the rendered
-/// output, one as the delay, the other in the responses).
+/// Where the cross-correlation of `later` with `earlier` peaks, in samples,
+/// between samples by the parabola through the peak.
+fn correlation_lag(earlier: &[f32], later: &[f32], largest: usize) -> f32 {
+    let correlation: Vec<f32> = (0..=largest)
+        .map(|lag| earlier.iter().zip(&later[lag..]).map(|(a, b)| a * b).sum())
+        .collect();
+    let peak = (0..correlation.len())
+        .max_by(|a, b| correlation[*a].total_cmp(&correlation[*b]))
+        .unwrap();
+    if peak == 0 || peak == largest {
+        return peak as f32;
+    }
+    let (before, at, after) = (
+        correlation[peak - 1],
+        correlation[peak],
+        correlation[peak + 1],
+    );
+    peak as f32 + 0.5 * (before - after) / (before - 2.0 * at + after)
+}
+
+/// The ears' time difference at the side is close to the measured one by
+/// cross-correlation, 34.7 samples (0.72 ms) for this head, the ear in
+/// shadow hearing the low frequencies later than its first sound. Each
+/// ear's delay is where its own minimum-phase response lines up with its
+/// measured one: 32.6 samples apart, 43 µs short, under the 90 µs that is
+/// just noticeable (BBC WHP254). The first onsets the delays were before
+/// came to 29.4, 110 µs short.
 #[test]
-fn at_the_side_the_ears_differ_by_the_measured_onset_difference() {
+fn at_the_side_the_ears_differ_by_the_measured_time_difference() {
     let (sofa, hrirs) = loaded();
-    let mut tools = OnsetTools::new(hrirs.filter_length);
     let mut measured = Filter::new(sofa.filter_len());
     sofa.filter_nointerp(0.0, 1.0, 0.0, &mut measured);
-    let measured_difference = tools.onset(&measured.right) - tools.onset(&measured.left);
+    let measured_difference = correlation_lag(&measured.left, &measured.right, 60);
     let mut blended = BlendedHrir::new(hrirs.filter_length);
     hrirs.fill([0.0, 1.0, 0.0], &mut blended);
     let difference = blended.right_delay_samples - blended.left_delay_samples;
-    assert!((difference - measured_difference).abs() < 1e-3);
+    assert!(
+        ((difference - measured_difference) / SAMPLE_RATE).abs() < 90e-6,
+        "{difference} samples against the measured {measured_difference}"
+    );
     let milliseconds = difference / SAMPLE_RATE * 1000.0;
-    assert!((0.55..0.75).contains(&milliseconds), "{milliseconds:.3} ms");
+    assert!((0.65..0.8).contains(&milliseconds), "{milliseconds:.3} ms");
 }
 
 /// Every delay the lookup can ask of the lines is one they can give, at the
@@ -670,4 +727,146 @@ fn each_ear_takes_its_response_from_its_own_direction_and_the_onsets_from_the_ce
     assert_eq!(blended.right, centre.right);
     assert_eq!(blended.left_delay_samples, centre.left_delay_samples);
     assert_eq!(blended.right_delay_samples, centre.right_delay_samples);
+}
+
+// ── Leave one row out: what a blend between rows should have been ─────
+
+/// Grid of the fine spectra: 1/24 octave from 2 to 16 kHz.
+const FINE_STEPS: usize = 73;
+
+/// `response`'s level on the 1/24-octave grid from 2 kHz, each point the
+/// mean power over its own 1/24 octave, dB.
+fn fine_levels_db(response: &[f32]) -> Vec<f64> {
+    let size = 4096;
+    let mut planner = RealFftPlanner::<f32>::new();
+    let forward = planner.plan_fft_forward(size);
+    let mut time = forward.make_input_vec();
+    time[..response.len()].copy_from_slice(response);
+    let mut spectrum = forward.make_output_vec();
+    forward.process(&mut time, &mut spectrum).unwrap();
+    let bin_hz = SAMPLE_RATE as f64 / size as f64;
+    let half = 2f64.powf(1.0 / 48.0);
+    (0..FINE_STEPS)
+        .map(|step| {
+            let centre = 2000.0 * 2f64.powf(step as f64 / 24.0);
+            let lowest = (centre / half / bin_hz).round() as usize;
+            let highest = ((centre * half / bin_hz).round() as usize).max(lowest);
+            let power: f64 = (lowest..=highest)
+                .map(|bin| spectrum[bin].norm_sqr() as f64)
+                .sum::<f64>()
+                / (highest - lowest + 1) as f64;
+            10.0 * power.max(1e-20).log10()
+        })
+        .collect()
+}
+
+fn rms_difference(a: &[f64], b: &[f64]) -> f64 {
+    (a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>() / a.len() as f64).sqrt()
+}
+
+/// With one row of the shipped set left out, its directions answered from
+/// the rows either side (20° apart, twice the set's spacing): the blend of
+/// minimum-phase responses comes closer to what was measured there than the
+/// blend of the measured responses moved to a common start, on average and
+/// at worst. RMS dB over 2–16 kHz on a 1/24-octave grid, both ears.
+///
+/// Measured: minimum phase 2.07 dB on average over the rows and 6.26 at
+/// worst; the measured waveforms moved to where their minimum-phase
+/// responses start 2.60 and 7.96. Moved instead to their first onsets, as
+/// the set was aligned before, they came to 2.24 and 7.98. Summing two measured
+/// responses cancels where their pinna reflections meet out of phase, which
+/// digs notches neither direction has; minimum-phase responses sum much as
+/// their magnitudes do (blending the log magnitudes themselves came within
+/// 0.1 dB of them, and warping the spectra to move the notches did no
+/// better).
+#[test]
+fn minimum_phase_blends_come_closer_to_a_left_out_row() {
+    let (sofa, hrirs) = loaded();
+    let directions = measured_directions(&sofa_path()).unwrap();
+    let span = hrirs.filter_length;
+    let mut splitter = MinimumPhase::new(span);
+    let mut minimum = vec![0.0f32; span];
+    let mut filter = Filter::new(span);
+    // The measured responses, each moved to start where its minimum-phase
+    // one does: the waveforms aligned as well as they can be.
+    let mut measured_aligned: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
+    let mut truths: [Vec<Vec<f64>>; 2] = [Vec::new(), Vec::new()];
+    for direction in &directions {
+        sofa.filter_nointerp(direction[0], direction[1], direction[2], &mut filter);
+        for (ear, response) in [&filter.left, &filter.right].into_iter().enumerate() {
+            let lag = splitter.split(response, &mut minimum);
+            measured_aligned[ear].extend(delayed(response, hrirs.common_onset_samples - lag));
+            truths[ear].push(fine_levels_db(response));
+        }
+    }
+    // The pole below, which nothing measured, is the loaded set's for both.
+    let pole = directions.len() * span;
+    measured_aligned[0].extend_from_slice(&hrirs.left[pole..][..span]);
+    measured_aligned[1].extend_from_slice(&hrirs.right[pole..][..span]);
+    let elevation_of =
+        |direction: &[f32; 3]| direction[2].clamp(-1.0, 1.0).asin().to_degrees().round() as i32;
+    let mut means = [0.0f64; 2];
+    let mut worst = [0.0f64; 2];
+    let rows = [-30, -20, -10, 0, 10, 20, 30, 40, 50, 60];
+    for left_out in rows {
+        let kept: Vec<usize> = (0..directions.len())
+            .filter(|&index| elevation_of(&directions[index]) != left_out)
+            .collect();
+        let mut kept_directions: Vec<[f32; 3]> =
+            kept.iter().map(|&index| directions[index]).collect();
+        kept_directions.push([0.0, 0.0, -1.0]);
+        let triangulation = Triangulation::of(&kept_directions);
+        let (mut totals, mut count) = ([0.0f64; 2], 0);
+        for (index, direction) in directions.iter().enumerate() {
+            if elevation_of(direction) != left_out {
+                continue;
+            }
+            let blend = triangulation.blend(*direction);
+            for ear in 0..2 {
+                let candidates = [
+                    &measured_aligned[ear],
+                    if ear == 0 { &hrirs.left } else { &hrirs.right },
+                ];
+                for (method, responses) in candidates.into_iter().enumerate() {
+                    let mut sum = vec![0.0f32; span];
+                    for (corner, weight) in blend.corners.iter().zip(blend.weights) {
+                        let source = kept.get(*corner).copied().unwrap_or(directions.len());
+                        for (total, value) in
+                            sum.iter_mut().zip(&responses[source * span..][..span])
+                        {
+                            *total += weight * value;
+                        }
+                    }
+                    let error = rms_difference(&fine_levels_db(&sum), &truths[ear][index]);
+                    totals[method] += error;
+                    worst[method] = worst[method].max(error);
+                }
+                count += 1;
+            }
+        }
+        eprintln!(
+            "row {left_out:3}: measured waveforms {:.2} dB, minimum phase {:.2} dB",
+            totals[0] / count as f64,
+            totals[1] / count as f64
+        );
+        for method in 0..2 {
+            means[method] += totals[method] / count as f64 / rows.len() as f64;
+        }
+    }
+    eprintln!(
+        "mean {:.2} against {:.2}; worst {:.2} against {:.2}",
+        means[0], means[1], worst[0], worst[1]
+    );
+    assert!(
+        means[1] < means[0] - 0.1,
+        "mean {:.2} against {:.2}",
+        means[1],
+        means[0]
+    );
+    assert!(
+        worst[1] < worst[0] - 1.0,
+        "worst {:.2} against {:.2}",
+        worst[1],
+        worst[0]
+    );
 }

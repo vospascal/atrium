@@ -13,14 +13,22 @@
 //! apart (`docs/near-field-open-ends-plan.md`, section 3).
 //!
 //! So: **align, then blend** (Wenzel and Foster 1993). Once, when the HRIRs
-//! are loaded, each measured response has its onset found and is moved so
-//! that every response of the set starts at the same sample, the onsets kept
-//! beside them. A lookup blends the aligned responses of the triangle of
-//! measured directions around the source (`triangulation`) and blends their
-//! onsets with the same weights. The renderer convolves with the blended
-//! response and puts each ear's blended onset back as a delay, in the ITD
-//! delay line. The time difference between the ears is that delay, no
-//! longer something a blend of responses smears.
+//! are loaded, each measured response becomes its minimum-phase version and
+//! a delay (`minimum_phase`), and every minimum-phase version is moved to
+//! start at the same sample, the delays kept beside them. A lookup blends the
+//! aligned responses of the triangle of measured directions around the
+//! source (`triangulation`) and blends their delays with the same weights.
+//! The renderer convolves with the blended response and puts each ear's
+//! blended delay back, in the ITD delay line. The time difference between
+//! the ears is that delay, no longer something a blend of responses smears.
+//!
+//! Minimum phase rather than the measured waveforms moved to a common onset:
+//! the waveforms still carry the pinna's reflections at delays that differ
+//! from one direction to the next, and summed they cancel where those meet
+//! out of phase. With a row of the shipped set left out and answered from
+//! the rows either side, the measured waveforms aligned and blended came
+//! within 2.2 dB RMS of what was measured there (2–16 kHz, mean of the rows)
+//! and 8.0 dB at worst; the minimum-phase versions within 2.1 and 6.3.
 //!
 //! Where the set has no measurement at a pole, the lookup would have to
 //! cross a hole; there the pole is given the mean of the measured ring
@@ -29,7 +37,7 @@
 
 mod hull;
 mod measured;
-mod onset;
+mod minimum_phase;
 mod triangulation;
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -38,7 +46,7 @@ use sofar::reader::{Filter, Sofar};
 
 use super::parallax::EarDirections;
 use measured::measured_directions;
-use onset::OnsetTools;
+use minimum_phase::MinimumPhase;
 use triangulation::Triangulation;
 
 /// A pole with no measurement within this many degrees gets a response of
@@ -72,12 +80,13 @@ pub(super) struct AlignedHrirs {
     /// at `common_onset_samples`.
     left: Vec<f32>,
     right: Vec<f32>,
-    /// Where each vertex's responses started, in samples, before the move.
+    /// Where each vertex's minimum-phase responses start, in samples, for
+    /// them to line up with the measured ones.
     left_onsets: Vec<f32>,
     right_onsets: Vec<f32>,
-    /// Where every aligned response starts. Below the earliest measured
-    /// onset by what the delay lines cannot do without, so that every delay
-    /// asked of them is one they can give.
+    /// Where every aligned response starts, a whole number of samples. Below
+    /// the earliest delay by at least what the delay lines cannot do
+    /// without, so that every delay asked of them is one they can give.
     common_onset_samples: f32,
     triangulation: Triangulation,
 }
@@ -123,8 +132,9 @@ impl AlignedHrirs {
     ) -> Result<Self, String> {
         let measured = measured_directions(path)?;
         let filter_length = sofa.filter_len();
-        let mut tools = OnsetTools::new(filter_length);
+        let mut splitter = MinimumPhase::new(filter_length);
         let mut filter = Filter::new(filter_length);
+        let mut minimum = vec![0.0f32; filter_length];
 
         let mut left = Vec::with_capacity((measured.len() + 2) * filter_length);
         let mut right = Vec::with_capacity((measured.len() + 2) * filter_length);
@@ -132,12 +142,16 @@ impl AlignedHrirs {
         let mut right_onsets = Vec::with_capacity(measured.len() + 2);
         for direction in &measured {
             sofa.filter_nointerp(direction[0], direction[1], direction[2], &mut filter);
-            left.extend_from_slice(&filter.left[..filter_length]);
-            right.extend_from_slice(&filter.right[..filter_length]);
-            // The file's own delays, which the shipped set leaves at zero,
-            // are part of when the sound reaches each ear.
-            left_onsets.push(tools.onset(&filter.left) + filter.ldelay * sample_rate);
-            right_onsets.push(tools.onset(&filter.right) + filter.rdelay * sample_rate);
+            // Each response as its minimum-phase version and the delay at
+            // which that lines up with it (`minimum_phase`). The file's own
+            // delays, which the shipped set leaves at zero, are part of when
+            // the sound reaches each ear.
+            let lag = splitter.split(&filter.left[..filter_length], &mut minimum);
+            left.extend_from_slice(&minimum);
+            left_onsets.push(lag + filter.ldelay * sample_rate);
+            let lag = splitter.split(&filter.right[..filter_length], &mut minimum);
+            right.extend_from_slice(&minimum);
+            right_onsets.push(lag + filter.rdelay * sample_rate);
         }
 
         let earliest_onset = left_onsets
@@ -145,12 +159,17 @@ impl AlignedHrirs {
             .chain(&right_onsets)
             .copied()
             .fold(f32::INFINITY, f32::min);
-        let common_onset_samples = (earliest_onset - smallest_delay_samples).max(0.0);
-        let mut aligned = vec![0.0f32; filter_length];
-        for (responses, onsets) in [(&mut left, &left_onsets), (&mut right, &right_onsets)] {
-            for (response, onset) in responses.chunks_exact_mut(filter_length).zip(onsets) {
-                tools.delayed(response, common_onset_samples - onset, &mut aligned);
-                response.copy_from_slice(&aligned);
+        // Whole samples: a minimum-phase response starts at full strength on
+        // its first sample, and moving it by a fraction would ring before it.
+        let common_onset_samples = (earliest_onset - smallest_delay_samples).max(0.0).floor();
+        let shift = common_onset_samples as usize;
+        // Every minimum-phase response starts at its first sample; each is
+        // moved to start at the common one, and its delay line gives it the
+        // rest of its own.
+        for responses in [&mut left, &mut right] {
+            for response in responses.chunks_exact_mut(filter_length) {
+                response.copy_within(..filter_length - shift, shift);
+                response[..shift].fill(0.0);
             }
         }
 
