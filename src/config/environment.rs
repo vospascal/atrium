@@ -32,7 +32,8 @@ pub(super) struct EnvironmentConfig {
     #[serde(default)]
     pub rt60_seconds: Option<f32>,
     /// Explicit late-reverb pre-delay (milliseconds). When set, overrides the
-    /// mean-free-path pre-delay (e.g. 20 ms for clarity before the wash).
+    /// pre-delay from the geometry, which starts the tail where the
+    /// first-order reflections end (e.g. 20 ms for clarity before the wash).
     #[serde(default)]
     pub pre_delay_ms: Option<f32>,
 }

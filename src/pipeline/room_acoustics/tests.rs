@@ -95,40 +95,28 @@ fn room_geometry_rectangular() {
     assert!((surface_area - 59.0).abs() < 0.01, "surface = 59 m²");
 }
 
-// ── Mean free path ──────────────────────────────────────────────
+// ── Latest first-order reflection ──────────────────────────────
 
+/// Source and receiver at the middle of a 10 × 6 × 4 m box: the reflections
+/// arrive 10, 6 and 4 m behind the direct sound, the last 10 m / 343.42 m/s
+/// = 29.12 ms after it; checked against the image sources themselves.
 #[test]
-fn mean_free_path_10m_cube() {
-    // V=1000, S=600 → d̄ = 4000/600 = 6.667m → t = 6.667/343.4 = 19.4ms
-    let t = mean_free_path_time(1000.0, 600.0, 343.42);
-    assert!(
-        (t - 0.0194).abs() < 0.001,
-        "10m cube MFP should be ~19.4ms, got {:.1}ms",
-        t * 1000.0
+fn the_last_first_order_reflection_is_the_longest_dimension_late() {
+    let (low, high) = (Vec3::ZERO, Vec3::new(10.0, 6.0, 4.0));
+    let seconds = latest_first_reflection_seconds(low, high, 343.42);
+    assert!((seconds - 0.029118).abs() < 1e-5, "{seconds}");
+    let environment = crate::pipeline::environment::Environment::uniform(
+        low,
+        high,
+        crate::pipeline::wall_material::WallMaterial::stone(),
     );
-}
-
-#[test]
-fn mean_free_path_daga_2020_rooms() {
-    // Small room: 5.5×6.5×3.5 → V=125.125, S=155.75
-    // d̄ = 500.5/155.75 = 3.21m → t = 3.21/343.4 = 9.36ms
-    let (volume, surface_area) = room_geometry(Vec3::ZERO, Vec3::new(5.5, 6.5, 3.5));
-    let t = mean_free_path_time(volume, surface_area, 343.42);
-    assert!(
-        (t * 1000.0 - 9.36).abs() < 0.5,
-        "small room MFP should be ~9.4ms, got {:.1}ms",
-        t * 1000.0
-    );
-
-    // Concert hall: 30×23.8×20 → V=14280, S=3576
-    // d̄ = 57120/3576 = 15.97m → t = 15.97/343.4 = 46.5ms
-    let (volume, surface_area) = room_geometry(Vec3::ZERO, Vec3::new(30.0, 23.8, 20.0));
-    let t = mean_free_path_time(volume, surface_area, 343.42);
-    assert!(
-        (t * 1000.0 - 46.5).abs() < 1.0,
-        "concert hall MFP should be ~46.5ms, got {:.1}ms",
-        t * 1000.0
-    );
+    let middle = environment.centre();
+    let latest = environment
+        .image_sources(middle)
+        .iter()
+        .map(|image| image.distance_to(middle) / 343.42)
+        .fold(0.0f32, f32::max);
+    assert!((latest - seconds).abs() < 1e-6);
 }
 
 // ── Sabine RT60 ──────────────────────────────────────────────────
@@ -427,9 +415,6 @@ fn daga_2020_formula_comparison() {
         let rt60_sabine = sabine_rt60(volume, surface_area, r_sabine);
         let rt60_eyring = eyring_rt60(volume, surface_area, r_eyring);
 
-        // Mean free path time for this room
-        let mfp_time = mean_free_path_time(volume, surface_area, 343.42);
-
         // Per-delay-line Jot gains (the correct Jot approach)
         let per_tap: Vec<f32> = delay_times
             .iter()
@@ -484,14 +469,13 @@ fn daga_2020_formula_comparison() {
 
         // Log the comparison (visible with --nocapture)
         eprintln!(
-            "  {:<18} V={:>8.0}  S={:>7.0}  RT60={:.1}s  Γ={:>3.0}dB  MFP={:>5.1}ms | \
+            "  {:<18} V={:>8.0}  S={:>7.0}  RT60={:.1}s  Γ={:>3.0}dB | \
              r_sab={:.3} r_eyr={:.3} | g(100)={:.4} g(167)={:.4} g(233)={:.4} g(300)={:.4}",
             room.name,
             volume,
             surface_area,
             room.rt60,
             room.gamma_db,
-            mfp_time * 1000.0,
             r_sabine,
             r_eyring,
             per_tap[0],

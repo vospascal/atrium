@@ -30,8 +30,10 @@ Each plugs in through an existing contract (`PathResolver`, `PathEffect`,
 
 ## From the paper synthesis (`docs/paper-synthesis.md`)
 
-- **Early-to-late handoff.** The pre-delay comes from the mean free path or an
-  explicit value; it is not matched to where the image-source reflections end.
+- **Early-to-late gap in small rooms.** The tail now starts where the
+  first-order reflections end, except in rooms under 8.9 m: there the shortest
+  delay line (26.02 ms) is itself later than the last reflection. Needs an
+  early tap ahead of the lines.
 - **VBAP over a convex hull** (Choi 2012). Only relevant with height speakers;
   the pair search is simpler and sufficient for a horizontal ring.
 - **One-pole air absorption** (Moorer, via Yeoward 2021). About half the cost

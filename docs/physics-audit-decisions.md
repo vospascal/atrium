@@ -57,9 +57,11 @@ Each entry explains *why* a particular approach was chosen.
 
 ## Phase 4A: FDN Pre-Delay from Room Geometry
 
-**Decision**: Pre-delay derived from mean free path time: `t = 4V / (S × c)`. Falls back to 20ms when room geometry is degenerate (volume ≈ 0 or surface area ≈ 0).
+**Decision** (revised 2026-12-05, the early-to-late handoff): the pre-delay places the tail's first arrival where the first-order image-source reflections end. For a source and a listener at the room's centre the last first-order reflection is `L_max / c` late (L_max the longest dimension), and the tail's first sound is the shortest delay line's first pass (1249 samples at 48 kHz = 26.02 ms), so `pre_delay = max(0, L_max/c − 26.02 ms)`. Falls back to 20 ms when the room has no extent. An explicit `pre_delay_ms` still wins.
 
-**Rationale**: The mean free path is the average distance a sound ray travels between wall reflections in a diffuse field. This is the natural onset time for the late reverb tail, physically grounded in Kuttruff's room acoustics formulation.
+**Rationale**: The earlier rule, the mean free path `4V/(S·c)`, was not tied to the reflections the engine actually renders: in a 10 m cube it gave 19.4 ms, so the tail began at 45 ms, 16 ms after the last first-order reflection (29 ms), and the first-order and tail did not meet. The old 5 ms minimum added a gap in small rooms for nothing.
+
+**Known gap**: in rooms shorter than 26.02 ms × c = 8.9 m the shortest line alone is later than the reflections, so a gap of up to 26 ms remains; closing it needs a tap before the lines (or shorter lines), not a pre-delay.
 
 ## Phase 4B: FDN HF Decay from Materials
 

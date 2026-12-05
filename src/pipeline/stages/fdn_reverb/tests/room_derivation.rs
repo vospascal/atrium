@@ -1,65 +1,45 @@
 use super::*;
 
-// ── Pre-delay from room geometry (Phase 4A) ──────────────────────────
+// ── Pre-delay from room geometry: the handoff ──────────────────────
 
+/// The pre-delay at 48 kHz, in milliseconds, of a box `size` long.
+fn pre_delay_ms(size: Vec3) -> f32 {
+    let mut fdn = FdnReverbStage::new();
+    fdn.compute_pre_delay(48000.0, Vec3::ZERO, size, 343.42);
+    fdn.pre_delay_samples as f32 / 48.0
+}
+
+/// 10 m cube: the last first-order reflection is 10 m / 343.42 m/s =
+/// 29.12 ms late, the shortest line 1249/48000 = 26.02 ms, so the
+/// pre-delay is 3.10 ms (148 samples).
 #[test]
 fn pre_delay_10m_cube() {
-    // 10m cube: V=1000, S=600 → MFP = 4×1000/600 = 6.667m
-    // t = 6.667 / 343.42 ≈ 19.4ms → 932 samples at 48kHz
-    let mut fdn = FdnReverbStage::new();
-    fdn.compute_pre_delay(48000.0, 1000.0, 600.0, 343.42);
-    let expected_ms = 19.4;
-    let actual_ms = fdn.pre_delay_samples as f32 / 48.0;
-    assert!(
-        (actual_ms - expected_ms).abs() < 1.0,
-        "10m cube pre-delay should be ~{expected_ms}ms, got {actual_ms:.1}ms ({} samples)",
-        fdn.pre_delay_samples
-    );
+    let actual = pre_delay_ms(Vec3::new(10.0, 10.0, 10.0));
+    assert!((actual - 3.10).abs() < 0.03, "{actual:.2} ms");
 }
 
+/// The 6 × 4 × 3 m atrium's reflections end at 17.47 ms, before the
+/// shortest line's 26.02 ms: no pre-delay, the tail as early as it can be.
 #[test]
 fn pre_delay_small_room() {
-    // 6×4×3m atrium: V=72, S=108 → MFP = 4×72/108 = 2.667m
-    // t = 2.667 / 343.42 ≈ 7.8ms → 373 samples at 48kHz
-    let mut fdn = FdnReverbStage::new();
-    let (volume, surface_area) =
-        room_acoustics::room_geometry(Vec3::ZERO, Vec3::new(6.0, 4.0, 3.0));
-    fdn.compute_pre_delay(48000.0, volume, surface_area, 343.42);
-    let expected_ms = 7.8;
-    let actual_ms = fdn.pre_delay_samples as f32 / 48.0;
-    assert!(
-        (actual_ms - expected_ms).abs() < 1.0,
-        "6×4×3m room pre-delay should be ~{expected_ms}ms, got {actual_ms:.1}ms ({} samples)",
-        fdn.pre_delay_samples
-    );
+    assert_eq!(pre_delay_ms(Vec3::new(6.0, 4.0, 3.0)), 0.0);
 }
 
+/// A longer room hands over later: 20 m against 30 m long, 32.22 against
+/// 61.34 ms.
 #[test]
 fn pre_delay_varies_with_room_size() {
-    let mut fdn_small = FdnReverbStage::new();
-    let mut fdn_large = FdnReverbStage::new();
-
-    // Small room: 3×3×3m
-    let (vol_s, sa_s) = room_acoustics::room_geometry(Vec3::ZERO, Vec3::new(3.0, 3.0, 3.0));
-    fdn_small.compute_pre_delay(48000.0, vol_s, sa_s, 343.42);
-
-    // Large room: 20×15×10m
-    let (vol_l, sa_l) = room_acoustics::room_geometry(Vec3::ZERO, Vec3::new(20.0, 15.0, 10.0));
-    fdn_large.compute_pre_delay(48000.0, vol_l, sa_l, 343.42);
-
-    assert!(
-        fdn_large.pre_delay_samples > fdn_small.pre_delay_samples,
-        "larger room should have longer pre-delay: {} vs {} samples",
-        fdn_large.pre_delay_samples,
-        fdn_small.pre_delay_samples
-    );
+    let shorter = pre_delay_ms(Vec3::new(20.0, 15.0, 10.0));
+    let longer = pre_delay_ms(Vec3::new(30.0, 15.0, 10.0));
+    assert!((shorter - 32.22).abs() < 0.03, "{shorter:.2} ms");
+    assert!((longer - 61.34).abs() < 0.03, "{longer:.2} ms");
 }
 
 #[test]
 fn pre_delay_degenerate_room_uses_fallback() {
     let mut fdn = FdnReverbStage::new();
-    // Zero volume room → should use fallback (20ms)
-    fdn.compute_pre_delay(48000.0, 0.0, 0.0, 343.42);
+    // No extent → the 20 ms fallback.
+    fdn.compute_pre_delay(48000.0, Vec3::ZERO, Vec3::ZERO, 343.42);
     let expected_samples = (PRE_DELAY_FALLBACK_SECONDS * 48000.0) as usize;
     assert_eq!(
         fdn.pre_delay_samples, expected_samples,
@@ -185,22 +165,6 @@ fn fdn_init_uses_material_derived_damping() {
         fdn_hard.output_normalization < fdn_carpet.output_normalization,
         "hard walls should have lower output_norm (more energy buildup) than carpet: hard={}, carpet={}",
         fdn_hard.output_normalization, fdn_carpet.output_normalization
-    );
-}
-
-#[test]
-fn pre_delay_clamped_minimum() {
-    let mut fdn = FdnReverbStage::new();
-    // Very tiny room: 0.1×0.1×0.1m → MFP ≈ 0.067m → t ≈ 0.19ms
-    // Should clamp to 5ms minimum
-    let (volume, surface_area) =
-        room_acoustics::room_geometry(Vec3::ZERO, Vec3::new(0.1, 0.1, 0.1));
-    fdn.compute_pre_delay(48000.0, volume, surface_area, 343.42);
-    let min_samples = (0.005 * 48000.0) as usize;
-    assert!(
-        fdn.pre_delay_samples >= min_samples,
-        "pre-delay should be at least 5ms ({min_samples} samples), got {}",
-        fdn.pre_delay_samples
     );
 }
 

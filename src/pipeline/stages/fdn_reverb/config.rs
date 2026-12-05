@@ -17,7 +17,7 @@ pub struct FdnConfig {
     /// geometry+material Sabine RT60; the 4 kHz decay is derived via
     /// `HF_DECAY_RATIO`. `None` keeps the physically-derived decay.
     pub rt60_seconds: Option<f32>,
-    /// Explicit pre-delay in milliseconds. `Some` bypasses the mean-free-path
+    /// Explicit pre-delay in milliseconds. `Some` bypasses the geometry's
     /// pre-delay (bounded to `PRE_DELAY_MAXIMUM_SECONDS`, 250 ms; the
     /// pre-delay ring is sized to it at init). `None` keeps it.
     pub pre_delay_ms: Option<f32>,

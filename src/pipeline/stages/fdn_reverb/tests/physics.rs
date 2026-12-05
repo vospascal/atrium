@@ -707,22 +707,61 @@ fn feedback_soft_clamp_is_passive_monotonic_and_smooth() {
     );
 }
 
-/// The default pre-delay is the mean-free-path time 4V/(S·c). For the
-/// shipped cathedral (40×25×20 m, V = 20000 m³, S = 4600 m²) that is
-/// 17.39 m / 343.42 m/s = 50.6 ms. A fixed 2048-sample pre-delay buffer
-/// used to cap it at 2047/48000 = 42.6 ms (21.3 ms at 96 kHz); the ring is
-/// now sized from the pre-delay and the sample rate.
+/// The default pre-delay of the shipped cathedral (40×25×20 m) is its
+/// handoff, 40 m / 343.42 m/s = 116.48 ms, less the shortest line's
+/// 1249/48000 = 26.02 ms: 90.46 ms. A fixed 2048-sample pre-delay buffer
+/// used to cap any pre-delay at 2047/48000 = 42.6 ms (21.3 ms at 96 kHz);
+/// the ring is sized from the pre-delay and the sample rate.
 #[test]
 fn pre_delay_cathedral_not_truncated_by_buffer() {
-    let (volume, surface_area) =
-        room_acoustics::room_geometry(Vec3::ZERO, Vec3::new(40.0, 25.0, 20.0));
     for sample_rate in [48_000.0f32, 96_000.0] {
         let mut fdn = FdnReverbStage::new();
-        fdn.compute_pre_delay(sample_rate, volume, surface_area, 343.42);
+        fdn.compute_pre_delay(sample_rate, Vec3::ZERO, Vec3::new(40.0, 25.0, 20.0), 343.42);
         let actual_ms = fdn.pre_delay_samples as f32 / sample_rate * 1000.0;
         assert!(
-            (actual_ms - 50.6).abs() < 0.5,
-            "cathedral pre-delay at {sample_rate} Hz should be 50.6 ms, got {actual_ms:.1} ms"
+            (actual_ms - 90.46).abs() < 0.05,
+            "cathedral pre-delay at {sample_rate} Hz should be 90.46 ms, got {actual_ms:.2} ms"
+        );
+    }
+}
+
+/// The tail takes over where the first-order reflections end: in a 20 m
+/// long hall the last of them, for a source and a listener at its middle,
+/// is 20 m / 343.42 m/s = 58.24 ms late, and the tail's first sound, with
+/// the LFOs frozen, is the shortest line's first pass after the pre-delay:
+/// at 58.24 ms, within a sample, at 48 and 96 kHz.
+#[test]
+fn the_tail_starts_where_the_first_order_reflections_end() {
+    for sample_rate in [48_000.0f32, 96_000.0] {
+        let mut fdn = without_modulation(stereo_stage(FdnConfig::default(), None));
+        fdn.compute_delays(sample_rate);
+        fdn.compute_pre_delay(sample_rate, Vec3::ZERO, Vec3::new(20.0, 12.0, 8.0), 343.42);
+        fdn.compute_damping(sample_rate, 1.5, 1.5, 1.5);
+        let mut send = vec![0.0f32; (0.1 * sample_rate) as usize];
+        send[0] = 1.0;
+        let (layout, listener) = make_ctx(2, 2);
+        let mut reverb_input = vec![0.0f32; send.len() * 2];
+        for (frame, &sample) in send.iter().enumerate() {
+            reverb_input[frame * 2] = sample;
+        }
+        let ctx = MixContext {
+            reverb_input: Some(&reverb_input),
+            sample_rate,
+            ..mix_ctx(&layout, &listener, 2, 2)
+        };
+        let mut buffer = vec![0.0f32; send.len() * 2];
+        fdn.process(&mut buffer, &ctx);
+        let first = buffer
+            .chunks_exact(2)
+            .position(|frame| frame[0].abs() + frame[1].abs() > 1e-9)
+            .expect("the tail sounds");
+        let first_seconds = first as f32 / sample_rate;
+        let handoff = 20.0 / 343.42;
+        assert!(
+            (first_seconds - handoff).abs() <= 2.0 / sample_rate,
+            "{sample_rate} Hz: first sound at {:.3} ms, the handoff at {:.3} ms",
+            first_seconds * 1000.0,
+            handoff * 1000.0
         );
     }
 }

@@ -14,11 +14,10 @@
 //!   `g = 10^(-3 × d / RT60)`
 //!   where d = delay time in seconds, RT60 = reverberation time.
 //!
-//! - **Mean free path** (Kuttruff, "Room Acoustics", 5th ed., 2009):
-//!   Average distance a sound ray travels between wall reflections in a diffuse field.
-//!   `d̄ = 4V / S`
-//!   where V = room volume (m³), S = total surface area (m²).
-//!   Divided by speed of sound to get time: `t = d̄ / c`.
+//! - **Latest first-order reflection** (image sources, Allen & Berkley 1979):
+//!   for a source and a receiver together at the middle of a box, the
+//!   reflection off each face arrives the box's dimension across it later
+//!   than the direct sound, so the last arrives `L_max / c` after it.
 //!
 //! - **Critical distance** (diffuse field theory):
 //!   Distance where direct and reverberant sound energy are equal.
@@ -49,19 +48,15 @@ pub fn room_geometry(room_min: Vec3, room_max: Vec3) -> (f32, f32) {
     (volume, surface_area)
 }
 
-/// Mean free path time: average time between wall reflections in a diffuse field.
-///
-/// d̄ = 4V / S (meters), then t = d̄ / c (seconds).
-///
-/// Reference: Kuttruff, "Room Acoustics" (5th ed., 2009).
-///
-/// Returns time in seconds.
-pub fn mean_free_path_time(volume: f32, surface_area: f32, speed_of_sound: f32) -> f32 {
-    if surface_area < 1e-6 {
-        return 0.0;
-    }
-    let mean_free_path_meters = 4.0 * volume / surface_area;
-    mean_free_path_meters / speed_of_sound
+/// How long after the direct sound the last first-order reflection arrives,
+/// in seconds, for a source and a receiver together at the middle of the box
+/// from `room_min` to `room_max`: each face's image is then the box's
+/// dimension across that face away, so the last is the longest dimension's,
+/// `L_max / c`. Where the explicit early reflections end and the late reverb
+/// takes over (`FdnReverbStage`).
+pub fn latest_first_reflection_seconds(room_min: Vec3, room_max: Vec3, speed_of_sound: f32) -> f32 {
+    let size = room_max - room_min;
+    size.x.max(size.y).max(size.z).max(0.0) / speed_of_sound
 }
 
 /// Octave-band center frequencies for the 6-band absorption model.

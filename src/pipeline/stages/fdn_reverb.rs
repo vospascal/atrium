@@ -5,7 +5,9 @@
 //! decay in three bands: a one-pole low-pass for 500 Hz and 4 kHz and a low
 //! shelf for 125 Hz (`damping`).
 //!
-//! Chain order: Direct (0–3ms) → EarlyReflections (3–50ms) → FdnReverb (50ms+)
+//! Chain order: Direct → early reflections (the image sources, first order)
+//! → FdnReverb, whose first arrival is where the last first-order reflection
+//! arrives (see `compute_pre_delay`).
 
 mod config;
 mod damping;
@@ -26,14 +28,12 @@ use delay_lines::{
 };
 use feedback::{feedback_soft_clamp, hadamard};
 
-/// Fallback pre-delay when room geometry is degenerate (volume ≈ 0 or surface area ≈ 0).
+/// Fallback pre-delay when room geometry is degenerate (no extent).
 const PRE_DELAY_FALLBACK_SECONDS: f32 = 0.020;
-/// Shortest pre-delay the mean-free-path value is given (tiny rooms).
-const PRE_DELAY_MINIMUM_SECONDS: f32 = 0.005;
 /// Longest pre-delay, geometry-derived or explicit. The pre-delay ring is sized
 /// at init to the pre-delay actually needed, so this only bounds the
-/// allocation: the mean-free-path time reaches it at a mean free path of
-/// ~86 m, far beyond any room (the 40×25×20 m cathedral is 50.6 ms).
+/// allocation: the geometry reaches it in a room 95 m long, far beyond any
+/// (the 40×25×20 m cathedral is 90.5 ms).
 const PRE_DELAY_MAXIMUM_SECONDS: f32 = 0.250;
 
 /// Post-mix FDN late reverb stage.
@@ -89,7 +89,8 @@ pub struct FdnReverbStage {
     // ── Configuration (resolved from the environment at build time) ──
     /// Explicit mid-band RT60 override (seconds); `None` = geometry-derived.
     rt60_override: Option<f32>,
-    /// Explicit pre-delay override (milliseconds); `None` = mean-free-path.
+    /// Explicit pre-delay override (milliseconds); `None` = the handoff from
+    /// the first-order reflections (`compute_pre_delay`).
     pre_delay_override_ms: Option<f32>,
     /// Per-channel wet trim (canonical 5.1 role order).
     channel_gains: [f32; MAX_OUT],
@@ -189,27 +190,32 @@ impl FdnReverbStage {
         }
     }
 
-    /// Compute pre-delay from mean free path time (average time between wall
-    /// bounces in a diffuse field). Falls back to 20ms for degenerate rooms,
-    /// and is held to at least `PRE_DELAY_MINIMUM_SECONDS`.
-    ///
-    /// Reference: Kuttruff, "Room Acoustics" (5th ed., 2009).
+    /// The pre-delay that hands the sound from the early reflections to the
+    /// tail: the tail's first arrival, the pre-delay plus the shortest line
+    /// (26 ms), is where the last first-order reflection arrives for a source
+    /// and a listener at the middle of the room, the room's longest dimension
+    /// over the speed of sound (`room_acoustics::latest_first_reflection_seconds`).
+    /// The explicit reflections stop there and the tail starts there: no
+    /// silent gap between them, and no tail before the room has been crossed.
+    /// A room shorter than the shortest line (8.9 m) gets none: its tail
+    /// cannot start sooner than 26 ms. Falls back to 20 ms for a room with no
+    /// extent.
     fn compute_pre_delay(
         &mut self,
         sample_rate: f32,
-        volume: f32,
-        surface_area: f32,
+        room_min: atrium_core::types::Vec3,
+        room_max: atrium_core::types::Vec3,
         speed_of_sound: f32,
     ) {
-        let pre_delay_seconds = if volume < 1e-6 || surface_area < 1e-6 {
+        let handoff_seconds =
+            room_acoustics::latest_first_reflection_seconds(room_min, room_max, speed_of_sound);
+        let pre_delay_seconds = if handoff_seconds <= 0.0 {
             PRE_DELAY_FALLBACK_SECONDS
         } else {
-            room_acoustics::mean_free_path_time(volume, surface_area, speed_of_sound)
+            let shortest_line_seconds = BASE_DELAYS[0] as f32 / BASE_SAMPLE_RATE;
+            (handoff_seconds - shortest_line_seconds).max(0.0)
         };
-        self.set_pre_delay(
-            pre_delay_seconds.max(PRE_DELAY_MINIMUM_SECONDS),
-            sample_rate,
-        );
+        self.set_pre_delay(pre_delay_seconds, sample_rate);
     }
 
     /// Set the pre-delay, bounded to [0, `PRE_DELAY_MAXIMUM_SECONDS`], and size
@@ -355,8 +361,7 @@ impl MixStage for FdnReverbStage {
         // Derive per-band RT60 from room geometry + wall materials via Sabine's equation.
         // RT60 at 500 Hz (band 2) sets the overall decay; RT60 at 4 kHz (band 5)
         // controls how much faster highs decay — driven by actual material absorption.
-        let (volume, surface_area) =
-            room_acoustics::room_geometry(ctx.environment.min, ctx.environment.max);
+        let (volume, _) = room_acoustics::room_geometry(ctx.environment.min, ctx.environment.max);
         let wall_areas =
             room_acoustics::wall_surface_areas(ctx.environment.min, ctx.environment.max);
         let rt60_low = room_acoustics::reverb_decay_seconds(ctx.environment, self.rt60_override);
@@ -392,14 +397,19 @@ impl MixStage for FdnReverbStage {
             _ => (rt60_bass, rt60_high),
         };
 
-        // Pre-delay: an explicit override (e.g. 20 ms) wins; otherwise the mean
-        // free path, the average time between wall bounces. Either sizes the
-        // pre-delay ring for this sample rate.
+        // Pre-delay: an explicit override (e.g. 20 ms) wins; otherwise the
+        // tail takes over where the first-order reflections end. Either sizes
+        // the pre-delay ring for this sample rate.
         match self.pre_delay_override_ms {
             Some(milliseconds) => self.set_pre_delay(milliseconds / 1000.0, ctx.sample_rate),
             None => {
                 let speed_of_sound = ctx.environment.atmosphere.speed_of_sound();
-                self.compute_pre_delay(ctx.sample_rate, volume, surface_area, speed_of_sound);
+                self.compute_pre_delay(
+                    ctx.sample_rate,
+                    ctx.environment.min,
+                    ctx.environment.max,
+                    speed_of_sound,
+                );
             }
         }
 

@@ -32,7 +32,8 @@ pub struct PipelineParams {
     pub environment_max: Vec3,
     /// Explicit late-reverb mid-band RT60 (seconds). `None` = geometry-derived.
     pub reverb_rt60_seconds: Option<f32>,
-    /// Explicit late-reverb pre-delay (milliseconds). `None` = mean-free-path.
+    /// Explicit late-reverb pre-delay (milliseconds). `None` = where the
+    /// first-order reflections end.
     pub reverb_pre_delay_ms: Option<f32>,
 }
 

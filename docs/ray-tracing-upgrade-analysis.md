@@ -189,7 +189,7 @@ Three types:
 | `PathEffect` | path.rs:229 | Air absorption, ground, wall material | Add scattering, impedance |
 | `Room` | core/room.rs | Axis-aligned bounds + containment | Ray intersection, material query, BVH |
 | `WallMaterial` | path.rs:142 | 6-band α coefficients | Add scattering coefficient, impedance |
-| `room_acoustics` | room_acoustics.rs | Sabine RT60, mean free path | Recompute from ray energy distribution |
+| `room_acoustics` | room_acoustics.rs | Sabine RT60, early-to-late handoff | Recompute from ray energy distribution |
 | `FdnReverbStage` | fdn_reverb.rs | Sabine-derived damping | Accept ray-measured late energy |
 | `rtrb` | commands.rs | Main→audio commands | No changes needed |
 | `RenderPipeline` | mod.rs:202 | 5 modes with fixed resolver | Add RayTrace variants |

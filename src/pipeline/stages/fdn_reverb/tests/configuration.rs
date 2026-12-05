@@ -49,7 +49,7 @@ fn rt60_override_slows_decay() {
 }
 
 /// A pre-delay override sets the delay directly (20 ms @ 48 kHz = 960 samples),
-/// bypassing the mean-free-path value the test room would otherwise produce.
+/// bypassing the geometry's value the test room would otherwise produce.
 #[test]
 fn pre_delay_override_sets_samples() {
     let channels = 6;
