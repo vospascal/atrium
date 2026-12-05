@@ -6,6 +6,7 @@ members = [
     "crates/core",
     "crates/recipe",
     "crates/session",
+    "crates/stream",
     "crates/tui",
     "crates/world",
 ]

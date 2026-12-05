@@ -1,0 +1,88 @@
+//! `atrium-cli receivers`: the AirPlay and Google Cast receivers on the local
+//! network, and which channel layouts each can be sent.
+
+use std::time::Duration;
+
+const USAGE: &str = "\
+usage: atrium-cli receivers [--seconds <n>] [--json]
+
+List the AirPlay and Google Cast receivers that announce themselves on the local network,
+with the channel layouts each can be sent (5.1, 4.1, 2.0) and why: a music input takes two
+channels, a video input (an Apple TV, a Cast device with a picture) takes a Dolby stream it
+passes on over HDMI. Nothing is sent to them.
+
+  --seconds <n>   how long to listen (default 3)
+  --json          one JSON object per receiver, on a line of its own
+";
+
+pub fn main(arguments: &[String]) -> i32 {
+    let mut seconds = 3.0;
+    let mut json = false;
+    let mut remaining = arguments.iter();
+    while let Some(argument) = remaining.next() {
+        match argument.as_str() {
+            "--help" | "-h" => {
+                print!("{USAGE}");
+                return 0;
+            }
+            "--json" => json = true,
+            "--seconds" => match remaining.next().and_then(|text| text.parse::<f64>().ok()) {
+                Some(value) if value > 0.0 && value.is_finite() => seconds = value,
+                _ => {
+                    eprintln!("atrium-cli receivers: --seconds takes a number above 0\n\n{USAGE}");
+                    return 2;
+                }
+            },
+            other => {
+                eprintln!("atrium-cli receivers: `{other}` is not an option\n\n{USAGE}");
+                return 2;
+            }
+        }
+    }
+    eprintln!("Listening for {seconds} s…");
+    let receivers = match atrium_stream::receivers(Duration::from_secs_f64(seconds)) {
+        Ok(receivers) => receivers,
+        Err(error) => {
+            eprintln!("atrium-cli receivers: {error}");
+            return 1;
+        }
+    };
+    if json {
+        for receiver in &receivers {
+            let mut line = serde_json::to_value(receiver).unwrap_or_default();
+            line["layouts"] = receiver.layouts().iter().map(ToString::to_string).collect();
+            println!("{line}");
+        }
+        return 0;
+    }
+    if receivers.is_empty() {
+        println!("No AirPlay or Google Cast receiver answered within {seconds} s.");
+        return 0;
+    }
+    for receiver in &receivers {
+        let layouts: Vec<String> = receiver.layouts().iter().map(ToString::to_string).collect();
+        println!(
+            "{}  ({}{})",
+            receiver.name,
+            receiver.protocol,
+            receiver
+                .model
+                .as_deref()
+                .map(|model| format!(", {model}"))
+                .unwrap_or_default()
+        );
+        println!("  layouts  {}", layouts.join(", "));
+        println!("  why      {}", receiver.route.reason());
+        if let atrium_stream::Route::AirPlayAudio { asks_to_pair: true } = receiver.route {
+            println!("  pairing  asks the sender to pair first (AirPlay 2)");
+        }
+        let addresses: Vec<String> = receiver.addresses.iter().map(ToString::to_string).collect();
+        println!(
+            "  at       {}:{} ({})",
+            receiver.host,
+            receiver.port,
+            addresses.join(", ")
+        );
+    }
+    0
+}

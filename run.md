@@ -32,6 +32,17 @@ cargo run --release -p atrium-cli -- play --headphones scenes/near-field.yaml   
 cargo run --release -p atrium-cli -- play scenes/frog.yaml                 # one frog, front-right; binaural by itself
 ```
 
+## Receivers on the network
+
+`atrium-cli receivers` lists the AirPlay and Google Cast receivers on the local network and the
+channel layouts each can be sent: a music input (a receiver's or speaker's AirPlay, a Cast
+speaker) takes 2.0, a video input (an Apple TV, a Cast device with a picture) 5.1, 4.1 or 2.0.
+Nothing is sent yet. `--json` gives one object per receiver; `crates/stream/README.md` has the plan.
+
+```sh
+cargo run --release -p atrium-cli -- receivers
+```
+
 ## Drive a playing session
 
 `--control <port>` lets a program on this machine drive the session while you listen: change

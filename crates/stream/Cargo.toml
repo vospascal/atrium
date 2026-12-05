@@ -1,0 +1,11 @@
+[package]
+name = "atrium-stream"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Atrium's sound to network receivers (AirPlay, Google Cast): which receivers are on the network and which channel layouts each can be sent"
+
+[dependencies]
+# Apache-2.0 OR MIT: browsing the local network's DNS-SD announcements.
+mdns-sd = "0.22"
+serde = { version = "1", features = ["derive"] }

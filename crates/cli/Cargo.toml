@@ -14,6 +14,8 @@ atrium = { path = "../..", default-features = false }
 atrium-analysis = { path = "../analysis" }
 atrium-core = { path = "../core" }
 atrium-session = { path = "../session" }
+# `receivers`: the AirPlay and Cast receivers on the network.
+atrium-stream = { path = "../stream" }
 # The terminal dashboard of `play --ui`.
 atrium-tui = { path = "../tui", optional = true }
 # What `play --profile` records its spans with (the engine's spans are in

@@ -6,6 +6,7 @@ mod client;
 mod goldens;
 mod mcp;
 mod play;
+mod receivers;
 mod reference;
 mod run;
 mod send;
@@ -34,6 +35,8 @@ usage: atrium-cli <command> [options]
   goldens [name...] [options] render the protected scenes again and say in heard terms
                               what moved from the recorded goldens; `--add`, `--bless` and
                               `--remove` change the list
+  receivers [--json]          the AirPlay and Google Cast receivers on the network, and the
+                              channel layouts each can be sent
 
 `atrium-cli <command> --help` says the rest.
 ";
@@ -50,6 +53,7 @@ fn main() {
         Some("run") => run::main(rest),
         Some("analyse") => analyse::main(rest),
         Some("goldens") => goldens::main(rest),
+        Some("receivers") => receivers::main(rest),
         Some("--help" | "-h" | "help") => {
             print!("{USAGE}");
             0
