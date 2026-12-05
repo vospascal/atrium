@@ -131,7 +131,7 @@ impl Noise {
 }
 
 /// Whether `name` is a plain key: lowercase letters, digits and hyphens.
-fn is_plain_key(name: &str) -> bool {
+pub(crate) fn is_plain_key(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()

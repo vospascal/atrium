@@ -1,0 +1,84 @@
+# Recipe: everything you know will fade, after spiritual brother Sci-Fi
+# "everything you know will fade" (https://www.youtube.com/watch?v=JuW5WoYrOfk),
+# the same artist as "it wasn't always empty" and the vocabulary's still
+# piece whose life is its texture (docs/living-recipes-plan.md, move 6, and
+# "A fourth reference: crackle instead of high tones"). F# major-ish, held
+# for the whole hour: no turn, no change point, level within 1.7 dB, the
+# tonal centre F# in every 30 s window (the hour's long-span measure,
+# 2026-11-30). Where "it wasn't always empty" has bells, this has a crackle
+# like a record player's.
+#
+# The notes, from the hour's mean note profile, dB of the whole: F#1 -1.9
+# (most of the power), F#3 -10.1, A3 -12.5, G#3 -15.0, C#4 -15.0, B3 -15.8,
+# D3 -16.4, E3 -19.2, C#3 -19.9, F#2 -22.9, octave 4 (A4, D4, F#4) about -24.
+# The pedal stands 8.2 dB over the pad's strongest note, as the other
+# piece's (8.8): its voice and levels are that recipe's, moved to F#.
+# Measured, dB of the whole: F#1 -1.1, F#3 -11.1, A3 -13.9, D3 -16.1,
+# C#4 -18.8, G#3 -19.3 at a colour level of -5; then raised to -3.5.
+#
+# The crackle, from the sketch over two minutes from 10:00 (high-passed at
+# 3 kHz, a click a peak of the 0.5 ms envelope over its 50 ms running
+# median): random gaps (variation 1.02-1.04); 16-21 a second rise 6 dB
+# over the hiss, 3-4 10 dB, one 15 dB, one every 4-5 s 20 dB, almost none
+# 25 dB; dull (octaves 2-4, 4-8, 8-16 kHz at -9, -18, -27 dB against
+# 1-2 kHz); each ear its own clicks (correlation 0.15-0.34, a click up to
+# 7-10 dB to one side); a hiss about 50 dB under the whole above 3 kHz.
+# The analyser now measures all of these (`foreground.clicks`); the levels
+# and rates below were set by rendering and measuring against them
+# (scenes/recipe-everything-you-know-will-fade.yaml, 3 min, headphones,
+# seed 1): clicks a second over 6/10/15/20/25 dB 10.3, 3.3, 0.9, 0.2, 0.0
+# (the original 16-21, 3-4, 1, 0.2-0.25, ~0); gaps vary 0.96; colour -8.6,
+# -20.1, -26.9 dB; hiss 50.0 dB under the whole. Two gaps: the faintest row
+# is low (on the original it partly counts the hiss's own peaks, see
+# crates/analysis/README.md), and the ears' clicks correlate 0.00 where the
+# original's 0.15-0.34, a click 6 dB to one side where up to 7-10. Not yet
+# set beside the original itself: its clip is not on disk.
+
+name: everything you know will fade
+group: Recipes
+about: >-
+  A still, wide F sharp space after spiritual brother's "everything you know
+  will fade": a deep low F sharp held from the first second to the last,
+  carrying most of the sound, and over it a soft pad on F sharp and A that
+  never changes chord, with G sharp, B, C sharp, D and E coloured in quietly.
+  Each note rises and falls on its own over tens of seconds while the whole
+  hardly moves. No bells and no high tones: what moves is a faint crackle,
+  like an old record playing, many tiny ticks and now and then a louder one,
+  each ear hearing its own, over a soft hiss. The notes and the crackle come
+  from measuring the original; a first version.
+synth: recipe
+chords:
+  # One chord, held for good. F#3 and A3 the strongest; one colour level for
+  # the rest (a known gap: no level per note), the 300 Hz cutoff tilting
+  # them down with height as the clip has them.
+  - { name: F#, notes: [F#3, A3], colour: [D3, E3, G#3, B3, C#4] }
+colour_level: -3.5         # G#3, C#4 2-3 dB under the hour's profile, D3 2 dB over: one level for all
+pedal:                     # the low F#: a pure sine, most of the power
+  notes: [F#1]
+  level: 12
+  voice:
+    voices: 1
+    detune: 0 cents
+    drift: 0..0.3 cents
+    wander: 0.6
+    wander_over: 8..12 s
+    brightness: 0          # 1/k² harmonics ...
+    cutoff: 56 Hz          # ... and F#2 about 20 dB under F#1 (the hour's -21)
+crackle:
+  # Two streams, placed left and right by the scene, so each ear hears its
+  # own ticks and the other side's about 8 dB softer (the head between).
+  - { name: crackle-left, rate: 14, level: -22, rarer: 6 dB, loudest: 25 dB, peak: 1300 Hz }
+  - { name: crackle-right, rate: 14, level: -22, rarer: 6 dB, loudest: 25 dB, peak: 1300 Hz }
+noise:
+  # The hiss under the crackle, about 50 dB under the whole above 3 kHz.
+  - { name: hiss, band: 3000..16000 Hz, colour: pink, level: -44.5 }
+voice:
+  voices: 3
+  detune: 14 cents
+  drift: 3..9 cents
+  drift_over: 1..4 s
+  wander: 7
+  wander_over: 10..40 s
+  brightness: 0.2
+  cutoff: 300 Hz
+reference_spl: 55.0        # dB SPL at 1 m: a quiet listening level, chosen

@@ -400,6 +400,20 @@ Not sure yet: the report also finds about ten short high notes a minute (E5 to B
 in the parts split (`--parts`) before reading anything into it. The clip is YouTube's lossy
 audio, which may soften the clicks' tops.
 
+### Built, 2026-12-05: the crackle as a measure and a layer
+
+The sketch is now the analyser's `foreground.clicks` (crates/analysis/src/foreground/clicks.rs,
+per ear), and a recipe can have `crackle:` layers, each a stream of Poisson ticks whose levels
+fall four times rarer every `rarer` dB, clicked through a filter that peaks at `peak`
+(crates/recipe/src/crackle.rs, src/synth/recipe/crackle.rs). The still piece is
+`sources/recipes/everything-you-know-will-fade.yaml` (scene
+`scenes/recipe-everything-you-know-will-fade.yaml`, a golden): the hour's notes, a pedal on
+F#1, two crackle streams placed left and right, a hiss. Measured against the sketch's numbers
+(not against the clip, which is not on disk): rates 10.3, 3.3, 0.9, 0.2, 0.0 a second over
+6/10/15/20/25 dB, gaps vary 0.96, colour −8.6/−20.1/−26.9 dB, hiss 50.0 dB under. Open: the
+ears' clicks are fully independent (0.00 against 0.15–0.34), and a click leans 6 dB to one side
+where the original's up to 7–10; the next step is the clip itself through `analyse --compare`.
+
 ## Not in this plan
 
 New voices (the wash, the harmonic tone), the app's recipe controls, the timeline mode.

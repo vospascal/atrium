@@ -1,0 +1,62 @@
+# Recipe: everything you know will fade, played by the recipe voice
+# (sources/recipes/everything-you-know-will-fade.yaml): a still F# pad over
+# a low F# pedal, and a record player's crackle, one stream left and one
+# right so each ear hears its own ticks. Heard in the dry space:
+#   cargo run --release -p atrium-cli -- play scenes/recipe-everything-you-know-will-fade.yaml --headphones
+# No sub: the original's low end is the F#1 line itself (46 Hz).
+
+title: "recipe: everything you know will fade"
+
+kind: listening
+
+atrium: rooms/atrium_6x4.yaml
+
+listener:
+  position: [0.0, 0.0, 1.2]
+  yaw_degrees: 90.0
+
+master_gain: 1.0
+
+distance_model:
+  model: inverse
+  ref_distance: 1.0
+  max_distance: 40.0
+  rolloff: 1.0
+
+speakers:
+  layout: '5.1'
+  render_mode: vbap
+  positions:
+    fl: [-3.0, 2.0, 0.0]
+    fr: [3.0, 2.0, 0.0]
+    c: [0.0, 2.0, 0.0]
+    rl: [-3.0, -2.0, 0.0]
+    rr: [3.0, -2.0, 0.0]
+  dbap_rolloff_db: 6.0
+
+normalization:
+  target_rms: 0.1
+  spl_reference: 94.0
+  spl_threshold: 0.0
+
+sounds:
+  pad:
+    name: "everything you know will fade"
+    group: Recipes
+    sound:
+      preset: sources/recipes/everything-you-know-will-fade.yaml
+      level: 55.0
+      layers:
+        pedal: { place: [0.0, 0.0, 0.0] }           # a point straight ahead, as in "it wasn't always empty"
+        crackle-left: { place: [-2.5, -2.0, 0.0] }  # at the left ear's side
+        crackle-right: { place: [2.5, -2.0, 0.0] }  # at the right ear's side
+    place: [0.0, 2.0, 1.2]
+
+hrtf: assets/hrtf/default.sofa
+
+weather:
+  story: held
+  wind: 0.0
+  rain: 0.0
+  storm: 0.0
+  daylight: 1.0

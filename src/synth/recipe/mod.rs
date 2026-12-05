@@ -20,10 +20,14 @@ use atrium_recipe::{
 };
 
 use super::noise::{KelletPinkFilter, OnePoleLP, Rng};
+use crackle::CrackleLayer;
+
+mod crackle;
 
 /// The layers it hands its sound over in, as a scene names them: the chords
 /// and their colour always, then the pedal, pings and swoosh when the recipe
-/// has them, then its noises, in that order (`Recipe::layers`).
+/// has them, then its noises, then its crackles, in that order
+/// (`Recipe::layers`).
 const CHORDS_LAYER: usize = 0;
 const COLOUR_LAYER: usize = 1;
 
@@ -145,6 +149,21 @@ impl Biquad {
         self.b0 = (1.0 - cosine) / 2.0 / a0;
         self.b1 = (1.0 - cosine) / a0;
         self.b2 = self.b0;
+        self.a1 = -2.0 * cosine / a0;
+        self.a2 = (1.0 - alpha) / a0;
+    }
+
+    /// A band-pass of 0 dB gain at `centre_hertz` (RBJ): 6 dB an octave on
+    /// either side, narrower the higher `quality`.
+    fn tune_band_pass(&mut self, centre_hertz: f64, sample_rate: f32, quality: f64) {
+        let omega = std::f64::consts::TAU * centre_hertz.min(0.45 * sample_rate as f64)
+            / sample_rate as f64;
+        let alpha = omega.sin() / (2.0 * quality);
+        let cosine = omega.cos();
+        let a0 = 1.0 + alpha;
+        self.b0 = alpha / a0;
+        self.b1 = 0.0;
+        self.b2 = -alpha / a0;
         self.a1 = -2.0 * cosine / a0;
         self.a2 = (1.0 - alpha) / a0;
     }
@@ -655,6 +674,8 @@ pub struct RecipeSource {
     swoosh_scale: f32,
     /// Its steady noises, each a layer, in the order written.
     noises: Vec<NoiseLayer>,
+    /// Its crackles, each a layer, in the order written (after the noises).
+    crackles: Vec<CrackleLayer>,
     planner: Planner,
     /// The next chord's turn; none once a chord holds for good.
     upcoming: Option<ChordEvent>,
@@ -726,6 +747,11 @@ impl RecipeSource {
                 .iter()
                 .enumerate()
                 .map(|(index, noise)| NoiseLayer::new(noise, index, seed))
+                .collect(),
+            crackles: recipe
+                .crackles()
+                .iter()
+                .map(|crackle| CrackleLayer::new(crackle, seed))
                 .collect(),
             master_gain: if master_gain.is_finite() {
                 master_gain.max(0.0)
@@ -1105,6 +1131,7 @@ impl SoundSource for RecipeSource {
             + usize::from(!self.pings.is_empty())
             + usize::from(self.swoosh.is_some())
             + self.noises.len()
+            + self.crackles.len()
     }
 
     /// The sum of its stems, in layer order: one code path for the whole
@@ -1212,6 +1239,10 @@ impl SoundSource for RecipeSource {
         }
         for noise in &mut self.noises {
             all[count] = noise.sample(sample_rate);
+            count += 1;
+        }
+        for crackle in &mut self.crackles {
+            all[count] = crackle.sample(self.time, sample_rate);
             count += 1;
         }
         self.time += step;

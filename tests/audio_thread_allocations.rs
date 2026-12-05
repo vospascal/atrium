@@ -357,6 +357,9 @@ fn audio_callback_never_touches_the_heap() {
         // turn), under a pedal, with bells from a list of notes carrying an
         // inharmonic partial.
         ("scenes/recipe-it-wasnt-always-empty.yaml", None),
+        // A still recipe with two crackle layers placed apart, their ticks
+        // planned and clicked on the audio thread.
+        ("scenes/recipe-everything-you-know-will-fade.yaml", None),
     ] {
         violations.extend(violations_in(path, arc_degrees));
     }

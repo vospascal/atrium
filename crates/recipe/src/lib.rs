@@ -11,6 +11,7 @@
 //! without a device and the same seed always gives the same piece.
 
 mod api;
+mod crackle;
 mod events;
 mod noise;
 mod note;
@@ -22,6 +23,7 @@ mod span;
 pub use api::{
     Chord, Pedal, Recipe, RecipeDef, Voice, MOST_LAYERS, MOST_NOTES, MOST_PEDAL_NOTES, MOST_VOICES,
 };
+pub use crackle::{Crackle, CracklePlanner, CrackleTick};
 pub use events::{
     NoteList, Partial, PingEvent, PingNotes, PingPlanner, Pings, Swoosh, SwooshEvent,
     SwooshPlanner, Tail, MOST_PARTIALS,

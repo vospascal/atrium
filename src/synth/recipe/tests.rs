@@ -1096,3 +1096,354 @@ fn noise_layers_leave_the_chords_as_they_were() {
         .fold(0.0f32, f32::max);
     assert!(largest < 1e-6, "{largest}");
 }
+
+// ---------------------------------------------------------------------------
+// Crackle layers
+// ---------------------------------------------------------------------------
+
+/// The measured crackle, as an entry's YAML: 18 ticks a second from −40 dB.
+const CRACKLE: &str = "{ name: ticks, rate: 18, level: -40 }";
+
+/// A chord under crackle entries, `crackles` written as YAML's flow list
+/// items; the chord muted in [`only_the_events`].
+fn crackling(crackles: &str, seed: u64) -> RecipeSource {
+    source(
+        &format!("chords: [{{ name: D, notes: [D3] }}]\nhold: 100 s\ncrackle: [{crackles}]"),
+        seed,
+    )
+}
+
+/// The crackle layers' stems alone, `seconds` of them at `sample_rate`.
+fn crackle_alone(crackles: &str, seconds: f32, sample_rate: f32, seed: u64) -> Vec<f32> {
+    let mut pad = crackling(crackles, seed);
+    let mut mix = only_the_events();
+    render(seconds, sample_rate, |rate| pad.next_mixed(rate, &mut mix))
+}
+
+/// The ticks the planner plans for the first crackle of `crackles` (the
+/// layer's own: same recipe, same seed), up to `until` seconds.
+fn planned_ticks(crackles: &str, seed: u64, until: f64) -> Vec<atrium_recipe::CrackleTick> {
+    let recipe = recipe(&format!(
+        "chords: [{{ name: D, notes: [D3] }}]\ncrackle: [{crackles}]"
+    ));
+    atrium_recipe::CracklePlanner::new(&recipe.crackles()[0], seed)
+        .take_while(|tick| tick.at < until)
+        .collect()
+}
+
+/// A tick's peak amplitude: a chord note's at full times its level.
+fn tick_peak(level_db: f64) -> f64 {
+    VOICE_AMPLITUDE as f64 * 10f64.powf(level_db / 20.0)
+}
+
+/// Ticks from 5 s (after the 4 s fade-in) with no other tick within
+/// `clearance` seconds either side.
+fn isolated(
+    ticks: &[atrium_recipe::CrackleTick],
+    clearance: f64,
+) -> Vec<atrium_recipe::CrackleTick> {
+    (1..ticks.len() - 1)
+        .filter(|&index| {
+            ticks[index].at >= 5.0
+                && ticks[index].at - ticks[index - 1].at > clearance
+                && ticks[index + 1].at - ticks[index].at > clearance
+        })
+        .map(|index| ticks[index])
+        .collect()
+}
+
+/// A tick's place in the samples: it sounds on the sample nearest its time.
+fn sample_of(at: f64, sample_rate: f32) -> usize {
+    (at * sample_rate as f64).round() as usize
+}
+
+/// A tick on its own has its level as its peak: the largest sample within a
+/// few milliseconds of it is `VOICE_AMPLITUDE · 10^(level/20)`, at every
+/// sample rate (the filter is normalised at the rate it runs at), and its
+/// sign is the planner's. Every tick the planner plans for 5 to 35 s, at
+/// 3 a second with the full 25 dB of levels, is found with 4 ms of ringing
+/// under it; those with 50 ms of quiet either side (a share e^(-0.3) = 74 %
+/// of them) measure within 0.5 % of their level (f32 arithmetic in the
+/// filters), and those peaks span the whole 25 dB range.
+#[test]
+fn a_ticks_level_is_its_peak_at_every_sample_rate() {
+    let entry = "{ name: ticks, rate: 3, level: -40 }";
+    let planned = planned_ticks(entry, 4, 35.0);
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        let samples = crackle_alone(entry, 35.0, rate, 4);
+        let alone = isolated(&planned, 0.05);
+        assert!(alone.len() > 50, "{} isolated", alone.len());
+        let (mut faintest, mut loudest) = (f64::MAX, 0.0f64);
+        for tick in &alone {
+            let from = sample_of(tick.at, rate) - 2;
+            let to = from + (0.004 * rate) as usize;
+            let (peak, at) =
+                samples[from..to]
+                    .iter()
+                    .enumerate()
+                    .fold((0.0f32, 0), |best, (index, sample)| {
+                        if sample.abs() > best.0 {
+                            (sample.abs(), index)
+                        } else {
+                            best
+                        }
+                    });
+            let expected = tick_peak(tick.level_db);
+            assert!(
+                (peak as f64 / expected - 1.0).abs() < 0.005,
+                "{rate} Hz: {peak} for {expected} at {} s",
+                tick.at
+            );
+            // The peak is within the first millisecond of the click.
+            assert!(at < (0.002 * rate) as usize, "{at} samples in");
+            // Its sign: the largest sample leads the way the tick was drawn
+            // only for the first swing; the click rings both ways, so the
+            // tick's sign is read from the first sample that clears 10 %.
+            let first = samples[from..to]
+                .iter()
+                .find(|sample| sample.abs() as f64 > 0.1 * expected)
+                .expect("the click rises");
+            assert_eq!(*first > 0.0, tick.positive, "sign at {} s", tick.at);
+            faintest = faintest.min(expected);
+            loudest = loudest.max(expected);
+        }
+        assert!(20.0 * (loudest / faintest).log10() > 15.0);
+    }
+}
+
+/// A crackle of 3 a second for 100 s plays the ticks it plans: the click
+/// groups in its samples (a stretch above half the faintest tick's peak,
+/// kept apart by 5 ms of quiet) are the planned ticks, merged only where two
+/// came within a few milliseconds (3 a second: about 1.5 % of them): the
+/// counts agree within 3 %, and no stretch is louder than the loudest
+/// possible tick (25 dB over the faintest).
+#[test]
+fn a_crackle_plays_its_ticks_at_the_planned_rate() {
+    let entry = "{ name: ticks, rate: 3, level: -40 }";
+    let rate = 48_000.0f32;
+    let samples = crackle_alone(entry, 105.0, rate, 8);
+    let planned = planned_ticks(entry, 8, 105.0);
+    let wanted = planned
+        .iter()
+        .filter(|tick| (5.0..105.0).contains(&tick.at))
+        .count();
+    let threshold = 0.5 * tick_peak(-40.0) as f32;
+    let (mut groups, mut quiet, mut inside) = (0usize, usize::MAX, false);
+    let mut largest = 0.0f32;
+    for &sample in &samples[(5.0 * rate) as usize..] {
+        largest = largest.max(sample.abs());
+        if sample.abs() > threshold {
+            if !inside && quiet >= (0.005 * rate) as usize {
+                groups += 1;
+            }
+            inside = true;
+            quiet = 0;
+        } else {
+            inside = false;
+            quiet = quiet.saturating_add(1);
+        }
+    }
+    assert!(wanted > 250, "{wanted} planned");
+    assert!(
+        (groups as f64 / wanted as f64 - 1.0).abs() < 0.03,
+        "{groups} groups for {wanted} ticks"
+    );
+    assert!(largest as f64 <= tick_peak(-15.0) * 1.02, "{largest}");
+}
+
+/// The octave bands' energy of a single click, from isolated ticks of a
+/// crackle at `sample_rate`: each tick's 4096 samples around it divided by
+/// its peak, its Hann-windowed spectrum's power in each octave from 500 Hz
+/// to 16 kHz, averaged over the ticks, in dB against the octave 1-2 kHz.
+/// Returns the octaves 0.5-1, 2-4, 4-8, 8-16 kHz.
+fn click_octaves(entry: &str, sample_rate: f32, lowest: f32) -> [f64; 4] {
+    let samples = crackle_alone(entry, 80.0, sample_rate, 2);
+    let planned = planned_ticks(entry, 2, 80.0);
+    let alone = isolated(&planned, 0.1);
+    assert!(alone.len() > 30, "{} isolated", alone.len());
+    let mut energy = [0.0f64; 5];
+    for tick in &alone {
+        let centre = sample_of(tick.at, sample_rate);
+        let window: Vec<f32> = samples[centre - 2048..centre + 2048]
+            .iter()
+            .map(|sample| (*sample as f64 / tick_peak(tick.level_db)) as f32)
+            .collect();
+        let spectrum = crate::synth::test_support::averaged_power_spectrum(&window);
+        for (octave, band) in energy.iter_mut().enumerate() {
+            let low = lowest * 2f32.powi(octave as i32);
+            *band += crate::synth::test_support::band_power(&spectrum, sample_rate, low, 2.0 * low);
+        }
+    }
+    let against = |band: usize| 10.0 * (energy[band] / energy[1]).log10();
+    [against(0), against(2), against(3), against(4)]
+}
+
+/// A click for a peak of 1500 Hz is highest in the octave 1-2 kHz and falls
+/// away above it: a band-pass at 1500 Hz of quality 2.5 and a one-pole
+/// low-pass at 2 kHz, worked out by integrating the product of their digital
+/// responses' squares (bilinear, corners prewarped) over each octave: at 48 kHz
+/// 2-4 kHz −7.4, 4-8 −18.2 and 8-16 kHz −29.6 dB against 1-2 kHz; at 44.1
+/// −7.5, −18.4, −30.2; at 96 −7.4, −17.8, −27.4; the octave 0.5-1 kHz −10.7
+/// at every rate. The measured crackle has −9 ± 3, −18 ± 4 and −27 ± 5, so
+/// each rate is held to those and, being a worked-out value, to within 1.5 dB
+/// of its own (averaging 40-70 ticks' windows adds 0.3 dB or so).
+#[test]
+fn a_click_falls_nine_decibels_an_octave_above_its_peak() {
+    let entry = "{ name: ticks, rate: 1, level: -40 }";
+    for (rate, expected) in [
+        (44_100.0f32, [-10.7, -7.5, -18.4, -30.2]),
+        (48_000.0, [-10.7, -7.4, -18.2, -29.6]),
+        (96_000.0, [-10.7, -7.4, -17.8, -27.4]),
+    ] {
+        let octaves = click_octaves(entry, rate, 500.0);
+        assert!((octaves[1] + 9.0).abs() < 3.0, "{rate}: {octaves:?}");
+        assert!((octaves[2] + 18.0).abs() < 4.0, "{rate}: {octaves:?}");
+        assert!((octaves[3] + 27.0).abs() < 5.0, "{rate}: {octaves:?}");
+        assert!(octaves[0] < -5.0, "{rate}: {octaves:?}");
+        for (octave, value) in expected.iter().enumerate() {
+            assert!(
+                (octaves[octave] - value).abs() < 1.5,
+                "{rate}: octave {octave} {} against {value}",
+                octaves[octave]
+            );
+        }
+    }
+}
+
+/// `peak` moves the click: at 3000 Hz the octave 2-4 kHz holds the most
+/// energy (measured +10.8 dB against 1-2 kHz), the octave above it (4-8 kHz)
+/// 7.8 dB under it, and 0.5-1 kHz 21 dB under it (each held with room to
+/// spare: 2-4 kHz more than 3 dB over 1-2, 4-8 more than 5 dB under 2-4, and
+/// 0.5-1 kHz more than 15 dB under it).
+#[test]
+fn the_peak_moves_the_click() {
+    let octaves = click_octaves(
+        "{ name: ticks, rate: 1, level: -40, peak: 3000 Hz }",
+        48_000.0,
+        500.0,
+    );
+    assert!(octaves[1] > 3.0, "{octaves:?}");
+    assert!(octaves[2] < octaves[1] - 5.0, "{octaves:?}");
+    assert!(octaves[1] > octaves[0] + 15.0, "{octaves:?}");
+}
+
+/// Two crackles of one recipe play separate ticks: their layers' stems,
+/// over 60 s at 18 ticks a second, correlate within ±0.05 of nothing (two
+/// independent trains of that many clicks: a coefficient with a spread of
+/// about 0.01), while each has the energy of a crackle.
+#[test]
+fn two_crackles_are_two_ears_with_their_own_ticks() {
+    let yaml = "chords: [{ name: D, notes: [D3] }]\nhold: 100 s\ncrackle:\n\
+                - { name: crackle-left, rate: 18, level: -40 }\n\
+                - { name: crackle-right, rate: 18, level: -40 }\n";
+    assert_eq!(
+        recipe(yaml).layers(),
+        ["chords", "colour", "crackle-left", "crackle-right"]
+    );
+    let mut pad = source(yaml, 11);
+    let mut mix = LayerMix::untouched();
+    let mut stems = [0.0f32; MOST_LAYERS];
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    for _ in 0..(60.0 * RATE) as usize {
+        pad.next_stems(RATE, &mut mix, &mut stems);
+        left.push(stems[2] as f64);
+        right.push(stems[3] as f64);
+    }
+    let from = (5.0 * RATE) as usize;
+    let (left, right) = (&left[from..], &right[from..]);
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let correlation = dot(left, right) / (dot(left, left) * dot(right, right)).sqrt();
+    assert!(correlation.abs() < 0.05, "{correlation}");
+    assert!(dot(left, left) > 0.0 && dot(right, right) > 0.0);
+}
+
+/// The same seed gives the same samples to the bit, another seed other ones.
+#[test]
+fn a_crackle_with_the_same_seed_gives_the_same_samples() {
+    let first = crackle_alone(CRACKLE, 10.0, RATE, 6);
+    let second = crackle_alone(CRACKLE, 10.0, RATE, 6);
+    assert!(first
+        .iter()
+        .zip(&second)
+        .all(|(a, b)| a.to_bits() == b.to_bits()));
+    let other = crackle_alone(CRACKLE, 10.0, RATE, 7);
+    assert!(first.iter().zip(&other).any(|(a, b)| a != b));
+}
+
+/// No NaN or infinity, and nothing past the loudest tick's peak twice over,
+/// at 44.1, 48 and 96 kHz, for the measured crackle and for the lowest and
+/// highest peaks a recipe may ask for, at the loudest level.
+#[test]
+fn a_crackle_stays_finite_at_every_rate_and_peak() {
+    for entry in [
+        CRACKLE,
+        "{ name: ticks, rate: 200, level: -13, peak: 100 Hz }",
+        "{ name: ticks, rate: 200, level: -13, peak: 8000 Hz }",
+    ] {
+        for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+            let samples = crackle_alone(entry, 8.0, rate, 3);
+            assert!(samples.iter().all(|sample| sample.is_finite()), "{entry}");
+            let largest = samples.iter().fold(0.0f32, |most, s| most.max(s.abs()));
+            // The ticks add: at most a few overlap, so allow 6 times the
+            // loudest tick, +12 dB over a chord note, and it is above 0.
+            assert!(
+                largest > 0.0 && largest < 6.0 * tick_peak(12.0) as f32,
+                "{largest}"
+            );
+        }
+    }
+}
+
+/// A recipe with pings, a swoosh and a noise layer, given crackles: its
+/// layers are those, then the crackles by name, each its own stem, the stems
+/// adding up to `next_mixed` bit for bit; and the other layers play sample
+/// for sample as they did without them (the crackles muted), each crackle
+/// with a stream of its own.
+#[test]
+fn crackle_layers_are_stems_and_leave_the_others_as_they_were() {
+    let rest = "chords: [{ name: D, notes: [D3, A3] }]\nhold: 10 s\n\
+                pings: [{}]\nswoosh: { every: 1 s }\n\
+                noise: [{ name: hum, band: 150..260 Hz }]\n";
+    let crackles = "crackle:\n- { name: left, rate: 18, level: -40 }\n\
+                    - { name: right, rate: 18, level: -40 }\n";
+    assert_eq!(
+        recipe(&format!("{rest}{crackles}")).layers(),
+        ["chords", "colour", "pings", "swoosh", "hum", "left", "right"]
+    );
+    let mut stemmed = source(&format!("{rest}{crackles}"), 5);
+    let mut whole = source(&format!("{rest}{crackles}"), 5);
+    assert_eq!(stemmed.layer_count(), 7);
+    let mut stem_mix = LayerMix::untouched();
+    let mut whole_mix = LayerMix::untouched();
+    let mut stems = [0.0f32; MOST_LAYERS];
+    let mut heard = 0.0f64;
+    for _ in 0..(8.0 * RATE) as usize {
+        stemmed.next_stems(RATE, &mut stem_mix, &mut stems);
+        let added = stems[..7].iter().fold(0.0f32, |sum, stem| sum + stem);
+        assert_eq!(
+            added.to_bits(),
+            whole.next_mixed(RATE, &mut whole_mix).to_bits()
+        );
+        heard += (stems[5] as f64).powi(2) + (stems[6] as f64).powi(2);
+    }
+    assert!(heard > 0.0);
+
+    let mut plain = source(rest, 5);
+    let mut muted_crackles = source(&format!("{rest}{crackles}"), 5);
+    let mut mix = LayerMix::untouched();
+    let muted = LayerSetting {
+        mute: true,
+        ..LayerSetting::UNTOUCHED
+    };
+    mix.set(5, muted);
+    mix.set(6, muted);
+    mix.settle();
+    let a = render(12.0, RATE, |rate| plain.next_sample(rate));
+    let b = render(12.0, RATE, |rate| muted_crackles.next_mixed(rate, &mut mix));
+    let largest = a
+        .iter()
+        .zip(&b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0f32, f32::max);
+    assert!(largest < 1e-6, "{largest}");
+}

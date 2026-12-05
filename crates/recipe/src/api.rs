@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 
+use crate::crackle::{Crackle, CrackleDef};
 use crate::events::{level, Pings, PingsDef, Swoosh, SwooshDef};
 use crate::noise::{Noise, NoiseDef, BUILT_IN_LAYERS};
 use crate::note;
@@ -26,11 +27,11 @@ pub const MOST_VOICES: usize = 6;
 /// root with its fifth and octaves.
 pub const MOST_PEDAL_NOTES: usize = 4;
 
-/// The most layers a recipe may hand its sound over in, built-in and noise
-/// together: the engine's `atrium_core::layers::MOST_LAYERS`, which the
-/// engine's voice checks this against when it is compiled. The built-in
+/// The most layers a recipe may hand its sound over in, built-in, noise and
+/// crackle together: the engine's `atrium_core::layers::MOST_LAYERS`, which
+/// the engine's voice checks this against when it is compiled. The built-in
 /// layers are at most five, so a recipe with all of them has room for three
-/// noises.
+/// noises or crackles.
 pub const MOST_LAYERS: usize = 8;
 
 const DEFAULT_A4_HERTZ: f64 = 440.0;
@@ -100,6 +101,9 @@ pub struct RecipeDef {
     /// Steady noises in bands, each a layer of its own.
     #[serde(default)]
     noise: Vec<NoiseDef>,
+    /// Record-player ticks, each entry a layer of its own.
+    #[serde(default)]
+    crackle: Vec<CrackleDef>,
 }
 
 /// The fields a part of a recipe was given that it does not have, by name:
@@ -344,6 +348,7 @@ pub struct Recipe {
     swoosh: Option<Swoosh>,
     pedal: Option<Pedal>,
     noises: Vec<Noise>,
+    crackles: Vec<Crackle>,
 }
 
 /// How one chord follows another.
@@ -411,10 +416,16 @@ impl Recipe {
         &self.noises
     }
 
+    /// Its crackles, in the order written.
+    pub fn crackles(&self) -> &[Crackle] {
+        &self.crackles
+    }
+
     /// The layers it hands its sound over in, by the keys a scene names them
     /// by, in the voice's order: the chords and their colour always, then
     /// the pedal, the pings and the swoosh when it has them, then each noise
-    /// by its name, in the order written. At most [`MOST_LAYERS`].
+    /// by its name, then each crackle by its name, each in the order
+    /// written. At most [`MOST_LAYERS`].
     pub fn layers(&self) -> Vec<&str> {
         let [chords, colour, pedal, pings, swoosh] = BUILT_IN_LAYERS;
         let mut keys = vec![chords, colour];
@@ -428,6 +439,7 @@ impl Recipe {
             keys.push(swoosh);
         }
         keys.extend(self.noises.iter().map(Noise::name));
+        keys.extend(self.crackles.iter().map(Crackle::name));
         keys
     }
 }
@@ -611,6 +623,12 @@ impl RecipeDef {
             noises.push(resolved);
         }
 
+        let mut crackles: Vec<Crackle> = Vec::with_capacity(self.crackle.len());
+        for (index, crackle) in self.crackle.iter().enumerate() {
+            let resolved = crackle.resolve(index, &noises, &crackles)?;
+            crackles.push(resolved);
+        }
+
         let recipe = Recipe {
             chords,
             start,
@@ -633,17 +651,25 @@ impl RecipeDef {
                 .map(|pedal| pedal.resolve(a4))
                 .transpose()?,
             noises,
+            crackles,
         };
         let layers = recipe.layers().len();
         if layers > MOST_LAYERS {
-            let built_in = layers - recipe.noises.len();
+            let (noises, crackles) = (recipe.noises.len(), recipe.crackles.len());
+            let built_in = layers - noises - crackles;
+            // Named by the family added last, which is the one over the edge.
+            let (field, family, count) = if crackles > 0 {
+                ("crackle", "crackles", crackles)
+            } else {
+                ("noise", "noises", noises)
+            };
+            let others = layers - count;
             return Err(RecipeError::new(
-                "noise",
+                field,
                 format!(
-                    "has {} noises; with the recipe's {built_in} other layers at most {} fit \
-                     ({MOST_LAYERS} layers in all)",
-                    recipe.noises.len(),
-                    MOST_LAYERS - built_in
+                    "has {count} {family}; with the recipe's {others} other layers at most {} fit \
+                     ({MOST_LAYERS} layers in all, {built_in} of them built in)",
+                    MOST_LAYERS - others
                 ),
             ));
         }
@@ -1112,5 +1138,74 @@ voice: { voices: 2, detune: 27 cents, drift: 2..11 cents }
                 .field,
             "noise[0].name"
         );
+    }
+
+    /// Crackles are layers after the noises, each by its name, in the order
+    /// written; a crackle and a noise may not share a name, and the layers
+    /// in all still fit `MOST_LAYERS`: refused at `crackle` when a crackle
+    /// is what takes the recipe over it.
+    #[test]
+    fn crackles_are_layers_after_the_noises_and_count_towards_most_layers() {
+        let crackle =
+            "  - { name: ticks, rate: 18, level: -40 }\n  - { name: dust, rate: 2, level: -50 }\n";
+        let ticking = recipe(&format!(
+            "chords: [{{ name: E, notes: [E3] }}]\nswoosh: {{}}\n\
+             noise: [{{ name: hum, band: 150..260 Hz }}]\ncrackle:\n{crackle}"
+        ))
+        .unwrap();
+        assert_eq!(
+            ticking.layers(),
+            ["chords", "colour", "swoosh", "hum", "ticks", "dust"]
+        );
+        assert_eq!(ticking.crackles().len(), 2);
+        assert_eq!(ticking.crackles()[1].peak_hertz(), 1500.0);
+        let bare = "chords: [{ name: E, notes: [E3] }]\n";
+        assert_eq!(
+            recipe(&format!("{bare}crackle:\n{crackle}"))
+                .unwrap()
+                .layers(),
+            ["chords", "colour", "ticks", "dust"]
+        );
+        let many = |count: usize| -> String {
+            (0..count)
+                .map(|index| format!("  - {{ name: c{index}, rate: 2, level: -40 }}\n"))
+                .collect()
+        };
+        assert!(recipe(&format!("{bare}crackle:\n{}", many(6))).is_ok());
+        assert_eq!(
+            recipe(&format!("{bare}crackle:\n{}", many(7)))
+                .unwrap_err()
+                .field,
+            "crackle"
+        );
+        assert_eq!(
+            recipe(&format!(
+                "{bare}noise: [{{ name: hum, band: 150..260 Hz }}]\ncrackle:\n{}",
+                many(6)
+            ))
+            .unwrap_err()
+            .field,
+            "crackle"
+        );
+        assert_eq!(
+            recipe(&format!(
+                "{bare}noise: [{{ name: ticks, band: 150..260 Hz }}]\ncrackle:\n{crackle}"
+            ))
+            .unwrap_err()
+            .field,
+            "crackle[0].name"
+        );
+        assert_eq!(
+            recipe(&format!(
+                "{bare}crackle:\n  - {{ name: x, rate: 0, level: -40 }}\n"
+            ))
+            .unwrap_err()
+            .field,
+            "crackle[0].rate"
+        );
+        assert!(recipe(&format!("{bare}noise: []\n"))
+            .unwrap()
+            .crackles()
+            .is_empty());
     }
 }

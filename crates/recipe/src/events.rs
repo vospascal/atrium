@@ -297,7 +297,7 @@ pub(crate) fn level(value: Option<f64>, field: &str, default: f64) -> Result<f64
 }
 
 /// One value, not a range: a beat or a detune is the same every time.
-fn one_value(def: &SpanDef, field: &str, unit: &str) -> Result<f64, RecipeError> {
+pub(crate) fn one_value(def: &SpanDef, field: &str, unit: &str) -> Result<f64, RecipeError> {
     let span = def.resolve(field, unit, 0.0)?;
     if span.low != span.high {
         return Err(RecipeError::new(

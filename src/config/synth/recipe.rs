@@ -57,7 +57,7 @@ impl RecipeSynthParams {
 
     /// Its layers by key (`Recipe::layers`: the chords and their colour, then
     /// the pedal, pings and swoosh when the recipe has them, then its noises
-    /// by name), each shown as its key with hyphens as spaces.
+    /// and then its crackles by name), each shown as its key with hyphens as spaces.
     pub(super) fn layers(&self) -> Vec<(String, String)> {
         let shown = |key: &str| (key.to_string(), key.replace('-', " "));
         match self.resolved() {

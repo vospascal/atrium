@@ -329,6 +329,20 @@ mod conformance {
                     Box::new(RecipeSource::new(Vec3::ZERO, &recipe, 1.0, 42))
                 }),
             ),
+            (
+                // A crackle alone under a still chord, 18 ticks a second.
+                "recipe_crackle",
+                Box::new(|| {
+                    let recipe = serde_yaml::from_str::<atrium_recipe::RecipeDef>(
+                        "chords: [{ name: D, notes: [D3] }]\nhold: 100 s\n\
+                         crackle: [{ name: ticks, rate: 18, level: -40 }]",
+                    )
+                    .expect("parses")
+                    .resolve()
+                    .expect("valid");
+                    Box::new(RecipeSource::new(Vec3::ZERO, &recipe, 1.0, 42))
+                }),
+            ),
         ]
     }
 

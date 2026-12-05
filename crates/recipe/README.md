@@ -46,6 +46,13 @@ pedal:                     # notes held from the first sample to the end; none w
 noise:                     # steady noises, each a layer named by its key; none when left out
   - { name: hum, band: 150..213 Hz, colour: white, level: -15 }   # dB: its RMS against a chord note
   - { name: air, band: 1500..8000 Hz, colour: pink, level: -42 }  # white when left out; level 0
+crackle:                   # record-player ticks, each entry a layer; none when left out
+  - name: crackle-left
+    rate: 18               # ticks a second, all at or above `level`
+    level: -40             # dB: the faintest tick's PEAK against one chord note at full
+    rarer: 5 dB            # every 5 dB louder, four times rarer (5 dB when left out)
+    loudest: 25 dB         # no tick more than this over `level` (25 dB when left out)
+    peak: 1500 Hz          # the click's spectrum peaks here, then falls (1500 Hz when left out)
 tuning: A = 440 Hz
 voice: { voices: 2, detune: 27 cents, drift: 2..11 cents, wander: 4, wander_over: 20..40 s, brightness: 0.3 }
 ```
@@ -301,8 +308,47 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
   read over it (0.3 a minute found, against the clip's 4.3); with the air in the recipe,
   falling above 8 kHz, the analyser finds 2.8 a minute again. The brown sub stays in the
   scene: below 80 Hz it already matched.
-- **Layout opt-out.** One crate of seven small files (`api.rs` the types and checking,
+- **A crackle is Poisson ticks at a steady rate, from its own stream; a hiss is not part of
+  it.** "everything you know will fade"'s crackle (`docs/living-recipes-plan.md`): gaps with a
+  coefficient of variation 1.02-1.04 (an exponential's is 1), a rate that does not drift, so
+  the planner draws exponential gaps at `rate` and nothing else moves. The hiss 50 dB under
+  the whole is a `noise:` layer, which already does it, so a crackle that carried its own
+  would be two ways to make one thing. Each entry is its own layer with its own stream (the
+  seed mixed with a constant and the entry's place), so a scene that places two of them left
+  and right has a different set of ticks in each ear, as the clip does (correlation
+  0.15-0.34 around a strong click): placing the *same* entry in both would be a mono record.
+  Adding an entry draws nothing from, and so changes nothing in, any other layer.
+- **A tick's levels are an exponential over `level`, cut at `loudest` by inverting the cut
+  distribution, not by redrawing or dropping.** "Every 5 dB louder, four times rarer" is an
+  exponential in dB with mean `rarer` / ln 4 (the share above x dB over `level` is
+  4^(−x / rarer)). A cut by redrawing would loop (unbounded for a small `loudest`) and one by
+  dropping would thin the rate below `rate`. Inverting the distribution on the part below the
+  cut is one draw, keeps every tick, and keeps `rate` exactly: with the measured 25 dB the
+  cut takes one tick in 1024 beyond it and changes the shares by under 0.1 %.
+- **`level` is a tick's peak, not its RMS.** A noise's `level` is an RMS because noise has
+  one; a click of a few milliseconds has an RMS far under what the ear hears it at, and the
+  measured crackle was read in peaks (a click a peak of the envelope over its running median).
+  The voice divides every impulse by the largest sample a unit impulse makes through the
+  click's filters at the rate it runs at, so a tick at `level: -40` peaks 40 dB under one
+  chord note's peak at full, at every sample rate and for every `peak` frequency. The scene
+  author places a crackle against the whole by that.
+- **A click's slope is 12 dB an octave, which is the measured 9 an octave in octave bands.**
+  "Falls about 9 dB an octave" was read from octave bands' levels (−9 at 2-4 kHz, −18 at 4-8,
+  −27 at 8-16 against 1-2 kHz). Energy in an octave of a density falling as f⁻ᵃ falls as
+  f^(1−a), so a click's octave bands fall 9 dB an octave when its spectrum falls 12 (a = 4):
+  a second-order band-pass at `peak` (quality 2.5) and a one-pole low-pass at 4/3 of it. The
+  two numbers were found by a grid against the three targets, not derived: at 48 kHz the
+  octaves read −7.4, −18.2 and −29.6 dB (the targets −9, −18, −27; the first octave cannot be
+  on the slope while it holds the peak). A reader who takes "9 dB an octave" as the *density's*
+  slope (9 dB an octave in the spectrum, 6 in octave bands) will think this too steep, and
+  would be reading the measurement differently from how it was made.
+- **A crackle's `peak` is above 100 Hz and under 8 kHz, its rate at most 200 a second.** Lower,
+  a click is a thump; higher, its octave above stops fitting under 44.1 kHz's Nyquist
+  frequency. At 200 a second ticks are 220 samples apart on average at 44.1 kHz and still
+  separate clicks. `level` has no lower bound; `level + loudest` may not pass +12 dB.
+- **Layout opt-out.** One crate of eight small files (`api.rs` the types and checking,
   `events.rs` the pings and swooshes, `noise.rs` the steady noises and the colour,
+  `crackle.rs` the crackles' ticks,
   `note.rs`, `span.rs`, `planner.rs`, `random.rs`); no `gpu.rs` or adapters, which nothing
   would fill (AGENTS.md: no placeholder files).
 
@@ -314,9 +360,24 @@ synth (`src/config/synth/recipe.rs`) reads a preset's fields into a `RecipeDef`.
   two events, pings (from the chord in a range or from a list of notes, on a beat if
   given, in either octave where a note fits twice, with partials and a tail) and swooshes
   (white, pink or brown), and steady noises in bands (a hum, an air, a sub could be one).
+  Crackles (`crackle:`: Poisson ticks, each entry a layer).
   Not built: other layers (arpeggios, a register cloud, a harmonic tone, a returning chord),
   a noise that moves (the clip's bed is steady; Calm's swells), per-note placement and ear detunes (the clip's G#3 is
   0.58 Hz apart between the ears), follows of conditions, a script.
+- A crackle's click is one fixed shape at one `peak`: no per-tick variation in colour (a real
+  record's loud clicks are also sharper), no rate that drifts, no clicks that come in groups
+  (pops and scratches). The measured crackle did not drift over two minutes and its gaps were
+  Poisson, so none of that is wanted yet. The click's high octaves are sample-rate dependent
+  by the bilinear map: 8-16 kHz reads −27.4 dB (96 kHz), −29.6 (48 kHz), −30.2 (44.1 kHz)
+  against 1-2 kHz, and the 6-10 kHz density 1.2 dB higher at 96 than at 48 kHz (the
+  conformance registry's 1.5 dB limit); matching it would need a different filter design.
+- A crackle's colour and rate are checked against the measurement by the synth's own tests (a
+  tick's octaves, its peak, its rate), not yet by a long listen: the placement of two entries
+  as two ears, and the `noise:` hiss under them, are to be set when the piece is written
+  (`docs/living-recipes-plan.md`). The allocation test (`tests/audio_thread_allocations.rs`)
+  runs scenes, and none has a crackle yet: the layer's audio-thread code allocates nothing
+  (no `Vec`, `Box` or `String`; the click's peak is found by running a filter on the stack),
+  but a scene with one should join the list when it exists.
 - A section sets its chords and its own kinds of ping, and nothing else: one `hold`, `swell`
   and `colour_level` for the recipe or the chord, and the same voice, tuning, swoosh, pedal and
   noises through every section. A section's own voice (cutoff, brightness), tuning, swoosh,

@@ -258,7 +258,10 @@ whole: { level: moves 12 dB, swells: { up: about 12 s, down: about 14 s } }
   band, white, pink or brown), and steady noises (`noise:`: each a band of white, pink or
   brown noise between fourth-order skirts, at a level against a chord note, from the first
   sample to the end, a layer of its own keyed by its name; "it wasn't always empty"'s hum,
-  the slope above it and its air). Recipes: Calm, Calm in F, Calm 2, Calm 3 (Calm 2 with the
+  the slope above it and its air), and crackles (`crackle:`: Poisson ticks at a rate, each
+  entry a layer of its own with its own stream, so two entries are two ears; levels in dB
+  against a chord note's peak, every `rarer` louder four times rarer, a dull click that peaks
+  at `peak` Hz: `crates/recipe/README.md`). Recipes: Calm, Calm in F, Calm 2, Calm 3 (Calm 2 with the
   clip's three parts: D with Am7, D with C, F with C), Travelling (our own, from the vocabulary of `docs/living-recipes-plan.md`) and "it wasn't always empty" (a first version). What the comparisons
   found: `crates/recipe/README.md`.
 
