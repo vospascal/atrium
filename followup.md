@@ -10,24 +10,10 @@ listen to?
 
 ## Known gaps in what exists
 
-### Reflection taps in WorldLocked move in whole samples
-
-`ReflectionCore` (`src/pipeline/stages/reflections.rs`) truncates each tap's
-delay to an integer number of samples. A moving source makes the taps jump one
-sample at a time, which can zipper for walls close to a speaker. The per-path
-`PropagationDelayEffect` already reads fractionally and glides; the taps could
-do the same. Only WorldLocked uses `ReflectionCore`.
-
 ### WorldLocked has no second-order floor bounce
 
 For speakers raised above the floor, each wall reflection should also arrive
 via the floor. Only first-order images are rendered.
-
-### rain_v2
-
-It is 1.3 dB louder at 96 kHz than at 48 kHz (its inline filters are tuned in
-samples), and it still has the subnormal-decay pattern that was fixed in rain
-v1.
 
 ## Extensions the pipeline is shaped for
 

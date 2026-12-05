@@ -262,6 +262,7 @@ impl Renderer for WorldLockedRenderer {
                     out.sample_rate,
                     speed_of_sound,
                     ctx.source_ref_distance,
+                    out.num_frames,
                 );
 
                 // Ground effect. The ISO 9613-2 ground term is the direct ray

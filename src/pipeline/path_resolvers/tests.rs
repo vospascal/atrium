@@ -558,7 +558,7 @@ fn reflection_delay_consistent_across_resolver_and_core() {
 
     // --- ReflectionCore delays (in samples) ---
     let mut core = ReflectionCore::new(4096);
-    core.update(&environment, source, listener, sample_rate, c, 1.0);
+    core.update(&environment, source, listener, sample_rate, c, 1.0, 512);
 
     // ReflectionCore and ImageSourceResolver both compute:
     //   delay = (image_dist - direct_dist) / speed_of_sound
