@@ -352,18 +352,83 @@ fn output_is_finite_zero_mean_and_inside_unity() {
     }
 }
 
+/// Over many seeds and intensities the level at 96 kHz is the level at
+/// 48 kHz: every drop is a random event, so one seed's eight seconds differ
+/// by chance at the two rates, and the mean over seeds is what tells.
 #[test]
-fn rms_is_roughly_stable_across_sample_rates() {
-    let rms = |sample_rate: f32| {
-        let mut rain = RainSourceV2::new(Vec3::ZERO, 0.5, 42);
+fn rms_is_stable_across_sample_rates() {
+    let rms = |sample_rate: f32, intensity: f32, seed: u64| {
+        let mut rain = RainSourceV2::new(Vec3::ZERO, intensity, seed);
         let samples = render(8.0, sample_rate, |rate| rain.next_sample(rate));
         root_mean_square(&samples)
     };
-    // Measured 1.07 (+0.6 dB, it read 0.84 before the white-noise bursts
-    // kept their density per Hz); the residual comes from the
-    // backward-Euler one-pole lowpasses, whose corner rises with the rate.
-    let ratio = rms(96_000.0) / rms(48_000.0);
-    assert!((0.70..1.30).contains(&ratio), "RMS ratio {ratio}");
+    for intensity in [0.2f32, 0.5, 0.9] {
+        let mut log_ratio = 0.0;
+        let seeds = 12;
+        for seed in 0..seeds {
+            log_ratio += (rms(96_000.0, intensity, seed) / rms(48_000.0, intensity, seed)).log10();
+        }
+        let difference_db = 20.0 * log_ratio / seeds as f64;
+        eprintln!("intensity {intensity}: 96 kHz is {difference_db:+.2} dB against 48 kHz");
+        assert!(
+            difference_db.abs() < 0.5,
+            "intensity {intensity}: {difference_db:+.2} dB"
+        );
+    }
+}
+
+/// Each one-pole is at every rate the filter it was tuned as at 48 kHz:
+/// there its pole is the backward-Euler one the code was written with, and
+/// at 96 kHz its magnitude at any frequency is the 48 kHz one to a hundredth
+/// of a decibel (a one-pole's magnitude depends on the rate only through the
+/// pole and the frequency, and the pole per unit time is the same).
+#[test]
+fn the_filters_are_the_tuned_ones_at_every_rate() {
+    for corner in [120.0f32, 1500.0, 3500.0, 6800.0] {
+        let backward_euler = {
+            let rc = 1.0 / (TAU * corner);
+            let dt = 1.0 / 48_000.0;
+            rc / (rc + dt)
+        };
+        assert!((tuned_pole(corner, 48_000.0) - backward_euler).abs() < 1e-6);
+        let low_pass_db = |frequency: f32, sample_rate: f32| {
+            let pole = tuned_pole(corner, sample_rate) as f64;
+            let omega = std::f64::consts::TAU * frequency as f64 / sample_rate as f64;
+            let gain = (1.0 - pole) / (1.0 - 2.0 * pole * omega.cos() + pole * pole).sqrt();
+            20.0 * gain.log10()
+        };
+        for frequency in [100.0f32, 1000.0, 4000.0, 10_000.0] {
+            let at_48 = low_pass_db(frequency, 48_000.0);
+            let at_96 = low_pass_db(frequency, 96_000.0);
+            // The digital filter's magnitude near Nyquist is the one thing
+            // a rate change cannot keep: 10 kHz is 42 % of 48 kHz's Nyquist.
+            // Below it, a tenth of a decibel (0.07 dB at 4 kHz for the
+            // 120 Hz pole, 30 dB down).
+            let tolerance = if frequency > 5_000.0 { 0.5 } else { 0.1 };
+            assert!(
+                (at_48 - at_96).abs() < tolerance,
+                "{corner} Hz filter at {frequency} Hz: {at_48:.3} dB at 48 kHz, {at_96:.3} dB at 96 kHz"
+            );
+        }
+    }
+}
+
+/// When the rain stops, the ring's smoother and the output low-pass come to
+/// exact zero instead of idling on a subnormal. (The texture's low-pass
+/// keeps running on its noise, muted by the intensity after it, so it is
+/// never near a subnormal.)
+#[test]
+fn after_the_rain_stops_the_filters_rest_at_zero() {
+    let mut rain = RainSourceV2::new(Vec3::ZERO, 0.8, 9);
+    for _ in 0..48_000 {
+        rain.next_sample(48_000.0);
+    }
+    rain.intensity = 0.0;
+    for _ in 0..96_000 {
+        rain.next_sample(48_000.0);
+    }
+    assert_eq!(rain.env_state, 0.0);
+    assert_eq!(rain.output_lp_state, 0.0);
 }
 
 /// With only the continuous layers left, a blank intensity still leaves

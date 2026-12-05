@@ -52,7 +52,9 @@ fn focus_tone() -> FocusToneSource {
 /// generators before they handed their layers over (the tree of 2026-11-23,
 /// commit 28aed92 with its uncommitted work). Orange noise was made with its
 /// layers; its fingerprint is of its first three seconds as made
-/// (2026-11-23).
+/// (2026-11-23). Rain v2's is of 2026-12-05, when its filters took their
+/// 48 kHz poles at every rate: the same filters at 48 kHz, worked out in
+/// another order, so the bits moved.
 pub(super) type Made = Box<dyn Fn() -> Box<dyn SoundSource>>;
 pub(super) fn layered() -> Vec<(&'static str, usize, u64, Made)> {
     let place = Vec3::ZERO;
@@ -96,7 +98,7 @@ pub(super) fn layered() -> Vec<(&'static str, usize, u64, Made)> {
         (
             "rain v2",
             3,
-            0xc228b4cc58d80f65,
+            0xe44bf03422f97b5d,
             Box::new(move || Box::new(RainSourceV2::new(place, 0.6, SEED))),
         ),
         (

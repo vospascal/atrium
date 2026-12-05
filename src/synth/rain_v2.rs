@@ -41,6 +41,36 @@ const RING_MASK: usize = RING_SIZE - 1;
 /// the 0.65-per-sample coefficient it was tuned with at 48 kHz.
 const RING_SMOOTHING_CORNER_HZ: f32 = 3_290.939;
 
+/// The rate the filters' corners were tuned at.
+const TUNED_SAMPLE_RATE: f32 = 48_000.0;
+
+/// The one-pole states below this magnitude are flushed to exact zero. A
+/// pole of 0.65 rounds 0.65 × the smallest subnormal back up to itself, so
+/// without a flush a smoother would idle on a subnormal forever after the
+/// rain stops, as rain v1's did.
+const FLUSH_THRESHOLD: f32 = 1.0e-20;
+
+/// The pole of a one-pole filter at `sample_rate` that is, at every rate,
+/// the filter the rain was tuned with at 48 kHz. The filters were written
+/// as `rc = 1 / (2π·corner)`, `alpha = dt / (rc + dt)`: backward Euler,
+/// whose real corner sits below `corner` and rises toward it as the rate
+/// rises (at a nominal 6.8 kHz, 4.9 kHz at 48 kHz and 5.6 kHz at 96 kHz). At
+/// 48 kHz that pole is 1 / (1 + 2π·corner / 48 kHz); the same filter at
+/// another rate has the same pole per unit time, so the pole per sample is
+/// that raised to 48 kHz / `sample_rate`.
+fn tuned_pole(corner_hz: f32, sample_rate: f32) -> f32 {
+    (1.0 + TAU * corner_hz / TUNED_SAMPLE_RATE).powf(-TUNED_SAMPLE_RATE / sample_rate)
+}
+
+/// `state`, or exact zero once it is below `FLUSH_THRESHOLD`.
+fn flushed(state: f32) -> f32 {
+    if state.abs() < FLUSH_THRESHOLD {
+        0.0
+    } else {
+        state
+    }
+}
+
 /// Drops per second at intensity 0.2 and 0.5 as fractions of the rate at full
 /// intensity (15/s and 50/s of the default 75/s).
 const LIGHT_DROP_RATE_FRACTION: f32 = 15.0 / 75.0;
@@ -91,6 +121,12 @@ pub struct RainSourceV2 {
 
     // Output smoothing LP — softens transients at low intensity
     output_lp_state: f32,
+    /// The texture and output low-passes' coefficients, and the intensity
+    /// they were worked out for at `sample_rate_cached`: they change only
+    /// when it does.
+    texture_alpha: f32,
+    output_alpha: f32,
+    filters_intensity: f32,
 
     // -- Tuning knobs (all pub) --
     /// Rain intensity 0–1. Scales drop rate and overall level.
@@ -139,6 +175,9 @@ impl RainSourceV2 {
             white_noise_scale: 1.0,
             sample_rate_cached: 0.0,
             output_lp_state: 0.0,
+            texture_alpha: 0.0,
+            output_alpha: 0.0,
+            filters_intensity: f32::NAN,
             intensity: intensity.clamp(0.0, 1.0),
             drop_rate: 75.0,
             drip_rate: 1.5,
@@ -176,15 +215,12 @@ impl RainSourceV2 {
         let cutoff = cutoff.clamp(800.0, 6000.0);
 
         // Two-pole LP (-12 dB/oct) — steep enough to kill presence band
-        let rc_lp = 1.0 / (TAU * cutoff);
-        let dt = 1.0 / sample_rate;
-        let alpha_lp = dt / (rc_lp + dt);
+        let alpha_lp = 1.0 - tuned_pole(cutoff, sample_rate);
         let mut lp1 = 0.0_f32;
         let mut lp2 = 0.0_f32;
 
         // HP filter at ~120 Hz — removes sub-bass rumble
-        let rc_hp = 1.0 / (TAU * 120.0);
-        let alpha_hp = rc_hp / (rc_hp + dt);
+        let alpha_hp = tuned_pole(120.0, sample_rate);
         let mut hp_prev_in = 0.0_f32;
         let mut hp_state = 0.0_f32;
         let white_noise_scale = white_noise_density_scale(sample_rate);
@@ -352,8 +388,18 @@ impl SoundSource for RainSourceV2 {
             self.sample_rate_cached = sample_rate;
             self.env_smooth = (-TAU * RING_SMOOTHING_CORNER_HZ / sample_rate).exp();
             self.white_noise_scale = white_noise_density_scale(sample_rate);
+            self.filters_intensity = f32::NAN;
         }
         let intensity = self.intensity;
+        if self.filters_intensity != intensity {
+            self.filters_intensity = intensity;
+            // Inverted like the impacts: light = warm-bright (3.5 kHz),
+            // heavy = warm (1.5 kHz).
+            self.texture_alpha = 1.0 - tuned_pole(3500.0 - 2000.0 * intensity, sample_rate);
+            // Gentle at light intensity, transparent at heavy: 2 kHz at
+            // 0.2, 3.8 kHz at 0.5, 6.2 kHz at 0.9 (nominal corners).
+            self.output_alpha = 1.0 - tuned_pole(800.0 + 6000.0 * intensity, sample_rate);
+        }
         // Piecewise-linear drop rate: light=15/s, medium=50/s, heavy=75/s
         // with the default drop_rate. The fraction alone (0..1) scales the
         // texture and drips, so the drop_rate knob changes only the drops.
@@ -374,19 +420,16 @@ impl SoundSource for RainSourceV2 {
         let mod1 = self.pink_mod1.next_sample(sample_rate).abs(); // rectify: 0..~0.8
         let mod2 = self.pink_mod2.next_sample(sample_rate).abs();
         let texture_raw = white * mod1 * mod2;
-        // LP cutoff inverted like impacts: light = warm-bright (3.5kHz), heavy = warm (1.5kHz)
-        let tex_cutoff = 3500.0 - 2000.0 * intensity;
-        let tex_rc = 1.0 / (TAU * tex_cutoff);
-        let tex_dt = 1.0 / sample_rate;
-        let tex_alpha = tex_dt / (tex_rc + tex_dt);
-        self.texture_lp_state += tex_alpha * (texture_raw - self.texture_lp_state);
+        self.texture_lp_state = flushed(
+            self.texture_lp_state + self.texture_alpha * (texture_raw - self.texture_lp_state),
+        );
         let texture = self.texture_lp_state;
         let texture_level = self.texture_gain * drop_factor;
 
         // 3. Read ring buffer (superposition of all active drops)
         let tail = self.ring[self.ring_idx];
         self.ring[self.ring_idx] = 0.0;
-        self.env_state = self.env_state * self.env_smooth + tail * (1.0 - self.env_smooth);
+        self.env_state = flushed(self.env_state * self.env_smooth + tail * (1.0 - self.env_smooth));
 
         let sample = mix.sum(0, &[bed, texture * texture_level, self.env_state]);
 
@@ -420,15 +463,9 @@ impl SoundSource for RainSourceV2 {
         // 6. Advance ring
         self.ring_idx = (self.ring_idx + 1) & RING_MASK;
 
-        // 7. Output smoothing LP — gentle at light intensity, transparent at heavy
-        //    light (0.2): ~2000 Hz — rounded patter
-        //    medium (0.5): ~3800 Hz — natural
-        //    heavy (0.9): ~6200 Hz — transparent
-        let out_cutoff = 800.0 + 6000.0 * intensity;
-        let out_rc = 1.0 / (TAU * out_cutoff);
-        let out_dt = 1.0 / sample_rate;
-        let out_alpha = out_dt / (out_rc + out_dt);
-        self.output_lp_state += out_alpha * (sample - self.output_lp_state);
+        // 7. Output smoothing LP.
+        self.output_lp_state =
+            flushed(self.output_lp_state + self.output_alpha * (sample - self.output_lp_state));
 
         self.output_lp_state * self.master_gain
     }
