@@ -223,6 +223,14 @@ pub enum Command {
     /// Let only the parts of the render `probe` names reach the output.
     #[serde(rename = "output.probe")]
     OutputProbe { probe: Probe },
+    /// Play on the receiver on the network that `receiver` names (its
+    /// address as the receiver list gives it, or part of its name), in
+    /// stereo, instead of this device; `None` plays on this device again.
+    /// The scene is built again for it, as for a new place. The receiver's
+    /// own volume is left as it is. The listener's, like the volume: not
+    /// saved, not undone.
+    #[serde(rename = "output.receiver")]
+    OutputReceiver { receiver: Option<String> },
 
     /// Play the preset file `preset` just ahead of the listener to hear it
     /// before placing it, or with `None` stop.

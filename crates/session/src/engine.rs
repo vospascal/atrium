@@ -23,6 +23,7 @@ mod level_meters;
 mod listener;
 mod loudness;
 mod place;
+mod receiver;
 pub(crate) mod shape;
 mod sounds;
 #[cfg(test)]
@@ -148,6 +149,9 @@ pub struct Engine {
     pub(crate) ui_control: Mutex<Option<Arc<dyn UiControl>>>,
     /// How the sound is produced, kept when the scene is built again.
     driving: Driving,
+    /// The receiver on the network a device session plays on instead of
+    /// the sound device, if one was chosen (`output.receiver`).
+    pub(crate) receiver: Mutex<Option<atrium_stream::Receiver>>,
     /// Dropped last; dropping it stops the audio.
     output: Mutex<RunningOutput>,
 }
@@ -230,8 +234,8 @@ impl Engine {
 
     /// Build `document` and start playing it, driven as `driving` says.
     pub(crate) fn start(document: SceneConfig, driving: Driving) -> Result<Arc<Self>, EngineError> {
-        let built = driving.build(document.clone())?;
-        let playing = Playing::start(built, &document, &[], driving)?;
+        let built = driving.build(document.clone(), None)?;
+        let playing = Playing::start(built, &document, &[], driving, None)?;
         let live = Live {
             description: playing.description,
             layer_voices: playing.layer_voices,
@@ -265,6 +269,7 @@ impl Engine {
             control: Mutex::new(None),
             ui_control: Mutex::new(None),
             driving,
+            receiver: Mutex::new(None),
             output: Mutex::new(playing.output),
         }))
     }
@@ -320,14 +325,16 @@ struct Playing {
 }
 
 impl Playing {
-    /// Wire `built`, the scene `document` built (as `driving` builds it), to
-    /// new rings and start it on the output. The audio thread takes `first`
-    /// before it renders anything.
+    /// Wire `built`, the scene `document` built (as `driving` builds it, for
+    /// `receiver` if there is one), to new rings and start it on the output:
+    /// the sound device, the caller, or the receiver. The audio thread takes
+    /// `first` before it renders anything.
     fn start(
         mut built: BuildResult,
         document: &SceneConfig,
         first: &[Command],
         driving: Driving,
+        receiver: Option<&atrium_stream::Receiver>,
     ) -> Result<Self, EngineError> {
         let (telemetry_publisher, telemetry) = newest_value(TelemetryFrame::default());
         built.scene.telemetry_out = Some(telemetry_publisher);
@@ -354,8 +361,23 @@ impl Playing {
             yaw: built.scene.listener.yaw,
         };
         let planner = Arc::new(built.planner);
-        let (output, sample_rate, device_channels, device_name) = match driving {
-            Driving::Device => {
+        let (output, sample_rate, device_channels, device_name) = match (driving, receiver) {
+            (Driving::Device, Some(receiver)) => {
+                let output = receiver::ReceiverThread::start(
+                    receiver,
+                    built.scene,
+                    planner.clone(),
+                    command_consumer,
+                )?;
+                let device_name = format!("{} (AirPlay)", output.name);
+                (
+                    RunningOutput::Receiver { _stream: output },
+                    receiver::ReceiverThread::SAMPLE_RATE,
+                    layout_channels,
+                    device_name,
+                )
+            }
+            (Driving::Device, None) => {
                 let output = OutputThread::start(built.scene, command_consumer)?;
                 let (sample_rate, device_channels) = (output.sample_rate, output.device_channels);
                 let device_name = output.device_name.clone();
@@ -366,10 +388,13 @@ impl Playing {
                     device_name,
                 )
             }
-            Driving::Stepped {
-                sample_rate,
-                block_frames,
-            } => {
+            (
+                Driving::Stepped {
+                    sample_rate,
+                    block_frames,
+                },
+                _,
+            ) => {
                 let output = Box::new(SteppedOutput::new(
                     built.scene,
                     planner.clone(),

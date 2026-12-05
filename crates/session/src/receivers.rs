@@ -1,7 +1,63 @@
 //! The AirPlay and Google Cast receivers on the local network, for a UI to
 //! list: what `atrium_stream` finds, in records Kotlin can hold.
 
+use std::sync::Mutex;
 use std::time::Duration;
+
+use atrium::config::SceneConfig;
+
+/// What the last search found, as the stream crate gives it: what
+/// `output.receiver` chooses from.
+static FOUND: Mutex<Vec<atrium_stream::Receiver>> = Mutex::new(Vec::new());
+
+/// The receiver `wanted` names, by its address as [`NetworkReceiver::address`]
+/// gives it or by part of its name (any case), from the last search; with
+/// none yet, or none of that name, it searches for three seconds first.
+pub(crate) fn find(wanted: &str) -> Result<atrium_stream::Receiver, String> {
+    let named = |found: &[atrium_stream::Receiver]| {
+        let lower = wanted.to_lowercase();
+        found
+            .iter()
+            .find(|receiver| NetworkReceiver::from((*receiver).clone()).address == wanted)
+            .or_else(|| {
+                found
+                    .iter()
+                    .find(|receiver| receiver.name.to_lowercase().contains(&lower))
+            })
+            .cloned()
+    };
+    if let Some(receiver) = named(
+        &FOUND
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    ) {
+        return Ok(receiver);
+    }
+    let found =
+        atrium_stream::receivers(Duration::from_secs(3)).map_err(|error| error.to_string())?;
+    let receiver = named(&found);
+    *FOUND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = found;
+    receiver.ok_or_else(|| format!("no receiver named like `{wanted}` answered"))
+}
+
+/// `config` drawn on two channels, as a network receiver's music input
+/// takes: headphones and stereo as they are, any other layout as a stereo
+/// pair, by a render mode that works on two (VBAP and ambisonics need more
+/// speakers, so they become DBAP).
+pub fn fit_to_stereo(config: &mut SceneConfig) {
+    if matches!(config.speakers.layout.as_str(), "headphones" | "stereo") {
+        return;
+    }
+    config.speakers.layout = "stereo".into();
+    if !matches!(
+        config.speakers.render_mode.as_str(),
+        "world_locked" | "dbap"
+    ) {
+        config.speakers.render_mode = "dbap".into();
+    }
+}
 
 /// The protocol a receiver is reached by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -96,7 +152,7 @@ impl From<atrium_stream::Receiver> for NetworkReceiver {
 
 /// Every receiver that announces itself within `listening_seconds`, AirPlay
 /// before Cast, each by name. It blocks for that long: call it off the UI
-/// thread. Nothing is sent to them.
+/// thread. `Command::OutputReceiver` plays on one of them.
 #[uniffi::export]
 pub fn network_receivers(listening_seconds: f64) -> Result<Vec<NetworkReceiver>, ReceiversError> {
     let seconds = if listening_seconds.is_finite() {
@@ -104,9 +160,12 @@ pub fn network_receivers(listening_seconds: f64) -> Result<Vec<NetworkReceiver>,
     } else {
         3.0
     };
-    atrium_stream::receivers(Duration::from_secs_f64(seconds))
-        .map(|found| found.into_iter().map(NetworkReceiver::from).collect())
-        .map_err(|error| ReceiversError::Network(error.to_string()))
+    let found = atrium_stream::receivers(Duration::from_secs_f64(seconds))
+        .map_err(|error| ReceiversError::Network(error.to_string()))?;
+    *FOUND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = found.clone();
+    Ok(found.into_iter().map(NetworkReceiver::from).collect())
 }
 
 #[cfg(test)]
@@ -135,5 +194,26 @@ mod tests {
         assert!(receiver.asks_to_pair);
         assert_eq!(receiver.address, "192.168.1.3:7000");
         assert_eq!(receiver.reason, "AirPlay music input, two channels");
+    }
+
+    /// A 5.1 room becomes a stereo pair drawn by DBAP; headphones stay.
+    #[test]
+    fn a_receiver_is_sent_two_channels() {
+        let mut room = SceneConfig::empty(atrium::config::SceneKind::Nature);
+        room.speakers.layout = "5.1".into();
+        room.speakers.render_mode = "vbap".into();
+        fit_to_stereo(&mut room);
+        assert_eq!(
+            (
+                room.speakers.layout.as_str(),
+                room.speakers.render_mode.as_str()
+            ),
+            ("stereo", "dbap")
+        );
+        let mut headphones = SceneConfig::empty(atrium::config::SceneKind::Nature);
+        headphones.speakers.layout = "headphones".into();
+        headphones.speakers.render_mode = "hrtf".into();
+        fit_to_stereo(&mut headphones);
+        assert_eq!(headphones.speakers.render_mode, "hrtf");
     }
 }

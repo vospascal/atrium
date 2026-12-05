@@ -165,6 +165,7 @@ fn examples(sound: &str, layer: &str, take: &str) -> Vec<Command> {
         Command::OutputProbe {
             probe: atrium_core::probe::Probe::WHOLE.into(),
         },
+        Command::OutputReceiver { receiver: None },
         Command::AuditionPreset { preset: None },
         Command::AuditionTake {
             sound: sound(),
@@ -262,27 +263,28 @@ fn position(command: &Command) -> usize {
         Command::OutputVolume { .. } => 32,
         Command::OutputCalibration { .. } => 33,
         Command::OutputProbe { .. } => 34,
-        Command::AuditionPreset { .. } => 35,
-        Command::AuditionTake { .. } => 36,
-        Command::LabOpenRecording { .. } => 37,
-        Command::LabGeneratorRun { .. } => 38,
-        Command::LabMarkPassage { .. } => 39,
-        Command::LabPlay { .. } => 40,
-        Command::LabLooping { .. } => 41,
-        Command::LabReplay => 42,
-        Command::LabHear { .. } => 43,
-        Command::LabFaderSet { .. } => 44,
-        Command::LabSettingSet { .. } => 45,
-        Command::LabRunFreely { .. } => 46,
-        Command::LabMatchLevels => 47,
-        Command::LabHoldLevelMatch { .. } => 48,
-        Command::LabPinNote { .. } => 49,
-        Command::LabQuestion { .. } => 50,
-        Command::LabVerdict { .. } => 51,
-        Command::LabSave => 52,
-        Command::LabReopen => 53,
-        Command::EditUndo { .. } => 54,
-        Command::EditRedo { .. } => 55,
+        Command::OutputReceiver { .. } => 35,
+        Command::AuditionPreset { .. } => 36,
+        Command::AuditionTake { .. } => 37,
+        Command::LabOpenRecording { .. } => 38,
+        Command::LabGeneratorRun { .. } => 39,
+        Command::LabMarkPassage { .. } => 40,
+        Command::LabPlay { .. } => 41,
+        Command::LabLooping { .. } => 42,
+        Command::LabReplay => 43,
+        Command::LabHear { .. } => 44,
+        Command::LabFaderSet { .. } => 45,
+        Command::LabSettingSet { .. } => 46,
+        Command::LabRunFreely { .. } => 47,
+        Command::LabMatchLevels => 48,
+        Command::LabHoldLevelMatch { .. } => 49,
+        Command::LabPinNote { .. } => 50,
+        Command::LabQuestion { .. } => 51,
+        Command::LabVerdict { .. } => 52,
+        Command::LabSave => 53,
+        Command::LabReopen => 54,
+        Command::EditUndo { .. } => 55,
+        Command::EditRedo { .. } => 56,
         // Not part of the app's surface: it exists to panic.
         Command::TestPanic { .. } => usize::MAX,
     }
@@ -360,7 +362,7 @@ fn every_command_round_trips_through_json_with_its_own_id() {
     unique.sort();
     unique.dedup();
     assert_eq!(unique.len(), ids.len(), "ids are unique: {ids:?}");
-    assert_eq!(ids.len(), 56);
+    assert_eq!(ids.len(), 57);
 
     assert_eq!(
         serde_json::to_string(&Command::SoundLevel {
@@ -1230,6 +1232,9 @@ fn hostile(command: &Command) -> Vec<Command> {
         Command::ScenePlace { .. } => {
             all.extend(strings(&|text| Command::ScenePlace { place: Some(text) }))
         }
+        Command::OutputReceiver { .. } => all.extend(strings(&|text| Command::OutputReceiver {
+            receiver: Some(text),
+        })),
         Command::SceneWeather { weather } => {
             for &number in &NUMBERS {
                 for field in 0..9 {

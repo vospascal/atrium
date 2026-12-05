@@ -262,6 +262,9 @@ pub(super) fn dispatch(command: Command) -> Dispatch {
         Command::OutputProbe { probe } => {
             Dispatch::of("Probe", Listener, move |engine| engine.output_probe(probe))
         }
+        Command::OutputReceiver { receiver } => Dispatch::of("Receiver", Listener, move |engine| {
+            engine.output_receiver(receiver.as_deref())
+        }),
 
         Command::AuditionPreset { preset } => Dispatch::of("Audition", Listener, move |engine| {
             engine.audition_preset(preset.as_deref())
@@ -448,6 +451,7 @@ pub(super) fn can_run(engine: &Engine, command: &Command) -> Result<(), EngineEr
             output::check_calibration(*full_scale_db_spl)
         }
         Command::OutputProbe { .. } => Ok(()),
+        Command::OutputReceiver { receiver } => engine.check_output_receiver(receiver.as_deref()),
 
         Command::AuditionPreset { preset } => engine.check_audition_preset(preset.as_deref()),
         Command::AuditionTake { sound, take } => engine.check_audition_take(sound, take.as_deref()),

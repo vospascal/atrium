@@ -127,6 +127,10 @@ pub(crate) enum Driving {
 pub(crate) enum RunningOutput {
     /// Held so the stream plays; dropping it stops the audio.
     Device { _stream: OutputThread },
+    /// Held so the receiver plays; dropping it ends the stream.
+    Receiver {
+        _stream: super::receiver::ReceiverThread,
+    },
     Stepped {
         /// Boxed: a scene is large next to the device's handle.
         output: Box<SteppedOutput>,
@@ -137,11 +141,20 @@ pub(crate) enum RunningOutput {
 
 impl Driving {
     /// Build `document` for this way of driving: the planner on its own thread
-    /// beside the device, or held for the stepped output to hand over.
-    pub(crate) fn build(self, document: SceneConfig) -> Result<BuildResult, EngineError> {
-        match self {
-            Self::Device => document.build(),
-            Self::Stepped { .. } => document.build_stepped(),
+    /// beside the device, or held for the output to hand over when the caller
+    /// or a `receiver`'s thread renders it, which takes two channels.
+    pub(crate) fn build(
+        self,
+        mut document: SceneConfig,
+        receiver: Option<&atrium_stream::Receiver>,
+    ) -> Result<BuildResult, EngineError> {
+        match (self, receiver) {
+            (Self::Device, None) => document.build(),
+            (Self::Device, Some(_)) => {
+                crate::receivers::fit_to_stereo(&mut document);
+                document.build_stepped()
+            }
+            (Self::Stepped { .. }, _) => document.build_stepped(),
         }
         .map_err(|error| EngineError::Scene(error.to_string()))
     }
@@ -180,7 +193,7 @@ impl Engine {
     pub fn advance(&self, seconds: f64) -> Vec<f32> {
         let sample_rate = match &*lock(&self.output) {
             RunningOutput::Stepped { sample_rate, .. } => *sample_rate,
-            RunningOutput::Device { .. } => only_stepped(),
+            RunningOutput::Device { .. } | RunningOutput::Receiver { .. } => only_stepped(),
         };
         self.advance_frames((seconds * sample_rate as f64).round() as usize)
     }
@@ -194,7 +207,7 @@ impl Engine {
     pub fn frame_channels(&self) -> usize {
         match &*lock(&self.output) {
             RunningOutput::Stepped { output, .. } => output.channels(),
-            RunningOutput::Device { .. } => only_stepped(),
+            RunningOutput::Device { .. } | RunningOutput::Receiver { .. } => only_stepped(),
         }
     }
 

@@ -98,7 +98,7 @@ Ids, by area: `transport.pause`, `transport.seek`, `transport.play_in_step`; `sc
 `sound.position`, `sound.beam`, `sound.size`, `sound.arc`, `sound.ambient`, `sound.facing`,
 `sound.gap`, `sound.bout`, `take.chance`; `layer.mix`, `layer.place`, `layer.color`;
 `listener.position`, `listener.facing`, `listener.head_tracker`; `output.select`,
-`output.volume`, `output.calibration`, `output.probe`; `audition.preset`, `audition.take`; the lab's `lab.open_recording`,
+`output.volume`, `output.calibration`, `output.probe`, `output.receiver`; `audition.preset`, `audition.take`; the lab's `lab.open_recording`,
 `lab.generator_run`, `lab.mark_passage`, `lab.play`, `lab.looping`, `lab.replay`, `lab.hear`,
 `lab.fader`, `lab.setting`, `lab.run_freely`, `lab.match_levels`, `lab.hold_level_match`,
 `lab.pin_note`, `lab.question`, `lab.verdict`, `lab.save`, `lab.reopen`; and `edit.undo`,
@@ -115,6 +115,16 @@ JVM (a `cdylib` loaded by JNA) and iOS (a `staticlib` linked through cinterop). 
 runs Cargo itself. There is nothing to build here by hand.
 
 ## Decisions that look wrong and are right
+
+- **`output.receiver` builds the scene again, as a new place does, instead of redirecting the
+  sound.** A receiver's music input takes two channels at 44.1 kHz, so the scene is built for
+  that (`fit_to_stereo`: a 5.1 room becomes a stereo pair by DBAP) and rendered by its own
+  thread, a packet at a time, which the stream holds to real time: there is no sound device to
+  pace it. Everything the listener chose carries over as for a new place. A stepped session
+  refuses it (it plays on no device). Receivers are found by the last search, by address or by
+  part of the name; with none found yet, it searches for three seconds first. If the stream
+  stops by itself (the receiver goes away), the thread says so on stderr and the scene goes
+  quiet; nothing tells the app yet.
 
 - **`output.calibration` takes the device's full scale, not a gain, and its gain comes after
   the output tap.** A scene is calibrated against its own full scale (114 dB SPL for most, 100

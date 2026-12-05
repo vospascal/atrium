@@ -783,6 +783,45 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
     /** The AirPlay and Google Cast receivers on the network, found when Settings asks; no scene needs to play. */
     val receivers = atrium.app.player.ReceiverSearch()
 
+    /** The receiver the playing scene was sent to, with the engine it was sent from: a new scene plays here again. */
+    private var sentTo by mutableStateOf<Pair<Engine, String>?>(null)
+
+    /** The address of the receiver the scene plays on, or null when it plays on this device. */
+    val playingOn: String? get() = sentTo?.takeIf { it.first === engine }?.second
+
+    /** The receiver being switched to, or "" for this device, while the switch is under way. */
+    var switchingTo by mutableStateOf<String?>(null)
+        private set
+
+    /** Why the last switch of receiver failed; null when it did not. */
+    var receiverFailure by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Play the scene on the receiver at [address] (as the receiver list gives it) instead of this device, or
+     * with null here again. The engine pairs with the receiver and builds the scene again in stereo, which
+     * takes a moment, so this runs off the UI thread. The receiver's own volume is left as it is.
+     */
+    fun playOn(address: String?) {
+        val running = engine ?: return
+        if (address == playingOn || switchingTo != null) return
+        switchingTo = address ?: ""
+        building.launch {
+            receiverFailure = try {
+                running.execute(Command.OutputReceiver(address))
+                sentTo = address?.let { running to it }
+                null
+            } catch (failure: EngineException) {
+                failure.message
+            }
+            switchingTo = null
+            if (engine !== running) return@launch
+            refresh(running)
+            outputs = running.outputs()
+            followCalibration()
+        }
+    }
+
     /** Say this device plays full scale at [fullScaleDbSpl] dB SPL, or with null take the calibration away. */
     fun chooseCalibration(fullScaleDbSpl: Float?) {
         calibration = fullScaleDbSpl

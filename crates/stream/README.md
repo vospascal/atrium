@@ -1,10 +1,14 @@
 # atrium-stream
 
 Atrium's sound to receivers on the network, AirPlay and Google Cast, whichever device is
-behind them: a receiver, a speaker, a TV box. Built so far: **finding receivers** and deciding,
-from what each announces, **which channel layouts it can be sent** (5.1, 4.1 or 2.0).
-`atrium-cli receivers` and the app's Settings → Receivers list them (the session crate's
-`network_receivers`). Nothing is sent yet.
+behind them: a receiver, a speaker, a TV box. Built so far:
+
+- **Finding receivers** and deciding, from what each announces, **which channel layouts it can
+  be sent** (5.1, 4.1 or 2.0). `atrium-cli receivers` and the app's Settings → Receivers list
+  them (the session crate's `network_receivers`).
+- **Stereo to an AirPlay 2 receiver** (`Stream`): `atrium-cli play <scene> --receiver denon`
+  (Ctrl+C ends it with a goodbye to the receiver), and from the app, Settings → Receivers →
+  Play here (the session's `output.receiver`). First heard on a Denon AVR-X2800H on 2026-12-05.
 
 ```text
 src/
@@ -14,12 +18,20 @@ src/
   browse.rs        listening to the network (mdns-sd): the one impure part
   airplay.rs       AirPlay receivers from `_airplay._tcp` and `_raop._tcp`
   cast.rs          Cast receivers from `_googlecast._tcp`
+  sender/          stereo to an AirPlay 2 receiver, private behind `Stream`
+    mod.rs         the steps in order: pair, SETUP session, SETUP stream, RECORD, packets
+    pairing.rs     transient pair-setup (SRP-6a, SHA-512, PIN 3939), TLV8
+    secure.rs      the encrypted control connection, sealed audio packets
+    plist.rs       binary property lists, as far as the set-up needs
+    alac.rs        Apple Lossless frames, uncompressed
+    rtsp.rs        requests and replies on the control connection
+    packets.rs     audio header, sync packet, timing answer
 ```
 
 ## The plan
 
-1. **Find receivers and their layouts** (this).
-2. Stereo to Cast, then to AirPlay's music input, checked on a real receiver.
+1. **Find receivers and their layouts.** Done.
+2. Stereo to AirPlay's music input (done, heard on the Denon), then to Cast.
 3. A Dolby Digital (AC-3) encoder of our own, from the public ATSC A/52 specification: one
    encoder for 2.0, 4.1 (2/2 + LFE) and 5.1 (3/2 + LFE). No FFmpeg, no GPL or LGPL.
 4. 4.1 and 5.1 to video inputs: the stream served from Atrium, fetched and played by the box,
@@ -56,7 +68,29 @@ src/
   `_airplay._tcp` and `_raop._tcp` (`<MAC>@<name>`); they are matched by MAC address. A speaker
   that announces only `_raop._tcp` is still found.
 
+- **AirPlay 2, not AirPlay 1, although AirPlay 1 is a quarter of the work.** The Denon
+  refuses AirPlay 1's SETUP with 403. After transient pairing it still refuses it, with 520.
+  It takes only AirPlay 2's binary-plist SETUP. A Python probe found this in five steps.
+- **Apple Lossless, uncompressed, not plain PCM.** The Denon accepts PCM in SETUP
+  (`ct` 1) and then plays ticks; plain samples in either byte order gave silence or ticks. The
+  same samples in an uncompressed ALAC frame played the blackbird. It costs bandwidth
+  (1.4 Mbit/s), not quality, and needs no encoder. Getting it wrong cost two listening rounds:
+  `audioFormat` bit 18 is ALAC 44.1 kHz 16-bit stereo, not PCM.
+- **The receiver's volume is never set.** The first probes set it, and the owner's level of
+  50 was lost. Atrium's level is set by Atrium (`--full-scale`), the room's by its owner.
+- **The user agent is an AirPlay sender's (`AirPlay/381.13`).** It is what the set-up the Denon
+  accepted sent; receivers may judge a sender by it. The session SETUP's `ekey` and `eiv` are
+  random and unused with `et` 0, kept because that set-up is the one heard.
+- **Every stream pairs afresh, and nothing is stored.** Transient pairing needs no PIN from the
+  user and leaves nothing on the receiver.
+- **Binary plists are written here.** The set-up uses six kinds of value; the format is a page.
+  Encryption is not: it is RustCrypto's (`chacha20poly1305`, `hkdf`, `sha2`), with
+  `num-bigint` for SRP.
+
 ## Known gaps
+
+- **Only the Denon has been tried.** A receiver that wants a PIN (HomeKit pairing kept with a
+  device) or PTP timing instead of NTP is not handled; its refusal is the error.
 
 - **The iPhone.** iOS lets an app listen to multicast itself only with Apple's multicast
   entitlement, which Apple grants on request. Without it, the iPhone app has to browse through

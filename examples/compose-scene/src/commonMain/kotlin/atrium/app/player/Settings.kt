@@ -78,7 +78,12 @@ internal fun Settings(session: Session, look: Look, control: AgentControl?, onEd
         }
 
         Section("Receivers")
-        ReceiverList(session.receivers)
+        ReceiverList(
+            session.receivers,
+            session.engine?.let {
+                ReceiverSending(session.playingOn, session.switchingTo, session.receiverFailure, session::playOn)
+            },
+        )
 
         if (session.engine == null) {
             Spacer(Modifier.height(28.dp))

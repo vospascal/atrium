@@ -1,5 +1,6 @@
 package atrium.app.control
 
+import atrium.engine.Command
 import atrium.engine.NetworkReceiver
 import atrium.engine.ReceiverLayout
 import atrium.engine.ReceiverProtocol
@@ -60,9 +61,27 @@ class ReceiversTest {
         val nodes = fixture.until { nodes -> nodes.count { it.role == "receiver" } == 2 }
         val texts = nodes.map { it.name }
         assertTrue("AirPlay · Denon AVR-X2800H · 192.168.1.3:7000" in texts, "$texts")
-        assertTrue("2.0 — AirPlay music input, two channels. Asks to pair first." in texts, "$texts")
+        assertTrue("2.0 — AirPlay music input, two channels. Pairs by AirPlay 2 when sent to, with no PIN." in texts, "$texts")
         assertTrue("5.1, 4.1, 2.0 — AirPlay video input: a Dolby stream, passed on over HDMI" in texts, "$texts")
         assertTrue(nodes.any { it.name == "Look again" })
+    }
+
+    private fun AppFixture.receiverCommands() = engine.calls.map { it.first }.filterIsInstance<Command.OutputReceiver>()
+
+    /** "Play here" sends the scene to that receiver by its address; "Play on this device" brings it back. */
+    @Test
+    fun aSceneIsSentToAReceiverAndBroughtBack() = inSettings({ listOf(denon, appleTv) }) { fixture ->
+        fixture.press("Look for receivers")
+        fixture.until { nodes -> nodes.count { it.name == "Play here" } == 2 }
+        fixture.press("Play here")
+        fixture.until { nodes -> nodes.any { it.name == "Playing here, in stereo" && it.state.selected == true } }
+        assertEquals("192.168.1.3:7000", fixture.receiverCommands().single().receiver)
+        assertEquals("192.168.1.3:7000", fixture.app.session.playingOn)
+
+        fixture.press("Play on this device")
+        fixture.until { nodes -> nodes.none { it.name == "Playing here, in stereo" } }
+        assertEquals(null, fixture.receiverCommands().last().receiver)
+        assertEquals(null, fixture.app.session.playingOn)
     }
 
     @Test

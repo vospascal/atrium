@@ -92,6 +92,36 @@ impl Engine {
         }
     }
 
+    /// Play on the receiver `receiver` names instead of the sound device, or
+    /// with `None` on the device again: the scene is built again for that
+    /// output, as for a new place, and plays on from the same moment.
+    pub(super) fn output_receiver(&self, receiver: Option<&str>) -> Result<(), EngineError> {
+        let chosen = receiver
+            .map(crate::receivers::find)
+            .transpose()
+            .map_err(EngineError::Audio)?;
+        let mut edits = lock(&self.edits);
+        let mut scene = lock(&self.scene);
+        let earlier = std::mem::replace(&mut *lock(&self.receiver), chosen);
+        let document = scene.document.clone();
+        self.play_place(&mut edits, &mut scene, document)
+            .inspect_err(|_| *lock(&self.receiver) = earlier)
+    }
+
+    /// Whether `output.receiver` can run: a session the caller steps has no
+    /// output to hand to a receiver, and a name is not empty.
+    pub(super) fn check_output_receiver(&self, receiver: Option<&str>) -> Result<(), EngineError> {
+        if receiver.is_some() && self.is_stepped() {
+            return Err(EngineError::Audio(
+                "a stepped session plays on no device, so not on a receiver either".into(),
+            ));
+        }
+        if receiver.is_some_and(|name| name.trim().is_empty()) {
+            return Err(EngineError::Audio("name the receiver to play on".into()));
+        }
+        Ok(())
+    }
+
     /// Let only the parts of the render `probe` names reach the output, to
     /// listen to one at a time: the direct sound, the reflections, the late
     /// reverb or the ambient sounds, with single effects of the air and the

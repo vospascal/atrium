@@ -16,6 +16,9 @@ atrium-core = { path = "../core" }
 atrium-session = { path = "../session" }
 # `receivers`: the AirPlay and Cast receivers on the network.
 atrium-stream = { path = "../stream" }
+# MIT OR Apache-2.0: `play --receiver` ends its stream on Ctrl+C, so the
+# receiver is told goodbye.
+ctrlc = "3"
 # The terminal dashboard of `play --ui`.
 atrium-tui = { path = "../tui", optional = true }
 # What `play --profile` records its spans with (the engine's spans are in

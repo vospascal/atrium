@@ -35,7 +35,8 @@ impl Engine {
         // have been; the scene file keeps whatever it said of it.
         let mut seeded = document.clone();
         seeded.seed = Some(earlier.seed());
-        let mut built = self.driving.build(seeded)?;
+        let receiver = lock(&self.receiver).clone();
+        let mut built = self.driving.build(seeded, receiver.as_ref())?;
         built.planner.carry_on_from(&earlier);
 
         // Mutes are kept by id, and a sound may take another voice now.
@@ -59,7 +60,8 @@ impl Engine {
             built.scene.pause_gain = 0.0;
         }
 
-        let mut playing = Playing::start(built, &document, &first, self.driving)?;
+        let mut playing =
+            Playing::start(built, &document, &first, self.driving, receiver.as_ref())?;
         // The listener's output, if this device still plays it.
         let output = scene
             .output
@@ -78,7 +80,9 @@ impl Engine {
         *lock(&self.sounds) = playing.sounds;
         *lock(&self.planner) = playing.planner;
         self.placement.set(playing.listener);
-        // Dropping the old stream stops it, now that the new one plays.
+        // Dropping the old stream stops it, now that the new one plays: the
+        // old one stays until then, so a failed start changes nothing. A
+        // receiver's stream ends with a goodbye to the receiver.
         drop(std::mem::replace(&mut *lock(&self.output), playing.output));
         scene.description = playing.description;
         scene.layer_voices = playing.layer_voices;

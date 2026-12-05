@@ -9,3 +9,12 @@ description = "Atrium's sound to network receivers (AirPlay, Google Cast): which
 # Apache-2.0 OR MIT: browsing the local network's DNS-SD announcements.
 mdns-sd = "0.22"
 serde = { version = "1", features = ["derive"] }
+# Apache-2.0 OR MIT (RustCrypto): AirPlay 2's pairing (SRP over SHA-512),
+# the keys from it (HKDF), and the encrypted connection and audio.
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+# Apache-2.0 OR MIT: the pairing's 3072-bit arithmetic.
+num-bigint = "0.4"
+# Apache-2.0 OR MIT: keys and nonces from the system's randomness.
+getrandom = "0.3"

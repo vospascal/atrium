@@ -32,7 +32,7 @@ internal const val ReceiverListening = 3.0
 /**
  * The AirPlay and Google Cast receivers last found on the local network. A search listens for
  * [ReceiverListening] seconds off the UI thread; [find] is what listens, which a test replaces.
- * Nothing is sent to a receiver yet: this says which there are and what each can be sent.
+ * Sending is the session's (`Session.playOn`): this says which there are and what each can be sent.
  */
 @Stable
 internal class ReceiverSearch(var find: (Double) -> List<NetworkReceiver> = { networkReceivers(it) }) {
@@ -73,9 +73,20 @@ private val ReceiverProtocol.label: String
         ReceiverProtocol.CAST -> "Google Cast"
     }
 
-/** Settings' list of receivers on the network, with a button that looks again. */
+/**
+ * Where the scene can be sent, for [ReceiverList]: null with no scene playing. [playingOn] is the address it
+ * plays on, null for this device; [switchingTo] the one it is being switched to ("" for this device).
+ */
+internal class ReceiverSending(
+    val playingOn: String?,
+    val switchingTo: String?,
+    val failure: String?,
+    val playOn: (String?) -> Unit,
+)
+
+/** Settings' list of receivers on the network, with a button that looks again, and with [sending] one that plays on each. */
 @Composable
-internal fun ReceiverList(search: ReceiverSearch) {
+internal fun ReceiverList(search: ReceiverSearch, sending: ReceiverSending?) {
     val scope = rememberCoroutineScope()
     val muted = AtriumTokens.current.textMuted
     Chip(if (search.searching) "Looking…" else if (search.found == null) "Look for receivers" else "Look again", selected = false) {
@@ -98,14 +109,21 @@ internal fun ReceiverList(search: ReceiverSearch) {
             muted,
         )
         else -> {
-            found.forEach { receiver -> ReceiverRow(receiver) }
-            PaperText("Sending to a receiver comes next.", AtriumType.Caption, muted)
+            found.forEach { receiver -> ReceiverRow(receiver, sending) }
+            when {
+                sending == null -> PaperText("Play a scene to send it to a receiver.", AtriumType.Caption, muted)
+                sending.playingOn != null -> Chip(
+                    if (sending.switchingTo == "") "Coming back…" else "Play on this device",
+                    selected = false,
+                ) { sending.playOn(null) }
+            }
+            sending?.failure?.let { PaperText(it, AtriumType.Caption, muted) }
         }
     }
 }
 
 @Composable
-private fun ReceiverRow(receiver: NetworkReceiver) {
+private fun ReceiverRow(receiver: NetworkReceiver, sending: ReceiverSending?) {
     val muted = AtriumTokens.current.textMuted
     Column(Modifier.padding(bottom = 14.dp).node(id = "receiver." + receiver.address, name = receiver.name, kind = "receiver")) {
         PaperText(receiver.name, AtriumType.BodyLarge, weight = FontWeight.SemiBold)
@@ -116,9 +134,22 @@ private fun ReceiverRow(receiver: NetworkReceiver) {
         )
         PaperText(
             receiver.layouts.joinToString(", ") { it.label } + " — " + receiver.reason +
-                if (receiver.asksToPair) ". Asks to pair first." else "",
+                if (receiver.asksToPair) ". Pairs by AirPlay 2 when sent to, with no PIN." else "",
             AtriumType.Caption,
             muted,
         )
+        // Sending to Google Cast is not built yet.
+        if (sending != null && receiver.protocol == ReceiverProtocol.AIR_PLAY) {
+            Spacer(Modifier.height(6.dp))
+            val here = sending.playingOn == receiver.address
+            Chip(
+                when {
+                    sending.switchingTo == receiver.address -> "Connecting…"
+                    here -> "Playing here, in stereo"
+                    else -> "Play here"
+                },
+                selected = here,
+            ) { sending.playOn(receiver.address) }
+        }
     }
 }

@@ -14,6 +14,9 @@ is scenes/default.yaml when none is named. The options may come before or after 
                           computer's volume at its top (about 80 for a laptop's speakers, 100
                           for headphones): the scene is raised so each sound is heard at its
                           real level, and held under full scale where the device cannot play it
+  --receiver <name>       play on an AirPlay receiver on the network instead of this device, in
+                          stereo (`atrium-cli receivers` lists them; part of the name is enough).
+                          Its own volume is left where it is
   --ui                    a terminal dashboard of the output's channels and sources
   --profile <mode>        time the audio render's spans: fmt (in the terminal), perfetto
                           (trace.pftrace) or flame (tracing.folded); needs a build with
@@ -31,6 +34,7 @@ pub(super) struct Arguments {
     pub(super) headphones: bool,
     pub(super) head_tracker: Option<atrium_session::HeadTracker>,
     pub(super) full_scale_db_spl: Option<f32>,
+    pub(super) receiver: Option<String>,
     pub(super) dashboard: bool,
     pub(super) profile: Option<String>,
     pub(super) control: Option<Control>,
@@ -52,6 +56,7 @@ pub(super) fn parse(arguments: &[String]) -> Result<Arguments, String> {
     let mut headphones = false;
     let mut head_tracker = None;
     let mut full_scale_db_spl = None;
+    let mut receiver = None;
     let mut dashboard = false;
     let mut profile = None;
     let mut port = None;
@@ -93,6 +98,7 @@ pub(super) fn parse(arguments: &[String]) -> Result<Arguments, String> {
                     format!("--full-scale takes a level in dB SPL, such as 80, not `{text}`")
                 })?);
             }
+            "--receiver" => receiver = Some(value("--receiver")?),
             "--profile" => profile = Some(value("--profile")?),
             "--control" => {
                 let text = value("--control")?;
@@ -119,6 +125,7 @@ pub(super) fn parse(arguments: &[String]) -> Result<Arguments, String> {
         headphones,
         head_tracker,
         full_scale_db_spl,
+        receiver,
         dashboard,
         profile,
         control: port.map(|port| Control {
@@ -186,6 +193,9 @@ mod tests {
             Some(80.0)
         );
         assert!(read(&["--full-scale=loud"]).is_err());
+        let to_denon = read(&["--receiver", "denon"]).expect("reads");
+        assert_eq!(to_denon.receiver.as_deref(), Some("denon"));
+        assert_eq!(defaults.receiver, None);
     }
 
     #[test]
