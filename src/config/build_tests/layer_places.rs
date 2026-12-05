@@ -157,22 +157,22 @@ fn a_seventeenth_placed_layer_is_refused_by_name() {
 }
 
 /// What a scene cannot have is refused with the sound and the layer as the
-/// file writes them: a place on a layer of the river, whose layers meet in
-/// its output filters and cannot be told apart; a colour that is not
+/// file writes them: a place on a layer of rain v2, whose layers meet in
+/// its output filter and cannot be told apart; a colour that is not
 /// `#rrggbb`; a layer the sound does not have.
 #[test]
 fn a_layer_that_cannot_be_as_written_is_refused_by_name() {
-    let river = scene_with(
-        "  river:
+    let rain = scene_with(
+        "  rain:
     sound:
-      preset: sources/water/river.yaml
-      layers: { spray: { place: [1.0, 0.0, 0.0] } }
+      preset: sources/weather/synth-rain-v2.yaml
+      layers: { drops: { place: [1.0, 0.0, 0.0] } }
     place: [0.0, 4.0, 0.0]
 ",
     );
     assert_eq!(
-        refusal(river),
-        "sound `river` layer `spray` has a place, but its layers cannot be placed apart yet"
+        refusal(rain),
+        "sound `rain` layer `drops` has a place, but its layers cannot be placed apart yet"
     );
     assert_eq!(
         refusal(scene_with(&recipe("pad", "{ pings: { color: blue } }"))),

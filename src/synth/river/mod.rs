@@ -14,7 +14,7 @@ mod driver;
 mod events;
 
 use atrium_core::commands::SynthParam;
-use atrium_core::layers::LayerMix;
+use atrium_core::layers::{LayerMix, MOST_LAYERS};
 use atrium_core::source::{EmitterKind, SoundSource};
 
 use crate::audio::filters::Biquad;
@@ -24,6 +24,8 @@ use super::noise::{white_noise_density_scale, OnePoleHP, OnePoleLP, PinkNoiseFul
 use driver::RiverDriver;
 
 const RING_SIZE: usize = 8192;
+/// Its layers: body, current, spray, and bubbles and splashes.
+const LAYERS: usize = 4;
 const RING_MASK: usize = RING_SIZE - 1;
 
 /// A located segment of moving water. The scene wrapper supplies spread,
@@ -49,11 +51,12 @@ pub struct RiverSource {
     ring: Box<[f32; RING_SIZE]>,
     ring_idx: usize,
 
-    output_hp: OnePoleHP,
-    output_lp: OnePoleLP,
-    body_ridge: Biquad,
-    babble_ridge: Biquad,
-    high_shelf: Biquad,
+    /// The filters over the whole, one copy per layer, so each layer can be
+    /// handed over on its own and still sound as it does in the whole: the
+    /// chain is linear, so the four filtered layers add up to the chain over
+    /// their sum (to the float's rounding). Used for the whole too, so
+    /// placing a layer apart mid-play switches no filter state.
+    outputs: [OutputChain; LAYERS],
 
     /// Instantaneous water-flow speed bounds in metres/second.
     pub min_flow_speed: f32,
@@ -101,11 +104,7 @@ impl RiverSource {
             bubble_threshold: 1.0,
             ring: Box::new([0.0; RING_SIZE]),
             ring_idx: 0,
-            output_hp: OnePoleHP::new(90.0, 48_000.0),
-            output_lp: OnePoleLP::new(12_000.0, 48_000.0),
-            body_ridge: Biquad::unity(),
-            babble_ridge: Biquad::unity(),
-            high_shelf: Biquad::unity(),
+            outputs: std::array::from_fn(|_| OutputChain::new()),
             min_flow_speed,
             max_flow_speed,
             eddy_depth: 0.65,
@@ -153,32 +152,22 @@ impl RiverSource {
         self.spray_hp.set_cutoff(1_800.0, sample_rate);
         self.spray_lp
             .set_cutoff(6_500.0_f32.min(nyquist_guard), sample_rate);
-        self.output_hp.set_cutoff(90.0, sample_rate);
-        self.output_lp
-            .set_cutoff(12_000.0_f32.min(nyquist_guard), sample_rate);
-
-        // The creek reference is concentrated from roughly 500-1600 Hz and
-        // falls steeply above 4 kHz. The resonant ridges leave room for bubble
-        // events to define the material instead of a flat broadband wash.
-        self.body_ridge.set_peak(650.0, 1.0, 0.75, sample_rate);
-        self.babble_ridge.set_peak(1_450.0, 4.0, 0.75, sample_rate);
-        self.high_shelf.set_high_shelf(4_000.0, -5.5, sample_rate);
+        for output in &mut self.outputs {
+            output.retune(sample_rate);
+        }
         self.white_noise_scale = white_noise_density_scale(sample_rate);
     }
-}
 
-impl SoundSource for RiverSource {
-    fn next_sample(&mut self, sample_rate: f32) -> f32 {
-        self.next_mixed(sample_rate, &mut LayerMix::untouched())
-    }
-
-    /// Four layers, in this order: body, current, spray, and bubbles and splashes (which share one buffer). The first three share a gain after their sum; the output filters act on the whole.
-    fn layer_count(&self) -> usize {
-        4
-    }
-
+    /// Its next sample's layers, one by one, into the first [`LAYERS`] of
+    /// `stems`: each weighed by `mix`, the flowing three times their shared
+    /// gain, through the layer's own output filters, times the master gain.
     #[inline]
-    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+    fn next_layers(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) {
         if self.sample_rate_cached != sample_rate {
             self.sample_rate_cached = sample_rate;
             self.retune(sample_rate);
@@ -188,7 +177,8 @@ impl SoundSource for RiverSource {
             .driver
             .next(sample_rate, self.min_flow_speed, self.max_flow_speed);
         if state.speed_m_s <= 0.0 && self.max_flow_speed <= 0.0 {
-            return 0.0;
+            stems[..LAYERS].fill(0.0);
+            return;
         }
 
         let flow_norm = (state.speed_m_s / 1.2).sqrt().clamp(0.0, 2.2);
@@ -218,16 +208,12 @@ impl SoundSource for RiverSource {
                 .process(self.spray_rng.next_bipolar() * self.white_noise_scale),
         );
 
-        let continuous = mix.sum(
-            0,
-            &[
-                self.body_gain * body * body_envelope,
-                self.current_gain * current * current_motion,
-                self.spray_gain * spray * spray_motion,
-            ],
-        ) * shared
-            * activity
-            * (0.72 + 0.28 * flow_norm);
+        let flowing_gain = shared * activity * (0.72 + 0.28 * flow_norm);
+        let flowing = [
+            self.body_gain * body * body_envelope,
+            self.current_gain * current * current_motion,
+            self.spray_gain * spray * spray_motion,
+        ];
 
         let bubble_rate = self.bubble_activity.max(0.0)
             * (85.0 + 155.0 * flow_norm)
@@ -258,11 +244,93 @@ impl SoundSource for RiverSource {
         self.ring[self.ring_idx] = 0.0;
         self.ring_idx = (self.ring_idx + 1) & RING_MASK;
 
-        let output = self.output_hp.process(continuous + mix.sum(3, &[events]));
+        mix.weigh(0, &[flowing[0], flowing[1], flowing[2], events], stems);
+        for (layer, (stem, output)) in stems.iter_mut().zip(&mut self.outputs).enumerate() {
+            let gain = if layer < 3 { flowing_gain } else { 1.0 };
+            *stem = output.process(*stem * gain) * self.master_gain;
+        }
+    }
+}
+
+/// The filters over the river's whole: a high-pass at 90 Hz, two resonant
+/// ridges, a high shelf and a low-pass at 12 kHz.
+#[derive(Clone)]
+struct OutputChain {
+    high_pass: OnePoleHP,
+    body_ridge: Biquad,
+    babble_ridge: Biquad,
+    high_shelf: Biquad,
+    low_pass: OnePoleLP,
+}
+
+impl OutputChain {
+    fn new() -> Self {
+        Self {
+            high_pass: OnePoleHP::new(90.0, 48_000.0),
+            body_ridge: Biquad::unity(),
+            babble_ridge: Biquad::unity(),
+            high_shelf: Biquad::unity(),
+            low_pass: OnePoleLP::new(12_000.0, 48_000.0),
+        }
+    }
+
+    fn retune(&mut self, sample_rate: f32) {
+        let nyquist_guard = sample_rate * 0.45;
+        self.high_pass.set_cutoff(90.0, sample_rate);
+        self.low_pass
+            .set_cutoff(12_000.0_f32.min(nyquist_guard), sample_rate);
+        // The creek reference is concentrated from roughly 500-1600 Hz and
+        // falls steeply above 4 kHz. The resonant ridges leave room for bubble
+        // events to define the material instead of a flat broadband wash.
+        self.body_ridge.set_peak(650.0, 1.0, 0.75, sample_rate);
+        self.babble_ridge.set_peak(1_450.0, 4.0, 0.75, sample_rate);
+        self.high_shelf.set_high_shelf(4_000.0, -5.5, sample_rate);
+    }
+
+    #[inline]
+    fn process(&mut self, input: f32) -> f32 {
+        let output = self.high_pass.process(input);
         let output = self.body_ridge.process(output);
         let output = self.babble_ridge.process(output);
         let output = self.high_shelf.process(output);
-        self.output_lp.process(output) * self.master_gain
+        self.low_pass.process(output)
+    }
+}
+
+impl SoundSource for RiverSource {
+    fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        self.next_mixed(sample_rate, &mut LayerMix::untouched())
+    }
+
+    /// Four layers, in this order: body, current, spray, and bubbles and splashes (which share one buffer). The first three share a gain; each layer has its own copy of the output filters.
+    fn layer_count(&self) -> usize {
+        LAYERS
+    }
+
+    #[inline]
+    fn next_mixed(&mut self, sample_rate: f32, mix: &mut LayerMix) -> f32 {
+        let mut stems = [0.0f32; MOST_LAYERS];
+        self.next_layers(sample_rate, mix, &mut stems);
+        stems[..LAYERS].iter().sum()
+    }
+
+    /// The flowing layers meet only in gains and in the output filters, of
+    /// which each layer has its own copy.
+    fn layers_separable(&self) -> bool {
+        true
+    }
+
+    /// Each layer weighed, the flowing three times their shared gain, each
+    /// through its own copy of the output filters and times the master gain:
+    /// added up, `next_mixed`.
+    fn next_stems(
+        &mut self,
+        sample_rate: f32,
+        mix: &mut LayerMix,
+        stems: &mut [f32; MOST_LAYERS],
+    ) -> bool {
+        self.next_layers(sample_rate, mix, stems);
+        true
     }
 
     fn position(&self) -> Vec3 {

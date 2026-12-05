@@ -364,10 +364,18 @@ fn output_ridges_and_shelf_have_the_gains_the_call_sites_pass() {
     for sample_rate in SAMPLE_RATES {
         let mut river = RiverSource::new(Vec3::ZERO, 0.5, 0.5, 1);
         river.retune(sample_rate);
-        let body = sine_gain_db(sample_rate, 650.0, |x| river.body_ridge.process(x));
-        let babble = sine_gain_db(sample_rate, 1_450.0, |x| river.babble_ridge.process(x));
-        let shelf = sine_gain_db(sample_rate, 12_000.0, |x| river.high_shelf.process(x));
-        let well_below = sine_gain_db(sample_rate, 60.0, |x| river.high_shelf.process(x));
+        let body = sine_gain_db(sample_rate, 650.0, |x| {
+            river.outputs[0].body_ridge.process(x)
+        });
+        let babble = sine_gain_db(sample_rate, 1_450.0, |x| {
+            river.outputs[0].babble_ridge.process(x)
+        });
+        let shelf = sine_gain_db(sample_rate, 12_000.0, |x| {
+            river.outputs[0].high_shelf.process(x)
+        });
+        let well_below = sine_gain_db(sample_rate, 60.0, |x| {
+            river.outputs[0].high_shelf.process(x)
+        });
         assert!(
             (body - 1.0).abs() < 0.15,
             "{sample_rate}: body ridge {body:.2} dB"

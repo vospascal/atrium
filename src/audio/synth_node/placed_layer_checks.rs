@@ -95,14 +95,9 @@ fn with_nothing_placed_it_plays_the_same_bits() {
         untouched.signal().unwrap().relative_rms.to_bits()
     );
 
-    use crate::synth::river::RiverSource;
-    let river = || {
-        SynthNode::new(
-            Box::new(RiverSource::new(Vec3::ZERO, 0.8, 0.8, 3)),
-            Vec3::ZERO,
-        )
-    };
-    let (mut untouched, mut asked) = (river(), river());
+    use crate::synth::rain_v2::RainSourceV2;
+    let rain = || SynthNode::new(Box::new(RainSourceV2::new(Vec3::ZERO, 0.5, 3)), Vec3::ZERO);
+    let (mut untouched, mut asked) = (rain(), rain());
     assert!(!asked.layers_separable());
     asked.set_layer_place(0, pings_at(Vec3::new(1.0, 0.0, 0.0)));
     assert_eq!(asked.layer_place(0), None);

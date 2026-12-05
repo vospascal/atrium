@@ -346,10 +346,10 @@ fn a_binaural_beats_layers_are_its_ears() {
 }
 
 /// The layered generators that hand their layers over one by one
-/// (`SoundSource::next_stems`): those whose layers meet in gains only. Rain
-/// v2 and the river are not among them: a filter runs over the sum of their
-/// layers.
-pub(super) const SEPARABLE: [&str; 9] = [
+/// (`SoundSource::next_stems`): those whose layers meet in gains only, and
+/// the river, which runs a copy of its output filters per layer. Rain v2 is
+/// not among them: a filter runs over the sum of its layers.
+pub(super) const SEPARABLE: [&str; 10] = [
     "focus tone",
     "soft wind",
     "field wind",
@@ -359,6 +359,7 @@ pub(super) const SEPARABLE: [&str; 9] = [
     "waves",
     "orange noise",
     "wisp",
+    "river",
 ];
 
 /// Layers silent at a separable generator's default settings over its first
@@ -484,7 +485,7 @@ fn switching_to_stems_while_playing_continues_the_sound() {
 
 /// `layers_separable` is true for exactly the generators whose `next_stems`
 /// hands their layers over, and false, with `next_stems` writing nothing,
-/// for every other: rain v2 and the river (a filter over their sum),
+/// for every other: rain v2 (a filter over its sum),
 /// thunder (one stream), and a noise colour with one layer. So neither side
 /// can be forgotten when a generator is added.
 #[test]
@@ -518,7 +519,5 @@ fn separable_is_exactly_the_generators_with_stems() {
             assert!(stems.iter().all(|stem| stem.is_nan()), "{name} wrote stems");
         }
     }
-    for name in ["rain v2", "river"] {
-        assert!(!SEPARABLE.contains(&name));
-    }
+    assert!(!SEPARABLE.contains(&"rain v2"));
 }
