@@ -25,10 +25,12 @@ use std::sync::Arc;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
+use crate::pipeline::renderers::binaural::bass_extension::extend_bass;
 use crate::pipeline::renderers::binaural::minimum_phase::{minimum_phase_spectrum, to_time};
 
 pub(super) struct MinimumPhase {
     size: usize,
+    bin_hz: f64,
     forward: Arc<dyn RealToComplex<f64>>,
     inverse: Arc<dyn ComplexToReal<f64>>,
     time: Vec<f64>,
@@ -38,14 +40,16 @@ pub(super) struct MinimumPhase {
 impl MinimumPhase {
     /// Tools for responses up to `response_length` samples long. The
     /// transform is many times the response so that the cepstrum, which is
-    /// longer than the response, does not wrap round onto itself.
-    pub(super) fn new(response_length: usize) -> Self {
+    /// longer than the response, does not wrap round onto itself. Responses
+    /// are at `sample_rate`.
+    pub(super) fn new(response_length: usize, sample_rate: f32) -> Self {
         let size = (16 * response_length).next_power_of_two();
         let mut planner = RealFftPlanner::<f64>::new();
         let forward = planner.plan_fft_forward(size);
         let inverse = planner.plan_fft_inverse(size);
         Self {
             size,
+            bin_hz: sample_rate as f64 / size as f64,
             time: forward.make_input_vec(),
             spectrum: forward.make_output_vec(),
             forward,
@@ -53,9 +57,10 @@ impl MinimumPhase {
         }
     }
 
-    /// `response`'s minimum-phase version, starting at its first sample, into
-    /// `minimum` (as long as `response`), and the delay in samples at which it
-    /// lines up with `response`.
+    /// `response`'s minimum-phase version, its bass extended
+    /// (`bass_extension`), starting at its first sample, into `minimum` (as
+    /// long as `response`), and the delay in samples at which it lines up
+    /// with `response`.
     pub(super) fn split(&mut self, response: &[f32], minimum: &mut [f32]) -> f32 {
         self.time.fill(0.0);
         for (slot, value) in self.time.iter_mut().zip(response) {
@@ -64,7 +69,8 @@ impl MinimumPhase {
         self.forward
             .process(&mut self.time, &mut self.spectrum)
             .expect("forward transform of an HRIR");
-        let power: Vec<f64> = self.spectrum.iter().map(|bin| bin.norm_sqr()).collect();
+        let mut power: Vec<f64> = self.spectrum.iter().map(|bin| bin.norm_sqr()).collect();
+        extend_bass(&mut power, self.bin_hz);
         let minimum_spectrum = minimum_phase_spectrum(&power, self.size);
 
         // Their cross-correlation, from the two spectra: the lag at which

@@ -425,7 +425,8 @@ fn no_boost_exceeds_the_cap() {
 }
 
 /// On the shipped head the equaliser inverts the head's own diffuse-field
-/// response, as the renderer measures it, to within 1 dB in every third
+/// response, as the renderer measures it and with its bass extended past
+/// the measurement loudspeaker's (`bass_extension`), to within 1 dB in every third
 /// octave from 100 Hz to 12.5 kHz; both ears alike to 0.05 dB. From 14.3 to
 /// 16 kHz, the trusted half of the next third octave, it is −1.07 dB, and
 /// 1.25 dB is allowed there: the set falls 9 dB across that third octave,
@@ -441,10 +442,16 @@ fn the_shipped_equaliser_inverts_the_heads_diffuse_field() {
         .open(&path)
         .expect("the shipped HRIRs");
     let grid_size = design_grid_size(sample_rate);
-    let statistics = DiffuseStatistics::measure(&sofa, sample_rate, grid_size);
+    let mut statistics = DiffuseStatistics::measure(&sofa, sample_rate, grid_size);
     let equaliser = design_equaliser(&statistics, sample_rate, grid_size);
     let frequencies = third_octaves(-10, 12);
     let bin_hz = sample_rate as f64 / grid_size as f64;
+    // What the equaliser divides out: the diffuse field with its bass
+    // extended past the measurement loudspeaker's, as the point sources'
+    // responses have theirs.
+    for power in [&mut statistics.left_power, &mut statistics.right_power] {
+        crate::pipeline::renderers::binaural::bass_extension::extend_bass(power, bin_hz);
+    }
     let regularisation = regularisation(
         [
             &held_smoothed_power(&statistics.left_power, bin_hz),

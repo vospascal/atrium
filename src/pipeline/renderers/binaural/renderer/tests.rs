@@ -216,9 +216,10 @@ fn level_difference_db(louder: &[f32], quieter: &[f32]) -> f32 {
     10.0 * (energy(louder) / energy(quieter)).log10()
 }
 
-/// Each third octave's level of `response`, 250 Hz to 16 kHz, dB.
-fn third_octave_levels_db(response: &[f32]) -> Vec<f32> {
-    let size = 4096;
+/// Each third octave's mean power density of `response`, from `lowest_hz` to
+/// 16 kHz, dB.
+fn third_octave_levels_db(response: &[f32], lowest_hz: f32) -> Vec<f32> {
+    let size = 16_384;
     let mut planner = realfft::RealFftPlanner::<f32>::new();
     let forward = planner.plan_fft_forward(size);
     let mut time = forward.make_input_vec();
@@ -226,21 +227,26 @@ fn third_octave_levels_db(response: &[f32]) -> Vec<f32> {
     let mut spectrum = forward.make_output_vec();
     forward.process(&mut time, &mut spectrum).unwrap();
     let bin_hz = SAMPLE_RATE / size as f32;
-    (0..=18)
+    let bands = (3.0 * (16_000.0 / lowest_hz).log2()).round() as i32;
+    (0..=bands)
         .map(|band| {
-            let centre = 250.0 * 2f32.powf(band as f32 / 3.0);
+            let centre = lowest_hz * 2f32.powf(band as f32 / 3.0);
             let lowest = (centre / 2f32.powf(1.0 / 6.0) / bin_hz).ceil() as usize;
             let highest = (centre * 2f32.powf(1.0 / 6.0) / bin_hz).floor() as usize;
-            let power: f32 = (lowest..=highest).map(|bin| spectrum[bin].norm_sqr()).sum();
+            let power: f32 = (lowest..=highest)
+                .map(|bin| spectrum[bin].norm_sqr())
+                .sum::<f32>()
+                / (highest - lowest + 1) as f32;
             10.0 * power.log10()
         })
         .collect()
 }
 
 /// The rendered impulse response at a measured direction is the measured
-/// HRIR as the ear takes it: its magnitude, every third octave from 250 Hz
+/// HRIR as the ear takes it: its magnitude, every third octave from 400 Hz
 /// to 16 kHz within 0.1 dB, started where the measured one lines up best
-/// with it. The waveform is the minimum-phase version of the measured one
+/// with it. Below 300 Hz the measurement loudspeaker's bass is replaced
+/// (`bass_extension`; the next test). The waveform is the minimum-phase version of the measured one
 /// (`aligned_hrirs::split`), so not the same samples. This is the
 /// end-to-end check of the whole chain: the delays are right (the ears'
 /// time difference at 90°, the latency straight ahead), and the lines'
@@ -274,8 +280,8 @@ fn at_a_measured_direction_the_rendered_response_is_the_measured_hrir() {
             (&left, &measured.left, "left"),
             (&right, &measured.right, "right"),
         ] {
-            let wanted = third_octave_levels_db(expected);
-            let got = third_octave_levels_db(&rendered[..expected.len()]);
+            let wanted = third_octave_levels_db(expected, 400.0);
+            let got = third_octave_levels_db(&rendered[..expected.len()], 400.0);
             for (band, (wanted, got)) in wanted.iter().zip(&got).enumerate() {
                 assert!(
                     (wanted - got).abs() < 0.1,
@@ -288,6 +294,33 @@ fn at_a_measured_direction_the_rendered_response_is_the_measured_hrir() {
                 0,
                 "{azimuth:.2} rad, {ear}: the render is early or late"
             );
+        }
+    }
+}
+
+/// Below 150 Hz the rendered response is flat, at its own level from 150 to
+/// 300 Hz, where the measured one falls with its loudspeaker's bass: at
+/// 50 Hz it was 17 dB below that, and is now within half a decibel.
+#[test]
+fn below_the_measured_bass_the_response_is_flat() {
+    for (azimuth, elevation) in [(0.0f32, 0.0f32), (90.0, 0.0), (270.0, 0.0), (144.0, 50.0)] {
+        let (azimuth, elevation) = (azimuth.to_radians(), elevation.to_radians());
+        let direction = Vec3::new(
+            elevation.cos() * azimuth.cos(),
+            elevation.cos() * azimuth.sin(),
+            elevation.sin(),
+        );
+        let (left, right) = impulse_response(0.0, direction);
+        for (rendered, ear) in [(&left, "left"), (&right, "right")] {
+            let levels = third_octave_levels_db(&rendered[..1024], 40.0);
+            // Bands 40 to 125 Hz against the plateau's 160 to 250 Hz.
+            let plateau = (levels[6] + levels[7] + levels[8]) / 3.0;
+            for (band, level) in levels[..5].iter().enumerate() {
+                assert!(
+                    (level - plateau).abs() < 0.5,
+                    "{azimuth:.2} rad, {elevation:.2} rad, {ear}, band {band}: {level:.2} dB against {plateau:.2}"
+                );
+            }
         }
     }
 }

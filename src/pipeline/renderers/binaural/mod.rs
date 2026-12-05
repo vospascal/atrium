@@ -31,6 +31,7 @@
 //! flat. The probe can switch it off (`equalised_share`).
 
 mod aligned_hrirs;
+mod bass_extension;
 mod diffuse_field;
 mod direction;
 mod equalised_share;

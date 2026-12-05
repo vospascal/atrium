@@ -48,6 +48,7 @@
 
 use super::statistics::DiffuseStatistics;
 use super::third_octave::{third_octave_bins, RunningSum};
+use crate::pipeline::renderers::binaural::bass_extension::extend_bass;
 use crate::pipeline::renderers::binaural::minimum_phase::{
     minimum_phase_spectrum, to_time, truncated_with_fade_out,
 };
@@ -138,8 +139,16 @@ pub(in crate::pipeline::renderers::binaural) fn design_equaliser(
     grid_size: usize,
 ) -> EqualiserFilters {
     let bin_hz = sample_rate as f64 / grid_size as f64;
-    let left = held_smoothed_power(&statistics.left_power, bin_hz);
-    let right = held_smoothed_power(&statistics.right_power, bin_hz);
+    // The point sources' responses have their bass extended past the
+    // measurement loudspeaker's (`bass_extension`); so has what is divided
+    // out of them.
+    let extended = |power: &[f64]| {
+        let mut power = power.to_vec();
+        extend_bass(&mut power, bin_hz);
+        power
+    };
+    let left = held_smoothed_power(&extended(&statistics.left_power), bin_hz);
+    let right = held_smoothed_power(&extended(&statistics.right_power), bin_hz);
     let regularisation = regularisation([&left, &right], bin_hz);
     let length = (EQUALISER_SECONDS * sample_rate as f64).round() as usize;
     let fade_length = (FADE_OUT_SECONDS * sample_rate as f64).round() as usize;

@@ -650,6 +650,15 @@ Decisions that look wrong and are right:
   within 0.1 dB of minimum phase but needs a transform at every lookup, and warping the spectra
   to move the notches did no better than either. Against the nearest measured response the
   worst 8 kHz third octave went from −10.8 dB (+15°) to −5.4 (−15°).
+- **Below 150 Hz a point source's response is flat, not what was measured.** What the set holds
+  there is its measurement loudspeaker: the responses fall 13 dB an octave from 125 Hz to 40 Hz,
+  17 dB under their own 150–300 Hz level at 50 Hz, and their bass arrives 10 to 15 ms after the
+  rest. The head does almost nothing at those wavelengths. So each response's power is held
+  below 150 Hz at its own mean from 150 to 300 Hz, crossing back to the measured by 300 Hz
+  (`bass_extension.rs`), before it is made minimum phase, and the equaliser inverts the
+  diffuse field extended the same way, or it would lift the restored bass a second time. A test
+  holds the rendered 40 to 125 Hz within 0.5 dB of that plateau. Ambient sound is not touched:
+  its filters leave the colour out and never had the loudspeaker in them.
 - **Each delay is where the minimum-phase response lines up with the measured one.** The peak
   of their cross-correlation, between samples by a parabola (Nam, Abel and Smith 2008). The
   first onset, which the set was aligned by before (the envelope's first reach of a tenth of its
@@ -746,13 +755,16 @@ divided out, so it reaches the ears flat, exactly.
 
 | | 50 Hz | 100 Hz | 250 Hz | 1 kHz | 2.5 kHz | 4 kHz | 8 kHz | 12.5 kHz | 20 kHz |
 |---|---|---|---|---|---|---|---|---|---|
-| Equaliser, each ear (third octaves) | +13.2 dB | +12.8 dB | +9.6 dB | +4.9 dB | −10.5 dB | −3.5 dB | −3.4 dB | +2.1 dB | +10.8 dB |
+| Equaliser, each ear (third octaves) | +9.5 dB | +9.5 dB | +9.6 dB | +4.9 dB | −10.5 dB | −3.5 dB | −3.4 dB | +2.1 dB | +10.8 dB |
 
 Below 100 Hz and above 16 kHz it is held at its value there. The ears'
-equalisers differ by 0.014 dB at most. Applied to the set's own diffuse
-field, from 100 Hz to 12.5 kHz no third octave is more than 0.71 dB from
-flat (0.73 dB with the set's directions weighted by ring instead), and
-from 14.3 to 16 kHz it is 1.07 dB short (1.9 dB weighted by ring).
+equalisers differ by 0.014 dB at most. What it inverts is the diffuse field
+with its bass extended past the measurement loudspeaker's, as the point
+sources' responses are (`bass_extension.rs`; below). Applied to that, from
+100 Hz to 12.5 kHz no third octave is more than 0.48 dB from flat, and from
+14.3 to 16 kHz it is 1.07 dB short. (Before the bass was extended it lifted
+50 Hz by 13.2 dB and 100 Hz by 12.8, undoing part of the loudspeaker's
+fall.)
 
 The level is pinned so that a diffuse field reaches each ear as loud as the
 mono signal that made it. Against before, a point source straight ahead at
@@ -842,10 +854,6 @@ Known gaps:
 - **No headphone is modelled.** Headphones differ from each other by as much
   as the colour taken out here; the render is right for headphones that are
   themselves diffuse-field flat, and no others.
-- **Below 100 Hz a point source keeps the loudspeaker's fall.** What the set
-  holds there is the measurement loudspeaker, not the head, and the
-  equaliser stops following it, so point sources lose their deep bass as
-  before (ambient sound does not).
 - **The steepest third octave is short.** From 14.3 to 16 kHz the smoothed
   inverse of so steep a fall leaves the diffuse field 1.07 dB down; above
   16 kHz it is not followed at all.

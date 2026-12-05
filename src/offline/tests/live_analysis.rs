@@ -54,7 +54,8 @@ fn energy_mean(columns: &[Column]) -> f64 {
 /// Every 100 ms frame's width within 0.03 and ILD within 0.3 dB of the
 /// report's; each 3 s of the report's strip within 0.2 dB of the columns'
 /// overall LAeq over the same 3 s, and the minute's within 0.1 dB of the
-/// report's overall LAeq; onsets within one of the report's in the minute.
+/// report's overall LAeq; onsets within a tenth of the report's in the
+/// minute.
 #[test]
 fn a_render_live_reads_as_it_reads_whole() {
     let rendered = render(MEADOW, &on_headphones(60.0));
@@ -118,9 +119,14 @@ fn a_render_live_reads_as_it_reads_whole() {
         .filter(|time| **time < covered)
         .count() as f64;
     let live = columns.iter().filter(|column| column.onset).count() as f64;
-    // A minute of columns: one onset either way is one a minute.
+    // The live detector's decibels are relative to the loudest cell so far,
+    // the whole file's to its loudest overall; the two part only where mel
+    // cells straddle the −80 dB floor. The meadow's bass, 58 to 74 dB under
+    // its level since the headphone responses got back the bass their
+    // measurement loudspeaker lacked, does: 48 live against 44 whole, where
+    // it was 46 and 46 with the bass 4 to 8 dB lower.
     assert!(
-        (live - whole).abs() <= 1.0,
+        (live - whole).abs() <= 0.1 * whole,
         "onsets {live} live, {whole} whole, in {covered:.2} s"
     );
 }

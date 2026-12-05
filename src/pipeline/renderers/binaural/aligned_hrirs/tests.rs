@@ -141,7 +141,7 @@ fn measured_left(sofa: &Sofar, direction: [f32; 3]) -> Vec<f32> {
 fn the_split_finds_the_delay_of_a_minimum_phase_response() {
     let sofa = open_sofa(SAMPLE_RATE);
     let length = sofa.filter_len();
-    let mut splitter = MinimumPhase::new(length);
+    let mut splitter = MinimumPhase::new(length, SAMPLE_RATE);
     let mut minimum = vec![0.0f32; length];
     splitter.split(&measured_left(&sofa, unit(30.0, 10.0)), &mut minimum);
     let energy = |response: &[f32]| response.iter().map(|sample| sample * sample).sum::<f32>();
@@ -173,7 +173,7 @@ fn the_split_finds_the_delay_of_a_minimum_phase_response() {
 fn the_minimum_phase_response_has_the_measured_magnitude() {
     let sofa = open_sofa(SAMPLE_RATE);
     let length = sofa.filter_len();
-    let mut splitter = MinimumPhase::new(length);
+    let mut splitter = MinimumPhase::new(length, SAMPLE_RATE);
     let mut minimum = vec![0.0f32; length];
     for (azimuth, elevation) in [
         (0.0, 0.0),
@@ -209,7 +209,7 @@ fn every_aligned_response_starts_at_the_common_sample() {
     let common = hrirs.common_onset_samples;
     assert_eq!(common.fract(), 0.0);
     let common = common as usize;
-    let mut splitter = MinimumPhase::new(span);
+    let mut splitter = MinimumPhase::new(span, SAMPLE_RATE);
     let mut minimum = vec![0.0f32; span];
     let energy = |response: &[f32]| response.iter().map(|sample| sample * sample).sum::<f32>();
     let directions = measured_directions(&sofa_path()).unwrap();
@@ -230,7 +230,7 @@ fn every_aligned_response_starts_at_the_common_sample() {
 #[test]
 fn at_a_measured_direction_the_delay_is_where_the_minimum_phase_response_lines_up() {
     let (sofa, hrirs) = loaded();
-    let mut splitter = MinimumPhase::new(hrirs.filter_length);
+    let mut splitter = MinimumPhase::new(hrirs.filter_length, SAMPLE_RATE);
     let mut minimum = vec![0.0f32; hrirs.filter_length];
     let mut filter = Filter::new(hrirs.filter_length);
     let mut blended = BlendedHrir::new(hrirs.filter_length);
@@ -615,7 +615,8 @@ fn straight_down_is_the_mean_of_the_lowest_ring_and_symmetric() {
     sofa.filter_nointerp(0.0, 0.0, 1.0, &mut measured);
     hrirs.fill([0.0, 0.0, 1.0], &mut blended);
     let mut minimum = vec![0.0f32; hrirs.filter_length];
-    let lag = MinimumPhase::new(hrirs.filter_length).split(&measured.left, &mut minimum);
+    let lag =
+        MinimumPhase::new(hrirs.filter_length, SAMPLE_RATE).split(&measured.left, &mut minimum);
     assert!((blended.left_delay_samples - (lag - hrirs.common_onset_samples)).abs() < 1e-3);
 }
 
@@ -784,7 +785,7 @@ fn minimum_phase_blends_come_closer_to_a_left_out_row() {
     let (sofa, hrirs) = loaded();
     let directions = measured_directions(&sofa_path()).unwrap();
     let span = hrirs.filter_length;
-    let mut splitter = MinimumPhase::new(span);
+    let mut splitter = MinimumPhase::new(span, SAMPLE_RATE);
     let mut minimum = vec![0.0f32; span];
     let mut filter = Filter::new(span);
     // The measured responses, each moved to start where its minimum-phase

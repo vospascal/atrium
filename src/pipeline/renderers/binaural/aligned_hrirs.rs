@@ -132,7 +132,7 @@ impl AlignedHrirs {
     ) -> Result<Self, String> {
         let measured = measured_directions(path)?;
         let filter_length = sofa.filter_len();
-        let mut splitter = MinimumPhase::new(filter_length);
+        let mut splitter = MinimumPhase::new(filter_length, sample_rate);
         let mut filter = Filter::new(filter_length);
         let mut minimum = vec![0.0f32; filter_length];
 
