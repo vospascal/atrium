@@ -771,6 +771,27 @@ internal class Session(private val store: SettingsStore, internal val silent: Bo
         }
     }
 
+    /**
+     * How loud this device plays digital full scale, in dB SPL where you sit with the computer's volume at its
+     * top, or null for none. The engine raises the scene by its full scale less this, so its calibrated levels
+     * are heard at their level. It belongs to this device and not to a scene, so it outlives a scene and a
+     * restart, as [chosenOutput] does.
+     */
+    var calibration by mutableStateOf(store.read(CalibrationKey)?.toFloatOrNull())
+        private set
+
+    /** Say this device plays full scale at [fullScaleDbSpl] dB SPL, or with null take the calibration away. */
+    fun chooseCalibration(fullScaleDbSpl: Float?) {
+        calibration = fullScaleDbSpl
+        store.write(CalibrationKey, fullScaleDbSpl?.toString() ?: "")
+        tell(Command.OutputCalibration(fullScaleDbSpl))
+    }
+
+    /** Give a scene that just started the device's calibration: its full scale is its own, so the gain is worked out again. */
+    internal fun followCalibration() {
+        calibration?.let { tell(Command.OutputCalibration(it)) }
+    }
+
     /** Set the master volume, 0 to 1. It is the listener's own, like a mute: not saved, not undone. */
     fun setVolume(volume: Float) = tell(Command.OutputVolume(volume))
 
@@ -845,3 +866,4 @@ internal const val PresetDirectory = "sources"
 internal const val EnvironmentDirectory = "environments"
 
 private const val OutputKey = "output"
+private const val CalibrationKey = "calibration"

@@ -57,6 +57,7 @@ internal fun RunSession(session: Session, control: AgentControl?) {
             control?.attach(running)
             session.status = "Playing ${request.scene.title}"
             session.followChosenOutput()
+            session.followCalibration()
             // The engine that played before has closed by now and let go of the
             // tracker's port, so this one can take it.
             if (session.headTracker != null) session.followHeadTracker(running)

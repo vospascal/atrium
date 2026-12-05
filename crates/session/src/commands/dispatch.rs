@@ -254,6 +254,11 @@ pub(super) fn dispatch(command: Command) -> Dispatch {
         Command::OutputVolume { volume } => Dispatch::of("Volume", Listener, move |engine| {
             engine.output_volume(volume)
         }),
+        Command::OutputCalibration { full_scale_db_spl } => {
+            Dispatch::of("Calibration", Listener, move |engine| {
+                engine.output_calibration(full_scale_db_spl)
+            })
+        }
         Command::OutputProbe { probe } => {
             Dispatch::of("Probe", Listener, move |engine| engine.output_probe(probe))
         }
@@ -439,6 +444,9 @@ pub(super) fn can_run(engine: &Engine, command: &Command) -> Result<(), EngineEr
 
         Command::OutputSelect { output } => engine.check_output(*output),
         Command::OutputVolume { volume } => output::check_volume(*volume),
+        Command::OutputCalibration { full_scale_db_spl } => {
+            output::check_calibration(*full_scale_db_spl)
+        }
         Command::OutputProbe { .. } => Ok(()),
 
         Command::AuditionPreset { preset } => engine.check_audition_preset(preset.as_deref()),

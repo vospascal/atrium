@@ -17,7 +17,15 @@ cargo run --release -p atrium-cli -- play --ui scenes/nature.yaml        # with 
 names. There is one file per scene, not a second one for headphones. In the app the same
 choice is Settings → Output, and it is remembered.
 
+Scenes are calibrated in dB SPL, so a quiet one plays 60–70 dB under full scale: with the
+computer's volume at its top, say how loud the device plays full scale with `--full-scale`
+(about 80 for a laptop's speakers, 100 for headphones) and each sound is heard at its real
+level; what the device cannot play that loud is held under full scale. In the app it is
+Settings → Calibration, and it is remembered.
+
 ```sh
+cargo run --release -p atrium-cli -- play --full-scale 80 scenes/meadow-birds.yaml   # on a laptop's speakers
+cargo run --release -p atrium-cli -- play --headphones --full-scale 100 scenes/soft-wind-only.yaml
 cargo run --release -p atrium-cli -- play --headphones scenes/nature.yaml  # the meadow, binaural
 cargo run --release -p atrium-cli -- play --headphones scenes/wisp.yaml    # one wisp flying around your head
 cargo run --release -p atrium-cli -- play --headphones scenes/near-field.yaml   # a wisp hovering 25-90 cm from your head, now and then out to 3 m

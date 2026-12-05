@@ -387,6 +387,77 @@ mod tests {
         assert_eq!(engine.probe(), whole);
     }
 
+    fn rms_db(samples: &[f32]) -> f64 {
+        let power = samples
+            .iter()
+            .map(|&sample| f64::from(sample).powi(2))
+            .sum::<f64>()
+            / samples.len() as f64;
+        10.0 * power.log10()
+    }
+
+    /// The soft wind is calibrated to a full scale of 114 dB SPL and plays
+    /// near −70 dBFS: on a laptop that plays full scale at 80 dB SPL it is
+    /// raised 34 dB, so it is heard at its 41 dB SPL; taken away, it is the
+    /// scene's own level again. Two engines of one scene play the same
+    /// samples, so the difference is the gain alone (and the limiter's
+    /// look-ahead, 72 frames, under the half second skipped).
+    #[test]
+    fn a_calibrated_output_is_raised_by_the_scenes_full_scale_less_the_devices() {
+        let plain = stepped("scenes/soft-wind-only.yaml");
+        let calibrated = stepped("scenes/soft-wind-only.yaml");
+        run(
+            &calibrated,
+            Command::OutputCalibration {
+                full_scale_db_spl: Some(80.0),
+            },
+        );
+        let skipped = 48_000; // a second of two channels
+        let heard = rms_db(&plain.advance(3.0)[skipped..]);
+        let raised = rms_db(&calibrated.advance(3.0)[skipped..]);
+        assert!(heard < -60.0, "the wind plays at {heard:.1} dBFS");
+        assert!(
+            (raised - heard - 34.0).abs() < 0.05,
+            "raised {:.2} dB",
+            raised - heard
+        );
+        run(
+            &calibrated,
+            Command::OutputCalibration {
+                full_scale_db_spl: None,
+            },
+        );
+        let back = rms_db(&calibrated.advance(3.0)[skipped..]);
+        let plain_again = rms_db(&plain.advance(3.0)[skipped..]);
+        assert!(
+            (back - plain_again).abs() < 0.05,
+            "{back:.2} against {plain_again:.2}"
+        );
+    }
+
+    #[test]
+    fn a_device_is_said_to_play_full_scale_between_40_and_140_db_spl() {
+        let engine = stepped("scenes/soft-wind-only.yaml");
+        for level in [39.0, 141.0, f32::NAN] {
+            assert!(engine
+                .execute(Command::OutputCalibration {
+                    full_scale_db_spl: Some(level),
+                })
+                .is_err());
+        }
+        let outcome = run(
+            &engine,
+            Command::OutputCalibration {
+                full_scale_db_spl: Some(100.0),
+            },
+        );
+        assert!(
+            !outcome.changed,
+            "the device's calibration is not in the scene"
+        );
+        assert_eq!(outcome.step, None);
+    }
+
     /// Plays under a second of sound at a quarter volume on the default
     /// output device: `cargo test -p atrium-session -- --ignored`.
     #[test]

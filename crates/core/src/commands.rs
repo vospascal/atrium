@@ -15,6 +15,11 @@ pub enum Command {
     /// Set master output gain (0.0 to 1.0).
     SetMasterGain { gain: f32 },
 
+    /// Raise (or lower) the whole output by `gain` for the listener's
+    /// device, so the scene's calibrated levels are heard at their level
+    /// from it; past full scale a limiter holds it. 1 is no calibration.
+    SetDeviceGain { gain: f32 },
+
     /// Let only some parts of the render through, to listen to them alone.
     SetProbe { probe: crate::probe::Probe },
 

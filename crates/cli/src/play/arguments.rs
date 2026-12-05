@@ -10,6 +10,10 @@ is scenes/default.yaml when none is named. The options may come before or after 
   --head-tracking[=<t>]   turn the listener with your head: `--head-tracking` listens for any
                           tracker that sends OpenTrack UDP to port 4242; `=sony` and `=airpods`
                           also start that headphone's bridge (macOS)
+  --full-scale <dB SPL>   how loud this device plays full scale where you sit, with the
+                          computer's volume at its top (about 80 for a laptop's speakers, 100
+                          for headphones): the scene is raised so each sound is heard at its
+                          real level, and held under full scale where the device cannot play it
   --ui                    a terminal dashboard of the output's channels and sources
   --profile <mode>        time the audio render's spans: fmt (in the terminal), perfetto
                           (trace.pftrace) or flame (tracing.folded); needs a build with
@@ -26,6 +30,7 @@ pub(super) struct Arguments {
     pub(super) scene: String,
     pub(super) headphones: bool,
     pub(super) head_tracker: Option<atrium_session::HeadTracker>,
+    pub(super) full_scale_db_spl: Option<f32>,
     pub(super) dashboard: bool,
     pub(super) profile: Option<String>,
     pub(super) control: Option<Control>,
@@ -46,6 +51,7 @@ pub(super) fn parse(arguments: &[String]) -> Result<Arguments, String> {
     let mut scene = None;
     let mut headphones = false;
     let mut head_tracker = None;
+    let mut full_scale_db_spl = None;
     let mut dashboard = false;
     let mut profile = None;
     let mut port = None;
@@ -81,6 +87,12 @@ pub(super) fn parse(arguments: &[String]) -> Result<Arguments, String> {
                     }
                 });
             }
+            "--full-scale" => {
+                let text = value("--full-scale")?;
+                full_scale_db_spl = Some(text.parse::<f32>().map_err(|_| {
+                    format!("--full-scale takes a level in dB SPL, such as 80, not `{text}`")
+                })?);
+            }
             "--profile" => profile = Some(value("--profile")?),
             "--control" => {
                 let text = value("--control")?;
@@ -106,6 +118,7 @@ pub(super) fn parse(arguments: &[String]) -> Result<Arguments, String> {
         scene: scene.unwrap_or_else(|| DEFAULT_SCENE.to_owned()),
         headphones,
         head_tracker,
+        full_scale_db_spl,
         dashboard,
         profile,
         control: port.map(|port| Control {
@@ -165,6 +178,14 @@ mod tests {
         );
         assert!(read(&["--head-tracking=apple"]).is_err());
         assert!(read(&["--ui"]).expect("reads").dashboard);
+        assert_eq!(defaults.full_scale_db_spl, None);
+        assert_eq!(
+            read(&["--full-scale", "80"])
+                .expect("reads")
+                .full_scale_db_spl,
+            Some(80.0)
+        );
+        assert!(read(&["--full-scale=loud"]).is_err());
     }
 
     #[test]

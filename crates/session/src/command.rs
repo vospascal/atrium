@@ -210,6 +210,16 @@ pub enum Command {
     /// Set the master volume, 0 to 1.
     #[serde(rename = "output.volume")]
     OutputVolume { volume: f32 },
+    /// Say how loud this device plays digital full scale, in dB SPL where
+    /// the listener sits, with the computer's own volume at its top: about
+    /// 80 for a laptop's speakers, 100 for headphones. The output is raised
+    /// by the scene's full scale less this, so the scene's calibrated levels
+    /// are heard at their level, and held under full scale where the device
+    /// cannot play them. `None` takes it away. The device's, like the
+    /// volume: not saved, not undone, and kept from scene to scene only by
+    /// whoever sends it again.
+    #[serde(rename = "output.calibration")]
+    OutputCalibration { full_scale_db_spl: Option<f32> },
     /// Let only the parts of the render `probe` names reach the output.
     #[serde(rename = "output.probe")]
     OutputProbe { probe: Probe },

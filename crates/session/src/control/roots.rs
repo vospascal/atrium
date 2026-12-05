@@ -154,6 +154,7 @@ fn files_named_by(command: &Command) -> Vec<(Use, String)> {
         | Command::ListenerHead { .. }
         | Command::OutputSelect { .. }
         | Command::OutputVolume { .. }
+        | Command::OutputCalibration { .. }
         | Command::OutputProbe { .. }
         | Command::AuditionTake { .. }
         | Command::LabGeneratorRun { .. }

@@ -95,7 +95,7 @@ Ids, by area: `transport.pause`, `transport.seek`, `transport.play_in_step`; `sc
 `sound.position`, `sound.beam`, `sound.size`, `sound.arc`, `sound.ambient`, `sound.facing`,
 `sound.gap`, `sound.bout`, `take.chance`; `layer.mix`, `layer.place`, `layer.color`;
 `listener.position`, `listener.facing`, `listener.head_tracker`; `output.select`,
-`output.volume`, `output.probe`; `audition.preset`, `audition.take`; the lab's `lab.open_recording`,
+`output.volume`, `output.calibration`, `output.probe`; `audition.preset`, `audition.take`; the lab's `lab.open_recording`,
 `lab.generator_run`, `lab.mark_passage`, `lab.play`, `lab.looping`, `lab.replay`, `lab.hear`,
 `lab.fader`, `lab.setting`, `lab.run_freely`, `lab.match_levels`, `lab.hold_level_match`,
 `lab.pin_note`, `lab.question`, `lab.verdict`, `lab.save`, `lab.reopen`; and `edit.undo`,
@@ -112,6 +112,17 @@ JVM (a `cdylib` loaded by JNA) and iOS (a `staticlib` linked through cinterop). 
 runs Cargo itself. There is nothing to build here by hand.
 
 ## Decisions that look wrong and are right
+
+- **`output.calibration` takes the device's full scale, not a gain, and its gain comes after
+  the output tap.** A scene is calibrated against its own full scale (114 dB SPL for most, 100
+  for the default normalisation), so the same device needs a different gain per scene: told the
+  device's full scale, the engine works the gain out from the scene it plays (a laptop's 80 on a
+  114 scene is +34 dB). It is applied last, after the tap, so live analysis and captures keep
+  the scene's own calibration whatever the device; telemetry's peaks are what the device is
+  sent. It cost this: the scenes played 57 to 73 dB under full scale, and a laptop at its top
+  volume played a meadow at about 10 dB SPL, unheard. A limiter (1.5 ms look-ahead, held at −1
+  dBFS) holds a scene the device cannot play at its level; at a gain of 1 the stage is skipped,
+  so offline renders and goldens are untouched.
 
 - **The engine can run with no sound device, and that is how its tests and `atrium-cli` run.**
   `Engine::stepped(document, sample_rate, block_frames)` takes a scene file already read and
@@ -526,6 +537,11 @@ runs Cargo itself. There is nothing to build here by hand.
   sound somewhere other than where it plays.
 
 ## Known gaps
+
+- **`atrium-cli run --render` does not take the volume or the calibration out of its sidecar.**
+  A render made after `output.volume` or `output.calibration` is louder or quieter than its
+  sidecar's full scale says. Captures do take the volume out; renders are made for measuring,
+  where neither is sent.
 
 - **The lab's undo covers only the mixer.** A setting, a passage, a note, the question and the
   verdict are not in it (they never were). The lab's other commands are `Listener` kind, and a

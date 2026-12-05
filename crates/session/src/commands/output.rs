@@ -3,7 +3,7 @@
 
 use atrium_core::commands::Command as AudioCommand;
 
-use super::validate::number;
+use super::validate::{number, number_within};
 use crate::api::{EngineError, Probe};
 use crate::engine::device::output_commands;
 use crate::engine::{lock, Engine};
@@ -12,6 +12,31 @@ use crate::output::Output;
 /// Whether `output.volume` can run: the volume is a number.
 pub(super) fn check_volume(volume: f32) -> Result<(), EngineError> {
     number("volume", volume).map(drop)
+}
+
+/// The quietest and loudest full scale a device can be said to play (dB
+/// SPL): a whisper at full scale is no device, and past 140 dB SPL no ear.
+pub(super) const DEVICE_FULL_SCALE_RANGE: (f32, f32) = (40.0, 140.0);
+
+/// Whether `output.calibration` can run: no calibration, or a full scale
+/// within [`DEVICE_FULL_SCALE_RANGE`].
+pub(super) fn check_calibration(full_scale_db_spl: Option<f32>) -> Result<(), EngineError> {
+    let (quietest, loudest) = DEVICE_FULL_SCALE_RANGE;
+    full_scale_db_spl.map_or(Ok(()), |level| {
+        number_within("full_scale_db_spl", level, quietest, loudest).map(drop)
+    })
+}
+
+/// The gain that makes a scene whose full scale is `scene_full_scale_db_spl`
+/// heard at its level from a device that plays full scale at
+/// `device_full_scale_db_spl`: 114 on 80 is +34 dB, 50.1 times.
+pub(crate) fn device_gain(
+    scene_full_scale_db_spl: f64,
+    device_full_scale_db_spl: Option<f32>,
+) -> f32 {
+    device_full_scale_db_spl.map_or(1.0, |device| {
+        10f64.powf((scene_full_scale_db_spl - f64::from(device)) / 20.0) as f32
+    })
 }
 
 impl Engine {
@@ -42,6 +67,21 @@ impl Engine {
         Ok(())
     }
 
+    /// Raise the output so the scene is heard at its calibrated level from a
+    /// device that plays full scale at `full_scale_db_spl` dB SPL, or with
+    /// `None` leave it as the scene's own.
+    pub(super) fn output_calibration(
+        &self,
+        full_scale_db_spl: Option<f32>,
+    ) -> Result<(), EngineError> {
+        let scene = lock(&self.scene);
+        let gain = device_gain(
+            scene.document.normalization.full_scale_db_spl(),
+            full_scale_db_spl,
+        );
+        self.command(AudioCommand::SetDeviceGain { gain })
+    }
+
     /// Whether `output.select` can run: the output is one of the scene's
     /// `Engine::outputs`.
     pub(super) fn check_output(&self, output: Output) -> Result<(), EngineError> {
@@ -64,5 +104,21 @@ impl Engine {
         self.command(AudioCommand::SetProbe { probe })?;
         scene.probe = probe;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::device_gain;
+
+    /// 114 dB SPL on a laptop's 80 is +34 dB; on headphones' 100, +14; no
+    /// calibration, nothing.
+    #[test]
+    fn the_device_gain_is_the_scenes_full_scale_less_the_devices() {
+        let decibels = |gain: f32| 20.0 * gain.log10();
+        assert!((decibels(device_gain(114.0, Some(80.0))) - 34.0).abs() < 1e-4);
+        assert!((decibels(device_gain(114.0, Some(100.0))) - 14.0).abs() < 1e-4);
+        assert!((decibels(device_gain(100.0, Some(110.0))) + 10.0).abs() < 1e-4);
+        assert_eq!(device_gain(114.0, None), 1.0);
     }
 }

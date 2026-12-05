@@ -20,6 +20,9 @@ impl AudioScene {
                 Command::SetMasterGain { gain } => {
                     self.master_gain = gain;
                 }
+                Command::SetDeviceGain { gain } => {
+                    self.device_level.set_gain(gain);
+                }
                 Command::SetProbe { probe } => {
                     self.probe = probe;
                     for pipeline in &mut self.pipelines {

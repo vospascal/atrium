@@ -81,6 +81,14 @@ fn play(arguments: Arguments) -> Result<(), String> {
             })
             .map_err(|error| error.to_string())?;
     }
+    if let Some(full_scale_db_spl) = arguments.full_scale_db_spl {
+        engine
+            .execute(Command::OutputCalibration {
+                full_scale_db_spl: Some(full_scale_db_spl),
+            })
+            .map_err(|error| error.to_string())?;
+        println!("Calibrated: full scale plays at {full_scale_db_spl} dB SPL");
+    }
     if let Some(control) = arguments.control {
         let port = engine
             .clone()

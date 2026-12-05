@@ -93,6 +93,42 @@ internal fun Settings(session: Session, look: Look, control: AgentControl?, onEd
             }
         }
 
+        Section("Calibration")
+        val calibration = session.calibration
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("Off", selected = calibration == null) { session.chooseCalibration(null) }
+            CalibrationPreset.entries.forEach { preset ->
+                Chip(preset.label, selected = calibration == preset.fullScaleDbSpl) {
+                    session.chooseCalibration(preset.fullScaleDbSpl)
+                }
+            }
+        }
+        if (calibration != null) {
+            Spacer(Modifier.height(10.dp))
+            PaperText("Full scale is ${calibration.roundToInt()} dB SPL", AtriumType.BodyLarge, AtriumTokens.current.textMuted)
+            val span = CalibrationRange.endInclusive - CalibrationRange.start
+            PaperLevel(
+                (calibration - CalibrationRange.start) / span,
+                onChange = { along -> session.chooseCalibration((CalibrationRange.start + along * span).roundToInt().toFloat()) },
+                name = "Full scale",
+                modifier = Modifier.fillMaxWidth(),
+                step = 1f / span,
+                range = CalibrationRange,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        PaperText(
+            if (calibration == null) {
+                "Off, the scene plays at its own level, which a laptop at full volume plays far too quietly. " +
+                    "Say how loud this output is, with the computer's volume at its top, and each sound is heard at its real level."
+            } else {
+                "Set the computer's volume to its top. Each sound is raised to its real level from this output; " +
+                    "what is louder than it can play is held under full scale."
+            },
+            AtriumType.Caption,
+            AtriumTokens.current.textMuted,
+        )
+
         val trackers = remember { headTrackers() }
         if (trackers.isNotEmpty()) {
             Section("Head tracking")
@@ -137,6 +173,18 @@ internal fun Settings(session: Session, look: Look, control: AgentControl?, onEd
         PaperText("Peak ${peak?.let { "${it.roundToInt()} dBFS" } ?: "—"}", AtriumType.Caption, AtriumTokens.current.textMuted)
     }
 }
+
+/**
+ * Outputs whose full scale is known well enough to start from: dB SPL where you sit, with the computer's
+ * volume at its top. Measured with a meter it is better; the slider takes it from there.
+ */
+internal enum class CalibrationPreset(val label: String, val fullScaleDbSpl: Float) {
+    LAPTOP("Laptop speakers", 80f),
+    HEADPHONES("Headphones", 100f),
+}
+
+/** The full scales the slider offers (dB SPL), a quiet laptop to loud headphones. */
+private val CalibrationRange = 60f..120f
 
 @Composable
 private fun Section(title: String) {

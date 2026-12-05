@@ -1,6 +1,6 @@
 //! One buffer of audio: hand on what the plan made due, tick the sources,
 //! score what masks what, render the active pipeline, fade for pause, copy
-//! the result to the output tap and push telemetry.
+//! the result to the output tap, raise it for the device and push telemetry.
 
 use crate::audio::spectral_profile::BARK_BANDS;
 use crate::audio::turbulence::AirMotion;
@@ -188,6 +188,10 @@ impl AudioScene {
         if let Some(tap) = &mut self.output_tap {
             tap.push(output, channels, now);
         }
+        // Then the device's own gain: what telemetry's peaks show is what
+        // the device is sent.
+        self.device_level
+            .process(output, channels, self.sample_rate);
         #[cfg(feature = "memprof")]
         self.memprof.record_stage(MemStage::Mix);
 

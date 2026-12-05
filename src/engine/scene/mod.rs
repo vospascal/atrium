@@ -8,11 +8,13 @@
 //! - `edits`: sounds swapped into and out of the fixed pool
 //! - `layer_voices`: which layer of which sound each layer voice plays
 //! - `render`: one buffer of audio
+//! - `device_level`: the listener's device's calibration gain and limiter
 //!
 //! Nothing in here allocates, frees or takes a lock.
 
 mod channels;
 mod commands;
+mod device_level;
 mod edits;
 mod layer_voices;
 mod render;
@@ -37,6 +39,7 @@ use atrium_core::source::SoundSource;
 use atrium_core::speaker::{ChannelMode, RenderMode, SpeakerLayout};
 use atrium_core::telemetry::{TelemetryFrame, LAYER_VOICES};
 use atrium_core::types::Vec3;
+pub use device_level::DeviceLevel;
 
 /// Snapshot of per-source initial state for scene reset.
 #[derive(Clone, Copy)]
@@ -114,6 +117,11 @@ pub struct AudioScene {
     pub output_channels: Option<usize>,
     /// Bypass soft clipping and gain clamping for acoustic measurement.
     pub measurement_mode: bool,
+    /// The listener's device's calibration gain and limiter, after
+    /// everything else and after the output tap: it belongs to the device,
+    /// not the scene, so `ResetScene` leaves it and what is measured from
+    /// the tap stays in the scene's calibration.
+    pub device_level: DeviceLevel,
     /// Which parts of the render reach the output: everything, unless
     /// someone is listening to one alone.
     pub probe: Probe,
