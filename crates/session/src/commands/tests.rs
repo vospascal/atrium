@@ -15,6 +15,7 @@ use crate::engine::test_support::{
 };
 use crate::engine::undo::Version;
 use crate::engine::Engine;
+use crate::listening_setup::SpeakerChannel;
 use crate::output::{ChannelMode, Output, RenderMode};
 use crate::{Command, Document, EngineError, Position, SceneKind};
 
@@ -165,7 +166,13 @@ fn examples(sound: &str, layer: &str, take: &str) -> Vec<Command> {
         Command::OutputProbe {
             probe: atrium_core::probe::Probe::WHOLE.into(),
         },
-        Command::OutputReceiver { receiver: None },
+        Command::OutputListen {
+            setup: None,
+            play_on: None,
+        },
+        Command::OutputTestSpeaker {
+            channel: SpeakerChannel::Left,
+        },
         Command::AuditionPreset { preset: None },
         Command::AuditionTake {
             sound: sound(),
@@ -263,28 +270,29 @@ fn position(command: &Command) -> usize {
         Command::OutputVolume { .. } => 32,
         Command::OutputCalibration { .. } => 33,
         Command::OutputProbe { .. } => 34,
-        Command::OutputReceiver { .. } => 35,
-        Command::AuditionPreset { .. } => 36,
-        Command::AuditionTake { .. } => 37,
-        Command::LabOpenRecording { .. } => 38,
-        Command::LabGeneratorRun { .. } => 39,
-        Command::LabMarkPassage { .. } => 40,
-        Command::LabPlay { .. } => 41,
-        Command::LabLooping { .. } => 42,
-        Command::LabReplay => 43,
-        Command::LabHear { .. } => 44,
-        Command::LabFaderSet { .. } => 45,
-        Command::LabSettingSet { .. } => 46,
-        Command::LabRunFreely { .. } => 47,
-        Command::LabMatchLevels => 48,
-        Command::LabHoldLevelMatch { .. } => 49,
-        Command::LabPinNote { .. } => 50,
-        Command::LabQuestion { .. } => 51,
-        Command::LabVerdict { .. } => 52,
-        Command::LabSave => 53,
-        Command::LabReopen => 54,
-        Command::EditUndo { .. } => 55,
-        Command::EditRedo { .. } => 56,
+        Command::OutputListen { .. } => 35,
+        Command::OutputTestSpeaker { .. } => 36,
+        Command::AuditionPreset { .. } => 37,
+        Command::AuditionTake { .. } => 38,
+        Command::LabOpenRecording { .. } => 39,
+        Command::LabGeneratorRun { .. } => 40,
+        Command::LabMarkPassage { .. } => 41,
+        Command::LabPlay { .. } => 42,
+        Command::LabLooping { .. } => 43,
+        Command::LabReplay => 44,
+        Command::LabHear { .. } => 45,
+        Command::LabFaderSet { .. } => 46,
+        Command::LabSettingSet { .. } => 47,
+        Command::LabRunFreely { .. } => 48,
+        Command::LabMatchLevels => 49,
+        Command::LabHoldLevelMatch { .. } => 50,
+        Command::LabPinNote { .. } => 51,
+        Command::LabQuestion { .. } => 52,
+        Command::LabVerdict { .. } => 53,
+        Command::LabSave => 54,
+        Command::LabReopen => 55,
+        Command::EditUndo { .. } => 56,
+        Command::EditRedo { .. } => 57,
         // Not part of the app's surface: it exists to panic.
         Command::TestPanic { .. } => usize::MAX,
     }
@@ -362,7 +370,7 @@ fn every_command_round_trips_through_json_with_its_own_id() {
     unique.sort();
     unique.dedup();
     assert_eq!(unique.len(), ids.len(), "ids are unique: {ids:?}");
-    assert_eq!(ids.len(), 57);
+    assert_eq!(ids.len(), 58);
 
     assert_eq!(
         serde_json::to_string(&Command::SoundLevel {
@@ -1198,6 +1206,7 @@ fn hostile(command: &Command) -> Vec<Command> {
         | Command::SceneKindSet { .. }
         | Command::OutputSelect { .. }
         | Command::OutputProbe { .. }
+        | Command::OutputTestSpeaker { .. }
         | Command::LabPlay { .. }
         | Command::LabLooping { .. }
         | Command::LabReplay
@@ -1232,9 +1241,38 @@ fn hostile(command: &Command) -> Vec<Command> {
         Command::ScenePlace { .. } => {
             all.extend(strings(&|text| Command::ScenePlace { place: Some(text) }))
         }
-        Command::OutputReceiver { .. } => all.extend(strings(&|text| Command::OutputReceiver {
-            receiver: Some(text),
-        })),
+        Command::OutputListen { .. } => {
+            all.extend(strings(&|text| Command::OutputListen {
+                setup: Some(crate::setup_for_headphones(text)),
+                play_on: None,
+            }));
+            all.extend(strings(&|text| Command::OutputListen {
+                setup: None,
+                play_on: Some(text),
+            }));
+            let room = crate::listening_setup::LIVING_ROOM;
+            let mut setup = crate::setup_for_speakers("Room".into(), crate::OutputMode::Quad, room);
+            setup.placements.push(crate::SpeakerPlacement {
+                layout: ChannelMode::Quad,
+                speakers: setup.speakers(ChannelMode::Quad),
+            });
+            for &number in &NUMBERS {
+                for field in 0..5 {
+                    let mut hostile = setup.clone();
+                    match field {
+                        0 => hostile.room.width = number,
+                        1 => hostile.seat.x = number,
+                        2 => hostile.placements[0].speakers[0].position.y = number,
+                        3 => hostile.placements[0].speakers[1].position.z = number,
+                        _ => hostile.calibration = Some(number),
+                    }
+                    all.push(Command::OutputListen {
+                        setup: Some(hostile),
+                        play_on: None,
+                    });
+                }
+            }
+        }
         Command::SceneWeather { weather } => {
             for &number in &NUMBERS {
                 for field in 0..9 {

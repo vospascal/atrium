@@ -118,6 +118,11 @@ pub enum Command {
     /// never moves, and a voice without a playhead is left as it is.
     PlayInStep { anchor: u16, slots: u16 },
 
+    /// Play the test sound from output channel `channel` alone: a short
+    /// bird call, or a soft low pulse from the subwoofer, the scene ducked
+    /// meanwhile. Heard while paused too.
+    TestSpeaker { channel: u8 },
+
     /// Reset the scene to its initial state (positions, orbits, gains, etc.).
     ResetScene,
 }

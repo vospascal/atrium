@@ -5,11 +5,12 @@ behind them: a receiver, a speaker, a TV box. Built so far:
 
 - **Finding receivers** and deciding, from what each announces, **which channel layouts it can
   be sent**: a music input stereo, a video input any layout AC-3 carries (mono to 5.1).
-  `atrium-cli receivers` and the app's Settings → Receivers list them (the session crate's
+  `atrium-cli receivers` and the app's Play on list them (the session crate's
   `network_receivers`).
 - **Stereo to an AirPlay 2 receiver** (`Stream`): `atrium-cli play <scene> --receiver denon`
-  (Ctrl+C ends it with a goodbye to the receiver), and from the app, Settings → Receivers →
-  Play here (the session's `output.receiver`). First heard on a Denon AVR-X2800H on 2026-12-05.
+  (Ctrl+C ends it with a goodbye to the receiver), and from the app's Play on (the session's
+  `output.listen`). First heard on a Denon
+  AVR-X2800H on 2026-12-05.
 - **A live Dolby Digital stream served as HLS** (`LiveStream`): any player that fetches HLS
   can play it. Nothing in it knows about AirPlay, so a Cast device can use it as it is.
 - **Surround to an Apple TV** (`SurroundStream`): a live stream the Apple TV plays and hands on
@@ -53,8 +54,9 @@ src/
    checked against Apple's decoder.
 4. Surround to video inputs: the stream served from Atrium, fetched and played by the box, its
    channels handed on over HDMI. Done for the Apple TV, from the CLI (heard 2026-12-05).
-5. The engine's 4.1 layout; surround from the app (the session's `output.receiver` sends
-   stereo only so far), with the pairing in Settings; a layout picker. Then Cast video.
+5. Surround from the app: Play on a paired Apple TV plays the listening setup's layout (the
+   session's `output.listen`), and 2.1 travels as AC-3 2/0 + LFE. Pairing is done from Play on.
+   Heard from the app on 2026-12-05. Then the engine's 4.1 layout, and Cast video.
 
 ## Decisions that look wrong and are right
 
@@ -127,8 +129,10 @@ src/
   seconds behind the engine, which is no matter for a scene but rules out playing along live.
 - **The server answers byte ranges.** Apple's player asks for ranges and stalls on a server
   that answers the whole file each time (Python's `http.server` does; it cost a run to see).
-- **A debug build cannot stream.** The encoder runs slower than real time unoptimised, so the
-  player runs dry. Stream from a release build.
+- **The encoder is optimised even in a debug build.** Unoptimised it runs slower than real
+  time and the player runs dry. The desktop app builds the engine with the dev profile, so the
+  workspace's `Cargo.toml` gives `atrium-ac3` and `atrium-stream` `opt-level = 3` there, as it
+  does the engine.
 - **`ATRIUM_AIRPLAY_DEBUG` prints the receiver's events and what the server served.** It was
   how every step above was found; a receiver that misbehaves next is read the same way.
 - **Binary plists are written here.** The set-up uses six kinds of value; the format is a page.
@@ -140,8 +144,6 @@ src/
 - **Only the Denon (music input) and one Apple TV HD on tvOS 26.6 (video input) have been
   tried.** A music input that wants a PIN, or PTP timing instead of NTP, is not handled; its
   refusal is the error.
-- **The app sends stereo only.** Surround is wired in the CLI; the app needs the pairing in
-  Settings and `output.receiver` to open a `SurroundStream` for a video input.
 - **The engine renders 5.1, quad and stereo**, so a scene goes out as 5.1, 4.0 or 2.0. The
   other AC-3 layouts (4.1, 3.0, 2.1 and the rest) wait for engine layouts; one rear speaker
   (2/1, 3/1) has none.

@@ -20,6 +20,7 @@ use crate::api::Probe;
 use crate::api::{Position, SceneKind, Weather};
 use crate::engine::lab::records::{LabCandidate, LabFader, LabPassage};
 use crate::head_tracking::HeadTracker;
+use crate::listening_setup::{ListeningSetup, SpeakerChannel};
 use crate::output::Output;
 
 /// Every action on a session. Dotted lower case ids, `<area>.<thing>`, are
@@ -223,14 +224,25 @@ pub enum Command {
     /// Let only the parts of the render `probe` names reach the output.
     #[serde(rename = "output.probe")]
     OutputProbe { probe: Probe },
-    /// Play on the receiver on the network that `receiver` names (its
-    /// address as the receiver list gives it, or part of its name), in
-    /// stereo, instead of this device; `None` plays on this device again.
-    /// The scene is built again for it, as for a new place. The receiver's
-    /// own volume is left as it is. The listener's, like the volume: not
-    /// saved, not undone.
-    #[serde(rename = "output.receiver")]
-    OutputReceiver { receiver: Option<String> },
+    /// Play every scene on the listener's `setup` (headphones, or speakers
+    /// where they stand in the room, by its renderer; `None`: the scene
+    /// file's own speakers) and send it to the receiver `play_on` names
+    /// (`None`: this computer). A music input takes two channels, so a
+    /// larger layout plays as its stereo pair; a paired video input takes
+    /// the setup's layout. The scene is built again, as for a new place; a
+    /// receiver's own volume is left as it is. A receiver that does not
+    /// answer is refused and what played plays on. The listener's, like the
+    /// volume: not saved in the scene, not undone.
+    #[serde(rename = "output.listen")]
+    OutputListen {
+        setup: Option<ListeningSetup>,
+        play_on: Option<String>,
+    },
+    /// Play the test sound from one speaker alone, to hear that it is where
+    /// the setup says: a short bird call, or a soft low pulse from the
+    /// subwoofer, the scene ducked meanwhile. Heard while paused too.
+    #[serde(rename = "output.test_speaker")]
+    OutputTestSpeaker { channel: SpeakerChannel },
 
     /// Play the preset file `preset` just ahead of the listener to hear it
     /// before placing it, or with `None` stop.

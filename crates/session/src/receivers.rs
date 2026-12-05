@@ -7,7 +7,7 @@ use std::time::Duration;
 use atrium::config::SceneConfig;
 
 /// What the last search found, as the stream crate gives it: what
-/// `output.receiver` chooses from.
+/// `output.listen`'s receiver is chosen from.
 static FOUND: Mutex<Vec<atrium_stream::Receiver>> = Mutex::new(Vec::new());
 
 /// The receiver `wanted` names, by its address as [`NetworkReceiver::address`]
@@ -42,6 +42,24 @@ pub(crate) fn find(wanted: &str) -> Result<atrium_stream::Receiver, String> {
     receiver.ok_or_else(|| format!("no receiver named like `{wanted}` answered"))
 }
 
+/// Whether `receiver` can be sent `output_mode` as it is: a video input
+/// (an Apple TV) takes any layout as AC-3; a music input takes two channels,
+/// so a larger speaker layout would be narrowed to its stereo pair, which
+/// the app asks about first. The scene's own is narrowed without asking, as
+/// the scene names it. A Cast receiver is not played on yet.
+#[uniffi::export]
+pub fn receiver_carries(receiver: &NetworkReceiver, output_mode: crate::OutputMode) -> bool {
+    use crate::OutputMode;
+    match receiver.protocol {
+        ReceiverProtocol::Cast => false,
+        ReceiverProtocol::AirPlay if receiver.pairs_with_pin => true,
+        ReceiverProtocol::AirPlay => matches!(
+            output_mode,
+            OutputMode::Headphones | OutputMode::Stereo | OutputMode::ScenesOwn
+        ),
+    }
+}
+
 /// `config` drawn on two channels, as a network receiver's music input
 /// takes: headphones and stereo as they are, any other layout as a stereo
 /// pair, by a render mode that works on two (VBAP and ambisonics need more
@@ -69,6 +87,11 @@ pub fn surround_layout(config: &SceneConfig) -> atrium_stream::Layout {
             atrium_stream::Front::Pair,
             atrium_stream::Surround::Pair,
             false,
+        ),
+        "2.1" => atrium_stream::Layout::new(
+            atrium_stream::Front::Pair,
+            atrium_stream::Surround::None,
+            true,
         ),
         _ => atrium_stream::Layout::STEREO,
     }
@@ -131,6 +154,11 @@ pub struct NetworkReceiver {
     pub reason: String,
     /// Whether it asks the sender to pair first (AirPlay 2).
     pub asks_to_pair: bool,
+    /// Whether it pairs once with a PIN it shows (an Apple TV's video
+    /// input) before it can be played on: `pair_receiver_start`.
+    pub pairs_with_pin: bool,
+    /// Whether that pairing is made and kept.
+    pub paired: bool,
     /// Where it is: its first address and port, such as "192.168.1.3:7000".
     pub address: String,
 }
@@ -173,7 +201,14 @@ impl From<atrium_stream::Receiver> for NetworkReceiver {
                 || format!("{}:{}", receiver.host, receiver.port),
                 |address| format!("{address}:{}", receiver.port),
             );
+        let pairs_with_pin = receiver.route == atrium_stream::Route::AirPlayVideo;
+        let paired = pairs_with_pin
+            && atrium_stream::Pairings::standard()
+                .and_then(|pairings| pairings.get(&receiver))
+                .is_ok_and(|kept| kept.is_some());
         Self {
+            pairs_with_pin,
+            paired,
             protocol: match receiver.protocol {
                 atrium_stream::Protocol::AirPlay => ReceiverProtocol::AirPlay,
                 atrium_stream::Protocol::Cast => ReceiverProtocol::Cast,
@@ -193,7 +228,7 @@ impl From<atrium_stream::Receiver> for NetworkReceiver {
 
 /// Every receiver that announces itself within `listening_seconds`, AirPlay
 /// before Cast, each by name. It blocks for that long: call it off the UI
-/// thread. `Command::OutputReceiver` plays on one of them.
+/// thread. A listening setup plays on one of them (`Command::OutputListen`).
 #[uniffi::export]
 pub fn network_receivers(listening_seconds: f64) -> Result<Vec<NetworkReceiver>, ReceiversError> {
     let seconds = if listening_seconds.is_finite() {
@@ -207,6 +242,51 @@ pub fn network_receivers(listening_seconds: f64) -> Result<Vec<NetworkReceiver>,
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = found.clone();
     Ok(found.into_iter().map(NetworkReceiver::from).collect())
+}
+
+/// A pairing begun: the receiver shows its PIN until it is finished.
+static PAIRING: Mutex<Option<(String, atrium_stream::Pairing)>> = Mutex::new(None);
+
+/// Begin pairing with the video input at `address` (as
+/// [`NetworkReceiver::address`] gives it): it shows a PIN on its screen,
+/// which [`pair_receiver_finish`] takes. It talks to the receiver: call it
+/// off the UI thread.
+#[uniffi::export]
+pub fn pair_receiver_start(address: String) -> Result<(), ReceiversError> {
+    let receiver = find(&address).map_err(ReceiversError::Network)?;
+    if receiver.route != atrium_stream::Route::AirPlayVideo {
+        return Err(ReceiversError::Network(format!(
+            "{} needs no pairing",
+            receiver.name
+        )));
+    }
+    let pairing = atrium_stream::Pairing::start(&receiver).map_err(ReceiversError::Network)?;
+    *PAIRING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((address, pairing));
+    Ok(())
+}
+
+/// Finish the pairing begun with the receiver at `address` with the `pin`
+/// it shows, and keep it for this user (`Pairings::standard`, owner-only),
+/// so it plays without asking again.
+#[uniffi::export]
+pub fn pair_receiver_finish(address: String, pin: String) -> Result<(), ReceiversError> {
+    let begun = PAIRING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    let Some((begun_with, pairing)) = begun.filter(|(begun_with, _)| *begun_with == address) else {
+        return Err(ReceiversError::Network(
+            "no pairing with that receiver was begun".into(),
+        ));
+    };
+    let receiver = find(&begun_with).map_err(ReceiversError::Network)?;
+    let credentials = pairing.finish(&pin).map_err(ReceiversError::Network)?;
+    atrium_stream::Pairings::standard()
+        .and_then(|pairings| pairings.keep(&receiver, &credentials))
+        .map_err(ReceiversError::Network)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -233,8 +313,52 @@ mod tests {
         let receiver = NetworkReceiver::from(found);
         assert_eq!(receiver.layouts, [ReceiverLayout::Stereo]);
         assert!(receiver.asks_to_pair);
+        assert!(!receiver.pairs_with_pin && !receiver.paired);
         assert_eq!(receiver.address, "192.168.1.3:7000");
         assert_eq!(receiver.reason, "AirPlay music input, two channels");
+    }
+
+    /// A music input carries two channels, a video input any layout, Cast
+    /// nothing yet.
+    #[test]
+    fn what_each_receiver_carries() {
+        use crate::OutputMode;
+        let denon = NetworkReceiver {
+            name: "Denon AVR-X2800H".into(),
+            protocol: ReceiverProtocol::AirPlay,
+            model: None,
+            layouts: vec![ReceiverLayout::Stereo],
+            reason: String::new(),
+            asks_to_pair: true,
+            pairs_with_pin: false,
+            paired: false,
+            address: "192.168.1.3:7000".into(),
+        };
+        let apple_tv = NetworkReceiver {
+            pairs_with_pin: true,
+            layouts: vec![ReceiverLayout::FiveOne, ReceiverLayout::Stereo],
+            ..denon.clone()
+        };
+        let cast = NetworkReceiver {
+            protocol: ReceiverProtocol::Cast,
+            ..denon.clone()
+        };
+        for mode in [
+            OutputMode::Headphones,
+            OutputMode::Stereo,
+            OutputMode::ScenesOwn,
+        ] {
+            assert!(receiver_carries(&denon, mode), "{mode:?}");
+        }
+        for mode in [
+            OutputMode::Stereo21,
+            OutputMode::Quad,
+            OutputMode::Surround51,
+        ] {
+            assert!(!receiver_carries(&denon, mode), "{mode:?}");
+            assert!(receiver_carries(&apple_tv, mode), "{mode:?}");
+        }
+        assert!(!receiver_carries(&cast, OutputMode::Stereo));
     }
 
     /// A 5.1 room becomes a stereo pair drawn by DBAP; headphones stay.
@@ -271,6 +395,10 @@ mod tests {
         let quad = surround_layout(&config);
         assert_eq!(quad.to_string(), "4.0");
         assert_eq!(engine_channels(quad), Some(vec![0, 1, 4, 5]));
+        config.speakers.layout = "2.1".into();
+        let two_one = surround_layout(&config);
+        assert_eq!(two_one.to_string(), "2.1");
+        assert_eq!(engine_channels(two_one), Some(vec![0, 1, 3]));
         config.speakers.layout = "headphones".into();
         assert_eq!(engine_channels(surround_layout(&config)), Some(vec![0, 1]));
         assert_eq!(engine_channels("2/1".parse().unwrap()), None);

@@ -315,7 +315,7 @@ fn an_unknown_name_in_a_scene_file_is_refused() {
     );
     assert_eq!(
         refused("layout: \"5.1\"", "layout: surround"),
-        "speakers.layout `surround` is not one of 5.1, quad, stereo"
+        "speakers.layout `surround` is not one of 5.1, quad, 2.1, stereo"
     );
 }
 

@@ -9,6 +9,7 @@
 //! - `layer_voices`: which layer of which sound each layer voice plays
 //! - `render`: one buffer of audio
 //! - `device_level`: the listener's device's calibration gain and limiter
+//! - `speaker_test`: a test sound from one loudspeaker alone
 //!
 //! Nothing in here allocates, frees or takes a lock.
 
@@ -19,6 +20,7 @@ mod edits;
 mod layer_voices;
 mod render;
 mod reset;
+mod speaker_test;
 mod step;
 
 use crate::audio::atmosphere::AtmosphericParams;
@@ -40,6 +42,7 @@ use atrium_core::speaker::{ChannelMode, RenderMode, SpeakerLayout};
 use atrium_core::telemetry::{TelemetryFrame, LAYER_VOICES};
 use atrium_core::types::Vec3;
 pub use device_level::DeviceLevel;
+pub use speaker_test::{prepare_call, SpeakerTest};
 
 /// Snapshot of per-source initial state for scene reset.
 #[derive(Clone, Copy)]
@@ -125,6 +128,9 @@ pub struct AudioScene {
     /// Which parts of the render reach the output: everything, unless
     /// someone is listening to one alone.
     pub probe: Probe,
+    /// The test sound from one loudspeaker alone, mixed after
+    /// `device_level`.
+    pub speaker_test: SpeakerTest,
     // ── Perceptual masking layer ──
     /// Per-source spectral profiles (24 Bark bands, dB relative to RMS).
     pub spectral_profiles: Vec<[f32; BARK_BANDS]>,

@@ -25,6 +25,7 @@ mod transport;
 mod validate;
 
 pub use dispatch::CommandKind;
+pub(crate) use output::DEVICE_FULL_SCALE_RANGE;
 
 use crate::command::Command;
 

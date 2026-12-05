@@ -43,6 +43,8 @@ pub enum RenderMode {
 #[serde(rename_all = "snake_case")]
 pub enum ChannelMode {
     Stereo,
+    /// A stereo pair and a subwoofer.
+    Stereo21,
     Quad,
     Surround51,
 }
@@ -92,6 +94,7 @@ impl From<EngineChannelMode> for ChannelMode {
     fn from(mode: EngineChannelMode) -> Self {
         match mode {
             EngineChannelMode::Stereo => Self::Stereo,
+            EngineChannelMode::Stereo21 => Self::Stereo21,
             EngineChannelMode::Quad => Self::Quad,
             EngineChannelMode::Surround51 => Self::Surround51,
         }
@@ -102,6 +105,7 @@ impl From<ChannelMode> for EngineChannelMode {
     fn from(mode: ChannelMode) -> Self {
         match mode {
             ChannelMode::Stereo => Self::Stereo,
+            ChannelMode::Stereo21 => Self::Stereo21,
             ChannelMode::Quad => Self::Quad,
             ChannelMode::Surround51 => Self::Surround51,
         }
@@ -187,6 +191,7 @@ mod tests {
             channel_modes_for(&outputs, RenderMode::Dbap),
             [
                 ChannelMode::Stereo,
+                ChannelMode::Stereo21,
                 ChannelMode::Quad,
                 ChannelMode::Surround51
             ]

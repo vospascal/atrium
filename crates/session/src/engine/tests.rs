@@ -275,7 +275,7 @@ fn a_sounds_meter_reads_its_level_at_the_listener_whatever_the_volume() {
 
 #[test]
 fn a_missing_scene_fails_before_any_audio_starts() {
-    match Engine::new("scenes/does-not-exist.yaml".into()) {
+    match Engine::new("scenes/does-not-exist.yaml".into(), None, None) {
         Err(EngineError::Scene(reason)) => assert!(reason.contains("does-not-exist")),
         Err(other) => panic!("expected a scene error, got {other}"),
         Ok(_) => panic!("a missing scene must not start an engine"),

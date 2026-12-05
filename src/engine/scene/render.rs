@@ -1,6 +1,7 @@
 //! One buffer of audio: hand on what the plan made due, tick the sources,
 //! score what masks what, render the active pipeline, fade for pause, copy
-//! the result to the output tap, raise it for the device and push telemetry.
+//! the result to the output tap, raise it for the device, add a speaker
+//! test and push telemetry.
 
 use crate::audio::spectral_profile::BARK_BANDS;
 use crate::audio::turbulence::AirMotion;
@@ -55,6 +56,7 @@ impl AudioScene {
         // Paused and faded out: nothing moves, not even the clock.
         if self.paused && self.pause_gain <= 0.0 {
             output.fill(0.0);
+            self.speaker_test.mix(output, channels, self.sample_rate);
             return;
         }
 
@@ -192,6 +194,9 @@ impl AudioScene {
         // the device is sent.
         self.device_level
             .process(output, channels, self.sample_rate);
+        // The test sound after the device's gain, so a calibration does not
+        // raise it.
+        self.speaker_test.mix(output, channels, self.sample_rate);
         #[cfg(feature = "memprof")]
         self.memprof.record_stage(MemStage::Mix);
 

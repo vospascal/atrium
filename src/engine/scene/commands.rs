@@ -49,6 +49,10 @@ impl AudioScene {
                         self.active_pipeline = new_pipeline;
                     }
                 }
+                Command::TestSpeaker { channel } => {
+                    let lfe = self.speaker_layout.lfe_channel() == Some(channel as usize);
+                    self.speaker_test.start(channel as usize, lfe);
+                }
                 Command::SetSpeakerPosition { channel, position } => {
                     if let Some(speaker) =
                         self.speaker_layout.speaker_by_channel_mut(channel as usize)

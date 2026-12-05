@@ -19,6 +19,7 @@ mod engine;
 mod head_tracking;
 mod history;
 mod library;
+mod listening_setup;
 mod output;
 mod query;
 mod receivers;
@@ -43,11 +44,17 @@ pub use engine::lab::records::{
 pub use engine::{Engine, OutputDevice};
 pub use head_tracking::{head_trackers, HeadTracker, HeadTrackingStatus};
 pub use library::{list_presets, Preset};
+pub use listening_setup::{
+    automatic_renderer, renderer_refusal, setup_bearings, setup_check, setup_default_speakers,
+    setup_for_headphones, setup_for_speakers, setup_speakers, ListeningSetup, OutputMode,
+    PlacedSpeaker, Renderer, Room, RoomPoint, SpeakerBearing, SpeakerChannel, SpeakerPlacement,
+};
 pub use output::{ChannelMode, Output, RenderMode};
 pub use query::Query;
 pub use receivers::{
-    engine_channels, fit_to_stereo, network_receivers, surround_layout, NetworkReceiver,
-    ReceiverLayout, ReceiverProtocol, ReceiversError,
+    engine_channels, fit_to_stereo, network_receivers, pair_receiver_finish, pair_receiver_start,
+    receiver_carries, surround_layout, NetworkReceiver, ReceiverLayout, ReceiverProtocol,
+    ReceiversError,
 };
 pub use scenes::{list_places, list_scenes, PlaceChoice, SceneFile, SoundSummary};
 pub use step::Step;

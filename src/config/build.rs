@@ -275,11 +275,10 @@ impl SceneConfig {
         };
         let pipelines = build_all_pipelines(&pipeline_params);
         let active_pipeline = render_mode;
-        let active_channel_mode = match speaker_layout.total_channels() {
-            2 => ChannelMode::Stereo,
-            4 => ChannelMode::Quad,
-            _ => ChannelMode::Surround51,
-        };
+        // The layout's name says which channels it has: quad and 2.1 are
+        // masked 5.1s, six channels like it, so the count cannot.
+        let active_channel_mode =
+            ChannelMode::parse(&self.speakers.layout).unwrap_or(ChannelMode::Stereo);
 
         let source_count = sources.len();
         let mut scene = AudioScene {
@@ -323,6 +322,7 @@ impl SceneConfig {
             measurement_mode: false,
             device_level: crate::engine::scene::DeviceLevel::default(),
             probe: atrium_core::probe::Probe::WHOLE,
+            speaker_test: crate::engine::scene::SpeakerTest::default(),
             perceptual_layer: crate::pipeline::perceptual::PerceptualLayer::new(source_count),
             spectral_profiles,
             source_amplitudes,
@@ -340,6 +340,7 @@ impl SceneConfig {
         let channel_labels: Vec<String> = match self.speakers.layout.as_str() {
             "5.1" => ["FL", "FR", "C", "LFE", "RL", "RR"].iter(),
             "quad" => ["FL", "FR", "—", "—", "RL", "RR"].iter(),
+            "2.1" => ["L", "R", "—", "LFE", "—", "—"].iter(),
             _ => ["L", "R"].iter(),
         }
         .map(|s| s.to_string())
@@ -380,9 +381,13 @@ impl SceneConfig {
                 s(p.l.or(p.fl).unwrap_or([-3.0, 2.0, 0.0])),
                 s(p.r.or(p.fr).unwrap_or([3.0, 2.0, 0.0])),
             ),
+            "2.1" => SpeakerLayout::stereo_2_1(
+                s(p.l.or(p.fl).unwrap_or([-3.0, 2.0, 0.0])),
+                s(p.r.or(p.fr).unwrap_or([3.0, 2.0, 0.0])),
+            ),
             other => {
                 return Err(format!(
-                    "speakers.layout `{other}` is not one of 5.1, quad, stereo"
+                    "speakers.layout `{other}` is not one of 5.1, quad, 2.1, stereo"
                 ))
             }
         })

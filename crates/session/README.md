@@ -98,7 +98,7 @@ Ids, by area: `transport.pause`, `transport.seek`, `transport.play_in_step`; `sc
 `sound.position`, `sound.beam`, `sound.size`, `sound.arc`, `sound.ambient`, `sound.facing`,
 `sound.gap`, `sound.bout`, `take.chance`; `layer.mix`, `layer.place`, `layer.color`;
 `listener.position`, `listener.facing`, `listener.head_tracker`; `output.select`,
-`output.volume`, `output.calibration`, `output.probe`, `output.receiver`; `audition.preset`, `audition.take`; the lab's `lab.open_recording`,
+`output.volume`, `output.calibration`, `output.probe`, `output.listen`, `output.test_speaker`; `audition.preset`, `audition.take`; the lab's `lab.open_recording`,
 `lab.generator_run`, `lab.mark_passage`, `lab.play`, `lab.looping`, `lab.replay`, `lab.hear`,
 `lab.fader`, `lab.setting`, `lab.run_freely`, `lab.match_levels`, `lab.hold_level_match`,
 `lab.pin_note`, `lab.question`, `lab.verdict`, `lab.save`, `lab.reopen`; and `edit.undo`,
@@ -116,15 +116,61 @@ runs Cargo itself. There is nothing to build here by hand.
 
 ## Decisions that look wrong and are right
 
-- **`output.receiver` builds the scene again, as a new place does, instead of redirecting the
-  sound.** A receiver's music input takes two channels at 44.1 kHz, so the scene is built for
-  that (`fit_to_stereo`: a 5.1 room becomes a stereo pair by DBAP) and rendered by its own
-  thread, a packet at a time, which the stream holds to real time: there is no sound device to
-  pace it. Everything the listener chose carries over as for a new place. A stepped session
-  refuses it (it plays on no device). Receivers are found by the last search, by address or by
-  part of the name; with none found yet, it searches for three seconds first. If the stream
-  stops by itself (the receiver goes away), the thread says so on stderr and the scene goes
-  quiet; nothing tells the app yet.
+- **The output is the listener's, not the scene's (`output.listen`, `listening_setup.rs`).** A
+  scene file's `speakers` section says where its author's speakers stood; the listener's stand
+  elsewhere. A `ListeningSetup` is applied to every scene built. It holds:
+  - an output mode: headphones, stereo, 2.1, quad, 5.1, or the scene's own;
+  - a renderer: Automatic or one chosen;
+  - for speakers, a room with the seat and each speaker's position;
+  - the calibration and head tracker the app applies with it.
+  The scene file is not changed and saves without it. `Engine::new` and `new_scene` take the
+  setup and where it plays, so a scene starts on them with no second build (and nothing plays
+  from the computer first when a receiver is chosen). The subwoofer's place is kept for the
+  drawing but not rendered: the engine routes the low end to its channel wherever it stands.
+- **How it sounds and where it goes are two choices, not one.** A first version put the
+  receiver inside the setup and derived the renderer from the layout. To cast you had to edit a
+  setup, and you could not pick a renderer. Pascal's first listening round threw that out
+  (2026-12-05). Now `output.listen` takes `setup` and `play_on` side by side. The pure rules
+  between them are `renderer_refusal` (which renderer can draw which mode, and why not),
+  `automatic_renderer` and `receiver_carries`. When a music input cannot carry the setup's layout,
+  the app asks first, and the engine plays the room's front pair: the layout's own left and
+  right speakers, unless a stereo pair was placed. The setup itself never changes.
+- **Speaker positions are kept per layout, in one room.** Switching Living room from 5.1 to
+  stereo finds the stereo pair where it was placed, not a fresh default. A layout never placed
+  by hand stands where `setup_default_speakers` puts it (the standard's angles on the largest
+  circle the room allows), so a new setup needs no placement at all.
+- **2.1 is a masked 5.1, like quad.** Six channels with only L, R and the LFE on, so the
+  subwoofer keeps its 5.1 slot on the device and in AC-3, and bass management feeds it as in 5.1.
+  Building `active_channel_mode` from the channel count would have called quad and 2.1 "5.1"
+  (all three have six), so it now comes from the layout's name.
+- **A receiver that does not answer at the start gives way to this computer.** A scene that will
+  not start because the television is off is worse than one on the laptop.
+  `Engine::receiver_failure` says why, for the app to show. Chosen while playing, the same
+  failure is refused instead, and what played plays on.
+
+- **A change of setup or receiver builds the scene again, as a new place does, instead of redirecting the sound.** A
+  receiver's music input takes two channels at 44.1 kHz, so the scene is built for that
+  (a setup narrows to its front pair; the scene's own goes through `fit_to_stereo`); a paired video input (an Apple TV)
+  takes the setup's own layout as live Dolby Digital at 48 kHz (`SurroundStream`). Either is
+  rendered by its own thread, a block at a time, which the stream holds to real time: there is no
+  sound device to pace it. Everything the listener chose carries over as for a new place; an
+  output chosen by hand (`output.select`, kept for comparing renderers from the CLI and MCP)
+  gives way to the setup's. A stepped session refuses a receiver (it plays on no device).
+  Receivers are found by the last search, by address or by part of the name; with none found
+  yet, it searches for three seconds first. If the stream stops by itself (the receiver goes
+  away), the thread says so on stderr and the scene goes quiet; nothing tells the app yet. An
+  Apple TV is paired once with the PIN it shows (`pair_receiver_start`, `pair_receiver_finish`)
+  and the pairing kept by `atrium_stream::Pairings`, owner-only.
+
+- **The speaker test is mixed after the device's gain, and not captured.** Clicking a speaker
+  (`output.test_speaker`) plays a short blackbird call from it alone, or a soft 55 Hz pulse
+  from the subwoofer, peaking at −20 dBFS, the scene ducked by 14 dB meanwhile; it plays while
+  paused too. After the device's gain, so a calibration that raises a quiet scene by 30 dB does
+  not raise the test with it; after the output tap, so analysis and captures measure the scene,
+  not the click. The call is decoded and cut once per process (from
+  `assets/birds/merel/merel-zang_1.mp3`, relative to the working directory like every sound)
+  and handed to each scene built, so the audio thread only reads it. Birds and a soft low
+  pulse, never a sweep or noise: the speakers it is for are in a home with cats.
 
 - **`output.calibration` takes the device's full scale, not a gain, and its gain comes after
   the output tap.** A scene is calibrated against its own full scale (114 dB SPL for most, 100

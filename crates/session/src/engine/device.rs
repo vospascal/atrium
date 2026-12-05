@@ -142,7 +142,8 @@ pub(crate) enum RunningOutput {
 impl Driving {
     /// Build `document` for this way of driving: the planner on its own thread
     /// beside the device, or held for the output to hand over when the caller
-    /// or a `receiver`'s thread renders it, which takes two channels.
+    /// or a `receiver`'s thread renders it: a music input takes two
+    /// channels, a video input the scene's own layout.
     pub(crate) fn build(
         self,
         mut document: SceneConfig,
@@ -150,8 +151,10 @@ impl Driving {
     ) -> Result<BuildResult, EngineError> {
         match (self, receiver) {
             (Self::Device, None) => document.build(),
-            (Self::Device, Some(_)) => {
-                crate::receivers::fit_to_stereo(&mut document);
+            (Self::Device, Some(receiver)) => {
+                if !super::receiver::takes_surround(receiver) {
+                    crate::receivers::fit_to_stereo(&mut document);
+                }
                 document.build_stepped()
             }
             (Self::Stepped { .. }, _) => document.build_stepped(),
@@ -478,7 +481,7 @@ mod tests {
     fn output_and_volume_change_while_playing() {
         std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
             .expect("repository root");
-        let engine = Engine::new("scenes/frog.yaml".into()).expect("scene should play");
+        let engine = Engine::new("scenes/frog.yaml".into(), None, None).expect("scene should play");
         let outputs = engine.outputs();
         let target = *outputs
             .last()

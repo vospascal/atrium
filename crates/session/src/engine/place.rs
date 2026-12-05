@@ -6,7 +6,8 @@
 //! that in place of what played: the same sounds with every setting and
 //! layer mix, the same seed, at the same moment and the same point of the
 //! weather story, with what the listener chose (mutes, probe, volume, output,
-//! pause and head tracking) carried over. The sound stops for the moment the
+//! pause and head tracking) carried over. The listener's setup (and where it
+//! plays) is applied to every build: its speakers, not the scene file's. The sound stops for the moment the
 //! new scene takes to build and the device to open.
 
 use std::sync::atomic::Ordering;
@@ -35,8 +36,10 @@ impl Engine {
         // have been; the scene file keeps whatever it said of it.
         let mut seeded = document.clone();
         seeded.seed = Some(earlier.seed());
+        // The listener's speakers, not the file's.
         let receiver = lock(&self.receiver).clone();
-        let mut built = self.driving.build(seeded, receiver.as_ref())?;
+        let played = super::played_on(&seeded, lock(&self.setup).as_ref(), receiver.as_ref());
+        let mut built = self.driving.build(played.clone(), receiver.as_ref())?;
         built.planner.carry_on_from(&earlier);
 
         // Mutes are kept by id, and a sound may take another voice now.
@@ -60,8 +63,7 @@ impl Engine {
             built.scene.pause_gain = 0.0;
         }
 
-        let mut playing =
-            Playing::start(built, &document, &first, self.driving, receiver.as_ref())?;
+        let mut playing = Playing::start(built, &played, &first, self.driving, receiver.as_ref())?;
         // The listener's output, if this device still plays it.
         let output = scene
             .output

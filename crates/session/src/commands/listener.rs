@@ -209,7 +209,7 @@ mod tests {
         std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
             .expect("repository root");
         // The frog scene faces the listener north: +Y.
-        let engine = Engine::new("scenes/frog.yaml".into()).expect("scene should play");
+        let engine = Engine::new("scenes/frog.yaml".into(), None, None).expect("scene should play");
         quiet(&engine);
         let track = |tracker| Command::ListenerHeadTracker { tracker };
 

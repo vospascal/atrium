@@ -100,6 +100,14 @@ fn open_scene(path: &str, arc_degrees: Option<f32>) -> (AudioScene, usize) {
     }
     scene.sample_rate = SAMPLE_RATE;
     scene.init_pipelines();
+    // The call a session hands every scene, so testing a speaker reads it.
+    scene.speaker_test = atrium::engine::scene::SpeakerTest::new(
+        std::sync::Arc::from(atrium::engine::scene::prepare_call(
+            &[0.0, 0.5, -0.5, 0.0].repeat(12_000),
+            48_000.0,
+        )),
+        48_000.0,
+    );
     let channels = scene.speaker_layout.total_channels();
     (scene, channels)
 }
@@ -285,6 +293,16 @@ fn violations_in(path: &str, arc_degrees: Option<f32>) -> Vec<String> {
         let mut live_origins = Vec::new();
         for callback in 0..160 {
             push_live_commands(&mut producer, callback);
+            // A speaker clicked in the setup, its test sound starting over
+            // the last one's. Not in the capture's run: a capture is the
+            // scene before the device stage, and the test sound comes after.
+            if callback % 40 == 8 || callback % 40 == 22 {
+                producer
+                    .push(Command::TestSpeaker {
+                        channel: (callback % 6) as u8,
+                    })
+                    .expect("command queue has room");
+            }
             let (operations, origins) =
                 heap_operations_during(&mut scene, &mut consumer, &mut output, channels, 1);
             live += operations;
@@ -497,6 +515,14 @@ fn the_labs_voice_never_touches_the_heap() {
     let (mut scene, sounds) = (built.scene, built.sounds);
     scene.sample_rate = SAMPLE_RATE;
     scene.init_pipelines();
+    // The call a session hands every scene, so testing a speaker reads it.
+    scene.speaker_test = atrium::engine::scene::SpeakerTest::new(
+        std::sync::Arc::from(atrium::engine::scene::prepare_call(
+            &[0.0, 0.5, -0.5, 0.0].repeat(12_000),
+            48_000.0,
+        )),
+        48_000.0,
+    );
     let channels = scene.speaker_layout.total_channels();
     let (tap, mut tap_reader) = output_tap(channels, 8 * FRAMES_PER_CALLBACK);
     scene.output_tap = Some(tap);

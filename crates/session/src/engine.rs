@@ -26,6 +26,7 @@ mod place;
 mod receiver;
 pub(crate) mod shape;
 mod sounds;
+mod speaker_test;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
@@ -48,6 +49,7 @@ use atrium_core::telemetry::{TelemetryFrame, MAX_SOURCES};
 use atrium_world::{Entity, EntityId, Place};
 
 use crate::api::{EngineError, Position, SceneDescription, SourceDescription};
+use crate::listening_setup::ListeningSetup;
 use crate::output::{playable_outputs, Output};
 use crate::ui_control::UiControl;
 
@@ -149,32 +151,61 @@ pub struct Engine {
     pub(crate) ui_control: Mutex<Option<Arc<dyn UiControl>>>,
     /// How the sound is produced, kept when the scene is built again.
     driving: Driving,
-    /// The receiver on the network a device session plays on instead of
-    /// the sound device, if one was chosen (`output.receiver`).
+    /// The listener's setup, applied to every scene built (`output.listen`);
+    /// none plays the scene file's own speakers.
+    pub(crate) setup: Mutex<Option<ListeningSetup>>,
+    /// The receiver on the network it plays on instead of the sound device,
+    /// found when it was chosen (`output.listen`'s `play_on`).
     pub(crate) receiver: Mutex<Option<atrium_stream::Receiver>>,
+    /// Why the receiver asked for at the start is not played on: it did not
+    /// answer, so the scene plays on this computer instead.
+    receiver_failure: Mutex<Option<String>>,
     /// Dropped last; dropping it stops the audio.
     output: Mutex<RunningOutput>,
 }
 
 #[uniffi::export]
 impl Engine {
-    /// Load the scene at `scene_path` and start playing it. Paths inside the
-    /// scene file resolve against the process working directory.
+    /// Load the scene at `scene_path` and start playing it on `setup` (none:
+    /// the scene file's own speakers), on the receiver `play_on` names (none:
+    /// the default device). A receiver that does not answer is given up for
+    /// the default device, and [`Engine::receiver_failure`] says why. Paths
+    /// inside the scene file resolve against the process working directory.
     #[uniffi::constructor]
-    pub fn new(scene_path: String) -> Result<Arc<Self>, EngineError> {
+    pub fn new(
+        scene_path: String,
+        setup: Option<ListeningSetup>,
+        play_on: Option<String>,
+    ) -> Result<Arc<Self>, EngineError> {
         let document = SceneConfig::load(&scene_path)
             .map_err(|error| EngineError::Scene(error.to_string()))?;
-        Self::start(document, Driving::Device)
+        Self::start_on(document, Driving::Device, setup, play_on)
     }
 
-    /// Start an empty scene of `kind`, with no file yet: no sounds, the
-    /// listener in the middle; a nature scene in the meadow, a listening
-    /// session in the dry space. `Command::ScenePlace` gives it another place.
-    /// It is not unsaved until something in it changes: there is nothing to
-    /// lose yet.
+    /// Start an empty scene of `kind` on `setup` and `play_on`, as
+    /// [`Engine::new`] does, with no file yet: no
+    /// sounds, the listener in the middle; a nature scene in the meadow, a
+    /// listening session in the dry space. `Command::ScenePlace` gives it
+    /// another place. It is not unsaved until something in it changes: there
+    /// is nothing to lose yet.
     #[uniffi::constructor]
-    pub fn new_scene(kind: crate::api::SceneKind) -> Result<Arc<Self>, EngineError> {
-        Self::start(SceneConfig::empty(kind.into()), Driving::Device)
+    pub fn new_scene(
+        kind: crate::api::SceneKind,
+        setup: Option<ListeningSetup>,
+        play_on: Option<String>,
+    ) -> Result<Arc<Self>, EngineError> {
+        Self::start_on(
+            SceneConfig::empty(kind.into()),
+            Driving::Device,
+            setup,
+            play_on,
+        )
+    }
+
+    /// Why the receiver this engine was asked to play on is not played on
+    /// (it did not answer, so the scene plays on this computer), or none.
+    pub fn receiver_failure(&self) -> Option<String> {
+        lock(&self.receiver_failure).clone()
     }
 
     /// The scene as it is now: as built, with every level set since.
@@ -234,8 +265,40 @@ impl Engine {
 
     /// Build `document` and start playing it, driven as `driving` says.
     pub(crate) fn start(document: SceneConfig, driving: Driving) -> Result<Arc<Self>, EngineError> {
-        let built = driving.build(document.clone(), None)?;
-        let playing = Playing::start(built, &document, &[], driving, None)?;
+        Self::start_on(document, driving, None, None)
+    }
+
+    /// Build `document` for `setup` (its speakers, not the file's) and start
+    /// playing it on the receiver `play_on` names, driven as `driving` says.
+    /// A receiver that cannot be found or does not take the stream is given
+    /// up for the device, with the reason kept: a scene that will not start
+    /// because the television is off would be worse than one on the laptop.
+    fn start_on(
+        document: SceneConfig,
+        driving: Driving,
+        setup: Option<ListeningSetup>,
+        play_on: Option<String>,
+    ) -> Result<Arc<Self>, EngineError> {
+        if let Some(setup) = &setup {
+            setup.check().map_err(EngineError::Audio)?;
+        }
+        let start = |receiver: Option<&atrium_stream::Receiver>| {
+            let played = played_on(&document, setup.as_ref(), receiver);
+            let built = driving.build(played.clone(), receiver)?;
+            Playing::start(built, &played, &[], driving, receiver)
+        };
+        let (playing, receiver, receiver_failure) =
+            match play_on.as_deref().map(crate::receivers::find) {
+                None => (start(None)?, None, None),
+                Some(Err(reason)) => (start(None)?, None, Some(reason)),
+                Some(Ok(receiver)) => match start(Some(&receiver)) {
+                    Ok(playing) => (playing, Some(receiver), None),
+                    Err(error) => {
+                        let reason = format!("{} did not take the sound: {error}", receiver.name);
+                        (start(None)?, None, Some(reason))
+                    }
+                },
+            };
         let live = Live {
             description: playing.description,
             layer_voices: playing.layer_voices,
@@ -269,7 +332,9 @@ impl Engine {
             control: Mutex::new(None),
             ui_control: Mutex::new(None),
             driving,
-            receiver: Mutex::new(None),
+            setup: Mutex::new(setup),
+            receiver: Mutex::new(receiver),
+            receiver_failure: Mutex::new(receiver_failure),
             output: Mutex::new(playing.output),
         }))
     }
@@ -337,6 +402,7 @@ impl Playing {
         receiver: Option<&atrium_stream::Receiver>,
     ) -> Result<Self, EngineError> {
         let (telemetry_publisher, telemetry) = newest_value(TelemetryFrame::default());
+        built.scene.speaker_test = speaker_test::speaker_test();
         built.scene.telemetry_out = Some(telemetry_publisher);
         let (mut commands, command_consumer) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
         for command in first {
@@ -365,6 +431,7 @@ impl Playing {
             (Driving::Device, Some(receiver)) => {
                 let output = receiver::ReceiverThread::start(
                     receiver,
+                    document,
                     built.scene,
                     planner.clone(),
                     command_consumer,
@@ -372,7 +439,7 @@ impl Playing {
                 let device_name = format!("{} (AirPlay)", output.name);
                 (
                     RunningOutput::Receiver { _stream: output },
-                    receiver::ReceiverThread::SAMPLE_RATE,
+                    receiver::ReceiverThread::sample_rate(receiver),
                     layout_channels,
                     device_name,
                 )
@@ -597,4 +664,20 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// `document` as it plays on `setup` (the scene file's own speakers with
+/// none), sent to `receiver` (this computer with none): a receiver's music
+/// input takes two channels, so a larger speaker layout plays as its pair.
+pub(crate) fn played_on(
+    document: &SceneConfig,
+    setup: Option<&ListeningSetup>,
+    receiver: Option<&atrium_stream::Receiver>,
+) -> SceneConfig {
+    let mut played = document.clone();
+    if let Some(setup) = setup {
+        let only_stereo = receiver.is_some_and(|receiver| !receiver::takes_surround(receiver));
+        setup.apply_to(&mut played, only_stereo);
+    }
+    played
 }

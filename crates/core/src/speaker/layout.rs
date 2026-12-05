@@ -102,6 +102,30 @@ impl SpeakerLayout {
         )
     }
 
+    /// 2.1 layout: a stereo pair and a subwoofer.
+    ///
+    /// Implemented as masked 5.1 (6 channels) with only L (0), R (1) and the
+    /// LFE (3) on, like quad: the subwoofer keeps its 5.1 channel on the
+    /// device and bass management sends it the pair's low end.
+    pub fn stereo_2_1(left_pos: Vec3, right_pos: Vec3) -> Self {
+        let mut layout = Self::new(
+            &[
+                Speaker {
+                    position: left_pos,
+                    channel: 0,
+                },
+                Speaker {
+                    position: right_pos,
+                    channel: 1,
+                },
+            ],
+            Some(3),
+            6,
+        );
+        layout.set_active_channels(&[0, 1, 3]);
+        layout
+    }
+
     /// Quad 4.0 layout: front-left, front-right, rear-left, rear-right.
     ///
     /// Implemented as masked 5.1 (6 channels) with center and LFE silent.
@@ -274,6 +298,18 @@ mod tests {
         assert_eq!(layout.lfe_channel(), Some(3));
     }
 
+    /// 2.1 is a masked 5.1: the pair and the subwoofer in their 5.1 slots.
+    #[test]
+    fn two_one_is_the_pair_and_the_subwoofer_of_a_5_1() {
+        let layout = SpeakerLayout::stereo_2_1(Vec3::new(-1.0, 2.0, 0.0), Vec3::new(1.0, 2.0, 0.0));
+        assert_eq!(layout.total_channels(), 6);
+        assert_eq!(layout.speaker_count(), 2);
+        assert_eq!(layout.lfe_channel(), Some(3));
+        let active: Vec<usize> = (0..6).filter(|channel| layout.active[*channel]).collect();
+        assert_eq!(active, [0, 1, 3]);
+        assert_eq!(ChannelMode::Stereo21.active_channels(), &[0, 1, 3]);
+    }
+
     // ── Hand-derived VBAP / layout values ─────────────────────────────
 
     #[test]
@@ -295,6 +331,7 @@ mod tests {
         assert_eq!(ChannelMode::Quad.active_channels(), &[0, 1, 4, 5]);
         for mode in [
             ChannelMode::Stereo,
+            ChannelMode::Stereo21,
             ChannelMode::Quad,
             ChannelMode::Surround51,
         ] {

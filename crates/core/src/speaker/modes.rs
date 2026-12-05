@@ -8,6 +8,10 @@
 pub enum ChannelMode {
     /// Stereo: channels 0 (L), 1 (R) only.
     Stereo,
+    /// 2.1: channels 0 (L), 1 (R) and 3 (LFE). A masked 5.1, so the
+    /// subwoofer sits in its 5.1 slot on the device and takes the bass that
+    /// bass management redirects from the pair.
+    Stereo21,
     /// Quad 4.0: channels 0 (FL), 1 (FR), 4 (RL), 5 (RR). Center + LFE masked.
     Quad,
     /// Full 5.1 surround: channels 0 (L), 1 (R), 2 (C), 3 (LFE), 4 (Ls), 5 (Rs).
@@ -21,6 +25,7 @@ impl ChannelMode {
     pub fn active_channels(self) -> &'static [usize] {
         match self {
             ChannelMode::Stereo => &[0, 1],
+            ChannelMode::Stereo21 => &[0, 1, 3],
             ChannelMode::Quad => &[0, 1, 4, 5],
             ChannelMode::Surround51 => &[0, 1, 2, 3, 4, 5],
         }
@@ -31,6 +36,7 @@ impl ChannelMode {
         match mode {
             RenderMode::WorldLocked | RenderMode::Dbap | RenderMode::Ambisonics => &[
                 ChannelMode::Stereo,
+                ChannelMode::Stereo21,
                 ChannelMode::Quad,
                 ChannelMode::Surround51,
             ],
@@ -43,6 +49,7 @@ impl ChannelMode {
     pub fn as_str(self) -> &'static str {
         match self {
             ChannelMode::Stereo => "stereo",
+            ChannelMode::Stereo21 => "2.1",
             ChannelMode::Quad => "quad",
             ChannelMode::Surround51 => "5.1",
         }
@@ -52,6 +59,7 @@ impl ChannelMode {
     pub fn parse(s: &str) -> Option<ChannelMode> {
         match s {
             "stereo" => Some(ChannelMode::Stereo),
+            "2.1" => Some(ChannelMode::Stereo21),
             "quad" => Some(ChannelMode::Quad),
             "5.1" => Some(ChannelMode::Surround51),
             _ => None,
@@ -67,7 +75,7 @@ impl ChannelMode {
 pub enum RenderMode {
     /// Speakers are virtual microphones at fixed world positions.
     /// Propagation is per-speaker (source→speaker path). Listener irrelevant.
-    /// Valid layouts: stereo, quad, 5.1.
+    /// Valid layouts: stereo, 2.1, quad, 5.1.
     WorldLocked,
     /// VBAP: listener-relative triangulated panning to physical speakers.
     /// Requires 3+ speakers for triangulation.
@@ -78,11 +86,11 @@ pub enum RenderMode {
     Hrtf,
     /// DBAP: distance-based amplitude panning. All speakers active, gains
     /// weighted by inverse distance from source. Listener-independent.
-    /// Valid layouts: stereo, quad, 5.1.
+    /// Valid layouts: stereo, 2.1, quad, 5.1.
     Dbap,
     /// FOA: first-order ambisonics. Encodes to B-format, decodes via
     /// mode-matching pseudo-inverse. Listener-relative, all speakers active.
-    /// Valid layouts: stereo, quad, 5.1.
+    /// Valid layouts: stereo, 2.1, quad, 5.1.
     Ambisonics,
 }
 
