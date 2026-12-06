@@ -565,6 +565,16 @@ run `./gradlew createDistributable`.
 ./gradlew jvmTest iosSimulatorArm64Test
 ```
 
+`jvmTest` takes about 30 s. It leaves out `LayersSeenPictureTest`, which draws every moment of a recipe in
+every ink view to `build/screenshots/layers-seen/` for looking at (about a minute); `-Ppictures` runs it.
+
+**Why the tests are quick (a decision that looks wrong and is right).** The test window (`SceneSurface`)
+settles a press or an inspect with three frames that are composed and laid out but not drawn, reaching into
+`ImageComposeScene` for its frame clock and scene because it offers a frame only with its drawing. The tree a
+test reads comes from layout. Drawing a 1240 × 2600 page in software three times per step made a setup editor
+test take 11 s and the suite about ten minutes (2026-12-06); without it the suite takes 30 s. A screenshot
+(`picture`) still draws.
+
 ## Control channel (desktop)
 
 An agent can drive, hear and see the running app through the engine's control channel

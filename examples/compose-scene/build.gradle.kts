@@ -72,3 +72,10 @@ tasks.withType<JavaExec>().configureEach {
 tasks.withType<Test>().configureEach {
     workingDir = atriumRoot
 }
+
+// The pictures drawn to be looked at (`LayersSeenPictureTest`: every moment of a recipe in every ink view,
+// light and dark, seconds of water each) take most of a test run. A plain `jvmTest` leaves them out;
+// `-Ppictures` runs them.
+tasks.named<Test>("jvmTest") {
+    if (!project.hasProperty("pictures")) filter { excludeTestsMatching("*LayersSeenPictureTest") }
+}

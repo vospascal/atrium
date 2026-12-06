@@ -11,6 +11,8 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsOwner
+import androidx.compose.ui.platform.FrameRecomposer
+import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
 import atrium.engine.UiException
 import org.jetbrains.skia.Image
@@ -25,6 +27,7 @@ import java.util.concurrent.TimeUnit
  * as the real window, minus the AWT event hop that only the window has. The scene lives on a thread of
  * its own, as the window's lives on Swing's, so a request from another thread has to be marshalled.
  */
+@OptIn(InternalComposeUiApi::class)
 internal class SceneSurface(private val widthPixels: Int, private val heightPixels: Int, override val scale: Float, content: @Composable () -> Unit) : UiSurface, AutoCloseable {
     private var sceneThread: Thread? = null
     private val executor = Executors.newSingleThreadExecutor { task -> Thread(task, "test scene").also { sceneThread = it; it.isDaemon = true } }
@@ -87,13 +90,29 @@ internal class SceneSurface(private val widthPixels: Int, private val heightPixe
 
     override fun picture(): Image = scene.render(clock)
 
+    /**
+     * Three frames, each composed and laid out but not drawn: the tree a test reads comes from layout, and
+     * drawing a 1240 × 2600 page in software was nearly all of a test's time (a setup editor test took 11 s,
+     * three frames for every press and inspect). [picture] still draws.
+     */
     override fun settle() {
         repeat(3) {
             onUiThread {
                 clock += 16_000_000
-                scene.render(clock)
+                frameRecomposer.performFrame(clock)
+                innerScene.measureAndLayout()
             }
         }
+    }
+
+    // ImageComposeScene offers a frame only with its drawing; its two halves are taken from it here.
+    private val frameRecomposer: FrameRecomposer = sceneField("frameRecomposer")
+    private val innerScene: ComposeScene = sceneField("scene")
+
+    private fun <T> sceneField(name: String): T {
+        val field = ImageComposeScene::class.java.getDeclaredField(name).apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        return field.get(scene) as T
     }
 
     override fun close() {
