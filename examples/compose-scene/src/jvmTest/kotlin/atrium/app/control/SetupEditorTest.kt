@@ -102,10 +102,8 @@ class SetupEditorTest {
     }
 
     @Test
-    fun calibrationIsFoldedAwayUntilAsked() = inEditor { fixture ->
+    fun calibrationIsShownOpen() = inEditor { fixture ->
         assertEquals("Calibration: Off", fixture.said("setup.editor.calibration"))
-        assertTrue(!fixture.has("setup.editor.calibration.off"))
-        fixture.press("setup.editor.calibration")
         assertTrue(fixture.has("setup.editor.calibration.off") && fixture.has("setup.editor.calibration.laptop"))
     }
 
@@ -299,7 +297,6 @@ class SetupEditorTest {
     /** The setup in use plays the moment Save is pressed; the engine's refusal is shown and nothing is kept. */
     @Test
     fun savingTheSetupInUsePlaysItAndAnEngineRefusalIsShown() = inEditor(inUse = true) { fixture ->
-        fixture.press("setup.editor.calibration")
         fixture.press("setup.editor.calibration.laptop")
         fixture.engine.refusal = EngineException.Audio("the Left speaker is outside the room")
         fixture.press("setup.editor.save")

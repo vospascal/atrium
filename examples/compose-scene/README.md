@@ -48,12 +48,15 @@ first and a list opens the other three, each with a way back.
 - **Scenes** lists every scene in `scenes/` by name and its sounds. A mini player sits above the tabs.
 - **Settings → Now playing** (the top of the narrow Settings tab) has a line saying what plays ("5.1 surround ·
   Automatic", or "Stereo (cast) · DBAP" when the sound goes to a receiver that takes a pair), two dropdown cards,
-  **Play on** and **Listening setup** (see **Listening setups** below), and while a scene plays the volume and
-  the loudest peak. The cards are there with nothing playing, too.
+  **Play on** and **Listening setup** (see **Listening setups** below), the setup in use's **Calibration**
+  (Off, Laptop speakers, Headphones and the full-scale slider, kept with that setup and sent to the playing
+  scene without building it again), and while a scene plays the volume and the loudest peak. The cards and the
+  calibration are there with nothing playing, too.
 - **Room setup** is the listening setups (below). **Appearance** has the theme (System, Light or Dark) and the
   scene ink (Color or Monochrome). **Tools** has **Open editor ↗** and, where the platform has a control
   channel, **Agent control** with "Listening on 127.0.0.1:port" while it is on. Head tracking and calibration
-  belong to a listening setup and are chosen in its editor: head tracking is for headphones (the listener
+  belong to a listening setup and are chosen in its editor (the calibration of the setup in use also on Now
+  playing, where it was before the redesign and where it is looked for): head tracking is for headphones (the listener
   turns with your head, so the place stays where it is). On macOS it offers Sony headphones (WH/WF-1000XM5
   or XM6, started by the app), AirPods and any tracker that sends OpenTrack UDP to port 4242. The setup in use brings its
   tracker with it, and the editor says whether head movement is arriving. The 3D map draws where you face as
@@ -632,8 +635,9 @@ the app says them as nodes too, over the pixels and taking no press (`MapNodes` 
   `appearance.theme.auto|light|dark`, `appearance.ink.color|monochrome`. Tools: `tools.editor`, `tools.agent`, `tools.agent.port`.
 - **Settings → Now playing's choices**: `output.line` (what plays), `output.playon` and `output.setup` (the cards, named
   "Play on: This computer"), their menu rows `output.playon.here`, `output.playon.<address>`, `output.playon.look`,
-  `output.playon.address` (Add by address…, its dialog `output.address.field|add|cancel|failure`), `output.playon.note`, `output.setup.<name>`, `output.note` (a refusal), the stereo question `output.ask.question|confirm|cancel`
-  and the pairing dialog `output.pair.pin|finish|again|cancel|failure`.
+  `output.playon.address` (Add by address…, its dialog `output.address.field|add|cancel|failure`), `output.playon.note`, `output.setup.<name>`, `output.note` (a refusal), the stereo question `output.ask.question|confirm|cancel`,
+  the pairing dialog `output.pair.pin|finish|again|cancel|failure`, and the calibration
+  `output.calibration.setup` ("Kept with Living room.") and `output.calibration.<off|laptop|headphones>`.
 - **Room setup**: `setups.new`, and for each setup `setups.row.<name>` (`selected` is in use), `setups.summary.<name>`,
   `setups.edit.<name>`, `setups.more.<name>` and in its menu `setups.rename|duplicate|delete.<name>` (a disabled one carries
   its reason as `detail`); dialogs `setups.new.*`, `setups.rename.*` and `setups.delete-ask.*`. The editor is `setup.editor`

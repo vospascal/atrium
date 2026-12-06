@@ -127,6 +127,41 @@ class OutputSettingsTest {
         assertEquals(Command.OutputCalibration(null), engine.calls.last().first, "and told its calibration again, the new setup's: none")
     }
 
+    /** The Settings page calibrates the setup in use: kept with it across starts, and the playing scene only told, not built again. */
+    @Test
+    fun calibratingTheSetupInUseKeepsItAndBuildsNothing() {
+        val store = ScratchSettings()
+        val engine = RecordingEngine(described).also { playing = it }
+        val settings = settings(store)
+        val headphones = settings.selected
+        val desk = settings.setups[1]
+        settings.choose(headphones)
+        engine.calls.clear()
+        rebuilt = 0
+
+        settings.calibrate(100f)
+        assertEquals(listOf<Command>(Command.OutputCalibration(100f)), engine.calls.map { it.first })
+        assertEquals(0, rebuilt, "a slider drag builds nothing again")
+        assertEquals(100f, settings.calibration)
+        assertEquals(100f, settings.playing?.calibration, "what plays is that setup, calibrated")
+        assertEquals(100f, settings(store).selected.calibration, "kept across starts")
+        assertEquals(desk, settings.setups[1], "the other setup keeps its own")
+
+        settings.calibrate(100f)
+        assertEquals(1, engine.calls.size, "the same calibration again sends nothing")
+        settings.calibrate(null)
+        assertEquals(Command.OutputCalibration(null), engine.calls.last().first)
+        assertNull(settings(store).selected.calibration)
+    }
+
+    @Test
+    fun calibratingWithNothingPlayingIsOnlyKept() {
+        val store = ScratchSettings()
+        val settings = settings(store)
+        settings.calibrate(80f)
+        assertEquals(80f, settings(store).selected.calibration)
+    }
+
     @Test
     fun theCalibrationOfASetupIsSentAgainAfterABuild() {
         val engine = RecordingEngine(described).also { playing = it }

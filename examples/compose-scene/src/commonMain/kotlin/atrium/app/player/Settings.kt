@@ -181,6 +181,13 @@ private fun ListeningChoices(session: Session, onPrompt: (OutputPrompt) -> Unit)
     )
     Spacer(Modifier.height(12.dp))
     OutputCards(session, onPrompt)
+    Section("Calibration")
+    PaperText(
+        "Kept with ${session.output.selected.name}.", AtriumType.Caption, AtriumTokens.current.textMuted,
+        modifier = Modifier.node(id = "output.calibration.setup"),
+    )
+    Spacer(Modifier.height(8.dp))
+    CalibrationControls(session.output.calibration, "output.calibration", session.output::calibrate)
     if (session.engine != null) {
         Section("Volume")
         val volume = rememberListeningVolume(session)

@@ -14,11 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -147,35 +143,37 @@ private fun ModeCard(mode: OutputMode, selected: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * How loud this output plays full scale (dB SPL, with the computer's volume at its top): folded away, with what
- * it is now written beside its name. A scene's levels are calibrated dB SPL, so without it a laptop plays a quiet
- * scene unheard. It is the setup's, so a setup made for headphones brings the headphones' along.
+ * How loud this output plays full scale (dB SPL, with the computer's volume at its top), shown open with what it
+ * is now written beside its name. It was folded away once and so was not found. A scene's levels are calibrated
+ * dB SPL, so without it a laptop plays a quiet scene unheard. It is the setup's, so a setup made for headphones
+ * brings the headphones' along.
  */
 @Composable
 private fun CalibrationPart(draft: SetupDraft) {
-    val tokens = AtriumTokens.current
-    val muted = tokens.textMuted
-    var open by remember { mutableStateOf(false) }
+    val muted = AtriumTokens.current.textMuted
     val calibration = draft.setup.calibration
     val now = calibration?.let { "${it.roundToInt()} dB SPL" } ?: "Off"
-    Row(
-        Modifier.fillMaxWidth()
-            .clickable(role = Role.Button) { open = !open }
-            .node(id = "setup.editor.calibration", name = "Calibration: $now", selected = open)
-            .padding(vertical = 4.dp),
-    ) {
-        PaperText(if (open) "▾" else "▸", AtriumType.Body, muted, modifier = Modifier.width(18.dp))
+    Row(Modifier.fillMaxWidth().node(id = "setup.editor.calibration", name = "Calibration: $now").padding(vertical = 4.dp)) {
         PaperText("Calibration", AtriumType.Label, muted, FontWeight.SemiBold)
         Spacer(Modifier.width(10.dp))
         PaperText(now, AtriumType.Label, muted)
     }
-    if (!open) return
     Spacer(Modifier.height(8.dp))
+    CalibrationControls(calibration, "setup.editor.calibration", draft::chooseCalibration)
+}
+
+/**
+ * Off, the presets and, once on, the full scale as a slider, with what it means under them. [id] names the chips
+ * ("$id.off", "$id.laptop") and [choose] is told the full scale chosen (dB SPL), or null for off.
+ */
+@Composable
+internal fun CalibrationControls(calibration: Float?, id: String, choose: (Float?) -> Unit) {
+    val muted = AtriumTokens.current.textMuted
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Chip("Off", selected = calibration == null, id = "setup.editor.calibration.off") { draft.chooseCalibration(null) }
+        Chip("Off", selected = calibration == null, id = "$id.off") { choose(null) }
         CalibrationPreset.entries.forEach { preset ->
-            Chip(preset.label, selected = calibration == preset.fullScaleDbSpl, id = "setup.editor.calibration.${preset.name.lowercase()}") {
-                draft.chooseCalibration(preset.fullScaleDbSpl)
+            Chip(preset.label, selected = calibration == preset.fullScaleDbSpl, id = "$id.${preset.name.lowercase()}") {
+                choose(preset.fullScaleDbSpl)
             }
         }
     }
@@ -185,7 +183,7 @@ private fun CalibrationPart(draft: SetupDraft) {
         val span = CalibrationRange.endInclusive - CalibrationRange.start
         PaperLevel(
             (calibration - CalibrationRange.start) / span,
-            onChange = { along -> draft.chooseCalibration((CalibrationRange.start + along * span).roundToInt().toFloat()) },
+            onChange = { along -> choose((CalibrationRange.start + along * span).roundToInt().toFloat()) },
             name = "Full scale",
             modifier = Modifier.fillMaxWidth(),
             step = 1f / span,

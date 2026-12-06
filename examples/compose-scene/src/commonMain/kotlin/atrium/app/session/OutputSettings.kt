@@ -158,6 +158,19 @@ internal class OutputSettings(
         }
     }
 
+    /**
+     * Calibrate the setup in use to [fullScaleDbSpl] (null for none) and keep it with that setup. Unlike a Save it
+     * builds nothing again: the playing scene is only told its new calibration, so a slider can be dragged.
+     */
+    fun calibrate(fullScaleDbSpl: Float?) {
+        val setup = selected
+        if (setup.calibration == fullScaleDbSpl) return
+        val calibrated = setup.copy(calibration = fullScaleDbSpl)
+        keep(calibrated, setup.name)
+        if (playing?.name == setup.name) playing = calibrated
+        if (engineOf() != null) tell(Command.OutputCalibration(fullScaleDbSpl))
+    }
+
     /** Why the setup called [name] cannot be forgotten, or null when it can: the one in use is what plays. */
     fun deleteRefusal(name: String): String? =
         "$name is in use: choose another setup first.".takeIf { name == selected.name }

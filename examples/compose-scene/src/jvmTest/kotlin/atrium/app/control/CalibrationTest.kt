@@ -19,7 +19,6 @@ class CalibrationTest {
         fixture.engine.calls.clear()
         fixture.openPage("room-setup")
         fixture.press("setups.edit.Desk")
-        fixture.press("setup.editor.calibration")
         block(fixture)
     }
 
