@@ -774,6 +774,12 @@ internal class Session(
         }
     }
 
+    /**
+     * Take the way the head faces now as straight ahead, so the scene faces the listener as it does with no head
+     * turn. A tracker counts from wherever it started; this puts its zero where the listener looks. Not saved.
+     */
+    fun centreHead() = tell(Command.ListenerHeadCentre)
+
     /** Set the master volume, 0 to 1. It is the listener's own, like a mute: not saved, not undone. */
     fun setVolume(volume: Float) = tell(Command.OutputVolume(volume))
 

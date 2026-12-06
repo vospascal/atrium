@@ -1,5 +1,7 @@
 package atrium.app.player
 
+import atrium.app.editor.ToolButton
+import atrium.engine.HeadTrackingStatus
 import atrium.app.ui.AtriumSpace
 
 import atrium.app.ui.AtriumShape
@@ -123,6 +125,13 @@ internal fun NowPlaying(
                             Spacer(Modifier.width(14.dp))
                             PaperText("${(volume.level * 100).roundToInt()} %", AtriumType.Caption, AtriumTokens.current.textMuted, modifier = Modifier.width(44.dp))
                         }
+                        // While a head is tracked: make the way it faces now straight ahead.
+                        if (telemetry?.headTracking == HeadTrackingStatus.RECEIVING) {
+                            Spacer(Modifier.height(12.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                                ToolButton("Centre head", id = "player.centre-head", hint = CentreHeadHint, onClick = session::centreHead)
+                            }
+                        }
                     }
                     Spacer(Modifier.height(28.dp))
                 }
@@ -156,3 +165,6 @@ private fun ViewToggle(view: PlayerView, onChange: (PlayerView) -> Unit, modifie
         }
     }
 }
+
+/** What Centre head does, as its hint says it. */
+internal const val CentreHeadHint = "Look the way you want to face, then press: that becomes straight ahead"

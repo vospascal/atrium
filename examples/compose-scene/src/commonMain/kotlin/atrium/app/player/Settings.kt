@@ -1,5 +1,7 @@
 package atrium.app.player
 
+import atrium.app.bearingLabel
+import atrium.engine.HeadTrackingStatus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -188,6 +190,24 @@ private fun ListeningChoices(session: Session, onPrompt: (OutputPrompt) -> Unit)
     )
     Spacer(Modifier.height(8.dp))
     CalibrationControls(session.output.calibration, "output.calibration", session.output::calibrate)
+    val headTracking = session.telemetry?.headTracking
+    if (session.engine != null && headTracking != null && headTracking != HeadTrackingStatus.OFF) {
+        Section("Head tracking")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PaperText(
+                when (headTracking) {
+                    HeadTrackingStatus.RECEIVING -> "Facing ${session.telemetry?.listenerFacing?.let(::bearingLabel)}"
+                    else -> "Waiting for head movement"
+                },
+                AtriumType.BodyLarge, AtriumTokens.current.textMuted, modifier = Modifier.node(id = "output.head"),
+            )
+            Spacer(Modifier.width(16.dp))
+            ToolButton(
+                "Centre head", enabled = headTracking == HeadTrackingStatus.RECEIVING, id = "output.centre-head",
+                hint = CentreHeadHint, onClick = session::centreHead,
+            )
+        }
+    }
     if (session.engine != null) {
         Section("Volume")
         val volume = rememberListeningVolume(session)

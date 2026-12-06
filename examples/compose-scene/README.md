@@ -62,6 +62,9 @@ first and a list opens the other three, each with a way back.
   tracker with it, and the editor says whether head movement is arriving. The 3D map draws where you face as
   a wedge at the centre that turns with your head, with a line along its bottom edge giving the status and
   the compass bearing you face; on a headphone output that line also says when head tracking is off.
+  While head movement arrives, **Centre head** (under the volume on Now Playing, and beside "Facing …" on
+  Settings → Now playing) makes the way you face now straight ahead: a tracker counts from wherever it
+  started, so a head turned when the headphones woke heard the room turned until then.
   The calibration says how loud the output plays full scale with the computer's volume at its top
   (Laptop speakers 80 dB SPL, Headphones 100, or a slider from 60 to 120): the scene's levels are
   calibrated dB SPL, so without it a laptop plays a quiet scene unheard. `run.md` has the headphone setup
@@ -633,6 +636,8 @@ the app says them as nodes too, over the pixels and taking no press (`MapNodes` 
   its name (`frogs`, "Frogs"), each placed layer (`rain/hiss`, "hiss of Rain"), and `Listener`, each centred
   where it is drawn, with `click` and `drag` actions. A click at a pin's centre goes through the map's own
   hit test, as a person's does.
+- **Centre head**: `player.centre-head` on Now Playing, `output.head` ("Facing west") and `output.centre-head`
+  on Settings → Now playing; each sends `listener.head_centre`.
 - **The player's 3D map**: each pin it draws as `player.pin.<n>` with the sound's name ("Robin"), a placed
   layer's as "pings of Calm 2", and "Listener", centred where each is drawn (`pinNodes` in
   `player/SceneMap.kt`). They have no actions: the player's map selects nothing.
