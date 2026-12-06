@@ -74,11 +74,51 @@ fn listener_yaw(scene_yaw_radians: f32, tracker_yaw_degrees: f64) -> f32 {
     scene_yaw_radians + TRACKER_YAW_SIGN * (tracker_yaw_degrees as f32).to_radians()
 }
 
+/// Which way the head faces when it is centred: the tracker's yaw taken as
+/// straight ahead, and the last yaw it sent (degrees, as the tracker counts).
+///
+/// A tracker reports its yaw from wherever it started, so a head that was
+/// turned when the headphones woke hears the room turned by as much for good.
+/// Centring takes the last yaw as straight ahead, so the way the listener
+/// faces now is the way the scene faces them.
+#[derive(Debug, Default)]
+pub(super) struct Centring {
+    centre_degrees: f64,
+    last_degrees: Option<f64>,
+}
+
+impl Centring {
+    /// The head turn for a packet's `tracker_yaw_degrees`: its yaw from the
+    /// centre. Remembers it, for [`Centring::centre`].
+    fn turn(&mut self, tracker_yaw_degrees: f64) -> f64 {
+        self.last_degrees = Some(tracker_yaw_degrees);
+        tracker_yaw_degrees - self.centre_degrees
+    }
+
+    /// Take the last yaw as straight ahead. False when no packet has arrived,
+    /// so there is nothing to centre on.
+    fn centre(&mut self) -> bool {
+        match self.last_degrees {
+            Some(last) => {
+                self.centre_degrees = last;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether a packet has arrived, so [`Centring::centre`] has a yaw to take.
+    fn can_centre(&self) -> bool {
+        self.last_degrees.is_some()
+    }
+}
+
 /// The running listener thread. Dropping it stops the thread and frees the
 /// port before the drop returns, so a new listener can bind it right away.
 pub(super) struct OpenTrackListener {
     stop: Arc<AtomicBool>,
     receiving: Arc<AtomicBool>,
+    centring: Arc<Mutex<Centring>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -88,6 +128,23 @@ impl OpenTrackListener {
     pub(super) fn is_receiving(&self) -> bool {
         self.receiving.load(Ordering::Relaxed)
     }
+
+    /// Take the head's last yaw as straight ahead from now on. False when no
+    /// packet has arrived yet.
+    pub(super) fn centre(&self) -> bool {
+        lock(&self.centring).centre()
+    }
+
+    /// Whether [`OpenTrackListener::centre`] has a yaw to take.
+    pub(super) fn can_centre(&self) -> bool {
+        lock(&self.centring).can_centre()
+    }
+}
+
+fn lock(centring: &Mutex<Centring>) -> std::sync::MutexGuard<'_, Centring> {
+    centring
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl Drop for OpenTrackListener {
@@ -119,6 +176,8 @@ pub(super) fn spawn(
     let stop_requested = stop.clone();
     let receiving = Arc::new(AtomicBool::new(false));
     let receiving_now = receiving.clone();
+    let centring = Arc::new(Mutex::new(Centring::default()));
+    let centring_now = centring.clone();
     let thread = std::thread::Builder::new()
         .name("head-tracking".into())
         .spawn(move || {
@@ -138,9 +197,10 @@ pub(super) fn spawn(
                         last_packet = Some(Instant::now());
                         receiving_now.store(true, Ordering::Relaxed);
                         let placed = placement.get();
+                        let turn = lock(&centring_now).turn(angles.yaw_degrees);
                         let command = Command::SetListenerPose {
                             position: placed.position,
-                            yaw: listener_yaw(placed.yaw, angles.yaw_degrees),
+                            yaw: listener_yaw(placed.yaw, turn),
                         };
                         if let Ok(mut producer) = producer.lock() {
                             // A full ring means the audio thread is behind; the
@@ -172,6 +232,7 @@ pub(super) fn spawn(
     Ok(OpenTrackListener {
         stop,
         receiving,
+        centring,
         thread: Some(thread),
     })
 }
@@ -180,6 +241,25 @@ pub(super) fn spawn(
 mod tests {
     use super::*;
     use crate::head_tracking::test_support::{free_port, next_command, packet, ports, send_yaw};
+
+    /// Centring takes the last yaw as straight ahead: a head that sent 30°
+    /// and is centred turns from there, so 30° is no turn and 40° is 10°.
+    /// Before any packet there is nothing to centre on.
+    #[test]
+    fn centring_takes_the_last_yaw_as_straight_ahead() {
+        let mut centring = Centring::default();
+        assert!(!centring.can_centre());
+        assert!(!centring.centre(), "nothing arrived, nothing to centre on");
+        assert_eq!(
+            centring.turn(30.0),
+            30.0,
+            "uncentred, the tracker's own yaw"
+        );
+        assert!(centring.centre());
+        assert_eq!(centring.turn(30.0), 0.0);
+        assert_eq!(centring.turn(40.0), 10.0);
+        assert_eq!(centring.turn(-20.0), -50.0);
+    }
     use atrium_core::types::Vec3;
 
     #[test]

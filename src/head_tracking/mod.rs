@@ -117,6 +117,34 @@ impl HeadTracking {
             .as_ref()
             .is_some_and(opentrack::OpenTrackListener::is_receiving)
     }
+
+    /// Take the way the head faces now as straight ahead: from now on the
+    /// listener faces the scene's heading when the head faces this way, and
+    /// it does at once, without waiting for the next packet. False, and
+    /// nothing changes, when no head turn has arrived yet.
+    pub fn centre(&self) -> bool {
+        let Some(listener) = &self.listener else {
+            return false;
+        };
+        if !listener.centre() {
+            return false;
+        }
+        if let Ok(mut producer) = self.producer.lock() {
+            let pose = self.placement.get();
+            let _ = producer.push(Command::SetListenerPose {
+                position: pose.position,
+                yaw: pose.yaw,
+            });
+        }
+        true
+    }
+
+    /// Whether [`HeadTracking::centre`] has a head turn to centre on.
+    pub fn can_centre(&self) -> bool {
+        self.listener
+            .as_ref()
+            .is_some_and(opentrack::OpenTrackListener::can_centre)
+    }
 }
 
 impl Drop for HeadTracking {
@@ -217,6 +245,51 @@ mod tests {
     #[test]
     fn unknown_tracker_is_an_error_not_a_silent_fallback() {
         assert!(tracker_from_args(&args(&["atrium", "--head-tracking=apple"])).is_err());
+    }
+
+    /// Centring while a head is turned 40°: the listener faces the scene's
+    /// heading at once, and a further 10° turns it 10° from there.
+    #[test]
+    fn centring_makes_the_way_the_head_faces_straight_ahead() {
+        use test_support::{free_port, next_command, ports, send_yaw};
+
+        let (producer, mut consumer) = rtrb::RingBuffer::<Command>::new(8);
+        let _ports = ports();
+        let port = free_port();
+        let scene_yaw = 90f32.to_radians();
+        let head_tracking = start_on(
+            port,
+            Tracker::External,
+            Arc::new(Mutex::new(producer)),
+            Placement::new(Pose {
+                position: Vec3::new(30.0, 30.0, 1.2),
+                yaw: scene_yaw,
+            }),
+        )
+        .expect("a free port can be bound");
+        assert!(!head_tracking.can_centre(), "nothing has arrived");
+        assert!(!head_tracking.centre());
+
+        send_yaw(port, 40.0);
+        next_command(&mut consumer);
+        assert!(head_tracking.can_centre());
+        assert!(head_tracking.centre());
+        match next_command(&mut consumer) {
+            Command::SetListenerPose { yaw, .. } => assert_eq!(yaw, scene_yaw, "centred at once"),
+            other => panic!("expected a listener pose, got {other:?}"),
+        }
+
+        send_yaw(port, 50.0);
+        match next_command(&mut consumer) {
+            Command::SetListenerPose { yaw, .. } => {
+                let turned = (yaw - scene_yaw).to_degrees();
+                assert!(
+                    (turned + 10.0).abs() < 1e-3,
+                    "10° to the right of the centre, got {turned}°"
+                );
+            }
+            other => panic!("expected a listener pose, got {other:?}"),
+        }
     }
 
     /// Switching head tracking off while the scene plays: the head turn
