@@ -40,6 +40,9 @@ import kotlinx.coroutines.launch
 
 /** What Now playing asks about before it does something: pair a receiver, or cast in stereo. */
 internal sealed interface OutputPrompt {
+    /** A receiver the network does not announce, asked for by its address, typed here. */
+    data object AddByAddress : OutputPrompt
+
     /** A receiver that asks for a PIN and is not paired (an Apple TV, or a speaker whose flags say so): its PIN is typed here. */
     class PairReceiver(val receiver: NetworkReceiver) : OutputPrompt
 
@@ -99,7 +102,15 @@ internal fun OutputCards(session: Session, onPrompt: (OutputPrompt) -> Unit, mod
                         onClick = { scope.launch { search.search() } },
                     )
                 }
-                val note = search.failure ?: "No receiver answered. If there are some on this network, allow this app in System Settings → Privacy & Security → Local Network.".takeIf { search.found?.isEmpty() == true }
+                MenuItem(
+                    "Add by address…", id = "output.playon.address",
+                    reason = "For a receiver this network does not announce: type its IP address.",
+                    onClick = { close(); onPrompt(OutputPrompt.AddByAddress) },
+                )
+                val note = search.failure ?: (
+                    "No receiver answered. If there are some on this network, allow this app in System Settings → " +
+                        "Privacy & Security → Local Network, or add one by its address."
+                    ).takeIf { search.found?.isEmpty() == true }
                 if (note != null) PaperText(note, AtriumType.Label, muted, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).width(300.dp).node(id = "output.playon.note"))
             }
             DropdownCard(
@@ -166,8 +177,62 @@ internal fun OutputPromptSheet(prompt: OutputPrompt, session: Session, onPrompt:
             onConfirm = { prompt.confirm(); onDone() }, onCancel = onDone,
         )
         is OutputPrompt.PairReceiver -> PairSheet(prompt.receiver, session, onPrompt, onDone)
+        OutputPrompt.AddByAddress -> AddressSheet(session, onPrompt, onDone)
     }
 }
+
+/**
+ * A receiver asked for by its address, for a network where it does not announce itself (a blocked multicast, a
+ * VPN, another subnet). Once it answers it is listed in Play on and chosen, as if it had been found; one that asks
+ * for a PIN goes on to ask for it.
+ */
+@Composable
+private fun AddressSheet(session: Session, onPrompt: (OutputPrompt) -> Unit, onDone: () -> Unit) {
+    val search = session.output.receivers
+    val scope = rememberCoroutineScope()
+    val muted = AtriumTokens.current.textMuted
+    var address by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { search.clearAskFailure() }
+    Sheet(width = 440.dp) {
+        PaperText("Add a receiver by address", AtriumType.Headline, weight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        PaperText(
+            "Type the receiver's IP address, as its own settings or your router show it, such as 192.168.1.3.",
+            AtriumType.BodyLarge, muted,
+        )
+        Spacer(Modifier.height(12.dp))
+        PaperField(
+            address,
+            onValueChange = { address = it.filter { letter -> letter.isLetterOrDigit() || letter in ".:[]" }.take(MaxAddressLength) },
+            id = "output.address.field",
+            name = "Receiver address",
+            modifier = Modifier.width(240.dp),
+        )
+        search.askFailure?.let {
+            Spacer(Modifier.height(10.dp))
+            PaperText(it, AtriumType.Caption, AtriumTokens.current.textError, modifier = Modifier.node(id = "output.address.failure"))
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            ToolButton("Cancel", id = "output.address.cancel", onClick = onDone)
+            ToolButton(
+                if (search.asking) "Asking…" else "Add", strong = true, id = "output.address.add",
+                enabled = address.isNotBlank() && !search.asking,
+                hint = "Type an address first".takeIf { address.isBlank() },
+            ) {
+                scope.launch {
+                    val receiver = search.askAt(address) ?: return@launch
+                    onDone()
+                    chooseReceiver(session.output, receiver, onPrompt)
+                }
+            }
+        }
+    }
+}
+
+/** The longest address typed: an IPv6 address in brackets with a port. */
+private const val MaxAddressLength = 47
 
 /** A dialog that asks [question] and is answered by [confirm] or Cancel; [body] is a few words more. Its nodes are `[idPrefix].confirm` and `.cancel`. */
 @Composable

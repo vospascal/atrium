@@ -232,6 +232,7 @@ class PlayOnTest {
         val finished = mutableListOf<Pair<String, String>>()
         var startFails: String? = null
         var finishFails: String? = null
+        val asked = mutableListOf<String>()
 
         fun found() = listOf(denonReceiver(), appleTvReceiver(paired), speakerWithPin(paired))
     }
@@ -244,6 +245,11 @@ class PlayOnTest {
             network.finishFails?.let { error(it) }
             network.finished += address to pin
             network.paired = true
+        }
+        // Only the Denon answers when asked by address; nothing else is there.
+        search.ask = { address ->
+            network.asked += address
+            if (address == "192.168.1.3") denonReceiver() else error("Nothing answered at $address")
         }
     }
 
@@ -289,6 +295,32 @@ class PlayOnTest {
         fixture.press("output.pair.finish")
         fixture.until("chosen") { fixture.app.session.output.playOn?.address == "192.168.1.8:7000" }
         assertEquals(listOf("192.168.1.8:7000" to "123456"), network.finished)
+    }
+
+    /** A receiver the network does not announce is asked for by its address, listed and chosen; a wrong address says so. */
+    @Test
+    fun aReceiverIsAddedByItsAddress() = AppFixture().use { fixture ->
+        fixture.openPage("listening")
+        val network = Network()
+        fixture.network(network)
+        fixture.app.session.output.receivers.find = { emptyList() }
+        fixture.press("output.playon")
+        fixture.until("the entry") { fixture.has("output.playon.address") }
+        fixture.press("output.playon.address")
+        fixture.until("the field") { fixture.has("output.address.field") }
+        assertEquals(false, fixture.node("output.address.add").enabled, "nothing to add before an address is typed")
+
+        fixture.typeInto("output.address.field", "192.168.1.99")
+        fixture.press("output.address.add")
+        fixture.until("the reason") { fixture.has("output.address.failure") }
+        assertEquals("Nothing answered at 192.168.1.99", fixture.said("output.address.failure"))
+
+        fixture.replaceText("output.address.field", "192.168.1.3")
+        fixture.press("output.address.add")
+        fixture.until("chosen") { fixture.app.session.output.playOn?.address == "192.168.1.3:7000" }
+        assertEquals(listOf("192.168.1.99", "192.168.1.3"), network.asked)
+        assertTrue(!fixture.has("output.address.field"), "the dialog closes")
+        assertTrue(fixture.app.session.output.receivers.found.orEmpty().any { it.address == "192.168.1.3:7000" }, "listed")
     }
 
     @Test

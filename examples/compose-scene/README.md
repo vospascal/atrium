@@ -632,7 +632,7 @@ the app says them as nodes too, over the pixels and taking no press (`MapNodes` 
   `appearance.theme.auto|light|dark`, `appearance.ink.color|monochrome`. Tools: `tools.editor`, `tools.agent`, `tools.agent.port`.
 - **Settings → Now playing's choices**: `output.line` (what plays), `output.playon` and `output.setup` (the cards, named
   "Play on: This computer"), their menu rows `output.playon.here`, `output.playon.<address>`, `output.playon.look`,
-  `output.playon.note`, `output.setup.<name>`, `output.note` (a refusal), the stereo question `output.ask.question|confirm|cancel`
+  `output.playon.address` (Add by address…, its dialog `output.address.field|add|cancel|failure`), `output.playon.note`, `output.setup.<name>`, `output.note` (a refusal), the stereo question `output.ask.question|confirm|cancel`
   and the pairing dialog `output.pair.pin|finish|again|cancel|failure`.
 - **Room setup**: `setups.new`, and for each setup `setups.row.<name>` (`selected` is in use), `setups.summary.<name>`,
   `setups.edit.<name>`, `setups.more.<name>` and in its menu `setups.rename|duplicate|delete.<name>` (a disabled one carries
