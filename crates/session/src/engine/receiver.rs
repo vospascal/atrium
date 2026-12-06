@@ -190,16 +190,16 @@ fn kept_pairing(receiver: &atrium_stream::Receiver) -> Result<atrium_stream::Cre
         })
 }
 
-/// What the receiver shows while `document` plays: its title, by Atrium. A
-/// scene without a title (one never saved from the app) shows "Atrium".
+/// What the receiver shows while `document` plays: its title, by Atrium,
+/// with Atrium's icon. A scene without a title (one never saved from the
+/// app) shows "Atrium".
 fn now_playing(document: &SceneConfig) -> atrium_stream::NowPlaying {
-    atrium_stream::NowPlaying {
-        title: document
+    atrium_stream::NowPlaying::by_atrium(
+        document
             .title
             .clone()
             .unwrap_or_else(|| "Atrium".to_owned()),
-        artist: "Atrium".to_owned(),
-    }
+    )
 }
 
 impl Drop for ReceiverThread {
@@ -225,5 +225,6 @@ mod tests {
             (shown.title.as_str(), shown.artist.as_str()),
             ("Meadow Birds", "Atrium")
         );
+        assert!(shown.artwork.is_some(), "with Atrium's icon");
     }
 }

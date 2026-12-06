@@ -157,7 +157,9 @@ runs Cargo itself. There is nothing to build here by hand.
   output chosen by hand (`output.select`, kept for comparing renderers from the CLI and MCP)
   gives way to the setup's. A stepped session refuses a receiver (it plays on no device).
   Receivers are found by the last search, by address or by part of the name; with none found
-  yet, it searches for three seconds first. If the stream stops by itself (the receiver goes
+  yet, it searches for three seconds first, and an address nobody announced is asked directly
+  (`GET /info`). `receiver_at_address` adds such a receiver for the app; every later search
+  lists it too. If the stream stops by itself (the receiver goes
   away), the thread says so on stderr and the scene goes quiet; nothing tells the app yet. A
   receiver that asks for a PIN (an Apple TV always; a speaker when its flags say so,
   `NetworkReceiver::pairs_with_pin`) is paired once with it (`pair_receiver_start`,

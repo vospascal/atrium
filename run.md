@@ -43,7 +43,9 @@ as live Dolby Digital, about six seconds behind. A receiver that asks for a PIN 
 some speakers: `receivers` says which) is paired once with `pair <name>` (type the PIN it shows,
 or the one set in its own app); the pairing is kept in `~/Library/Application Support/Atrium/pairings`.
 The encoder is optimised in every build, so the app streams too. `--json` gives one object per
-receiver; `crates/stream/README.md` has the plan.
+receiver; `--at 192.168.1.3` asks one receiver directly, for a network where receivers are not
+heard (`play --receiver 192.168.1.3` does the same), and the app's Play on has Add by address;
+`crates/stream/README.md` has the plan.
 
 In the app, Settings → Now playing has two choices. **Listening setup** is how it should sound:
 headphones, or speakers in your room (stereo, 2.1, quad or 5.1, placed by hand) with a renderer

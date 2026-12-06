@@ -85,12 +85,9 @@ fn kept_pairing(receiver: &atrium_stream::Receiver) -> Result<atrium_stream::Cre
 }
 
 /// What the receiver shows while `config` plays: the scene's title (from
-/// its file name if it has none), by Atrium.
+/// its file name if it has none), by Atrium, with Atrium's icon.
 fn now_playing(config: &SceneConfig, arguments: &Arguments) -> atrium_stream::NowPlaying {
-    atrium_stream::NowPlaying {
-        title: config.summary(&arguments.scene).title,
-        artist: "Atrium".to_owned(),
-    }
+    atrium_stream::NowPlaying::by_atrium(config.summary(&arguments.scene).title)
 }
 
 /// A stepped engine for `config` at `sample_rate`, calibrated as asked.

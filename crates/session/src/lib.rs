@@ -53,8 +53,8 @@ pub use output::{ChannelMode, Output, RenderMode};
 pub use query::Query;
 pub use receivers::{
     engine_channels, fit_to_stereo, network_receivers, pair_receiver_finish, pair_receiver_start,
-    receiver_carries, surround_layout, NetworkReceiver, ReceiverLayout, ReceiverProtocol,
-    ReceiversError,
+    receiver_at_address, receiver_carries, surround_layout, NetworkReceiver, ReceiverLayout,
+    ReceiverProtocol, ReceiversError,
 };
 pub use scenes::{list_places, list_scenes, PlaceChoice, SceneFile, SoundSummary};
 pub use step::Step;

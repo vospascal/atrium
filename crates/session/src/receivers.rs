@@ -10,9 +10,14 @@ use atrium::config::SceneConfig;
 /// `output.listen`'s receiver is chosen from.
 static FOUND: Mutex<Vec<atrium_stream::Receiver>> = Mutex::new(Vec::new());
 
+/// The receivers asked for by address ([`receiver_at_address`]): every
+/// search lists them too, as the network does not announce them.
+static ASKED: Mutex<Vec<atrium_stream::Receiver>> = Mutex::new(Vec::new());
+
 /// The receiver `wanted` names, by its address as [`NetworkReceiver::address`]
 /// gives it or by part of its name (any case), from the last search; with
-/// none yet, or none of that name, it searches for three seconds first.
+/// none yet, or none of that name, it searches for three seconds first. A
+/// `wanted` that is an address and not heard is asked directly.
 pub(crate) fn find(wanted: &str) -> Result<atrium_stream::Receiver, String> {
     let named = |found: &[atrium_stream::Receiver]| {
         let lower = wanted.to_lowercase();
@@ -39,7 +44,62 @@ pub(crate) fn find(wanted: &str) -> Result<atrium_stream::Receiver, String> {
     *FOUND
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = found;
-    receiver.ok_or_else(|| format!("no receiver named like `{wanted}` answered"))
+    if let Some(receiver) = receiver {
+        return Ok(receiver);
+    }
+    // Not heard, but given as an address: ask it directly.
+    match socket_address(wanted) {
+        Some(address) => Ok(remember(atrium_stream::receiver_at(address)?)),
+        None => Err(format!("no receiver named like `{wanted}` answered")),
+    }
+}
+
+/// `text` as an address to ask: "192.168.1.3:7000", or an IP address alone
+/// for AirPlay's own port 7000.
+fn socket_address(text: &str) -> Option<std::net::SocketAddr> {
+    let text = text.trim();
+    text.parse().ok().or_else(|| {
+        text.parse::<std::net::IpAddr>()
+            .ok()
+            .map(|address| std::net::SocketAddr::new(address, 7000))
+    })
+}
+
+/// Keep `receiver`, asked for by address, with the last search and with
+/// every later one (in place of one at the same address), so it is chosen
+/// by its address from then on.
+fn remember(receiver: atrium_stream::Receiver) -> atrium_stream::Receiver {
+    for kept in [&FOUND, &ASKED] {
+        let mut kept = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        kept.retain(|other| !same_place(other, &receiver));
+        kept.push(receiver.clone());
+    }
+    receiver
+}
+
+/// Whether `first` and `second` are reached at the same addresses and port.
+fn same_place(first: &atrium_stream::Receiver, second: &atrium_stream::Receiver) -> bool {
+    first.port == second.port
+        && first
+            .addresses
+            .iter()
+            .any(|address| second.addresses.contains(address))
+}
+
+/// The AirPlay receiver at `address` ("192.168.1.3", or with a port), asked
+/// directly instead of heard on the network: for a network where receivers
+/// do not announce themselves. It is remembered with the last search, so
+/// Play on can choose it by its address. It talks to the receiver (a few
+/// seconds at most): call it off the UI thread.
+#[uniffi::export]
+pub fn receiver_at_address(address: String) -> Result<NetworkReceiver, ReceiversError> {
+    let socket = socket_address(&address).ok_or_else(|| {
+        ReceiversError::Network(format!(
+            "`{address}` is not an address: type one like 192.168.1.3"
+        ))
+    })?;
+    let receiver = atrium_stream::receiver_at(socket).map_err(ReceiversError::Network)?;
+    Ok(NetworkReceiver::from(remember(receiver)))
 }
 
 /// Whether `receiver` can be sent `output_mode` as it is: a video input
@@ -222,8 +282,10 @@ impl From<atrium_stream::Receiver> for NetworkReceiver {
 }
 
 /// Every receiver that announces itself within `listening_seconds`, AirPlay
-/// before Cast, each by name. It blocks for that long: call it off the UI
-/// thread. A listening setup plays on one of them (`Command::OutputListen`).
+/// before Cast, each by name, then those asked for by address
+/// ([`receiver_at_address`]) that did not announce themselves. It blocks for
+/// that long: call it off the UI thread. A listening setup plays on one of
+/// them (`Command::OutputListen`).
 #[uniffi::export]
 pub fn network_receivers(listening_seconds: f64) -> Result<Vec<NetworkReceiver>, ReceiversError> {
     let seconds = if listening_seconds.is_finite() {
@@ -231,8 +293,17 @@ pub fn network_receivers(listening_seconds: f64) -> Result<Vec<NetworkReceiver>,
     } else {
         3.0
     };
-    let found = atrium_stream::receivers(Duration::from_secs_f64(seconds))
+    let mut found = atrium_stream::receivers(Duration::from_secs_f64(seconds))
         .map_err(|error| ReceiversError::Network(error.to_string()))?;
+    for asked in ASKED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+    {
+        if !found.iter().any(|heard| same_place(heard, asked)) {
+            found.push(asked.clone());
+        }
+    }
     *FOUND
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = found.clone();
@@ -360,6 +431,19 @@ mod tests {
             assert!(receiver_carries(&apple_tv, mode), "{mode:?}");
         }
         assert!(!receiver_carries(&cast, OutputMode::Stereo));
+    }
+
+    #[test]
+    fn an_address_is_read_with_or_without_its_port() {
+        assert_eq!(
+            socket_address("192.168.1.3"),
+            Some("192.168.1.3:7000".parse().unwrap())
+        );
+        assert_eq!(
+            socket_address(" 192.168.1.3:7100 "),
+            Some("192.168.1.3:7100".parse().unwrap())
+        );
+        assert_eq!(socket_address("Denon"), None);
     }
 
     /// A 5.1 room becomes a stereo pair drawn by DBAP; headphones stay.

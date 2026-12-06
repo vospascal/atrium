@@ -417,3 +417,33 @@ fn a_long_advance_read_once_gives_the_frame_that_small_steps_end_on() {
         level(&at_once_frame)
     );
 }
+
+/// A 5.1 listening setup makes the engine render 5.1, and its telemetry
+/// (what the editor's Output line shows) says so, whatever the scene names.
+#[test]
+fn a_surround_setup_is_what_telemetry_reports() {
+    let engine = stepped("scenes/meadow-birds.yaml");
+    let setup = crate::setup_for_speakers(
+        "Living room".into(),
+        crate::OutputMode::Surround51,
+        crate::Room {
+            width: 5.0,
+            depth: 6.0,
+            height: 2.6,
+        },
+    );
+    run(
+        &engine,
+        Command::OutputListen {
+            setup: Some(setup),
+            play_on: None,
+        },
+    );
+    let telemetry = telemetry_when(&engine, |telemetry| {
+        telemetry.output.channel_mode == crate::ChannelMode::Surround51
+    });
+    assert_eq!(
+        telemetry.output.channel_mode,
+        crate::ChannelMode::Surround51
+    );
+}
