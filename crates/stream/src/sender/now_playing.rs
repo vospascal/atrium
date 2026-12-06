@@ -1,12 +1,14 @@
 //! What is playing, as an AirPlay receiver takes it: a DMAP list item
-//! (`mlit`) holding the title (`minm`) and the artist (`asar`), sent with
-//! SET_PARAMETER before RECORD. pyatv (MIT) sends it the same way; read, not
+//! (`mlit`) holding the title (`minm`) and the artist (`asar`), then the
+//! artwork as a JPEG body, each sent with SET_PARAMETER before RECORD. pyatv (MIT) sends it the same way; read, not
 //! copied. A receiver announces in `md` whether it shows text (0), artwork
 //! (1) and progress (2); the Denon and the Apple TV both announce 0,1,2.
 
 use crate::api::NowPlaying;
 
 pub(super) const CONTENT_TYPE: &str = "application/x-dmap-tagged";
+/// The artwork's type: JPEG, as pyatv sends it.
+pub(super) const ARTWORK_TYPE: &str = "image/jpeg";
 
 /// One DMAP item: a four-letter code, the length in bytes (big-endian), the
 /// bytes.
@@ -41,7 +43,18 @@ mod tests {
         NowPlaying {
             title: title.to_owned(),
             artist: artist.to_owned(),
+            artwork: None,
         }
+    }
+
+    /// The icon is a JPEG (it starts with SOI and ends with EOI) and small
+    /// enough to send at once.
+    #[test]
+    fn atriums_artwork_is_a_small_jpeg() {
+        let artwork = NowPlaying::by_atrium("Meadow").artwork.expect("artwork");
+        assert_eq!(&artwork[..2], &[0xFF, 0xD8]);
+        assert_eq!(&artwork[artwork.len() - 2..], &[0xFF, 0xD9]);
+        assert!(artwork.len() < 100_000, "{} bytes", artwork.len());
     }
 
     #[test]

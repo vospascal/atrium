@@ -8,7 +8,8 @@
 //!    the receiver's event port;
 //! 3. SETUP of the stream: Apple Lossless at 44.1 kHz, 352 frames a packet,
 //!    and the key its packets are sealed with;
-//! 4. what is playing (`now_playing`), as text the receiver may show;
+//! 4. what is playing (`now_playing`), as text and a picture the receiver
+//!    may show;
 //! 5. RECORD, then sealed packets over UDP, a sync packet a second on its
 //!    control port, and answers to its timing requests;
 //! 6. TEARDOWN on drop.
@@ -20,6 +21,7 @@
 
 mod alac;
 mod homekit;
+pub(crate) mod info;
 mod now_playing;
 mod packets;
 mod pairing;
@@ -227,6 +229,20 @@ impl Sender {
             ],
             &now_playing::dmap(now_playing),
         );
+        if let Some(artwork) = &now_playing.artwork {
+            let _ = rtsp.request(
+                "SET_PARAMETER",
+                &url,
+                &[
+                    ("Content-Type", now_playing::ARTWORK_TYPE.to_owned()),
+                    (
+                        "RTP-Info",
+                        format!("seq={sequence};rtptime={first_timestamp}"),
+                    ),
+                ],
+                artwork,
+            );
+        }
         rtsp.request("RECORD", &url, &[], &[])?;
         Ok(Self {
             rtsp,

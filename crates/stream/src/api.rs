@@ -33,6 +33,24 @@ pub struct NowPlaying {
     pub title: String,
     /// Who it is by: "Atrium".
     pub artist: String,
+    /// A picture, as JPEG. Sent to a music input only: a live stream would
+    /// carry it in every one-second segment.
+    pub artwork: Option<Vec<u8>>,
+}
+
+/// Atrium's icon as a receiver shows it: 600 by 600, JPEG, made from
+/// `assets/branding/atrium-open-summit-icon.png` (`sips -s format jpeg -Z 600`).
+const ATRIUM_ARTWORK: &[u8] = include_bytes!("../../../assets/branding/atrium-now-playing.jpg");
+
+impl NowPlaying {
+    /// `title`, by Atrium, with Atrium's icon.
+    pub fn by_atrium(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            artist: "Atrium".to_owned(),
+            artwork: Some(ATRIUM_ARTWORK.to_vec()),
+        }
+    }
 }
 
 /// How a receiver takes sound, which decides the layouts it can be sent.

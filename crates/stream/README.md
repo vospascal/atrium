@@ -11,9 +11,13 @@ behind them: a receiver, a speaker, a TV box. Built so far:
   (Ctrl+C ends it with a goodbye to the receiver), and from the app's Play on (the session's
   `output.listen`). First heard on a Denon
   AVR-X2800H on 2026-12-05.
-- **Now playing**: the scene's title, by "Atrium", for the receiver's screen (`NowPlaying`).
-  To a music input as AirPlay text before RECORD; in a live stream as ID3 title and artist in
-  every segment. Built 2026-12-05, not yet seen on the Denon or the Apple TV.
+- **Now playing**: the scene's title, by "Atrium", with Atrium's icon, for the receiver's
+  screen (`NowPlaying::by_atrium`). To a music input as AirPlay text and a JPEG before RECORD;
+  in a live stream as ID3 title and artist in every segment (no picture). Built 2026-12-05, not
+  yet seen on the Denon or the Apple TV.
+- **A receiver asked by its address** (`receiver_at`): `GET /info` on its AirPlay port, for a
+  network where it is not heard. `atrium-cli receivers --at 192.168.1.3`; the app's Play on →
+  Add by address. Built 2026-12-05, not yet asked of a real receiver.
 - **A live Dolby Digital stream served as HLS** (`LiveStream`): any player that fetches HLS
   can play it. Nothing in it knows about AirPlay, so a Cast device can use it as it is.
 - **Surround to an Apple TV** (`SurroundStream`): a live stream the Apple TV plays and hands on
@@ -24,7 +28,7 @@ behind them: a receiver, a speaker, a TV box. Built so far:
 
 ```text
 src/
-  lib.rs           facade: receivers(), Stream, LiveStream, SurroundStream, Pairing, Playback
+  lib.rs           facade: receivers(), receiver_at(), Stream, LiveStream, SurroundStream, Pairing, Playback
   api.rs           Receiver, Protocol, Route (how it takes sound); Layout is atrium-ac3's
   pairings.rs      lasting pairings kept on disk, one owner-only file per receiver
   announcement.rs  one announced service, resolved: what any browser hands on
@@ -37,13 +41,14 @@ src/
     server.rs      the playlist and segments over HTTP, byte ranges answered
   sender/          AirPlay 2, private behind `Stream`, `Pairing` and `Playback`
     mod.rs         stereo: pair (transient, or verify a kept pairing), SETUP session and stream, RECORD, packets
-    now_playing.rs the title and artist as DMAP, for the receiver's screen
+    now_playing.rs the title and artist as DMAP, and the artwork's type, for the receiver's screen
+    info.rs        a receiver asked directly (`GET /info`), turned into an announcement
     session.rs     the session both routes open: timing, the event connection answered
     video.rs       a video input: lasting pairing, then a URL queued on its play queue
     homekit.rs     lasting pair-setup (M5/M6, Ed25519) and pair-verify (X25519)
     pairing.rs     pair-setup's SRP part (SHA-512; transient PIN 3939), TLV8
     secure.rs      the encrypted control and event connections, sealed audio packets
-    plist.rs       binary property lists, as far as the set-up needs
+    plist.rs       binary property lists, as far as the set-up and `/info` need (dates left unread)
     alac.rs        Apple Lossless frames, uncompressed
     rtsp.rs        requests and replies on the control connection
     packets.rs     audio header, sync packet, timing answer
@@ -174,6 +179,16 @@ src/
   does not, the next thing to try is metadata on the queue item, for which no source read
   gives the keys. The playlist's `#EXT-X-SESSION-DATA` (`com.apple.hls.title`) was not used:
   the HLS specification allows it only in a master playlist, and ours is a media playlist.
+- **The artwork is Atrium's icon for every scene, and goes to a music input only.** A picture
+  per scene waits for scenes to have one. In a live stream it would ride in every one-second
+  segment (38 KB a second beside 56 KB of sound), so the Apple TV gets the title alone.
+- **The Apple TV is not put to sleep when a stream stops.** Powering it off is not AirPlay:
+  pyatv does it over MRP (Apple's media-remote protocol, protobuf messages, tunnelled over an
+  AirPlay data stream on recent tvOS) or Companion (its own protocol and its own PIN pairing).
+  Either is a protocol of its own to build, so it waits.
+- **`GET /info` is pyatv's question, untried here.** The fields read (`name`, `model`,
+  `deviceID`, `features`, `statusFlags`, the raw `txtAirPlay` record first) follow the open
+  specification; a receiver that does not answer `/info` cannot be added by address.
 - **Latency is about six seconds**: HLS's own. A low-latency route would be AirPlay's
   buffered audio stream with AC-3 in it, not tried.
 

@@ -14,6 +14,9 @@ pub(crate) enum Value {
     Data(Vec<u8>),
     Array(Vec<Value>),
     Dictionary(Vec<(String, Value)>),
+    /// A kind this reader leaves unread (a date, a UID, null): kept as a
+    /// place, so one such value does not lose the rest of a reply.
+    Unread,
 }
 
 impl Value {
@@ -84,6 +87,7 @@ fn flatten(value: &Value, objects: &mut Vec<Vec<u8>>) -> usize {
     let index = objects.len();
     objects.push(Vec::new());
     let object = match value {
+        Value::Unread => vec![0x00],
         Value::Boolean(false) => vec![0x08],
         Value::Boolean(true) => vec![0x09],
         Value::Integer(integer) => {
@@ -216,7 +220,7 @@ impl Reader<'_> {
             0x0 => match marker {
                 0x08 => Some(Value::Boolean(false)),
                 0x09 => Some(Value::Boolean(true)),
-                _ => None,
+                _ => Some(Value::Unread),
             },
             0x1 => {
                 let size = 1usize << low;
@@ -277,6 +281,8 @@ impl Reader<'_> {
                     .collect::<Option<Vec<_>>>()?;
                 Some(Value::Dictionary(entries))
             }
+            // A date (8 bytes) or a UID: nothing here needs them.
+            0x3 | 0x8 => Some(Value::Unread),
             _ => None,
         }
     }

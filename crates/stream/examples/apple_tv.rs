@@ -54,10 +54,7 @@ fn main() -> Result<(), String> {
                 [layout] => layout.parse().map_err(|error| format!("{error}"))?,
                 _ => return Err("one layout at most".into()),
             };
-            let now_playing = NowPlaying {
-                title: "Channel check".to_owned(),
-                artist: "Atrium".to_owned(),
-            };
+            let now_playing = NowPlaying::by_atrium("Channel check");
             let mut stream = SurroundStream::open(&find(name)?, &credentials, layout, &now_playing)?;
             let seconds: u64 = seconds.parse().map_err(|_| "seconds: a whole number")?;
             let rate = SurroundStream::SAMPLE_RATE as usize;

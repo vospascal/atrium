@@ -41,7 +41,8 @@ pub(crate) struct Segments {
 }
 
 impl Segments {
-    /// A stream whose every segment says it is `now_playing`.
+    /// A stream whose every segment says it is `now_playing`: its title and
+    /// artist; the artwork is left out (it would ride in every segment).
     pub(crate) fn showing(now_playing: &NowPlaying) -> Self {
         let mut frames = Vec::new();
         for (id, text) in [
@@ -197,6 +198,7 @@ mod tests {
         let mut segments = Segments::showing(&NowPlaying {
             title: "Wei".to_owned(),
             artist: "Atrium".to_owned(),
+            artwork: Some(vec![0xFF, 0xD8, 0xFF, 0xD9]),
         });
         for frame in 0..FRAMES_PER_SEGMENT * 2 {
             segments.push(&[0x0B, 0x77, frame as u8]);
@@ -222,6 +224,7 @@ mod tests {
         let mut segments = Segments::showing(&NowPlaying {
             title: String::new(),
             artist: String::new(),
+            artwork: None,
         });
         segments.push(&[0x0B, 0x77]);
         assert!(segments.now_playing.is_empty());

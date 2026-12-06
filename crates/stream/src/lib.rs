@@ -6,7 +6,8 @@
 //! list); a stereo [`Stream`] to an AirPlay receiver; a [`LiveStream`] of
 //! Dolby Digital served as HLS to whatever fetches it; and a
 //! [`SurroundStream`], a live stream an Apple TV plays and hands on over
-//! HDMI. `README.md` has the plan and what is known.
+//! HDMI. A receiver the network does not announce can be asked directly
+//! ([`receiver_at`]). `README.md` has the plan and what is known.
 
 mod airplay;
 mod announcement;
@@ -282,6 +283,17 @@ impl SurroundStream {
     pub fn state(&self) -> Option<&str> {
         self.state.as_deref()
     }
+}
+
+/// The AirPlay receiver at `address`, asked directly (`GET /info`) instead
+/// of heard on the network: for a network where announcements do not arrive.
+/// It is judged as a receiver found by [`receivers`] would be.
+pub fn receiver_at(address: SocketAddr) -> Result<Receiver, String> {
+    let announced = sender::info::ask(address)?;
+    airplay::receivers(&[announced])
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("{address} answered, but not as an AirPlay receiver does"))
 }
 
 /// Every receiver that announces itself within `listening`, AirPlay before
