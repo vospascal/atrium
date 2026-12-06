@@ -527,12 +527,18 @@ check alone.
 ## Checks
 
 ```sh
-cargo test --workspace
+cargo nextest run --workspace             # every test, side by side: about 65 s
+cargo test --workspace                    # the same plus the doc tests, one program at a time: about 2 min
 cargo fmt --all --check
 cargo clippy --workspace --all-targets
 python3 scripts/dep-cycles.py             # module cycles in src/
 cargo run --release -p atrium-cli -- goldens    # before committing a change to sound
 ```
+
+`cargo nextest` is installed once with `brew install cargo-nextest`. It runs each test in a
+process of its own, so a test cannot lean on another having run first in the same process (moving
+to the repository root, say): each moves there itself. The app's tests are `./gradlew jvmTest` in
+`examples/compose-scene` (about 30 s).
 
 ## Ports
 

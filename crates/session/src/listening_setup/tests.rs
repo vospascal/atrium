@@ -135,6 +135,10 @@ fn a_speaker_moved_by_hand_is_where_the_engine_puts_it() {
     let c = config.speakers.positions.c.unwrap();
     assert!((c[0] - 0.4).abs() < 1e-5 && (c[1] - 2.5).abs() < 1e-5 && c[2].abs() < 1e-5);
     assert!(config.speakers.positions.l.is_none());
+    // The place's files are found from the repository root. Under `cargo test`
+    // another test had always moved there first; alone (nextest) it must.
+    std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .expect("repository root");
     let built = config.build_stepped().expect("builds");
     let listener = built.scene.listener.position;
     let engine_centre = built
