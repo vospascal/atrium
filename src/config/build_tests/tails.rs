@@ -62,7 +62,7 @@ fn glass_atrium_still_rings_after_sources_stop() {
         if mode == RenderMode::WorldLocked {
             continue;
         }
-        let (playing, tail) = playing_and_tail_power("scenes/default.yaml", mode);
+        let (playing, tail) = playing_and_tail_power("scenes/glass-atrium.yaml", mode);
         let tail_db = 10.0 * (tail / playing).max(1e-20).log10();
         assert!(
             tail_db > -60.0,

@@ -84,8 +84,8 @@ Decisions that look wrong and are right:
 - **A speaker on the floor hears each wall twice as loud, not twice.** Off a wall and off the
   wall and the floor are paths of the same length to a point on the floor, so they arrive
   together and add: a hard floor doubles the pressure of everything that reaches a point on it.
-  The default scene's speakers stand on its stone floor, and its `default-world_locked` golden
-  is 2.3 dB louder overall for it (2026-12-05). A raised speaker hears the second path later, as
+  The glass atrium scene's speakers stand on its stone floor, and its `glass-atrium-world_locked`
+  golden is 2.3 dB louder overall for it (2026-12-05). A raised speaker hears the second path later, as
   it hears the floor bounce after the direct sound.
 - **Only the walls by way of the floor.** The ceiling and the walls by way of each other are
   second order too, and are left to the late reverb. The floor is the face every speaker stands

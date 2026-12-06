@@ -348,6 +348,9 @@ fn audio_callback_never_touches_the_heap() {
     let mut violations = Vec::new();
     for running in [
         ("scenes/default.yaml", None),
+        // The default scene is open: the glass hall keeps the reflections and
+        // the late reverb under test.
+        ("scenes/glass-atrium.yaml", None),
         ("scenes/nature.yaml", None),
         // Its field wind is ambient, so on headphones the ears' diffuse
         // field is measured too.

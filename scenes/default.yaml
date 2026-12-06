@@ -9,10 +9,11 @@
 # Usage:  cargo run -p atrium-cli -- play              (loads this file)
 #         cargo run -p atrium-cli -- play scenes/other.yaml    (loads a different scene)
 
-# Glass atrium: reflective enclosure so the campsite sources (djembe, campfire,
-# purring cat) are wrapped in early reflections + a bright tail — not dry panning
-# in an open field. Swap to environments/riverside.yaml for the anechoic outdoor scene.
-environment: environments/atrium.yaml
+# Open: the campsite (djembe, campfire, purring cat) in a meadow, no walls. The
+# room the speakers stand in is an open block placed in the world, not an
+# enclosure: it adds no reflections or tail. Walls come only with a world that
+# has them (scenes/glass-atrium.yaml is this campsite in the glass hall).
+environment: environments/meadow.yaml
 atrium: rooms/atrium_6x4.yaml
 
 listener:

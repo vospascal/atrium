@@ -478,14 +478,21 @@ mod tests {
 
     use super::*;
 
-    /// The default scene file itself must point at the reflective atrium — the
-    /// one-line change that unlocks reflections + tail for the shipped config.
+    /// The default scene is open: the room the speakers stand in is an open
+    /// block in the world, not an enclosure, so the shipped scene has no walls.
+    /// The glass hall is a scene of its own.
     #[test]
-    fn default_scene_uses_the_atrium_environment() {
-        let scene: SceneConfig =
+    fn default_scene_is_open_and_the_glass_hall_a_scene_of_its_own() {
+        let default: SceneConfig =
             load_yaml("scenes/default.yaml").expect("default.yaml should load");
         assert_eq!(
-            scene.environment.as_deref(),
+            default.environment.as_deref(),
+            Some("environments/meadow.yaml")
+        );
+        let hall: SceneConfig =
+            load_yaml("scenes/glass-atrium.yaml").expect("glass-atrium.yaml should load");
+        assert_eq!(
+            hall.environment.as_deref(),
             Some("environments/atrium.yaml")
         );
     }

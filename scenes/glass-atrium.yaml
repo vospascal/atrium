@@ -1,0 +1,97 @@
+# Scene: Glass Atrium
+# The default scene's campsite (djembe, campfire, purring cat) inside the glass
+# hall: a world with walls, for the reflections and the late reverb. The default
+# scene itself is open (2026-12-06). The goldens glass-atrium-vbap and
+# glass-atrium-world_locked guard the hall's reflections and tail with it.
+# Each section either defines inline config or references a separate file.
+#
+# Two-box architecture:
+#   environment — the virtual acoustic space (reflections, reverb, propagation)
+#   atrium      — the physical speaker room (dimensions only, moves with listener)
+#
+# Usage:  cargo run -p atrium-cli -- play scenes/glass-atrium.yaml
+
+# A tall glass hall with a stone floor: early reflections and a bright tail.
+environment: environments/atrium.yaml
+atrium: rooms/atrium_6x4.yaml
+
+listener:
+  position: [0.0, 0.0, 0.0]  # center of atrium (atrium-local coords)
+  yaw_degrees: 90.0           # facing +Y (toward front wall)
+
+master_gain: 1.0
+
+distance_model:
+  # Attenuation model. Controls how sound level drops with distance.
+  #   inverse:     Physically correct 1/r decay (inverse square law, ISO 9613).
+  #                Gain halves each time distance doubles.
+  #   linear:      Straight-line falloff from ref_distance to max_distance.
+  #                Simple but unrealistic — useful for UI sounds or tight spaces.
+  #   exponential: Steeper rolloff than inverse. Sounds die off quickly —
+  #                useful for dramatic effect or dense environments.
+  model: inverse
+
+  # Base distance at which gain = 1.0 (no attenuation).
+  # Real-world standard: 1.0 m (IEC 61672 SPL measurement distance).
+  # Each source gets: source_ref = this x (source_spl / spl_reference).
+  ref_distance: 1.0
+
+  # Maximum simulation distance. Beyond this, gain stays constant.
+  # Should match or exceed room diagonal.
+  max_distance: 20.0
+
+  # Rolloff factor. 1.0 = physically correct inverse square law.
+  # >1.0 = exaggerated falloff, <1.0 = gentler falloff.
+  rolloff: 1.0
+
+speakers:
+  layout: "5.1"              # 5.1, quad, or stereo
+  render_mode: vbap           # world_locked, vbap, hrtf
+  positions:
+    fl: [-3.0, 2.0, 0.0]  # front-left
+    fr: [3.0, 2.0, 0.0]   # front-right
+    c:  [0.0, 2.0, 0.0]   # front-center
+    rl: [-3.0, -2.0, 0.0] # rear-left
+    rr: [3.0, -2.0, 0.0]  # rear-right
+
+normalization:
+  # RMS target for digital normalization of raw audio buffers.
+  # Corrects for mastering differences between MP3 files.
+  # Real-world standard: 0.1 (-20 dBFS RMS, ~17 dB peak headroom).
+  # Raise for louder output; lower for more headroom.
+  target_rms: 0.1
+
+  # SPL that maps to 0 dBFS (digital full scale).
+  # IEC 61672 standard: 94 dB (1 Pa RMS calibration tone).
+  # gain = 10^((spl - spl_reference) / 20).
+  # At 94: djembe (75 dB) → 0.112, campfire (55 dB) → 0.011, cat (25 dB) → 0.00035.
+  spl_reference: 94.0
+
+  # SPL hearing threshold in dB — below this a source is inaudible.
+  # Used to compute audible_radius via ISO 9613 free-field propagation:
+  #   d_audible = 10^((reference_spl - spl_threshold) / 20)
+  # 20 dB ≈ quiet room / rustling leaves.
+  spl_threshold: 0
+
+sounds:
+  djembe:
+    color: "#ff6b35"
+    group: Music
+    sound: { preset: sources/music/djembe.yaml }
+    place: [0.0, 0.0, 0.0]    # orbits around listener at center
+    moves:
+      orbit: { radius: 1.5, speed: 1.0 }  # rad/s (~6.3s per orbit)
+
+  campfire:
+    color: "#ffc107"
+    group: Fire
+    sound: { preset: sources/fire/campfire.yaml }
+    place: [-1.5, 0.0, 0.0]   # 1.5m left of center
+
+  purring:
+    color: "#ce93d8"
+    group: Creatures
+    sound: { preset: sources/creatures/purring.yaml }
+    place: [1.5, 0.0, 0.0]    # 1.5m right of center
+
+atmosphere: atmospheres/default.yaml
