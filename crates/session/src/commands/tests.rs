@@ -1728,17 +1728,13 @@ fn sweep(engine: &Engine, sound: &str, layer: &str, take: &str) {
     assert!(sent > 500 && refused > sent / 2);
 }
 
+// The two sweeps are two tests so they run side by side.
 #[test]
 fn hostile_params_never_panic_and_a_refusal_changes_nothing() {
     let frog = stepped("scenes/frog.yaml");
     quiet(&frog);
     let take = frog.scene().sources[0].takes[0].name.clone();
     sweep(&frog, "frogs", "none", &take);
-
-    let calm = stepped("scenes/recipe-calm-2.yaml");
-    quiet(&calm);
-    let pad = calm.scene().sources[0].id.clone();
-    sweep(&calm, &pad, "pings", "none");
 
     // Hostile commands do not leave the engine stuck.
     run(
@@ -1748,6 +1744,14 @@ fn hostile_params_never_panic_and_a_refusal_changes_nothing() {
             level_db: 66.0,
         },
     );
+}
+
+#[test]
+fn hostile_params_never_panic_on_a_recipe_with_layers() {
+    let calm = stepped("scenes/recipe-calm-2.yaml");
+    quiet(&calm);
+    let pad = calm.scene().sources[0].id.clone();
+    sweep(&calm, &pad, "pings", "none");
 }
 
 /// A sound exactly where the listener stands has no direction. The binaural

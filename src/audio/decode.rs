@@ -1,5 +1,7 @@
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::SystemTime;
 
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::DecoderOptions;
@@ -68,6 +70,42 @@ pub fn decode_file(path: &Path) -> Result<AudioBuffer, Box<dyn std::error::Error
         rms,
         spectral_profile,
     })
+}
+
+/// `path` decoded as [`decode_file`] does, shared with whoever still holds
+/// it: a scene built again (a place, a setup, a command that rebuilds) takes
+/// the recordings the scene it replaces still holds instead of decoding them
+/// again, which was most of a rebuild. The cache holds only weak references,
+/// so a recording no scene uses is freed as before, and a file changed on
+/// disk (another length or modification time) is decoded afresh.
+pub fn decode_shared(path: &Path) -> Result<Arc<AudioBuffer>, Box<dyn std::error::Error>> {
+    type Key = (PathBuf, u64, Option<SystemTime>);
+    type Held = Vec<(Key, Weak<AudioBuffer>)>;
+    static DECODED: OnceLock<Mutex<Held>> = OnceLock::new();
+    let metadata = std::fs::metadata(path)?;
+    let key: Key = (path.to_path_buf(), metadata.len(), metadata.modified().ok());
+    let decoded = DECODED.get_or_init(|| Mutex::new(Vec::new()));
+    {
+        let mut held = decoded
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        held.retain(|(_, buffer)| buffer.strong_count() > 0);
+        if let Some(buffer) = held
+            .iter()
+            .find(|(held_key, _)| *held_key == key)
+            .and_then(|(_, buffer)| buffer.upgrade())
+        {
+            return Ok(buffer);
+        }
+    }
+    // Decoded outside the lock: two threads may decode one file at once, and
+    // the later simply joins the list.
+    let buffer = Arc::new(decode_file(path)?);
+    decoded
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push((key, Arc::downgrade(&buffer)));
+    Ok(buffer)
 }
 
 /// Decode an audio file with every channel it has, as it is: a WAV of
@@ -150,6 +188,25 @@ pub fn decode_channels(path: &Path) -> Result<DecodedChannels, Box<dyn std::erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file held by a scene is shared, not decoded again; once nothing holds
+    /// it, or the file changes, it is decoded afresh.
+    #[test]
+    fn a_held_recording_is_shared_and_a_changed_file_decoded_again() {
+        let path = write_pcm16_wav("shared.wav", 1, 8_000, &[0, 1_000, -1_000, 500]);
+        let first = decode_shared(&path).expect("decodes");
+        let again = decode_shared(&path).expect("decodes");
+        assert!(Arc::ptr_eq(&first, &again), "held, so shared");
+
+        let longer = write_pcm16_wav("shared.wav", 1, 8_000, &[0, 1_000, -1_000, 500, 250, 125]);
+        assert_eq!(longer, path);
+        let changed = decode_shared(&path).expect("decodes");
+        assert!(
+            !Arc::ptr_eq(&first, &changed),
+            "the file changed, so decoded again"
+        );
+        assert_eq!(changed.samples.len(), 6);
+    }
 
     /// Write a minimal PCM16 WAV file and return its path.
     fn write_pcm16_wav(

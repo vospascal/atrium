@@ -2,10 +2,10 @@
 //! headphone equalisation of the direct sound, and the ambient bus heard
 //! through the head's diffuse field.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use realfft::num_complex::Complex;
-use sofar::reader::OpenOptions;
+use sofar::reader::{OpenOptions, Sofar};
 
 use atrium_core::directivity::directivity_gain;
 use atrium_core::panner::distance_gain_at_model;
@@ -102,10 +102,7 @@ impl HrtfRenderer {
     fn load(&mut self, sample_rate: f32) {
         self.sample_rate = sample_rate;
         self.sources.clear();
-        match OpenOptions::new()
-            .sample_rate(sample_rate)
-            .open(&self.hrtf_path)
-        {
+        match opened_sofa(&self.hrtf_path, sample_rate) {
             Ok(sofa) => {
                 let hrirs = match AlignedHrirs::shared(
                     &self.hrtf_path,
@@ -154,6 +151,36 @@ impl HrtfRenderer {
         self.equaliser = None;
         self.arcs = None;
     }
+}
+
+/// The SOFA file at `hrtf_path`, opened resampled to `sample_rate` the first
+/// time it is asked for and shared after. Opening resamples every HRIR in it,
+/// which took more than a second of every scene build (a place or a setup
+/// switched in the app, each command a test sends that builds the scene
+/// again), though nothing about the file or the rate had changed. The filters
+/// designed from it are kept the same way (`shared_head_filters`). A file that
+/// cannot be opened is tried again next time.
+fn opened_sofa(hrtf_path: &str, sample_rate: f32) -> Result<Arc<Sofar>, sofar::reader::Error> {
+    type Opened = Vec<(String, u32, Arc<Sofar>)>;
+    static OPENED: OnceLock<Mutex<Opened>> = OnceLock::new();
+    let mut opened = OPENED
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let rate = sample_rate.to_bits();
+    if let Some((_, _, sofa)) = opened
+        .iter()
+        .find(|(path, opened_rate, _)| path == hrtf_path && *opened_rate == rate)
+    {
+        return Ok(sofa.clone());
+    }
+    let sofa = Arc::new(
+        OpenOptions::new()
+            .sample_rate(sample_rate)
+            .open(hrtf_path)?,
+    );
+    opened.push((hrtf_path.to_owned(), rate, sofa.clone()));
+    Ok(sofa)
 }
 
 impl Renderer for HrtfRenderer {

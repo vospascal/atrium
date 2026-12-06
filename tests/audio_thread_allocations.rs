@@ -346,7 +346,7 @@ fn violations_in(path: &str, arc_degrees: Option<f32>) -> Vec<String> {
 #[test]
 fn audio_callback_never_touches_the_heap() {
     let mut violations = Vec::new();
-    for (path, arc_degrees) in [
+    for running in [
         ("scenes/default.yaml", None),
         ("scenes/nature.yaml", None),
         // Its field wind is ambient, so on headphones the ears' diffuse
@@ -378,8 +378,12 @@ fn audio_callback_never_touches_the_heap() {
         // A still recipe with two crackle layers placed apart, their ticks
         // planned and clicked on the audio thread.
         ("scenes/recipe-everything-you-know-will-fade.yaml", None),
-    ] {
-        violations.extend(violations_in(path, arc_degrees));
+    ]
+    .map(|(path, arc_degrees)| std::thread::spawn(move || violations_in(path, arc_degrees)))
+    {
+        // Each scene on a thread of its own, side by side: the counting is per
+        // thread, so one scene's audio thread never counts another's.
+        violations.extend(running.join().expect("the scene's check"));
     }
     assert!(
         violations.is_empty(),

@@ -1,8 +1,9 @@
 //! One sound, built: decoded or preview-rendered, calibrated to its level,
 //! and described for a UI. Shared by a scene's build and a sound added live.
 
+use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Mutex, OnceLock};
 
 use atrium_core::directivity::DirectivityPattern;
 use atrium_core::source::EmitterKind;
@@ -13,7 +14,7 @@ use super::description::TakeDescription;
 use super::scene::NormalizationConfig;
 use super::source::{resolve_spl, ResolvedTake};
 use super::synth::SynthSpec;
-use crate::audio::decode::decode_file;
+use crate::audio::decode::decode_shared;
 use crate::audio::synth_node::SynthNode;
 use crate::audio::test_node::TestNode;
 use crate::audio::voice_node::VoiceNode;
@@ -112,8 +113,7 @@ pub(super) fn build_one_source(
     let buffers = takes
         .iter()
         .map(|take| {
-            decode_file(Path::new(&take.file))
-                .map(Arc::new)
+            decode_shared(Path::new(&take.file))
                 .map_err(|error| format!("{}: {}", take.file, error))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -203,25 +203,37 @@ const SYNTH_PREVIEW_SECONDS: f32 = 20.0;
 /// device actually running at 44.1 kHz changes nothing meaningful.
 const SYNTH_PREVIEW_SAMPLE_RATE: u32 = 48_000;
 
-/// Build one procedural synth `SoundSource` with its amplitude, spectral
-/// profile, and reference distance. Mirrors `build_one_source` exactly, except
-/// the calibration measurements come from a preview render instead of a
-/// decoded file, so synth and sample sources obey the same loudness model.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_one_synth_source(
+/// A synth's level and long-term spectrum, measured from a preview render of
+/// [`SYNTH_PREVIEW_SECONDS`] exactly as a decoded file is measured.
+///
+/// The preview is the same for the same parameters, place and seed, so it is
+/// kept and a scene built again takes it: rendering it again was most of a
+/// rebuild of a scene with synths (a place or a setup switched, a command that
+/// builds the scene again), seconds for a recipe. The key is the spec as
+/// `Debug` writes it (every parameter, each float exactly), the position and
+/// the seed. At most [`PREVIEWS_KEPT`] are kept, the oldest forgotten first.
+fn preview_measure(
     spec: &SynthSpec,
-    reference_spl: f32,
-    pattern: DirectivityPattern,
-    spread: f32,
     position: Vec3,
     default_seed: u64,
-    layers: &[(usize, atrium_core::layers::LayerSetting)],
-    places: &[(usize, atrium_core::layer_place::LayerPlace)],
-    normalization: &NormalizationConfig,
-    global_ref_dist: f32,
-    max_distance: f32,
-) -> Result<BuiltSource, Box<dyn std::error::Error>> {
-    // Preview render: measure RMS + spectral profile exactly like a decoded file.
+) -> Result<(f32, [f32; crate::audio::spectral_profile::BARK_BANDS]), Box<dyn std::error::Error>> {
+    type Measured = (f32, [f32; crate::audio::spectral_profile::BARK_BANDS]);
+    static MEASURED: OnceLock<Mutex<VecDeque<(String, Measured)>>> = OnceLock::new();
+    let key = format!(
+        "{spec:?}|{:08x}{:08x}{:08x}|{default_seed}",
+        position.x.to_bits(),
+        position.y.to_bits(),
+        position.z.to_bits()
+    );
+    let measured = MEASURED.get_or_init(|| Mutex::new(VecDeque::new()));
+    if let Some((_, kept)) = measured
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .find(|(kept_key, _)| *kept_key == key)
+    {
+        return Ok(*kept);
+    }
     let sample_rate = SYNTH_PREVIEW_SAMPLE_RATE as f32;
     let mut preview_generator = spec.build_generator(position, default_seed);
     let rhythm = spec.rhythm();
@@ -258,6 +270,39 @@ pub(super) fn build_one_synth_source(
     let bands =
         crate::audio::spectral_profile::compute_profile(&samples, SYNTH_PREVIEW_SAMPLE_RATE).bands;
 
+    let mut kept = measured
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if kept.len() >= PREVIEWS_KEPT {
+        kept.pop_front();
+    }
+    kept.push_back((key, (rms, bands)));
+    Ok((rms, bands))
+}
+
+/// How many synth previews [`preview_measure`] keeps.
+const PREVIEWS_KEPT: usize = 256;
+
+/// Build one procedural synth `SoundSource` with its amplitude, spectral
+/// profile, and reference distance. Mirrors `build_one_source` exactly, except
+/// the calibration measurements come from a preview render instead of a
+/// decoded file, so synth and sample sources obey the same loudness model.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_one_synth_source(
+    spec: &SynthSpec,
+    reference_spl: f32,
+    pattern: DirectivityPattern,
+    spread: f32,
+    position: Vec3,
+    default_seed: u64,
+    layers: &[(usize, atrium_core::layers::LayerSetting)],
+    places: &[(usize, atrium_core::layer_place::LayerPlace)],
+    normalization: &NormalizationConfig,
+    global_ref_dist: f32,
+    max_distance: f32,
+) -> Result<BuiltSource, Box<dyn std::error::Error>> {
+    let (rms, bands) = preview_measure(spec, position, default_seed)?;
+    let rhythm = spec.rhythm();
     let profile = resolve_spl(reference_spl);
     let amplitude = profile.amplitude(rms, normalization.target_rms, normalization.spl_reference);
     let ref_dist = profile.ref_distance(global_ref_dist);

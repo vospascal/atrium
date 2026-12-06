@@ -149,14 +149,37 @@ fn every_noise_colour_reaches_the_listener_at_fifty_decibels_a() {
         output: Output::Scene,
         ..RenderSettings::default()
     };
+    // Every colour on both outputs rendered side by side; the checks below go
+    // through them in order.
+    let renders: Vec<(&str, Rendered, Rendered)> = std::thread::scope(|scope| {
+        let running: Vec<_> = COLOURS
+            .iter()
+            .map(|&colour| {
+                let (headphones, speakers) = (&headphones, &speakers);
+                (
+                    colour,
+                    scope.spawn(move || rendered(colour, headphones)),
+                    scope.spawn(move || rendered(colour, speakers)),
+                )
+            })
+            .collect();
+        running
+            .into_iter()
+            .map(|(colour, ears, room)| {
+                (
+                    colour,
+                    ears.join().expect("the headphone render"),
+                    room.join().expect("the speaker render"),
+                )
+            })
+            .collect()
+    });
     let mut on_headphones_a = Vec::new();
-    for colour in COLOURS {
-        let ears = rendered(colour, &headphones);
+    for (colour, ears, room) in renders {
         assert_eq!(ears.channels(), 2);
         let heard = levels(&ears);
         let (broadband, bands) =
             correlations(&ear(&ears, 0), &ear(&ears, 1), ears.sample_rate() as f64);
-        let room = rendered(colour, &speakers);
         assert_eq!(room.channels(), 6);
         let spot = levels(&room);
         println!(
