@@ -247,6 +247,9 @@ pub(super) fn dispatch(command: Command) -> Dispatch {
                 engine.listener_head(yaw_degrees)
             })
         }
+        Command::ListenerHeadCentre => Dispatch::of("Centre head", Listener, |engine| {
+            engine.listener_head_centre()
+        }),
 
         Command::OutputSelect { output } => Dispatch::of("Output", Listener, move |engine| {
             engine.output_select(output)
@@ -451,6 +454,7 @@ pub(super) fn can_run(engine: &Engine, command: &Command) -> Result<(), EngineEr
         Command::ListenerFacing { facing } => listener::check_listener_facing(*facing),
         Command::ListenerHeadTracker { tracker } => listener::check_head_tracker(*tracker),
         Command::ListenerHead { yaw_degrees } => listener::check_head(*yaw_degrees),
+        Command::ListenerHeadCentre => engine.check_head_centre(),
 
         Command::OutputSelect { output } => engine.check_output(*output),
         Command::OutputVolume { volume } => output::check_volume(*volume),

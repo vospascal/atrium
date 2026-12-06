@@ -204,6 +204,12 @@ pub enum Command {
     /// reaches angles an `f32` cannot hold to the precision the ears hear.
     #[serde(rename = "listener.head")]
     ListenerHead { yaw_degrees: f64 },
+    /// Take the way the head faces now as straight ahead: the tracker steering
+    /// the listener turns from here, so the scene faces the listener the way
+    /// it does with no head turn. Refused with no tracker running, or before
+    /// it has sent a head turn. Nothing is saved.
+    #[serde(rename = "listener.head_centre")]
+    ListenerHeadCentre,
 
     /// Switch to `output`, one of `Engine::outputs`.
     #[serde(rename = "output.select")]

@@ -77,7 +77,30 @@ impl Engine {
         *head_tracking = Some(started);
         Ok(())
     }
+
+    /// Take the way the head faces now as straight ahead
+    /// (`HeadTracking::centre`).
+    pub(super) fn listener_head_centre(&self) -> Result<(), EngineError> {
+        self.check_head_centre()?;
+        match lock(&self.head_tracking).as_ref() {
+            Some(tracking) if tracking.centre() => Ok(()),
+            _ => refuse(NOTHING_TO_CENTRE),
+        }
+    }
+
+    /// Whether `listener.head_centre` can run: a tracker runs and has sent a
+    /// head turn to centre on.
+    pub(super) fn check_head_centre(&self) -> Result<(), EngineError> {
+        match lock(&self.head_tracking).as_ref() {
+            None => refuse("head tracking is off: choose a tracker first"),
+            Some(tracking) if !tracking.can_centre() => refuse(NOTHING_TO_CENTRE),
+            Some(_) => Ok(()),
+        }
+    }
 }
+
+/// Why a head cannot be centred while its tracker runs.
+const NOTHING_TO_CENTRE: &str = "no head movement has arrived yet to centre on";
 
 /// Whether `listener.position` can run: the position is in the world.
 pub(super) fn check_listener_position(position: Position) -> Result<(), EngineError> {
@@ -197,6 +220,20 @@ mod tests {
         assert!(port_is_free(), "closing the engine stops head tracking");
     }
 
+    /// With no tracker running there is no head to centre: refused, and
+    /// checking says so first.
+    #[test]
+    fn a_head_is_centred_only_while_a_tracker_runs() {
+        let engine = stepped("scenes/frog.yaml");
+        let check = engine.check(&Command::ListenerHeadCentre);
+        assert!(!check.enabled);
+        assert_eq!(
+            check.reason.as_deref(),
+            Some("head tracking is off: choose a tracker first")
+        );
+        assert!(engine.execute(Command::ListenerHeadCentre).is_err());
+    }
+
     /// What the app's map and Settings read: whether a tracker is chosen,
     /// whether it is sending, and where the head points. A stand-in tracker
     /// sends one OpenTrack packet over loopback. Opens the default output
@@ -240,6 +277,11 @@ mod tests {
                 && telemetry.listener_facing.x < -0.99
         });
         assert!(turned.listener_facing.y.abs() < 0.1, "the head points west");
+
+        // Centred while it points west: west is straight ahead, so the scene
+        // faces the listener north again.
+        run(&engine, Command::ListenerHeadCentre);
+        telemetry_when(&engine, |telemetry| telemetry.listener_facing.y > 0.99);
 
         run(&engine, track(None));
         telemetry_when(&engine, |telemetry| {

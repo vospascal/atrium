@@ -153,6 +153,7 @@ fn examples(sound: &str, layer: &str, take: &str) -> Vec<Command> {
         },
         Command::ListenerHeadTracker { tracker: None },
         Command::ListenerHead { yaw_degrees: 30.0 },
+        Command::ListenerHeadCentre,
         Command::OutputSelect {
             output: Output {
                 render_mode: RenderMode::Hrtf,
@@ -266,33 +267,34 @@ fn position(command: &Command) -> usize {
         Command::ListenerFacing { .. } => 28,
         Command::ListenerHeadTracker { .. } => 29,
         Command::ListenerHead { .. } => 30,
-        Command::OutputSelect { .. } => 31,
-        Command::OutputVolume { .. } => 32,
-        Command::OutputCalibration { .. } => 33,
-        Command::OutputProbe { .. } => 34,
-        Command::OutputListen { .. } => 35,
-        Command::OutputTestSpeaker { .. } => 36,
-        Command::AuditionPreset { .. } => 37,
-        Command::AuditionTake { .. } => 38,
-        Command::LabOpenRecording { .. } => 39,
-        Command::LabGeneratorRun { .. } => 40,
-        Command::LabMarkPassage { .. } => 41,
-        Command::LabPlay { .. } => 42,
-        Command::LabLooping { .. } => 43,
-        Command::LabReplay => 44,
-        Command::LabHear { .. } => 45,
-        Command::LabFaderSet { .. } => 46,
-        Command::LabSettingSet { .. } => 47,
-        Command::LabRunFreely { .. } => 48,
-        Command::LabMatchLevels => 49,
-        Command::LabHoldLevelMatch { .. } => 50,
-        Command::LabPinNote { .. } => 51,
-        Command::LabQuestion { .. } => 52,
-        Command::LabVerdict { .. } => 53,
-        Command::LabSave => 54,
-        Command::LabReopen => 55,
-        Command::EditUndo { .. } => 56,
-        Command::EditRedo { .. } => 57,
+        Command::ListenerHeadCentre => 31,
+        Command::OutputSelect { .. } => 32,
+        Command::OutputVolume { .. } => 33,
+        Command::OutputCalibration { .. } => 34,
+        Command::OutputProbe { .. } => 35,
+        Command::OutputListen { .. } => 36,
+        Command::OutputTestSpeaker { .. } => 37,
+        Command::AuditionPreset { .. } => 38,
+        Command::AuditionTake { .. } => 39,
+        Command::LabOpenRecording { .. } => 40,
+        Command::LabGeneratorRun { .. } => 41,
+        Command::LabMarkPassage { .. } => 42,
+        Command::LabPlay { .. } => 43,
+        Command::LabLooping { .. } => 44,
+        Command::LabReplay => 45,
+        Command::LabHear { .. } => 46,
+        Command::LabFaderSet { .. } => 47,
+        Command::LabSettingSet { .. } => 48,
+        Command::LabRunFreely { .. } => 49,
+        Command::LabMatchLevels => 50,
+        Command::LabHoldLevelMatch { .. } => 51,
+        Command::LabPinNote { .. } => 52,
+        Command::LabQuestion { .. } => 53,
+        Command::LabVerdict { .. } => 54,
+        Command::LabSave => 55,
+        Command::LabReopen => 56,
+        Command::EditUndo { .. } => 57,
+        Command::EditRedo { .. } => 58,
         // Not part of the app's surface: it exists to panic.
         Command::TestPanic { .. } => usize::MAX,
     }
@@ -370,7 +372,7 @@ fn every_command_round_trips_through_json_with_its_own_id() {
     unique.sort();
     unique.dedup();
     assert_eq!(unique.len(), ids.len(), "ids are unique: {ids:?}");
-    assert_eq!(ids.len(), 58);
+    assert_eq!(ids.len(), 59);
 
     assert_eq!(
         serde_json::to_string(&Command::SoundLevel {
@@ -1210,6 +1212,7 @@ fn hostile(command: &Command) -> Vec<Command> {
         | Command::LabPlay { .. }
         | Command::LabLooping { .. }
         | Command::LabReplay
+        | Command::ListenerHeadCentre
         | Command::LabHear { .. }
         | Command::LabRunFreely { .. }
         | Command::LabMatchLevels

@@ -97,7 +97,7 @@ Ids, by area: `transport.pause`, `transport.seek`, `transport.play_in_step`; `sc
 `sound.add`, `sound.duplicate`, `sound.identity`, `sound.remove`, `sound.mute`, `sound.level`,
 `sound.position`, `sound.beam`, `sound.size`, `sound.arc`, `sound.ambient`, `sound.facing`,
 `sound.gap`, `sound.bout`, `take.chance`; `layer.mix`, `layer.place`, `layer.color`;
-`listener.position`, `listener.facing`, `listener.head_tracker`; `output.select`,
+`listener.position`, `listener.facing`, `listener.head_tracker`, `listener.head`, `listener.head_centre`; `output.select`,
 `output.volume`, `output.calibration`, `output.probe`, `output.listen`, `output.test_speaker`; `audition.preset`, `audition.take`; the lab's `lab.open_recording`,
 `lab.generator_run`, `lab.mark_passage`, `lab.play`, `lab.looping`, `lab.replay`, `lab.hear`,
 `lab.fader`, `lab.setting`, `lab.run_freely`, `lab.match_levels`, `lab.hold_level_match`,
@@ -251,7 +251,8 @@ runs Cargo itself. There is nothing to build here by hand.
     recording is open, the passage is a quarter second, a passage is marked, the setting is one the
     lab changes.
   - `transport.play_in_step`: the anchor loops. `output.select`: the output is one of `outputs()`.
-    `listener.head_tracker`: the tracker runs on this platform.
+    `listener.head_tracker`: the tracker runs on this platform. `listener.head_centre`: a tracker runs
+    and has sent a head turn to centre on.
   - Every command: its numbers, texts, colours and points (`validate.rs`), and the sound it names.
   The body still looks the sound up (it needs the voice), and the lookups' refusals are the same
   functions, so a check and a body that disagree is a bug the compiler cannot find but the
@@ -507,6 +508,12 @@ runs Cargo itself. There is nothing to build here by hand.
 - **`head_trackers()` is decided in Rust, like `outputs()`.** The Sony bridge is a macOS program.
   On iOS nothing is offered, because the listener accepts packets from the same device only and no
   tracker on an iPhone sends them. `listener.head_tracker` refuses a tracker that is not in the list.
+- **Centring takes the tracker's last yaw as straight ahead, in the engine, not in the bridge.**
+  A tracker counts its yaw from wherever it started, so a head that was turned when the headphones
+  woke hears the room turned by as much for good. `listener.head_centre` makes the way the head faces
+  now the way the scene faces the listener, at once, without waiting for the next packet. It lives
+  with the listener thread (`atrium::head_tracking`), so it works for every tracker the same, and it
+  is forgotten when tracking stops: a new tracker starts from its own zero.
 - **`outputs()` is decided in Rust and fixed when the engine starts.** A channel mode is offered
   only when every channel it uses exists in the scene's layout and on the opened device. Quad uses
   channels 0, 1, 4 and 5, so a 4-channel device cannot play it. Without this rule the UI would offer

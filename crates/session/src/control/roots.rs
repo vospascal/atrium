@@ -152,6 +152,7 @@ fn files_named_by(command: &Command) -> Vec<(Use, String)> {
         | Command::ListenerFacing { .. }
         | Command::ListenerHeadTracker { .. }
         | Command::ListenerHead { .. }
+        | Command::ListenerHeadCentre
         | Command::OutputSelect { .. }
         | Command::OutputVolume { .. }
         | Command::OutputCalibration { .. }
