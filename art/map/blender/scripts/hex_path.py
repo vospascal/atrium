@@ -3,6 +3,8 @@ from mathutils import Vector
 coll=bpy.data.collections["60_HEX_TEST"]
 ground=bpy.data.objects["hex_ground"]
 POND=(-4.0,33.5); POND_R=4.5
+# the camp beside the forest pond: its clearing centre and the fire
+CAMP=(5.5,32.3); FIRE=(4.5,31.5)
 # ---- path curve
 old=bpy.data.objects.get("hex_path")
 if old: bpy.data.objects.remove(old,do_unlink=True)
@@ -57,8 +59,15 @@ dp=b.M('SQRT',b.M('ADD',b.M('MULTIPLY',dx,dx),b.M('MULTIPLY',dy,dy)))
 n2=b.N.new("ShaderNodeTexNoise"); n2.inputs["Scale"].default_value=0.22; b.L.new(pos,n2.inputs["Vector"])
 prel=b.M('SUBTRACT',dp,b.M('MULTIPLY',POND_R,b.M('ADD',0.75,b.M('MULTIPLY',n2.outputs["Fac"],0.5))))
 b.store("water_rel",b.M('MINIMUM',b.A("water_rel"),prel))
-clear=b.INV(b.SS(b.M('ADD',dp,b.M('MULTIPLY',b.M('SUBTRACT',nz.outputs["Fac"],0.5),4.0)),POND_R+1.5,POND_R+4.5))
+def dist(cx,cy):
+    x=b.M('SUBTRACT',sep.outputs[0],cx); y=b.M('SUBTRACT',sep.outputs[1],cy)
+    return b.M('SQRT',b.M('ADD',b.M('MULTIPLY',x,x),b.M('MULTIPLY',y,y)))
+wobble=b.M('MULTIPLY',b.M('SUBTRACT',nz.outputs["Fac"],0.5),4.0)
+dc=dist(*CAMP)
+clear=b.M('MAXIMUM',b.INV(b.SS(b.M('ADD',dp,wobble),POND_R+1.5,POND_R+4.5)),b.INV(b.SS(b.M('ADD',dc,wobble),8.0,11.0)))
 b.store("clearing",clear)
+b.store("camp_trodden",b.INV(b.SS(b.M('ADD',dc,b.M('MULTIPLY',wobble,0.5)),2.6,5.2)))
+b.store("camp_burnt",b.INV(b.SS(dist(*FIRE),0.55,0.95)))
 ww=b.A("w_wood")
 b.store("w_meadow",b.M('ADD',b.A("w_meadow"),b.M('MULTIPLY',ww,clear)))
 b.store("w_wood",b.M('MULTIPLY',ww,b.INV(clear)))
@@ -67,14 +76,14 @@ b.done()
 # ---- path cut: thin the plants on the path (after the masks)
 g2=newgroup("hex_path_cut"); c=B(g2)
 d=c.A("path_d")
-core=c.INV(c.SS(d,0.45,0.9)); edge=c.INV(c.SS(d,0.9,1.8)); wide=c.INV(c.SS(d,2.0,3.4))
+core=c.INV(c.SS(d,0.45,0.9)); edge=c.M('MAXIMUM',c.INV(c.SS(d,0.9,1.8)),c.A("camp_trodden")); wide=c.INV(c.SS(d,2.0,3.4))
 dry=c.SS(c.A("water_rel"),0.4,1.2)
+c.store("camp_burnt",c.M('MULTIPLY',c.A("camp_burnt"),dry))
 c.store("path_core",c.M('MULTIPLY',core,dry)); c.store("path_edge",c.M('MULTIPLY',edge,dry))
 cut=c.INV(c.M('MAXIMUM',core,edge))
 for nm in ["m_flowers","m_wheat","m_poppy","m_stubble","m_straw","m_tussock","m_heather","m_reeds"]:
     c.store(nm,c.M('MULTIPLY',c.A(nm),cut))
-c.store("m_grass",c.M('MULTIPLY',c.A("m_grass"),c.INV(c.M('MAXIMUM',core,c.M('MULTIPLY',edge,0.55)))))
-treecut=c.M('MULTIPLY',c.INV(wide),c.INV(c.SS(c.INV(c.A("clearing")),0.0,0.6)))
+c.store("m_grass",c.M('MULTIPLY',c.A("m_grass"),c.INV(c.M('MAXIMUM',c.M('MAXIMUM',core,c.M('MULTIPLY',edge,0.55)),c.M('MULTIPLY',c.A("camp_trodden"),0.8)))))
 c.store("m_trees",c.M('MULTIPLY',c.A("m_trees"),c.M('MULTIPLY',c.INV(wide),c.INV(c.A("clearing")))))
 c.done()
 
@@ -96,7 +105,7 @@ go=[n for n in N if n.bl_idname=="NodeGroupOutput"][0]
 last=go.inputs[0].links[0].from_socket
 def NA(nm):
     a=N.new("GeometryNodeInputNamedAttribute"); a.data_type='FLOAT'; a.inputs["Name"].default_value=nm; return a.outputs["Attribute"]
-cx=N.new("ShaderNodeCombineXYZ"); L.new(NA("path_core"),cx.inputs[0]); L.new(NA("path_edge"),cx.inputs[1])
+cx=N.new("ShaderNodeCombineXYZ"); L.new(NA("path_core"),cx.inputs[0]); L.new(NA("path_edge"),cx.inputs[1]); L.new(NA("camp_burnt"),cx.inputs[2])
 st=N.new("GeometryNodeStoreNamedAttribute"); st.data_type='FLOAT_VECTOR'; st.domain='POINT'; st.inputs["Name"].default_value="ov_d"
 L.new(last,st.inputs["Geometry"]); L.new(cx.outputs[0],[i for i in st.inputs if i.name=="Value" and i.enabled][0]); L.new(st.outputs[0],go.inputs[0])
 
@@ -114,6 +123,7 @@ def mix(a,col,f,label):
     return [o for o in x.outputs if o.identifier=="Result_Color"][0]
 c1=mix(src,(0.40,0.40,0.19),sx.outputs[1],"path_trodden")
 c2=mix(c1,(0.40,0.31,0.19),sx.outputs[0],"path_earth")
+c2=mix(c2,(0.11,0.09,0.07),sx.outputs[2],"path_burnt")
 l.new(c2,em.inputs["Color"])
 ground.update_tag(); bpy.context.view_layer.update()
 result={"mods":[x.name for x in ground.modifiers][:12],"warn":[str(w.message) for md in ground.modifiers if md.type=='NODES' for w in md.node_warnings]}

@@ -9,10 +9,13 @@ Python console: `exec(open(path).read())`.
 | Step | Script | What it does | Run again when |
 |---|---|---|---|
 | 0 | `crossing_assets.py` | Builds the crossing assets in `32_PROPS`: `prop_gate_posts`, `prop_gate_leaf`, `prop_stile`, `prop_bridge_plank` | an asset's design changes |
+| 0 | `camp_assets.py` | Builds the camp assets in `32_PROPS`: `prop_tent`, `prop_fire_ring`, `prop_flames` (stand-in), `prop_log_seat`, `prop_woodpile` | an asset's design changes |
 | 1 | `hex_borders.py` | Builds the GN group `hex_borders` and the `borders` modifier on `hex_ground`. Stores the per-kind weights `w_<kind>` and the signed border distances `wall_s`, `hedge_s`, `fence_s`, plus `verge` | the border rules change |
-| 2 | `hex_path.py` | Draws the walk curve `hex_path`: the main walk plus a branch over the hay wall, one spline each. Builds `hex_features` (path distance, the forest pond, the clearing) and `hex_path_cut` (thins plants on the path). Adds `ov_d` to `hex_paint_attrs` and the path colours to `mat_hex_ground` | the path or the forest pond moves |
+| 2 | `hex_path.py` | Draws the walk curve `hex_path`: the main walk plus a branch over the hay wall, one spline each. Builds `hex_features` (path distance, the forest pond, the pond and camp clearings, the camp's trodden ground and burnt ring) and `hex_path_cut` (thins plants on the path). Adds `ov_d` to `hex_paint_attrs` and the path colours to `mat_hex_ground` | the path or the forest pond moves |
 | 3 | `hex_edges.py` | Traces the borders from the evaluated ground into the curves `hex_walls` (stone wall), `hex_fences` (rail fence) and `hex_hedges` (a row of bushes, GN `gen_hedge_row`). Cuts gaps where `hex_path` crosses (1.7 m for a wall, 3.4 m for a fence or hedge) and fills `CROSSINGS` | tiles, borders or path change |
 | 4 | `hex_crossings.py` | Places copies of the crossing assets: a stile in a wall gap, gate posts and an opened leaf in a fence or hedge gap, the bridge where a path meets `hex_stream`. Needs `CROSSINGS` from step 3, so run it in the same namespace right after | after step 3 |
+
+| 5 | `hex_camp.py` | Places the camp by the forest pond (fire, flames, tent turned to face the fire, two seats, woodpile) and the sound point `snd_campfire`, an empty whose `atrium_source` property names `sources/fire/campfire.yaml` | the camp moves (keep `FIRE` equal in `hex_path.py`) |
 
 Tiles live in `hex_centres`: one vertex per tile, with an INT attribute `kind`. The kinds
 are `meadow, wheat, hay, pond, heath, wood, wet` (0–6).
@@ -24,6 +27,13 @@ are `meadow, wheat, hay, pond, heath, wood, wet` (0–6).
   pieces can be used anywhere else. Each asset has its origin on the ground at the centre of
   the crossing. Local X runs along the border (along the path for the bridge), so placing
   one is just a position and a turn.
+- **A camp is a placed thing, not part of a tile.** It is assets plus a ground mark (the same
+  mask as the path) plus a sound point. The sound point names an existing Atrium source
+  instead of carrying audio, so the map says where a sound is and the engine plays it.
+- **Material slots are set before `bm.to_mesh`.** Clearing a mesh's material slots afterwards
+  resets every face to slot 0, which silently lost the tent's door and shaded slope.
+- **One tent slope is painted darker.** The toon shading gave both roof slopes the same tone
+  from above, so the tent read as a flat board.
 - **A gate opens onto the grass side.** The script samples the crop weights at both possible
   leaf positions and picks the lower one.
 - **Walls, hedges and fences are traced, not live.** The border field is a GN field, but the
@@ -53,6 +63,8 @@ are `meadow, wheat, hay, pond, heath, wood, wet` (0–6).
   supported.
 - `hex_paint_attrs` and the base of `mat_hex_ground` were built by hand through the MCP and
   exist only in the `.blend`. Step 2 adds to them but does not build them.
+- The camp's trodden ground ends in a fairly hard ring of tall grass.
+- The flames are a static stand-in; flicker driven by the crackle's loudness is for the engine.
 - A crossing at the very end of a border line is not detected (the gap runs off the end).
 - These are bpy scripts. Whether they may live in this repo, given Blender's GPL, has not
   been decided; they are kept here so the test can be rebuilt.

@@ -24,8 +24,8 @@ def box(bm, centre, size, tilt=None):
 def asset(name, bm, location):
     me=bpy.data.meshes.get(name)
     if me is None: me=bpy.data.meshes.new(name)
+    me.materials.clear(); me.materials.append(wood)   # before to_mesh, see camp_assets.py
     bm.to_mesh(me); bm.free()
-    me.materials.clear(); me.materials.append(wood)
     for p in me.polygons: p.use_smooth=False
     o=bpy.data.objects.get(name)
     if o is None:
