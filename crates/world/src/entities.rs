@@ -318,6 +318,65 @@ pad:
         assert!(read(&misspelt).is_err(), "`colour` is not a layer's key");
     }
 
+    /// A bird that perches names its features; `stay` and `speed` take their
+    /// defaults when left out, and are not written back while they are the
+    /// defaults.
+    #[test]
+    fn a_perching_bird_reads_its_features_with_defaults_and_comes_back() {
+        let bird = |moves: &str| {
+            format!(
+                "robin:\n  sound: {{ preset: sources/creatures/birds/robin.yaml }}\n  place: [0, 0, 2]\n  moves: {moves}\n"
+            )
+        };
+        let plain = read(&bird("{ perches: { among: [oak, west-hedge] } }")).expect("it reads");
+        let (_, robin) = plain.iter().next().expect("robin");
+        assert_eq!(
+            robin.moves,
+            Moves::Perches {
+                among: vec![
+                    EntityId::new("oak").expect("id"),
+                    EntityId::new("west-hedge").expect("id")
+                ],
+                stay: [20.0, 60.0],
+                speed: 8.0
+            }
+        );
+        let written = serde_yaml::to_string(&plain).expect("it writes");
+        assert!(
+            !written.contains("stay") && !written.contains("speed"),
+            "defaults are not written:\n{written}"
+        );
+        assert_eq!(read(&written).expect("it reads again"), plain);
+
+        let own = read(&bird(
+            "{ perches: { among: [oak], stay: [5, 9], speed: 12 } }",
+        ))
+        .expect("it reads");
+        let (_, robin) = own.iter().next().expect("robin");
+        assert_eq!(
+            robin.moves,
+            Moves::Perches {
+                among: vec![EntityId::new("oak").expect("id")],
+                stay: [5.0, 9.0],
+                speed: 12.0
+            }
+        );
+        let written = serde_yaml::to_string(&own).expect("it writes");
+        assert_eq!(read(&written).expect("it reads again"), own);
+        assert!(!written.contains('!'), "no YAML tags:\n{written}");
+
+        assert!(read(&bird("{ perches: {} }")).is_err(), "among is needed");
+        assert!(
+            read(&bird("{ perches: { among: [Oak Tree] } }")).is_err(),
+            "a feature is named by an id"
+        );
+        let both = read(&bird(
+            "{ orbit: { radius: 1, speed: 1 }, perches: { among: [oak] } }",
+        ))
+        .expect_err("one way of moving, not two");
+        assert!(both.contains("not both"), "{both}");
+    }
+
     #[test]
     fn two_sounds_with_one_id_are_refused() {
         let twice = "\

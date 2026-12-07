@@ -44,6 +44,38 @@ the mix (level, solo, mute) alone.
 Only `sound` and `place` are required. A part left out is the plain case: the preset's own
 level and shape, standing still, and the id shown as the name.
 
+A scene also has **features**: the trees, hedges, ponds and fields that sounds can find. They
+are written in an optional `features:` section, a mapping from id to feature in file order like
+`sounds:`, and read into `Features`. A bird can hop between their perches (below).
+
+```yaml
+features:
+  oak:
+    name: Oak
+    kind: tree          # tree, bush, rock, hedge, fence, stream, path, pond, reeds, field or wood
+    at: [9.0, 11.0]     # x east, y north, metres, in the frame a sound's `place` is in
+    crown: 5.0
+    height: 12.0
+  west-hedge:
+    kind: hedge
+    line: [[-14.0, -4.0], [-11.0, 4.0], [-7.0, 9.0]]
+    width: 1.5
+    height: 2.5
+  pond:
+    kind: pond
+    area: [[3.0, -12.0], [8.0, -12.0], [8.0, -8.0]]
+sounds:
+  blackbird:
+    sound: { preset: sources/creatures/birds/blackbird.yaml }
+    place: [9.0, 11.0, 7.0]
+    moves: { perches: { among: [oak, west-hedge], stay: [20, 60], speed: 8 } }
+```
+
+Each kind has one shape key (`at` for a point, `line` for a line of two or more points, `area` for an
+outline of three or more) and its own measures, each refused outside its range, naming the
+feature and the field (`features.rs` has the table). `stay` and `speed` may be left out: 20 to 60
+seconds on a perch, 8 m/s in the air.
+
 The crate describes and does not play. It opens no file, decodes no audio and knows nothing
 about voices or speakers. The engine (`src/config/`) resolves the preset and builds the
 playing sound.
@@ -92,7 +124,36 @@ This is version 1, the foundation. It changes nothing you hear. The design it fo
   serde_yaml writes an enum variant as a YAML tag (`!orbit`). A hand-written scene file
   should not need tags, and the crate should not depend on one YAML library's behaviour.
   `Moves` is an enum in Rust and converts through a private struct. A new way of moving is
-  one more optional key there.
+  one more optional key there. Two keys at once are refused (`orbit` and `perches`), not
+  resolved by letting one win: that is the case the struct form makes possible and a tagged
+  enum would have made impossible, so the conversion checks it.
+- **`Moves` is not `Copy`.** `Perches` holds the list of feature ids it hops among, so the
+  enum lost `Copy` when it arrived and callers clone or borrow. A fixed-size array of ids
+  would have kept `Copy` and capped a bird at as many features as the array holds.
+- **A feature is valid or it does not exist.** `Feature` has private fields and no
+  constructor: only reading a scene file makes one, through the checks in `features.rs`, so a
+  tree with a crown of 200 m, or a pond with two corners, cannot be held. The file form is a
+  flat struct of optional keys (`FeatureInFile`) because one YAML shape serves eleven kinds; the
+  checked form is the same four things for every kind (points, size, height, kind), which is
+  what a map draws and a perch generator reads. The cost: a key that does not belong to the
+  kind (`crown` on a hedge) is refused rather than ignored, which a typo needs and a
+  convenient file does not.
+- **A fence's width is optional and is not written back at its default.** 0.1 m is a
+  convention (a rail is thin), not a decision of a scene, so a scene saved by an editor stays
+  as short as the one it opened. The same holds for `stay` and `speed` of `perches`.
+- **A bird's perch spots are decided from the feature's id, not from the bird.** Every bird
+  that uses the oak sees the same four branches (`EntityId::stable_seed`), as a real tree has
+  the same branches whoever sits on them; and the app draws the same tree from the same seed.
+  A seed per bird would have put each bird on branches of its own and no two birds ever on one
+  tree's real twigs.
+- **`perches()` is in the feature's own frame and knows nothing of the world.** The engine adds
+  the scene's spawn point; this crate does not know the listener's place in the world, so it
+  cannot mix the two frames up.
+- **A feature is not checked against the sounds here.** Whether a bird's `among` names a feature the
+  scene has, and one that offers perches, is the engine's to say, naming the sound
+  (`src/config/perches.rs`): it is a fact about two sections of a file, and the engine
+  already checks every other fact that crosses `sounds:` and a file it opens. This crate checks
+  each section on its own.
 - **An unknown key is an error.** A misspelt `colour:` or an outdated `position:` would
   otherwise be read as "not set" and the scene would silently play differently. Every part
   refuses keys it does not know.
@@ -133,6 +194,8 @@ one domain, so there is no `state.rs`, `gpu.rs` or domain directory yet.
 | `id.rs` | `EntityId`, what makes an id usable, and a free id for a new sound |
 | `entities.rs` | `Entities`: unique ids in file order, and the mapping it reads and writes |
 | `changes.rs` | What differs between two versions of a scene's sounds, as the smallest changes |
+| `features.rs` | `Features`, `Feature`, `FeatureKind`: the checked features of a scene, and the mapping a file reads and writes |
+| `perches.rs` | Where a bird can sit on a feature: spots from the feature and a seed alone |
 
 When the behaviours arrive (when a sound plays, how it wanders), each gets its own file in
 a private directory and the planning gets a `state.rs`.
@@ -146,6 +209,18 @@ a private directory and the planning gets a `state.rs`.
   and group, and the app's layer list is drawn from them.
 - **Wander is not here.** They are the
   components this version makes room for.
+- **Features are drawn and perched on, and nothing else.** A stream, a path, a pond and a field offer no
+  perch and have no sound; what they bring (water brings frogs, a field crickets) is the
+  scene builder's later steps (`docs/scene-builder-plan.md`, steps 2 and 3).
+- **A feature's shape is not checked against its neighbours.** Two trees may overlap, a bush may
+  stand in a pond, a fence may cross a hedge. An outline that crosses itself is taken as
+  drawn (its area is counted by the shoelace formula, which a bow-tie would cancel; only an
+  outline that encloses less than 0.01 m² is refused).
+- **There are no commands to add or move a feature.** `Features` can be read and written, and
+  nothing changes one while a scene plays: the editor step (3 of the plan's editor) adds them.
+- **Perch counts are by eye.** Four spots a tree, three a bush, two a rock, one per 3 m of
+  hedge or fence, one per 20 m² of reeds and per 100 m² of wood, between the limits in
+  `perches.rs`. They are first values, not measured from where birds sit.
 - **A generator cannot orbit.** The engine refuses `moves: orbit` on a generator preset, as
   it did before entities.
 - **`size`, `level` and `facing` are not range-checked.** The engine uses them as given; nor

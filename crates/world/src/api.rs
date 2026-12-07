@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::EntityId;
+
 /// One sound in a scene.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -255,8 +257,8 @@ impl From<Place> for [f32; 3] {
 }
 
 /// Whether an entity travels, and how.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(from = "MovesInFile", into = "MovesInFile")]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(try_from = "MovesInFile", into = "MovesInFile")]
 pub enum Moves {
     /// It stays where it was placed.
     #[default]
@@ -268,9 +270,39 @@ pub enum Moves {
         /// Radians per second; one turn takes 2π / speed seconds.
         speed: f32,
     },
+    /// It hops between the perches of features: it sings on one, after a
+    /// while flies to another, and sings there. Only a sound that rests
+    /// between takes can do it. The plan decides where and when, from its
+    /// seed, ahead of time.
+    ///
+    /// ```yaml
+    /// moves: { perches: { among: [oak, ash, west-hedge], stay: [20, 60], speed: 8 } }
+    /// ```
+    Perches {
+        /// The features it perches on, by their ids in the scene's
+        /// `features:`. It starts on the spot nearest its `place`.
+        among: Vec<EntityId>,
+        /// Shortest and longest time it stays on one perch (s), from when
+        /// it lands. The flight itself starts once the utterance it is in
+        /// has ended, after a short take-off pause.
+        stay: [f32; 2],
+        /// How fast it flies between perches (m/s, along its path).
+        speed: f32,
+    },
 }
 
 impl Moves {
+    /// How long a bird stays on a perch when its file says nothing: from 20
+    /// to 60 s, a first value by ear, not measured.
+    pub const DEFAULT_STAY: [f32; 2] = [20.0, 60.0];
+
+    /// How fast a bird flies between perches when its file says nothing
+    /// (m/s). Short hops between perches are slower than migration cruising,
+    /// which Bruderer & Boldt (2001, Ibis 143: 178–204) measured by radar at
+    /// roughly 10–15 m/s for passerines. 8 m/s is a first value, not
+    /// measured.
+    pub const DEFAULT_SPEED: f32 = 8.0;
+
     fn is_still(&self) -> bool {
         *self == Self::Still
     }
@@ -286,6 +318,8 @@ impl Moves {
 struct MovesInFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     orbit: Option<OrbitInFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    perches: Option<PerchesInFile>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -295,21 +329,63 @@ struct OrbitInFile {
     speed: f32,
 }
 
-impl From<MovesInFile> for Moves {
-    fn from(written: MovesInFile) -> Self {
-        match written.orbit {
-            Some(OrbitInFile { radius, speed }) => Self::Orbit { radius, speed },
-            None => Self::Still,
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PerchesInFile {
+    among: Vec<EntityId>,
+    #[serde(default = "default_stay", skip_serializing_if = "is_default_stay")]
+    stay: [f32; 2],
+    #[serde(default = "default_speed", skip_serializing_if = "is_default_speed")]
+    speed: f32,
+}
+
+fn default_stay() -> [f32; 2] {
+    Moves::DEFAULT_STAY
+}
+
+fn is_default_stay(stay: &[f32; 2]) -> bool {
+    *stay == Moves::DEFAULT_STAY
+}
+
+fn default_speed() -> f32 {
+    Moves::DEFAULT_SPEED
+}
+
+fn is_default_speed(speed: &f32) -> bool {
+    *speed == Moves::DEFAULT_SPEED
+}
+
+impl TryFrom<MovesInFile> for Moves {
+    type Error = String;
+
+    fn try_from(written: MovesInFile) -> Result<Self, Self::Error> {
+        match (written.orbit, written.perches) {
+            (None, None) => Ok(Self::Still),
+            (Some(OrbitInFile { radius, speed }), None) => Ok(Self::Orbit { radius, speed }),
+            (None, Some(PerchesInFile { among, stay, speed })) => {
+                Ok(Self::Perches { among, stay, speed })
+            }
+            (Some(_), Some(_)) => {
+                Err("`moves` takes one way of moving, `orbit` or `perches`, not both".to_string())
+            }
         }
     }
 }
 
 impl From<Moves> for MovesInFile {
     fn from(moves: Moves) -> Self {
-        Self {
-            orbit: match moves {
-                Moves::Still => None,
-                Moves::Orbit { radius, speed } => Some(OrbitInFile { radius, speed }),
+        match moves {
+            Moves::Still => Self {
+                orbit: None,
+                perches: None,
+            },
+            Moves::Orbit { radius, speed } => Self {
+                orbit: Some(OrbitInFile { radius, speed }),
+                perches: None,
+            },
+            Moves::Perches { among, stay, speed } => Self {
+                orbit: None,
+                perches: Some(PerchesInFile { among, stay, speed }),
             },
         }
     }

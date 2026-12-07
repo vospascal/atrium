@@ -62,6 +62,19 @@ impl EntityId {
         Self(candidate)
     }
 
+    /// A number that follows from the id alone, the same on every run and
+    /// every machine (FNV-1a over its bytes): what a feature's perch spots
+    /// and the way an app draws it are decided from, so the same tree is the
+    /// same tree each time.
+    pub fn stable_seed(&self) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for byte in self.0.bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        hash
+    }
+
     /// The id as written in a scene file.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -129,6 +142,21 @@ mod tests {
             );
         }
         assert!(EntityId::new("a".repeat(EntityId::MAX_LENGTH)).is_ok());
+    }
+
+    /// The seed follows from the id alone, and ids differ in it.
+    #[test]
+    fn an_ids_seed_is_fixed_by_its_text() {
+        let oak = EntityId::new("oak").expect("usable");
+        assert_eq!(oak.stable_seed(), 0x1a3b981921f597b2_u64, "FNV-1a of `oak`");
+        assert_ne!(
+            oak.stable_seed(),
+            EntityId::new("ash").expect("usable").stable_seed()
+        );
+        assert_eq!(
+            oak.stable_seed(),
+            EntityId::new("oak").expect("usable").stable_seed()
+        );
     }
 
     /// A sound added from a library gets its id from the preset's name. A
