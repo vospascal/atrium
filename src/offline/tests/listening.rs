@@ -69,7 +69,7 @@ fn a_listening_session_runs_no_weather_for_ten_minutes() {
                     wind_from,
                 } => handed.air.push((wind, daylight, wind_from)),
                 Scheduled::Set { slot, param, value } => handed.settings.push((slot, param, value)),
-                Scheduled::Utter { .. } | Scheduled::Cancel { .. } => {}
+                Scheduled::Utter { .. } | Scheduled::Fly { .. } | Scheduled::Cancel { .. } => {}
             }
             to_scene.push(scheduled).expect("drained every block");
         }

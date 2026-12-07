@@ -64,6 +64,24 @@ fn numbers_on_one_line(yaml: &str) -> String {
         if let Some(key) = line.strip_suffix(':') {
             let indent = &line[..line.len() - line.trim_start().len()];
             let item = format!("{indent}- ");
+            // A list of number pairs, a feature's line or outline: each pair
+            // is `- - x` and `  - y`, and goes on one line as `[x, y]`.
+            let pair_start = format!("{indent}- - ");
+            let pair_end = format!("{indent}  - ");
+            let pairs: Vec<String> = lines[index + 1..]
+                .chunks(2)
+                .map_while(|pair| {
+                    let first = pair.first()?.strip_prefix(pair_start.as_str())?;
+                    let second = pair.get(1)?.strip_prefix(pair_end.as_str())?;
+                    (first.parse::<f64>().is_ok() && second.parse::<f64>().is_ok())
+                        .then(|| format!("[{first}, {second}]"))
+                })
+                .collect();
+            if !pairs.is_empty() {
+                out.push(format!("{key}: [{}]", pairs.join(", ")));
+                index += 1 + 2 * pairs.len();
+                continue;
+            }
             let numbers: Vec<&str> = lines[index + 1..]
                 .iter()
                 .map_while(|next| {
@@ -136,6 +154,7 @@ mod tests {
             let again: SceneConfig = serde_yaml::from_str(&text)
                 .unwrap_or_else(|error| panic!("{path} written:\n{text}\n{error}"));
             assert_eq!(again.sounds, scene.sounds, "{path}");
+            assert_eq!(again.features, scene.features, "{path}");
             assert_eq!(again.listener.position, scene.listener.position, "{path}");
             assert_eq!(again.title, scene.title, "{path}");
             assert_eq!(again.environment, scene.environment, "{path}");
@@ -144,6 +163,31 @@ mod tests {
                 "{path} writes no empty parts:\n{text}"
             );
         }
+    }
+
+    /// A scene saved by `scene.save` keeps its features as they were
+    /// written, in file order, and the perches of its birds with them.
+    #[test]
+    fn a_saved_scene_keeps_its_features() {
+        let scene: SceneConfig = load_yaml("scenes/meadow-birds.yaml").expect("the meadow");
+        assert!(scene.features.len() >= 10);
+        let path = scratch("with-features.yaml");
+        let path = path.to_str().expect("utf-8 path");
+        scene.save(path).expect("it saves");
+        let text = std::fs::read_to_string(path).expect("it was written");
+        assert!(text.contains("\nfeatures:\n"), "{text}");
+        let again: SceneConfig = load_yaml(path).expect("it reads again");
+        assert_eq!(again.features, scene.features);
+        assert_eq!(again.sounds, scene.sounds);
+        let ids = |scene: &SceneConfig| -> Vec<String> {
+            scene
+                .features
+                .iter()
+                .map(|(id, _)| id.to_string())
+                .collect()
+        };
+        assert_eq!(ids(&again), ids(&scene), "file order");
+        std::fs::remove_file(path).ok();
     }
 
     #[test]
@@ -227,6 +271,12 @@ mod tests {
         assert_eq!(
             numbers_on_one_line(yaml),
             "a: [1.0, -2.5]\nb:\n  c: [3]\nd:\n- x\n- y\n"
+        );
+        // Pairs of numbers, as a feature's line is written, go on one line too.
+        let line = "f:\n  line:\n  - - -14.0\n    - -4.0\n  - - -11.0\n    - 4.0\n  width: 1.5\n";
+        assert_eq!(
+            numbers_on_one_line(line),
+            "f:\n  line: [[-14.0, -4.0], [-11.0, 4.0]]\n  width: 1.5\n"
         );
     }
 }

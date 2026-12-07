@@ -2,7 +2,7 @@
 //! sub-configs it embeds (listener, speakers, distance model, normalization),
 //! plus the atrium and atmosphere files a scene references.
 
-use atrium_world::Entities;
+use atrium_world::{Entities, Features};
 use serde::{Deserialize, Serialize};
 
 /// A scene: references environment, atrium, source, processor, and atmosphere
@@ -39,6 +39,11 @@ pub struct SceneConfig {
     /// The sounds of the scene, each under its id, in the order they take
     /// the engine's voices.
     pub sounds: Entities,
+    /// The places sounds can find (trees, hedges, ponds, fields), each
+    /// under its id, in the frame a sound's `place` is written in. A bird
+    /// that perches hops between the spots of the ones it names.
+    #[serde(default, skip_serializing_if = "Features::is_empty")]
+    pub features: Features,
     /// The air of the place: a path to an atmosphere file (e.g.
     /// "atmospheres/default.yaml"), or the values themselves. Omit for
     /// standard conditions.
@@ -214,6 +219,7 @@ impl SceneConfig {
                 spl_threshold: 0.0,
             },
             sounds: Entities::default(),
+            features: Features::default(),
             atmosphere: None,
             hrtf: default_hrtf_path(),
             seed: None,

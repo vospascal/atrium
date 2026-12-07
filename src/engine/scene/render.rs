@@ -70,6 +70,11 @@ impl AudioScene {
                             source.schedule(utterance);
                         }
                     }
+                    crate::plan::Scheduled::Fly { slot, flight } => {
+                        if let Some(source) = self.sources.get_mut(slot as usize) {
+                            source.schedule_flight(flight);
+                        }
+                    }
                     crate::plan::Scheduled::Cancel { slot } => {
                         if let Some(source) = self.sources.get_mut(slot as usize) {
                             source.cancel();

@@ -1,5 +1,7 @@
 //! What a plan needs to know about a voice: its takes and how it rests.
 
+use super::perching::Perching;
+
 /// How a voice rests between takes, and how much one utterance may differ
 /// from the next.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,9 +72,13 @@ pub struct TakeRhythm {
     pub chance: f32,
 }
 
-/// Everything a plan needs to decide when a voice sounds and what it says.
+/// Everything a plan needs to decide when a voice sounds and what it says,
+/// and, for a bird that hops between perches, where it sits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rhythm {
     pub takes: Vec<TakeRhythm>,
     pub rests: Rests,
+    /// The perches it hops between; `None` for a voice that stays where it is
+    /// placed.
+    pub perching: Option<Perching>,
 }

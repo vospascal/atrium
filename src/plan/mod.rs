@@ -19,6 +19,7 @@
 mod clock;
 mod conditions;
 mod due;
+mod perching;
 mod rhythm;
 mod runner;
 mod session;
@@ -28,6 +29,7 @@ mod voice;
 pub use clock::Clock;
 pub use conditions::{Condition, Conditions, Follow, Target};
 pub use due::{Due, Scheduled};
+pub use perching::{Perching, PlannedFlight, Spot, SPEED_LIMITS, STAY_LIMITS_SECONDS};
 pub use rhythm::{LevelSpread, Rests, Rhythm, TakeRhythm};
 pub use runner::Planner;
 pub use session::Plan;

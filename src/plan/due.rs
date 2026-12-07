@@ -2,8 +2,10 @@
 //! thread is then told.
 
 use atrium_core::commands::SynthParam;
+use atrium_core::flight::Flight;
 use atrium_core::source::Utterance;
 
+use super::perching::PlannedFlight;
 use super::voice::Planned;
 
 /// How far ahead of the audio clock what is due is handed to the audio
@@ -17,6 +19,8 @@ pub(crate) const LEAD_SECONDS: f64 = 0.4;
 pub enum Scheduled {
     /// Utter a take at a set moment.
     Utter { slot: u16, utterance: Utterance },
+    /// Fly along an arc from one perch to another, from a set moment.
+    Fly { slot: u16, flight: Flight },
     /// Change one of a generator's settings now, because a condition moved.
     Set {
         slot: u16,
@@ -39,6 +43,8 @@ pub enum Scheduled {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Due {
     Utter(usize, Planned),
+    /// A bird flies from one perch to another.
+    Fly(usize, PlannedFlight),
     Set(usize, SynthParam, f32),
     /// Forget what the voice was told: the scene moved to another moment.
     Cancel(usize),
@@ -67,6 +73,17 @@ impl Due {
                     gain: planned.gain,
                     rate: planned.rate,
                     skip_seconds: planned.skip as f32,
+                },
+            },
+            Due::Fly(slot, planned) => Scheduled::Fly {
+                slot: slot as u16,
+                flight: Flight {
+                    path: planned.path,
+                    at_sample: ((planned.at - moved_by) * sample_rate as f64)
+                        .round()
+                        .max(0.0) as u64,
+                    duration_samples: (planned.seconds * sample_rate as f64).round() as u64,
+                    skip_samples: (planned.skip * sample_rate as f64).round() as u64,
                 },
             },
             Due::Cancel(slot) => Scheduled::Cancel { slot: slot as u16 },

@@ -273,6 +273,12 @@ pub trait SoundSource: Send {
     /// appointment. Default: no-op, for sources that have no takes.
     fn schedule(&mut self, _utterance: Utterance) {}
 
+    /// Fly along `flight` when the clock reaches `flight.at_sample`: a bird
+    /// hopping between perches. The plan decides where and when; the source
+    /// only follows the arc. Default: no-op, for sources that stay where
+    /// they are placed.
+    fn schedule_flight(&mut self, _flight: crate::flight::Flight) {}
+
     /// Where a loop is in its recording, in seconds of the recording's own
     /// time, or `None` for a source that keeps no playhead of its own.
     /// Only a loop has one: a voice that rests between takes is timed by

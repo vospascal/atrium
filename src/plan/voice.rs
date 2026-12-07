@@ -3,6 +3,9 @@
 //! Every choice comes from one seeded generator, so the same voice with the
 //! same seed decides the same way again, and two seeds never fall into step.
 
+use atrium_core::types::Vec3;
+
+use super::perching::{Perched, PlannedFlight};
 use super::rhythm::{LevelSpread, Rhythm};
 
 /// An utterance decided for one voice, in seconds on the session's clock.
@@ -49,6 +52,13 @@ pub(super) struct VoicePlan {
     /// A generator of its own for the level spread, so a kind given a spread
     /// keeps every other choice it made without one.
     spread_random: u64,
+    /// Where it sits and when it flies on, for a bird that perches. It has a
+    /// generator of its own, so a voice without perches decides exactly what
+    /// it decided before there were any.
+    perched: Option<Perched>,
+    /// The earliest moment it may utter again, so no change of its rests
+    /// brings an utterance into a flight.
+    not_before: f64,
 }
 
 impl VoicePlan {
@@ -56,6 +66,7 @@ impl VoicePlan {
     /// of a random part of its longest gap, so several voices started
     /// together do not open with a chord.
     pub(super) fn new(rhythm: Rhythm, seed: u64, from: f64) -> Self {
+        let rhythm_perching = rhythm.perching.clone();
         let mut spread_random =
             (seed ^ 0xD1B5_4A32_D192_ED03).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let individual_db = match rhythm.rests.level_spread.individual_db {
@@ -74,6 +85,8 @@ impl VoicePlan {
             born: from,
             individual_db,
             spread_random,
+            perched: rhythm_perching.map(|perching| Perched::new(perching, seed, from)),
+            not_before: f64::NEG_INFINITY,
         };
         voice.next_at = from + (voice.unit_random() * voice.rhythm.rests.gap_seconds.1) as f64;
         voice
@@ -96,6 +109,32 @@ impl VoicePlan {
     /// When the next utterance starts (s).
     pub(super) fn next_at(&self) -> f64 {
         self.next_at
+    }
+
+    /// Where it sits when it begins, for a bird that perches.
+    pub(super) fn start_position(&self) -> Option<Vec3> {
+        self.perched.as_ref().map(Perched::start_position)
+    }
+
+    /// When it takes off next, for a bird that perches, if that comes before
+    /// its next utterance: once its stay is over, after the utterance it is
+    /// in has ended. The utterance waits until it has flown.
+    pub(super) fn next_flight_at(&mut self) -> Option<f64> {
+        let (next_at, last_end) = (self.next_at, self.last_end);
+        self.perched.as_mut()?.leaves_at(next_at, last_end)
+    }
+
+    /// Fly, as [`Self::next_flight_at`] said it would. The next utterance
+    /// comes after it has landed and settled.
+    pub(super) fn take_flight(&mut self) -> PlannedFlight {
+        let perched = self
+            .perched
+            .as_mut()
+            .expect("only a bird that perches flies");
+        let (flight, quiet_until) = perched.fly();
+        self.not_before = quiet_until;
+        self.next_at = self.next_at.max(quiet_until);
+        flight
     }
 
     /// Decide the next utterance and the rest after it, as sounded under
@@ -144,7 +183,7 @@ impl VoicePlan {
         }
         self.rhythm.rests.gap_seconds = (shortest, longest);
         if self.next_at - self.last_end.max(now) > longest as f64 {
-            self.next_at = self.last_end.max(now) + self.rest() as f64;
+            self.next_at = (self.last_end.max(now) + self.rest() as f64).max(self.not_before);
         }
     }
 
@@ -277,6 +316,7 @@ mod tests {
                 })
                 .collect(),
             rests,
+            perching: None,
         }
     }
 

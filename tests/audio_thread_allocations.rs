@@ -15,6 +15,7 @@ use atrium::engine::newest_value::newest_value;
 use atrium::engine::scene::AudioScene;
 use atrium::engine::tap::output_tap;
 use atrium_core::commands::Command;
+use atrium_core::flight::{Flight, FlightPath};
 use atrium_core::speaker::{ChannelMode, RenderMode};
 use atrium_core::telemetry::TelemetryFrame;
 use atrium_core::types::Vec3;
@@ -110,6 +111,30 @@ fn open_scene(path: &str, arc_degrees: Option<f32>) -> (AudioScene, usize) {
     );
     let channels = scene.speaker_layout.total_channels();
     (scene, channels)
+}
+
+/// Hand every voice that can fly (a bird that perches) three flights in the
+/// next few seconds, each a second long, out to a point 7 m off and back.
+/// The scene's own planner is not kept, so the flights are handed over here,
+/// as the plan hands them to the audio thread; what the callback then does
+/// with them (following the arcs, landing) is what is measured.
+fn schedule_flights(scene: &mut AudioScene) {
+    let now = scene.clock.samples();
+    for source in &mut scene.sources {
+        let home = source.position();
+        let away = home + Vec3::new(6.0, 4.0, 2.0);
+        for (index, (from, to)) in [(home, away), (away, home), (home, away)]
+            .into_iter()
+            .enumerate()
+        {
+            source.schedule_flight(Flight {
+                path: FlightPath { from, to },
+                at_sample: now + (index as f32 * 1.1 * SAMPLE_RATE) as u64 + 9_600,
+                duration_samples: SAMPLE_RATE as u64,
+                skip_samples: 0,
+            });
+        }
+    }
 }
 
 /// Heap operations made by `callbacks` audio callbacks, and where they came from.
@@ -265,6 +290,7 @@ fn violations_in(path: &str, arc_degrees: Option<f32>) -> Vec<String> {
         producer
             .push(Command::SetRenderMode { mode })
             .expect("command queue has room");
+        schedule_flights(&mut scene);
         // The callback that performs the switch, measured on its own: a mode
         // change happens while audio is running, so it must be clean too.
         let (switching, switch_origins) =
@@ -362,6 +388,9 @@ fn audio_callback_never_touches_the_heap() {
         ("scenes/near-field.yaml", None),
         // Two voices that are one sound's two layers.
         ("scenes/binaural-beat-test.yaml", None),
+        // Birds that hop between perches: flights followed on the audio
+        // thread, the positions they move through rendered in every mode.
+        ("scenes/meadow-birds.yaml", None),
         // A recipe: its planner asked for the next chord on the audio thread.
         ("scenes/recipe-calm.yaml", None),
         // And one whose pings strike on a beat with an octave and a tail,

@@ -2,6 +2,7 @@ pub mod ambisonics;
 pub mod commands;
 pub mod dbap;
 pub mod directivity;
+pub mod flight;
 pub mod layer_place;
 pub mod layers;
 pub mod listener;

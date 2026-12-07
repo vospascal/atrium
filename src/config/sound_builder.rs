@@ -5,7 +5,7 @@ use atrium_core::directivity::DirectivityPattern;
 use atrium_core::layers::{LayerSetting, LAYER_LEVEL_RANGE_DB};
 use atrium_core::source::{EmitterKind, SoundSource, Utterance};
 use atrium_core::types::Vec3;
-use atrium_world::{Entity, EntityId, Moves, Place};
+use atrium_world::{Entity, EntityId, Features, Moves, Place};
 
 use super::built_source::{
     build_one_source, build_one_synth_source, source_color, BuiltSource, SourceMeta,
@@ -16,6 +16,7 @@ use super::description::{
 };
 use super::layer_voices::{LayerVoices, NoFreeLayerVoice};
 use super::parse::arr_to_vec3;
+use super::perches::perching_of;
 use super::scene::NormalizationConfig;
 use super::source::{display_name, resolve, ResolvedSound, ResolvedSource};
 use crate::audio::silence_node::SilenceNode;
@@ -30,6 +31,8 @@ pub struct SoundBuilder {
     reference_distance: f32,
     max_distance: f32,
     spawn: Vec3,
+    /// The scene's features, which a sound that perches hops between.
+    features: Features,
 }
 
 /// A sound ready to be handed to the audio thread, and how a UI shows it.
@@ -53,12 +56,14 @@ impl SoundBuilder {
         reference_distance: f32,
         max_distance: f32,
         spawn: Vec3,
+        features: Features,
     ) -> Self {
         Self {
             normalization,
             reference_distance,
             max_distance,
             spawn,
+            features,
         }
     }
 
@@ -208,7 +213,42 @@ impl SoundBuilder {
         // Merge the preset (if any) with what the entity changes.
         let mut resolved = resolve(entity)?;
         adjust(&mut resolved)?;
-        let place: [f32; 3] = entity.place.into();
+        // A bird that hops between perches starts on the spot nearest its
+        // place, and its plan holds the spots. Refused before the costly part
+        // of the build: what it can perch on, and that it rests between takes.
+        let perching = match &entity.moves {
+            Moves::Perches { among, stay, speed } => {
+                match &resolved.sound {
+                    ResolvedSound::Sample { rests: None, .. } => {
+                        return Err(format!(
+                            "sound `{id}`: a recording that loops cannot perch; only a voice that rests between takes can"
+                        )
+                        .into())
+                    }
+                    ResolvedSound::Synth { .. } => {
+                        return Err(format!("sound `{id}`: a generator cannot perch yet").into())
+                    }
+                    ResolvedSound::Sample { rests: Some(_), .. } => {}
+                }
+                Some(perching_of(
+                    id,
+                    among,
+                    *stay,
+                    *speed,
+                    &self.features,
+                    self.spawn,
+                    entity.place,
+                )?)
+            }
+            Moves::Still | Moves::Orbit { .. } => None,
+        };
+        let place: [f32; 3] = match &perching {
+            Some(perching) => {
+                let start = perching.spots[perching.start].position - self.spawn;
+                [start.x, start.y, start.z]
+            }
+            None => entity.place.into(),
+        };
         let position = arr_to_vec3(place) + self.spawn;
         // Its layers, and a layer the scene names that it does not have
         // refused rather than ignored.
@@ -261,12 +301,12 @@ impl SoundBuilder {
                 layer: layer_names[layer].0.clone(),
             })?;
         let (orbit_radius, orbit_speed) = match entity.moves {
-            Moves::Still => (0.0, 0.0),
+            Moves::Still | Moves::Perches { .. } => (0.0, 0.0),
             Moves::Orbit { radius, speed } => (radius, speed),
         };
         let built = match &resolved.sound {
             ResolvedSound::Sample { takes, rests } => {
-                if rests.is_some() && entity.moves != Moves::Still {
+                if rests.is_some() && matches!(entity.moves, Moves::Orbit { .. }) {
                     return Err(format!(
                         "sound `{id}`: a voice that rests between takes cannot orbit yet"
                     )
@@ -287,7 +327,7 @@ impl SoundBuilder {
                 )?
             }
             ResolvedSound::Synth { spec } => {
-                if entity.moves != Moves::Still {
+                if matches!(entity.moves, Moves::Orbit { .. }) {
                     return Err(format!("sound `{id}`: a generator cannot orbit yet").into());
                 }
                 let layer_settings = layer_names
@@ -320,6 +360,9 @@ impl SoundBuilder {
         };
 
         let mut built = built;
+        if let (Some(rhythm), Some(perching)) = (&mut built.rhythm, perching) {
+            rhythm.perching = Some(perching);
+        }
         let layers_separable = built.source.layers_separable();
         if let (false, Some(&(layer, _))) = (layers_separable, places.first()) {
             return Err(format!(

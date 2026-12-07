@@ -17,6 +17,7 @@ mod environment;
 mod lab;
 mod layer_voices;
 mod parse;
+mod perches;
 mod presets;
 mod scene;
 mod scene_file;
@@ -29,8 +30,8 @@ mod build_tests;
 
 pub use build::BuildResult;
 pub use description::{
-    is_color_code, turned_layer_color, LayerDescription, SceneDescription, SceneSummary,
-    SoundSummary, SourceDescription, SpeakerDescription, TakeDescription,
+    is_color_code, turned_layer_color, FeatureDescription, LayerDescription, SceneDescription,
+    SceneSummary, SoundSummary, SourceDescription, SpeakerDescription, TakeDescription,
 };
 pub use draft::{draft_preset, Draft};
 pub use environment::EnvironmentSummary;

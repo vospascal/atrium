@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use atrium_core::directivity::DirectivityPattern;
+use atrium_core::flight::Flight;
 use atrium_core::source::EmitterKind;
 use atrium_core::source::{SoundSource, Utterance};
 use atrium_core::telemetry::SourceSignal;
@@ -24,6 +25,9 @@ const EDGE_FADE_SECONDS: f32 = 0.005;
 /// How many appointments a voice holds. The plan hands over less than half a
 /// second at a time, which is a few utterances at most.
 const APPOINTMENTS: usize = 8;
+/// How many flights a voice holds. The plan hands a flight over when it takes
+/// off, a stay of seconds apart, so one or two are waiting at most.
+const FLIGHTS: usize = 4;
 
 enum State {
     Silent,
@@ -44,6 +48,10 @@ pub struct VoiceNode {
     state: State,
     /// Upcoming utterances, earliest first; `None` is a free place.
     appointments: [Option<Utterance>; APPOINTMENTS],
+    /// Upcoming flights, earliest first; `None` is a free place.
+    flights: [Option<Flight>; FLIGHTS],
+    /// The flight it is on, if any.
+    flying: Option<Flight>,
     /// The session's clock, in output samples.
     clock: u64,
     position: Vec3,
@@ -68,6 +76,8 @@ impl VoiceNode {
             takes,
             state: State::Silent,
             appointments: [None; APPOINTMENTS],
+            flights: [None; FLIGHTS],
+            flying: None,
             clock: 0,
             position,
             amplitude: 0.5,
@@ -85,6 +95,29 @@ impl VoiceNode {
 
     pub(crate) fn meter_signal(&mut self, rms: f32) {
         self.signal_meter = Some(SignalMeter::new(rms * self.amplitude));
+    }
+
+    /// Put the voice where its flights have it at the session's clock: on
+    /// the arc while one lasts, on its target once it is over. Once per
+    /// block, so a flight is followed as finely as the audio is rendered.
+    fn follow_flights(&mut self) {
+        loop {
+            if self.flying.is_none() {
+                let Some(due) = self.flights[0].filter(|due| due.at_sample <= self.clock) else {
+                    return;
+                };
+                self.flights.rotate_left(1);
+                self.flights[FLIGHTS - 1] = None;
+                self.flying = Some(due);
+            }
+            let Some(flight) = self.flying else { return };
+            self.position = flight.position_at(self.clock);
+            if self.clock < flight.lands_at_sample() {
+                return;
+            }
+            // Landed, exactly on its target; another may already be due.
+            self.flying = None;
+        }
     }
 
     /// Start the earliest appointment if it is due and the voice is free.
@@ -178,8 +211,22 @@ impl SoundSource for VoiceNode {
         }
     }
 
+    /// Kept in time order, like appointments.
+    fn schedule_flight(&mut self, flight: Flight) {
+        let at = self
+            .flights
+            .iter()
+            .position(|slot| slot.is_none_or(|held| held.at_sample > flight.at_sample));
+        if let Some(at) = at {
+            self.flights[at..].rotate_right(1);
+            self.flights[at] = Some(flight);
+        }
+    }
+
     fn cancel(&mut self) {
         self.appointments = [None; APPOINTMENTS];
+        self.flights = [None; FLIGHTS];
+        self.flying = None;
         self.state = State::Silent;
     }
 
@@ -206,7 +253,9 @@ impl SoundSource for VoiceNode {
         self.emitter_kind = kind;
     }
 
-    fn tick(&mut self, _dt: f32) {}
+    fn tick(&mut self, _dt: f32) {
+        self.follow_flights();
+    }
 
     fn orientation(&self) -> Vec3 {
         match self.facing {
@@ -434,5 +483,96 @@ mod tests {
             output[55..].iter().all(|sample| *sample == 0.0),
             "100 samples at twice the rate"
         );
+    }
+
+    use atrium_core::flight::FlightPath;
+
+    fn flight(from: Vec3, to: Vec3, at_sample: u64, duration_samples: u64) -> Flight {
+        Flight {
+            path: FlightPath { from, to },
+            at_sample,
+            duration_samples,
+            skip_samples: 0,
+        }
+    }
+
+    /// A flight is followed block by block: the bird stays on its first
+    /// perch until take-off, then follows the arc (up and down over the
+    /// straight line), and lands exactly on its target and stays there.
+    #[test]
+    fn a_flight_follows_the_arc_and_lands_exactly_on_its_target() {
+        let from = Vec3::new(0.0, 0.0, 6.0);
+        let to = Vec3::new(20.0, 0.0, 6.0);
+        let mut node = VoiceNode::new(vec![take(0.1, 100)], from);
+        node.schedule_flight(flight(from, to, 1_000, 2_500));
+        let block = 100;
+        let mut highest: f32 = 0.0;
+        let mut previous_x = 0.0;
+        for step in 0..40 {
+            node.set_clock(step * block);
+            node.tick(0.1);
+            let position = node.position();
+            if step * block < 1_000 {
+                assert_eq!(position, from, "still on its perch before take-off");
+            }
+            assert!(position.x >= previous_x, "never back");
+            previous_x = position.x;
+            highest = highest.max(position.z);
+        }
+        assert!(
+            (highest - (6.0 + 2.0)).abs() < 0.05,
+            "the arc rises 10 % of 20 m over the line: {highest}"
+        );
+        assert_eq!(node.position(), to, "landed exactly on its target");
+        node.set_clock(100_000);
+        node.tick(0.1);
+        assert_eq!(node.position(), to, "and stays");
+    }
+
+    /// Two flights handed over together are flown one after the other, in
+    /// time order, and cancelling forgets one not yet flown.
+    #[test]
+    fn flights_are_flown_in_time_order_and_cancelling_forgets_them() {
+        let a = Vec3::new(0.0, 0.0, 5.0);
+        let b = Vec3::new(10.0, 0.0, 5.0);
+        let c = Vec3::new(10.0, 10.0, 8.0);
+        let mut node = VoiceNode::new(vec![take(0.1, 100)], a);
+        node.schedule_flight(flight(b, c, 5_000, 1_000));
+        node.schedule_flight(flight(a, b, 1_000, 1_000));
+        node.set_clock(3_000);
+        node.tick(0.1);
+        assert_eq!(node.position(), b);
+        node.set_clock(6_500);
+        node.tick(0.1);
+        assert_eq!(node.position(), c);
+
+        let mut cancelled = VoiceNode::new(vec![take(0.1, 100)], a);
+        cancelled.schedule_flight(flight(a, b, 1_000, 1_000));
+        cancelled.cancel();
+        cancelled.set_clock(9_000);
+        cancelled.tick(0.1);
+        assert_eq!(cancelled.position(), a, "the flight was forgotten");
+    }
+
+    /// A flight begun partway, as a scene moved into the middle of one
+    /// does, starts that far along; one of no length sets the bird down.
+    #[test]
+    fn a_flight_begun_partway_starts_there_and_a_set_down_is_at_once() {
+        let a = Vec3::new(0.0, 0.0, 5.0);
+        let b = Vec3::new(20.0, 0.0, 5.0);
+        let mut node = VoiceNode::new(vec![take(0.1, 100)], a);
+        node.schedule_flight(Flight {
+            skip_samples: 500,
+            ..flight(a, b, 0, 1_000)
+        });
+        node.set_clock(0);
+        node.tick(0.1);
+        assert!((node.position().x - 10.0).abs() < 1e-3, "halfway");
+
+        let mut set_down = VoiceNode::new(vec![take(0.1, 100)], a);
+        set_down.schedule_flight(flight(b, b, 0, 0));
+        set_down.set_clock(0);
+        set_down.tick(0.1);
+        assert_eq!(set_down.position(), b);
     }
 }

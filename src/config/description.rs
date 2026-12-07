@@ -40,6 +40,72 @@ pub struct SceneDescription {
     /// The room's loudspeakers, wherever the scene puts them, whether or not
     /// the output in use plays through them.
     pub speakers: Vec<SpeakerDescription>,
+    /// The scene's features (trees, hedges, ponds, fields), in file order,
+    /// in the world's frame: the one `sources` and `speakers` positions are in.
+    pub features: Vec<FeatureDescription>,
+}
+
+/// One feature of the scene as a UI draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FeatureDescription {
+    /// What the feature is known by in the scene file.
+    pub id: String,
+    /// The name a list shows: its own, else its id.
+    pub name: String,
+    pub kind: atrium_world::FeatureKind,
+    /// A tree's, bush's or rock's one point, a hedge's, fence's or stream's
+    /// line, a pond's, reeds', field's or wood's outline, in the world's
+    /// frame (m), at ground level.
+    pub points: Vec<Vec3>,
+    /// A tree's or bush's crown radius, a rock's radius, a hedge's, fence's
+    /// or stream's width (m); 0 for an area.
+    pub size: f32,
+    /// Its top above the ground (m); 0 where it has none.
+    pub height: f32,
+    /// A number that follows from its id alone (`EntityId::stable_seed`),
+    /// the same every run: a UI draws every tree differently, and the same
+    /// each time, from it.
+    pub seed: u64,
+    /// What a pond's shore or a stream's banks are made of, its stretches
+    /// taking these in turn; empty for every other kind.
+    pub edge: Vec<atrium_world::Edge>,
+    /// What grows on a field; `None` for every other kind.
+    pub cover: Option<atrium_world::Cover>,
+    /// How a fence is built; `None` for every other kind.
+    pub style: Option<atrium_world::FenceStyle>,
+    /// Metres along a fence's line where a gate stands; empty for every
+    /// other kind.
+    pub gates: Vec<f32>,
+    /// What shape a tree grows in; `None` for every other kind.
+    pub form: Option<atrium_world::TreeForm>,
+}
+
+impl FeatureDescription {
+    /// Every feature of `features`, in the world whose origin of scene
+    /// coordinates (the listener's spot) is `spawn`.
+    pub(super) fn all(features: &atrium_world::Features, spawn: Vec3) -> Vec<Self> {
+        features
+            .iter()
+            .map(|(id, feature)| Self {
+                id: id.to_string(),
+                name: feature.name().unwrap_or(id.as_str()).to_string(),
+                kind: feature.kind(),
+                points: feature
+                    .points()
+                    .iter()
+                    .map(|point| spawn + Vec3::new(point[0], point[1], 0.0))
+                    .collect(),
+                size: feature.size(),
+                height: feature.height(),
+                seed: id.stable_seed(),
+                edge: feature.edge().to_vec(),
+                cover: feature.cover(),
+                style: feature.style(),
+                gates: feature.gates().to_vec(),
+                form: feature.form(),
+            })
+            .collect()
+    }
 }
 
 /// One loudspeaker of the room.

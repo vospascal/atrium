@@ -171,6 +171,7 @@ pub(super) fn build_one_source(
                     })
                     .collect(),
                 rests,
+                perching: None,
             });
             let mut node = VoiceNode::new(buffers.clone(), position);
             node.amplitude = amplitude;

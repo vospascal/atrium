@@ -9,7 +9,7 @@ use atrium_core::types::Vec3;
 
 use super::built_source::SourceMeta;
 use super::description::{
-    beam_half_angle, SceneDescription, SourceDescription, SpeakerDescription,
+    beam_half_angle, FeatureDescription, SceneDescription, SourceDescription, SpeakerDescription,
 };
 use super::environment::{build_wall_materials, EnvironmentConfig};
 use super::layer_voices::LayerVoices;
@@ -249,6 +249,7 @@ impl SceneConfig {
                     position: speaker.position,
                 })
                 .collect(),
+            features: FeatureDescription::all(&self.features, spawn),
         };
 
         let initial_source_states: Vec<InitialSourceState> = source_metas
@@ -436,6 +437,7 @@ impl SceneConfig {
             self.distance_model.ref_distance,
             self.distance_model.max_distance,
             spawn,
+            self.features.clone(),
         )
     }
 }

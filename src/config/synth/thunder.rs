@@ -64,6 +64,7 @@ impl ThunderSynthParams {
                 pitch_variation_cents: 150.0,
                 ..Rests::plain(shortest, longest)
             },
+            perching: None,
         }
     }
 }

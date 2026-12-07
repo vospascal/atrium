@@ -6,6 +6,7 @@ use atrium_core::telemetry::MAX_SOURCES;
 
 use super::conditions::{self, Condition, Conditions, Follow, Target};
 use super::due::Due;
+use super::perching::PlannedFlight;
 use super::rhythm::Rhythm;
 use super::story::Weather;
 use super::voice::{Planned, VoicePlan};
@@ -15,8 +16,17 @@ use super::voice::{Planned, VoicePlan};
 struct Voice {
     plan: VoicePlan,
     follows: Vec<Follow>,
-    /// A take the scene was moved into the middle of, to start partway.
-    resume: Option<Planned>,
+    /// What a scene moved to another moment starts with: the bird set down
+    /// where it then is, or its flight under way, and a take it was moved
+    /// into the middle of, to start partway.
+    resume: Vec<Moment>,
+}
+
+/// One thing a voice decided: an utterance or a flight.
+#[derive(Clone, Copy, Debug)]
+enum Moment {
+    Utter(Planned),
+    Fly(PlannedFlight),
 }
 
 /// A generator that follows conditions, and the settings last sent to it.
@@ -143,7 +153,7 @@ impl Plan {
             self.voices[slot] = Some(Voice {
                 plan: VoicePlan::new(rhythm, voice_seed(self.seed, id), now),
                 follows,
-                resume: None,
+                resume: Vec::new(),
             });
         }
     }
@@ -206,20 +216,13 @@ impl Plan {
         }
         for (slot, voice) in self.voices.iter_mut().enumerate() {
             let Some(voice) = voice else { continue };
-            if let Some(resumed) = voice.resume.take() {
-                due.push(Due::Utter(slot, resumed));
+            for moment in std::mem::take(&mut voice.resume) {
+                due.push(moment.due(slot));
             }
-            while voice.plan.next_at() < until {
-                let conditions = conditions_under(
-                    self.weather.as_ref(),
-                    self.clock.story_at(voice.plan.next_at()),
-                );
-                let activity = conditions::activity(&voice.follows, &conditions);
-                let level = conditions::level_db(&voice.follows, &conditions);
-                if let Some(planned) = voice.plan.next_under(activity, level) {
-                    due.push(Due::Utter(slot, planned));
-                }
-            }
+            let (weather, clock) = (self.weather.as_ref(), self.clock);
+            decide_until(voice, until, weather, clock, |moment| {
+                due.push(moment.due(slot));
+            });
         }
         let conditions = conditions_under(self.weather.as_ref(), self.clock.story_at(until));
         // The air every path crosses, sent when it has moved and not every
@@ -279,20 +282,35 @@ impl Plan {
         let clock = self.clock;
         for voice in self.voices.iter_mut().flatten() {
             voice.plan = voice.plan.restarted();
-            voice.resume = None;
-            while voice.plan.next_at() < to {
-                let conditions = conditions_under(weather, clock.story_at(voice.plan.next_at()));
-                let activity = conditions::activity(&voice.follows, &conditions);
-                let level = conditions::level_db(&voice.follows, &conditions);
-                if let Some(planned) = voice.plan.next_under(activity, level) {
-                    if planned.at + planned.seconds > to {
-                        voice.resume = Some(Planned {
-                            at: to,
-                            skip: to - planned.at,
-                            ..planned
-                        });
-                    }
+            voice.resume.clear();
+            let mut flights: Vec<PlannedFlight> = Vec::new();
+            let mut utterance_under_way = None;
+            decide_until(voice, to, weather, clock, |moment| match moment {
+                Moment::Utter(planned) if planned.at + planned.seconds > to => {
+                    utterance_under_way = Some(Planned {
+                        at: to,
+                        skip: to - planned.at,
+                        ..planned
+                    });
                 }
+                Moment::Utter(_) => {}
+                Moment::Fly(flight) => flights.push(flight),
+            });
+            // A bird is where its flights left it: in the air if the last
+            // is not over, else on the spot it landed on.
+            if let Some(start) = voice.plan.start_position() {
+                voice.resume.push(Moment::Fly(match flights.last() {
+                    Some(flight) if flight.lands_at() > to => PlannedFlight {
+                        at: to,
+                        skip: to - flight.at,
+                        ..*flight
+                    },
+                    Some(flight) => PlannedFlight::set_down(flight.path.to, to),
+                    None => PlannedFlight::set_down(start, to),
+                }));
+            }
+            if let Some(resumed) = utterance_under_way {
+                voice.resume.push(Moment::Utter(resumed));
             }
         }
         for follower in self.followers.iter_mut().flatten() {
@@ -311,9 +329,47 @@ impl Plan {
             .into_iter()
             .filter_map(|due| match due {
                 Due::Utter(slot, planned) => Some((slot, planned)),
-                Due::Set(..) | Due::Cancel(_) | Due::Air { .. } => None,
+                Due::Fly(..) | Due::Set(..) | Due::Cancel(_) | Due::Air { .. } => None,
             })
             .collect()
+    }
+}
+
+impl Moment {
+    fn due(self, slot: usize) -> Due {
+        match self {
+            Self::Utter(planned) => Due::Utter(slot, planned),
+            Self::Fly(flight) => Due::Fly(slot, flight),
+        }
+    }
+}
+
+/// Decide everything `voice` does that begins before `until`, in the order it
+/// happens, under the conditions at each moment: its flights, and its
+/// utterances with the chance its activity gives them. A flight comes before
+/// the utterance it holds back, so an utterance never falls in a flight; a
+/// flight that takes off after `until` is not decided yet.
+fn decide_until(
+    voice: &mut Voice,
+    until: f64,
+    weather: Option<&Weather>,
+    clock: WeatherClock,
+    mut each: impl FnMut(Moment),
+) {
+    loop {
+        match voice.plan.next_flight_at() {
+            Some(takes_off) if takes_off < until => each(Moment::Fly(voice.plan.take_flight())),
+            Some(_) => return,
+            None if voice.plan.next_at() < until => {
+                let conditions = conditions_under(weather, clock.story_at(voice.plan.next_at()));
+                let activity = conditions::activity(&voice.follows, &conditions);
+                let level = conditions::level_db(&voice.follows, &conditions);
+                if let Some(planned) = voice.plan.next_under(activity, level) {
+                    each(Moment::Utter(planned));
+                }
+            }
+            None => return,
+        }
     }
 }
 
@@ -385,6 +441,7 @@ mod tests {
                 })
                 .collect(),
             rests: Rests::plain(2.0, 6.0),
+            perching: None,
         }
     }
 
@@ -432,7 +489,7 @@ mod tests {
             .flat_map(|second| plan.take_due(second as f64))
             .filter_map(|due| match due {
                 Due::Utter(slot, planned) => Some((slot, planned)),
-                Due::Set(..) | Due::Cancel(_) | Due::Air { .. } => None,
+                Due::Fly(..) | Due::Set(..) | Due::Cancel(_) | Due::Air { .. } => None,
             })
             .collect();
         assert_eq!(played, shown);
@@ -450,6 +507,7 @@ mod tests {
             Some(Rhythm {
                 takes: Vec::new(),
                 rests: Rests::plain(1.0, 2.0),
+                perching: None,
             }),
             Vec::new(),
             0.0,
