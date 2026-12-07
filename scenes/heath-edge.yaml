@@ -1,0 +1,195 @@
+# Scene: Heath at the forest edge — open heather with a forest along the
+# north-east, as Pascal's reference docs/sketches/bos-heide-map.png has it.
+# The forest rustles in the wind; garden birds sing from its edge and from the
+# lone trees out on the heath, and a dunnock keeps to the low bushes. Crickets
+# chirp in the heather, quieter while the day is bright and the wind blows.
+#   cargo run --release -p atrium-cli -- play scenes/heath-edge.yaml
+#
+# Not yet here: the heath's own birds (skylark, stonechat, woodlark) — each is
+# generator work, waiting for the generator focus.
+#
+# Positions are [x, y, z] in metres, relative to the listener's spot (x east,
+# y north). Features are [x, y] on the ground, with heights in metres.
+
+environment: environments/meadow.yaml
+atrium: rooms/atrium_6x4.yaml
+
+listener:
+  position: [0.0, 0.0, 1.2]   # out on the heath by the erratic stone, ears at 1.2 m
+  yaw_degrees: 90.0           # facing +Y (north / up on the map)
+
+master_gain: 1.0
+
+distance_model:
+  model: inverse
+  ref_distance: 1.0
+  max_distance: 40.0          # keep sources audible out to ~40 m
+  rolloff: 1.0
+
+speakers:
+  layout: "5.1"
+  render_mode: vbap
+  positions:
+    fl: [-3.0, 2.0, 0.0]
+    fr: [3.0, 2.0, 0.0]
+    c:  [0.0, 2.0, 0.0]
+    rl: [-3.0, -2.0, 0.0]
+    rr: [3.0, -2.0, 0.0]
+
+normalization:
+  target_rms: 0.1
+  spl_reference: 94.0
+  spl_threshold: 0
+
+features:
+  # Laid out as the approved sketch (FeaturePictureTest.aHeathAtTheForestEdge):
+  # heath to the south and west, the forest across the north-east corner with
+  # a track along its edge and rough grass between, a heath pool to the
+  # south-west. The ground runs out past what is heard, so the map is land to
+  # its edges.
+  heath:  # heather, grass and bare sand, all round the listener
+    name: Heath
+    kind: field
+    cover: heath
+    area: [[-45.0, -45.0], [45.0, -45.0], [45.0, 45.0], [-45.0, 45.0]]
+  forest-verge:  # rough grass from the track to the trees
+    name: Grass by the forest
+    kind: field
+    cover: rough
+    area: [[-45.0, 45.0], [-38.0, 45.0], [-28.0, 28.0], [-18.0, 17.0], [-8.0, 8.0], [2.0, 3.0], [10.0, -3.0], [20.0, -9.0], [30.0, -15.0], [45.0, -24.0], [45.0, 45.0]]
+  forest:  # north-east; shrubs grow out from its edge
+    name: Forest
+    kind: wood
+    area: [[-22.0, 45.0], [-15.0, 32.0], [-8.0, 24.0], [0.0, 18.0], [8.0, 14.0], [15.0, 8.0], [24.0, 2.0], [33.0, -4.0], [45.0, -12.0], [45.0, 45.0]]
+    height: 20.0
+  forest-track:  # a sandy track along the forest edge
+    name: Track
+    kind: path
+    line: [[-31.0, 45.0], [-21.0, 30.0], [-12.0, 20.0], [-4.0, 13.0], [5.0, 8.0], [13.0, 3.0], [22.0, -3.0], [32.0, -9.0], [45.0, -18.0]]
+    width: 1.4
+  ven:  # a small heath pool, south-west, grass and reeds round its bank
+    name: Heath pool
+    kind: pond
+    area: [[-35.0, -27.0], [-31.0, -24.0], [-26.0, -24.5], [-22.5, -27.5], [-22.0, -31.0], [-24.5, -34.5], [-29.0, -36.0], [-33.5, -34.5]]
+    edge: [grass, reeds]
+  pine:  # alone on the heath, west
+    name: Pine
+    kind: tree
+    form: pine
+    at: [-20.0, -12.0]
+    crown: 3.5
+    height: 12.0
+  old-pine:  # north-west, towards the track
+    name: Old pine
+    kind: tree
+    form: pine
+    at: [-30.0, 8.0]
+    crown: 4.0
+    height: 14.0
+  birch:  # south-east
+    name: Birch
+    kind: tree
+    form: birch
+    at: [15.0, -25.0]
+    crown: 2.5
+    height: 9.0
+  young-birch:
+    name: Young birch
+    kind: tree
+    form: birch
+    at: [19.0, -21.0]
+    crown: 1.8
+    height: 7.0
+  gorse:  # near, south-west of the listener
+    name: Gorse
+    kind: bush
+    at: [-8.0, -5.0]
+    crown: 1.4
+    height: 1.6
+  juniper:  # south-east of the listener
+    name: Juniper
+    kind: bush
+    at: [6.0, -12.0]
+    crown: 1.2
+    height: 2.5
+  broom:
+    name: Broom
+    kind: bush
+    at: [-14.0, -30.0]
+    crown: 1.3
+    height: 1.5
+  hawthorn:  # by the birches
+    name: Hawthorn
+    kind: bush
+    at: [24.0, -32.0]
+    crown: 1.7
+    height: 2.4
+  erratic:  # a boulder the ice left, beside the listener
+    name: Erratic stone
+    kind: rock
+    at: [3.0, -3.0]
+    size: 1.1
+    height: 0.9
+
+sounds:
+  wind:
+    name: Soft wind
+    color: "#a8c4c8"
+    group: Weather
+    sound: { preset: sources/weather/wind/soft-wind.yaml }
+    place: [0.0, 0.0, 1.2]
+
+  forest:  # the forest's leaves in the wind, north-east
+    name: Forest
+    color: "#5f8a4a"
+    group: Weather
+    sound: { preset: sources/weather/wind/canopy-wind.yaml }
+    place: [18.0, 22.0, 10.0]
+
+  crickets:  # in the heather, south-west
+    name: Crickets
+    color: "#b58bb0"
+    group: Creatures
+    sound: { preset: sources/creatures/cricket.yaml }
+    place: [-10.0, -14.0, 0.3]
+
+  blackbird:  # high at the forest edge; hops between the forest and the old pine
+    name: Blackbird
+    color: "#3d3d3d"
+    group: Creatures
+    sound: { preset: sources/creatures/birds/blackbird.yaml }
+    place: [6.0, 16.0, 8.0]
+    moves: { perches: { among: [forest, old-pine] } }
+
+  robin:  # at the forest edge, low; hops between the forest and the gorse
+    name: Robin
+    color: "#e0703a"
+    group: Creatures
+    sound: { preset: sources/creatures/birds/robin.yaml }
+    place: [-6.0, 22.0, 3.0]
+    moves: { perches: { among: [forest, gorse] } }
+
+  dunnock:  # low on the heath; hops between the bushes and the stone
+    name: Dunnock
+    color: "#9a7b5a"
+    group: Creatures
+    sound: { preset: sources/creatures/birds/dunnock.yaml }
+    place: [6.0, -12.0, 1.5]
+    moves: { perches: { among: [juniper, gorse, broom, hawthorn, erratic] } }
+
+  blue-tit:  # in the lone trees out on the heath and at the forest edge
+    name: Blue tit
+    color: "#4a90d9"
+    group: Creatures
+    sound: { preset: sources/creatures/birds/blue-tit.yaml }
+    place: [15.0, -25.0, 5.0]
+    moves: { perches: { among: [birch, young-birch, pine, forest] } }
+
+atmosphere: atmospheres/default.yaml
+
+# A fair day: the breeze wanders between still and light, the light between
+# bright and a passing cloud. The birds follow the light; the wind its speed.
+weather:
+  story: drifting
+  wind: [0.05, 0.35]
+  daylight: [0.75, 1.0]
