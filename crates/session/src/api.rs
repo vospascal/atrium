@@ -148,6 +148,203 @@ pub struct SceneDescription {
     /// The room's loudspeakers. Which of them the output in use plays
     /// through is in telemetry: none on headphones.
     pub speakers: Vec<Speaker>,
+    /// The scene's features (trees, hedges, ponds, fields), in file order,
+    /// in the same frame `sources` and `speakers` are in. Where a bird that
+    /// hops between their perches is now is in telemetry.
+    pub features: Vec<FeatureDescription>,
+}
+
+/// What a feature is. The set is closed: each kind has its own shape and
+/// measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum FeatureKind {
+    /// One point with a crown radius and a top.
+    Tree,
+    /// One point: a small tree.
+    Bush,
+    /// One point with a radius and a top.
+    Rock,
+    /// A line with a width and a top.
+    Hedge,
+    /// A line with a top and a thin width.
+    Fence,
+    /// A line with a width, at the ground.
+    Stream,
+    /// A line of trodden ground with a width.
+    Path,
+    /// An area of water.
+    Pond,
+    /// An area of tall stems.
+    Reeds,
+    /// An area of open ground.
+    Field,
+    /// An area under a canopy.
+    Wood,
+}
+
+impl From<atrium_world::FeatureKind> for FeatureKind {
+    fn from(kind: atrium_world::FeatureKind) -> Self {
+        use atrium_world::FeatureKind as World;
+        match kind {
+            World::Tree => Self::Tree,
+            World::Bush => Self::Bush,
+            World::Rock => Self::Rock,
+            World::Hedge => Self::Hedge,
+            World::Fence => Self::Fence,
+            World::Stream => Self::Stream,
+            World::Path => Self::Path,
+            World::Pond => Self::Pond,
+            World::Reeds => Self::Reeds,
+            World::Field => Self::Field,
+            World::Wood => Self::Wood,
+        }
+    }
+}
+
+/// One feature of the scene: a shape on the ground with a height.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, uniffi::Record)]
+pub struct FeatureDescription {
+    /// What the feature is known by in the scene file.
+    pub id: String,
+    /// The name a list shows: its own, else its id.
+    pub name: String,
+    pub kind: FeatureKind,
+    /// Where it is, at ground level, in the frame the scene's sources are
+    /// in: a tree's, bush's or rock's one point, a hedge's, fence's or
+    /// stream's line in order, a pond's, reeds', field's or wood's outline.
+    pub points: Vec<Position>,
+    /// A tree's or bush's crown radius, a rock's radius, a hedge's, fence's
+    /// or stream's width (m); 0 for an area.
+    pub size: f32,
+    /// Its top above the ground (m); 0 for a feature with none (stream,
+    /// pond, field).
+    pub height: f32,
+    /// A number that follows from the id alone and is the same on every run:
+    /// an app draws every tree differently, and each the same every time,
+    /// from it.
+    pub seed: u64,
+    /// What a pond's shore or a stream's banks are made of, its stretches
+    /// taking these in turn (boulders when the file says nothing); empty for
+    /// every other kind.
+    pub edge: Vec<Edge>,
+    /// What grows on a field (a meadow when the file says nothing); `None`
+    /// for every other kind.
+    pub cover: Option<Cover>,
+    /// How a fence is built (wire when the file says nothing); `None` for
+    /// every other kind.
+    pub style: Option<FenceStyle>,
+    /// Metres along a fence's line where a gate stands; empty for every
+    /// other kind.
+    pub gates: Vec<f32>,
+    /// What shape a tree grows in (broadleaf when the file says nothing);
+    /// `None` for every other kind.
+    pub form: Option<TreeForm>,
+}
+
+/// What shape a tree grows in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeForm {
+    Broadleaf,
+    Pine,
+    Birch,
+}
+
+impl From<atrium_world::TreeForm> for TreeForm {
+    fn from(form: atrium_world::TreeForm) -> Self {
+        match form {
+            atrium_world::TreeForm::Broadleaf => Self::Broadleaf,
+            atrium_world::TreeForm::Pine => Self::Pine,
+            atrium_world::TreeForm::Birch => Self::Birch,
+        }
+    }
+}
+
+/// How a fence is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum FenceStyle {
+    Wire,
+    Rails,
+    Wall,
+}
+
+impl From<atrium_world::FenceStyle> for FenceStyle {
+    fn from(style: atrium_world::FenceStyle) -> Self {
+        match style {
+            atrium_world::FenceStyle::Wire => Self::Wire,
+            atrium_world::FenceStyle::Rails => Self::Rails,
+            atrium_world::FenceStyle::Wall => Self::Wall,
+        }
+    }
+}
+
+/// What grows on a field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Cover {
+    Meadow,
+    Crop,
+    Hay,
+    Pasture,
+    Damp,
+    Rough,
+    Heath,
+}
+
+impl From<atrium_world::Cover> for Cover {
+    fn from(cover: atrium_world::Cover) -> Self {
+        match cover {
+            atrium_world::Cover::Meadow => Self::Meadow,
+            atrium_world::Cover::Crop => Self::Crop,
+            atrium_world::Cover::Hay => Self::Hay,
+            atrium_world::Cover::Pasture => Self::Pasture,
+            atrium_world::Cover::Damp => Self::Damp,
+            atrium_world::Cover::Rough => Self::Rough,
+            atrium_world::Cover::Heath => Self::Heath,
+        }
+    }
+}
+
+/// What a stretch of a pond's shore or a stream's bank is made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Edge {
+    Boulders,
+    Grass,
+    Reeds,
+    Beach,
+}
+
+impl From<atrium_world::Edge> for Edge {
+    fn from(edge: atrium_world::Edge) -> Self {
+        match edge {
+            atrium_world::Edge::Boulders => Self::Boulders,
+            atrium_world::Edge::Grass => Self::Grass,
+            atrium_world::Edge::Reeds => Self::Reeds,
+            atrium_world::Edge::Beach => Self::Beach,
+        }
+    }
+}
+
+impl From<atrium::config::FeatureDescription> for FeatureDescription {
+    fn from(feature: atrium::config::FeatureDescription) -> Self {
+        Self {
+            id: feature.id,
+            name: feature.name,
+            kind: feature.kind.into(),
+            points: feature.points.into_iter().map(Into::into).collect(),
+            size: feature.size,
+            height: feature.height,
+            seed: feature.seed,
+            edge: feature.edge.into_iter().map(Into::into).collect(),
+            cover: feature.cover.map(Into::into),
+            style: feature.style.map(Into::into),
+            gates: feature.gates,
+            form: feature.form.map(Into::into),
+        }
+    }
 }
 
 /// One loudspeaker of the room.
@@ -353,6 +550,7 @@ impl From<atrium::config::SceneDescription> for SceneDescription {
                     position: speaker.position.into(),
                 })
                 .collect(),
+            features: scene.features.into_iter().map(Into::into).collect(),
         }
     }
 }

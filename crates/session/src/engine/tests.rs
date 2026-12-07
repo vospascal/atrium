@@ -334,6 +334,93 @@ fn a_stepped_engine_renders_what_the_offline_render_renders() {
     }
 }
 
+/// The scene description reports the meadow's features, in the frame its
+/// sources are in, and a bird that perches moves between the spots of its
+/// features: telemetry carries its position, which lies in a tree's crown
+/// (4 m inside it, between 0.55 and 0.95 of its height) whenever it is not
+/// in the air, and visits more than one tree in a minute and a half.
+#[test]
+fn the_description_reports_the_features_and_a_bird_hops_between_them() {
+    use crate::api::FeatureKind;
+
+    let mut document = {
+        std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .expect("repository root");
+        SceneConfig::load("scenes/meadow-birds.yaml").expect("scene loads")
+    };
+    document.seed = Some(3);
+    let engine = stepped_from(document);
+    quiet(&engine);
+    let scene = engine.scene();
+
+    assert_eq!(scene.features.len(), 25);
+    let kind_of = |id: &str| {
+        scene
+            .features
+            .iter()
+            .find(|feature| feature.id == id)
+            .unwrap_or_else(|| panic!("no feature {id}"))
+    };
+    let oak = kind_of("oak");
+    assert_eq!(oak.kind, FeatureKind::Tree);
+    assert_eq!(
+        (oak.name.as_str(), oak.size, oak.height),
+        ("Oak", 5.5, 14.0)
+    );
+    // The scene writes [9, 11]; the listener stands at the middle of the 60 m
+    // meadow, so the world frame has it at [39, 41]: the frame the sources
+    // and the speakers are in.
+    assert_eq!(
+        oak.points,
+        vec![Position {
+            x: 39.0,
+            y: 41.0,
+            z: 0.0
+        }]
+    );
+    assert_eq!(kind_of("copse").kind, FeatureKind::Wood);
+    assert_eq!(kind_of("brook").kind, FeatureKind::Stream);
+    assert_eq!(kind_of("west-fence").points.len(), 2);
+    assert_eq!(kind_of("pond").height, 0.0);
+    assert_ne!(oak.seed, kind_of("ash").seed, "each tree draws differently");
+
+    let trees: Vec<_> = ["oak", "ash", "lime"].map(kind_of).into();
+    let in_a_crown = |position: &Position| {
+        trees.iter().position(|tree| {
+            let across = (position.x - tree.points[0].x).hypot(position.y - tree.points[0].y);
+            across <= 0.8 * tree.size + 1e-3
+                && (0.55 * tree.height - 1e-3..=0.95 * tree.height + 1e-3).contains(&position.z)
+        })
+    };
+    let mut visited = Vec::new();
+    let mut in_the_air = 0;
+    let mut landed = 0;
+    for _ in 0..18 {
+        engine.advance(5.0);
+        let telemetry = telemetry_when(&engine, |_| true);
+        let blackbird = telemetry
+            .sources
+            .iter()
+            .find(|source| source.sound.as_deref() == Some("blackbird"))
+            .expect("the blackbird");
+        match in_a_crown(&blackbird.position) {
+            Some(tree) => {
+                landed += 1;
+                if !visited.contains(&tree) {
+                    visited.push(tree);
+                }
+            }
+            None => in_the_air += 1,
+        }
+    }
+    assert!(landed > in_the_air, "it perches more than it flies");
+    assert!(
+        visited.len() >= 2,
+        "in 90 s it sat in {} tree(s); {in_the_air} looks were in the air",
+        visited.len()
+    );
+}
+
 /// Whether two sample runs are the same, bit for bit.
 fn same_samples(first: &[f32], second: &[f32]) -> bool {
     first.len() == second.len()
