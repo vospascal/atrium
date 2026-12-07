@@ -223,6 +223,123 @@ internal val LoudnessRamp = listOf(
 )
 
 /**
+ * The colours of the editor map's features drawn as a watercolour plan sheet (`atrium.app.features`):
+ * data of a drawing, not roles of the interface, so it is not a field of [AtriumTokens] and no
+ * contrast pair names it. It lives here only so that no colour is written elsewhere. One palette:
+ * the map is pigment on a light sheet in either theme (`EditorMap`), as watercolour has no dark
+ * version: on a dark ground its shades and shadows vanish.
+ */
+internal class PlanPalette(
+    /** A tree's leaves from shade to highlight: four steps, tone 0 to 1. */
+    val tree: List<Color>,
+    /** A pine's needles, shade to light: darker and bluer than a broadleaf's. */
+    val pine: List<Color>,
+    /** A birch's leaves, shade to light: paler and yellower than a broadleaf's. */
+    val birch: List<Color>,
+    /** A bush's and a hedge's leaves: a little more olive. */
+    val bush: List<Color>,
+    /** A wood's crowns: the tree's greens, deeper. */
+    val wood: List<Color>,
+    /** The soft wash under a wood's crowns. */
+    val woodWash: Color,
+    /** The dark strokes of a sparse crown's branches. */
+    val branch: Color,
+    /** A cast shadow, before its own faint alpha. */
+    val shadow: Color,
+    /** Water, teal as a planted pond's, from its shallow edge to the deep. */
+    val water: List<Color>,
+    /** The pale line of a ripple or of a brook's middle. */
+    val ripple: Color,
+    /** Reeds: green to ochre strokes. */
+    val reeds: List<Color>,
+    /** A field's stipple: ochre, olive and tan marks. */
+    val field: List<Color>,
+    /** The shade side, ink line and cracks of a stone. */
+    val rockShade: Color,
+    /** A fence's line and posts. */
+    val fence: Color,
+    /** Weathered timber, lit and shaded: split rails and a gate. */
+    val timber: List<Color>,
+    /** A dirt track: its sandy earth, the darker edge of it, and the specks of footprints in it. */
+    val path: List<Color>,
+    /** The bed of shallow water: sand from its pale edge to its darker deep. */
+    val bed: List<Color>,
+    /** Boulders and pebbles: four pale stone tones, picked by seed. */
+    val pebbles: List<Color>,
+    /** The light on a boulder's top left. */
+    val stoneLit: Color,
+    /** A boulder's face turned from the light, cut off by a ridge. */
+    val stoneDark: Color,
+    /** The warm stains on a boulder's lit face: ochre and rust. */
+    val stain: List<Color>,
+    /** A meadow field: ground, mottle dark and light, strands dark, mid and ochre, seed heads, and a pink flower. */
+    val meadow: List<Color>,
+    /** A crop field: ground, mottle dark and light, stalks dark, mid and light, poppy red, and the tramlines. */
+    val crop: List<Color>,
+    /** A cut hay field: ground, mottle dark and light, stubble dark, mid and light, the straw, its shade and its light, a bale's rings. */
+    val hay: List<Color>,
+    /** A grazed pasture, and the grass round a crop: ground, mottle dark and light, blades dark, mid and light. */
+    val pasture: List<Color>,
+    /** Damp grassland: ground, mottle dark and light, blades dark, mid and light, rushes dark and light, their seed heads, a puddle. */
+    val dampGround: List<Color>,
+    /** Rough grassland: the grass, its darker and paler mottle, bare sand, a tussock, fine blades dark and light. */
+    val rough: List<Color>,
+    /** Heather: its mauve haze, the flowers pink and purple, and the woody brown between. */
+    val heather: List<Color>,
+    /** Meadow flowers in a field: cream, buttercup, pale violet. */
+    val flower: List<Color>,
+    /** The lusher grass a feature leaves round it: under crowns, and round water. */
+    val undergrowth: Color,
+    val damp: Color,
+    /** The ground under the features: a sage wash, and the deeper sage of its blotches. */
+    val ground: Color,
+    val groundBlotch: Color,
+    /** The warm mottling of the paper, and the specks of its grain. */
+    val paperWarm: Color,
+    val paperSpeck: Color,
+) {
+    companion object {
+        val Light = PlanPalette(
+            tree = listOf(Color(0xFF264822), Color(0xFF46762E), Color(0xFF80AA3E), Color(0xFFC4D660)),
+            pine = listOf(Color(0xFF1B3528), Color(0xFF2C5236), Color(0xFF4C7447), Color(0xFF86A465)),
+            birch = listOf(Color(0xFF3E5E26), Color(0xFF6A9038), Color(0xFF9EBE52), Color(0xFFD2E080)),
+            bush = listOf(Color(0xFF2E4A24), Color(0xFF58802E), Color(0xFF9AB046), Color(0xFFD2D870)),
+            wood = listOf(Color(0xFF1E3C20), Color(0xFF38662B), Color(0xFF688F38), Color(0xFFA6BE52)),
+            woodWash = Color(0xFF6E9A48),
+            branch = Color(0xFF3A2E22),
+            shadow = Color(0xFF3A3326),
+            water = listOf(Color(0xFF8FBDB2), Color(0xFF6A9F95), Color(0xFF4F857C), Color(0xFF3B6B64)),
+            ripple = Color(0xFFE4F2EC),
+            reeds = listOf(Color(0xFF6E8E3C), Color(0xFF8E9A44), Color(0xFFB4A048), Color(0xFFC2B060)),
+            field = listOf(Color(0xFFB4A046), Color(0xFF909C44), Color(0xFFC8B068), Color(0xFFA09044)),
+            rockShade = Color(0xFF5C564E),
+            fence = Color(0xFF4A3F34),
+            timber = listOf(Color(0xFF9A7A56), Color(0xFF6E5236)),
+            path = listOf(Color(0xFFCDBF95), Color(0xFFB2A27A), Color(0xFF9A896A)),
+            bed = listOf(Color(0xFFE4D6B0), Color(0xFFCDBB8E)),
+            pebbles = listOf(Color(0xFFE4DED2), Color(0xFFD6CEBF), Color(0xFFCBC3B3), Color(0xFFDDD6C8)),
+            stoneLit = Color(0xFFFFFFFF),
+            stoneDark = Color(0xFF4E4E58),
+            stain = listOf(Color(0xFFE09A5A), Color(0xFFB8703E), Color(0xFFCDB07A)),
+            meadow = listOf(Color(0xFF9AAA5C), Color(0xFF7F9548), Color(0xFFB3BC72), Color(0xFF6C873A), Color(0xFF9AAA4E), Color(0xFFC3B46C), Color(0xFFCDBE8A), Color(0xFFD0708E)),
+            crop = listOf(Color(0xFFD0B05A), Color(0xFFB6943F), Color(0xFFE0C677), Color(0xFFA98637), Color(0xFFC9A24C), Color(0xFFE8D08A), Color(0xFFD8402F), Color(0xFFB09048)),
+            hay = listOf(Color(0xFFA9BC6F), Color(0xFF93A85D), Color(0xFFBDCB85), Color(0xFF7E9447), Color(0xFFA2B160), Color(0xFFC6CF92), Color(0xFFD8C489), Color(0xFFB49C5E), Color(0xFFECDDA4), Color(0xFF9E844A)),
+            pasture = listOf(Color(0xFFA3B767), Color(0xFF8EA456), Color(0xFFB7C57D), Color(0xFF7B9246), Color(0xFF9CAF5E), Color(0xFFC0CA89)),
+            dampGround = listOf(Color(0xFF9AB26A), Color(0xFF839D58), Color(0xFFAFC27E), Color(0xFF6E8A47), Color(0xFF93A95C), Color(0xFFBAC88C), Color(0xFF56723A), Color(0xFF76924A), Color(0xFF8A6A48), Color(0xFF9DB7B3)),
+            rough = listOf(Color(0xFFB2B56B), Color(0xFF9A9E55), Color(0xFFC6C580), Color(0xFFD2C392), Color(0xFF6F7A3E), Color(0xFF8C9150), Color(0xFFCACB8E)),
+            heather = listOf(Color(0xFFC9A6BC), Color(0xFFD4A9C6), Color(0xFFA27A98), Color(0xFF7E6A5A)),
+            flower = listOf(Color(0xFFFBF4E2), Color(0xFFEFCB4E), Color(0xFFC4AEDA)),
+            undergrowth = Color(0xFF8DAE78),
+            damp = Color(0xFF9DBE86),
+            ground = Color(0xFFDCE5D3),
+            groundBlotch = Color(0xFFB4C8A8),
+            paperWarm = Color(0xFFEBDDB8),
+            paperSpeck = Color(0xFF6E5E46),
+        )
+    }
+}
+
+/**
  * The type scale, named by what the text is. Every `PaperText` and every measured label takes one
  * of these; `TokenSourceTest` fails on a size written as a number.
  */

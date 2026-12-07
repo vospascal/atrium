@@ -135,7 +135,7 @@ class MixerFaderTest {
         description = engine.scene()
     }
 
-    private fun engine() = RecordingEngine(SceneDescription(SceneKind.NATURE, null, 60f, 60f, 20f, 50f, Position(0f, 0f, 0f), listOf(frog, robin, rain), emptyList()))
+    private fun engine() = RecordingEngine(SceneDescription(SceneKind.NATURE, null, 60f, 60f, 20f, 50f, Position(0f, 0f, 0f), listOf(frog, robin, rain), emptyList(), emptyList()))
 
     /**
      * What a fader's drag does to the session, as the fader makes it: the gesture opens at the first movement and

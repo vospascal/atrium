@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
  * The engine records.
  */
 class OutputSettingsTest {
-    private val described = SceneDescription(SceneKind.NATURE, null, 60f, 60f, 20f, 50f, Position(0f, 0f, 0f), emptyList(), emptyList())
+    private val described = SceneDescription(SceneKind.NATURE, null, 60f, 60f, 20f, 50f, Position(0f, 0f, 0f), emptyList(), emptyList(), emptyList())
     private val living = setupForSpeakers("Living room", OutputMode.SURROUND51, Room(5f, 6f, 2.6f))
     private val denon = PlayOn("192.168.1.3:7000", "Denon AVR-X2800H")
     private val appleTv = PlayOn("192.168.1.5:7000", "Living Room")

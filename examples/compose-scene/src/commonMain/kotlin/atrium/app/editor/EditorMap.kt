@@ -3,12 +3,14 @@ package atrium.app.editor
 import androidx.compose.runtime.setValue
 
 import atrium.app.ui.AtriumTokens
+import atrium.app.ui.LocalAtriumTokens
 import atrium.app.ui.AtriumType
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +65,8 @@ import atrium.app.session.Session
 import atrium.app.ink.parseColor
 
 /**
- * Every sound of the playing scene from above, in the player's paper style.
+ * Every sound of the playing scene from above, in the player's paper style, over the scene's
+ * features drawn as a watercolour plan (`FeatureLayer`, under everything here).
  * Click a sound to select it, with Shift or ⌘ to add it to the others, drag
  * it to move it and every other selected sound with it, click the ground to
  * select nothing. The listener lies on top of every sound, so it can always be
@@ -86,6 +89,23 @@ internal fun EditorMap(
     onSelection: (Selection) -> Unit,
     carry: Carry<Preset>,
     modifier: Modifier = Modifier,
+) {
+    // Always on paper, whatever the app's theme: a watercolour plan is see-through pigment on a
+    // light sheet, and on a dark ground its shades, stains and shadows vanish (Pascal 2026-12-06,
+    // "darkmode dont make sense for map edit"). So the marks drawn over it take the light theme too.
+    CompositionLocalProvider(LocalAtriumTokens provides AtriumTokens.Light) {
+        MapOnPaper(session, strengths, selection, onSelection, carry, modifier)
+    }
+}
+
+@Composable
+private fun MapOnPaper(
+    session: Session,
+    strengths: List<Float>,
+    selection: Selection,
+    onSelection: (Selection) -> Unit,
+    carry: Carry<Preset>,
+    modifier: Modifier,
 ) {
     val colors = AtriumTokens.current
     val tint = LocalInkTint.current
@@ -149,7 +169,13 @@ internal fun EditorMap(
     // A layer that has no place is drawn as its sound: selecting it rings its sound.
     val ringed = selection.layer?.takeIf { picked -> layerMarkers.none { it.id == layerId(picked.sound, picked.key) } }?.sound
     // Sized by where sounds were placed, so the view holds still while one is dragged or moves by itself.
-    val reach = reachFor(description?.sources.orEmpty().map { Point(it.position.x - origin.x, it.position.y - origin.y) })
+    // Features count too, so a wood at the far edge of the scene is on the map when it opens.
+    val features = description?.features.orEmpty()
+    val reach = reachFor(
+        description?.sources.orEmpty().map { Point(it.position.x - origin.x, it.position.y - origin.y) } +
+            features.flatMap { feature -> feature.points.map { Point(it.x - origin.x, it.y - origin.y) } },
+    )
+    val sky = rememberSky(session, active = features.isNotEmpty() && session.shows(ScenePart.Weather))
     // Zoomed and panned by the listener; a new scene starts showing all of it.
     var frame by remember(session.engine) { mutableStateOf(MapFrame()) }
     val framing = rememberUpdatedState(frame)
@@ -224,6 +250,8 @@ internal fun EditorMap(
     }
 
     Box(modifier.node(id = "map", name = "Map", kind = "map")) {
+    // The features lie under everything else the map draws, in a canvas of their own.
+    if (features.isNotEmpty()) FeatureLayer(features, frame, reach, origin, sky, session.weather?.windFrom ?: 0f, session.paused, Modifier.matchParentSize())
     Canvas(
         Modifier.fillMaxSize()
             .onSizeChanged { size = androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) }
@@ -438,6 +466,8 @@ internal fun EditorMap(
             }
         }
     }
+    // The features, said as nodes under the pins, so a pin over a tree is still the innermost node there.
+    if (features.isNotEmpty()) FeatureNodes(featureNodes(features, view, origin, with(LocalDensity.current) { MapNodeSize.toPx() }), Modifier.matchParentSize().clipToBounds())
     // What the canvas draws, said as nodes too: a pin for each sound and placed layer, and the listener,
     // each where it is drawn, so a screen reader or an agent finds them, and a click at a node's centre is a click on it.
     MapNodes(

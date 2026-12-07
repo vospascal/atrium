@@ -266,7 +266,7 @@ panel or list gets them by using it.
   storm) and the band each condition keeps to, with where it is now. A selected sound's
   **Follows** says how it answers them, such as "Activity 100 % → 0 % as rain rises".
 - **The map** shows every sound from above, north up, with you in the middle and rings at 5, 10
-  and 20 m. Sounds are black and white, and the selected one is in its own colour. A sound's
+  and 20 m, over the scene's features drawn as a watercolour plan (see "Features on the map"). Sounds are black and white, and the selected one is in its own colour. A sound's
   circle is how far its level carries, so a louder sound is larger; a focused sound has a wedge
   as wide as its beam instead. A ring travels outward from every sound that is heard. A wind is
   drawn as bands arriving from the side its anchor lies on, and as rings all round when the
@@ -536,6 +536,82 @@ library search (22.5), a take's play button (19 tall) and a layer's solo, mute a
 chips (20 tall). Not in the tree and so not in that test: the splitter's 7 dp grip and the scroll
 bar's 10 dp track, both drag-only.
 
+## Features on the map
+
+The scene's features (trees, hedges, ponds…, `SceneDescription.features`, `crates/world/README.md`) are drawn
+on the editor's map as a **watercolour plan sheet**, the look decided on 2026-12-06 in
+`docs/scene-builder-plan.md`: painterly top views like a landscape architect's, procedural, never from
+image files. The code is `atrium.app.features` (one file per kind, `FeatureDispatch.kt` the one `when` that
+names them all, `Crown.kt` the clumps every crown is made of) and `editor/FeatureLayer.kt` (the layer, the sky
+and the nodes). Sounds, the listener and the block are drawn on top as before.
+
+- **A crown** (tree, bush, and the crowns of a hedge or a wood) is 70 (tree), 36 (bush), 16 (hedge) or 30
+  (wood) *clumps* placed inside its radius, denser toward the middle (`0.82 R · random^0.6`), each 0.10 to 0.27 R
+  and made of five overlapping round blobs drawn at half strength, so overlaps build up like layers of
+  wash. Each clump's tone is how much it faces the light, from the top left, through a four-step green ramp
+  from deep shade to a pale highlight; the brightest get a small dab. A third of trees (by seed) are
+  *sparse*: fewer clumps and dark branches showing through. Every crown has a faint shadow made of its clumps'
+  circles moved away from the light (+0.32 R, +0.38 R) and joined into one shape each, so it is an even tone with a soft
+  edge. All the randomness is the feature's `seed` (the engine's FNV-1a of its id), so every tree differs and
+  looks the same every time; the layout is made once per feature and kept while the feature is equal
+  (`FeatureShapes`).
+- **Wood**: crowns jittered from a grid inside the outline over a soft green wash. **Hedge**: a row of crowns
+  along its line, as wide as the hedge. **Fence**: a thin dark line with a post every 2 m. **Rock**: a
+  grey-brown blob, light at its top left, shaded bottom right, with a shadow. **Pond**: its outline, rounded
+  and roughened, in four washes shrinking inward and deepening, with a pooled rim and pale ripple lines.
+  **Stream**: a blue band at its width with a wider faint bank and a pale broken line down the middle. **Reeds**:
+  hundreds of short green-ochre strokes over a feathered wash. **Field**: an ochre stipple of short marks
+  over a faint wash. Water and grass lie on the ground, under every shadow; what stands is drawn over them,
+  low kinds first.
+- **Paper**: the app's own paper, plus a warm mottling and a fine grain made by a Skia runtime shader
+  (`PaperGrain.kt`, `RuntimeEffect`, the same API the ink uses, from `commonMain` on desktop and iOS). The
+  shader paints one 432 dp tile once; the layer repeats it.
+- **Themes**: the palette is `PlanPalette` in `AtriumTokens.kt` (the one file with colour literals), a
+  light one and a darker, less saturated dark one. It is drawing data and not a role of the interface, so no
+  contrast pair names it.
+- **Movement from the weather.** The wind and daylight are read from the engine (`Session.conditionsAround(0, 0, 1)`,
+  four times a second while the scene has features and a weather, as the Weather panel reads them) and rounded to a fiftieth. A crown sways along the
+  wind (and a little across it) by 4 % of its radius, each clump by 12 % of its size with a phase of its own,
+  and reeds bend at the tip. The shadow is longest and darkest in full daylight, shortens to a third and fades to
+  nothing as daylight falls (none below 2 %). A listening session has no weather, so nothing sways and the
+  light is full.
+- **The layer is a canvas of its own under the map's.** The map's rings and bands redraw every frame while
+  a scene plays, and the features would be redrawn with them. In their own layer they are redrawn
+  only when the view, a feature or the sky changes, or while the sway clock runs. That clock counts only while the
+  wind is above 1 % and the scene is not paused, at most 30 times a second; a calm or paused map has no clock and
+  draws nothing by itself (`FeaturePictureTest.theLeavesSwayOnlyWhileTheWindBlows`).
+- **Tests.** `CrownLayoutTest` (common, so it runs on the simulator too): the layout is the same for a seed and
+  differs between seeds, clumps stay inside the crown, denser toward the middle, shade to light, the light
+  from the upper left, every kind has a shape, water is drawn under what stands. `FeaturePictureTest` (desktop):
+  the meadow's 14 features as nodes, the pictures in `build/screenshots/features-*.png` (light, dark, noon,
+  dusk, night, close-ups of each kind), the sway, and the cost of a frame.
+
+**Decisions that look wrong and are right.**
+
+- *The sway is drawn with the square root of the wind.* The meadow's breeze is 0.05 to 0.35; at the wind's own
+  strength a crown moved a third of a pixel. √wind makes a breeze visible and a gale still only 4 % of a radius.
+- *The map's first framing includes the features,* not only the sounds (`reachFor` is given both). The meadow's
+  copse is 40 m out while its birds are within 13 m, so a map sized by the birds alone opened with a fence and a wood
+  off its edge. The sounds are smaller on it; Fit and the zoom are as before.
+- *The loudness colouring lies over the features,* not under them. They are in a layer below the map's own canvas, which is
+  what keeps a calm map from redrawing them every frame; the loudness is a translucent wash (60 %), so the ground
+  under it still reads.
+- *The paper grain is a tile, not a shader run at every frame.* Run per frame, the grain was 90 ms of a 95 ms frame in
+  software; a tile painted once is one blit (5 ms for the whole map).
+- *No names are written on the features.* They are nodes (so agents and the tests find them) but a drawn label on
+  each tree would crowd the sounds' own; a name on hover or selection comes with selecting features, which is not here
+  yet (step 1 of `docs/scene-builder-plan.md`).
+- *The shadow is the union of the clumps' circles,* not each circle at alpha 0.06 as in the prototype. Heaped faint
+  discs showed their edges as grey blotches on the real map; one shape per crown, in two washes (a wide faint one and
+  a core), is an even tone with a soft rim.
+- *Every kind's colours are drawn from `seed` and the feature alone,* never from the time, so a picture of a scene
+  is the same picture; only the sway and the shadow follow the sky.
+
+**Not drawn, and why.** The player's **3D Map** (Home, `player/SceneMap.kt`) is an isometric view of a square of
+ground, with pins raised to their height; it draws no features. Crowns painted from above do not fit that
+projection (they would need a tilted, layered drawing of their own), and the player's map is about where sounds
+are around you, not the garden. Features are drawn on the editor's top-down map only.
+
 ## Layout
 
 | Source set   | Holds                                                                           |
@@ -636,6 +712,11 @@ the app says them as nodes too, over the pixels and taking no press (`MapNodes` 
   its name (`frogs`, "Frogs"), each placed layer (`rain/hiss`, "hiss of Rain"), and `Listener`, each centred
   where it is drawn, with `click` and `drag` actions. A click at a pin's centre goes through the map's own
   hit test, as a person's does.
+- **The map's features**: each of the scene's features (`SceneDescription.features`) as a node of role `feature`
+  with id `map.feature.<feature id>` (`map.feature.oak`) and the feature's name ("Oak"), laid over the box it
+  covers (a crown or width grown a little, at least as big as a pin's node), under the pins. They take no
+  press; a click on a tree is a click on the ground, and the pin of a sound over a tree is the innermost node
+  there (`FeatureNodes` in `FeatureLayer.kt`).
 - **Centre head**: `player.centre-head` on Now Playing, `output.head` ("Facing west") and `output.centre-head`
   on Settings → Now playing; each sends `listener.head_centre`.
 - **The player's 3D map**: each pin it draws as `player.pin.<n>` with the sound's name ("Robin"), a placed
@@ -694,6 +775,13 @@ have focus. Nothing uses a node's semantic click action, since that skips the hi
 is whether Compose consumed it. After any input the handler draws three frames before it answers.
 
 ## Known gaps
+
+- **The features' look is checked in pictures drawn in software, not in the running window.** The frame times in
+  `FeaturePictureTest` are Skia's CPU rasteriser (5 to 11 ms for the whole meadow map at 900 × 700); the window's GPU
+  was not timed, and Pascal has not seen it on a screen or on an iOS device. A feature cannot be selected, dragged, edited or
+  named on the map yet, no commands add or move one, heights are not drawn (the plan's small label), and the
+  clump counts, the sway and the shadow are first values chosen by eye, not measured. The loudness colouring lies over
+  the features (above). Only the editor's map draws them.
 
 - **The setup editor is built against fakes only.** Its tests drive the floor plan with synthetic pointer events
   over a recording engine; nothing was played on a speaker or a receiver, and no Apple TV was paired from

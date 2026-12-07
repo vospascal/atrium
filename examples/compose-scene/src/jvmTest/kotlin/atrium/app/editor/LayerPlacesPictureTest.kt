@@ -122,7 +122,7 @@ class LayerPlacesPictureTest {
         false,
         false,
     )
-    private val described = SceneDescription(SceneKind.LISTENING, null, 6f, 4f, 20f, 50f, listener, listOf(calm, air, river), emptyList())
+    private val described = SceneDescription(SceneKind.LISTENING, null, 6f, 4f, 20f, 50f, listener, listOf(calm, air, river), emptyList(), emptyList())
     private val file = SceneFile("recipe-calm-2-spread", "scenes/recipe-calm-2-spread.yaml", "recipe: Calm 2, spread", SceneKind.LISTENING, false, emptyList())
 
     /** The pings struck: most of the sound's power is theirs for a moment, the swoosh swelling under them. */

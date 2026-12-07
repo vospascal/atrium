@@ -32,7 +32,7 @@ internal class AppFixture(heightDp: Int = 900, widthDp: Int = 1240, control: Age
         "rain", 2, "Rain", "Weather", Position(2f, -5f, 0f),
         listOf(SoundLayer("hiss", "hiss", 0f, false, false, null, "#ffca28", false), SoundLayer("drops", "drops", -6f, false, false, null, "#ffe69c", false)),
     )
-    val engine = RecordingEngine(SceneDescription(SceneKind.NATURE, null, 60f, 60f, 20f, 50f, Position(0f, 0f, 0f), listOf(frog, robin, rain), emptyList()))
+    val engine = RecordingEngine(SceneDescription(SceneKind.NATURE, null, 60f, 60f, 20f, 50f, Position(0f, 0f, 0f), listOf(frog, robin, rain), emptyList(), emptyList()))
     val app = AppState(Memory(), "scenes").apply {
         session.play(SceneFile("meadow", "scenes/meadow.yaml", "Meadow", SceneKind.NATURE, savedByEditor = false, sounds = emptyList()))
         session.engine = engine

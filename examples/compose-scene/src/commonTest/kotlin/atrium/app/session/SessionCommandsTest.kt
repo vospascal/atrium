@@ -28,7 +28,7 @@ class SessionCommandsTest {
 
     private val frog = sound("frog", 3u)
     private val robin = sound("robin", 1u)
-    private val described = SceneDescription(SceneKind.NATURE, null, 60f, 60f, 20f, 50f, Position(0f, 0f, 0f), listOf(frog, robin), emptyList())
+    private val described = SceneDescription(SceneKind.NATURE, null, 60f, 60f, 20f, 50f, Position(0f, 0f, 0f), listOf(frog, robin), emptyList(), emptyList())
 
     private fun session(engine: RecordingEngine) = Session(Memory()).apply {
         this.engine = engine
