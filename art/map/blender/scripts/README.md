@@ -8,16 +8,24 @@ Python console: `exec(open(path).read())`.
 
 | Step | Script | What it does | Run again when |
 |---|---|---|---|
+| 0 | `crossing_assets.py` | Builds the crossing assets in `32_PROPS`: `prop_gate_posts`, `prop_gate_leaf`, `prop_stile`, `prop_bridge_plank` | an asset's design changes |
 | 1 | `hex_borders.py` | Builds the GN group `hex_borders` and the `borders` modifier on `hex_ground`. Stores the per-kind weights `w_<kind>` and the signed border distances `wall_s`, `hedge_s`, `fence_s`, plus `verge` | the border rules change |
-| 2 | `hex_path.py` | Draws the walk curve `hex_path`. Builds `hex_features` (path distance, the forest pond, the clearing) and `hex_path_cut` (thins plants on the path). Adds `ov_d` to `hex_paint_attrs` and the path colours to `mat_hex_ground` | the path or the forest pond moves |
-| 3 | `hex_edges.py` | Traces the borders from the evaluated ground into the curves `hex_walls` (stone wall), `hex_fences` (rail fence) and `hex_hedges` (a row of bushes, GN `gen_hedge_row`). Cuts gaps where `hex_path` crosses and fills `CROSSINGS` | tiles, borders or path change |
-| 4 | `hex_crossings.py` | Places the gates (`hex_gate_*`) in the gaps and the plank bridge (`hex_bridge`) where the path meets `hex_stream`. Needs `CROSSINGS` from step 3, so run it in the same namespace right after | after step 3 |
+| 2 | `hex_path.py` | Draws the walk curve `hex_path`: the main walk plus a branch over the hay wall, one spline each. Builds `hex_features` (path distance, the forest pond, the clearing) and `hex_path_cut` (thins plants on the path). Adds `ov_d` to `hex_paint_attrs` and the path colours to `mat_hex_ground` | the path or the forest pond moves |
+| 3 | `hex_edges.py` | Traces the borders from the evaluated ground into the curves `hex_walls` (stone wall), `hex_fences` (rail fence) and `hex_hedges` (a row of bushes, GN `gen_hedge_row`). Cuts gaps where `hex_path` crosses (1.7 m for a wall, 3.4 m for a fence or hedge) and fills `CROSSINGS` | tiles, borders or path change |
+| 4 | `hex_crossings.py` | Places copies of the crossing assets: a stile in a wall gap, gate posts and an opened leaf in a fence or hedge gap, the bridge where a path meets `hex_stream`. Needs `CROSSINGS` from step 3, so run it in the same namespace right after | after step 3 |
 
 Tiles live in `hex_centres`: one vertex per tile, with an INT attribute `kind`. The kinds
 are `meadow, wheat, hay, pond, heath, wood, wet` (0–6).
 
 ## Decisions that look wrong and are right
 
+- **Crossings are copies of assets, not meshes built on the spot.** Every placed gate, stile
+  and bridge shares its asset's mesh. Editing the asset updates every crossing, and the same
+  pieces can be used anywhere else. Each asset has its origin on the ground at the centre of
+  the crossing. Local X runs along the border (along the path for the bridge), so placing
+  one is just a position and a turn.
+- **A gate opens onto the grass side.** The script samples the crop weights at both possible
+  leaf positions and picks the lower one.
 - **Walls, hedges and fences are traced, not live.** The border field is a GN field, but the
   wall generator (`gen_fence`) needs a curve. Turning a field's zero line into a curve inside
   GN has no clean node, so step 3 does marching triangles in Python on the evaluated mesh.
@@ -45,6 +53,6 @@ are `meadow, wheat, hay, pond, heath, wood, wet` (0–6).
   supported.
 - `hex_paint_attrs` and the base of `mat_hex_ground` were built by hand through the MCP and
   exist only in the `.blend`. Step 2 adds to them but does not build them.
-- There is no stile yet for a path crossing a stone wall: `hex_crossings.py` skips walls.
+- A crossing at the very end of a border line is not detected (the gap runs off the end).
 - These are bpy scripts. Whether they may live in this repo, given Blender's GPL, has not
   been decided; they are kept here so the test can be rebuilt.

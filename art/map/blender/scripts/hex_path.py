@@ -6,11 +6,14 @@ POND=(-4.0,33.5); POND_R=4.5
 # ---- path curve
 old=bpy.data.objects.get("hex_path")
 if old: bpy.data.objects.remove(old,do_unlink=True)
-pts=[(-18,-57),(-11,-43),(-5,-28),(-3,-14),(1,-4),(4,5),(2,15),(-1,22),(-3,28.6)]
+# the main walk (wheat, fence, bridge, hedge, forest pond) and a branch over the hay wall
+PATHS=[[(-18,-57),(-11,-43),(-5,-28),(-3,-14),(1,-4),(4,5),(2,15),(-1,22),(-3,28.6)],
+       [(4,5),(10,7.5),(18,10),(30,10),(44,7.5),(57,3.5),(66.5,1.5)]]
 cu=bpy.data.curves.new("hex_path",'CURVE'); cu.dimensions='3D'
-sp=cu.splines.new('BEZIER'); sp.bezier_points.add(len(pts)-1)
-for bp,(x,y) in zip(sp.bezier_points,pts):
-    bp.co=(x,y,0); bp.handle_left_type='AUTO'; bp.handle_right_type='AUTO'
+for pts in PATHS:
+    sp=cu.splines.new('BEZIER'); sp.bezier_points.add(len(pts)-1)
+    for bp,(x,y) in zip(sp.bezier_points,pts):
+        bp.co=(x,y,0); bp.handle_left_type='AUTO'; bp.handle_right_type='AUTO'
 path=bpy.data.objects.new("hex_path",cu); coll.objects.link(path); path.location=ground.location.copy()
 
 def newgroup(name):

@@ -73,7 +73,8 @@ if _pobj:
 def _pdist(p):
     return min(((p.x-q.x)**2+(p.y-q.y)**2)**0.5 for q in PATH) if PATH else 99
 CROSSINGS=[]
-def cut(lines,kind):
+def cut(lines,kind,gap=None):
+    gap=GAP if gap is None else gap
     out=[]
     for pts in lines:
         dense=[]
@@ -83,7 +84,7 @@ def cut(lines,kind):
         dense.append(pts[-1])
         run=[]; inside=[]
         for p in dense:
-            if _pdist(p)<GAP:
+            if _pdist(p)<gap:
                 inside.append(p)
                 if len(run)>1: out.append(rdp(run,0.25))
                 run=[]
@@ -95,7 +96,7 @@ def cut(lines,kind):
                 run.append(p)
         if len(run)>1: out.append(rdp(run,0.25))
     return [l for l in out if length(l)>1.0]
-walls=cut(walls,'wall'); hedges=cut(hedges,'hedge'); fences=cut(fences,'fence')
+walls=cut(walls,'wall',0.85); hedges=cut(hedges,'hedge'); fences=cut(fences,'fence')
 
 # walls: the props' stone-wall generator on each border line
 for o in [o for o in coll.objects if o.name.startswith("hex_wall")]: bpy.data.objects.remove(o,do_unlink=True)
