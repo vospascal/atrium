@@ -40,7 +40,9 @@ def asset_sheet(names, output, gap=1.0, elevation_degrees=35.0, azimuth_degrees=
     mesh = bpy.data.meshes.get("stage_ground") or bpy.data.meshes.new("stage_ground")
     mesh.clear_geometry()
     half = total / 2 + 6
-    mesh.from_pydata([(-half, -12, 0), (half, -12, 0), (half, 12, 0), (-half, 12, 0)], [], [(0, 1, 2, 3)])
+    # deep enough that a tall asset (the 24 m windmill) still stands on ground in the picture
+    depth = max(12.0, 2.5 * max(bpy.data.objects[n].dimensions.z for n in names))
+    mesh.from_pydata([(-half, -depth, 0), (half, -depth, 0), (half, depth, 0), (-half, depth, 0)], [], [(0, 1, 2, 3)])
     mesh.materials.clear()
     mesh.materials.append(bpy.data.materials["mat_hex_soil"])
     ground = bpy.data.objects.new("stage_ground", mesh)

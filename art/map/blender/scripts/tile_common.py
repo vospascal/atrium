@@ -122,6 +122,18 @@ def srgb(hex_colour):
 
 
 # ---------------------------------------------------------------- Blender side
+def toon_copy(source, name, colours):
+    """A copy of a toon prop material with its colour ramp set to new colours (dark to light)."""
+    material = bpy.data.materials.get(name)
+    if material is None:
+        material = bpy.data.materials[source].copy()
+        material.name = name
+    ramp = [n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeValToRGB"][0].color_ramp
+    for element, colour in zip(ramp.elements, colours):
+        element.color = (*colour, 1)
+    return material
+
+
 def begin_tile(name):
     collection = bpy.data.collections.get(name)
     if collection is None:

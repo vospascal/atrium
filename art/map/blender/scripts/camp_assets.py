@@ -10,16 +10,9 @@ origin on the ground, placed copies share the mesh.
 import bpy, bmesh, math, random
 from mathutils import Vector, Matrix
 
-props=bpy.data.collections["32_PROPS"]
+exec(open("/Users/pascal.vos/Documents/atrium/art/map/blender/scripts/tile_common.py").read(), globals())   # toon_copy
 
-def toon_copy(source, name, colours):
-    """A copy of a toon prop material with its colour ramp set to new colours (dark to light)."""
-    m=bpy.data.materials.get(name)
-    if m is None:
-        m=bpy.data.materials[source].copy(); m.name=name
-    ramp=[n for n in m.node_tree.nodes if n.bl_idname=="ShaderNodeValToRGB"][0].color_ramp
-    for e,c in zip(ramp.elements,colours): e.color=(*c,1)
-    return m
+props=bpy.data.collections["32_PROPS"]
 
 def flat(name, colour):
     m=bpy.data.materials.get(name) or bpy.data.materials.new(name)

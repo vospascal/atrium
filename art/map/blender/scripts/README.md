@@ -27,10 +27,10 @@ list is `art/map/tile-ideas.md`.
 
 | Script | What it does |
 |---|---|
-| `tile_common.py` | Shared by every tile script (exec it first): the pure shape helpers (`smoothstep`, `catmull_rom`, `segment_distance`, `inside_polygon`, `waves`, `hex_cluster`) and `Tile`, which writes a tile's heights and masks to a grid (square, or cut to a hex-cluster outline), adds soil sides, paints the ground, adds plant layers, places asset copies, draws fence curves and sets the sketch's camera. `render_compare` writes a render beside its sketch |
+| `tile_common.py` | Shared by every tile script (exec it first): the pure shape helpers (`smoothstep`, `catmull_rom`, `segment_distance`, `inside_polygon`, `waves`, `hex_cluster`), `toon_copy` (a toon prop material with its own ramp colours; `camp_assets.py` and `pasture_assets.py` load this file for it) and `Tile`, which writes a tile's heights and masks to a grid (square, or cut to a hex-cluster outline), adds soil sides, paints the ground, adds plant layers, places asset copies, draws fence curves and sets the sketch's camera. `render_compare` writes a render beside its sketch |
 | `asset_sheet.py` | `asset_sheet(names, output)`: copies of props in a row on a clean stage (`62_ASSET_STAGE`, x = 1600), turned three-quarters, rendered on their own, to review an asset before a tile uses it |
 | `pasture_assets.py` | Builds the sheep-camp assets in `32_PROPS`: `prop_pup_tent`, `prop_fire_pit`, `prop_log_bench`, `prop_log_stack`, `prop_sheep_grazing`, `prop_sheep_standing`, `prop_bike_green`, `prop_bike_brown`, `prop_bike_post`. Run `camp_assets.py` first |
-| `model_assets.py` | Imports Pascal's own models from `docs/sketches/` into `32_PROPS`: `prop_sheep_model` (`sheep.glb`, 1.35 m, decimated to 8 %) `prop_cow_model` (`cow.glb`, a Friesian, 2.4 m, decimated to 20 %) `prop_swan_model` (`swan.glb`, a standing mute swan, 1.1 m tail to bill and 1.2 m tall, decimated to 20 %) `prop_mallard_male_model` (`mallard-male.glb`, a standing drake, 0.55 m) `prop_mallard_female_model` (`mallard-female.glb`, the duck in the same pose, 0.52 m) `prop_mallard_male_swimming_model` (`mallard-male-swimming.glb`, the drake swimming, 0.55 m) `prop_mallard_female_swimming_model` (`mallard-female-swimming.glb`, the duck swimming, 0.52 m), decimated to 15–20 %, and `prop_swan_swimming_model` (`swan-swimming.glb`, 1.2 m tail to bill, head 0.75 m above the water, sunk 3 cm, decimated to 20 %), `prop_cow_grazing_model` and `prop_sheep_grazing_model` (`cow-grazing.glb`, `sheep-grazing.glb`: sized by height, their backs at the standing models' back heights, 1.47 m and 1.10 m) and `prop_heron_model` (`heron.glb`, a grey heron 0.9 m tall). Each gets its head turned to +X, its feet (or a swimming model's flat waterline cut, sunk 2 cm) on z = 0 and about 25 000 vertices, and keeps its own textured material. A new model is one line in `MODELS`. A set file holding several props in one mesh goes in `MODEL_SETS`: `campsite-props.glb` gives `prop_tent_model` (2 m long, 1.3 m tall, with guy lines and pegs), `prop_log_seat_model_a` and `_b` (0.8–0.9 m) `prop_woodpile_model` and `prop_fire_pit_model` (stones, teepee logs and embers; its flame is a dark card standing at the back of the ring, which Pascal edits by hand) |
+| `model_assets.py` | Imports Pascal's own models from `docs/sketches/` into `32_PROPS`: `prop_sheep_model` (`sheep.glb`, 1.35 m, decimated to 8 %) `prop_cow_model` (`cow.glb`, a Friesian, 2.4 m, decimated to 20 %) `prop_swan_model` (`swan.glb`, a standing mute swan, 1.1 m tail to bill and 1.2 m tall, decimated to 20 %) `prop_mallard_male_model` (`mallard-male.glb`, a standing drake, 0.55 m) `prop_mallard_female_model` (`mallard-female.glb`, the duck in the same pose, 0.52 m) `prop_mallard_male_swimming_model` (`mallard-male-swimming.glb`, the drake swimming, 0.55 m) `prop_mallard_female_swimming_model` (`mallard-female-swimming.glb`, the duck swimming, 0.52 m), decimated to 15–20 %, and `prop_swan_swimming_model` (`swan-swimming.glb`, 1.2 m tail to bill, head 0.75 m above the water, sunk 3 cm, decimated to 20 %), `prop_cow_grazing_model` and `prop_sheep_grazing_model` (`cow-grazing.glb`, `sheep-grazing.glb`: sized by height, their backs at the standing models' back heights, 1.47 m and 1.10 m) `prop_heron_model` (`heron.glb`, a grey heron 0.9 m tall), `prop_fox_model` (`fox.glb`, a walking red fox, 0.9 m nose to tail tip, its back 0.40 m) `prop_hare_model` (`hare.glb`, a seated brown hare, 0.5 m to its ear tips), and three greylag geese for flocks: `prop_goose_alert_model` (0.75 m tall, 0.8 m bill to tail), `prop_goose_grazing_model` and `prop_goose_swimming_model` (sunk 3 cm), the last two matched to the alert goose by body width. The timber pieces come the same way: `prop_timber_post_model`, `prop_timber_fence_bay_model`, `prop_wire_fence_bay_model`, `prop_timber_stile_model`, `prop_timber_gate_model` (open) and `prop_timber_gate_closed_model`, their posts 1.1 m above ground and their buried ends below z = 0, `prop_plank_bridge_model` (2.4 m) and `prop_pond_landing_model` (2.0 m), each unskewed on import (`UNSKEW`). `prop_windmill_model` (`windmill.glb`, a thatched polder mill: sails 22 m tip to tip, 24.3 m to the top sail tip, decimated to 10 %). `prop_gemaal_model` (`gemaal.glb`, a brick pumping station sized by its 2.1 m door: 9.6 × 5.4 m, its intake trough sunk 0.97 m below the ground, unskewed and its roof levelled, `LEVEL_ROOF`) and `prop_vogelkijkhut_model` (`vogelkijkhut.glb`, a timber bird hide 3.0 m along its viewing slit and 2.56 m tall, slit to +X, decimated to 3 % of its million vertices). Each gets its head turned to +X, its feet (or a swimming model's flat waterline cut, sunk 2 cm) on z = 0 and about 25 000 vertices, and keeps its own textured material. A new model is one line in `MODELS`. A set file holding several props in one mesh goes in `MODEL_SETS`: `campsite-props.glb` gives `prop_tent_model` (2 m long, 1.3 m tall, with guy lines and pegs), `prop_log_seat_model_a` and `_b` (0.8–0.9 m) `prop_woodpile_model` and `prop_fire_pit_model` (stones, teepee logs and embers; its flame is a dark card standing at the back of the ring, which Pascal edits by hand) |
 | `tree_assets.py` | Builds `prop_tree_rosette` (a leaning bare trunk under a wide, flattish crown of star-shaped leaf clusters) and `prop_bush_elder` (a round shrub of the same clusters with cream flower heads), as the camp sketch draws them |
 | `tile_sheep_camp.py` | Builds the sheep pasture with the camp (`63_TILE_SHEEP_CAMP`, x = 1450) to `campsite-sheep-tile-wide.png`: a 19-hex cluster, the path along a post-and-wire fence, the camp by the bend, three of Pascal's sheep, tree, bush, heather and flowers, and the sound point `tile_sc_snd_campfire` |
 | `willow_asset.py` | Builds `prop_willow_weeping` in `32_PROPS`: a leaning trunk with mops of hanging strands, which reads from the side |
@@ -104,7 +104,13 @@ are `meadow, wheat, hay, pond, heath, wood, wet` (0–6).
   and eendenkooi tiles. A swimming model is cut flat at its waterline: put its z = 0 on the water
   plane and the 2 cm sink hides the cut. `mallard-male-swimming.glb` comes turned 47° off the
   other files' axis, so its `MODELS` line turns it by 47° instead of 90°; `swan-swimming.glb`
-  already faces +X and is not turned. Check each new file's facing on the asset stage.
+  already faces +X and is not turned; `fox.glb` needs 80° (its tail curves, so the long axis
+  alone said 67°; a top view showed the body 13° further) and `hare.glb` 81°. Check each new
+  file's facing on the asset stage, from above (`asset_sheet(..., elevation_degrees=89)`).
+  Poses of one animal are matched by a part that does not change with the pose. The cow and
+  sheep match by back height; the geese match by body width, because the alert goose's highest
+  back point is the base of its upright neck, and matching that made the grazing goose 14 %
+  too big.
 - **Renders exclude every other collection.** `render_compare` (tile_common.py) and
   `asset_sheet` exclude every top-level collection except the one being rendered and the one
   holding the lights, then restore them. The camp tile went from 29.5 s to 4 s with no pixel
@@ -126,6 +132,40 @@ are `meadow, wheat, hay, pond, heath, wood, wet` (0–6).
   The fire's flame card stands at the back of the ring and its lower corners are fused into
   the back stones, so three scripted ways of cutting it out (by height, by plane, by texture
   patch) all left pieces or holes. Pascal edits it by hand instead; do not script it again.
+- **The timber models are unskewed, not straightened or rebuilt.** Pascal's timber glbs come
+  out of his generator a few degrees skewed (2026-12-08: the pond landing's deck tops leaned
+  6.3°, the open gate's faces 3-6°, the closed gate's 2-4°, the rest under 2°). `unskew` maps
+  the three area-weighted face directions back onto X, Y and Z: one linear map for the whole
+  model, so every vertex and the texture stay. Two other ways were tried first and dropped.
+  Straightening each loose piece tore the models apart, because the pieces are scraps of
+  surface (part of a post's side, half a plank), not whole beams. Rebuilding the pieces from
+  straight blocks lost Pascal's texture, and its beam lengths were read off by eye. The small
+  bends left after unskewing read fine at map distance (Pascal). The ground line (`sink`) is
+  where each file's posts turn darker and greener, read off the texture by height and the
+  sketch PNGs; rails and hinges at the same heights make that reading rough, to about a tenth
+  of the height. The pale rail tops on `timber-fence-bay.glb` are in the file's own texture.
+  Only the timber files are unskewed. Measured on every model (2026-12-08): 54-83 % of a
+  timber model's surface faces within 10° of an axis, so its face directions show the skew;
+  the tent, logs, fire pit and animals have 5-27 %, and their readings (up to 9°) are the
+  round logs and the bodies' own shape, not a skew, so unskewing would shear them. The tent's
+  flat faces are already within 0.4° and the swimming birds' waterline cuts within 1.1°.
+- **The gemaal's roof is levelled on its own; its walls are left.** The roof was skewed apart
+  from the rest (2026-12-08): the ridge fell 6° along its length and sat toward the back, and
+  each slope's pitch drifted 3-6° from one end to the other. `level_roof` moves the ridge,
+  slice by slice, to midway between the eaves and makes it level, fading the shift out at the
+  eaves so the walls stay. The slopes are still 30° and 36°, because the file's back eave is
+  0.28 m higher than the front; giving both one pitch put the ridge 0.5 m off the walls' middle,
+  which looked lopsided beside the sketch. Making the two walls one height as well was tried
+  twice. Both times the trough and the outlet headwall were taken for the house's walls, and
+  measured beside them the walls already stand within about 1° (the "5° lean" first read was
+  the plinth step), so it was dropped. Not every building is unskewed: `vogelkijkhut.glb`
+  reads 6° only because its shed roof slopes, and unskewing would level the roof and tilt
+  the walls.
+- **The windmill's sails look lumpy from the side, at every decimation.** Seen along the sails,
+  the lattice's depth shows as bumps. The full 408 000-vertex import looks the same as the 10 %
+  one (2026-12-08), so the decimation is not the cause; face-on, the lattice and sailcloth read
+  as in the sketch. `asset_sheet` makes the stage ground deeper for tall assets, so the mill
+  stands on ground in the picture.
 - **Every thing on a tile is an asset first.** Tent, fire pit, logs, sheep, bikes and post are
   built in `32_PROPS` and checked on the asset stage before a tile places copies of them.
   The tile script only says where they stand. A better sheep improves every tile at once.
