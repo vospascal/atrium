@@ -22,8 +22,10 @@ SKETCHES = "/Users/pascal.vos/Documents/atrium/docs/sketches/"
 # 64 times the memory of 1024, so textures are shrunk to this on import.
 TEXTURE_SIZE = 1024
 
-# name, file, length nose to tail (m), decimate ratio, turn that brings the head to +X,
-# sink below z = 0 (m; swimming models only), stage spot
+# name, file, size (m: length nose to tail, or ("height", m) for the highest point), decimate
+# ratio, turn that brings the head to +X, sink below z = 0 (m; swimming models only), stage spot.
+# A grazing model is sized by height: its highest point is the back, set to the standing
+# model's back height (measured 2026-12-08: cow 1.47 m, sheep 1.10 m), so the pair match.
 MODELS = [
     ("prop_sheep_model", "sheep.glb", 1.35, 0.08, 90.0, 0.0, (4.0, -62.0)),
     ("prop_cow_model", "cow.glb", 2.4, 0.2, 90.0, 0.0, (8.0, -62.0)),
@@ -37,6 +39,11 @@ MODELS = [
      (19.5, -62.0)),
     # this file already faces +X
     ("prop_swan_swimming_model", "swan-swimming.glb", 1.2, 0.2, 0.0, 0.03, (22.0, -62.0)),
+    ("prop_cow_grazing_model", "cow-grazing.glb", ("height", 1.47), 0.18, 90.0, 0.0, (36.0, -62.0)),
+    ("prop_sheep_grazing_model", "sheep-grazing.glb", ("height", 1.10), 0.085, 90.0, 0.0,
+     (39.0, -62.0)),
+    # a grey heron stands about 0.9 m tall
+    ("prop_heron_model", "heron.glb", ("height", 0.9), 0.13, 90.0, 0.0, (41.0, -62.0)),
 ]
 
 # file, scale (file units to metres), props: (name or None to leave out, centre x, y in the
@@ -118,11 +125,15 @@ def finish(model, name, turn_degrees, scale, decimate_ratio, sink, spot):
     return model
 
 
-def import_model(name, file_name, length, decimate_ratio, turn_degrees, sink, spot):
+def import_model(name, file_name, size, decimate_ratio, turn_degrees, sink, spot):
     model = import_mesh(file_name)
     model.data.transform(Matrix.Rotation(math.radians(turn_degrees), 4, 'Z'))
     low, high = vertex_box(model.data)
-    return finish(model, name, 0.0, length / (high[0] - low[0]), decimate_ratio, sink, spot)
+    if isinstance(size, tuple):
+        scale = size[1] / (high[2] - low[2])
+    else:
+        scale = size / (high[0] - low[0])
+    return finish(model, name, 0.0, scale, decimate_ratio, sink, spot)
 
 
 def import_model_set(file_name, scale, props):

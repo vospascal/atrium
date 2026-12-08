@@ -41,9 +41,9 @@ BIKE_POST = (-5.6, -6.4)
 BIKES = [("prop_bike_green", -6.9, -6.9, 0.0), ("prop_bike_brown", -4.3, -6.6, 180.0)]   # front wheels to the post
 TREE = (-19.7, -2.2)
 BUSH = (-21.7, -3.9)
-# Pascal's sheep model (model_assets.py); it has one pose, so each sheep is only turned
-SHEEP = [("prop_sheep_model", -13.6, 16.0, 0.0), ("prop_sheep_model", 12.8, 21.0, 190.0),
-         ("prop_sheep_model", 8.8, 7.7, 165.0)]
+# Pascal's sheep models (model_assets.py): one standing and two grazing, as the sketch draws them
+SHEEP = [("prop_sheep_model", -13.6, 16.0, 0.0), ("prop_sheep_grazing_model", 12.8, 21.0, 190.0),
+         ("prop_sheep_grazing_model", 8.8, 7.7, 165.0)]
 HEATHER = [(-21.4, -7.4), (11.2, -14.2), (21.4, -1.9), (-8.6, 13.6), (-19.8, 22.0), (3.7, 25.0),
            (17.6, 21.0), (-13.9, 0.0)]
 
