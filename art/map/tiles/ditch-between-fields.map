@@ -1,0 +1,8 @@
+# A ditch between two fields: pasture to the north of it, crop to the south, and the ditch
+# runs east into a lake. Each bank of the ditch should take the field on its own side.
+#   cargo run -p atrium-cli -- tiles --map art/map/tiles/ditch-between-fields.map --out art/map/tiles/ditch-between-fields.svg
+pa pa pa pa pa wo wo
+ pa pa pa pa pa la wo
+di di di di di la la
+ cr cr cr cr cr la he
+cr cr cr cr cr he he

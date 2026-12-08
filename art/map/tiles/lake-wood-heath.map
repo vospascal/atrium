@@ -1,0 +1,13 @@
+# A lake of three tiles with a stream running in from the west, wood to the north, heath to the
+# south-west, crop to the south-east, pasture between. Two letters per tile; odd rows sit half
+# a tile to the right.
+#   ground      pa pasture  me meadow  ha hay  da damp  cr crop  bu bulbs  or orchard  wo wood
+#               ca carr  he heath  bo bog  sa sand  ma marsh
+#   open water  la lake  se sea        pond  po pond
+#   lines       st stream  di ditch  cn canal  dk dike        no tile  ..
+#   cargo run -p atrium-cli -- tiles --map art/map/tiles/lake-wood-heath.map --out art/map/tiles/lake-wood-heath.svg
+wo wo wo wo wo
+ wo wo la pa pa
+pa st la la cr
+ he he pa cr cr
+he he he cr cr

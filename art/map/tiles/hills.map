@@ -1,0 +1,9 @@
+# Hills and hollows: a heath ridge that runs on into a wooded hill, a hollow beside a pond,
+# high dunes in the south-west, a low rise and a wet dip in the pasture.
+# A + after a kind raises that tile, a - lowers it.
+#   cargo run -p atrium-cli -- tiles --map art/map/tiles/hills.map --out art/map/tiles/hills.svg
+he  he+ he+ he  wo  wo  pa
+ he  he+ he+ wo+ wo  pa  pa
+he  he  he  he- po  pa  pa-
+ sa  sa+ sa+ he  pa  pa  pa
+sa  sa+ sa  he  pa+ pa  pa
