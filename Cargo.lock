@@ -167,6 +167,7 @@ dependencies = [
  "atrium-core",
  "atrium-session",
  "atrium-stream",
+ "atrium-tiles",
  "atrium-tui",
  "ctrlc",
  "schemars",
@@ -220,6 +221,10 @@ dependencies = [
  "sha2",
  "x25519-dalek",
 ]
+
+[[package]]
+name = "atrium-tiles"
+version = "0.1.0"
 
 [[package]]
 name = "atrium-tui"

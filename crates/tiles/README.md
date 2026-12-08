@@ -1,0 +1,991 @@
+# atrium-tiles
+
+A hex map where each tile only has a *kind* (twenty-one of them: pasture, wood, lake, sea, ditch, dike,
+willows, marsh, ...) and, if it is land, perhaps a mark that raises or lowers it into a hill or a hollow,
+turned into a *layout*: merged regions with organic outlines, what stands on the border
+where two kinds meet, lines of water, raised ground and planted lanes that run through the tiles and
+split them into sides, tidal creeks that a marsh grows, one walking path with bridges and gates, trees, pools
+and reeds, and a height over all of it (lines of equal height are drawn, heavy and numbered every fourth, with dashed
+half-way lines on gentle ground, ticks that point downhill on the innermost lines and the heights of hilltops,
+and the slopes and the depth of water are shaded). The layout is drawn as a vector outline (SVG), from above or tilted: seen from the
+south, 50 degrees above the horizon, with the trees standing up and the cut faces of the block showing.
+It is also made into a 3D model, one height function over the whole map turned into triangles, and written as a
+glTF binary (`.glb`) that Blender opens.
+
+It is a prototype to look at. Later each tile's outline gets replaced by real art and more kinds
+get added, so what matters now is that the geometry is right and that the same map and seed give
+the same bytes. The vocabulary is there to express Dutch landscapes: a polder with straight ditches,
+a canal, a dike with a pond behind it, a stream valley, a bog with pools, an orchard, bulb fields,
+salt marsh with tidal creeks, dunes and sea. No audio, no engine type, no dependency, and nothing that knows Blender
+(a `.glb` is a file Blender can read; the crate only writes it).
+**Nothing outside the `atrium-cli tiles` command consumes the layout yet.**
+
+```text
+atrium-cli tiles (--map <file> | --pick <kind>=<n>,... [--raise <n>] [--lower <n>] [--patches calm|mixed])
+                 --out <file.svg|file.glb> [--seed <n>] [--view top|tilted]
+```
+
+`--pick pasture=8,wood=5,lake=3` arranges that many tiles of each kind into one compact map from
+the seed and prints it as text; save that, edit it by hand, and give it back with `--map`. The seed
+is used for both the arranging and the layout (default 1). The extension of `--out` chooses what is written:
+`.svg` is the drawing and `.glb` the 3D model; any other extension is an argument error that names both, and
+`--view` with a `.glb` is one too (a model has no view). `--raise 3 --lower 2` raise and lower that
+many land tiles, in groups; `--patches calm|mixed` says how big the patches of land are (calm, the
+default, is one patch of each land kind where the board allows). All three go with `--pick` only: with
+`--map` they are an argument error, because the marks are written in the map. `--view` is `top` (the
+default) or `tilted`; anything else is an argument error that exits with 2. Lines are laid first, as
+chains of tiles, then ponds and open water, then land grows round them (see "Arranging").
+
+```rust
+let map = TileMap::parse(text)?;              // or TileMap::arranged(&Picks::new(&[(TileKind::Wood, 5), ...]).raised(3), seed)?
+let layout = Layout::new(&map, seed);
+let svg = layout.svg(View::Top);   // or View::Tilted
+let glb: Vec<u8> = layout.glb();   // the same layout as a 3D model, glTF binary
+```
+
+## The text form
+
+One line per row, the top row north, one token per column, separated by white space. A token is the
+**two-character code** of a kind, or `..` for no tile (one `.` alone is an error). Odd rows sit half
+a hex to the right ("odd-r"). Blank lines and lines starting with `#` are skipped and do not count
+as rows. A map need not be connected. A map is always moved to its corner (first row 0, first
+column 0), so `TileMap::parse(&map.to_string()) == map` holds, and two maps drawn in different
+places on the grid are equal when they have the same shape, kinds and marks. The code of a kind lives in
+that kind's rules file.
+
+A code may be followed, with no space, by a **mark**: `+` raises the tile and `-` lowers it, `he+` a
+raised heath tile and `pa-` a lowered pasture tile. Land can carry a mark, and so can a dike and a willow
+lane (a raised line carries the ridge across); open water (lake, sea), a pond and a water line (stream,
+ditch, canal) cannot, because water stands at one level (the rules say which, by role: `Role::water`).
+`la+` is an error that says open water cannot be raised or lowered; `he++`, `he+-`, `+he` and `..+` are
+not tiles. A map with a mark is written with every column three characters wide so the marks line up
+and a person can edit it (`he  he+ pa-`, odd rows indented two spaces, no trailing space); a map
+without marks is written as it always was. A map written back and read again is equal, and written a
+second time is the same text. The example is `art/map/tiles/hills.map`.
+
+| role | kinds (code name) |
+|---|---|
+| ground, Grass | `pa` pasture, `me` meadow, `ha` hay, `da` damp |
+| ground, Arable | `cr` crop, `bu` bulbs, `or` orchard |
+| ground, Woody | `wo` wood, `ca` carr |
+| ground, Rough | `he` heath, `bo` bog, `sa` sand, `ma` marsh |
+| open water | `la` lake, `se` sea |
+| pool | `po` pond |
+| line, water | `st` stream (winding, 3 m), `di` ditch (straight, 2 m), `cn` canal (straight, 8 m) |
+| line, raised | `dk` dike (winding, 4 m crest) |
+| line, planted | `wi` willows (straight, 2.5 m lane, pollard willows every 7 m on both sides) |
+
+## The model
+
+- **A tile only has a kind, and perhaps a mark.** Everything else (what stands between two tiles, where
+  the path goes, where a stream ends) is decided by the layout from the neighbours. The mark (`Lift`,
+  `src/lift.rs`: raised or lowered) is the one thing besides the kind that the text form writes, and
+  it says only that, not how high: that is the kind's `rise` and the height's business.
+- **A kind has a role, and the role is data.** `Role::Ground(Land)` (land: a class, Grass, Arable,
+  Woody or Rough, and the height data `level`, `roughness`, `wavelength`), `Role::OpenWater(Bed)`
+  (how the bed falls away), `Role::Pool(Basin)` (a pond's depth), `Role::Line(LineRules { family,
+  straight, width })` where the family carries what is particular to it: `Water(Channel)` and
+  `Raised(Ridge)` a cross-section, `Planted(Row)` the row of trees along it (spacing, distance from
+  the middle, crown). So a land kind cannot carry a bed and a line cannot carry a level. How a kind
+  *clumps* when a map is arranged lives in `Land`, `Bed` and `Basin`, because only those grow by
+  clumping; a line is laid as a walk and reads its `straight`. The layout
+  asks the rules what a kind is and never matches on a kind's name; only `kinds/` and `meet.rs` do
+  (`meet.rs` for the pairs that are exceptions to their classes, and for the one border that is a
+  raised bank, the sea dike). A kind's rules also carry its fill, its walk cost, an SVG pattern, tree
+  rules, pool rules and creek rules, where it has them. What the path may do with a line is a
+  question to the family (`is_walkable`: a dike and a lane may be walked along as well as across, a
+  water line only crossed, by a bridge), and so is what joins what (`joins`).
+- **A ground is a kind whose role is Ground or OpenWater, and the ground map is per sixth.** A hex
+  is six sixths: the sixth of corner `c` is the kite centre, door `c - 1`, corner `c`, door `c`.
+  A land or open-water hex has all six of its own kind. A *line hex* is cut by its line into
+  *sides*, the runs of sixths between consecutive line directions, and each side takes the land on
+  its own side, by rounds of votes: every half-edge on the side's rim that faces a sixth whose
+  ground is already known and is land gives that ground one vote. Round one counts only land
+  hexes, later rounds count what earlier ones settled, and all sides of a round are decided from
+  the state before it, so the order does not matter; a tie goes to the earlier kind in
+  `TileKind::ALL`. A side that never gets a vote takes the *bank ground*: the land kind most common
+  ring by ring outwards from the hex (pasture if the map has no land). A pond is one side of all six
+  sixths. The map still stores one kind per tile; sides are computed from the lines and never stored.
+- **Borders are where the ground on the two sides of a segment differs.** A segment is half a hex
+  edge (door to corner, between a sixth of one hex and a sixth of its neighbour) or a spoke (centre
+  to door, between two sixths of one hex, which can differ only along a line). A *chain* is a run of
+  such segments through nodes (corners, doors, centres) that are not junctions. A *free* chain is
+  half-edges only: its geometry is as before, through the doors. A *line-borne* chain is spokes
+  only, and its points are copied from the line, so the border and the line are the same points and
+  the two regions it separates share every point of it. Its `border` is `None`: nothing stands on a
+  line, so nothing is drawn, no gate or reeds are made. A region is a connected set of sixths of one
+  ground, so two sides of a line with the same ground are one region and the line is drawn over it.
+- **Open water is a kind, not a count of tiles.** A lake or sea hex is a region like any land: one
+  lake hex alone is a rounded blob through its six doors, adjacent lake hexes merge. A pond never
+  merges and is never a lake.
+- **Centres, doors, corners.** Hexes are pointy-top, `SPACING` 29.44 m apart centre to centre, in
+  metres with x east and y north. A hex has a centre, six corners (each shared by up to three
+  hexes) and six doors (each edge's midpoint, shared by two). Corners and doors have integer keys
+  from the lattice they sit on, so chaining edges never compares floats.
+- **Lines cross their hex from door to door.** A line hex has *links*: doors through which the line
+  goes on into the next hex. They are found in steps (`links.rs`): every line is a candidate to link
+  to every adjacent line of its own family and a water line to every adjacent pond; then, of any
+  three hexes that all touch each other and are all linked, one link is dropped (see the decisions);
+  then a water line with fewer than two links takes links to adjacent open water until it has two,
+  the one most opposite to its first link first, so a canal that runs along a lake is not joined to
+  it tile after tile and a lone stream tile between two lakes joins both. A planted lane links only
+  to planted lanes, a dike only to dikes. A hex with one link also has a *tail*, the opposite door,
+  where the line ends; a hex with none has two tails on one axis chosen by the hash of the hex and
+  the seed. A line is a maximal run of hexes of the same kind joined by links. Where three or more
+  lines meet is a junction: each arm is a line of its own that starts at the junction's centre.
+  Where two kinds meet (a ditch and a canal) the two lines both end at the shared door.
+- **Borders run door to door, winding lines centre, door, centre.** A winding line (stream, dike,
+  creek, the path) is a Catmull-Rom spline through its control points with every control point
+  itself a sample, then the warp on each sample. Because doors and centres are control points, two
+  winding lines that share a door or a centre still meet at exactly the same point after the warp.
+  Gates, winding bridges and the shore ends of lines rely on that.
+- **Straight lines are held still, and so is the warp round them.** A ditch or canal is the polyline
+  of its raw control points and skips the centre of a hex it crosses between opposite doors, so a run
+  of collinear hexes is dead straight (see the decisions). The warp is built from the map, the seed and
+  those raw polylines, and its weight is a smoothstep of the distance to the nearest rim edge *or*
+  straight segment, so it is exactly zero on every straight line and grows to full strength over the
+  same 6 m as at the rim. A pond that a ditch runs to is not moved at its centre and a stream that
+  meets a ditch ends exactly on its raw door; nothing is adjusted by hand. The one thing a straight
+  line does that is not a polyline of its control points: at open water it runs 4.5 m on past the
+  door (the open water is drawn over it), and the door itself is still a vertex before that point.
+- **Height is one function of the world, in metres above the water (0).** `Surface::height(point)`.
+  The ground under the point decides what it is made of: a land ground has a level, its roughness
+  made of world-fixed noise, and is drawn towards the height of every border within reach (0 at open
+  water, the mean of the two levels between two lands), so that on a border both sides agree; open
+  water has a bed that falls away from its shore; then the sea dike, ponds, water lines and raised
+  lines are laid on in that order, each as a cross-section across its line. It is sampled on a 1 m
+  grid, fixed to the world, for the contour lines, the shading and the summary.
+- **Hills and hollows are a second function of the world, laid on the ground field** (`height/hills.rs`).
+  Every raised tile has a hill round its centre, a bump `k(d) = (1 - (d/R)^2)^2` out to `R = SPACING`
+  (29.44 m, the centre-to-centre distance, so one hill ends exactly at the centres of the tiles beside
+  it) and nothing beyond. Where hills overlap they sum, `f(p) = sum k_i`, and the amplitude is the
+  mean weighted by the kernels, `sum k_i a_i / sum k_i`; the rise is `amplitude(p) * s(f(p))` with
+  `s(f) = 1 - (1 - min(f, 1))^2`. `s` leaves a lone hill alone and saturates where hills overlap: along
+  the line between two neighbouring raised tiles `f` is 1 or more, so they are one ridge at the
+  weighted mean of their two heights, three are a plateau, and where the plateau begins `s` is flat, so
+  there is no crease. The amplitude of a tile is the mean of `Land::rise` over the grounds of its six
+  sixths (a dike or willow tile takes that of the land beside it), times a seeded factor from 0.75 to
+  1.25 of the seed and the hex alone, so a ridge is not level. The numbers per kind, in metres:
+  sand 8, heath 5, wood 5, crop 2, orchard 2, pasture, meadow and hay 1.5, bog 1, damp 0.4, marsh 0.4,
+  carr 0.3. They were chosen so that the dry kinds stand high
+  (a sand tile is a dune, a heath or wood tile a rise), the arable and grass kinds a little, and the
+  wet kinds hardly at all, so a raised damp meadow is still damp. A lone hill at its largest (10 m of
+  sand) has a steepest slope of 0.72 m per metre, 36 degrees; at 5 m (heath, wood) 0.36, 20 degrees.
+  A lowered tile has the same kernel and sum with no amplitude, `hollow(p) = s(f_lowered(p))`.
+  `land::height` puts them together: `height = (base + rise(p) * keep) * (1 - 0.7 * hollow(p))`, with
+  `base` what it always was (level, relief, border pull) and `keep` a smoothstep over the first 12 m
+  of the distance to the nearest water (`height/water.rs`: open water on either side of any chain,
+  the edge of any water line, the outline of any pond). The hill makes way for water because all
+  inland water stands at one level (see the known gaps). Lowering multiplies, so land never goes under
+  the water and a hollow fades by itself at a shore: a lowered pasture at 0.5 m is a wet dip at 0.15 m,
+  a lowered heath at 2 m a hollow at 0.6 m. Only the hills in a point's own hex and the six beside it
+  can reach it, so a sample costs seven lookups and, with no marks, nothing. Open water, ponds,
+  water lines, dikes and the sea dike are laid over the ground as they always were.
+- **Contours are lines you can read** (`height/contours.rs`, `svg/`). The interval follows the map: with
+  `range` the highest land sampled, 0.5 m up to 8 m, 1 m up to 16 m, 2 m above (`interval_for`; `hills.map`,
+  14.4 m, is drawn every metre, a flat polder every half metre). The levels are `0.25 + i * interval` for a whole
+  `i`, negative below the water. A line with `i % 4 == 0` and `i != 0` is an *index line* (`Contour::is_index`;
+  `Relief` says the interval and the spacing of the index lines), and the drawing makes it heavy (0.30 wide, 0.85
+  opaque against the others' 0.12 and 0.40) and writes its height on it, "4.25", with no unit and no trailing
+  zero. The rule leaves out `i = 0`, the *foot line*, in `Contour` itself: see the decisions.
+  Where the interval is more than 0.5 m the contours also have *half-way lines* on land, at
+  `0.25 + (i + 1/2) * interval` (0.75, 1.75, ... at a metre; 1.25, 3.25, ... at two), `Contour::is_halfway`. They
+  are drawn only along the stretches where the ground is gentle (`svg/halfway.rs`): where the slope at the line,
+  read from the 1 m grid, is under `(interval / 2) / 5` m per metre, which is where the two whole lines on either
+  side would be more than 5 m apart. A gap of under 3 m is drawn through and a stretch of under 6 m is dropped, so
+  the line does not flicker on a slope that hovers about the limit. They are thin (as thin as the others), dashed
+  1 m on and 0.8 m off, a little more opaque (0.55) because a dashed line looks fainter, and have no numbers.
+  A number goes on an index line on land that is longer than 25 m, one per 70 m of its length (rounded, at least
+  one), on the straightest stretch its section has that is 6 m or more from the rim and 2 m or more from the path
+  and a metre past the crown of any tree, along the line and never upside down; no two numbers overlap, and one
+  that would is left out (`svg/contour_numbers.rs`, `svg/labels.rs`, `svg/annotations.rs`). There are *ticks*:
+  strokes 1 m long at right angles to a line, about one every 8 m and at least three, on the downhill side, which
+  is read from the surface a step to each side of the line and never from the way the line was traced, so they
+  point out of a hilltop and into a hollow (`svg/ticks.rs`). A line has them when it is longer than 12 m, has
+  no line with ticks inside it, is not a bank, and is a closed line, or an open one that runs from rim to rim and
+  with the chord between its ends encloses 200 m2 or more (a top or a hollow the rim cuts). A half-way line has
+  them on the stretches that are drawn. At the top of each hill (the highest 1 m sample inside a closed line whose
+  ticks point outward, when it encloses 40 m2 or more and stands out of its surroundings, see the decisions),
+  highest first and none within 45 m of one taken, a *spot height* is a dot and a number to one decimal, "14.4"
+  (`svg/spot_heights.rs`). The legend says what the map has: "contours every 1 m", "heavy every 4 m, numbers are
+  metres above the water" (when there is an index line), "dashed: half-way lines on gentle ground" (when any is
+  drawn) and "tick points downhill" (when there are ticks). The text is written after the flipped group, with a
+  move and a turn of its own and a halo of the paper's colour, so it is never mirrored; tilted, a number sits
+  where the lifted line is and runs along its projected direction.
+- **The drawing asks one function where a thing goes.** `View::project(point, height)` gives a place on
+  the page: from above it ignores the height, tilted it puts north up, foreshortens north-south by
+  `sin 50 degrees` and lifts by `height * cos 50 degrees`. Every layer says at what height each of its
+  things is (the ground's height for outlines, borders, the path and trees, 0 for open water, ponds and
+  water lines, the ground at its middle for a perched pool, a contour's own level) and projects;
+  none knows which view it is drawn in. `View::Top` therefore draws what it always drew, byte for byte.
+- **The flow is drawn as small chevrons, placed in the map and then projected.** `svg/flow_arrows.rs`: one chevron for
+  about every 15 m of a water line, at least one for a line longer than 8 m, at the middle of its share of the line or
+  the nearest dry place to it, never in open water or a pond (a straight line runs on 4.5 m under a shore and an arrow
+  there would lie over the lake). A chevron is a right angle at its tip, as wide as 0.4 of the line's width (0.8 to
+  1.6 m) and half as deep, drawn in a darker tone of the water, 0.22 m thin and 65 % opaque, so that it is read and not
+  looked at; it points the way the water runs, which is the line's tangent there turned by its flow. The placing is
+  computed in the map's coordinates and only then projected through the drawing, so both views agree and a test can
+  hold each chevron to the tangent by number. The legend has one line for them, only on a map that has any.
+- **Shading is a layer of its own, over the regions and under the contours.** Hill shading on land comes
+  from the slope of each 1 m cell, but not of the four corners of that cell alone: the slope is the weighted mean
+  of the nine cells round it (1 2 1 / 2 4 2 / 1 2 1), so one rough cell does not make a block. Light from the
+  north-west, 45 degrees up; the brightness against flat ground grows from nothing at 0.02 to all of it at
+  0.5, in twelve steps each way, at most 0.30 opaque, nothing on flat ground. Water gets a dark tint that grows
+  from the shore to about 0.25 at the deepest bed of its kind, in five steps. Cells in a row with the same step are
+  one strip and one `<path>` is written per overlay; each layer is a group blurred by half a metre and clipped to
+  the map (see the decisions), and a big map has some six thousand strips in thirty elements.
+- **Tilted, the block has a cut face.** Under every south-facing rim edge the soil is drawn from the
+  ground down to a flat base 1.5 m under the lowest height, with water over its bed where the rim
+  cuts a lake, the sea or a ditch; and a tree stands: a shadow, a trunk and a crown whose top is at its
+  height (from the same size value as its crown; scrub 0.4 times, a kind's core 1.3 times, a pollard
+  willow 4 m). A hedge, scrub or alders (1.8, 1.2 and 5 m) is drawn on the ground in a darker tone
+  and again lifted; reeds are upright strokes of 1.5 m.
+- **Patch depth is how far a point is inside its patch**: the distance to the nearest chain of its
+  region's ground, at most 40 m. The same distance is the bed's depth and what the trees read: scrub
+  at the edge, a larger crown in a kind's core, and trees only round the edge for a heath or a bog.
+
+- **Water runs one way along each water line, and the whole network decides which.** `layout/flow` records a `Flow`
+  (`Forward`, towards the line's last point, or `Backward`) on every water line (a ring of water has no ends and runs
+  the way its points do); the points are never reordered, so everything that read a line still reads it. The rule is
+  one for every network, not a list of cases (`flow/direction.rs`, pure, tested on bare graphs; `flow/graph.rs` builds
+  the graph from a layout). The water lines are a graph. *Nodes*, by position with a tolerance of 0.05 m (lines that
+  meet are made to meet at the very same point, so no hex links are needed): the two ends of a line within 0.05 m of
+  each other are one node (the arms of a junction, a ditch that ends at a canal's door, a creek branch that ends at the
+  hex centre another creek runs through), and an end that lies on a vertex inside another line is also a node of that
+  line, which splits it there. *Outlets*, per connected network: every node at standing water (inside a region of open water, within 0.5 m of a shore
+  chain with open water on one side, in a pond or within 0.5 m of its outline), and the rim is then not an outlet at all.
+  A network that touches no standing water has exactly ONE outlet: a node on the rim (within 0.5 m of a hex edge with
+  no hex beyond it) that is an end of a line of the widest width in the network, the next widest width if no line of
+  the widest has a rim end, picked from the seed when there are several; if the network has no rim end at all, one free
+  end (a node only one segment reaches) picked from the seed. Each line then runs towards whichever of its two end nodes
+  is nearer to an outlet along the network, in metres; a tie is broken by the seed per line, and the same map and seed
+  always break it the same way. So a stream runs into the lake it reaches, a ditch into the canal that leads to the lake,
+  the creeks of a marsh, side branches included, to the sea, and a ditch across the whole map runs off one side, which
+  one the seed says. `Channel::speed` is how fast the middle of the channel runs, in m/s: a stream 0.4, a canal 0.05, a
+  ditch 0.02, a marsh's creeks 0.3. These are the speeds of lowland water (a canal in a polder is nearly still, a ditch
+  creeps, a stream and a tidal creek run); they are one number per kind (see the known gaps), not measured on a map.
+
+- **The 3D model** (`src/model/`, written by `src/glb/`). The geometry is the product: an app will later build the
+  same thing in process from the same map and seed, and the `.glb` is one way of writing it out, which is why the
+  two are kept apart. `model/` is pure geometry in the map's own coordinates (x east, y north, z up, metres, the
+  water at 0) and knows no glTF; `glb/` knows glTF and nothing of layouts: the axis change `(x, y, z)` to
+  `(x, z, -y)` (a rotation, so no triangle is reordered), the JSON (a small writer: strings escaped, no NaN, `f32`
+  data in the shortest text that reads back as it), the buffer layout (one view per array, every view on 4 bytes) and
+  the container. `Layout::glb` is `glb::encode(&model::Model::new(self))`. The model has:
+  - *the ground*, a triangle lattice over every hex, the same cut for every hex: each hex is its six corner triangles
+    (centre, corner c, corner c + 1) and each is cut `N = 32` times along its sides (`lattice.rs`), so a side is
+    about 0.53 m and a hex is 6 x 32^2 = 6144 triangles and 3169 vertices. A vertex is found by an integer key (the
+    position on the corner lattice times `N`), never by comparing floats, so neighbours share the vertices of their
+    common edge exactly and a corner is one vertex for its three hexes: a map of H hexes with E shared edges and T
+    corners shared by three has `H (3N(N+1) + 1) - E (N+1) + T` vertices. A vertex's height is `Surface::height`
+    there and `height_near` on the rim, where the ground under a point is not defined. Its normal comes from the
+    slope of the height function (central differences 0.25 m either way, one-sided where a probe falls off the map),
+    not from the triangles, so shading is smooth and does not show the lattice. Its texture coordinate is the world
+    position `(x, y)` in metres, so a material tiles at real scale. A triangle belongs to the ground under its
+    centroid, and the triangles of one kind are one part, `ground.<kind>`, whose material is named the same and has
+    the kind's `fill` (sRGB made linear), roughness 1. All ground parts index one set of vertices, so the ground is
+    watertight; open water is a ground, its part the bed.
+  - *the water*, one part `water`: a flat sheet at z = -0.02 made of the lattice triangles that have a vertex under 0
+    and every triangle that shares a vertex with one of those, in a blending material (the lake kind's colour, alpha
+    0.85, roughness 0.15). The renderer's depth test cuts the shoreline where the ground crosses the water, so lakes,
+    the sea, ponds, streams, ditches, canals and creeks all come out of this one rule, with no outline to triangulate.
+    A map with nothing under the water has no `water` part. Each vertex of the sheet also has a flow, `(east, north)` in
+    metres per second (`model/flow.rs`, pure): the nearest water line whose reach covers the point gives it, the reach
+    being half the line's width plus 1.5 m, and none gives exactly zero (every point of a lake or the sea). The
+    direction is the line's tangent at the nearest point turned the way the water runs; the size is the line's
+    `speed` times `1 - 0.5 (across / half width)^2` inside the channel (fastest in the middle, half as fast at the bank)
+    and falls smoothly (smoothstep) from half the speed at the bank to nothing 1.5 m past it. With two lines in reach
+    the nearer centre line wins, so a junction does not blend two directions. Nothing moves in the model: the flow is
+    recorded for a shader, and later the sound, to read.
+  - *the path*, one part `path`: a ribbon `PATH_WIDTH` wide, cut every 0.5 m, whose two edge points of each cross
+    section are half a width either side of the line across its direction, so it is 1.4 m wide to rounding even in a
+    bend, each 0.04 m over the ground under it and with the ground's normal. Where the ground under the middle is
+    under the water, and for 2 m past it either side, the ribbon holds the level of the banks (linear between the last
+    dry point before and the first after) instead of dipping into the ditch, and an edge that is still over higher
+    ground is lifted to it. "The ground" is the higher of the surface and of what the lattice draws there
+    (`Lattice::interpolate`, which finds the triangle by the way the lattice is cut), see the decisions.
+  - *the trees*, as placed copies and not geometry of their own, so that the app or a script can swap them for real
+    trees: two shared solids, a unit icosphere cut once (42 vertices) for the crown and a unit six-sided cylinder for
+    the trunk, and for each tree of the layout one node `tree.<kind>.<class>` at its foot (`height_near` of its
+    point) with a trunk and a crown as children. The crown is scaled to the tree's radius and 0.8 of it in height,
+    its centre `0.8 x radius` under the tree's top, so its top is at the tree's height; the trunk is 0.08 of the
+    radius wide and runs from the ground to the crown's centre. The node's `extras` say `kind`, `class`, `radius` and
+    `height`, so a consumer can replace a placeholder by name and still know its size. The class is scrub, plain or
+    core, or `row` for a tree of a planted lane (the layout has four classes, not three), whose kind is its line's
+    (`willows`); any other tree's kind is the ground it stands on. Materials are `tree.crown.<class>` and
+    `tree.trunk`, in the colours the drawing uses (`svg::tree_colours`, `PATH_FILL`, `TRUNK`).
+  - *`_FLOW`*, a custom attribute (its name must start with an underscore) on the primitive of the `water` part only
+    (Blender 5.2's glTF import, with its default options, keeps it as a point attribute `_FLOW` of type FLOAT2 on the
+    water mesh with the values untouched, checked on `hills.glb` and a stream map; there is no option to turn on):
+    a `VEC2` of `f32` for every vertex of the sheet, the flow above. It is in the **map's axes**, x east and y north,
+    not glTF's (y up, north -z): it is a speed on the ground and nothing turns it, so a consumer reads it as
+    `(east, north)` and does not apply the axis change that positions and normals have. The scene's `extras` say
+    so (`flow`) when the file has water.
+  - The file has one scene, whose `extras` say the layout's summary line, the tile spacing and, with water, how to read `_FLOW`; one root node `tiles`
+    holding a node for each ground part, `water` and `path`, and a `trees` node holding the trees. One buffer, one
+    accessor set for the ground's vertices shared by all its meshes, and one for each solid shared by every tree of
+    it. A mesh of a tree is named after its material (`tree.crown.core`).
+  - Counted on `hills.map` (35 hexes, seed 1): 108 257 ground vertices, 215 040 ground triangles, a water sheet of
+    2 471 triangles, a path of 1 094, 149 trees in 455 nodes, 6 241 548 bytes; the polder (`ditch-between-fields.map`)
+    is 7 118 984 bytes, most of it the ground: a vertex is 32 bytes and a triangle 12. `art/map/tiles/hills.glb` is
+    that file, from `cargo run --release -p atrium-cli -- tiles --map art/map/tiles/hills.map --out art/map/tiles/hills.glb`.
+
+- **Arranging** (`src/arrange/`): `TileMap::arranged(&Picks, seed)` lays the kinds on the first `n` hexes of a
+  spiral in three groups. Lines first, each kind as a *walk* (`walk.rs`): a chain of tiles from a
+  random free hex that touches no line, each next tile on a free neighbour of the head that touches
+  no line of the same family but the head, so no triangles and no merging; a straight kind keeps its
+  heading with chance 0.85, a winding one takes straight, left and right alike; a walk that is stuck
+  carries on from its other end, then starts anew, and when no hex satisfies the condition it is
+  relaxed. Then ponds and open water, the first tile of each at a free hex beside the end of a water
+  line (each end for at most one kind), then they grow by clumping (`grow.rs`); then land, which
+  grows round all of it, by `PatchSize`: `Calm` (the default) one land kind at a time, the largest
+  first, each a compact patch (`calm.rs`); `Mixed` every kind split into patches of three to five
+  tiles that grow all at once from starts of their own (`patches.rs`, then `grow.rs`). Last,
+  `Picks::raised` and `Picks::lowered` put marks on land tiles (`lift.rs`): only on land, one at most
+  to a tile; the first of a kind of mark on a random land tile weighted by the kind's `rise` (raised)
+  or `level` (lowered), each later one with chance 0.75 on a land neighbour of one already marked
+  (weighted the same), otherwise a new start, so hills land mostly on heath, sand and wood and make
+  ridges. More marks than there are land tiles is an error that says how many there are.
+
+Steps, in the order `Layout::new` runs them, one concern per file in `src/layout/`: `links` (which
+way a line goes through a hex) and `ground` (the ground map per sixth; `sixths` is the combinatorics
+of sixths and the segments between them), `lines` (a plan of the raw straight polylines first, then
+the lines), `curve` and `warp`, `chains` (border chains), `regions`, `ponds` (pools of pond hexes),
+`creeks` (what a marsh grows), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lifts` (the raised and lowered tiles as plain data for the height:
+a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, line
+cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
+crossings), `scatter` (pools, trees, the rows of trees along planted lanes, reeds). `src/meet.rs` says what stands where two grounds meet
+and what a path needs to cross it. `src/svg/` draws. The relief (the 1 m samples and what they show)
+is taken the first time the drawing or the summary asks, not when the layout is made. `src/model/` makes a layout
+into geometry and `src/glb/` writes that as glTF; both are private, `Layout::glb` is the one method they add.
+
+## Adding a kind
+
+One new file and the lines the compiler forces:
+
+1. `src/kinds/<kind>.rs` with `pub(super) const RULES: KindRules` (name, code, walk cost, fill, role,
+   and a pattern, trees, pools or creeks if it has them). The role carries the height data and
+   how the kind is arranged: a land kind its `level`, `roughness`, `wavelength`, `rise` (how high a raised
+   tile of it stands above its flat, in metres, above 0: the amplitude of its hill) and `clump` (keep
+   `level - roughness` above 0.05, a test checks, and keep the level off 0.25 + 0.5 k by more than
+   its roughness or the flat kind shows contour lines), open water its `Bed` and `clump`, a pond its
+   `Basin` and `clump`, a water line its `Channel` (the cross-section and the `speed` of the middle in m/s: the flow needs a number for every water line, and a new one should be in the same range as the three it resembles), a raised line its `Ridge`, a planted line its `Row`
+   (with the `height` of its trees). A kind with trees gives their height range in its tree rules
+   (wood 10-18 m, carr 8-12, orchard 3-4.5, heath 6-9, bog 3-5). A kind with pools gives a `middle`
+   (metres of depth into its patch where they have their full chance) or `None` to have them anywhere.
+   Whether a kind can be raised or lowered is not a field: water cannot (`Role::water`), the rest can.
+2. `src/kinds/mod.rs`: `mod <kind>;` and the variant in `TileKind` and in `TileKind::ALL` (and the
+   list of names and the count of roles in its tests).
+3. `src/kinds/dispatch.rs`: its arm in the one exhaustive `match`.
+4. For a ground, `src/meet.rs`: nothing is forced if its class already says what stands beside every
+   other class; add an override to `overridden` for a pair that is an exception. A new class needs a
+   row in the exhaustive match in `by_class` (no wildcard), and a new border variant forces its name
+   and `needs_gate` in `meet.rs` (and `embankment`, if it is a raised bank) and its drawing in
+   `border_drawing` in `svg/border.rs`, and, if something stands on it, its height in
+   `Border::standing_height`.
+5. A kind of an existing family needs nothing more: the layout asks the family. A *new line family*
+   is a variant of `LineFamily` with its answers in `definition.rs` (`is_water`, `is_walkable`, `row`),
+   and the compiler then stops at the three places that have to say what it does: `height/mod.rs`
+   (its effect on height, if any), and wherever a match over the family is exhaustive. What it
+   *draws* is a function in `svg/layers.rs` with a colour in `svg/palette.rs` and a line in
+   `svg/mod.rs`, and what it *scatters* is a file in `layout/scatter/` (the willows' row is
+   `row.rs`). Also: the CLI's help text (`crates/cli/src/tiles.rs`) lists the kinds by hand, and the
+   text-form table above.
+
+A kind's code must not clash with another's (a test checks that names and codes are unique, two
+lower-case letters, and found again). The compiler forces only the exhaustive matches; the tests that
+count the roles and list the names, and the SVG test that lists every kind, are the other places a
+new kind shows. Adding the willows (the first line family added after the model was made) touched
+the rules file, `kinds/mod.rs`, `kinds/dispatch.rs`, `kinds/definition.rs` (the family and its
+questions), `height/mod.rs` (forced), `path/terrain.rs` (forced), `scatter/trees.rs` (forced, and
+`TreeClass::Row`), a new `scatter/row.rs`, `svg/layers.rs`, `svg/palette.rs`, `svg/mod.rs`, and the CLI
+help; the surprise was that three places matched on `Raised` where they meant "the path may walk
+here" (cost, clearance, and the doc of the gate rule), now asked of the family.
+
+## Decisions that look wrong and are right
+
+- **A triangle of links loses one, in a fixed order of preference.** Three line hexes that all touch
+  each other, with all three pairs linked, made a closed little triangle and, in a clump of canal
+  tiles, a mesh of junctions; a ditch that ran up to a row of canal tiles forked into both canal tiles
+  it touched. Now one link of each triangle goes, and which one is decided so that the survivors
+  look like what a person would draw: a link between two kinds of line goes first (a ditch joins a
+  canal once), then a link between a line and a pond (a pond is joined by one of two ditches that
+  touch it, not both), and a link between two lines of one kind last (a run of one kind stays whole);
+  among equals the one that leaves more of its hexes with exactly two links on opposite doors, the
+  straighter result; among equals still the greatest pair of hexes, so the choice does not depend on
+  the order they were looked at. The thinning goes hex by hex in a fixed order over the hex and its
+  neighbours `d` and `d + 1`, and one pass is enough because dropping a link never makes a triangle.
+  Open water is not part of this: it is linked
+  after the thinning and only to a line that has fewer than two links, so a canal along a lake is a
+  canal and not a comb of lake links, and the one price is that two tiles of a short ditch that both
+  touch one lake end in it twice (a U) rather than fork.
+- **Lines are laid before land, as walks.** Grown by the clumping rule like everything else, `ditch=5`
+  gave a blob or five scattered tiles, and `canal=4` a clump that was a mesh until the links were
+  thinned. Placed first, as chains from a free hex that touches no line, they are lines, and the land
+  and the water that grow after them take the room that is left, so a pond or a lake starts at the
+  end of a stream (the first tile beside an end, each end for one kind) and a field grows up to a
+  ditch from both sides. The walk avoids touching a line of the same family, which means arranged
+  maps never contain a ditch beside a canal or a triangle of lines; the layout still handles them
+  for hand-written maps, which is where a ditch runs up to a canal. The price: a line is placed
+  without knowing what the land will be, so it can end against the rim of the spiral, a walk that
+  gets stuck in the corner of the spiral is two chains (about one seed in a hundred for six ditch
+  tiles), and the land kinds grow into what is left, so the last of them may have leftover
+  hexes that are not one patch. What the alternative gave is what the brief for this change
+  recorded: with every kind growing by the one clumping rule, `ditch=6` was a blob or scattered
+  tiles, never a line, because a line's neighbours are the one thing it must not take.
+- **The row of trees is part of the line's data and the scatter, not a kind of tree of the land.**
+  Willows are a planted *line* (a lane), so the layout splits tiles on it, chains the borders along it
+  and lets the path walk on it, the same as for a dike, with no case for them; the trees are one file
+  of the scatter that reads the family's `Row`. They are placed by distance along the line from the
+  end with the smaller coordinates, so the same line gets the same trees from whichever end it was
+  found, and the two sides are a quarter and three quarters of the spacing in, which staggers them
+  by half. Where the path *crosses* the lane (it goes through a lane hex by a door that is not a
+  direction of the lane) the trees within 2.5 m of it in that hex are left out; where it *follows*
+  the lane the trees stand along it, because that is what a lane with a path looks like. A tree is
+  also left out where the ground is not land (a lake beside the lane's end, off the map) or within
+  2.5 m of a water line's edge or a pond's outline. Wood trees keep 1 m from a lane as from a dike
+  and do not avoid its willows (see the known gaps).
+- **Contours reach the rim by extending the field one sample and clipping the lines.** Marching
+  squares skipped every cell with a corner off the map, so each line stopped up to a metre short of
+  the rim and the map's edge looked eaten. The height is not sampled outside the map (it is not
+  defined there, and a sample there would be a made-up number the contours then showed): the grid is
+  extended by giving each point that touches a sample inside it (corners included, so that a cell
+  with one corner inside has all four) the mean of those samples, the lines are traced over that,
+  and every line is cut where it leaves the map, by bisection on the ground locator, so that it ends
+  on the rim to a millionth of a metre. What the lines do in the thrown-away strip does not matter;
+  what they do in the last metre inside is an extrapolation by one step of the nearest samples, which
+  is a constant extension and not a slope, so a contour's last metre can be a little off a true one.
+- **Borders go through the doors, not the corners.** A hex boundary zig-zags; the doors of its edges
+  lie on a much straighter line, so the outline does not show the grid. A border chain therefore
+  runs `[start junction corner, door, door, ..., door, end junction corner]`; only its two ends are
+  corners. A lone island hex becomes a rounded blob through its six doors.
+- **The rim is never warped.** The warp's displacement is multiplied by a smoothstep of the distance
+  to the nearest rim edge, so it is exactly 0 on the rim. Rim edges are straight corner to corner.
+  This is what lets every region share its chains with its neighbours exactly and the areas of all
+  regions add up to the hexes' area (a test checks it to 0.1 %). Note that the area test would also
+  pass with any warp at all, because shared boundaries cancel in the sum: it proves the rings are
+  chained and oriented right, not that the warp is gentle. The warp is bounded by its amplitudes
+  (3.0 + 0.8 m on each axis) and the tests check that and its smoothness separately.
+- **The map stores one kind per tile; halves, thirds and sixths are computed from lines, never
+  stored or turned.** A line splits its hex, so a ditch between pasture and crop has pasture on one
+  bank and crop on the other, and the field boundary runs along the ditch. The obvious alternative is
+  a tile kind for each split ("half pasture, half crop") with a rotation. That multiplies the
+  vocabulary by every pair and every turn, and the author would have to draw each ditch's two banks
+  twice, once as the ditch and once as the tile; here the ditch is placed once and the banks follow
+  from the neighbours. The first version had one bank ground for the whole hex, so a ditch could
+  never be a field boundary and a pasture and a crop met in a fence right beside it.
+- **A line is its own border and nothing stands on it.** Where the grounds on the two sides of a
+  line differ, the chain between them is the line's own points, shared by the two regions point for
+  point, and it has no `Border`. A fence beside a ditch would be a second drawn line a few metres
+  from the first, and the regions would have a sliver between them. A gate there is wrong too: the
+  path crosses the line by a bridge (water) or along or across a dike, so crossing a line-borne chain
+  needs nothing beyond crossing the line. The type is `Option<Border>` so a drawing, a gate or a
+  reed clump cannot forget it. A path's gate is decided by the grounds on the two sides of the door,
+  and a door that is a line direction of either hex has none.
+- **The warp is held still along straight lines.** The first version never warped a straight line
+  and adjusted its ends by hand: at a pond to the warped centre, at a door shared with a winding
+  line to the warped door. Each adjustment was a place where the line and what it joined could part,
+  and each was needed again for every new way a straight line could end. Holding the warp's weight
+  at zero on every straight segment, over the same 6 m as at the rim, makes all of them true
+  without a case: the line is its raw polyline, the warp does not move what touches it, and
+  everything that meets it meets it exactly. The price is that the plan of the straight lines must
+  come before the warp (the build order is links, ground, raw straight polylines, warp, the rest).
+- **Height is one function of the world, not blended per tile from tile centres.** A height
+  interpolated between tile centres changes in a pattern that repeats every tile, and the hex grid
+  shows in the contour lines at once. Here it depends on the ground under the point and the distance
+  to the nearest borders, lines and ponds, and on world-fixed noise, so a hill is not cut at a tile
+  border and adding a tile changes nothing three tiles away.
+- **Hills are a function of the world made from tile centres, not a height per tile.** The obvious
+  model is a height for each raised tile, flat or domed, blended with its neighbours. That is a pattern
+  that repeats every tile: the contours show the hexes, and two raised tiles side by side would be two
+  bumps with a saddle between them. Here each raised tile is a kernel round its centre that ends
+  exactly at its neighbours' centres, the kernels sum, and the saturating `s` makes the sum a ridge
+  between two tiles and a plateau between three (the sum is 1 or more all along the line between two
+  neighbouring centres, `1.00` at the ends and `1.07` at the quarter points, which is why `R` is
+  `SPACING` and not less). A tile's own height is a seeded factor of 0.75 to 1.25 of the hex alone, so
+  the same tile is as high in any map. The cost is that the grid is still there for what is asked of
+  it, which hexes are near a point, and that a hill's shape is the kernel's (its flanks are steepest
+  about three quarters of the way out, 0.72 m per metre for the highest sand) and not a thing a person drew.
+- **A hill makes way for water, because all inland water stands at one level.** A ditch or a pond is at 0
+  and everything laid over the ground is a trough or a bank cut from the ground's height, so a hill that
+  reached the water would leave a ditch 5 m deep in a ridge, or a lake on a slope. `keep` is a
+  smoothstep over 12 m of the distance to the nearest water, so a hill is nothing at the edge of the
+  water and in full from 12 m, and the ground cuts into a hill instead of the water standing
+  in it. The distance is a function of the point alone: open water on either side of any chain,
+  the edge of any water line (its centre line less half its width, at least 0) and the outline of any
+  pond, whatever the ground under the point. Filtered by that ground (only the shores of the land the
+  point is on) it would step across a land-land border near a shore, because the two sides would be
+  measured from different shores. A test
+  (`a_lake_shore_does_not_move_and_a_hill_is_in_full_from_twelve_metres_of_water`) holds every shore at
+  exactly 0 and the fade to the formula. The price is that a ridge with a ditch through it has a
+  trough in it that widens as the ridge is high: a bank is as wide as the ground is tall.
+- **Lowering multiplies, it does not subtract.** `height = (base + rise * keep) * (1 - 0.7 * hollow)`:
+  a hollow takes 70 % of whatever the ground would be, so the middle of a lowered tile is 0.3 times
+  itself, land never goes under the water (a subtraction of 1 m would put a pasture at 0.5 m under it),
+  and a hollow fades by itself at a shore, where the ground is already 0. The price is that a hollow is
+  deeper in high ground, which is where it is wanted: a lowered heath at 2 m is at 0.6 m, a lowered pasture
+  at 0.5 m a wet dip at 0.15 m. The two do not cancel: a raised and a lowered tile side by side is a
+  hill next to a hollow, and both are continuous.
+- **Calm is the default for arranging, and the first idea was not the one that worked.** Real terrain does
+  not change every thirty metres, and growing every land kind one hex at a time round the others cut
+  each kind up. Measured over seeds 1 to 30, on `pasture=12,wood=8,heath=8,crop=6,lake=4` (38 tiles)
+  and `pasture=20,meadow=10,wood=10,heath=10,bog=6,sand=6,ditch=5,lake=6` (62), connected patches
+  per land kind and the mean patch of land in tiles:
+
+  | | one hex at a time (before) | calm | mixed |
+  |---|---|---|---|
+  | 5 kinds, patches per kind | 1.483 | 1.025 | 2.525 |
+  | 8 kinds, patches per kind | 1.528 | 1.050 | 3.211 |
+  | 5 kinds, mean patch | 5.73 | 8.29 | 3.37 |
+  | 8 kinds, mean patch | 6.76 | 9.84 | 3.22 |
+
+  The obvious fix, growing the kinds one after another, largest first, gave 1.525 and 1.572: no better
+  than one hex at a time. Two more rules did it, and alone neither reaches the goal of 1.25 on both: a patch starts in the smallest free region that is
+  big enough for it, on a hex with fewest free hexes beside it (a corner of the free ground, 1.242 and
+  1.211 alone), and a patch passes over a hex whose taking would cut the free hexes in two
+  (`Board::would_cut`, a local test of the six round it: 1.142 and 1.200 alone). What is left over for
+  the last kind is all it gets, so the rules keep it in one piece. `mixed` is the scattered
+  arrangement made on purpose: patches of three to five (never a remainder of one or two: those sizes are not
+  drawn), a start of their own touching none of their kind, all growing at once; the mean patch is
+  3.2 to 3.4 because patches of one kind that touch are one patch when counted. Water and lines are
+  laid before land from the same seed, so they are in the same place in both. Cost to learn: the
+  default change moved every arranged map, and a test that held a picked map's top view to the byte had
+  to hold the old map as text instead (`the_big_pick` in `svg/tests.rs`).
+- **A bog's pools are in the middle of it, by depth, and lie level.** Pools used to lie anywhere in a bog,
+  about one in ten of them within 3 m of its edge (24 of 264 on a 19-tile bog in a ring of pasture over
+  seeds 1 to 10), where the ground falls to the border. `PoolRules::middle` makes the chance of a cell having
+  a pool a smoothstep of the depth (`Surface::depth`) from nothing at the edge to the full chance at 12 m
+  (bog; the damp meadow has `None` and puddles anywhere). The ramp alone still leaves a few at 2 m, so a
+  pool of such a kind also lies wholly inside its patch with a metre of ground round it, which makes
+  "none within 3 m" true by construction (the smallest pool has a 2 m radius). The base chance
+  went from 0.35 to 0.47 so that a large bog keeps its pools: 264 before, 268 after (252 of them deeper
+  than 8 m, against 195). Separately, a pool is skipped where the height at any point of its outline
+  differs from the height at its middle by more than 0.3 m (a pool lies level), which on the raised
+  and lowered map costs pools on the slopes. Note that patch depth ignores the rim: a bog that fills the
+  whole map has no edge and all its pools are "in the middle", so a test of this needs a ring of
+  another kind round the bog.
+- **Borders between kinds are ragged at half a metre, because a triangle takes the ground under its centroid.** The
+  lattice is the same for every hex and has no idea where the warped borders run, so each triangle of 0.53 m goes
+  wholly to the ground at its middle, and a border between two kinds is a staircase of triangles, up to half a lattice
+  step off the true line. It shows in Blender where two colours meet (a lake's shore, pasture against crop, a wood's
+  edge). It is not a gap, because the parts share their vertices, and the height does not step, because it is the
+  surface's. The fix is to cut the lattice along the chains, so that a border is a line of edges, which gives up
+  "the same lattice for every hex" and with it the exact welding by integer key; or to draw the colour as a texture
+  from the ground map and keep one part. Neither was worth it before a real ground texture exists.
+- **The water sheet is 2 cm low and wider than the water.** The ground is exactly 0 on every shore (the surface
+  holds it there), and two surfaces at one height flicker where they meet; at -0.02 the sheet is under the ground
+  wherever the ground is 0 or more, and the depth test cuts the shoreline where the ground crosses -0.02: 2 cm
+  from the true shore on a bank of 1:1, 20 cm on a bank of 1:10. The sheet is made of whole lattice triangles, those with a
+  vertex under 0 and those that touch them, so it reaches past every shore by one to two lattice steps; the part
+  of it that is over dry ground is under that ground and costs nothing but triangles. A polygon of the water would
+  need an outline of every pond, ditch and creek and a triangulation that agrees with the lattice at every shore.
+  The cost: water is flat and at one level, as it is in the height function, so a hillside lake is not possible
+  (the known gap on inland water levels), and the sheet is 2 471 triangles on `hills.map` for one pond.
+- **Trees are placeholders with names and numbers, not trees.** A node `tree.wood.core` with a trunk and a crown and
+  `extras` of its kind, class, radius and height is a thing a consumer can find and replace with a real tree of the
+  right size, which is the point of the model being the product. The copies share two solids, so the file holds
+  104 triangles of tree however many there are. The crown is an icosphere cut once (80 faces) because that is as
+  round as a placeholder needs to be, and the trunk is six-sided for the same reason. Each copy is in its material,
+  so a mesh is a solid in a colour and the `tree.crown` of the brief is `tree.crown.<class>` in the file (four
+  meshes over one set of accessors).
+- **The model type is not public.** `Model` has no caller outside the crate: the CLI wants a file, and the app that
+  will build it in process does not exist yet. A `pub` type with nobody to call it is the failure the project rules
+  name, so `Layout::glb` is the only public thing this adds, and `model` and `glb` are private modules. When the app
+  wants the geometry rather than the bytes, `Model` becomes public then, with its caller.
+- **The path is lifted from what is drawn, and a bridge starts 2 m before the water.** The first ribbon followed the
+  surface and had the banks of a ditch poking through it, up to 22 cm: the lattice is linear between vertices half a
+  metre apart, and a ditch bank has a sharp lip, so the drawn ground is over the true surface at a lip and the
+  ribbon, cut every half metre, cannot follow a lip anyway. Two changes, measured by a test that samples inside the
+  ribbon's triangles against the lattice: an edge is lifted over the higher of the surface and the lattice's
+  interpolation (`Lattice::interpolate`, exact, found from the way the lattice is cut), and the deck of a bridge
+  starts `BRIDGE_MARGIN` = 2 m before the water and ends 2 m after, at the level of the banks, which is about as far as
+  a ditch's bank runs. The ribbon is now nowhere more than 1 cm under the drawn ground, and in a render a few
+  millimetres of ground can still show through at the end of a bridge. Cost to learn: a ribbon that is "always 4 cm
+  over the ground" at its edge points is not above the ground between them.
+- **The ground's normals come from the height function, not the triangles.** From the triangles the shading would show
+  the lattice on every slope; from the slope of the height (a quarter metre either way) it is smooth, and the only
+  place the lattice shows is where the surface has a feature smaller than a step: the lip of a 2 m ditch, which at
+  0.53 m is a few triangles across and shows as a scallop in the shading of its bank in a close render. A finer
+  lattice near lines would fix it and would give up the same lattice everywhere (see the first entry).
+- **The drawing tests hold a picked map as text.** They fingerprint the bytes of the top view of three
+  maps; the third was `TileMap::arranged(...)` and moved when the arranging did. It is now the text of
+  the map the old arranging made from those picks and seed 5, so a change to the arranging cannot be
+  mistaken for a change to the drawing. The fingerprint of that map did change once, on purpose, when
+  the bog pools moved.
+- **Contour levels sit a quarter metre off the flat kinds' levels, at every interval, and read 4.25.** The
+  levels are `0.25 + i * interval`, and the interval is 0.5, 1 or 2 m. The flat kinds stand at 0.5, 0.9, 1.0 and
+  1.1 m and their roughness does not reach a level, so a field has no contour line, and 0 (the shore) is not a
+  level, so a shore is not drawn twice (the land dips to it and the bed falls from it). The first levels tried,
+  whole and half metres, ran across every pasture at 0.5 and made scribble of the noise. A wood (1.1 with 0.3 of
+  relief) does cross 1.25, which is meant: it is rough. When the interval became a whole metre the quarter metre
+  stayed, because moving the levels to whole metres would have put a line along every 1.0 m pasture and
+  hay field again; the price is that a heavy line reads "4.25", "8.25", "12.25". The numbers are true (metres
+  above the water), and a reader soon sees they are a quarter over the round ones.
+- **The foot line, `0.25`, is not an index line: the rule says so.** The first version counted `i % 4 == 0`, which
+  makes `i = 0` an index line, and drew it so; it follows every shore, every ditch bank and every pond (the land
+  dips from its 0.5 to the water's 0 within a few metres and 0.25 is half way down), so on a flat polder it was
+  the loudest thing on the map and wrote "0.25" four times along one ditch, on the ditch. The fix at first was an
+  exception in the drawing (`is_heavy`, which left out `i = 0` while `is_index` still counted it), which made the
+  legend's "heavy every 4 m" untrue of a line `is_index` called an index line. The rule is now in `Contour`
+  itself: an index line is `i % 4 == 0 && i != 0`, there is one question (`is_index`) and the drawing, the
+  numbers and the legend ask it. The foot line is drawn at the ordinary weight, never numbered, and has its ticks
+  if it is an innermost line. At a metre the first index line is therefore 4.25, at half a metre 2.25.
+- **Half-way lines are drawn only where the ground is gentle, and dashed, because that is what a paper map does.**
+  The interval is chosen for the highest land, so a map with a 14 m dune is drawn every metre and a pasture
+  tile raised by 1.7 m or lowered by 0.35 m has one faint line, or none: a low rise or a shallow dip does not show.
+  Lines at the half levels everywhere would double the lines on every slope and bury the dune's faces. So they
+  are drawn where two whole lines would be more than 5 m apart, which is where the half-way line is needed. The
+  limits (5 m, 6 m, 3 m) are the owner's; what was learned is that the slope has to be smoothed along the line
+  before it is read, because one grid cell's slope is noisy at the 1 m of the grid: a stretch that is gentle is
+  gentle for metres, so a gap under 3 m is closed. A half-way line is not drawn heavier or numbered, and a
+  half-way level at 0.25 + half an interval below the water is not traced at all.
+- **Ticks are on the innermost lines that have ticks, and the side is read from the surface.** A line does not
+  say which side is up. Ticks on every line would be a hedge of them across a hillside and say nothing the next
+  line does not; on the innermost line of a top or a hollow they say the one thing the lines cannot. The side is
+  found by sampling the surface at the tip of the tick on each side of the line, summed along it, and each tick
+  is kept only if its own tip is lower than its foot, so what is drawn is what the surface says there; the
+  winding of the line (which way the tracer went along it) is never read, because it is the tracer's accident,
+  not the ground's. A line where fewer than three ticks have a downhill is level to the noise and has none. A
+  ticked closed line that is a hilltop is where a spot height goes.
+  The line that takes the ticks is the innermost *that has some*, not just the innermost: when half-way lines
+  came, a hill whose last line was a half-way ring drawn on a few metres of it would otherwise have taken the
+  ticks from the whole ring round it and left itself with fewer than three (the 7.9 beside the wood did, for a
+  run). A line too short for ticks, or a half-way line drawn on too little of itself, no longer takes them from
+  the line outside it.
+- **A line the rim cuts has ticks when it encloses 200 m2, and a bank or a shore has none.** The lowered pasture
+  at the east rim and the shelf of the raised one are only shown by lines that run from rim to rim, so an open
+  line gets ticks when it and the chord between its ends enclose no line with ticks. Open lines are far more
+  numerous than rings, and on rolling heath, where the 0.5 m interval puts a line through bumps of a few
+  centimetres, nearly every little rim-cut sliver would have ticks: the first version put a line of 3 ticks on the
+  polder, which was not allowed to be louder. 200 m2, about a quarter of a tile, is the least that is a top or a
+  hollow and not the rim's bit of ground; it keeps the lowered tile (917 m2) and the raised one's shelf (1852), and
+  drops the polder's (65). The same pass is the bank rule: ticks that point at water say nothing of a top, and
+  every ditch of a polder has a foot line along it, so a line where the surface 3 m or 6 m past any tick, the way
+  it points, is at or under the water has none. A pond or a ditch has no ticks round it. Where the ground is
+  gentle the bank can be longer than 6 m (a bank of 0.25 m over 10 m is a long slope), and that line still has
+  ticks; see the known gaps.
+- **Spot heights are on hills, and a hill stands out of its surroundings at two distances.** The rule is the
+  closed line: innermost with ticks, a hilltop, 40 m2. That alone gave a rough wood a "1.4" and a flat heath
+  patch a "2.3" (a 5 cm bump inside a 2.25 ring). The top must stand 1.0 m above the mean of the surface 25 m
+  away in 8 directions, those on the map (fewer than three on the map and it is not judged): the prominence of a
+  hill. That did not take the heath's: the patch stands 1.5 m over the pasture and lake round it, so 25 m out
+  is low (its mean there 0.79 m). It also has to stand 0.3 m above the mean 10 m out, which tells a hill from a
+  plateau: the heath patch is 0.13 above the ground 10 m round it, the dune 1.04, the hill by the wood 1.18, the
+  one in the north-west 0.50. The 0.3 m is the owner's rule with a second distance added, not part of it; between
+  0.16 (the highest plateau) and 0.50 (the lowest hill) is where the cut falls and is not a measured limit.
+- **Numbers keep clear of the path and of crowns.** A place for a number is skipped when its middle, or either
+  end of the stretch the text covers, is within 2 m of the path or within a tree's crown radius plus 1 m of the
+  tree, and the next straightest stretch of the section is taken; a line with no free place has no number. The
+  ends are asked as well as the middle because the text is 4 to 5 m long: a middle 2.1 m from the path puts the
+  end of "8.25" on it. A number is not moved aside, because a number off its line says the wrong height.
+- **Shading: finer steps, a wider stencil, a dead zone that fades in, and a half-metre blur.** The first version
+  cut the strength into five steps and the dead zone began at a step (a fifth of full shade, 0.05 brightness), so
+  the first tone jumped on at 0.06 opacity: an edge. The full shade was the dike bank's (one metre in two and a
+  half, brightness 0.31 on the dark side), so every dark slope over 0.17 m per metre was the one tone, and a dune,
+  to 0.7 m per metre, was a block. Now the strength starts at nothing at 0.02 and grows to all of it at 0.5 (a
+  slope of 0.5 m per metre facing away), in twelve steps rounded to the nearest, so the first tone is 0.025 opaque.
+  Twelve and not more: a hill's flank changes its brightness by up to 0.04 per metre (a 5 m heath hill's foot,
+  `8a/R^2` times the light's horizontal part), a step is 0.04 of brightness, and with sixteen a smooth hill had
+  neighbouring cells two steps apart (a test holds one raised heath tile in plain heath to one). Full shade moved
+  from 0.25 to 0.5 because the dune's lee is the steepest thing there is and should be the last tone, and the dike,
+  now at about 0.6 of it (opacity about 0.18 on its dark bank against 0.30), is still plainly light on one side
+  and dark on the other. The stencil alone still left the 1 m strips visible as stairs along the edge of a
+  steep slope and along a lake's tint, so every layer of shading is an SVG group with `feGaussianBlur` of 0.5 m
+  and clipped to the map outline (`clipPath` `map-outline`, the hexes as one path with the rim edges following the
+  ground, so nothing bleeds over the rim, tilted too). What it cost on `hills.map`: 44 bytes in the group
+  attributes and about 3 KB (top) to 8 KB (tilted) for the filter and the clip path; rendering at 3600 px with `rsvg-convert`
+  1.00 s against 0.91 s (top) and 0.86 s against 0.78 s (tilted), a tenth. The water tint is blurred as well: at
+  twice the size it had the same stairs along its rings as the slopes did.
+- **Patch depth ignores the rim.** Depth is the distance to the nearest chain of the region's ground,
+  and the map's edge is not a chain. A wood that the map cuts off runs on beyond it, so its trees at
+  the edge of the map are as deep as they would be if the map were bigger, and a wood that fills the
+  map has no edge at all and is all core. Counting the rim made every map's border a scrub edge and
+  put a ring of half-crowns round it. The same distance is a lake's depth: a lake that reaches the
+  rim is as deep at the rim as inside.
+- **The wood's core starts at 15 m, not 12.** A hex is 14.7 m from its middle to the middle of an
+  edge, so with a core from 12 m a single wood tile had a core: in 6 of 30 seeds one tree stood in
+  the middle of it, and "a single tile is a small copse" was false. Measured over 300 seeds, a core
+  from 15 m gives a single hex none, and a wood of 19 hexes, whose middle is tens of metres deep, a large core.
+- **The water lines are laid under open water too.** A ditch that runs into a lake runs on 4.5 m
+  under it; if the trough were cut off at the shore the bed would step by the ditch's depth where
+  it ends. So a water line is `min(ground, trough)` everywhere, and the same for the bed.
+- **A pond's parabola is in the radial fraction, not the distance to the edge.** The warp moves each
+  outline point by its own noise, so the centre can be 4 m from the nearest part of the edge, and a
+  parabola in the distance to the edge was 0.72 deep at the middle, not 1.0. Along the ray from the
+  middle, as a fraction of how far the edge is in that direction, the middle is always the
+  deepest point.
+- **The pull of the borders has a fan where three grounds meet.** The weights grow without bound
+  towards a chain, which makes the height exactly the border's height on it, from both sides. At a
+  point where three grounds meet the limit depends on the direction one comes from (the two borders
+  have different heights), so within a metre of such a point a step of 0.1 m can change the height by
+  more than 0.25. It is a property of the formula, not a bug in it, and the continuity test leaves
+  out steps within a metre of the end of a chain.
+- **The ground under a point is found from the rings, by the nearest edge to the east.** The point is
+  in the region whose ring has, nearest on its east, an edge running north (the region is on its
+  left). An edge running south on its own means the point is outside the map; where two regions share
+  a border the twin edge runs north, so an edge is stored lower end first and the tie is exact. A
+  test checks it against even-odd containment on the rings at random points.
+- **The relief is taken when first asked for.** A 1 m grid over a 400-hex map is 300 000 samples; a
+  layout nobody draws or summarises does not pay for them.
+- **A lake is a kind, not three water tiles in a triangle.** The first version had one `water` kind
+  and decided from the neighbours whether a tile was a pond, a stream or a lake. That made it
+  impossible to place a lone lake hex, a straight ditch or a sea next to a lake. Now `lake` and `sea`
+  are open water, `pond` is a pool, and the lines are lines, each by what the author wrote. The
+  `water` kind and the one-letter codes are gone, not aliased.
+- **Winding lines keep the centre of every hex; straight lines skip it when the doors are opposite.**
+  The spec for lines says to skip the centre of a hex crossed between opposite doors, which is
+  what makes a ditch dead straight. For a winding line that would break two things that rely on the
+  centre being a control point: a bridge over a stream is the warped hex centre, and a path that
+  follows a dike lies exactly on it because both pass through the same warped centres. So only
+  straight lines skip centres.
+- **Tails replace spring pools and flowing off the rim.** The first version put a pool at a dead end
+  of a stream, so a two-tile stream read as a dumbbell, and sent it off the map through "the most
+  opposite rim door". A line now simply crosses its hex door to door, so a dead end continues to
+  the opposite door and stops there (or runs off the map if that is a rim edge). The axis of a lone
+  hex comes from the hash of the hex and the seed, so it is stateless.
+- **Two mechanisms for bridges, because there are two kinds of line.** Over a winding line the bridge
+  is found by structure: the hex's warped centre, which both lines pass through exactly. Over a
+  straight line the centre is not a control point and the path is warped while the line is not, so the
+  two meet near the centre but not at it; the bridge is found by intersecting the path with the
+  line inside the hex (the odd crossing nearest the centre). Intersecting winding lines instead would
+  find the same places only up to rounding and miss a path that grazes the line; the structure
+  cannot. The tests assert the structural bridge sits at exactly the warped centre and the
+  intersected one is within 1e-6 m of both lines.
+- **The path may only cross a water line, and the search state carries the door.** A water-line hex
+  has two line directions (links or tails), which split the other four doors into two arcs. The
+  path must enter and leave through doors that are not line directions, and in different arcs: the
+  line really separates them. Whether a step out of a hex is allowed depends on the door the hex was
+  entered by, so A* works on (hex, door entered by) and not on hexes: a hex-only search cannot tell
+  a crossing from a path that runs along the line. A line the path
+  may walk along (a dike, a lane) has no such rule: the path may run along it or across it, and
+  it is cheap (0.5 and 0.6), so a path follows a dike or a lane when that is the way.
+- **A* stays exact with a dike in the map.** The heuristic is the hex distance times the cheapest step
+  of any kind (0.5, the dike), not times 1: a dike makes a step cheaper than 1. The lane (0.6) is
+  not cheaper than that, so it changes nothing here.
+- **A water line is never an end of the path.** The path would have to come into a rim hex of a water
+  line from outside the map, and the rule for crossing needs the door it came in by. Ends are the
+  rim hexes that can be entered and are not water lines, which can reach each other in the state
+  graph (not just in the hex graph, which would promise paths the arcs rule forbids).
+- **Pond, marsh and junction hexes are closed to the path.** A pond fills the middle of its hex, marsh
+  has no walk cost, and where three lines meet there is no door to cross by. A line hex costs the walk
+  cost of the ground at the door the path enters by (the path stays on one side), and a water line adds
+  2.0 for the bridge.
+- **Samples are evenly spaced along the curve, not in the spline's parameter.** A Catmull-Rom
+  segment between control points that are far apart is traversed faster, and sampling it at equal
+  parameter steps left gaps of 2.7 m where 1.5 m was wanted. Each segment is measured and cut into
+  equal lengths; the control points stay samples exactly.
+- **What stands where two grounds meet is two steps.** First an explicit list of kind pairs that are
+  exceptions (pasture and damp fade, carr and any grass is scrub, sand and open water is a beach,
+  marsh and open water is mud, the sea never meets grass or arable without a dike), then one
+  exhaustive `match` on the two classes with no wildcard. The classes are what make a new grass kind
+  cost nothing; the list is where the vocabulary's exceptions live and is the one place a pair is
+  special-cased.
+- **Scatter is fixed to the world.** Trees and pools are on a grid of cells fixed to the world, each
+  holding one candidate whose place and size come from the stateless hash of the cell and the seed.
+  Which cells a map covers does not change what is in a cell. Pools are placed before trees, and
+  trees keep clear of them, so a pool is never under a tree. An orchard has almost no jitter so its
+  rows continue across tile borders; that is the whole difference between an orchard and a wood.
+- **Reeds follow the water and are hashed by the world cell they would stand in.** A line is walked at
+  fixed steps, and whether a clump stands at a step on a side comes from the hash of the world cell
+  of that place, so it is the same whichever line or direction found it. A clump is dropped near a
+  bridge or the path, and inside open water (the end of a ditch runs under a lake).
+- **Creeks are grown, not placed.** A marsh's roots are the hexes that touch open water (or, with none,
+  the rim); a breadth-first search from all roots at once gives every hex a parent; the deepest unused
+  leaf walks to the root or to a hex already on a line. The first line out of a root is wide, the
+  branches that join it narrow. Visit order is hex order and direction order, so it is deterministic.
+  A marsh with neither open water nor a rim edge has none, because they would have nowhere to run.
+- **The random source is copied, not shared.** `src/random.rs` is the xorshift64* of `atrium-recipe`
+  copied in: the workspace deliberately has no random crate, and depending on the recipe crate for
+  a random number would tie two unrelated crates together. It adds a stateless cell hash, which the
+  scatter, the line axes, the reeds and the warp's noise use.
+- **A dark line is drawn only where something is.** The drawing outlines the map's rim and the
+  borders that have something standing on them (fence, hedge, reeds, ...); a line-borne chain has
+  nothing and is not drawn. Where one ground fades into
+  another (pasture into heath) the two fills meet with no line, because a line there read as a
+  fence. Each region is stroked in its own fill colour so no hairline shows between two fills.
+- **Open water is drawn over the water lines.** The ends of lines that run into a lake or sea are
+  extended past the door and then covered by the water, so a line never stops short of a warped shore.
+- **The legend has its own column left of the map.** Laid over the map's corner it hid tiles.
+- **`TileKind` lives in `kinds/`, not in `api.rs`.** The facade uses the kinds and the kinds never
+  use the facade; had the enum been in `api.rs`, the two would have been a module cycle
+  (`scripts/dep-cycles.py` reports none now).
+- **`Layout::svg` is implemented in `svg/`, not in `layout/`.** For the same reason: the drawing
+  uses the layout, so the layout must not name the drawing.
+- **Every layer asks one projection where a thing goes, and no layer knows the view.** Separate
+  drawing code per view would have meant every layer written twice, and the two would drift: a fix to
+  the beach would reach one view and not the other. Instead `View::project(point, height)` is the only place a view exists, a layer says how high its
+  things are, and what a view cannot show (the cut faces, standing trees) asks `shows_height`. A test
+  holds the top view of three maps to the bytes it had before the tilted view existed, so the
+  projection cannot quietly change it. Cost to learn: the group stays `scale(1,-1)` so that coordinates
+  are north-up in both views, which is why the tilted maths lifts with a plus.
+- **The cut faces are drawn first, before any ground.** They hang south of the rim, so the ground in
+  front of them (a southern hex drawn later) covers part of them, and the faces among themselves are
+  north to south. Drawn last, a face would be painted over the very land it is the side of.
+- **Regions are flat and only their outlines are lifted; there is no height mesh.** A region is
+  filled at one place in a tilted drawing: its outline is lifted to the ground's height along it, its
+  inside is not. On a slope the fill is a flat sheet between a rising rim. This is cheap and, at the
+  real scale of this land (a dike is a couple of metres high, a hex is 29 m across), reads well enough
+  with the shading and contours; a mesh would need its triangles drawn in painter's order and is a
+  step this prototype has not taken.
+  See the known gaps.
+- **The vertical scale is the real one.** One metre up is `cos 50 degrees` of a metre of page, the same
+  as one metre across is one metre. The soil under the map is 1.5 m below the lowest height and is
+  hardly visible, a dike is a thin ridge, the sea dike a line. Exaggerating it would make the picture
+  easier to read and untrue; trees at their real height are what makes the tilt read.
+- **A short border is a ribbon that comes to a point at both ends, not a rounded or skipped stroke.**
+  A border is a stroke centred on its chain with butt ends; where a chain is short (the beach where a
+  canal runs into the sea) the square end sticks out sideways over the border beside it and the beach
+  looked like a wide block. The brief's idea was to skip a chain shorter than its width, but over 4721
+  chains in 159 seeds the shortest was 1.33 times its width, so that would never fire. A solid,
+  square-ended border (verge, alders, beach, dike) is now a polygon with a sine profile, 0 wide at both
+  ends and full width over `min(width, length / 2)`. Closed chains and dashed or round strokes are
+  unchanged.
+- **Both shadings round to the nearest, and land's dead zone fades in.** Land used to round down, which left a
+  dead zone below a fifth of full shade so that gentle noise on a field was bare, but the first tone then came on
+  at a fifth of the cap, an edge. Now the strength is measured from the end of a small dead zone (0.02) and rounded,
+  so tones start from nothing; the cost is that a rough field, a wood or a heath, has a faint tone where the
+  ground is not flat (the big pick's shading went from 5 058 strips to 5 981). Water rounds so that the deepest
+  bed reaches the last step.
+- **A perched pool follows the ground at each point of its outline.** Pools were drawn at the ground height of
+  their middle. The placement only checks that the outline is within 0.3 m of that height (the scatter skips a pool
+  that is not), so on a raised bog the high side floated and the low side sank by up to 0.29 m in the cases
+  measured (seeds 1 to 6 on a map with raised bog tiles among bog), a fifth of a metre up the page tilted. The
+  outline now takes the ground's height at each of its points (sampled every 2 m like the other lines that lie on
+  the ground). The price is that a pool on a slope is drawn as a lifted blob and not a level sheet.
+- **A tree's shadow is not drawn when its middle is off the map and is clipped when it crosses the rim.** It lay
+  on the background beyond the rim of the tilted view. The decision is `shadow_fate` in `svg/tree.rs` (off the map,
+  whole, clipped) and the clip is the same `map-outline` path as the shading's, defined only when a shadow uses it.
+- **Text is written outside the flipped group, over everything.** Inside `scale(1,-1)` text is mirrored, and with a
+  transform of its own to undo it the position and angle would be a second set of rules. Outside it a label is a
+  move and a turn (`translate(x y) rotate(a)`, a in [-90, 90)), placed north up like everything else and turned over
+  only when written. They come last so that a tree does not cover a number; the cost is that a number over a wood
+  is over the trees (with its halo).
+- **Which way water flows is decided by the distance to standing water along the network, and it is wrong where
+  that is not how water goes.** The owner asked only for the direction to be recorded, "the rest we can do later in
+  shaders", so the rule had to be one that the map already has the data for, and the map has no gradient: the
+  water is 0 everywhere inland (see the gaps), so "downhill" says nothing about a ditch. What it does have is where
+  the water goes at the end: a lake, the sea, a pond. So each line runs towards its end that is nearer, along the
+  network, to standing water; a network that touches none runs to one rim end, its widest line's, and failing
+  any rim end to an end the seed picks (`layout/flow`).
+  Three things this gets wrong, on purpose and in the open: (1) *No real gradient.* A ditch can flow "uphill"
+  between two hills, because all inland water is at one level and the direction comes from the network and not
+  from the ground; a stream that runs along a slope runs towards the lake even if the lake is on the high side. The
+  direction is plausible on a polder and a marsh, where the real water is nearly level and the outlet decides, and
+  it is arbitrary on a map with a stream between two rim ends (`beekdal.map` runs to the south-west at seed 1; a ditch
+  across a whole map runs one way for some seeds and the other for others, the test sees both in seeds 1 to 32: the
+  seed is a coin). (2) *A rim end is not where water really ends.* The first rule made every rim end of a network an outlet, and on
+  `poldermolen.map` the canal then flowed away from its junction both ways and the ditch ran off the map instead of
+  into the canal: three outlets, no hierarchy. A rim end is only where the drawing stops, so only one may stand in
+  for the outlet, and it is the main channel's (the widest line's): the narrow line runs into the wide one and a channel
+  across the map runs one way, which end of it the seed says (the test sees both in seeds 1 to 16). Standing water
+  is a real end, so a network that touches it keeps all its standing-water nodes as outlets and never looks at the rim.
+  This still ignores the ground: the main channel's rim end is any rim end of it, not the lower one. (3) *A line between two equal outlets is a tie*,
+  broken by the seed for that line, the same way every time for the same map and seed. What it cost to
+  learn: the first version let any node that ends a line be the seed's outlet, and a chain of two lines then flowed
+  *into its own middle*; an outlet picked from the seed must be a free end (one segment reaches it), which makes a
+  chain run one way. And an end that lands on the middle of another line (a creek's side branch) is made a node of
+  that line, which splits it there, so the branch joins the network where it joins the creek.
+- **No `state.rs` and no `gpu.rs`.** The default layout has them for crates with runtime state and a
+  GPU; this one has neither, only pure functions of a map and a seed. The crate is not small enough
+  to opt out of the layout otherwise.
+- **Test-only fields.** A few fields (`Chain::control`, `Line::control`,
+  `Region::sixth_count`, and in the drawing `Annotations::spots`, `Label::world`, `Label::height`,
+  `Stretch::turning`) are read only by the tests, which check the structure of the layout, and are
+  marked so. They are not public.
+
+## Known gaps
+
+- No placed things: no camp, mill, pumping station, bird hide or other building, and nothing placed
+  because of what the land is (a pond beside a wood, a path to a gate).
+- No animals and no sound points; nothing to hear yet.
+- The 3D model does not have, and needs next: hedges, fences, scrub and the other things that stand on borders;
+  reeds; gates and bridges (the path crosses a ditch at the level of its banks but there is no deck, rail or posts);
+  the perched pools of bogs and damp meadows; and the cut soil face along the rim, so the map is a slab of paper
+  with no thickness. There is no export to scene features (what an engine would place: sound points, animals).
+- The file is large: one detail level only, a lattice of 0.53 m everywhere, so flat pasture costs as many triangles
+  as a dune (6 144 a hex, 6 to 7 MB for 35 hexes, 180 to 200 KB a hex). A coarser far lattice, or one that is finer
+  only near lines and steep ground, needs a lattice that is not the same for every hex, see the decisions.
+- The ground has a flat colour per kind and no texture, so a kind is one tone; the texture coordinates are there (world
+  metres) for when it has one. Trees are placeholders (see the decisions) and every tree is upright and unrotated.
+- The model's path ribbon is one flat-coloured strip with no verge, and the water is one flat sheet at 0 with no waves
+  or depth colour. Its flow is recorded (`_FLOW`) but nothing moves: no animation, no foam, and nothing reads the
+  direction yet, neither a shader nor the sound.
+- The flow's speed is one number per kind of line (stream 0.4, canal 0.05, ditch 0.02, creeks 0.3 m/s) and a profile
+  across the channel: it does not change with the depth, the width where a line widens, a bend, a drop or the rain, and
+  it is the same on the whole length of a line from its source to its mouth.
+- Tides do not turn the creeks: a marsh's creeks always run to the sea, though a real tidal creek runs both ways in a
+  day. Making them reverse needs a clock the layout does not have, and the direction would then not be one value on a
+  line.
+- No flow inside a lake, a pond or the sea: the sheet over open water has exactly zero flow, so a stream's current stops
+  at the shore and a river through a lake has no current in it. The reach of a line (half its width plus 1.5 m)
+  is what a shader sees of a stream's mouth, and a straight line's 4.5 m under the shore is in it.
+- Arranged maps never put two lines of one family side by side, so `--pick` cannot make a ditch that
+  runs up to a canal or a stream that joins a ditch; write those by hand. A walk that is stuck in
+  the corner of the spiral becomes two chains.
+- Trees do not avoid each other, so a lane's willows overlap the trees of a wood it runs through or
+  beside. The row is cut only where the path crosses it, never for a gate or a bridge elsewhere.
+- A planted lane has no height of its own (a lane on a slope is the slope) and no verge or ditch beside
+  it. A willow's crown is a plain circle: no pollard head.
+- A contour's last metre before the rim is a constant extension of the nearest samples, not the
+  true height there, and a segment of a contour (about a metre) that leaves the map and comes back
+  between two vertices that are both inside is not cut: it needs a rim notch smaller than a cell.
+- Only one path, between the two rim hexes farthest apart that can reach each other, and it never
+  crosses open water or marsh. A water line is never an end of it.
+- One inland water level: the water is 0 everywhere, a pond, a ditch, a canal, a lake. In a real
+  polder the canal stands higher than the ditches and the sea higher than the land behind its dike.
+  This is why a hill makes way for water (the 12 m fade); with water at its own levels a hill could
+  run to the water's edge and a ditch could cross a ridge in a cutting. As it is, a ridge with a ditch
+  through it has a trough in it, and a raised tile next to water is a hill that is cut away over its
+  last 12 m before the water.
+- Tilted, a region is a flat fill inside a lifted outline (see the decisions): on a steep slope the
+  fill does not follow the ground (patterns and the fill itself stay flat). There is no height mesh.
+  A hill therefore shows in the tilted view only through the shading, the contours, the lifted
+  outlines and what stands on it (trees, the path's ends); the fill of a hill is a flat sheet.
+- The walking path does not avoid steep ground: its cost is the kind's walk cost and the water it
+  crosses, not the slope, so it goes over a 36 degree dune as it goes over a pasture. Hills do not
+  change where a gate or a bridge goes either.
+- Marks are not aware of lines: `--raise` puts hills on land tiles at random, so a dike may end at the
+  foot of a hill or a ditch run through one (the ditch then cuts the hill, see above). A dike on a
+  raised tile stands its 3 m crest on the hill. A raised dike or willow tile has the amplitude of
+  the land beside it, the mean of the two where its sides differ.
+- Patches: calm is one patch per land kind only where the board allows. A line that cuts the free
+  ground (a ditch across the middle) leaves a kind two patches, and a map with many kinds of the same
+  size has no order to prefer. Mixed patches of one kind that touch are one patch.
+- A tile is raised or lowered, never both. A raised tile beside a lowered one is a hill beside a hollow
+  and the two kernels overlap on the border between them, where the hill's height is multiplied by the
+  hollow's factor: there is no tuning of that join beyond what the formula gives.
+- A perched pool follows the ground at each point of its outline, so on a slope it is a lifted blob and not a level
+  sheet of water; the scatter still places pools by the old test (the outline within 0.3 m of the middle's height).
+- Stroke widths are not foreshortened, so an east-west line looks up to 1.3 times as thick as it is
+  across north-south. A bridge deck is at the ground height clamped at 0, so over a deep ditch it
+  does not rise.
+- A tree's shadow is an ellipse on the ground at one height; on a slope it is not draped over it, and a shadow
+  that is clipped at the rim is clipped by the lifted rim, not by the tree's own ground.
+- The shading uses one light, fixed, and a fixed scale: brightness under 0.02 shows nothing and 0.5 is the last
+  tone, and there is no cast shadow of the ground or the trees on the ground. A thin ridge (a dike crest, 2 m
+  wide) is smoothed by the nine-cell stencil over about 4 m, so its sides are less crisp than a single cell's would be.
+- Spot heights and numbers: a spot height needs a closed ring, so a hill the rim cuts has none even where its top
+  is on the map; the numbers keep clear of the path and of crowns, and do not avoid the ticks, only each other and
+  the rim; a map whose index lines are all short or near the rim or the path has none, and the legend still says
+  what an index line is. The prominence limits (1.0 m at 25 m, 0.3 m at 10 m) are two points on one curve and
+  were not tried on a map with a high plateau next to a lake.
+- Ticks are drawn in the plane of their contour, 1 m long on the ground, so tilted they are foreshortened and
+  small, and at 1800 px (6 px to the metre) they are 6 px; they do not follow the slope down.
+- The ticks of an open line are decided by what it encloses, not by what the ground does: a rim-cut line of
+  200 m2 or more on rolling heath, where the 0.5 m interval runs through bumps of a few centimetres, has ticks.
+  On `hills.map` the west edge has one (a line at 2.25 m, 111 m long, with 14 ticks); the polder has none.
+- The bank rule reads 3 m and 6 m. A pond whose bank is gentler than 0.25 m in 6 m has ticks round it, and a
+  hollow that is deep enough to reach 0 m in its middle has none, however much of a hollow it is.
+- A half-way line is drawn on a seed's gentle ground, and a seed moves it: the raised pasture of `hills.map` has
+  one at seeds 1 and 2 and none at seed 3, where the foot of its plateau is steeper.
+- The foot line (0.25 m) is never heavy or numbered, so a rise lower than the first index line above it (2.25 m at
+  half-metre intervals, 4.25 m at a metre) shows thin lines, half-way lines, ticks and perhaps a spot height, and
+  no number.
+- A plain half tile with nothing on the split does not exist: a split needs a line (or a border
+  between two kinds) to be on, and there is no kind for "half pasture, half crop" with no ditch.
+- Where a line's sides have three grounds meeting the height has a fan (see the decisions), and
+  creeks all share one cross-section (0.4 m deep, banks of 2.0 m a metre), whatever their width.
+- A stream's tail simply ends at a door, in the middle of the map if the hex beyond is on the map.
+- Pools of a bog may overlap each other.
+- The same map and seed give the same bytes on one platform; the circles of pools use `sin` and
+  `cos`, which the platform's maths library may round differently in the last place.

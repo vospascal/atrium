@@ -1,0 +1,614 @@
+//! The document: its parts, their order, and what it says of the kinds on the map.
+
+use super::palette::{
+    LANE_FILL, ROW_TREE_EDGE, ROW_TREE_FILL, SHADE_DARK, SHADE_LIGHT, SHADOW, SOIL, SOIL_DEEP,
+    TREE_CORE_EDGE, TREE_CORE_FILL, TREE_FILL, WATER_TINT,
+};
+use crate::kinds::{rules, TileKind};
+use crate::{Layout, TileMap, View};
+
+pub(super) fn mixed_map() -> TileMap {
+    TileMap::arranged(
+        &crate::Picks::new(&[
+            (TileKind::Lake, 4),
+            (TileKind::Wood, 5),
+            (TileKind::Pasture, 6),
+            (TileKind::Heath, 2),
+            (TileKind::Crop, 2),
+        ]),
+        3,
+    )
+    .unwrap()
+}
+
+/// A map with the patterned kinds, the water and the lines in it, laid out for one seed.
+pub(super) fn full_map() -> TileMap {
+    TileMap::arranged(
+        &crate::Picks::new(&[
+            (TileKind::Pasture, 6),
+            (TileKind::Meadow, 2),
+            (TileKind::Hay, 2),
+            (TileKind::Damp, 2),
+            (TileKind::Crop, 2),
+            (TileKind::Bulbs, 2),
+            (TileKind::Wood, 3),
+            (TileKind::Carr, 2),
+            (TileKind::Heath, 2),
+            (TileKind::Bog, 2),
+            (TileKind::Sand, 2),
+            (TileKind::Marsh, 2),
+            (TileKind::Lake, 2),
+            (TileKind::Sea, 3),
+            (TileKind::Pond, 1),
+            (TileKind::Stream, 2),
+            (TileKind::Ditch, 2),
+            (TileKind::Canal, 2),
+            (TileKind::Dike, 2),
+            (TileKind::Willows, 2),
+        ]),
+        4,
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_same_map_and_seed_give_the_same_bytes_and_another_seed_does_not() {
+    for map in [mixed_map(), full_map()] {
+        let first = Layout::new(&map, 7).svg(View::Top);
+        assert_eq!(first, Layout::new(&map, 7).svg(View::Top));
+        assert_ne!(first, Layout::new(&map, 8).svg(View::Top));
+    }
+}
+
+#[test]
+fn the_document_has_its_parts_in_order() {
+    let svg = Layout::new(&mixed_map(), 7).svg(View::Top);
+    assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\""));
+    assert!(svg.ends_with("</svg>\n"));
+    let position = |needle: &str| svg.find(needle).unwrap_or_else(|| panic!("no {needle}"));
+    assert!(position("<rect") < position("scale(1,-1)"));
+    assert!(position("scale(1,-1)") < position("fill-rule=\"evenodd\""));
+    assert!(
+        position("fill-rule=\"evenodd\"") < position("stroke-dasharray=\"1 1\" opacity=\"0.3\"")
+    );
+    // The legend is after the flipped group, so its text is not mirrored.
+    assert!(position("</g>") < position("font-family=\"sans-serif\""));
+    assert!(svg.contains(">30 m</text>"));
+    assert_eq!(svg.matches("<svg").count(), 1);
+}
+
+#[test]
+fn a_pattern_is_defined_for_exactly_the_patterned_kinds_on_the_map() {
+    for (map, seed) in [(mixed_map(), 7), (full_map(), 3)] {
+        let svg = Layout::new(&map, seed).svg(View::Top);
+        let present: Vec<TileKind> = TileKind::ALL
+            .into_iter()
+            .filter(|kind| map.hexes().any(|(_, found)| found == *kind))
+            .collect();
+        let patterned: Vec<&str> = present
+            .iter()
+            .filter(|kind| rules(**kind).pattern.is_some())
+            .map(|kind| kind.name())
+            .collect();
+        assert_eq!(svg.matches("<pattern id=").count(), patterned.len());
+        for kind in TileKind::ALL {
+            let defined = svg.contains(&format!("<pattern id=\"pattern-{}\"", kind.name()));
+            let used = svg.contains(&format!("fill=\"url(#pattern-{})\"", kind.name()));
+            assert_eq!(defined, patterned.contains(&kind.name()), "{}", kind.name());
+            assert_eq!(used, defined, "{}", kind.name());
+        }
+    }
+    // A map with nothing patterned has no definitions at all.
+    let svg = Layout::new(&TileMap::parse("pa pa\n").unwrap(), 1).svg(View::Top);
+    assert!(!svg.contains("<defs>"));
+    assert!(!svg.contains("<pattern"));
+}
+
+#[test]
+fn the_legend_lists_each_kind_on_the_map_as_its_code_then_its_name() {
+    let map = full_map();
+    let svg = Layout::new(&map, 3).svg(View::Top);
+    for kind in TileKind::ALL {
+        let present = map.hexes().any(|(_, found)| found == kind);
+        let entry = format!(">{} {}</text>", rules(kind).code, kind.name());
+        assert_eq!(svg.contains(&entry), present, "{}", kind.name());
+    }
+    let svg = Layout::new(&mixed_map(), 7).svg(View::Top);
+    assert!(svg.contains(">pa pasture</text>"));
+    assert!(!svg.contains(">sa sand</text>"));
+}
+
+#[test]
+fn open_water_is_drawn_after_the_water_lines_and_before_the_borders() {
+    let map = TileMap::parse(
+        "pa pa pa pa pa\n pa di di se se\npa pa pa pa se\n pa pa cn pa se\npa pa pa pa pa\n",
+    )
+    .unwrap();
+    let svg = Layout::new(&map, 2).svg(View::Top);
+    // Water lines are stroked in the water colour; the sea is a region filled with its own.
+    let last_line = svg.rfind("stroke=\"#8fb0ad\"").expect("a water line");
+    let first_sea = svg.find("fill=\"#7fa6a8\"").expect("the sea");
+    assert!(
+        last_line < first_sea,
+        "the sea covers the ends of the lines"
+    );
+    let first_border = svg
+        .find("stroke-width=\"0.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"")
+        .unwrap();
+    assert!(first_sea < first_border);
+}
+
+#[test]
+fn dikes_are_drawn_under_the_water_lines_with_a_crest() {
+    let map = TileMap::parse("pa dk dk pa\n pa pa di pa\n").unwrap();
+    let svg = Layout::new(&map, 2).svg(View::Top);
+    let body = svg
+        .find("stroke=\"#8f9a4c\" stroke-width=\"4.00\"")
+        .expect("a dike body");
+    let crest = svg
+        .find("stroke=\"#c3c670\" stroke-width=\"2.00\"")
+        .expect("a dike crest");
+    let water = svg.find("stroke=\"#8fb0ad\"").expect("a ditch");
+    assert!(body < crest && crest < water);
+}
+
+#[test]
+fn the_size_is_six_pixels_to_the_metre_and_numbers_have_two_decimals() {
+    let svg = Layout::new(&TileMap::parse("pa\n").unwrap(), 1).svg(View::Top);
+    let header = svg.lines().next().unwrap();
+    let attribute = |name: &str| -> f64 {
+        let start = header.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+        header[start..start + header[start..].find('"').unwrap()]
+            .split(' ')
+            .next_back()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let view_box = header
+        .split("viewBox=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let parts: Vec<f64> = view_box
+        .split(' ')
+        .map(|part| part.parse().unwrap())
+        .collect();
+    assert!((attribute("width") - parts[2] * 6.0).abs() < 0.05);
+    assert!((attribute("height") - parts[3] * 6.0).abs() < 0.05);
+    // One hex is 29.44 m across the flats and 34 m across the corners, the
+    // margin is 6 m on each side and the legend's column is 48 m.
+    assert!((parts[2] - (29.44 + 12.0 + 48.0)).abs() < 0.01);
+    assert!(!svg.contains("-0.00"));
+}
+
+#[test]
+fn a_map_of_one_kind_has_no_borders_in_its_legend() {
+    let svg = Layout::new(&TileMap::parse("pa pa\n").unwrap(), 1).svg(View::Top);
+    assert!(svg.contains(">pa pasture</text>"));
+    for border in [
+        "fence", "hedge", "verge", "scrub", "reeds", "alders", "peat", "beach", "mud", "dike",
+    ] {
+        assert!(!svg.contains(&format!(">{border}</text>")), "{border}");
+    }
+}
+
+#[test]
+fn a_bridge_is_as_long_as_the_water_it_spans_and_two_and_a_half_metres_more() {
+    let map = TileMap::parse("pa pa cn pa pa\n pa pa cn pa pa\npa pa cn pa pa\n pa pa cn pa pa\n")
+        .unwrap();
+    let svg = Layout::new(&map, 3).svg(View::Top);
+    assert!(
+        svg.contains("width=\"10.50\" height=\"2.20\""),
+        "a bridge over 8 m of canal"
+    );
+}
+
+#[test]
+fn a_lane_is_a_pale_track_under_the_water_lines_and_its_willows_are_small_grey_green_crowns() {
+    let map = TileMap::parse("pa wi wi wi wi pa\n pa pa pa di di pa\n").unwrap();
+    let svg = Layout::new(&map, 2).svg(View::Top);
+    let lane = svg
+        .find(&format!("stroke=\"{LANE_FILL}\" stroke-width=\"2.50\""))
+        .expect("a lane");
+    let water = svg.find("stroke=\"#8fb0ad\"").expect("a ditch");
+    assert!(lane < water);
+    let crown = format!(
+        "r=\"1.80\" fill=\"{ROW_TREE_FILL}\" fill-opacity=\"0.85\" stroke=\"{ROW_TREE_EDGE}\""
+    );
+    assert!(svg.matches(&crown).count() >= 6, "willows beside the lane");
+    // The legend lists the kind like the others.
+    assert!(svg.contains(">wi willows</text>"));
+    // Grey-green, not the green of a wood's trees.
+    assert_ne!(ROW_TREE_FILL, TREE_FILL);
+}
+
+/// How bright a colour is, 0 to 255, from its `#rrggbb` form.
+fn brightness(colour: &str) -> f64 {
+    let channel = |from: usize| f64::from(u8::from_str_radix(&colour[from..from + 2], 16).unwrap());
+    0.299 * channel(1) + 0.587 * channel(3) + 0.114 * channel(5)
+}
+
+#[test]
+fn the_core_trees_of_a_wood_are_clearly_darker_than_plain_ones_with_an_outline_darker_still() {
+    // Dark enough to tell a core from the rest, light enough that a crown
+    // is still told from the next by its outline.
+    let plain = brightness(TREE_FILL);
+    let core = brightness(TREE_CORE_FILL);
+    let outline = brightness(TREE_CORE_EDGE);
+    assert!(plain - core > 15.0, "plain {plain}, core {core}");
+    assert!(core > 70.0, "core {core}");
+    assert!(core - outline > 30.0, "core {core}, outline {outline}");
+    // A wood of nineteen hexes has a core, and it is drawn so.
+    let map = TileMap::parse(
+        "wo wo wo wo wo\n wo wo wo wo wo\nwo wo wo wo wo\n wo wo wo wo wo\nwo wo wo wo wo\n",
+    )
+    .unwrap();
+    let svg = Layout::new(&map, 1).svg(View::Top);
+    let core_crown =
+        format!("fill=\"{TREE_CORE_FILL}\" fill-opacity=\"0.85\" stroke=\"{TREE_CORE_EDGE}\"");
+    assert!(svg.matches(&core_crown).count() > 20);
+}
+
+/// The 61 hexes of the biggest map the demos draw: every ground, the water and
+/// the lines. It was arranged from one seed (`pasture=8,crop=5,wood=7,heath=6,
+/// sand=5,bog=4,marsh=5,lake=4,sea=5,stream=3,ditch=3,dike=3,pond=1,orchard=2`,
+/// seed 5) by the arranging that grew every kind one hex at a time, and is kept as
+/// text so that no change to the arranging moves what the drawing tests hold.
+pub(super) fn the_big_pick() -> TileMap {
+    TileMap::parse(
+        ".. .. pa wo wo wo wo .. ..\n .. pa cr wo di he he .. ..\n.. pa pa cr di po dk dk ..\n cr pa sa di la la pa dk ..\ncr sa sa sa la la he he he\n cr sa bo bo se se he st ..\n.. or bo bo ma se se st ..\n .. or pa ma ma se st .. ..\n.. .. pa ma ma wo wo .. ..\n",
+    )
+    .unwrap()
+}
+
+/// The shading paths of a document: the d of every path filled with an overlay.
+fn shading_paths(svg: &str) -> Vec<&str> {
+    let overlays = [SHADE_LIGHT, SHADE_DARK, WATER_TINT];
+    svg.lines()
+        .filter(|line| {
+            overlays
+                .iter()
+                .any(|fill| line.contains(&format!("fill=\"{fill}\" fill-opacity=")))
+        })
+        .collect()
+}
+
+#[test]
+fn a_flat_map_has_no_shading_element_and_the_big_pick_has_a_few_paths_of_a_few_thousand_strips() {
+    let flat = Layout::new(
+        &TileMap::parse("pa pa pa\n pa pa pa\npa pa pa\n").unwrap(),
+        1,
+    );
+    assert!(shading_paths(&flat.svg(View::Top)).is_empty());
+    let svg = Layout::new(&the_big_pick(), 5).svg(View::Top);
+    let paths = shading_paths(&svg);
+    // At most twelve steps of two tones on land, five of water in two layers.
+    assert!((10..=40).contains(&paths.len()), "{}", paths.len());
+    // Measured: 5 981 strips in 28 paths and 528 107 bytes for the whole drawing,
+    // of which the shading is 195 000. Before the finer steps and the smoothed
+    // slope it was 5 058 strips in 20 paths and 488 262 bytes (164 000). The
+    // bounds leave a tenth for what a change of seed does.
+    let strips: usize = paths.iter().map(|line| line.matches('M').count()).sum();
+    assert!((4000..6600).contains(&strips), "{strips} strips");
+    assert!(svg.len() < 580_000, "{} bytes", svg.len());
+}
+
+#[test]
+fn shading_lies_over_the_regions_and_under_the_contours_and_the_water_tint_over_the_open_water() {
+    // A dike and a lake: the land is shaded on the dike's slopes and the lake is tinted.
+    let map = TileMap::parse(
+        "pa pa pa pa pa\n pa dk dk dk pa\npa pa la la pa\n pa pa la la pa\npa pa pa pa pa\n",
+    )
+    .unwrap();
+    let svg = Layout::new(&map, 3).svg(View::Top);
+    let position = |needle: &str| svg.find(needle).unwrap_or_else(|| panic!("no {needle}"));
+    let land = position("fill-rule=\"evenodd\"");
+    let light = position(&format!("fill=\"{SHADE_LIGHT}\" fill-opacity="));
+    let dark = position(&format!("fill=\"{SHADE_DARK}\" fill-opacity="));
+    let land_contours = position("stroke=\"#7a5a3a\" stroke-width=\"0.12\"");
+    assert!(land < light && land < dark);
+    assert!(light < land_contours && dark < land_contours);
+    // The tint is after the lake's region, which is filled with the lake's colour
+    // and drawn after the land, and before the contours below the water.
+    let lake = position("fill=\"#8fb0ad\" fill-rule=\"evenodd\"");
+    let tint = position(&format!("fill=\"{WATER_TINT}\" fill-opacity="));
+    let below_water = position("stroke=\"#e4f0ef\"");
+    assert!(lake < tint && tint < below_water);
+    // No overlay of land is more opaque than the cap, 0.30, and the dike's dark
+    // bank is well into the range (it is not the last step: a dune's lee is).
+    assert!(!svg.contains("fill-opacity=\"0.33\"") && !svg.contains("fill-opacity=\"0.35\""));
+    assert!(svg.contains(&format!("fill=\"{SHADE_DARK}\" fill-opacity=\"0.2")));
+    // Shading has no entry in the legend.
+    assert!(!svg.to_lowercase().contains("shad"));
+}
+
+#[test]
+fn a_short_beach_where_a_canal_runs_into_the_sea_is_a_ribbon_with_no_square_end() {
+    let map = TileMap::parse(
+        "sa sa sa sa sa sa\n sa sa sa cn cn se\npa pa pa pa pa se\n pa pa pa pa se se\n",
+    )
+    .unwrap();
+    let svg = Layout::new(&map, 1).svg(View::Top);
+    // The beach and the sea dike are filled outlines that come to a point, and the
+    // only stroke of a beach is the little sample in the legend.
+    assert!(svg.contains("fill=\"#f3ead0\"/>"));
+    assert!(svg.contains("fill=\"#8f9a4c\"/>"));
+    assert!(!svg.contains("stroke=\"#f3ead0\" stroke-width=\"3.00\""));
+    assert!(!svg.contains("stroke=\"#8f9a4c\" stroke-width=\"5.00\""));
+    assert!(svg.contains("stroke=\"#f3ead0\" stroke-width=\"1.60\""));
+}
+
+/// FNV-1a over the bytes of a drawing: a fingerprint that tells a changed byte.
+fn fingerprint(svg: &str) -> u64 {
+    svg.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// The demo maps that the top view must keep drawing byte for byte: the two
+/// maps of `art/map/tiles` (seed 1, the command's default) and the big pick.
+fn the_demo_maps() -> [(&'static str, TileMap, u64); 3] {
+    let ditch = TileMap::parse(
+        "pa pa pa pa pa wo wo\n pa pa pa pa pa la wo\ndi di di di di la la\n cr cr cr cr cr la he\ncr cr cr cr cr he he\n",
+    )
+    .unwrap();
+    let lake = TileMap::parse(
+        "wo wo wo wo wo\n wo wo la pa pa\npa st la la cr\n he he pa cr cr\nhe he he cr cr\n",
+    )
+    .unwrap();
+    [
+        ("ditch between fields", ditch, 1),
+        ("lake, wood and heath", lake, 1),
+        ("the big pick", the_big_pick(), 5),
+    ]
+}
+
+#[test]
+fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_byte() {
+    // Fingerprints of the drawings as the drawing of height left them. They
+    // were taken again, once and on purpose, when height was drawn properly:
+    // the contour interval follows the map, the index lines are heavy and
+    // numbered, the innermost rings have ticks and the tops of hills spot
+    // heights, the shading reads the slope of nine cells in twelve steps with
+    // a blur of half a metre, and the legend says what the contours are; and
+    // once more when low rises and dips were made to show: half-way lines on
+    // gentle ground, ticks on lines the rim cuts and none on a bank or a
+    // shore, spot heights that stand out of their surroundings, numbers that
+    // keep clear of the path and of crowns, and an index line that is
+    // `i % 4 == 0 && i != 0` (the ditch map lost its "2.3" spot height; the
+    // lake map lost the ticks round its shore). Before that they were the drawings of milestone 1 (shading and water
+    // depth), and the big pick's was taken again when the pools of a bog moved
+    // to the middle of it and had to lie level. They were taken again once more
+    // when the flow of the water was drawn: the chevrons along every water line
+    // and one legend line for them (the scale bar under it moves down a line),
+    // and nothing else changed: the ditch map's old drawing, less the chevrons
+    // and the legend line, is the new one but for that move.
+    let drawn = [
+        (0x8108_828b_a3de_ebea, 138_310),
+        (0xb3bc_fe5f_8d30_b1bb, 147_406),
+        (0x462f_4256_557a_3596, 532_038),
+    ];
+    for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
+        let svg = Layout::new(&map, seed).svg(View::Top);
+        assert_eq!((fingerprint(&svg), svg.len()), (expected, length), "{name}");
+    }
+}
+
+// The tilted view.
+
+/// The paths that are the cut faces: they alone have this thin edge.
+fn cut_face_paths(svg: &str) -> Vec<&str> {
+    svg.lines()
+        .filter(|line| line.contains("stroke-width=\"0.10\" stroke-linejoin=\"round\""))
+        .collect()
+}
+
+fn paths_filled(svg: &str, colour: &str) -> usize {
+    cut_face_paths(svg)
+        .into_iter()
+        .filter(|line| line.contains(&format!("fill=\"{colour}\"")))
+        .count()
+}
+
+/// The view box as `[left, top, width, height]`.
+fn view_box(svg: &str) -> [f64; 4] {
+    let parts: Vec<f64> = svg
+        .split("viewBox=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .split(' ')
+        .map(|part| part.parse().unwrap())
+        .collect();
+    [parts[0], parts[1], parts[2], parts[3]]
+}
+
+/// How many rim edges of the layout look south and how many look north.
+fn rim_edges_facing(layout: &Layout) -> (usize, usize) {
+    let present: Vec<_> = layout.hexes.iter().map(|(hex, _)| *hex).collect();
+    let (mut south, mut north) = (0, 0);
+    for hex in &present {
+        let corners = hex.corner_points();
+        for direction in 0..6 {
+            if present.contains(&hex.neighbour(direction)) {
+                continue;
+            }
+            let outward = (corners[direction] + corners[(direction + 1) % 6]) * 0.5 - hex.centre();
+            if outward.y < -1e-9 {
+                south += 1;
+            } else if outward.y > 1e-9 {
+                north += 1;
+            }
+        }
+    }
+    (south, north)
+}
+
+#[test]
+fn the_cut_faces_are_on_the_south_facing_rim_edges_only_and_the_top_view_has_none() {
+    for (map, seed) in [(the_big_pick(), 5), (mixed_map(), 7), (full_map(), 3)] {
+        let layout = Layout::new(&map, seed);
+        let (south, north) = rim_edges_facing(&layout);
+        assert!(south > 0 && north > 0, "a rim looks both ways");
+        let tilted = layout.svg(View::Tilted);
+        // Each south-facing edge has its soil and its darker lowest part, and a
+        // north-facing one has nothing: the count would be higher.
+        assert_eq!(paths_filled(&tilted, SOIL), south);
+        assert_eq!(paths_filled(&tilted, SOIL_DEEP), south);
+        assert!(cut_face_paths(&layout.svg(View::Top)).is_empty());
+        // They are the first things drawn in the flipped group, before any ground.
+        let group = tilted.find("scale(1,-1)").unwrap();
+        let last_face = tilted.rfind("stroke-width=\"0.10\"").unwrap();
+        let first_ground = tilted.find("fill-rule=\"evenodd\"").unwrap();
+        assert!(group < last_face && last_face < first_ground);
+    }
+}
+
+#[test]
+fn the_face_under_a_lake_at_the_rim_has_a_water_part_and_a_soil_part() {
+    let lake = rules(TileKind::Lake).fill;
+    let found = (0..40).any(|seed| {
+        let map = TileMap::arranged(
+            &crate::Picks::new(&[(TileKind::Lake, 3), (TileKind::Pasture, 4)]),
+            seed,
+        )
+        .unwrap();
+        let svg = Layout::new(&map, 1).svg(View::Tilted);
+        paths_filled(&svg, lake) > 0 && paths_filled(&svg, SOIL) > 0
+    });
+    assert!(found, "no arrangement had a lake on the southern rim");
+    // Where there is a lake on the rim the water is drawn over the soil, so the
+    // water's path comes after the soil's, in the same face.
+    let map = TileMap::arranged(
+        &crate::Picks::new(&[(TileKind::Lake, 3), (TileKind::Pasture, 4)]),
+        0,
+    )
+    .unwrap();
+    let svg = Layout::new(&map, 1).svg(View::Tilted);
+    let faces = cut_face_paths(&svg);
+    if let Some(water) = faces.iter().position(|line| line.contains(lake)) {
+        assert!(faces[..water].iter().any(|line| line.contains(SOIL)));
+    }
+}
+
+#[test]
+fn a_tilted_view_is_deterministic_differs_from_the_top_and_has_no_nan() {
+    for (map, seed) in [(mixed_map(), 7), (full_map(), 4), (the_big_pick(), 5)] {
+        let first = Layout::new(&map, seed).svg(View::Tilted);
+        assert_eq!(first, Layout::new(&map, seed).svg(View::Tilted));
+        assert_ne!(first, Layout::new(&map, seed).svg(View::Top));
+        assert_ne!(first, Layout::new(&map, seed + 1).svg(View::Tilted));
+        assert!(!first.contains("NaN") && !first.contains("inf") && !first.contains("-0.00"));
+    }
+}
+
+#[test]
+fn tilted_trees_come_north_to_south_each_with_its_shadow_where_its_ground_puts_it() {
+    let layout = Layout::new(&the_big_pick(), 5);
+    let svg = layout.svg(View::Tilted);
+    let shadows: Vec<(f64, f64)> = svg
+        .lines()
+        .filter(|line| line.starts_with("<ellipse") && line.contains(&format!("fill=\"{SHADOW}\"")))
+        .map(|line| {
+            let value = |name: &str| -> f64 {
+                let start = line.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+                line[start..start + line[start..].find('"').unwrap()]
+                    .parse()
+                    .unwrap()
+            };
+            (value("cx"), value("cy"))
+        })
+        .collect();
+    assert!(shadows.len() > 100);
+    let drawing = super::drawing::Drawing::new(&layout, View::Tilted);
+    let mut trees: Vec<_> = layout.trees.iter().collect();
+    trees.sort_by(|first, second| {
+        second
+            .point
+            .y
+            .total_cmp(&first.point.y)
+            .then(first.point.x.total_cmp(&second.point.x))
+    });
+    // A tree whose shadow's middle is off the map has none; see `height_tests`.
+    let trees: Vec<_> = trees
+        .into_iter()
+        .filter(|tree| {
+            let middle = tree.point + crate::point::Point::new(1.0, -1.0) * (0.35 * tree.radius);
+            layout.surface.ground(middle).is_some()
+        })
+        .collect();
+    assert_eq!(shadows.len(), trees.len());
+    for (tree, (x, y)) in trees.iter().zip(&shadows) {
+        let expected = drawing
+            .on_ground(tree.point + crate::point::Point::new(1.0, -1.0) * (0.35 * tree.radius));
+        assert!((expected.x - x).abs() < 0.006 && (expected.y - y).abs() < 0.006);
+    }
+}
+
+#[test]
+fn the_view_box_holds_the_tallest_tree_and_the_bottom_of_the_cut_faces() {
+    for (map, seed) in [(the_big_pick(), 5), (full_map(), 4), (mixed_map(), 7)] {
+        let layout = Layout::new(&map, seed);
+        let svg = layout.svg(View::Tilted);
+        let [_, top, _, height] = view_box(&svg);
+        // The group is flipped: the page's y is the north-up y negated.
+        let (north, south) = (-top, -(top + height));
+        let drawing = super::drawing::Drawing::new(&layout, View::Tilted);
+        let tallest = layout
+            .trees
+            .iter()
+            .map(|tree| {
+                let ground = drawing.ground_height(tree.point);
+                drawing.at(tree.point, ground + tree.height - tree.radius).y + tree.radius
+            })
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(tallest <= north, "{tallest} is above {north}");
+        let base = layout.relief().lowest - 1.5;
+        let (low, _) = layout.bounds;
+        let bottom = View::Tilted.project(low, base).y;
+        assert!(bottom >= south, "{bottom} is under {south}");
+    }
+}
+
+#[test]
+fn a_hedge_is_drawn_twice_or_more_tilted_the_ground_and_the_lifted_one_and_once_from_above() {
+    let hedge = "stroke-width=\"2.20\"";
+    let found = (0..30).find_map(|seed| {
+        let map = TileMap::arranged(
+            &crate::Picks::new(&[(TileKind::Pasture, 4), (TileKind::Wood, 4)]),
+            seed,
+        )
+        .unwrap();
+        let layout = Layout::new(&map, 1);
+        let top = layout.svg(View::Top).matches(hedge).count();
+        (top > 0).then(|| (top, layout.svg(View::Tilted).matches(hedge).count()))
+    });
+    let (top, tilted) = found.expect("no arrangement had a hedge");
+    assert!(tilted >= 2 * top, "{top} from above, {tilted} tilted");
+}
+
+#[test]
+fn the_scale_bar_says_east_west_only_when_tilted_and_a_long_label_goes_under_the_bar() {
+    let map = mixed_map();
+    let layout = Layout::new(&map, 7);
+    let top = layout.svg(View::Top);
+    let tilted = layout.svg(View::Tilted);
+    assert!(top.contains(">30 m</text>") && !top.contains("east–west"));
+    assert!(tilted.contains(">30 m east–west</text>"));
+    // Under the bar, at the bar's own left, not beside it.
+    let text_x = |svg: &str, label: &str| -> f64 {
+        let line = svg.lines().find(|line| line.contains(label)).unwrap();
+        let start = line.find("x=\"").unwrap() + 3;
+        line[start..start + line[start..].find('"').unwrap()]
+            .parse()
+            .unwrap()
+    };
+    let left = view_box(&tilted)[0];
+    assert!((text_x(&tilted, "east–west") - (left + 6.0)).abs() < 0.01);
+    assert!((text_x(&top, ">30 m<") - (view_box(&top)[0] + 6.0 + 31.5)).abs() < 0.01);
+}

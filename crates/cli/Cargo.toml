@@ -16,6 +16,8 @@ atrium-core = { path = "../core" }
 atrium-session = { path = "../session" }
 # `receivers`: the AirPlay and Cast receivers on the network.
 atrium-stream = { path = "../stream" }
+# `tiles`: a hex map of tile kinds drawn as an SVG outline.
+atrium-tiles = { path = "../tiles" }
 # MIT OR Apache-2.0: `play --receiver` ends its stream on Ctrl+C, so the
 # receiver is told goodbye.
 ctrlc = "3"

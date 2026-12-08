@@ -1,0 +1,6 @@
+[package]
+name = "atrium-tiles"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Tiles: a hex map where each tile only has a kind, turned into a layout of merged regions, borders, water, a path and trees, drawn as an SVG outline"

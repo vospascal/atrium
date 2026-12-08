@@ -1,0 +1,55 @@
+//! Tiles: a hex map where each tile only has a kind (pasture, wood, lake, sea,
+//! ditch, dike, ...), turned into a layout: merged regions with organic
+//! outlines, what stands on the border where two kinds meet, lines of water,
+//! raised ground and planted lanes that run through the tiles, tidal creeks in marshes, one
+//! walking path with bridges and gates, and trees, pools and reeds, and a height
+//! over all of it. The layout is drawn as a vector outline, from above or tilted,
+//! and made into a 3D model, written as a glTF binary (`Layout::glb`).
+//!
+//! No audio, no engine type, no Blender (the file opens in it, the crate does not know
+//! it) and no dependency. A layout is a pure function of a map
+//! and a seed: the same input gives the same bytes. See `README.md` beside
+//! this crate for the model and the decisions in it.
+
+mod api;
+mod arrange;
+mod glb;
+mod hex;
+mod kinds;
+mod layout;
+mod lift;
+mod meet;
+mod model;
+mod point;
+mod random;
+mod svg;
+
+pub use api::{PatchSize, Picks, TileMap};
+pub use kinds::TileKind;
+pub use layout::Layout;
+pub use svg::View;
+
+use std::fmt;
+
+/// Why a map could not be read or arranged. A message from reading a text
+/// says on which line and column.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TilesError {
+    message: String,
+}
+
+impl TilesError {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for TilesError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for TilesError {}

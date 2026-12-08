@@ -1,0 +1,936 @@
+//! Shading: what the height looks like from above. A layer over the regions
+//! and their patterns, under the contours, the borders, the lines, the path
+//! and the trees.
+//!
+//! The height is read from the 1 m grid the relief takes (`Relief::samples`),
+//! one square of the grid at a time, a *cell*:
+//!
+//! - On land the slope of a cell is not the slope of its four corners alone:
+//!   it is the mean of the slopes of the nine cells round it, the middle one
+//!   counted most (`smoothed_slope`), so that one rough cell does not make a
+//!   block of its own. That gives the surface normal. The light comes from the
+//!   north-west, 45 degrees above the horizon. A cell that faces it more than
+//!   flat ground does is overlaid with white, one that faces away with black,
+//!   flat ground with nothing. The strength grows from nothing at
+//!   `DEAD_BRIGHTNESS` to all of it at `FULL_SHADE`, and is cut into
+//!   `LAND_STEPS` steps each way, at most `MAX_LAND_OPACITY`: so many that
+//!   the jump from one tone to the next is too small to see as an edge, and
+//!   few enough that on a smooth hill no two neighbouring cells are more
+//!   than one step apart.
+//! - On open water and in ponds the cell is overlaid with a dark tint that
+//!   grows with how far the bed is below the water, from nothing at the shore
+//!   to `MAX_WATER_OPACITY` at the deepest bed that kind has (its rules). The
+//!   water lines are too narrow for cells and have none.
+//!
+//! Neighbouring cells of one row with the same overlay are one strip, and all
+//! the strips of one overlay are one path, so a hillside is a few hundred bytes
+//! of path data and a flat field none at all. A cell that the rim of the map
+//! cuts is cut to the map, hex by hex, the way the contours are cut to it.
+//!
+//! Each layer is blurred by half a metre (`SOFTEN`) and clipped to the map, so
+//! that the corners of the 1 m strips do not show as stairs along a slope or a
+//! shore and nothing of a layer reaches over the rim.
+//!
+//! What a cell is, and how strong, is decided by `hill_overlay` and
+//! `water_overlay`, which read numbers and nothing else.
+
+use crate::kinds::{rules, Role};
+use crate::layout::{Layout, Pool, Samples};
+use crate::point::Point;
+
+use super::drawing::Drawing;
+use super::format::{number, polygon_data};
+use super::palette::{SHADE_DARK, SHADE_LIGHT, WATER_TINT};
+
+/// How many steps of strength the shading of land has, each way, and the tint
+/// of water. A land step is `MAX_LAND_OPACITY / LAND_STEPS`, 0.025, which is
+/// three levels of grey over a mid tone; the tint of water was five steps
+/// and still is, a lake being a smooth bed that shows no squares.
+const LAND_STEPS: u8 = 12;
+const WATER_STEPS: u8 = 5;
+/// The most opaque an overlay of land is, and of water.
+const MAX_LAND_OPACITY: f64 = 0.30;
+const MAX_WATER_OPACITY: f64 = 0.25;
+/// How much brighter or darker than flat ground a surface is when it takes the
+/// last step, as a fraction of the light. 0.5 is what a slope of 0.5 m per
+/// metre facing away from the light has, so a dune's lee (0.7 at the steepest)
+/// is all of it and a dike's bank (0.4) a little over half; at the 0.25 it was
+/// calibrated to for the bank, everything over 0.17 m per metre on the dark
+/// side was the one tone and a dune was a block.
+const FULL_SHADE: f64 = 0.5;
+/// What is brighter or darker than this has a tone at all, as a fraction of
+/// the light: below it the ground is flat. The tone grows from nothing here, so
+/// that there is no edge where the shading starts.
+const DEAD_BRIGHTNESS: f64 = 0.02;
+/// The direction towards the light: from the north-west, 45 degrees above the
+/// horizon. x is east and y north.
+const LIGHT: [f64; 3] = [-0.5, 0.5, std::f64::consts::FRAC_1_SQRT_2];
+/// The standard deviation of the blur laid over the shading and the tints, in
+/// metres: half a cell, enough to take the corners off the strips and no more.
+const SOFTEN: f64 = 0.5;
+/// The identity of that blur in the document.
+const SOFTEN_ID: &str = "soften";
+/// How far from the middle of a pool a point may be and still be inside its
+/// outline: the warp moves the outline by at most 3.8 m.
+const POOL_SLACK: f64 = 6.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Tone {
+    Light,
+    Dark,
+    Deep,
+}
+
+/// A tone and how strong it is, from 1 to `STEPS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Overlay {
+    tone: Tone,
+    step: u8,
+}
+
+impl Overlay {
+    fn fill(self) -> &'static str {
+        match self.tone {
+            Tone::Light => SHADE_LIGHT,
+            Tone::Dark => SHADE_DARK,
+            Tone::Deep => WATER_TINT,
+        }
+    }
+
+    fn opacity(self) -> f64 {
+        let (most, steps) = match self.tone {
+            Tone::Light | Tone::Dark => (MAX_LAND_OPACITY, LAND_STEPS),
+            Tone::Deep => (MAX_WATER_OPACITY, WATER_STEPS),
+        };
+        f64::from(self.step) / f64::from(steps) * most
+    }
+}
+
+/// What a cell is on: land, open water, or a pond. Each is its own layer of
+/// the drawing, because the water lies over things that land does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Domain {
+    Land,
+    OpenWater,
+    Pond,
+}
+
+/// A corner of a piece and how high the ground is there, or the water over it.
+#[derive(Clone, Copy, Debug)]
+struct Corner {
+    point: Point,
+    height: f64,
+}
+
+/// A strip of cells, or a cell cut to the map: a polygon with an overlay.
+#[derive(Debug)]
+struct Piece {
+    overlay: Overlay,
+    outline: Vec<Corner>,
+}
+
+/// The shading of a layout, in its three layers.
+#[derive(Debug, Default)]
+pub(super) struct Shading {
+    land: Vec<Piece>,
+    open_water: Vec<Piece>,
+    ponds: Vec<Piece>,
+}
+
+/// What reading one cell says.
+struct Shaded {
+    domain: Domain,
+    overlay: Overlay,
+    /// Whether all four corners are inside the map.
+    whole: bool,
+}
+
+/// A run of whole cells in one row that have the same overlay.
+struct Run {
+    domain: Domain,
+    overlay: Overlay,
+    first: usize,
+    last: usize,
+}
+
+impl Shading {
+    pub(super) fn new(layout: &Layout) -> Shading {
+        let samples = &layout.relief().samples;
+        let mut shading = Shading::default();
+        for row in 0..samples.rows().saturating_sub(1) {
+            let mut run: Option<Run> = None;
+            for column in 0..samples.columns().saturating_sub(1) {
+                let Some(shaded) = shade_cell(layout, samples, column, row) else {
+                    shading.finish(run.take(), samples, row);
+                    continue;
+                };
+                if !shaded.whole {
+                    shading.finish(run.take(), samples, row);
+                    shading.cut(layout, samples, column, row, &shaded);
+                    continue;
+                }
+                match &mut run {
+                    Some(open)
+                        if open.domain == shaded.domain
+                            && open.overlay == shaded.overlay
+                            && open.last + 1 == column =>
+                    {
+                        open.last = column;
+                    }
+                    _ => {
+                        shading.finish(run.take(), samples, row);
+                        run = Some(Run {
+                            domain: shaded.domain,
+                            overlay: shaded.overlay,
+                            first: column,
+                            last: column,
+                        });
+                    }
+                }
+            }
+            shading.finish(run.take(), samples, row);
+        }
+        shading
+    }
+
+    fn pieces(&mut self, domain: Domain) -> &mut Vec<Piece> {
+        match domain {
+            Domain::Land => &mut self.land,
+            Domain::OpenWater => &mut self.open_water,
+            Domain::Pond => &mut self.ponds,
+        }
+    }
+
+    /// Ends a run: its cells are one strip. Its corners follow the ground along
+    /// both long sides, so that it lies on a slope in a view that shows height;
+    /// water is tinted at the water level.
+    fn finish(&mut self, run: Option<Run>, samples: &Samples, row: usize) {
+        let Some(run) = run else { return };
+        let corner = |column: usize, row: usize| Corner {
+            point: samples.point(column, row),
+            height: level(run.domain, samples.grown(column, row)),
+        };
+        let across = run.first..=run.last + 1;
+        let outline = across
+            .clone()
+            .map(|column| corner(column, row))
+            .chain(across.rev().map(|column| corner(column, row + 1)))
+            .collect();
+        self.pieces(run.domain).push(Piece {
+            overlay: run.overlay,
+            outline,
+        });
+    }
+
+    /// A cell that the rim cuts: what is left of it inside each hex it touches.
+    fn cut(
+        &mut self,
+        layout: &Layout,
+        samples: &Samples,
+        column: usize,
+        row: usize,
+        shaded: &Shaded,
+    ) {
+        let low = samples.point(column, row);
+        let high = samples.point(column + 1, row + 1);
+        let square = vec![
+            low,
+            Point::new(high.x, low.y),
+            high,
+            Point::new(low.x, high.y),
+        ];
+        let [low_left, low_right, high_left, high_right] = [
+            samples.grown(column, row),
+            samples.grown(column + 1, row),
+            samples.grown(column, row + 1),
+            samples.grown(column + 1, row + 1),
+        ];
+        // The height in the cell is bilinear in its corners.
+        let height_at = |point: Point| {
+            let (across, up) = (
+                ((point.x - low.x) / (high.x - low.x)).clamp(0.0, 1.0),
+                ((point.y - low.y) / (high.y - low.y)).clamp(0.0, 1.0),
+            );
+            let below = low_left + (low_right - low_left) * across;
+            let above = high_left + (high_right - high_left) * across;
+            level(shaded.domain, below + (above - below) * up)
+        };
+        for (hex, _) in &layout.hexes {
+            let outline = clip_to_convex(&square, &hex.corner_points());
+            if outline.len() >= 3 {
+                self.pieces(shaded.domain).push(Piece {
+                    overlay: shaded.overlay,
+                    outline: outline
+                        .into_iter()
+                        .map(|point| Corner {
+                            point,
+                            height: height_at(point),
+                        })
+                        .collect(),
+                });
+            }
+        }
+    }
+
+    /// The step a land cell is shaded with, as a signed number: positive where
+    /// it is light, negative where it is dark, 0 where it has no tone (flat
+    /// ground, or not land). The tests read a hill cell by cell with it.
+    #[cfg(test)]
+    pub(super) fn step_of_cell(
+        layout: &Layout,
+        samples: &Samples,
+        column: usize,
+        row: usize,
+    ) -> i32 {
+        match shade_cell(layout, samples, column, row) {
+            Some(Shaded {
+                domain: Domain::Land,
+                overlay,
+                ..
+            }) => match overlay.tone {
+                Tone::Light => i32::from(overlay.step),
+                Tone::Dark | Tone::Deep => -i32::from(overlay.step),
+            },
+            _ => 0,
+        }
+    }
+
+    /// The shading of the land, to lie over the land regions.
+    pub(super) fn land(&self, drawing: &Drawing) -> String {
+        softened(&self.land, drawing)
+    }
+
+    /// The tint of the open water, to lie over its regions.
+    pub(super) fn open_water(&self, drawing: &Drawing) -> String {
+        softened(&self.open_water, drawing)
+    }
+
+    /// The tint of the ponds, to lie over their fills.
+    pub(super) fn ponds(&self, drawing: &Drawing) -> String {
+        softened(&self.ponds, drawing)
+    }
+
+    /// The definition of the blur the layers use, or nothing when there is
+    /// nothing to blur.
+    pub(super) fn definitions(&self) -> String {
+        if self.land.is_empty() && self.open_water.is_empty() && self.ponds.is_empty() {
+            return String::new();
+        }
+        format!(
+            "<filter id=\"{SOFTEN_ID}\"><feGaussianBlur stdDeviation=\"{}\"/></filter>\n",
+            number(SOFTEN)
+        )
+    }
+}
+
+/// The pieces of a layer as paths, in a group that is blurred by `SOFTEN` and
+/// then clipped to the map, so that the 1 m cells do not show as steps and
+/// nothing of the layer reaches over the rim. Nothing for no pieces.
+fn softened(pieces: &[Piece], drawing: &Drawing) -> String {
+    if pieces.is_empty() {
+        return String::new();
+    }
+    format!(
+        "<g filter=\"url(#{SOFTEN_ID})\"{}>\n{}</g>\n",
+        drawing.clipped_to_map(),
+        paths(pieces, drawing)
+    )
+}
+
+/// How high a corner of the shading lies: on the ground for land, at the water
+/// level for water, whatever the ground under it does.
+fn level(domain: Domain, ground: f64) -> f64 {
+    match domain {
+        Domain::Land => ground,
+        Domain::OpenWater | Domain::Pond => 0.0,
+    }
+}
+
+/// What the cell with its lower-left corner at (`column`, `row`) is shaded
+/// with, or `None` when it is outside the map or has nothing to show.
+fn shade_cell(layout: &Layout, samples: &Samples, column: usize, row: usize) -> Option<Shaded> {
+    let heights = [
+        samples.grown(column, row),
+        samples.grown(column + 1, row),
+        samples.grown(column, row + 1),
+        samples.grown(column + 1, row + 1),
+    ];
+    if heights.iter().any(|height| height.is_nan()) {
+        return None;
+    }
+    let corners = [
+        (column, row),
+        (column + 1, row),
+        (column, row + 1),
+        (column + 1, row + 1),
+    ];
+    let inside = corners.map(|(across, up)| samples.is_inside(across, up));
+    let low = samples.point(column, row);
+    let high = samples.point(column + 1, row + 1);
+    // What the cell is on is read at its middle, or at a corner inside the map
+    // when the rim cuts the middle off.
+    let middle = (low + high) * 0.5;
+    let (anchor, ground) = std::iter::once(middle)
+        .chain(
+            corners
+                .iter()
+                .zip(inside)
+                .filter(|(_, inside)| *inside)
+                .map(|((across, up), _)| samples.point(*across, *up)),
+        )
+        .find_map(|point| layout.surface.ground(point).map(|ground| (point, ground)))?;
+
+    let pond = layout.ponds.iter().find(|pond| contains(pond, anchor));
+    let (domain, overlay) = if let Some(pond) = pond {
+        let Role::Pool(basin) = rules(pond.source).role else {
+            return None;
+        };
+        (
+            Domain::Pond,
+            water_overlay(depth_of(&heights), basin.depth)?,
+        )
+    } else {
+        match rules(ground).role {
+            Role::Ground(_) => {
+                if layout.pools.iter().any(|pool| contains(pool, anchor)) {
+                    return None;
+                }
+                (
+                    Domain::Land,
+                    hill_overlay(smoothed_slope(samples, column, row))?,
+                )
+            }
+            Role::OpenWater(bed) => (
+                Domain::OpenWater,
+                water_overlay(depth_of(&heights), bed.deepest)?,
+            ),
+            // A region's ground is land or open water.
+            Role::Pool(_) | Role::Line(_) => return None,
+        }
+    };
+    Some(Shaded {
+        domain,
+        overlay,
+        whole: inside.iter().all(|inside| *inside),
+    })
+}
+
+/// Whether `point` is inside the outline of `pool`.
+fn contains(pool: &Pool, point: Point) -> bool {
+    point.distance(pool.centre) <= pool.radius + POOL_SLACK
+        && point.inside(std::slice::from_ref(&pool.outline))
+}
+
+/// How far below the water the bed of a cell is, in metres: the mean of its
+/// corners, or 0 on dry ground.
+fn depth_of(heights: &[f64; 4]) -> f64 {
+    (-heights.iter().sum::<f64>() / 4.0).max(0.0)
+}
+
+/// The step of a brightness (how far from flat ground it is, either way):
+/// nothing up to `DEAD_BRIGHTNESS`, then rounded to the nearest of `LAND_STEPS`,
+/// the last at `FULL_SHADE` and beyond.
+fn quantise(brightness: f64) -> u8 {
+    let strength = (brightness.abs() - DEAD_BRIGHTNESS) / (FULL_SHADE - DEAD_BRIGHTNESS);
+    (strength.clamp(0.0, 1.0) * f64::from(LAND_STEPS)).round() as u8
+}
+
+/// How steep a surface is: how much it rises per metre going east and going north.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Slope {
+    across: f64,
+    up: f64,
+}
+
+/// The slope of a cell of side `side` that has `heights` at its corners, in
+/// the order lower-left, lower-right, upper-left, upper-right.
+fn slope_of(heights: &[f64; 4], side: f64) -> Slope {
+    let [low_left, low_right, high_left, high_right] = *heights;
+    Slope {
+        across: ((low_right + high_right) - (low_left + high_left)) / (2.0 * side),
+        up: ((high_left + high_right) - (low_left + low_right)) / (2.0 * side),
+    }
+}
+
+/// The weights of the nine cells round a cell, in rows from the south: the
+/// middle one counts four times a corner, the sides twice.
+const STENCIL: [[f64; 3]; 3] = [[1.0, 2.0, 1.0], [2.0, 4.0, 2.0], [1.0, 2.0, 1.0]];
+
+/// The slope at a cell as the weighted mean of the slopes of the cell and the
+/// eight round it. A cell whose neighbours are off the grid or outside the map
+/// counts the cell's own slope for them.
+fn smoothed_slope(samples: &Samples, column: usize, row: usize) -> Slope {
+    let own = |across: usize, up: usize| -> Option<[f64; 4]> {
+        let heights = [
+            samples.grown(across, up),
+            samples.grown(across + 1, up),
+            samples.grown(across, up + 1),
+            samples.grown(across + 1, up + 1),
+        ];
+        heights
+            .iter()
+            .all(|height| !height.is_nan())
+            .then_some(heights)
+    };
+    let side = samples.point(column + 1, row).x - samples.point(column, row).x;
+    let middle = own(column, row).map_or(
+        Slope {
+            across: 0.0,
+            up: 0.0,
+        },
+        |heights| slope_of(&heights, side),
+    );
+    let (mut across, mut up, mut total) = (0.0, 0.0, 0.0);
+    for (step_up, weights) in STENCIL.iter().enumerate() {
+        for (step_across, weight) in weights.iter().enumerate() {
+            let neighbour = (
+                (column + step_across).checked_sub(1),
+                (row + step_up).checked_sub(1),
+            );
+            let slope = match neighbour {
+                (Some(neighbour_column), Some(neighbour_row))
+                    if neighbour_column + 1 < samples.columns()
+                        && neighbour_row + 1 < samples.rows() =>
+                {
+                    own(neighbour_column, neighbour_row)
+                        .map_or(middle, |heights| slope_of(&heights, side))
+                }
+                _ => middle,
+            };
+            across += weight * slope.across;
+            up += weight * slope.up;
+            total += weight;
+        }
+    }
+    Slope {
+        across: across / total,
+        up: up / total,
+    }
+}
+
+/// How much brighter than flat ground a surface of this slope is. Positive
+/// when it faces the light more than flat ground does.
+fn brightness(slope: Slope) -> f64 {
+    let normal_length = (1.0 + slope.across * slope.across + slope.up * slope.up).sqrt();
+    (-slope.across * LIGHT[0] - slope.up * LIGHT[1] + LIGHT[2]) / normal_length - LIGHT[2]
+}
+
+/// The overlay of a land cell, or `None` when it is flat enough to have none.
+fn hill_overlay(slope: Slope) -> Option<Overlay> {
+    let brightness = brightness(slope);
+    let step = quantise(brightness);
+    (step > 0).then_some(Overlay {
+        tone: if brightness > 0.0 {
+            Tone::Light
+        } else {
+            Tone::Dark
+        },
+        step,
+    })
+}
+
+/// The overlay of a cell of water whose bed is `depth` below it, where the
+/// deepest bed of its kind is `deepest`: a step for each fifth of the way down.
+fn water_overlay(depth: f64, deepest: f64) -> Option<Overlay> {
+    // Rounded and not cut off like the land's, so that the deepest bed has the
+    // last step and not the one before it: a cell is the mean of four corners
+    // and is never quite as deep as the deepest point.
+    let step = (depth / deepest).clamp(0.0, 1.0) * f64::from(WATER_STEPS);
+    let step = step.round() as u8;
+    (step > 0).then_some(Overlay {
+        tone: Tone::Deep,
+        step,
+    })
+}
+
+/// What is left of `subject` inside `clip`, a convex polygon walked counter-clockwise.
+fn clip_to_convex(subject: &[Point], clip: &[Point]) -> Vec<Point> {
+    let mut outline = subject.to_vec();
+    for index in 0..clip.len() {
+        let (from, to) = (clip[index], clip[(index + 1) % clip.len()]);
+        let side = |point: Point| {
+            (to.x - from.x) * (point.y - from.y) - (to.y - from.y) * (point.x - from.x)
+        };
+        let mut kept = Vec::new();
+        for (position, current) in outline.iter().enumerate() {
+            let previous = outline[(position + outline.len() - 1) % outline.len()];
+            let (before, now) = (side(previous), side(*current));
+            if (now >= 0.0) != (before >= 0.0) {
+                let along = before / (before - now);
+                kept.push(previous + (*current - previous) * along);
+            }
+            if now >= 0.0 {
+                kept.push(*current);
+            }
+        }
+        outline = kept;
+        if outline.is_empty() {
+            break;
+        }
+    }
+    outline
+}
+
+/// One path for each overlay in use, weakest first.
+fn paths(pieces: &[Piece], drawing: &Drawing) -> String {
+    let mut overlays: Vec<Overlay> = pieces.iter().map(|piece| piece.overlay).collect();
+    overlays.sort();
+    overlays.dedup();
+    let mut svg = String::new();
+    for overlay in overlays {
+        let data: Vec<String> = pieces
+            .iter()
+            .filter(|piece| piece.overlay == overlay)
+            .map(|piece| {
+                let placed: Vec<Point> = piece
+                    .outline
+                    .iter()
+                    .map(|corner| drawing.at(corner.point, corner.height))
+                    .collect();
+                polygon_data(&placed)
+            })
+            .collect();
+        svg.push_str(&format!(
+            "<path d=\"{}\" fill=\"{}\" fill-opacity=\"{}\"/>\n",
+            data.join(" "),
+            overlay.fill(),
+            number(overlay.opacity())
+        ));
+    }
+    svg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kinds::TileKind;
+    use crate::{Layout, TileMap};
+
+    /// The overlay of the piece that holds `point`, if one does. A piece is a
+    /// rectangle unless the rim cut it, and the tests ask about points well inside.
+    fn overlay_at(pieces: &[Piece], point: Point) -> Option<Overlay> {
+        pieces
+            .iter()
+            .find(|piece| {
+                let xs = piece.outline.iter().map(|corner| corner.point.x);
+                let ys = piece.outline.iter().map(|corner| corner.point.y);
+                let (low_x, high_x) = (
+                    xs.clone().fold(f64::INFINITY, f64::min),
+                    xs.fold(f64::NEG_INFINITY, f64::max),
+                );
+                let (low_y, high_y) = (
+                    ys.clone().fold(f64::INFINITY, f64::min),
+                    ys.fold(f64::NEG_INFINITY, f64::max),
+                );
+                (low_x..high_x).contains(&point.x) && (low_y..high_y).contains(&point.y)
+            })
+            .map(|piece| piece.overlay)
+    }
+
+    /// The middle of the box round a piece.
+    fn middle_of(piece: &Piece) -> Point {
+        let xs = piece.outline.iter().map(|corner| corner.point.x);
+        let ys = piece.outline.iter().map(|corner| corner.point.y);
+        Point::new(
+            (xs.clone().fold(f64::INFINITY, f64::min) + xs.fold(f64::NEG_INFINITY, f64::max)) / 2.0,
+            (ys.clone().fold(f64::INFINITY, f64::min) + ys.fold(f64::NEG_INFINITY, f64::max)) / 2.0,
+        )
+    }
+
+    fn lake_in_pasture() -> Layout {
+        let map = TileMap::parse(
+            "pa pa pa pa pa\n pa la la la pa\npa la la la pa\n pa la la la pa\npa pa pa pa pa\n",
+        )
+        .unwrap();
+        Layout::new(&map, 3)
+    }
+
+    /// The slope of a cell of side 1 m with these heights at its corners
+    /// (lower-left, lower-right, upper-left, upper-right).
+    fn slope(heights: [f64; 4]) -> Slope {
+        slope_of(&heights, 1.0)
+    }
+
+    #[test]
+    fn flat_ground_has_no_shade_and_a_slope_to_the_north_west_is_light() {
+        assert_eq!(brightness(slope([0.5; 4])), 0.0);
+        assert!(hill_overlay(slope([0.5; 4])).is_none());
+        // Rising to the south-east, so falling away to the north-west: it faces the light.
+        let facing = slope([0.0, 0.4, -0.4, 0.0]);
+        let away = slope([0.0, -0.4, 0.4, 0.0]);
+        assert_eq!(hill_overlay(facing).unwrap().tone, Tone::Light);
+        assert_eq!(hill_overlay(away).unwrap().tone, Tone::Dark);
+        // A slope across the light, rising to the north-east, is as bright as flat
+        // ground but for the small loss of a tilted surface; one facing it is brighter.
+        assert!(brightness(slope([0.0, 0.05, 0.05, 0.1])).abs() < 0.005);
+        assert!(brightness(slope([0.0, 0.05, -0.05, 0.0])) > 0.03);
+        // Nothing up to the dead zone, then the tone grows from nothing and rounds
+        // to the nearest step; it never goes past the last step.
+        assert_eq!(quantise(0.0), 0);
+        assert_eq!(quantise(DEAD_BRIGHTNESS), 0);
+        assert_eq!(quantise(DEAD_BRIGHTNESS * 1.5), 0);
+        let one_step = (FULL_SHADE - DEAD_BRIGHTNESS) / f64::from(LAND_STEPS);
+        assert_eq!(quantise(DEAD_BRIGHTNESS + one_step * 0.6), 1);
+        assert_eq!(quantise(DEAD_BRIGHTNESS + one_step * 7.4), 7);
+        assert_eq!(quantise(FULL_SHADE), LAND_STEPS);
+        assert_eq!(quantise(7.0), LAND_STEPS);
+        assert_eq!(quantise(-3.0), LAND_STEPS);
+        assert_eq!(quantise(-0.01), 0);
+    }
+
+    #[test]
+    fn the_steps_are_fine_enough_that_one_is_not_an_edge_and_a_dune_is_not_all_one_tone() {
+        // A step is 0.025 of opacity: about three levels of grey over a mid tone.
+        const {
+            assert!(LAND_STEPS >= 12);
+        }
+        let step = Overlay {
+            tone: Tone::Dark,
+            step: 1,
+        }
+        .opacity();
+        assert!(step * 128.0 < 3.5, "{step}");
+        // The steepest lee of a dune, 0.7 m per metre, is the last step and a
+        // dike's bank at 0.4 is not: they are told apart.
+        let lee = |slope_of_ground: f64| {
+            let along = slope_of_ground / std::f64::consts::SQRT_2;
+            hill_overlay(Slope {
+                across: -along,
+                up: along,
+            })
+            .map_or(0, |overlay| overlay.step)
+        };
+        assert_eq!(lee(0.7), LAND_STEPS);
+        assert!(lee(0.4) < LAND_STEPS - 2 && lee(0.4) > lee(0.2));
+        // A strength is one number: more slope, never a lower step.
+        let steps: Vec<u8> = (1..=14).map(|tenth| lee(f64::from(tenth) * 0.05)).collect();
+        assert!(steps.windows(2).all(|pair| pair[0] <= pair[1]), "{steps:?}");
+    }
+
+    #[test]
+    fn the_slope_of_a_cell_is_the_mean_of_the_nine_round_it_and_one_rough_cell_is_not_a_block() {
+        let layout = Layout::new(
+            &TileMap::parse("he he he\n he he he\nhe he he\n").unwrap(),
+            2,
+        );
+        let samples = &layout.relief().samples;
+        // On a plane the smoothed slope is the plane's, wherever the cell is: the
+        // stencil weights add to one. Checked against the cell's own slope, which
+        // is a plane's slope exactly, on a flat part of the real map.
+        let (column, row) = (samples.columns() / 2, samples.rows() / 2);
+        let own = slope_of(
+            &[
+                samples.grown(column, row),
+                samples.grown(column + 1, row),
+                samples.grown(column, row + 1),
+                samples.grown(column + 1, row + 1),
+            ],
+            1.0,
+        );
+        let smoothed = smoothed_slope(samples, column, row);
+        // Heath has relief of a few tenths of a metre over metres: the two are close,
+        // and the smoothed one is the steadier.
+        assert!((smoothed.across - own.across).abs() < 0.3);
+        assert!((smoothed.up - own.up).abs() < 0.3);
+        assert!(STENCIL.iter().flatten().sum::<f64>() == 16.0);
+    }
+
+    #[test]
+    fn the_overlays_never_get_more_opaque_than_their_caps_and_are_weakest_at_step_one() {
+        let strongest = |tone| {
+            let step = if tone == Tone::Deep {
+                WATER_STEPS
+            } else {
+                LAND_STEPS
+            };
+            Overlay { tone, step }.opacity()
+        };
+        assert!((strongest(Tone::Light) - 0.30).abs() < 1e-12);
+        assert!((strongest(Tone::Dark) - 0.30).abs() < 1e-12);
+        assert!((strongest(Tone::Deep) - 0.25).abs() < 1e-12);
+        // The first step of land is a twelfth of the cap, the first of water a fifth.
+        let first = |tone| Overlay { tone, step: 1 }.opacity();
+        assert!((first(Tone::Light) - 0.30 / 12.0).abs() < 1e-12);
+        assert!((first(Tone::Deep) - 0.25 / 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_map_of_only_pasture_has_no_shading_at_all() {
+        let map = TileMap::parse("pa pa pa pa\n pa pa pa pa\npa pa pa pa\n pa pa pa pa\n").unwrap();
+        for seed in 1..=5 {
+            let shading = Shading::new(&Layout::new(&map, seed));
+            assert!(shading.land.is_empty() && shading.open_water.is_empty());
+            assert!(shading.ponds.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_dike_is_light_on_the_side_that_faces_north_west_and_dark_on_the_side_that_faces_south_east(
+    ) {
+        let map = TileMap::parse(
+            "pa pa pa pa pa pa\n pa pa pa pa pa pa\npa pa dk dk dk pa\n pa pa pa pa pa pa\npa pa pa pa pa pa\n",
+        )
+        .unwrap();
+        for seed in 1..=3 {
+            let layout = Layout::new(&map, seed);
+            let mut crest = layout
+                .lines
+                .iter()
+                .find(|line| line.family.is_raised())
+                .unwrap()
+                .points
+                .clone();
+            if crest[0].x > crest[crest.len() - 1].x {
+                crest.reverse();
+            }
+            let (first, last) = (crest[0], crest[crest.len() - 1]);
+            let shading = Shading::new(&layout);
+            let (mut light, mut dark, mut wrong) = (0, 0, 0);
+            for piece in &shading.land {
+                let centre = middle_of(piece);
+                // Along the dike, not at its two ends where the slope turns round.
+                if centre.distance(first) < 12.0 || centre.distance(last) < 12.0 {
+                    continue;
+                }
+                // The side of the crest, walking from west to east: north is on the left.
+                let nearest = (0..crest.len() - 1)
+                    .min_by(|a, b| {
+                        centre
+                            .distance_to_segment(crest[*a], crest[*a + 1])
+                            .total_cmp(&centre.distance_to_segment(crest[*b], crest[*b + 1]))
+                    })
+                    .unwrap();
+                let (from, to) = (crest[nearest], crest[nearest + 1]);
+                let on_the_left = (to.x - from.x) * (centre.y - from.y)
+                    - (to.y - from.y) * (centre.x - from.x)
+                    > 0.0;
+                match piece.overlay.tone {
+                    Tone::Light => {
+                        light += 1;
+                        wrong += usize::from(!on_the_left);
+                    }
+                    Tone::Dark => {
+                        dark += 1;
+                        wrong += usize::from(on_the_left);
+                    }
+                    Tone::Deep => unreachable!("the land has no water tint"),
+                }
+            }
+            assert!(light > 10 && dark > 10, "seed {seed}: {light} {dark}");
+            assert!(
+                wrong * 20 <= light + dark,
+                "seed {seed}: {wrong} of {} on the wrong side",
+                light + dark
+            );
+        }
+    }
+
+    #[test]
+    fn the_tint_of_a_lake_is_stronger_12_m_from_the_shore_than_2_m_from_it_and_absent_on_land() {
+        let layout = lake_in_pasture();
+        let shading = Shading::new(&layout);
+        let samples = &layout.relief().samples;
+        let lake = TileKind::Lake;
+        let (mut near, mut far) = (Vec::new(), Vec::new());
+        for row in 0..samples.rows() {
+            for column in 0..samples.columns() {
+                let point = samples.point(column, row);
+                if layout.surface.ground(point) != Some(lake) {
+                    continue;
+                }
+                let step = overlay_at(&shading.open_water, point).map_or(0, |overlay| overlay.step);
+                match layout.surface.depth(point, lake) {
+                    depth if (1.8..2.2).contains(&depth) => near.push(step),
+                    depth if (11.8..12.2).contains(&depth) => far.push(step),
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            near.len() > 20 && far.len() > 5,
+            "{} {}",
+            near.len(),
+            far.len()
+        );
+        // A lake is 1.5 m deep from 7.5 m out, and 0.4 m deep at 2 m: a quarter of that.
+        assert!(far.iter().all(|step| *step == WATER_STEPS), "{far:?}");
+        assert!(near.iter().all(|step| *step <= 2), "{near:?}");
+        assert!(near.iter().max() < far.iter().min());
+        // No cell of land is tinted: every tinted cell has the lake at its middle.
+        for piece in &shading.open_water {
+            assert_eq!(layout.surface.ground(middle_of(piece)), Some(lake));
+        }
+        assert!(shading
+            .land
+            .iter()
+            .all(|piece| piece.overlay.tone != Tone::Deep));
+    }
+
+    #[test]
+    fn a_pond_is_tinted_in_its_middle_and_not_at_its_edge() {
+        let map = TileMap::parse("pa pa pa\n pa po pa\npa pa pa\n").unwrap();
+        let layout = Layout::new(&map, 2);
+        let shading = Shading::new(&layout);
+        let pond = &layout.ponds[0];
+        let step_at =
+            |point: Point| overlay_at(&shading.ponds, point).map_or(0, |overlay| overlay.step);
+        assert_eq!(step_at(pond.centre), WATER_STEPS);
+        // Just inside its outline all round, a cell is at most a fifth of the way down.
+        for edge in &pond.outline {
+            let near_the_edge = pond.centre + (*edge - pond.centre) * 0.97;
+            assert!(step_at(near_the_edge) <= 1, "{near_the_edge:?}");
+        }
+        // Nothing of the pond is shaded as land.
+        assert!(overlay_at(&shading.land, pond.centre).is_none());
+    }
+
+    #[test]
+    fn a_cell_that_the_rim_cuts_is_cut_to_the_map() {
+        let map = TileMap::parse("pa dk dk pa\n pa pa pa pa\n").unwrap();
+        let layout = Layout::new(&map, 4);
+        let shading = Shading::new(&layout);
+        let inside = |point: Point| {
+            layout.hexes.iter().any(|(hex, _)| {
+                let corners = hex.corner_points();
+                (0..6).all(|index| {
+                    let (from, to) = (corners[index], corners[(index + 1) % 6]);
+                    (to.x - from.x) * (point.y - from.y) - (to.y - from.y) * (point.x - from.x)
+                        >= -1e-9
+                })
+            })
+        };
+        let mut cut = 0;
+        for piece in shading.land.iter().chain(&shading.open_water) {
+            assert!(piece.outline.iter().all(|corner| inside(corner.point)));
+            cut += usize::from(piece.outline.len() != 4);
+        }
+        assert!(!shading.land.is_empty());
+        assert!(cut > 0, "the rim cuts some cells in two");
+    }
+
+    #[test]
+    fn a_polygon_is_clipped_to_a_convex_one() {
+        let square = [
+            Point::new(0.0, 0.0),
+            Point::new(2.0, 0.0),
+            Point::new(2.0, 2.0),
+            Point::new(0.0, 2.0),
+        ];
+        let half_plane = [
+            Point::new(1.0, -5.0),
+            Point::new(5.0, -5.0),
+            Point::new(5.0, 5.0),
+            Point::new(1.0, 5.0),
+        ];
+        let clipped = clip_to_convex(&square, &half_plane);
+        assert_eq!(clipped.len(), 4);
+        assert!(clipped.iter().all(|corner| corner.x >= 1.0 - 1e-12));
+        let apart = [
+            Point::new(5.0, 0.0),
+            Point::new(6.0, 0.0),
+            Point::new(6.0, 1.0),
+        ];
+        assert_eq!(clip_to_convex(&apart, &half_plane).len(), 3);
+        assert!(clip_to_convex(&square, &apart).is_empty());
+    }
+}

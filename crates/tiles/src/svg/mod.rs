@@ -1,0 +1,201 @@
+//! The layout as an SVG document, in metres, six pixels to the metre.
+//!
+//! Everything in the map is drawn inside one group flipped so that north is
+//! up; the legend and its scale bar are outside it, so the text is not
+//! mirrored. The legend has a column of its own to the left of the map, so it
+//! never covers a tile. Numbers have two decimals and elements come in a fixed
+//! order, so the same layout is always the same bytes.
+//!
+//! The document is drawn in one of two views (`View`). Every point goes through
+//! `View::project`, and the layers ask the `Drawing` where a point goes rather
+//! than do any arithmetic of a view; see `view`. In the tilted view the page is
+//! made to hold everything that was projected, and nothing else.
+//!
+//! Layers, bottom to top: background, the cut faces of the block along the
+//! southern rim (tilted view only), land regions, the shading of the land, the
+//! contours on land, their half-way lines and ticks, dikes, lanes, water lines, open water (so it covers the
+//! ends of the lines that run under it), its tint, the contours below the
+//! water, the faint hex grid, the rim, borders, pools and the tint of the
+//! ponds, the chevrons of the flow, reeds, the path, trees, gates and bridges, and the legend.
+//!
+//! A dark line is drawn only where something is: along the map's rim and along
+//! a border that has something standing on it. Where one ground fades into
+//! another (pasture into heath) the two fills simply meet.
+
+mod annotations;
+mod border;
+mod contour_numbers;
+mod drawing;
+mod flow_arrows;
+#[cfg(test)]
+mod flow_tests;
+mod format;
+mod halfway;
+#[cfg(test)]
+mod height_tests;
+mod labels;
+mod layers;
+mod legend;
+mod line_walk;
+mod outline;
+mod palette;
+mod shading;
+mod soil;
+mod spot_heights;
+#[cfg(test)]
+mod tests;
+mod ticks;
+mod tree;
+mod view;
+
+use std::collections::BTreeSet;
+
+use crate::kinds::TileKind;
+use crate::layout::Layout;
+use crate::meet::Border;
+
+use annotations::Annotations;
+use border::border_drawing;
+use drawing::Drawing;
+use format::number;
+use legend::ContourKey;
+use palette::{BACKGROUND, LEGEND_LINE, LEGEND_WIDTH, MARGIN, SCALE};
+use shading::Shading;
+
+pub use view::View;
+
+// What the model colours its path and trees with, so that the two outputs agree.
+pub(crate) use palette::{PATH_FILL, TRUNK};
+pub(crate) use tree::colours as tree_colours;
+
+impl Layout {
+    /// The layout as an SVG document seen from `view`: regions, their shading,
+    /// contours, dikes, lanes, water lines, open water, a faint hex grid,
+    /// borders, pools, reeds, the path, trees, gates and bridges, and a legend.
+    /// The tilted view also has the cut face of the map along its southern
+    /// rim, and plants that stand.
+    pub fn svg(&self, view: View) -> String {
+        let (kinds, borders) = self.legend_entries();
+        let relief = self.relief();
+        let drawing = Drawing::new(self, view);
+        let notes = Annotations::new(&drawing);
+        let contour_key = (!relief.contours.is_empty()).then(|| ContourKey {
+            interval: relief.interval,
+            heavy: relief
+                .contours
+                .iter()
+                .any(|contour| contour.is_index())
+                .then(|| relief.index_spacing()),
+            halfway: notes.has_halfway(),
+            ticks: notes.has_ticks(),
+        });
+
+        let shading = Shading::new(self);
+        let mut map = String::new();
+        map.push_str(&soil::soil_sides(&drawing));
+        map.push_str(&layers::regions(&drawing, false));
+        map.push_str(&shading.land(&drawing));
+        map.push_str(&layers::contours(&drawing, false));
+        map.push_str(&notes.halfway_lines(&drawing));
+        map.push_str(&notes.ticks(&drawing));
+        map.push_str(&layers::dikes(&drawing));
+        map.push_str(&layers::lanes(&drawing));
+        map.push_str(&layers::water_lines(&drawing));
+        map.push_str(&layers::regions(&drawing, true));
+        map.push_str(&shading.open_water(&drawing));
+        map.push_str(&layers::contours(&drawing, true));
+        map.push_str(&layers::hex_grid(&drawing));
+        map.push_str(&layers::rim(&drawing));
+        map.push_str(&layers::borders(&drawing));
+        map.push_str(&layers::pools(&drawing));
+        map.push_str(&shading.ponds(&drawing));
+        let flowing = flow_arrows::arrows(&drawing);
+        map.push_str(&flowing);
+        map.push_str(&layers::reeds(&drawing));
+        map.push_str(&layers::path(&drawing));
+        map.push_str(&tree::trees(&drawing));
+        map.push_str(&layers::crossings(&drawing));
+
+        // The kinds, the borders, the contours and the scale bar, a line each
+        // (the contours' lines wrap).
+        let legend_height = LEGEND_LINE
+            * (kinds.len()
+                + borders.len()
+                + legend::contour_lines(contour_key.as_ref())
+                + usize::from(!flowing.is_empty())
+                + legend::scale_lines(view.scale_label())) as f64
+            + 2.0 * MARGIN;
+        // What the document defines for the clip and the blur: asked for while
+        // the map was drawn, and projected before the page is measured.
+        let mut others = shading.definitions();
+        if drawing.clip_asked() {
+            others.push_str(&outline::clip_definition(&drawing));
+        }
+        let (low, high) = self.bounds;
+        // The map is as high as its hexes from above, and as high as everything
+        // that was projected, the ground, the trees and the cut faces, tilted.
+        let (lowest, highest) = if view.shows_height() {
+            drawing.reach().unwrap_or((low.y, high.y))
+        } else {
+            (low.y, high.y)
+        };
+        let (left, top) = (low.x - MARGIN - LEGEND_WIDTH, -(highest + MARGIN));
+        let width = high.x - low.x + 2.0 * MARGIN + LEGEND_WIDTH;
+        let height = (highest - lowest + 2.0 * MARGIN).max(legend_height);
+        let mut svg = String::new();
+        svg.push_str(&format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" width=\"{}\" height=\"{}\">\n",
+            number(left),
+            number(top),
+            number(width),
+            number(height),
+            number(width * SCALE),
+            number(height * SCALE)
+        ));
+        svg.push_str(&layers::defs(&kinds, view, &others));
+        svg.push_str(&format!(
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{BACKGROUND}\"/>\n",
+            number(left),
+            number(top),
+            number(width),
+            number(height)
+        ));
+        svg.push_str("<g transform=\"scale(1,-1)\">\n");
+        svg.push_str(&map);
+        svg.push_str("</g>\n");
+        // Written after the flipped group so that the text is not mirrored, and
+        // over everything, so that no tree covers a number.
+        svg.push_str(&labels::text_group(&notes.labels));
+        svg.push_str(&legend::legend(
+            left,
+            top,
+            &kinds,
+            &borders,
+            contour_key.as_ref(),
+            !flowing.is_empty(),
+            view.scale_label(),
+        ));
+        svg.push_str("</svg>\n");
+        svg
+    }
+
+    /// What the legend lists: the kinds on the map and the borders that are
+    /// drawn, which are those that have something standing on them. A line-borne
+    /// chain has nothing drawn and so no entry.
+    fn legend_entries(&self) -> (Vec<TileKind>, Vec<Border>) {
+        let kinds: Vec<TileKind> = TileKind::ALL
+            .into_iter()
+            .filter(|kind| self.hexes.iter().any(|(_, present)| present == kind))
+            .collect();
+        let borders: BTreeSet<Border> = self
+            .chains
+            .iter()
+            .filter_map(|chain| chain.border)
+            .collect();
+        let borders: Vec<Border> = borders
+            .into_iter()
+            .filter(|border| border_drawing(*border).is_some())
+            .collect();
+        (kinds, borders)
+    }
+}

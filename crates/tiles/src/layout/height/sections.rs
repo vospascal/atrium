@@ -1,0 +1,162 @@
+//! What is laid over the ground, each as a cross-section across the line or
+//! the border it belongs to, in the order they are laid: the sea dike, ponds,
+//! water lines, raised lines. Each takes the height so far and gives the
+//! height with itself laid on.
+//!
+//! The water lines are laid everywhere, open water included: a line that runs
+//! into a lake runs on under its water for a few metres, and cutting it off
+//! at the shore would leave a step in the bed where it ends.
+
+use crate::kinds::{Channel, Ridge};
+use crate::meet::Embankment;
+use crate::point::{smoothstep, Point};
+
+use super::{Pond, Surface};
+
+/// A bank is at least this wide, in metres, however low the ground it rises to.
+const SHORTEST_BANK: f64 = 0.5;
+/// How far outside its edge a pond reaches into the ground, in metres.
+const POND_SHORE: f64 = 2.0;
+/// A pond's outline is at most this far outside its nominal radius, in metres:
+/// the most the warp moves a point.
+const POND_WANDER: f64 = 6.0;
+
+/// What a sea dike adds: its rise, over the chain and a flat crest, then down its slope.
+fn rise_at(bank: Embankment, distance: f64) -> f64 {
+    let slope = bank.rise * bank.slope_run;
+    if distance <= bank.flat {
+        bank.rise
+    } else if distance < bank.flat + slope {
+        bank.rise * (1.0 - (distance - bank.flat) / slope)
+    } else {
+        0.0
+    }
+}
+
+/// What the sea dikes add at `point`, on the land side and the water side alike.
+pub(super) fn embankment(surface: &Surface, point: Point) -> f64 {
+    let chains = &surface.chains;
+    if chains.embankment_reach == 0.0 {
+        return 0.0;
+    }
+    let mut rise = 0.0_f64;
+    chains
+        .index
+        .near(point, chains.embankment_reach, |segment| {
+            if let Some(bank) = chains.embankments[segment.owner] {
+                rise = rise.max(rise_at(bank, segment.distance(point)));
+            }
+        });
+    rise
+}
+
+/// How far `point` is from the middle of `pond` to its edge, along the ray from
+/// the middle through it: 0 at the middle, 1 at the edge. The warp pushes the
+/// outline about, so the edge is as far as the outline is in that direction,
+/// and the middle is the deepest point whatever the shape.
+fn towards_edge(pond: &Pond, point: Point) -> f64 {
+    let along = point - pond.centre;
+    let distance = along.length();
+    if distance < 1e-9 {
+        return 0.0;
+    }
+    let direction = along * (1.0 / distance);
+    let cross = |first: Point, second: Point| first.x * second.y - first.y * second.x;
+    let mut reach = f64::INFINITY;
+    for (index, start) in pond.outline.iter().enumerate() {
+        let end = pond.outline[(index + 1) % pond.outline.len()];
+        let edge = end - *start;
+        let slope = cross(direction, edge);
+        if slope.abs() < 1e-12 {
+            continue;
+        }
+        let from_middle = *start - pond.centre;
+        let along_ray = cross(from_middle, edge) / slope;
+        let along_edge = cross(from_middle, direction) / slope;
+        if along_ray > 0.0 && (0.0..=1.0).contains(&along_edge) {
+            reach = reach.min(along_ray);
+        }
+    }
+    (distance / reach).min(1.0)
+}
+
+/// Ponds: a parabola inside, deepest in the middle, and a short blend from the
+/// water's level up to the ground outside.
+pub(super) fn ponds(surface: &Surface, point: Point, ground: f64) -> f64 {
+    let mut height = ground;
+    for pond in &surface.ponds {
+        if point.distance(pond.centre) > pond.radius + POND_WANDER + POND_SHORE {
+            continue;
+        }
+        if point.inside(std::slice::from_ref(&pond.outline)) {
+            let across = towards_edge(pond, point);
+            height = -pond.depth * (1.0 - across * across);
+        } else {
+            let from_edge = point.distance_to_line(&pond.outline, true);
+            if from_edge < POND_SHORE {
+                height *= smoothstep(0.0, POND_SHORE, from_edge);
+            }
+        }
+    }
+    height
+}
+
+/// How high the water line `channel` of half-width `half` leaves `ground` at distance `across`.
+fn trough(channel: Channel, half: f64, ground: f64, across: f64) -> f64 {
+    if across <= half {
+        let fraction = across / half;
+        return -channel.depth * (1.0 - fraction * fraction);
+    }
+    let run = (ground * channel.bank_run).max(SHORTEST_BANK);
+    ground * smoothstep(half, half + run, across)
+}
+
+/// Water lines, tile lines and creeks: a trough with banks. Where two overlap the lower wins.
+pub(super) fn water_lines(surface: &Surface, point: Point, ground: f64) -> f64 {
+    let lines = &surface.water_lines;
+    let Some(reach) = lines
+        .sections
+        .iter()
+        .map(|(half, channel)| half + (ground * channel.bank_run).max(SHORTEST_BANK))
+        .reduce(f64::max)
+    else {
+        return ground;
+    };
+    let mut height = ground;
+    lines.index.near(point, reach, |segment| {
+        let (half, channel) = lines.sections[segment.owner];
+        height = height.min(trough(channel, half, ground, segment.distance(point)));
+    });
+    height
+}
+
+/// How high the raised line `ridge` of half-width `half` stands over `ground` at distance `across`.
+fn crest(ridge: Ridge, half: f64, ground: f64, across: f64) -> f64 {
+    let slope = ridge.rise * ridge.slope_run;
+    if across <= half {
+        ground + ridge.rise
+    } else if across < half + slope {
+        ground + ridge.rise * (1.0 - (across - half) / slope)
+    } else {
+        ground
+    }
+}
+
+/// Raised lines: a flat crest and slopes down. Where one meets higher ground the higher wins.
+pub(super) fn raised_lines(surface: &Surface, point: Point, ground: f64) -> f64 {
+    let lines = &surface.raised_lines;
+    let Some(reach) = lines
+        .sections
+        .iter()
+        .map(|(half, ridge)| half + ridge.rise * ridge.slope_run)
+        .reduce(f64::max)
+    else {
+        return ground;
+    };
+    let mut height = ground;
+    lines.index.near(point, reach, |segment| {
+        let (half, ridge) = lines.sections[segment.owner];
+        height = height.max(crest(ridge, half, ground, segment.distance(point)));
+    });
+    height
+}

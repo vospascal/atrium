@@ -1,0 +1,485 @@
+//! `atrium-cli tiles`: a hex map of tile kinds laid out as regions, borders,
+//! water, a path, trees, pools and reeds, and drawn as an SVG outline, from above
+//! or tilted, or written as a 3D model (glTF binary).
+
+use atrium_tiles::{Layout, PatchSize, Picks, TileKind, TileMap, View};
+
+const USAGE: &str = "\
+usage: atrium-cli tiles (--map <file> | --pick <kind>=<n>,... [--raise <n>] [--lower <n>]
+                        [--patches calm|mixed]) --out <file.svg|file.glb> [--seed <n>]
+                        [--view top|tilted]
+
+Lay a hex map out and draw it as an SVG outline, or write it as a 3D model (.glb): merged regions with organic outlines, what
+stands where two kinds meet, lakes, the sea, ponds, streams, ditches, canals, dikes and willow
+lanes, tidal creeks in marshes, one walking path with gates and bridges, and trees, pools and
+reeds, shaded by the slope of the ground and tinted by the depth of the water, with hills and
+hollows where tiles are raised or lowered, drawn with contour lines (every 0.5, 1 or 2 m by how
+high the land is; every fourth is heavy and numbered, and where the interval is over 0.5 m a dashed
+line half way between on gentle ground), ticks that point downhill on the innermost lines and the
+heights of hilltops, and small chevrons along every stream, ditch, canal and creek that show which
+way its water flows. The model has the ground over every hex as one welded triangle lattice
+with a part for each kind of ground, one flat sheet of water whose vertices carry the way the
+water moves in a `_FLOW` attribute (east, north, metres per second, in the map's axes, not the
+file's), the path as a ribbon on the ground and the trees as placed copies of a crown and a
+trunk that carry their kind, class and size.
+Metres, y up, the water at 0. The same map, seed and view always give the same file.
+
+  --map <file>      the map as text, one line per row, the top row north, a two-letter code for
+                    each tile separated by spaces, odd rows half a tile to the right:
+                      ground      pa pasture  me meadow  ha hay  da damp  cr crop  bu bulbs
+                                  or orchard  wo wood  ca carr  he heath  bo bog  sa sand
+                                  ma marsh
+                      open water  la lake  se sea
+                      pond        po pond
+                      lines       st stream  di ditch  cn canal  dk dike  wi willows
+                      no tile     ..
+                    A + straight after a code raises that tile into a hill and a - lowers it
+                    into a hollow, on land and on dikes and willows but not on water:
+                      he he+ he+ wo        a ridge of two raised heath tiles by a plain one
+                      pa- pa pa            and a lowered pasture, a wet dip
+                    Blank lines and lines starting with # are skipped.
+  --pick <list>     instead of a file, arrange a map: `pasture=8,wood=5,lake=3` is that many
+                    tiles of each kind (any kind name), arranged from the seed into one
+                    compact map: lines first, as chains, then ponds and open water, then
+                    land. The map is printed as text, so it can be saved and edited by hand
+                    and given to --map.
+  --raise <n>       with --pick: raise that many land tiles, in groups that mostly stand on
+                    heath, sand and wood, so hills are ridges (default 0)
+  --lower <n>       with --pick: lower that many land tiles, in groups, into hollows (default 0)
+  --patches <size>  with --pick: calm (default): each land kind is one compact patch where the
+                    board allows; mixed: patches of three to five tiles, scattered. With --map
+                    the marks are written in the map, as above.
+  --out <file>      where to write it; the extension chooses: .svg is the drawing, .glb the
+                    3D model (glTF binary, for Blender or an engine). Any other extension is
+                    an error.
+  --seed <n>        the seed of the arranging and of the layout (default 1)
+  --view <view>     for a .svg only, a model has no view. top (default): straight down, a map. tilted: from the south, looking north,
+                    50 degrees above the horizon, with real heights: trees stand, hedges, scrub
+                    and alders have thickness, reeds stand up, and the cut face of the block
+                    shows along the southern rim. The scale bar then measures east-west.
+";
+
+/// What `--out` writes, chosen by the extension of the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Output {
+    /// A drawing, seen from a view.
+    Svg,
+    /// A 3D model, which has no view.
+    Glb,
+}
+
+struct Arguments {
+    map: Option<String>,
+    picks: Option<Picks>,
+    out: String,
+    output: Output,
+    seed: u64,
+    view: View,
+}
+
+/// What the extension of `path` says to write.
+fn parse_output(path: &str) -> Result<Output, String> {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_ascii_lowercase());
+    match extension.as_deref() {
+        Some("svg") => Ok(Output::Svg),
+        Some("glb") => Ok(Output::Glb),
+        _ => Err(format!(
+            "--out `{path}` is neither a .svg (a drawing) nor a .glb (a 3D model): the extension chooses what is written"
+        )),
+    }
+}
+
+/// The picks in `pasture=3,wood=5`.
+fn parse_picks(text: &str) -> Result<Vec<(TileKind, usize)>, String> {
+    let mut picks = Vec::new();
+    for entry in text.split(',') {
+        let (name, count) = entry
+            .split_once('=')
+            .ok_or_else(|| format!("`{entry}` is not <kind>=<n>"))?;
+        let kind = TileKind::from_name(name.trim()).ok_or_else(|| {
+            let names: Vec<&str> = TileKind::ALL.iter().map(|kind| kind.name()).collect();
+            format!(
+                "`{}` is not a kind; the kinds are {}",
+                name.trim(),
+                names.join(", ")
+            )
+        })?;
+        let count = count
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| format!("`{}` is not a number of tiles", count.trim()))?;
+        picks.push((kind, count));
+    }
+    Ok(picks)
+}
+
+/// The size of the patches in `--patches calm` or `--patches mixed`.
+fn parse_patches(text: &str) -> Result<PatchSize, String> {
+    match text {
+        "calm" => Ok(PatchSize::Calm),
+        "mixed" => Ok(PatchSize::Mixed),
+        other => Err(format!(
+            "`{other}` is not a size of patches; the sizes are calm and mixed"
+        )),
+    }
+}
+
+/// The number of tiles in `--raise <n>` or `--lower <n>`.
+fn parse_count(name: &str, text: &str) -> Result<usize, String> {
+    text.parse()
+        .map_err(|_| format!("{name} takes a whole number of tiles, not `{text}`"))
+}
+
+/// The view in `--view top` or `--view tilted`.
+fn parse_view(text: &str) -> Result<View, String> {
+    match text {
+        "top" => Ok(View::Top),
+        "tilted" => Ok(View::Tilted),
+        other => Err(format!(
+            "`{other}` is not a view; the views are top and tilted"
+        )),
+    }
+}
+
+/// The arguments, or what is wrong with them. `Ok(None)` is `--help`.
+fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
+    let (mut map, mut picks, mut out, mut seed, mut view) = (None, None, None, 1u64, None);
+    let (mut raised, mut lowered, mut patches) = (None, None, None);
+    let mut remaining = arguments.iter();
+    while let Some(argument) = remaining.next() {
+        let mut value = |name: &str| {
+            remaining
+                .next()
+                .cloned()
+                .ok_or_else(|| format!("{name} needs a value"))
+        };
+        match argument.as_str() {
+            "--help" | "-h" => return Ok(None),
+            "--map" => map = Some(value("--map")?),
+            "--pick" => picks = Some(parse_picks(&value("--pick")?)?),
+            "--raise" => raised = Some(parse_count("--raise", &value("--raise")?)?),
+            "--lower" => lowered = Some(parse_count("--lower", &value("--lower")?)?),
+            "--patches" => patches = Some(parse_patches(&value("--patches")?)?),
+            "--out" => out = Some(value("--out")?),
+            "--seed" => {
+                seed = value("--seed")?
+                    .parse()
+                    .map_err(|_| "--seed takes a whole number".to_owned())?;
+            }
+            "--view" => view = Some(parse_view(&value("--view")?)?),
+            other => return Err(format!("`{other}` is not an option")),
+        }
+    }
+    if map.is_some() == picks.is_some() {
+        return Err("give exactly one of --map and --pick".to_owned());
+    }
+    let out = out.ok_or_else(|| "--out <file.svg|file.glb> is required".to_owned())?;
+    let output = parse_output(&out)?;
+    if output == Output::Glb && view.is_some() {
+        return Err(
+            "--view goes with a .svg drawing: a model has no view, it is the whole 3D scene"
+                .to_owned(),
+        );
+    }
+    if map.is_some() {
+        for (given, name) in [
+            (raised.is_some(), "--raise"),
+            (lowered.is_some(), "--lower"),
+            (patches.is_some(), "--patches"),
+        ] {
+            if given {
+                return Err(format!(
+                    "{name} goes with --pick: with --map the marks are written in the map, `he+` for a raised tile and `pa-` for a lowered one"
+                ));
+            }
+        }
+    }
+    let picks = picks.map(|kinds| {
+        Picks::new(&kinds)
+            .raised(raised.unwrap_or(0))
+            .lowered(lowered.unwrap_or(0))
+            .patches(patches.unwrap_or_default())
+    });
+    Ok(Some(Arguments {
+        map,
+        picks,
+        out,
+        output,
+        seed,
+        view: view.unwrap_or(View::Top),
+    }))
+}
+
+pub fn main(arguments: &[String]) -> i32 {
+    let arguments = match parse(arguments) {
+        Ok(Some(arguments)) => arguments,
+        Ok(None) => {
+            print!("{USAGE}");
+            return 0;
+        }
+        Err(message) => {
+            eprintln!("atrium-cli tiles: {message}\n\n{USAGE}");
+            return 2;
+        }
+    };
+
+    let map = if let Some(path) = &arguments.map {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("atrium-cli tiles: cannot read {path}: {error}");
+                return 1;
+            }
+        };
+        match TileMap::parse(&text) {
+            Ok(map) => map,
+            Err(error) => {
+                eprintln!("atrium-cli tiles: {path}: {error}");
+                return 1;
+            }
+        }
+    } else {
+        let picks = arguments.picks.unwrap_or_default();
+        match TileMap::arranged(&picks, arguments.seed) {
+            Ok(map) => {
+                // The map is what is on standard output, to be saved and edited.
+                print!("{map}");
+                map
+            }
+            Err(error) => {
+                eprintln!("atrium-cli tiles: {error}\n\n{USAGE}");
+                return 2;
+            }
+        }
+    };
+
+    let layout = Layout::new(&map, arguments.seed);
+    let written = match arguments.output {
+        Output::Svg => layout.svg(arguments.view).into_bytes(),
+        Output::Glb => layout.glb(),
+    };
+    if let Err(error) = std::fs::write(&arguments.out, written) {
+        eprintln!("atrium-cli tiles: cannot write {}: {error}", arguments.out);
+        return 1;
+    }
+    // A comment in the text form, so that standard output stays a map.
+    println!("# wrote {}: {}", arguments.out, layout.summary());
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arguments(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_view_is_top_unless_asked_and_top_and_tilted_are_the_two_there_are() {
+        let parsed = parse(&arguments("--map a.map --out a.svg"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.view, View::Top);
+        let parsed = parse(&arguments("--map a.map --out a.svg --view tilted"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.view, View::Tilted);
+        let parsed = parse(&arguments("--view top --pick pasture=2 --out a.svg"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.view, View::Top);
+    }
+
+    #[test]
+    fn any_other_view_is_an_argument_error_that_exits_with_2() {
+        for text in [
+            "--map a.map --out a.svg --view sideways",
+            "--map a.map --out a.svg --view Top",
+            "--map a.map --out a.svg --view",
+        ] {
+            assert!(parse(&arguments(text)).is_err(), "{text}");
+            // main prints the message and the usage and returns 2, before it reads a file.
+            assert_eq!(main(&arguments(text)), 2, "{text}");
+        }
+        let message = parse(&arguments("--map a.map --out a.svg --view sideways"))
+            .err()
+            .unwrap();
+        assert!(message.contains("`sideways`") && message.contains("top and tilted"));
+        assert!(USAGE.contains("--view <view>"));
+    }
+
+    #[test]
+    fn the_extension_of_out_chooses_what_is_written() {
+        for (text, wanted) in [
+            ("--map a.map --out a.svg", Output::Svg),
+            ("--map a.map --out hills.glb", Output::Glb),
+            ("--map a.map --out dir.v2/hills.GLB", Output::Glb),
+            ("--map a.map --out a.svg --view tilted", Output::Svg),
+        ] {
+            let parsed = parse(&arguments(text)).unwrap().unwrap();
+            assert_eq!(parsed.output, wanted, "{text}");
+        }
+        assert!(USAGE.contains("file.glb") && USAGE.contains(".glb the"));
+    }
+
+    #[test]
+    fn any_other_extension_is_an_argument_error_that_names_the_two_and_exits_with_2() {
+        for text in [
+            "--map a.map --out a.png",
+            "--map a.map --out a",
+            "--map a.map --out a.svg.txt",
+            "--map a.map --out .glb",
+        ] {
+            let message = parse(&arguments(text)).err().expect(text);
+            assert!(
+                message.contains(".svg") && message.contains(".glb"),
+                "{text}: {message}"
+            );
+            assert_eq!(main(&arguments(text)), 2, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_view_with_a_model_is_an_argument_error_that_says_a_model_has_no_view() {
+        for text in [
+            "--map a.map --out a.glb --view top",
+            "--map a.map --out a.glb --view tilted",
+            "--view tilted --map a.map --out a.glb",
+        ] {
+            let message = parse(&arguments(text)).err().expect(text);
+            assert!(message.contains("a model has no view"), "{text}: {message}");
+            assert_eq!(main(&arguments(text)), 2, "{text}");
+        }
+    }
+
+    #[test]
+    fn writing_a_glb_writes_a_glb_and_writing_a_svg_still_writes_a_svg() {
+        let directory = std::env::temp_dir();
+        let glb = directory.join(format!("atrium-tiles-cli-{}.glb", std::process::id()));
+        let svg = directory.join(format!("atrium-tiles-cli-{}-model.svg", std::process::id()));
+        let mut codes = Vec::new();
+        for path in [&glb, &svg] {
+            codes.push(main(&[
+                "--pick".to_owned(),
+                "pasture=3,wood=2".to_owned(),
+                "--out".to_owned(),
+                path.to_string_lossy().into_owned(),
+            ]));
+        }
+        let model = std::fs::read(&glb).unwrap_or_default();
+        let drawing = std::fs::read(&svg).unwrap_or_default();
+        let _ = std::fs::remove_file(&glb);
+        let _ = std::fs::remove_file(&svg);
+        assert_eq!(codes, [0, 0]);
+        assert_eq!(&model[..4], b"glTF");
+        assert_eq!(
+            u32::from_le_bytes(model[8..12].try_into().unwrap()) as usize,
+            model.len()
+        );
+        assert!(drawing.starts_with(b"<svg"));
+    }
+
+    #[test]
+    fn raise_lower_and_patches_go_into_the_picks_and_calm_is_the_default() {
+        let parsed = parse(&arguments("--pick heath=6,pasture=6 --out a.svg"))
+            .unwrap()
+            .unwrap();
+        let kinds = [(TileKind::Heath, 6), (TileKind::Pasture, 6)];
+        assert_eq!(parsed.picks, Some(Picks::new(&kinds)));
+        let parsed = parse(&arguments(
+            "--pick heath=6,pasture=6 --raise 3 --lower 2 --patches mixed --out a.svg",
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            parsed.picks,
+            Some(
+                Picks::new(&kinds)
+                    .raised(3)
+                    .lowered(2)
+                    .patches(PatchSize::Mixed)
+            )
+        );
+        let parsed = parse(&arguments("--patches calm --pick heath=2 --out a.svg"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.picks, Some(Picks::new(&[(TileKind::Heath, 2)])));
+    }
+
+    #[test]
+    fn with_a_map_the_marks_are_written_in_it_so_the_options_are_an_error_that_says_so() {
+        for text in [
+            "--map a.map --out a.svg --raise 2",
+            "--map a.map --out a.svg --lower 1",
+            "--map a.map --out a.svg --patches mixed",
+            "--out a.svg --patches calm --map a.map",
+        ] {
+            let message = parse(&arguments(text)).err().expect(text);
+            assert!(
+                message.contains("marks are written in the map") && message.contains("--pick"),
+                "{text}: {message}"
+            );
+            assert_eq!(main(&arguments(text)), 2, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_bad_count_or_size_of_patches_is_an_argument_error_that_exits_with_2() {
+        for text in [
+            "--pick pasture=3 --out a.svg --raise two",
+            "--pick pasture=3 --out a.svg --raise -1",
+            "--pick pasture=3 --out a.svg --lower",
+            "--pick pasture=3 --out a.svg --patches big",
+            "--pick pasture=3 --out a.svg --patches Calm",
+        ] {
+            assert!(parse(&arguments(text)).is_err(), "{text}");
+            assert_eq!(main(&arguments(text)), 2, "{text}");
+        }
+        let message = parse(&arguments("--pick pasture=3 --out a.svg --patches big"))
+            .err()
+            .unwrap();
+        assert!(message.contains("`big`") && message.contains("calm and mixed"));
+    }
+
+    #[test]
+    fn more_marks_than_there_is_land_is_an_error_that_counts_the_land_and_exits_with_2() {
+        let text = "--pick pasture=2,lake=3 --raise 3 --out a.svg";
+        assert!(parse(&arguments(text)).is_ok());
+        assert_eq!(main(&arguments(text)), 2);
+    }
+
+    #[test]
+    fn picking_with_hills_draws_them_and_the_usage_describes_the_marks_and_the_options() {
+        let path =
+            std::env::temp_dir().join(format!("atrium-tiles-cli-{}.svg", std::process::id()));
+        let path_text = path.to_string_lossy().into_owned();
+        let code = main(&[
+            "--pick".to_owned(),
+            "heath=6,sand=4,pasture=8".to_owned(),
+            "--raise".to_owned(),
+            "3".to_owned(),
+            "--lower".to_owned(),
+            "2".to_owned(),
+            "--patches".to_owned(),
+            "mixed".to_owned(),
+            "--out".to_owned(),
+            path_text,
+        ]);
+        let svg = std::fs::read_to_string(&path).unwrap_or_default();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(code, 0);
+        assert!(svg.starts_with("<svg") || svg.contains("<svg"));
+        for wanted in [
+            "--raise <n>",
+            "--lower <n>",
+            "--patches <size>",
+            "he+",
+            "pa-",
+        ] {
+            assert!(USAGE.contains(wanted), "{wanted}");
+        }
+    }
+}

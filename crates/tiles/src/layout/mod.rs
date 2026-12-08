@@ -1,0 +1,232 @@
+//! The layout: what a map turns into. `Layout::new` runs the steps in order,
+//! and each step has its own file:
+//!
+//! 1. `links`: which way a line goes through each of its hexes, and `ground`:
+//!    the ground map, what every sixth of every hex counts as (a line splits
+//!    its hex into sides, each with the land beside it); `sixths` is the
+//!    combinatorics of the sixths and the segments between them;
+//! 2. `lines` (a plan first: the raw polylines of the straight lines), then
+//!    `curve` and `warp`: the splines and the one displacement every interior
+//!    line goes through, held still along the rim and the straight lines;
+//! 3. `chains`: the lines where grounds meet, free ones through doors and
+//!    line-borne ones along the lines themselves;
+//! 4. `regions`: connected sixths of one ground and their rings;
+//! 5. (`crate::meet`: what stands on a border, what a path needs to cross it);
+//! 6. `ponds`, the streams, ditches, canals, dikes and willow lanes (`lines`), and `creeks`:
+//!    the tidal creeks a marsh grows;
+//! 7. `path`: the walking path, its gates and bridges;
+//! 8. `scatter`: pools, trees and reeds.
+
+mod chains;
+mod creeks;
+mod curve;
+mod flow;
+mod ground;
+mod height;
+mod lifts;
+mod lines;
+mod links;
+mod path;
+mod ponds;
+mod regions;
+mod scatter;
+mod sixths;
+mod warp;
+
+use std::sync::OnceLock;
+
+use crate::api::TileMap;
+use crate::hex::Hex;
+use crate::kinds::TileKind;
+use crate::lift::Lift;
+use crate::point::Point;
+
+pub(crate) use chains::Chain;
+pub(crate) use height::{Contour, Relief, Samples, Surface, DEPTH_CAP};
+pub(crate) use lines::{Flow, Line, Origin};
+pub(crate) use path::{CrossingKind, Path, PATH_WIDTH};
+pub(crate) use ponds::Pool;
+pub(crate) use regions::Region;
+pub(crate) use scatter::{Tree, TreeClass, REED_HEIGHT};
+
+/// A map made into regions, borders, water, a path and trees.
+#[derive(Debug)]
+pub struct Layout {
+    /// Every hex of the map and its kind.
+    pub(crate) hexes: Vec<(Hex, TileKind)>,
+    /// The lowest and the highest corner of the map, in metres.
+    pub(crate) bounds: (Point, Point),
+    pub(crate) regions: Vec<Region>,
+    pub(crate) chains: Vec<Chain>,
+    /// The pools of the pond hexes.
+    pub(crate) ponds: Vec<Pool>,
+    /// The pools of bogs and the puddles of damp meadows.
+    pub(crate) pools: Vec<Pool>,
+    pub(crate) lines: Vec<Line>,
+    pub(crate) path: Option<Path>,
+    pub(crate) trees: Vec<Tree>,
+    /// Where the clumps of reeds are.
+    pub(crate) reeds: Vec<Point>,
+    /// The height of every point of the map.
+    pub(crate) surface: Surface,
+    /// How many tiles of the map are raised and how many are lowered.
+    raised_tiles: usize,
+    lowered_tiles: usize,
+    relief: OnceLock<Relief>,
+}
+
+impl Layout {
+    /// The layout of `map` for `seed`. The same map and seed always give
+    /// the same layout.
+    pub fn new(map: &TileMap, seed: u64) -> Layout {
+        let links = links::Links::new(map, seed);
+        let grounds = ground::Grounds::new(map, &links);
+        let plan = lines::Plan::new(&grounds, &links);
+        let warp = warp::Warp::new(map, seed, &plan.held_segments());
+        let mut lines = plan.into_lines(&warp);
+        let chains = chains::build(&grounds, &links, &lines, &warp);
+        let regions = regions::build(&grounds, &chains);
+        let ponds = ponds::build(&grounds, &warp);
+        lines.extend(creeks::build(&grounds, &warp));
+        let hex_list: Vec<Hex> = map.hexes().map(|(hex, _)| hex).collect();
+        flow::decide(&mut lines, &regions, &chains, &ponds, &hex_list, seed);
+        let path = path::build(&grounds, &links, &lines, &warp, seed);
+
+        let hexes: Vec<(Hex, TileKind)> = map.hexes().collect();
+        let corners: Vec<Point> = hexes
+            .iter()
+            .flat_map(|(hex, _)| hex.corner_points())
+            .collect();
+        let bounds = (
+            Point::new(
+                corners
+                    .iter()
+                    .map(|corner| corner.x)
+                    .fold(f64::INFINITY, f64::min),
+                corners
+                    .iter()
+                    .map(|corner| corner.y)
+                    .fold(f64::INFINITY, f64::min),
+            ),
+            Point::new(
+                corners
+                    .iter()
+                    .map(|corner| corner.x)
+                    .fold(f64::NEG_INFINITY, f64::max),
+                corners
+                    .iter()
+                    .map(|corner| corner.y)
+                    .fold(f64::NEG_INFINITY, f64::max),
+            ),
+        );
+        let hills = lifts::build(map, &grounds, seed);
+        let surface = Surface::new(&regions, &chains, &lines, &ponds, bounds, seed, hills);
+        let scattered = scatter::build(&scatter::World {
+            regions: &regions,
+            chains: &chains,
+            lines: &lines,
+            ponds: &ponds,
+            path: path.as_ref(),
+            warp: &warp,
+            surface: &surface,
+            seed,
+            bounds,
+        });
+        Layout {
+            hexes,
+            bounds,
+            regions,
+            chains,
+            ponds,
+            pools: scattered.pools,
+            lines,
+            path,
+            trees: scattered.trees,
+            reeds: scattered.reeds,
+            surface,
+            raised_tiles: map
+                .lifted()
+                .filter(|(_, lift)| *lift == Lift::Raised)
+                .count(),
+            lowered_tiles: map
+                .lifted()
+                .filter(|(_, lift)| *lift == Lift::Lowered)
+                .count(),
+            relief: OnceLock::new(),
+        }
+    }
+
+    /// What sampling the height on a 1 m grid shows. It is taken when first
+    /// asked for, by the drawing or the summary, and not when the layout is
+    /// made: a layout nobody draws never pays for it.
+    pub(crate) fn relief(&self) -> &Relief {
+        self.relief
+            .get_or_init(|| Relief::take(&self.surface, self.bounds))
+    }
+
+    /// A line saying what the layout holds: hexes, how many are raised and
+    /// lowered (when any are), regions, lines counted per
+    /// kind present, ponds, the pools of bogs and damp meadows, tidal creeks,
+    /// whether there is a path, the lowest and highest height, and how deep the
+    /// deepest patches are.
+    pub fn summary(&self) -> String {
+        let laid = |line: &&Line| line.origin == Origin::Tiles;
+        let per_kind: Vec<String> = TileKind::ALL
+            .into_iter()
+            .filter_map(|kind| {
+                let count = self
+                    .lines
+                    .iter()
+                    .filter(laid)
+                    .filter(|line| line.kind == kind)
+                    .count();
+                (count > 0).then(|| format!("{count} {}", kind.name()))
+            })
+            .collect();
+        let lines = if per_kind.is_empty() {
+            "0 lines".to_owned()
+        } else {
+            let total = self.lines.iter().filter(laid).count();
+            format!("{total} lines ({})", per_kind.join(", "))
+        };
+        let creeks = self.lines.len() - self.lines.iter().filter(laid).count();
+        let relief = self.relief();
+        let deepest = if relief.deepest.is_empty() {
+            String::new()
+        } else {
+            let patches: Vec<String> = relief
+                .deepest
+                .iter()
+                .map(|(kind, depth)| {
+                    if *depth >= DEPTH_CAP {
+                        format!("{} {DEPTH_CAP:.0}+ m", kind.name())
+                    } else {
+                        format!("{} {depth:.0} m", kind.name())
+                    }
+                })
+                .collect();
+            format!(", deepest: {}", patches.join(", "))
+        };
+        let marked: String = [
+            (self.raised_tiles, "raised"),
+            (self.lowered_tiles, "lowered"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, name)| format!(", {count} {name}"))
+        .collect();
+        format!(
+            "{} hexes{marked}, {} regions, {lines}, {} ponds, {} pools, {creeks} creeks, path: {}, height {:.1} to {:.1} m{deepest}",
+            self.hexes.len(),
+            self.regions.len(),
+            self.ponds.len(),
+            self.pools.len(),
+            if self.path.is_some() { "yes" } else { "no" },
+            relief.lowest,
+            relief.highest
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,281 @@
+//! Hills and hollows: raised and lowered tiles, as one more function of the
+//! world.
+//!
+//! A hill is a bump round the centre of each raised tile. The kernel of one is
+//! `k(d) = (1 - (d / R)^2)^2` for `d < R` and 0 beyond, with `R` the distance
+//! from a centre to its neighbours' centres, so a hill ends exactly at the
+//! centres of the tiles beside it. At a point `p` the hills sum to
+//! `f(p) = sum k_i`, and the amplitude there is the mean of the hills' own
+//! amplitudes weighted by their kernels, `sum k_i a_i / sum k_i`. The rise is
+//!
+//! ```text
+//! rise(p) = amplitude(p) * s(f(p)),   s(f) = 1 - (1 - min(f, 1))^2
+//! ```
+//!
+//! `s` leaves a lone hill's shape alone (it is 0 where `f` is 0 and rises with
+//! it, flat at `f = 1`) and saturates where hills overlap: two neighbouring
+//! tiles have `f >= 1` all along the line between their centres, so they make
+//! one ridge, three make a plateau, and where the plateau begins the surface
+//! has no crease because `s` is flat at 1. Nothing here knows the hex grid
+//! except which tiles are near a point, so the grid does not show and the
+//! rise has no step anywhere.
+//!
+//! A lowered tile is the same kernel and sum with no amplitude, and
+//! `hollow(p) = s(f_lowered(p))`, between 0 and 1.
+//!
+//! The ground field puts them together (`shape`):
+//!
+//! ```text
+//! keep   = smoothstep(0, WATER_FADE, distance from p to the nearest water)
+//! height = (base + rise(p) * keep) * (1 - HOLLOW * hollow(p))
+//! ```
+//!
+//! A hill makes way for water, because all inland water stands at one level:
+//! a hill that reached a ditch or a pond would leave it on a slope. `keep` is
+//! a function of the point alone, so it cannot step where one land meets
+//! another near a shore. Lowering multiplies, so land never goes under water
+//! and a hollow fades by itself at a shore.
+//!
+//! Only the hills in the hex a point is in and the six beside it can reach
+//! it: a point is at most `RADIUS` from its own centre, and the next ring of
+//! centres is more than `R + RADIUS` away.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::hex::{Hex, SPACING};
+use crate::point::{smoothstep, Point};
+
+use super::{water, Surface};
+
+/// How far a hill reaches from its centre, in metres.
+const REACH: f64 = SPACING;
+/// How far from water a hill is in full, in metres: from the water's edge it
+/// grows over this distance.
+pub(super) const WATER_FADE: f64 = 12.0;
+/// How much of the ground a hollow takes away at its middle: a lowered tile
+/// stands at 0.3 times what it would.
+pub(super) const HOLLOW: f64 = 0.7;
+
+/// A raised tile: where it is and how high its hill stands, in metres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Hill {
+    pub(crate) hex: Hex,
+    pub(crate) amplitude: f64,
+}
+
+/// The raised and lowered tiles of a map, to be asked what they do at a point.
+#[derive(Debug)]
+pub(crate) struct Hills {
+    raised: HashMap<Hex, f64>,
+    lowered: HashSet<Hex>,
+}
+
+impl Hills {
+    pub(crate) fn new(raised: &[Hill], lowered: &[Hex]) -> Hills {
+        Hills {
+            raised: raised
+                .iter()
+                .map(|hill| (hill.hex, hill.amplitude))
+                .collect(),
+            lowered: lowered.iter().copied().collect(),
+        }
+    }
+
+    /// What the raised tiles add at `point`, before the water makes way, in metres.
+    pub(super) fn rise(&self, point: Point) -> f64 {
+        if self.raised.is_empty() {
+            return 0.0;
+        }
+        let (mut total, mut weighted) = (0.0, 0.0);
+        for hex in near(point) {
+            if let Some(amplitude) = self.raised.get(&hex) {
+                let kernel = kernel(point, hex);
+                total += kernel;
+                weighted += kernel * amplitude;
+            }
+        }
+        if total == 0.0 {
+            return 0.0;
+        }
+        weighted / total * saturate(total)
+    }
+
+    /// How much of a hollow there is at `point`: 0 outside, 1 at its middle.
+    pub(super) fn hollow(&self, point: Point) -> f64 {
+        if self.lowered.is_empty() {
+            return 0.0;
+        }
+        let total: f64 = near(point)
+            .into_iter()
+            .filter(|hex| self.lowered.contains(hex))
+            .map(|hex| kernel(point, hex))
+            .sum();
+        saturate(total)
+    }
+}
+
+/// The hex `point` is in and the six beside it, in a fixed order: every tile
+/// whose hill can reach the point.
+fn near(point: Point) -> [Hex; 7] {
+    let home = Hex::containing(point);
+    let beside = home.neighbours();
+    [
+        home, beside[0], beside[1], beside[2], beside[3], beside[4], beside[5],
+    ]
+}
+
+/// The kernel of the hill of `hex` at `point`: 1 at its centre, 0 from `REACH` on.
+fn kernel(point: Point, hex: Hex) -> f64 {
+    let along = point - hex.centre();
+    let fraction = (along.x * along.x + along.y * along.y) / (REACH * REACH);
+    if fraction >= 1.0 {
+        0.0
+    } else {
+        let left = 1.0 - fraction;
+        left * left
+    }
+}
+
+/// `1 - (1 - min(f, 1))^2`: where hills add up to 1 or more they are at full height.
+fn saturate(total: f64) -> f64 {
+    let short = 1.0 - total.min(1.0);
+    1.0 - short * short
+}
+
+/// The height of the ground at `point` with the hills and hollows laid on `base`.
+pub(super) fn shape(surface: &Surface, point: Point, base: f64) -> f64 {
+    let hills = &surface.hills;
+    let rise = hills.rise(point);
+    let raised = if rise > 0.0 {
+        let keep = smoothstep(0.0, WATER_FADE, water::distance(surface, point, WATER_FADE));
+        base + rise * keep
+    } else {
+        base
+    };
+    raised * (1.0 - HOLLOW * hills.hollow(point))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hex::spiral;
+    use crate::random::Random;
+
+    /// The sum of the kernels of `hexes` at `point`, looking at every one of them.
+    fn brute_force(point: Point, hexes: &[(Hex, f64)]) -> (f64, f64) {
+        let (mut total, mut weighted) = (0.0, 0.0);
+        for (hex, amplitude) in hexes {
+            let distance = point.distance(hex.centre());
+            if distance < REACH {
+                let kernel = (1.0 - (distance / REACH).powi(2)).powi(2);
+                total += kernel;
+                weighted += kernel * amplitude;
+            }
+        }
+        (total, weighted)
+    }
+
+    #[test]
+    fn looking_only_at_the_hex_of_a_point_and_its_neighbours_finds_every_hill_that_reaches_it() {
+        let mut random = Random::new(12);
+        let tiles = spiral(61);
+        let raised: Vec<(Hex, f64)> = tiles
+            .iter()
+            .filter_map(|hex| {
+                let amplitude = 1.0 + random.unit() * 9.0;
+                (random.unit() < 0.5).then_some((*hex, amplitude))
+            })
+            .collect();
+        let lowered: Vec<Hex> = tiles
+            .iter()
+            .copied()
+            .filter(|hex| raised.iter().all(|(taken, _)| taken != hex) && random.unit() < 0.5)
+            .collect();
+        let hills = Hills::new(
+            &raised
+                .iter()
+                .map(|(hex, amplitude)| Hill {
+                    hex: *hex,
+                    amplitude: *amplitude,
+                })
+                .collect::<Vec<_>>(),
+            &lowered,
+        );
+        let lowered_amplitudes: Vec<(Hex, f64)> = lowered.iter().map(|hex| (*hex, 0.0)).collect();
+        for _ in 0..20_000 {
+            let point = Point::new(random.unit() * 300.0 - 150.0, random.unit() * 300.0 - 130.0);
+            let (total, weighted) = brute_force(point, &raised);
+            let wanted = if total == 0.0 {
+                0.0
+            } else {
+                weighted / total * saturate(total)
+            };
+            assert!((hills.rise(point) - wanted).abs() < 1e-12, "{point:?}");
+            let (low_total, _) = brute_force(point, &lowered_amplitudes);
+            assert!(
+                (hills.hollow(point) - saturate(low_total)).abs() < 1e-12,
+                "{point:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lone_hill_is_its_amplitude_at_its_centre_and_nothing_from_a_spacing_out() {
+        let hex = Hex::new(2, 1);
+        let hills = Hills::new(
+            &[Hill {
+                hex,
+                amplitude: 4.0,
+            }],
+            &[],
+        );
+        assert!((hills.rise(hex.centre()) - 4.0).abs() < 1e-12);
+        for direction in 0..6 {
+            assert!(hills.rise(hex.neighbour(direction).centre()) < 1e-12);
+        }
+        assert_eq!(hills.rise(hex.centre() + Point::new(REACH, 0.0)), 0.0);
+        assert_eq!(hills.rise(hex.centre() + Point::new(40.0, 0.0)), 0.0);
+        // No other hill to average with: the rise is the amplitude times 1 - (1 - k)^2.
+        let halfway = hex.centre() + Point::new(REACH / 2.0, 0.0);
+        let kernel: f64 = (1.0_f64 - 0.25).powi(2);
+        assert!((hills.rise(halfway) - 4.0 * (1.0 - (1.0 - kernel).powi(2))).abs() < 1e-12);
+        assert_eq!(hills.hollow(hex.centre()), 0.0);
+    }
+
+    #[test]
+    fn two_neighbours_are_at_full_height_all_along_the_line_between_their_centres() {
+        let (first, second) = (Hex::new(0, 0), Hex::new(1, 0));
+        let hills = Hills::new(
+            &[
+                Hill {
+                    hex: first,
+                    amplitude: 3.0,
+                },
+                Hill {
+                    hex: second,
+                    amplitude: 5.0,
+                },
+            ],
+            &[],
+        );
+        let (from, to) = (first.centre(), second.centre());
+        for step in 0..=100 {
+            let point = from + (to - from) * (f64::from(step) / 100.0);
+            let rise = hills.rise(point);
+            assert!((3.0 - 1e-9..=5.0 + 1e-9).contains(&rise), "{step}: {rise}");
+        }
+        // Nothing past the two centres has the full height: it falls away.
+        assert!(hills.rise(from - Point::new(15.0, 0.0)) < 3.0 - 0.1);
+    }
+
+    #[test]
+    fn a_hollow_is_one_at_the_middle_of_a_lowered_tile_and_nothing_at_its_neighbours() {
+        let hex = Hex::new(3, 3);
+        let hills = Hills::new(&[], &[hex]);
+        assert_eq!(hills.hollow(hex.centre()), 1.0);
+        for direction in 0..6 {
+            assert!(hills.hollow(hex.neighbour(direction).centre()) < 1e-12);
+        }
+        assert_eq!(hills.rise(hex.centre()), 0.0);
+    }
+}

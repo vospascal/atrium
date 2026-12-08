@@ -8,6 +8,7 @@ members = [
     "crates/recipe",
     "crates/session",
     "crates/stream",
+    "crates/tiles",
     "crates/tui",
     "crates/world",
 ]

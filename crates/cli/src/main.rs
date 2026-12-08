@@ -11,6 +11,7 @@ mod receivers;
 mod reference;
 mod run;
 mod send;
+mod tiles;
 
 #[cfg(feature = "memprof")]
 #[global_allocator]
@@ -40,6 +41,13 @@ usage: atrium-cli <command> [options]
                               channel layouts each can be sent
   pair <name>                 pair once, by its PIN, with a receiver that asks for one (an
                               Apple TV, some speakers), so `play --receiver` can play on it
+  tiles (--map <file> | --pick <kind>=<n>,...) --out <file.svg|file.glb>
+                              a hex map of landscape tiles (pasture, wood, heath, lake, ditch,
+                              dike and more, raised or lowered into hills and hollows) laid out
+                              with borders, water, height, a path and trees, drawn as SVG from
+                              above or tilted, or written as a 3D model (glTF binary); the
+                              water of streams, ditches and canals has a direction, drawn as
+                              chevrons and written to the model
 
 `atrium-cli <command> --help` says the rest.
 ";
@@ -58,6 +66,7 @@ fn main() {
         Some("goldens") => goldens::main(rest),
         Some("receivers") => receivers::main(rest),
         Some("pair") => pair::main(rest),
+        Some("tiles") => tiles::main(rest),
         Some("--help" | "-h" | "help") => {
             print!("{USAGE}");
             0

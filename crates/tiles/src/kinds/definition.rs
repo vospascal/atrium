@@ -1,0 +1,290 @@
+//! What one kind of tile says about itself: its name and code, how it looks
+//! and walks, and its role. The role is data, so the layout asks the rules
+//! what a kind is and never matches on a kind's name.
+
+/// What a ground is, for deciding what stands where two grounds meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Class {
+    Grass,
+    Arable,
+    Woody,
+    Rough,
+}
+
+/// The ground of a land kind in height: where its flat stands and how rough it is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Land {
+    pub(crate) class: Class,
+    /// How much the kind keeps to itself when a map is arranged from picks:
+    /// the chance that a new tile of it goes where it has most of its own kind
+    /// around it, and not where it has least.
+    pub(crate) clump: f64,
+    /// How high its flat stands above the water, in metres.
+    pub(crate) level: f64,
+    /// How far the ground wanders above and below its level, in metres.
+    pub(crate) roughness: f64,
+    /// How far apart the humps of that wandering are, in metres.
+    pub(crate) wavelength: f64,
+    /// How high a raised tile of the kind stands above its flat, in metres: the
+    /// amplitude of a hill on it (see `layout/height/hills.rs`). Heath, wood
+    /// and sand are the kinds that stand high.
+    pub(crate) rise: f64,
+}
+
+/// The bed of open water: it falls away from the shore until it is as deep as it gets.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bed {
+    /// How much it keeps to itself when a map is arranged, as for land.
+    pub(crate) clump: f64,
+    /// Metres of depth for each metre from the shore.
+    pub(crate) slope: f64,
+    /// The deepest it gets, in metres.
+    pub(crate) deepest: f64,
+}
+
+/// The bed of a pond: a parabola, deepest in the middle.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Basin {
+    /// How much it keeps to itself when a map is arranged, as for land.
+    pub(crate) clump: f64,
+    /// How deep the middle is, in metres.
+    pub(crate) depth: f64,
+}
+
+/// The cross-section of a water line: a trough with banks that rise to the ground.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Channel {
+    /// How deep the middle is, in metres.
+    pub(crate) depth: f64,
+    /// Metres the bank runs for each metre of ground it rises to.
+    pub(crate) bank_run: f64,
+    /// How fast the water moves in the middle of the channel, in metres per
+    /// second, at the values of lowland water: a stream 0.4, a canal 0.05, a
+    /// ditch 0.02, a marsh's creeks 0.3. Only the direction it flows
+    /// (`layout/flow`) and this are recorded; the water does not move.
+    pub(crate) speed: f64,
+}
+
+/// The cross-section of a raised line: a flat crest with slopes down to the ground.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ridge {
+    /// How far the crest stands above the ground, in metres.
+    pub(crate) rise: f64,
+    /// Metres the slope runs for each metre of rise.
+    pub(crate) slope_run: f64,
+}
+
+/// The row of trees that stands along a planted line.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Row {
+    /// Metres between the trees of one side.
+    pub(crate) spacing: f64,
+    /// How far from the middle of the line a tree stands, in metres, on both
+    /// sides, the two sides staggered by half the spacing.
+    pub(crate) from_middle: f64,
+    /// The crown radius, in metres.
+    pub(crate) crown: f64,
+    /// How tall a tree of the row stands, in metres.
+    pub(crate) height: f64,
+}
+
+/// What a line of tiles is made of.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LineFamily {
+    /// Water: a stream, a ditch, a canal. It links to other water lines, to
+    /// ponds and to open water.
+    Water(Channel),
+    /// Raised ground: a dike. It links only to other raised lines.
+    Raised(Ridge),
+    /// A lane with a row of trees along it. It links only to other planted
+    /// lines and has no effect on height.
+    Planted(Row),
+}
+
+impl LineFamily {
+    pub(crate) fn is_water(self) -> bool {
+        match self {
+            LineFamily::Water(_) => true,
+            LineFamily::Raised(_) | LineFamily::Planted(_) => false,
+        }
+    }
+
+    pub(crate) fn is_raised(self) -> bool {
+        matches!(self, LineFamily::Raised(_))
+    }
+
+    /// Whether the path may walk along the line as well as across it, at the
+    /// kind's walk cost: a dike, a lane. A water line it may only cross, by a bridge.
+    pub(crate) fn is_walkable(self) -> bool {
+        match self {
+            LineFamily::Water(_) => false,
+            LineFamily::Raised(_) | LineFamily::Planted(_) => true,
+        }
+    }
+
+    /// The row of trees along the line, if it has one.
+    pub(crate) fn row(self) -> Option<Row> {
+        match self {
+            LineFamily::Planted(row) => Some(row),
+            LineFamily::Water(_) | LineFamily::Raised(_) => None,
+        }
+    }
+
+    /// Whether two lines of these families join where their hexes touch: the
+    /// families are the same.
+    pub(crate) fn joins(self, other: LineFamily) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
+}
+
+/// How a line kind is drawn through its tiles.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LineRules {
+    pub(crate) family: LineFamily,
+    /// A straight line is the polyline of its control points, never warped; a
+    /// winding one is a spline through them and every sample is warped.
+    pub(crate) straight: bool,
+    /// How wide it is, in metres.
+    pub(crate) width: f64,
+}
+
+/// What a kind is to the layout.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Role {
+    /// Land: a region of its own, of one class, with a height of its own.
+    Ground(Land),
+    /// Open water: a region like land, but nothing walks or grows on it. Its
+    /// bed is below the water.
+    OpenWater(Bed),
+    /// A pool in the middle of its hex, with the bank's ground round it.
+    Pool(Basin),
+    /// A line through its hex, with the bank's ground round it.
+    Line(LineRules),
+}
+
+impl Role {
+    /// What sort of water a hex of this role is, in words: open water, a pond
+    /// or a water line; `None` for land and for the raised and planted lines.
+    /// Water stands at one level, so it cannot be raised or lowered.
+    pub(crate) fn water(self) -> Option<&'static str> {
+        match self {
+            Role::OpenWater(_) => Some("open water"),
+            Role::Pool(_) => Some("a pond"),
+            Role::Line(line) if line.family.is_water() => Some("a water line"),
+            Role::Line(_) | Role::Ground(_) => None,
+        }
+    }
+
+    /// Whether a hex of this role has a ground of its own: land or open water.
+    pub(crate) fn is_ground(self) -> bool {
+        match self {
+            Role::Ground(_) | Role::OpenWater(_) => true,
+            Role::Pool(_) | Role::Line(_) => false,
+        }
+    }
+}
+
+/// An SVG pattern drawn over a kind's regions, on top of its fill.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Pattern {
+    /// The size of one tile of the pattern, in metres.
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    /// How far the pattern is turned, in degrees.
+    pub(crate) rotation: f64,
+    /// What is drawn in one tile: SVG elements.
+    pub(crate) content: &'static str,
+}
+
+/// Trees scattered over a kind's regions, on a world-fixed grid of cells that
+/// each hold one candidate tree.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TreeRules {
+    /// The side of a cell, in metres.
+    pub(crate) cell: f64,
+    /// How far from the middle of its cell a tree may stand, as a fraction of
+    /// the cell: 1.0 anywhere in the cell, near 0 in rows that run on across tiles.
+    pub(crate) jitter: f64,
+    /// The smallest and largest crown radius, in metres.
+    pub(crate) radius: (f64, f64),
+    /// The smallest and largest height of a tree, in metres. A tree's height is
+    /// where its crown is between them, so a big crown is a tall tree.
+    pub(crate) height: (f64, f64),
+    /// The chance that a cell has a tree at all.
+    pub(crate) chance: f64,
+    /// Within this many metres of the edge of its patch a tree is scrub: half
+    /// its crown. 0 for none.
+    pub(crate) scrub: f64,
+    /// Deep in a patch the crowns grow, if the kind says so.
+    pub(crate) core: Option<Core>,
+    /// Trees grow only within this many metres of the edge of the patch, if the kind says so.
+    pub(crate) fringe: Option<f64>,
+}
+
+/// The deep middle of a patch: from this depth on, crowns are scaled.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Core {
+    /// How deep inside its patch a tree is in the core, in metres.
+    pub(crate) from: f64,
+    /// What its crown is multiplied by.
+    pub(crate) scale: f64,
+}
+
+/// Small pools scattered over a kind's regions, on a world-fixed grid of cells.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PoolRules {
+    /// The side of a cell, in metres.
+    pub(crate) cell: f64,
+    /// The chance that a cell has a pool, where pools have their full chance.
+    pub(crate) chance: f64,
+    /// How deep into its patch (`Surface::depth`) the pools have their full
+    /// chance, in metres: they are as likely as `chance` from this depth on,
+    /// never at the edge of the patch, and between the chance is scaled by a
+    /// smoothstep of the depth. A pool of such a kind also lies wholly inside
+    /// its patch, with a metre of ground round it. `None` for pools that lie
+    /// anywhere in a region, as puddles do.
+    pub(crate) middle: Option<f64>,
+    /// The smallest and largest radius, in metres.
+    pub(crate) radius: (f64, f64),
+    /// The colour of the pools in the SVG.
+    pub(crate) fill: &'static str,
+}
+
+/// The tidal creeks a kind's regions grow: branching water lines that run out
+/// to open water or off the map.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CreekRules {
+    /// How wide the creek that runs out of a region is, in metres.
+    pub(crate) main_width: f64,
+    /// How wide the creeks that branch off into it are, in metres.
+    pub(crate) branch_width: f64,
+    /// The cross-section of every creek.
+    pub(crate) channel: Channel,
+}
+
+/// What one kind of tile says about itself. Every field has a reader.
+#[derive(Debug)]
+pub(crate) struct KindRules {
+    /// What the kind is called.
+    pub(crate) name: &'static str,
+    /// Its two-character code in the text form of a map.
+    pub(crate) code: &'static str,
+    /// What it costs the path to enter a hex of this kind. For a ground, `None`
+    /// means the path never enters it. For a line the path may walk along
+    /// (a dike, a lane) it is the cost of walking along or across it. For a water line it is `None` because the
+    /// path pays the bank's cost and a bridge on top, and for a pool or open
+    /// water it is `None` because the path never enters.
+    pub(crate) walk_cost: Option<f64>,
+    /// The colour of its regions, lines and pools in the SVG.
+    pub(crate) fill: &'static str,
+    /// What the kind is to the layout.
+    pub(crate) role: Role,
+    /// What is drawn over its regions.
+    pub(crate) pattern: Option<Pattern>,
+    /// The trees that grow in its regions.
+    pub(crate) trees: Option<TreeRules>,
+    /// The pools that lie in its regions.
+    pub(crate) pools: Option<PoolRules>,
+    /// The creeks that grow in its regions.
+    pub(crate) creeks: Option<CreekRules>,
+}
