@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use super::reader::{read, Glb, Json};
 use super::*;
 use crate::api::TileMap;
+use crate::fixtures;
 
 const HILLS: &str = "\
 he  he+ he+ he  wo  wo  pa
@@ -17,13 +18,15 @@ he  he  he  he- po  pa  pa-
 sa  sa+ sa  he  pa+ pa  pa
 ";
 
-/// The hills layout, and its file, made once for all the tests that read it.
-fn hills() -> &'static (Layout, Vec<u8>) {
-    static HILLS_FILE: OnceLock<(Layout, Vec<u8>)> = OnceLock::new();
+/// The hills layout, and its file, made once for all the tests that read it (the layout and the
+/// model are the ones the other tests share, see `fixtures`).
+fn hills() -> &'static (&'static Layout, Vec<u8>) {
+    static HILLS_FILE: OnceLock<(&'static Layout, Vec<u8>)> = OnceLock::new();
     HILLS_FILE.get_or_init(|| {
-        let layout = Layout::new(&TileMap::parse(HILLS).unwrap(), 1);
-        let bytes = layout.glb();
-        (layout, bytes)
+        (
+            fixtures::laid_out(HILLS, 1),
+            encode(fixtures::modelled(HILLS, 1)),
+        )
     })
 }
 
@@ -296,9 +299,9 @@ fn the_nodes_meshes_and_materials_are_the_ones_the_model_names() {
 
 #[test]
 fn a_point_at_map_x_y_z_is_at_gltf_x_z_minus_y_and_the_triangles_still_wind_counter_clockwise() {
-    let (layout, bytes) = hills();
+    let (_, bytes) = hills();
     let file = read(bytes);
-    let model = Model::new(layout);
+    let model = fixtures::modelled(HILLS, 1);
     let ground = &model.vertex_sets[0];
     // The first ground mesh's positions are the model's, with the axes changed.
     let primitive = file.json.get("meshes").at(0).get("primitives").at(0);

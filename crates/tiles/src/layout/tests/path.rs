@@ -6,7 +6,7 @@ use crate::kinds::{rules, Role};
 use crate::layout::ground::Grounds;
 use crate::layout::links::Links;
 use crate::layout::path::Crossing;
-use crate::meet::meet;
+use crate::meet::{meet, Border};
 
 fn toward(from: Hex, to: Hex) -> usize {
     (0..6)
@@ -147,13 +147,22 @@ fn check_path(map: &TileMap, seed: u64) -> Option<Found> {
                     continue;
                 }
                 gates_needed += 1;
+                // The gate is where the path crosses the fence or the hedge, which
+                // runs straight and no longer through the door: on the border, on
+                // the path, and not far from the door.
                 let gate_door = warp.apply(door(*hex, direction));
                 assert!(
                     path.crossings
                         .iter()
                         .any(|crossing| crossing.kind == CrossingKind::Gate
-                            && crossing.point == gate_door),
-                    "seed {seed}: no gate at the door between {hex:?} and {next:?}"
+                            && crossing.point.distance(gate_door) < 10.0
+                            && crossing.point.distance_to_line(&path.line, false) < 1e-6
+                            && layout.chains.iter().any(|chain| {
+                                matches!(chain.border, Some(Border::Fence | Border::Hedge))
+                                    && crossing.point.distance_to_line(&chain.line, chain.closed)
+                                        < 1e-6
+                            })),
+                    "seed {seed}: no gate on the border at the door between {hex:?} and {next:?}"
                 );
                 assert_eq!(opposite(direction), toward(*next, *hex));
             }

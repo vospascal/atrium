@@ -469,7 +469,24 @@ fn a_sea_dike_is_flat_2_m_each_way_then_slopes_down_to_the_ground_on_both_sides(
         .iter()
         .find(|chain| chain.border == Some(Border::Dike))
         .unwrap();
-    let (index, point) = inner_points(chain).nth(chain.line.len() / 2).unwrap();
+    // A stretch of the dike that is straight: its direction over 3 m and over
+    // 24 m is the same to a few degrees, as it is where the warp's small ripple
+    // does not turn it. (The shore is smoothed now, and the ripple at one
+    // sample, 1.5 m, can point anywhere within 40 degrees; the probe is taken
+    // 9.6 m out along the normal and must be across the dike, not across a ripple.)
+    let count = chain.line.len();
+    let (index, point) = (0..count)
+        .map(|offset| (count / 2 + offset) % count)
+        .map(|index| (index, chain.line[index]))
+        .find(|(index, _)| {
+            let near = across(&chain.line, *index, chain.closed);
+            let far_before = chain.line[(index + count - 8) % count];
+            let far_after = chain.line[(index + 8) % count];
+            let along = far_after - far_before;
+            let far = Point::new(-along.y, along.x) * (1.0 / along.length());
+            near.x * far.x + near.y * far.y > 0.999
+        })
+        .expect("a straight stretch");
     let normal = across(&chain.line, index, chain.closed);
     let sides = [point + normal, point - normal];
     let land = sides

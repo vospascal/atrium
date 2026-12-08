@@ -17,6 +17,7 @@ use super::palette::{
 use super::shading::Shading;
 use super::spot_heights::{MIN_AREA, MIN_SEPARATION};
 use super::ticks::{LEAST, LENGTH, MIN_CUT_AREA, MIN_LENGTH as RING_MINIMUM};
+use crate::fixtures;
 use crate::hex::{Hex, RADIUS};
 use crate::kinds::{rules, TileKind};
 use crate::point::Point;
@@ -29,12 +30,13 @@ const HILLS: &str = "he  he+ he+ he  wo  wo  pa\n he  he+ he+ wo+ wo  pa  pa\nhe
 /// The flat polder: a ditch between pasture and crop, a lake, a wood and heath.
 const POLDER: &str = "pa pa pa pa pa wo wo\n pa pa pa pa pa la wo\ndi di di di di la la\n cr cr cr cr cr la he\ncr cr cr cr cr he he\n";
 
-fn hills() -> Layout {
-    Layout::new(&TileMap::parse(HILLS).unwrap(), 1)
+/// The layouts of the hills and the polder, made once for all the tests (`fixtures`).
+fn hills() -> &'static Layout {
+    fixtures::laid_out(HILLS, 1)
 }
 
-fn polder() -> Layout {
-    Layout::new(&TileMap::parse(POLDER).unwrap(), 1)
+fn polder() -> &'static Layout {
+    fixtures::laid_out(POLDER, 1)
 }
 
 /// The distance from `point` to the rim of the layout, worked out here from the
@@ -142,7 +144,7 @@ fn heavy_lines_are_clearly_heavier_and_more_opaque_and_the_others_are_as_light_a
 fn every_number_is_the_level_of_its_line_lies_on_it_and_keeps_six_metres_from_the_rim() {
     for view in [View::Top, View::Tilted] {
         for layout in [hills(), polder()] {
-            let drawing = Drawing::new(&layout, view);
+            let drawing = Drawing::new(layout, view);
             let notes = Annotations::new(&drawing);
             let numbers = line_numbers(&notes);
             assert!(!numbers.is_empty());
@@ -164,10 +166,10 @@ fn every_number_is_the_level_of_its_line_lies_on_it_and_keeps_six_metres_from_th
                     .fold(f64::INFINITY, f64::min);
                 assert!(line < 0.5, "{} is {line} m from its line", label.text);
                 assert!(
-                    distance_to_the_rim(&layout, label.world) >= RIM_MARGIN - 1e-9,
+                    distance_to_the_rim(layout, label.world) >= RIM_MARGIN - 1e-9,
                     "{} is {} m from the rim",
                     label.text,
-                    distance_to_the_rim(&layout, label.world)
+                    distance_to_the_rim(layout, label.world)
                 );
                 // Only on land, and only on a line that is long enough.
                 assert!(level > 0.0);
@@ -207,7 +209,7 @@ fn every_number_is_the_level_of_its_line_lies_on_it_and_keeps_six_metres_from_th
 #[test]
 fn the_hills_have_a_number_on_each_of_their_heavy_levels() {
     let layout = hills();
-    let notes = Annotations::new(&Drawing::new(&layout, View::Top));
+    let notes = Annotations::new(&Drawing::new(layout, View::Top));
     let found: Vec<String> = line_numbers(&notes)
         .iter()
         .map(|label| label.text.clone())
@@ -222,7 +224,7 @@ fn the_hills_have_a_number_on_each_of_their_heavy_levels() {
 #[test]
 fn in_the_tilted_view_a_number_sits_where_the_lifted_line_is() {
     let layout = hills();
-    let drawing = Drawing::new(&layout, View::Tilted);
+    let drawing = Drawing::new(layout, View::Tilted);
     let notes = Annotations::new(&drawing);
     for label in line_numbers(&notes) {
         let level: f64 = label.text.parse().unwrap();
@@ -242,7 +244,7 @@ fn in_the_tilted_view_a_number_sits_where_the_lifted_line_is() {
 fn every_tick_points_downhill_by_the_surface_and_stands_on_a_line_that_has_no_line_with_ticks_inside_it(
 ) {
     for layout in [hills(), polder()] {
-        let notes = Annotations::new(&Drawing::new(&layout, View::Top));
+        let notes = Annotations::new(&Drawing::new(layout, View::Top));
         let relief = layout.relief();
         let mut checked = 0;
         for line in &notes.lines {
@@ -321,7 +323,7 @@ fn every_tick_points_downhill_by_the_surface_and_stands_on_a_line_that_has_no_li
 #[test]
 fn a_closed_ring_is_a_hilltop_when_what_is_inside_it_is_higher_than_it_is() {
     for layout in [hills(), polder()] {
-        let notes = Annotations::new(&Drawing::new(&layout, View::Top));
+        let notes = Annotations::new(&Drawing::new(layout, View::Top));
         let relief = layout.relief();
         let mut rings = 0;
         for line in &notes.lines {
@@ -360,7 +362,7 @@ fn a_closed_ring_is_a_hilltop_when_what_is_inside_it_is_higher_than_it_is() {
 #[test]
 fn the_hills_have_ticks_that_point_out_of_the_tops_and_the_hollows_have_them_pointing_in() {
     let layout = hills();
-    let notes = Annotations::new(&Drawing::new(&layout, View::Top));
+    let notes = Annotations::new(&Drawing::new(layout, View::Top));
     let hilltops = notes.lines.iter().filter(|ring| ring.hilltop).count();
     assert!(hilltops >= 3, "{hilltops}");
     // A single lowered heath tile in plain heath makes a hollow with inward ticks.
@@ -380,8 +382,8 @@ fn the_hills_have_ticks_that_point_out_of_the_tops_and_the_hollows_have_them_poi
 fn every_spot_height_is_the_surface_at_its_point_the_highest_near_it_and_none_is_close_to_another()
 {
     for seed in 1..=4 {
-        let layout = Layout::new(&TileMap::parse(HILLS).unwrap(), seed);
-        let notes = Annotations::new(&Drawing::new(&layout, View::Top));
+        let layout = fixtures::laid_out(HILLS, seed);
+        let notes = Annotations::new(&Drawing::new(layout, View::Top));
         let spots = spot_labels(&notes);
         // Seed 1 has the dune and two more; the others have fewer when a hill is
         // not high enough over what is round it.
@@ -697,13 +699,15 @@ fn a_pool_on_a_raised_bog_lies_on_the_ground_at_every_point_of_its_outline() {
     assert!(checked > 500);
 }
 
-fn art(name: &str) -> Layout {
-    let text = std::fs::read_to_string(format!(
-        "{}/../../art/map/tiles/{name}.map",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap();
-    Layout::new(&TileMap::parse(&text).unwrap(), 1)
+fn art(name: &'static str) -> &'static Layout {
+    fixtures::laid_out_by(name, 1, || {
+        let text = std::fs::read_to_string(format!(
+            "{}/../../art/map/tiles/{name}.map",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        Layout::new(&TileMap::parse(&text).unwrap(), 1)
+    })
 }
 
 /// The middle of the one pasture tile of `layout` whose middle stands at a height `wanted` is true for.
@@ -726,11 +730,11 @@ const NEAR_A_TILE: f64 = RADIUS * 1.6;
 #[test]
 fn the_lowered_pasture_at_the_east_rim_has_ticks_that_point_down_toward_its_middle() {
     for seed in 1..=3 {
-        let layout = Layout::new(&TileMap::parse(HILLS).unwrap(), seed);
+        let layout = fixtures::laid_out(HILLS, seed);
         // Lowered by half a metre to 0.15: under the quarter metre of the foot line.
-        let tile = pasture_tile(&layout, |height| height < 0.3);
+        let tile = pasture_tile(layout, |height| height < 0.3);
         let middle = tile.centre();
-        let notes = Annotations::new(&Drawing::new(&layout, View::Top));
+        let notes = Annotations::new(&Drawing::new(layout, View::Top));
         let toward: Vec<_> = notes
             .lines
             .iter()
@@ -772,11 +776,11 @@ fn the_lowered_pasture_at_the_east_rim_has_ticks_that_point_down_toward_its_midd
 fn the_raised_pasture_in_the_bottom_row_has_a_dashed_half_way_line_and_ticks_that_point_away() {
     // Seeds 1 and 2: at seed 3 the plateau is steeper at its foot and has no half-way line.
     for seed in 1..=2 {
-        let layout = Layout::new(&TileMap::parse(HILLS).unwrap(), seed);
+        let layout = fixtures::laid_out(HILLS, seed);
         // Raised to a plateau of about 2 m, joined on its west side to the heath.
-        let tile = pasture_tile(&layout, |height| height > 1.5);
+        let tile = pasture_tile(layout, |height| height > 1.5);
         let middle = tile.centre();
-        let drawing = Drawing::new(&layout, View::Top);
+        let drawing = Drawing::new(layout, View::Top);
         let notes = Annotations::new(&drawing);
         let in_the_tile = notes
             .halfway
@@ -829,8 +833,8 @@ fn the_raised_pasture_in_the_bottom_row_has_a_dashed_half_way_line_and_ticks_tha
 #[test]
 fn a_half_way_line_is_drawn_where_the_ground_is_gentle_and_never_on_the_dunes_steep_faces() {
     for seed in 1..=3 {
-        let layout = Layout::new(&TileMap::parse(HILLS).unwrap(), seed);
-        let notes = Annotations::new(&Drawing::new(&layout, View::Top));
+        let layout = fixtures::laid_out(HILLS, seed);
+        let notes = Annotations::new(&Drawing::new(layout, View::Top));
         let relief = layout.relief();
         assert!(relief.interval > 0.5 && !notes.halfway.is_empty());
         let limit = halfway::gentle_below(relief.interval);
@@ -916,7 +920,7 @@ fn a_pond_a_ditch_and_a_shore_have_no_ticks_and_the_polder_is_no_louder_than_it_
         ("polder", polder(), 7),
         ("lake", art("lake-wood-heath"), 38),
     ] {
-        let notes = Annotations::new(&Drawing::new(&layout, View::Top));
+        let notes = Annotations::new(&Drawing::new(layout, View::Top));
         let ticks: Vec<_> = notes.lines.iter().flat_map(|line| &line.ticks).collect();
         if ticks.len() > before {
             louder.push((name, ticks.len(), before));
@@ -955,10 +959,10 @@ fn a_pond_a_ditch_and_a_shore_have_no_ticks_and_the_polder_is_no_louder_than_it_
 fn no_number_stands_within_2_m_of_the_path_or_within_a_crown_and_a_metre_of_a_tree() {
     let mut numbers_checked = 0;
     for seed in 1..=4 {
-        let layout = Layout::new(&TileMap::parse(HILLS).unwrap(), seed);
+        let layout = fixtures::laid_out(HILLS, seed);
         let path = &layout.path.as_ref().expect("the hills have a path").line;
         for view in [View::Top, View::Tilted] {
-            let notes = Annotations::new(&Drawing::new(&layout, view));
+            let notes = Annotations::new(&Drawing::new(layout, view));
             for label in line_numbers(&notes) {
                 let from_the_path = label.world.distance_to_line(path, false);
                 assert!(

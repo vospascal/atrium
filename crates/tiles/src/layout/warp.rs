@@ -12,6 +12,7 @@
 
 use crate::api::TileMap;
 use crate::hex::corner_point;
+use crate::layout::index::{Segment, SegmentIndex};
 use crate::point::{smoothstep, Point};
 use crate::random::value_noise;
 
@@ -24,16 +25,19 @@ const RIM_FADE: f64 = 6.0;
 #[derive(Debug)]
 pub(crate) struct Warp {
     seed: u64,
-    /// The segments the warp is held still along: the rim, then the straight lines.
-    still: Vec<(Point, Point)>,
+    /// The segments the warp is held still along: the rim, then the straight
+    /// lines and the laid-out borders.
+    still: SegmentIndex,
 }
 
 impl Warp {
     /// The warp of `map` for `seed`, held still along its rim and along the
-    /// raw segments of the straight lines, `held`.
+    /// raw segments `held`: the straight lines and the laid-out borders.
     pub(crate) fn new(map: &TileMap, seed: u64, held: &[(Point, Point)]) -> Warp {
         let mut still = Vec::new();
+        let mut corners = Vec::new();
         for (hex, _) in map.hexes() {
+            corners.extend(hex.corner_points());
             for direction in 0..6 {
                 if map.kind_at(hex.neighbour(direction)).is_none() {
                     still.push((
@@ -44,17 +48,44 @@ impl Warp {
             }
         }
         still.extend_from_slice(held);
-        Warp { seed, still }
+        let low = Point::new(
+            corners
+                .iter()
+                .map(|corner| corner.x)
+                .fold(f64::INFINITY, f64::min),
+            corners
+                .iter()
+                .map(|corner| corner.y)
+                .fold(f64::INFINITY, f64::min),
+        );
+        let high = Point::new(
+            corners
+                .iter()
+                .map(|corner| corner.x)
+                .fold(f64::NEG_INFINITY, f64::max),
+            corners
+                .iter()
+                .map(|corner| corner.y)
+                .fold(f64::NEG_INFINITY, f64::max),
+        );
+        let segments = still
+            .into_iter()
+            .map(|(start, end)| Segment {
+                start,
+                end,
+                owner: 0,
+            })
+            .collect();
+        Warp {
+            seed,
+            still: SegmentIndex::new((low, high), segments),
+        }
     }
 
     /// `point` moved by the noise, less the nearer it is to the rim or a
     /// straight line, not at all on them.
     pub(crate) fn apply(&self, point: Point) -> Point {
-        let nearest = self
-            .still
-            .iter()
-            .map(|(start, end)| point.distance_to_segment(*start, *end))
-            .fold(f64::INFINITY, f64::min);
+        let nearest = self.still.nearest(point, RIM_FADE, |_| true);
         let weight = smoothstep(0.0, RIM_FADE, nearest);
         if weight == 0.0 {
             return point;

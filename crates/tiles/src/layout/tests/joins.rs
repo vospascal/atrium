@@ -81,8 +81,9 @@ fn a_ditch_that_runs_up_to_a_row_of_canal_tiles_joins_exactly_one_canal_tile_wit
             .filter(|hex| map.kind_at(*hex) == Some(TileKind::Canal))
             .count();
         assert_eq!(touched_canals, 2, "the ditch touches two canal tiles");
-        // The canal's junction has three arms and the ditch is a line of its own.
-        assert_eq!(Layout::new(&map, seed).lines.len(), 4, "seed {seed}");
+        // The ditch is a narrower line than the canal: the canal passes through that
+        // tile as one line and the ditch runs into it, so there are two lines.
+        assert_eq!(Layout::new(&map, seed).lines.len(), 2, "seed {seed}");
     }
 }
 

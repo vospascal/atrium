@@ -147,6 +147,34 @@ pub(crate) fn meet(first: TileKind, second: TileKind) -> Border {
     }
 }
 
+/// Whether the border between two grounds is laid out by people, as a line
+/// between fields: both grounds are farmed (grass or arable, an orchard
+/// included) and a fence, a hedge or a verge stands between them. Such a
+/// border runs in straight stretches; the rest grows, and is smooth. The edge
+/// of a wood, a carr, a heath or a bog grows even where a hedge or a verge
+/// stands on it against a field: laid out in straight stretches it follows
+/// the steps of the tiles as a row of saw teeth, where a grown edge turns
+/// those steps into a slope.
+pub(crate) fn is_laid_out(first: TileKind, second: TileKind) -> bool {
+    let is_farmed = |kind: TileKind| {
+        matches!(
+            terrain(kind),
+            Some(Terrain::Land(Class::Grass | Class::Arable))
+        )
+    };
+    match meet(first, second) {
+        Border::Fence | Border::Hedge | Border::Verge => is_farmed(first) && is_farmed(second),
+        Border::Scrub
+        | Border::Reeds
+        | Border::Alders
+        | Border::Peat
+        | Border::Beach
+        | Border::Mud
+        | Border::Dike
+        | Border::Fade => false,
+    }
+}
+
 /// The pairs of kinds whose border is not what their classes say.
 fn overridden(first: TileKind, second: TileKind) -> Option<Border> {
     use TileKind::{Carr, Damp, Lake, Marsh, Meadow, Pasture, Sand, Sea};
@@ -196,6 +224,28 @@ mod tests {
             .into_iter()
             .filter(|kind| rules(*kind).role.is_ground())
             .collect()
+    }
+
+    #[test]
+    fn a_border_between_two_fields_is_laid_out_and_the_edge_of_a_wood_a_heath_or_water_is_not() {
+        use TileKind::{Crop, Heath, Lake, Orchard, Pasture, Sea, Wood};
+        assert!(is_laid_out(Pasture, Crop));
+        assert!(is_laid_out(Pasture, Orchard), "an orchard is a field");
+        assert!(
+            !is_laid_out(Pasture, Wood),
+            "the edge of a wood grows, hedge or not"
+        );
+        assert!(!is_laid_out(Crop, Heath), "the edge of a heath grows");
+        assert!(!is_laid_out(Crop, Lake));
+        assert!(!is_laid_out(Pasture, Lake));
+        assert!(!is_laid_out(Pasture, Sea));
+        assert!(!is_laid_out(Pasture, Pasture));
+        // Whichever is named first.
+        for first in grounds() {
+            for second in grounds() {
+                assert_eq!(is_laid_out(first, second), is_laid_out(second, first));
+            }
+        }
     }
 
     #[test]

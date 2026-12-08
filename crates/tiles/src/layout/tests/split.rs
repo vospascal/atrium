@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
+use crate::fixtures::in_parallel;
 use crate::hex::RADIUS;
 use crate::kinds::{rules, Role};
 use crate::layout::ground::Grounds;
@@ -604,7 +605,9 @@ fn a_path_over_the_demo_ditch_has_a_bridge_and_no_gate_in_the_ditch_hex() {
 
 #[test]
 fn the_same_map_and_seed_give_the_same_svg_byte_for_byte_with_lines_that_split_their_tiles() {
-    for seed in [1, 2, 3] {
+    // The three seeds are laid out and drawn at the same time.
+    in_parallel(&[1, 2, 3], |seed| {
+        let seed = *seed;
         let (_, first) = demo_layout(seed);
         let (_, second) = demo_layout(seed);
         assert_eq!(first.svg(View::Top), second.svg(View::Top));
@@ -613,7 +616,7 @@ fn the_same_map_and_seed_give_the_same_svg_byte_for_byte_with_lines_that_split_t
             Layout::new(&map, seed).svg(View::Top),
             Layout::new(&map, seed).svg(View::Top)
         );
-    }
+    });
 }
 
 #[test]

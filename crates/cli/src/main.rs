@@ -41,13 +41,16 @@ usage: atrium-cli <command> [options]
                               channel layouts each can be sent
   pair <name>                 pair once, by its PIN, with a receiver that asks for one (an
                               Apple TV, some speakers), so `play --receiver` can play on it
-  tiles (--map <file> | --pick <kind>=<n>,...) --out <file.svg|file.glb>
+  tiles (--map <file> [--share <columns>x<rows>] | --pick <kind>=<n>,... | --start <columns>x<rows>
+        | --code <code>) --out <file.svg|file.glb|file.map>
                               a hex map of landscape tiles (pasture, wood, heath, lake, ditch,
                               dike and more, raised or lowered into hills and hollows) laid out
                               with borders, water, height, a path and trees, drawn as SVG from
                               above or tilted, or written as a 3D model (glTF binary); the
                               water of streams, ditches and canals has a direction, drawn as
-                              chevrons and written to the model
+                              chevrons and written to the model; a map is shared as a short
+                              code, the start map it began from and the tiles changed
+                              (`--share` makes the code, `--code` reads it)
 
 `atrium-cli <command> --help` says the rest.
 ";

@@ -1,0 +1,74 @@
+//! The belts that run north to south, from the sea to the east rim, and how wide
+//! each is. Widths scale gently with the width of the map; the seed moves each
+//! within bounds so no two maps have the same order of bands at the same place.
+//!
+//! West to east: sea, beach, foredune (one tile each), the dunes behind them,
+//! a wood belt, the polders, and in the eastern third the sand country.
+
+use super::frame::{Frame, Site};
+use super::noise::{field, Dice};
+
+const SALT_BELTS: u64 = 0x42454C54;
+const SALT_COAST: u64 = 0x434F4153;
+
+/// The beach, and the foredune behind it, are one tile wide each.
+pub(super) const BEACH: f64 = 1.0;
+pub(super) const FOREDUNE: f64 = 1.0;
+
+#[derive(Clone, Debug)]
+pub(super) struct Belts {
+    seed: u64,
+    /// The x of the shore, before the coast wobbles.
+    sea: f64,
+    wobble: f64,
+    /// Where the dunes end and the wood belt begins.
+    pub(super) dune_end: f64,
+    /// Where the wood belt ends and the polders begin.
+    pub(super) wood_end: f64,
+    /// Where the bulb fields of a polder end.
+    pub(super) bulb_end: f64,
+    /// Where the polders end and the sand country begins.
+    pub(super) sand_start: f64,
+}
+
+impl Belts {
+    pub(super) fn draw(frame: &Frame, seed: u64) -> Belts {
+        let mut dice = Dice::new(seed, SALT_BELTS);
+        let width = f64::from(frame.columns());
+        // About a tenth of the width each, never under two tiles.
+        let tenth = (0.1 * width).max(2.0);
+        let sea = tenth + dice.between(-0.2, 0.6);
+        let dune_width = tenth + dice.between(-0.3, 0.4);
+        let dune_end = sea + BEACH + FOREDUNE + dune_width;
+        let wood = ((width / 20.0).clamp(1.0, 1.6) + dice.between(-0.2, 0.4)).clamp(1.0, 2.0);
+        let wood_end = dune_end + wood;
+        let sand_start = width * dice.between(0.64, 0.70);
+        let bulb_end = (wood_end + tenth + dice.between(-0.5, 0.8))
+            .min(wood_end + 0.45 * (sand_start - wood_end));
+        Belts {
+            seed,
+            sea,
+            wobble: 0.22 * sea,
+            dune_end,
+            wood_end,
+            bulb_end,
+            sand_start,
+        }
+    }
+
+    /// The x of the shore at `y`: it wobbles gently along the coast.
+    pub(super) fn coast(&self, y: f64) -> f64 {
+        let wave = field(self.seed, SALT_COAST, 9.0, Site::new(0.0, y)) * 2.0 - 1.0;
+        self.sea + self.wobble * wave
+    }
+
+    /// Where the sea is on average, for the mouth of the river to widen toward.
+    pub(super) fn mean_coast(&self) -> f64 {
+        self.sea
+    }
+
+    /// The foredune ends and the dunes behind it begin.
+    pub(super) fn dunes_start(&self, y: f64) -> f64 {
+        self.coast(y) + BEACH + FOREDUNE
+    }
+}

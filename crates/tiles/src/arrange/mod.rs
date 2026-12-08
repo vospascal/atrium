@@ -33,7 +33,7 @@ use grow::{Growth, Start};
 
 /// The most hexes `arranged` will lay out. The arranging looks at every hex
 /// each time it places one, so a typed zero too many would not finish.
-const MOST_HEXES: usize = 5000;
+pub(crate) const MOST_HEXES: usize = 5000;
 
 /// The hexes of the spiral that are still free, what is on the others, and the
 /// random source.

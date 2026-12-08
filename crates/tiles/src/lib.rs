@@ -13,6 +13,8 @@
 
 mod api;
 mod arrange;
+#[cfg(test)]
+mod fixtures;
 mod glb;
 mod hex;
 mod kinds;
@@ -22,11 +24,14 @@ mod meet;
 mod model;
 mod point;
 mod random;
+mod share;
+mod start;
 mod svg;
 
 pub use api::{PatchSize, Picks, TileMap};
 pub use kinds::TileKind;
 pub use layout::Layout;
+pub use start::Start;
 pub use svg::View;
 
 use std::fmt;

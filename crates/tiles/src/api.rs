@@ -33,11 +33,11 @@ pub struct TileMap {
 }
 
 /// The column of a hex in the text form ("odd-r": odd rows sit half a hex to the right).
-fn column_of(hex: Hex) -> i32 {
+pub(crate) fn column_of(hex: Hex) -> i32 {
     hex.q + (hex.r - (hex.r & 1)) / 2
 }
 
-fn hex_at(row: i32, column: i32) -> Hex {
+pub(crate) fn hex_at(row: i32, column: i32) -> Hex {
     Hex::new(column - (row - (row & 1)) / 2, row)
 }
 
@@ -112,6 +112,11 @@ impl TileMap {
     /// Every hex and its kind, in a fixed order.
     pub(crate) fn hexes(&self) -> impl Iterator<Item = (Hex, TileKind)> + '_ {
         self.tiles.iter().map(|(hex, tile)| (*hex, tile.kind))
+    }
+
+    /// Every hex and its tile, in a fixed order.
+    pub(crate) fn tiles(&self) -> impl Iterator<Item = (Hex, Tile)> + '_ {
+        self.tiles.iter().map(|(hex, tile)| (*hex, *tile))
     }
 
     /// The raised and lowered hexes and their marks, in a fixed order.

@@ -74,7 +74,32 @@ fn a_collinear_run_along_any_axis_is_straight() {
 }
 
 #[test]
-fn a_ditch_that_bends_keeps_the_centre_of_the_hex_where_it_bends() {
+fn a_ditch_that_turns_by_sixty_degrees_keeps_the_centre_of_the_hex_where_it_turns() {
+    // Three hexes that touch each other: one link of the triangle goes, and the
+    // middle hex of what is left has its two doors next to each other.
+    let (map, at) = surrounded(&[
+        (Hex::new(0, 0), TileKind::Ditch),
+        (Hex::new(1, 0), TileKind::Ditch),
+        (Hex::new(0, 1), TileKind::Ditch),
+    ]);
+    let layout = Layout::new(&map, 1);
+    assert_eq!(layout.lines.len(), 1);
+    let links = crate::layout::links::Links::new(&map, 1);
+    let middle = at
+        .iter()
+        .find(|hex| links.get(**hex).unwrap().links.len() == 2)
+        .unwrap();
+    let points = &layout.lines[0].points;
+    assert!(points.contains(&middle.centre()));
+    for hex in at.iter().filter(|hex| *hex != middle) {
+        assert!(!points.contains(&hex.centre()));
+    }
+}
+
+#[test]
+fn a_ditch_that_turns_by_a_hundred_and_twenty_degrees_is_cut_from_door_to_door() {
+    // In the middle hex the line comes in by the west door and leaves by the
+    // south-east one, two doors on: no centre, a corner cut from door to door.
     let (map, at) = surrounded(&[
         (Hex::new(0, 0), TileKind::Ditch),
         (Hex::new(1, 0), TileKind::Ditch),
@@ -83,9 +108,21 @@ fn a_ditch_that_bends_keeps_the_centre_of_the_hex_where_it_bends() {
     let layout = Layout::new(&map, 1);
     assert_eq!(layout.lines.len(), 1);
     let points = &layout.lines[0].points;
-    assert!(points.contains(&at[1].centre()));
-    assert!(!points.contains(&at[0].centre()));
-    assert!(!points.contains(&at[2].centre()));
+    for hex in &at {
+        assert!(!points.contains(&hex.centre()));
+    }
+    assert!(points.contains(&door(at[1], 3)));
+    assert!(points.contains(&door(at[1], 5)));
+    // The two doors are neighbours in the polyline: nothing lies between them.
+    let first = points
+        .iter()
+        .position(|point| *point == door(at[1], 3))
+        .unwrap();
+    let second = points
+        .iter()
+        .position(|point| *point == door(at[1], 5))
+        .unwrap();
+    assert_eq!(first.abs_diff(second), 1);
 }
 
 #[test]
@@ -134,26 +171,42 @@ fn a_ditch_between_a_lake_and_a_sea_runs_four_and_a_half_metres_into_each() {
 }
 
 #[test]
-fn a_ditch_meeting_a_canal_is_two_lines_of_two_widths_that_end_at_the_shared_raw_door() {
+fn a_ditch_meeting_a_canal_runs_on_into_it_and_ends_on_the_canals_line() {
     let (map, at) = surrounded(&[
         (Hex::new(0, 0), TileKind::Ditch),
         (Hex::new(1, 0), TileKind::Canal),
     ]);
-    let layout = Layout::new(&map, 1);
-    assert_eq!(layout.lines.len(), 2);
-    let ditch = lines_of(&layout, TileKind::Ditch)[0];
-    let canal = lines_of(&layout, TileKind::Canal)[0];
-    assert_eq!(ditch.width, 2.0);
-    assert_eq!(canal.width, 8.0);
-    let shared = door(at[0], 0);
-    for line in [ditch, canal] {
-        let ends = [line.points[0], *line.points.last().unwrap()];
-        assert!(is_among(shared, &ends), "{ends:?}");
+    for seed in 1..=6 {
+        let layout = Layout::new(&map, seed);
+        assert_eq!(layout.lines.len(), 2, "seed {seed}");
+        let ditch = lines_of(&layout, TileKind::Ditch)[0];
+        let canal = lines_of(&layout, TileKind::Canal)[0];
+        assert_eq!(ditch.width, 2.0);
+        assert_eq!(canal.width, 8.0);
+        // The ditch goes on from the shared door, straight on, to the canal's
+        // line, and the canal has a vertex where it ends.
+        let shared = door(at[0], 0);
+        assert!(ditch.points.contains(&shared), "seed {seed}");
+        let end = if ditch.points[0].distance(shared) < 1e-9 {
+            ditch.points[1]
+        } else {
+            ditch.points[ditch.points.len() - 2]
+        };
+        let end = [ditch.points[0], *ditch.points.last().unwrap()]
+            .into_iter()
+            .find(|point| point.distance(at[1].centre()) < 20.0 && point.distance(shared) > 1.0)
+            .unwrap_or(end);
+        assert!(canal.points.contains(&end), "seed {seed}: {end:?}");
+        assert!(end.distance(shared) > 1.0, "seed {seed}");
+        // Neither end of the canal is the shared door: the canal passes through its hex.
+        for point in [canal.points[0], *canal.points.last().unwrap()] {
+            assert!(point.distance(shared) > 1.0, "seed {seed}");
+        }
     }
 }
 
 #[test]
-fn a_stream_that_meets_a_ditch_ends_exactly_on_the_ditchs_end_point() {
+fn a_ditch_that_runs_into_a_stream_ends_exactly_on_the_streams_line_which_is_still_warped() {
     for seed in 1..=6 {
         let (map, at) = surrounded(&[
             (Hex::new(0, 0), TileKind::Ditch),
@@ -162,13 +215,15 @@ fn a_stream_that_meets_a_ditch_ends_exactly_on_the_ditchs_end_point() {
         let layout = Layout::new(&map, seed);
         let ditch = lines_of(&layout, TileKind::Ditch)[0];
         let stream = lines_of(&layout, TileKind::Stream)[0];
-        // The raw door: neither line is moved there, and no case made it so.
         let shared = door(at[0], 0);
-        let ends = |line: &Line| [line.points[0], *line.points.last().unwrap()];
-        assert!(ends(ditch).contains(&shared), "seed {seed}");
-        assert!(ends(stream).contains(&shared), "seed {seed}");
-        assert!(stream.points.contains(&shared), "seed {seed}");
-        // Away from the door the stream is still warped.
+        assert!(ditch.points.contains(&shared), "seed {seed}");
+        // The end of the ditch that is not its tail is a vertex of the stream, to the bit.
+        let end = [ditch.points[0], *ditch.points.last().unwrap()]
+            .into_iter()
+            .find(|point| point.distance(at[1].centre()) < 20.0 && *point != shared)
+            .unwrap_or_else(|| panic!("seed {seed}: the ditch does not run on past the door"));
+        assert!(stream.points.contains(&end), "seed {seed}");
+        // Away from there the stream is still warped.
         assert!(stream
             .points
             .iter()
@@ -368,11 +423,19 @@ fn a_ring_of_stream_hexes_is_one_closed_line() {
         .map(|hex| (hex, TileKind::Stream))
         .collect();
     special.push((centre, TileKind::Heath));
-    let layout = Layout::new(&surrounded(&special).0, 1);
+    let (map, at) = surrounded(&special);
+    let layout = Layout::new(&map, 1);
     assert_eq!(layout.lines.len(), 1);
     assert!(layout.lines[0].closed);
-    // Six centres and six doors: a winding line never skips a centre.
-    assert_eq!(layout.lines[0].control.len(), 12);
+    // The ring turns by 120 degrees in every hex, so it is six doors and no
+    // centres: a winding line skips a centre only where it crosses between
+    // doors two apart.
+    assert_eq!(layout.lines[0].control.len(), 6);
+    let centres: Vec<Point> = at.iter().map(|hex| hex.centre()).collect();
+    assert!(layout.lines[0]
+        .control
+        .iter()
+        .all(|point| !is_among(*point, &centres)));
     assert!(layout.ponds.is_empty());
 }
 

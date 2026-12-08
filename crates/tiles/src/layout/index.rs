@@ -16,21 +16,21 @@ const BUCKET: f64 = 8.0;
 const MARGIN: f64 = 24.0;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Segment {
-    pub(super) start: Point,
-    pub(super) end: Point,
+pub(in crate::layout) struct Segment {
+    pub(in crate::layout) start: Point,
+    pub(in crate::layout) end: Point,
     /// What the segment belongs to: the index of its chain or its line.
-    pub(super) owner: usize,
+    pub(in crate::layout) owner: usize,
 }
 
 impl Segment {
-    pub(super) fn distance(&self, point: Point) -> f64 {
+    pub(in crate::layout) fn distance(&self, point: Point) -> f64 {
         point.distance_to_segment(self.start, self.end)
     }
 }
 
 #[derive(Debug)]
-pub(super) struct SegmentIndex {
+pub(in crate::layout) struct SegmentIndex {
     origin: Point,
     columns: usize,
     rows: usize,
@@ -40,7 +40,7 @@ pub(super) struct SegmentIndex {
 
 impl SegmentIndex {
     /// The index of `segments`, for a map inside `bounds`.
-    pub(super) fn new(bounds: (Point, Point), segments: Vec<Segment>) -> SegmentIndex {
+    pub(in crate::layout) fn new(bounds: (Point, Point), segments: Vec<Segment>) -> SegmentIndex {
         let origin = Point::new(bounds.0.x - MARGIN, bounds.0.y - MARGIN);
         let columns = ((bounds.1.x + MARGIN - origin.x) / BUCKET).ceil() as usize + 1;
         let rows = ((bounds.1.y + MARGIN - origin.y) / BUCKET).ceil() as usize + 1;
@@ -82,7 +82,12 @@ impl SegmentIndex {
     /// Calls `visit` with every segment in the buckets that cover the square of
     /// half-side `radius` round `point`, which includes every segment within
     /// `radius` of it.
-    pub(super) fn near(&self, point: Point, radius: f64, mut visit: impl FnMut(&Segment)) {
+    pub(in crate::layout) fn near(
+        &self,
+        point: Point,
+        radius: f64,
+        mut visit: impl FnMut(&Segment),
+    ) {
         let (first_column, first_row) =
             self.cell_of(Point::new(point.x - radius, point.y - radius));
         let (last_column, last_row) = self.cell_of(Point::new(point.x + radius, point.y + radius));
@@ -98,7 +103,12 @@ impl SegmentIndex {
     /// The distance from `point` to the nearest segment whose owner `keep`
     /// accepts, or `cap` if none is nearer. It looks in rings of buckets round
     /// the point and stops when the next ring cannot hold anything nearer.
-    pub(super) fn nearest(&self, point: Point, cap: f64, keep: impl Fn(usize) -> bool) -> f64 {
+    pub(in crate::layout) fn nearest(
+        &self,
+        point: Point,
+        cap: f64,
+        keep: impl Fn(usize) -> bool,
+    ) -> f64 {
         let (column, row) = self.cell_of(point);
         let mut nearest = cap;
         let farthest_ring = self.columns.max(self.rows);
@@ -130,4 +140,24 @@ impl SegmentIndex {
         }
         nearest
     }
+}
+
+/// The segments of a polyline, a ring's last point joined to its first.
+pub(in crate::layout) fn segments_of(points: &[Point], closed: bool, owner: usize) -> Vec<Segment> {
+    let mut segments: Vec<Segment> = points
+        .windows(2)
+        .map(|pair| Segment {
+            start: pair[0],
+            end: pair[1],
+            owner,
+        })
+        .collect();
+    if closed && points.len() > 2 {
+        segments.push(Segment {
+            start: points[points.len() - 1],
+            end: points[0],
+            owner,
+        });
+    }
+    segments
 }

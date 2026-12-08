@@ -65,8 +65,10 @@ impl Around<'_> {
         self.hexes.iter().any(|hex| {
             let corners = hex.corner_points();
             (0..6).any(|edge| {
-                !self.hexes.contains(&hex.neighbour(edge))
-                    && point.distance_to_segment(corners[edge], corners[(edge + 1) % 6]) <= TOUCH
+                // The near edges are few, and looking a neighbour up in the list of every hex is
+                // not: ask the distance first.
+                point.distance_to_segment(corners[edge], corners[(edge + 1) % 6]) <= TOUCH
+                    && !self.hexes.contains(&hex.neighbour(edge))
             })
         })
     }

@@ -1,0 +1,183 @@
+//! The bits of a code, in order, all numbers as `BitWriter::write_number`:
+//!
+//! | what | bits |
+//! |---|---|
+//! | format version | number |
+//! | start version | number |
+//! | columns of the start | number |
+//! | rows of the start | number |
+//! | seed of the start | number |
+//! | extra width: how much wider than the start the positions are counted | number |
+//! | number of changes | number |
+//! | each change: the gap from the one before, and the tile there | number, tile |
+//! | zeros up to a whole number of characters | 0 to 4 |
+//! | checksum of everything above | 16 |
+//!
+//! A position is `row * width + column` with `width = columns + extra width`, and
+//! the changes are in the order of that number, so the first change's gap is its
+//! position and every later one's is how many positions lie between it and the one
+//! before (0 for the next). Row by row, a changed tile costs a gap of a few bits and
+//! 7 bits of tile.
+
+use super::bits::{BitReader, BitWriter};
+use super::checksum::{checksum, CHECKSUM_BITS};
+use super::tile_code;
+use crate::api::Tile;
+use crate::start::START_VERSION;
+use crate::TilesError;
+
+use super::base32::{self, CHARACTER_BITS};
+
+/// The version of this layout of bits. A code made by another one is refused.
+pub(super) const FORMAT_VERSION: u64 = 1;
+
+/// The most rows or columns a position can have: far beyond any map a person edits by hand, and
+/// what keeps a position's arithmetic far from overflowing.
+pub(super) const MOST_ROWS_OR_COLUMNS: u64 = 1 << 24;
+
+/// The fewest bits of a code: the seven numbers of the header at their smallest, and the checksum.
+const FEWEST_BITS: usize = 7 * 4 + CHECKSUM_BITS as usize;
+
+/// A tile that differs from the start's: where it is, and what stands there (`None`: no tile).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Change {
+    pub(super) row: u32,
+    pub(super) column: u32,
+    pub(super) tile: Option<Tile>,
+}
+
+/// What a code holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Code {
+    pub(super) format_version: u64,
+    pub(super) start_version: u64,
+    pub(super) columns: u64,
+    pub(super) rows: u64,
+    pub(super) seed: u64,
+    pub(super) extra_width: u64,
+    /// In the order of their positions, no two at one.
+    pub(super) changes: Vec<Change>,
+}
+
+impl Code {
+    fn width(&self) -> Option<u64> {
+        self.columns
+            .checked_add(self.extra_width)
+            .filter(|width| *width > 0)
+    }
+}
+
+/// The text of a code.
+pub(super) fn encode(code: &Code) -> String {
+    let mut writer = BitWriter::default();
+    for number in [
+        code.format_version,
+        code.start_version,
+        code.columns,
+        code.rows,
+        code.seed,
+        code.extra_width,
+        code.changes.len() as u64,
+    ] {
+        writer.write_number(number);
+    }
+    let width = code.width().expect("a code has a width to count in");
+    let mut next = 0;
+    for change in &code.changes {
+        let position = u64::from(change.row) * width + u64::from(change.column);
+        writer.write_number(position - next);
+        tile_code::write(&mut writer, change.tile);
+        next = position + 1;
+    }
+    seal(writer)
+}
+
+/// The text of the bits written so far, with the zeros that make a whole number of characters and
+/// the checksum that ends a code.
+pub(super) fn seal(mut writer: BitWriter) -> String {
+    let characters = (writer.len() + CHECKSUM_BITS as usize).div_ceil(CHARACTER_BITS);
+    let padding = characters * CHARACTER_BITS - writer.len() - CHECKSUM_BITS as usize;
+    writer.write(0, padding as u32);
+    let mut bits = writer.into_bits();
+    let sum = checksum(&bits);
+    let mut tail = BitWriter::default();
+    tail.write(u64::from(sum), CHECKSUM_BITS);
+    bits.extend(tail.into_bits());
+    base32::write(&bits)
+}
+
+/// The code a text holds, or why it is not one: a character that is not of a code, a text too short,
+/// a checksum that does not match, a version this program does not read, or a change that
+/// cannot be.
+pub(super) fn decode(text: &str) -> Result<Code, TilesError> {
+    let bits = base32::read(text)?;
+    if bits.len() < FEWEST_BITS {
+        return Err(TilesError::new(
+            "the code is too short to be a share code: it is cut short or not a whole code",
+        ));
+    }
+    let (body, tail) = bits.split_at(bits.len() - CHECKSUM_BITS as usize);
+    let written = tail
+        .iter()
+        .fold(0u16, |sum, bit| (sum << 1) | u16::from(*bit));
+    if checksum(body) != written {
+        return Err(TilesError::new(
+            "the checksum of the code does not match: a character was mistyped or the code is cut short",
+        ));
+    }
+    let mut reader = BitReader::new(body);
+    let format_version = reader.read_number()?;
+    if format_version != FORMAT_VERSION {
+        return Err(TilesError::new(format!(
+            "this code was made by {} version of the share format (it is format {format_version}, this program reads format {FORMAT_VERSION}) and cannot be read",
+            if format_version < FORMAT_VERSION { "an older" } else { "a newer" }
+        )));
+    }
+    let start_version = reader.read_number()?;
+    if start_version != START_VERSION {
+        return Err(TilesError::new(format!(
+            "this code was made by {} version of the start maps (start version {start_version}, this program has {START_VERSION}): the same size and seed no longer make the map it was made from, so the code cannot be read",
+            if start_version < START_VERSION { "an older" } else { "a newer" }
+        )));
+    }
+    let mut code = Code {
+        format_version,
+        start_version,
+        columns: reader.read_number()?,
+        rows: reader.read_number()?,
+        seed: reader.read_number()?,
+        extra_width: reader.read_number()?,
+        changes: Vec::new(),
+    };
+    let count = reader.read_number()?;
+    let mut next = 0u64;
+    for _ in 0..count {
+        let position = next
+            .checked_add(reader.read_number()?)
+            .ok_or_else(too_far)?;
+        let width = code.width().ok_or_else(too_far)?;
+        let (row, column) = (position / width, position % width);
+        if row >= MOST_ROWS_OR_COLUMNS || column >= MOST_ROWS_OR_COLUMNS {
+            return Err(too_far());
+        }
+        code.changes.push(Change {
+            row: row as u32,
+            column: column as u32,
+            tile: tile_code::read(&mut reader)?,
+        });
+        next = position + 1;
+    }
+    let left = reader.rest();
+    if left.len() >= CHARACTER_BITS || left.iter().any(|bit| *bit) {
+        return Err(TilesError::new(
+            "the code has more in it than it says: it is not a whole code",
+        ));
+    }
+    Ok(code)
+}
+
+fn too_far() -> TilesError {
+    TilesError::new(format!(
+        "a changed tile lies where no map can have one: a map is at most {MOST_ROWS_OR_COLUMNS} rows and columns"
+    ))
+}

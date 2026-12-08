@@ -1,6 +1,7 @@
 //! Odd maps lay out without a panic, keep their area and give finite points.
 
 use super::*;
+use crate::fixtures::in_parallel;
 use crate::hex::RADIUS;
 
 #[test]
@@ -33,7 +34,11 @@ fn every_kind_of_odd_map_lays_out_and_keeps_its_area() {
             maps.push(TileMap::arranged(&crate::Picks::new(&picks), seed).unwrap());
         }
     }
-    for (index, map) in maps.iter().enumerate() {
+    // Each map is laid out and drawn on a thread of its own: it is the time the layouts take that
+    // this test is.
+    let numbered: Vec<(usize, &TileMap)> = maps.iter().enumerate().collect();
+    in_parallel(&numbered, |(index, map)| {
+        let (index, map) = (*index, *map);
         let layout = Layout::new(map, index as u64);
         let total: f64 = layout.regions.iter().map(region_area).sum();
         let wanted = map.hexes().count() as f64 * hex_area;
@@ -64,5 +69,5 @@ fn every_kind_of_odd_map_lays_out_and_keeps_its_area() {
         if let Some(path) = &layout.path {
             assert!(path.line.iter().all(finite));
         }
-    }
+    });
 }

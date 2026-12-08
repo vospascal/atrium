@@ -1,0 +1,336 @@
+//! A laid-out border (a fence, a hedge, a verge) as straight stretches.
+//!
+//! A border between two fields runs through the doors of its hexes, and along
+//! any direction but the three axes of the grid the doors zigzag by about 7 m
+//! either side of the line a person would draw. The midpoints of consecutive
+//! doors do not: the two kinds of door lie on two parallel lines and every
+//! midpoint on the one between them, so the zigzag goes and a run of doors on
+//! one line is as it was. What is left is simplified (Douglas and Peucker: a
+//! point stays if it is more than `TOLERANCE` off the straight line between
+//! the points kept either side of it; on a long chain, stretches fitted to the
+//! midpoints between the end nodes instead, because the nodes of a chain that
+//! ends on a hex corner are half a door off the line of its doors), and where
+//! a real corner was cut by the midpoints it is put back at the meeting of the
+//! two straight stretches. The ends of an open chain stay exactly where they are.
+
+use crate::point::Point;
+
+/// How far a point may be off the straight line through its neighbours and be
+/// left out, in metres. The doors of a border that does not run along an axis
+/// of the grid are on two lines 14.7 m apart, so the midpoints of consecutive
+/// doors zigzag by 7.4 m from one side to the other, 3.7 m either side of the
+/// line a person would draw; a corner of the grid is cut by 3.7 m when the
+/// midpoints are taken. Both are under this, and a jog of a hex is over it.
+const TOLERANCE: f64 = 4.0;
+
+/// A stretch shorter than this, between two longer ones that meet at an angle,
+/// is a corner cut off by the midpoints, in metres.
+const CUT_CORNER: f64 = 14.0;
+
+/// The turn under which two stretches count as one direction: a corner is not
+/// put back where the stretches are all but parallel, in degrees.
+const PARALLEL: f64 = 12.0;
+
+/// How many doors a chain has before its ends are left out of the simplifying.
+const LONG_CHAIN: usize = 6;
+
+/// `doors`, the points of a free chain (for an open one its end nodes and
+/// every door between), as the corners of straight stretches.
+pub(super) fn straighten(doors: &[Point], closed: bool) -> Vec<Point> {
+    if doors.len() < 3 {
+        return doors.to_vec();
+    }
+    if closed {
+        return ring(doors);
+    }
+    let last = doors.len() - 1;
+    let midpoints: Vec<Point> = doors
+        .windows(2)
+        .map(|pair| (pair[0] + pair[1]) * 0.5)
+        .collect();
+    if doors.len() < LONG_CHAIN {
+        let mut all = vec![doors[0]];
+        all.extend(midpoints);
+        all.push(doors[last]);
+        return sharpened(simplified(&all), false);
+    }
+    // A long chain does not simplify against its end nodes, nor against the
+    // midpoints next to them: a chain that begins at the corner of a hex has
+    // its node a half door off the line of its doors, and a line anchored on
+    // it would slant across the whole chain to reach it. The midpoints between
+    // are simplified among themselves, and the nodes put on after.
+    let mut stretches = vec![doors[0]];
+    stretches.extend(fitted(&midpoints[1..midpoints.len() - 1]));
+    stretches.push(doors[last]);
+    // Then the first and the last of them go if the straight line from the
+    // node to the next one passes within the tolerance: the stretch runs on to
+    // the node, with no step to the line of the doors.
+    while stretches.len() > 2
+        && stretches[1].distance_to_segment(stretches[0], stretches[2]) <= TOLERANCE
+    {
+        stretches.remove(1);
+    }
+    while stretches.len() > 2 {
+        let end = stretches.len() - 1;
+        if stretches[end - 1].distance_to_segment(stretches[end - 2], stretches[end]) > TOLERANCE {
+            break;
+        }
+        stretches.remove(end - 1);
+    }
+    sharpened(stretches, false)
+}
+
+/// A ring of doors: the midpoints of its edges, simplified from the midpoint
+/// that is farthest from the first.
+fn ring(doors: &[Point]) -> Vec<Point> {
+    let midpoints: Vec<Point> = (0..doors.len())
+        .map(|index| (doors[index] + doors[(index + 1) % doors.len()]) * 0.5)
+        .collect();
+    let far = (1..midpoints.len())
+        .max_by(|a, b| {
+            midpoints[*a]
+                .distance(midpoints[0])
+                .total_cmp(&midpoints[*b].distance(midpoints[0]))
+        })
+        .unwrap_or(0);
+    let first: Vec<Point> = midpoints[..=far].to_vec();
+    let mut second: Vec<Point> = midpoints[far..].to_vec();
+    second.push(midpoints[0]);
+    let mut kept = simplified(&first);
+    kept.pop();
+    kept.extend(simplified(&second));
+    kept.pop();
+    sharpened(kept, true)
+}
+
+/// The points as straight stretches that each run through the middle of the
+/// points they stand for: the line that fits a run best (least squares) when
+/// none of its points is more than `TOLERANCE` off it, and otherwise the run
+/// is cut at its farthest point and each part fitted. Douglas and Peucker
+/// draw their stretches from one point to another, and the first and last
+/// points of a zigzag are each as far off the line down its middle as the
+/// zigzag goes: a line from one to the other would be that far off at the
+/// other end, and the zigzag would stay. Corners are cut at a point, as there.
+fn fitted(points: &[Point]) -> Vec<Point> {
+    if points.len() <= 2 {
+        return points.to_vec();
+    }
+    let count = points.len() as f64;
+    let centre = points
+        .iter()
+        .fold(Point::new(0.0, 0.0), |sum, point| sum + *point)
+        * (1.0 / count);
+    let (mut xx, mut yy, mut xy) = (0.0, 0.0, 0.0);
+    for point in points {
+        let offset = *point - centre;
+        xx += offset.x * offset.x;
+        yy += offset.y * offset.y;
+        xy += offset.x * offset.y;
+    }
+    let angle = 0.5 * (2.0 * xy).atan2(xx - yy);
+    let along = Point::new(angle.cos(), angle.sin());
+    let off = |point: Point| {
+        let offset = point - centre;
+        (offset.x * along.y - offset.y * along.x).abs()
+    };
+    let (farthest, worst) = (1..points.len() - 1)
+        .map(|index| (index, off(points[index])))
+        .fold(
+            (0, 0.0),
+            |best, found| if found.1 > best.1 { found } else { best },
+        );
+    if worst <= TOLERANCE {
+        let onto = |point: Point| {
+            let offset = point - centre;
+            centre + along * (offset.x * along.x + offset.y * along.y)
+        };
+        return vec![onto(points[0]), onto(points[points.len() - 1])];
+    }
+    // The farthest point is a corner or a jog. Fit what is on each side of it
+    // and put the corner where the two lines meet, if that is near it.
+    let mut left = fitted(&points[..farthest]);
+    let right = fitted(&points[farthest + 1..]);
+    let corner = (left.len() >= 2 && right.len() >= 2)
+        .then(|| {
+            meeting(
+                (left[left.len() - 2], left[left.len() - 1]),
+                (right[0], right[1]),
+            )
+        })
+        .flatten()
+        .filter(|corner| corner.distance(points[farthest]) <= 2.0 * TOLERANCE);
+    match corner {
+        Some(corner) => {
+            left.pop();
+            left.push(corner);
+            left.extend(right.into_iter().skip(1));
+        }
+        None => {
+            left.push(points[farthest]);
+            left.extend(right);
+        }
+    }
+    left
+}
+
+/// Douglas and Peucker: the points of the polyline that stand out by more than
+/// `TOLERANCE` from the straight line between the points kept either side.
+fn simplified(points: &[Point]) -> Vec<Point> {
+    let mut keep = vec![false; points.len()];
+    keep[0] = true;
+    keep[points.len() - 1] = true;
+    let mut stack = vec![(0, points.len() - 1)];
+    while let Some((first, last)) = stack.pop() {
+        let mut farthest = (0.0, first);
+        for index in first + 1..last {
+            let off = points[index].distance_to_segment(points[first], points[last]);
+            if off > farthest.0 {
+                farthest = (off, index);
+            }
+        }
+        if farthest.0 > TOLERANCE {
+            keep[farthest.1] = true;
+            stack.push((first, farthest.1));
+            stack.push((farthest.1, last));
+        }
+    }
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(point, keep)| keep.then_some(*point))
+        .collect()
+}
+
+/// Where two straight lines meet, each through two points; `None` for lines
+/// that are all but parallel.
+fn meeting(first: (Point, Point), second: (Point, Point)) -> Option<Point> {
+    let along_first = first.1 - first.0;
+    let along_second = second.1 - second.0;
+    let cross = along_first.x * along_second.y - along_first.y * along_second.x;
+    let sine = cross / (along_first.length() * along_second.length());
+    if sine.abs() < PARALLEL.to_radians().sin() {
+        return None;
+    }
+    let between = second.0 - first.0;
+    let on_first = (between.x * along_second.y - between.y * along_second.x) / cross;
+    Some(first.0 + along_first * on_first)
+}
+
+/// The corners of a polyline (a ring if `closed`), where two long stretches
+/// are joined by a short one, as the meeting of the two long ones.
+fn sharpened(points: Vec<Point>, closed: bool) -> Vec<Point> {
+    let count = points.len();
+    let first = usize::from(!closed);
+    let last = if closed {
+        count
+    } else {
+        count.saturating_sub(2)
+    };
+    // Stretch `number` runs from vertex `number` to the next; where it is
+    // replaced, `corners[number]` is the corner that stands for both its ends.
+    let mut corners: Vec<Option<Point>> = vec![None; count];
+    let mut number = first;
+    while number < last {
+        let at = |offset: usize| points[(number + offset + count - 1) % count];
+        let (before, from, to, after) = (at(0), at(1), at(2), at(3));
+        let short = from.distance(to);
+        let wanted =
+            short <= CUT_CORNER && before.distance(from) >= short && after.distance(to) >= short;
+        let corner = if wanted {
+            meeting((before, from), (to, after))
+                .filter(|corner| corner.distance((from + to) * 0.5) <= CUT_CORNER / 2.0)
+        } else {
+            None
+        };
+        if corner.is_some() {
+            corners[number] = corner;
+            number += 2;
+        } else {
+            number += 1;
+        }
+    }
+    let mut sharp = Vec::with_capacity(count);
+    for (index, point) in points.iter().enumerate() {
+        let previous = (index + count - 1) % count;
+        if corners[index].is_some() {
+            sharp.push(corners[index].unwrap_or(*point));
+        } else if !(corners[previous].is_some() && (closed || index > 0)) {
+            sharp.push(*point);
+        }
+    }
+    sharp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(points: &[(f64, f64)]) -> Vec<Point> {
+        points.iter().map(|(x, y)| Point::new(*x, *y)).collect()
+    }
+
+    #[test]
+    fn a_zigzag_of_doors_across_two_rows_is_one_straight_stretch() {
+        // Doors on the east edges of hexes in a column: 25.5 m apart in y,
+        // alternately 0 and 14.7 m in x, between a corner at each end.
+        let doors = line(&[
+            (7.4, 0.0),
+            (0.0, 12.0),
+            (14.7, 37.5),
+            (0.0, 63.0),
+            (14.7, 88.5),
+            (7.4, 100.0),
+        ]);
+        let stretches = straighten(&doors, false);
+        assert_eq!(stretches.len(), 2, "{stretches:?}");
+        assert_eq!(stretches[0], doors[0]);
+        assert_eq!(stretches[1], doors[5]);
+    }
+
+    #[test]
+    fn doors_in_one_line_stay_where_they_were() {
+        let doors = line(&[
+            (0.0, 0.0),
+            (14.7, 0.0),
+            (44.0, 0.0),
+            (73.0, 0.0),
+            (80.0, 5.0),
+        ]);
+        let stretches = straighten(&doors, false);
+        assert_eq!(stretches[0], doors[0]);
+        assert_eq!(*stretches.last().unwrap(), doors[4]);
+        for point in &stretches[1..stretches.len() - 1] {
+            assert!(point.y.abs() < 6.0);
+        }
+    }
+
+    #[test]
+    fn a_real_corner_stays_a_corner() {
+        // Two arms of three doors each meeting at a right angle at (60, 0).
+        let doors = line(&[
+            (0.0, 0.0),
+            (15.0, 0.0),
+            (30.0, 0.0),
+            (45.0, 0.0),
+            (60.0, 0.0),
+            (60.0, 15.0),
+            (60.0, 30.0),
+            (60.0, 45.0),
+            (60.0, 60.0),
+        ]);
+        let stretches = straighten(&doors, false);
+        assert_eq!(stretches.len(), 3, "{stretches:?}");
+        assert!(
+            stretches[1].distance(Point::new(60.0, 0.0)) < 1e-9,
+            "{stretches:?}"
+        );
+    }
+
+    #[test]
+    fn the_ends_of_an_open_chain_are_kept_exactly() {
+        let doors = line(&[(1.1, 2.2), (9.0, 14.0), (20.0, 3.0), (33.3, 4.4)]);
+        let stretches = straighten(&doors, false);
+        assert_eq!(stretches[0], doors[0]);
+        assert_eq!(*stretches.last().unwrap(), doors[3]);
+    }
+}

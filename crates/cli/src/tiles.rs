@@ -2,12 +2,12 @@
 //! water, a path, trees, pools and reeds, and drawn as an SVG outline, from above
 //! or tilted, or written as a 3D model (glTF binary).
 
-use atrium_tiles::{Layout, PatchSize, Picks, TileKind, TileMap, View};
+use atrium_tiles::{Layout, PatchSize, Picks, Start, TileKind, TileMap, View};
 
 const USAGE: &str = "\
-usage: atrium-cli tiles (--map <file> | --pick <kind>=<n>,... [--raise <n>] [--lower <n>]
-                        [--patches calm|mixed]) --out <file.svg|file.glb> [--seed <n>]
-                        [--view top|tilted]
+usage: atrium-cli tiles (--map <file> [--share <columns>x<rows>] | --pick <kind>=<n>,... [--raise <n>]
+                        [--lower <n>] [--patches calm|mixed] | --start <columns>x<rows> | --code <code>)
+                        --out <file.svg|file.glb|file.map> [--seed <n>] [--view top|tilted]
 
 Lay a hex map out and draw it as an SVG outline, or write it as a 3D model (.glb): merged regions with organic outlines, what
 stands where two kinds meet, lakes, the sea, ponds, streams, ditches, canals, dikes and willow
@@ -43,6 +43,29 @@ Metres, y up, the water at 0. The same map, seed and view always give the same f
                     compact map: lines first, as chains, then ponds and open water, then
                     land. The map is printed as text, so it can be saved and edited by hand
                     and given to --map.
+  --start <c>x<r>   instead of a file or picks, a start map of that many columns and rows, made from
+                    the seed: sea on one side, a river that winds from the sand country into it,
+                    a salt marsh, dunes, polders behind river dikes, a canal, a stream and a duck
+                    decoy, each landscape only a few tiles wide. At least 20x16, `30x26` is a good
+                    size. It is where hand crafting begins: save it with `--out start.map`, change
+                    tiles by hand and draw it again with --map. The seed picks the mirror (which
+                    side the sea is on, which bank has the marsh), the bends of the river, the
+                    widths of the belts and where each place lies. The share code of the start
+                    map, as it is, is printed too (see --code).
+  --code <code>     instead of a file, picks or a start, the map a share code stands for: the start
+                    map it was crafted from (a size and a seed are in the code) and the tiles that
+                    differ from it. Reading ignores case, spaces and dashes and takes o for 0 and
+                    i or l for 1. A code that was mistyped, cut short or made by another version of
+                    the start maps is refused and says so. Like --map it prints no map; --out .map
+                    writes it. The code holds the map, not the layout: --seed is the layout's
+                    (default 1), as with --map.
+  --share <c>x<r>   with --map only: print the share code of that map as changes on the start map
+                    of that size and --seed (the size and seed the map was crafted from, with
+                    `--start 30x26 --seed 11 --out start.map`, edited by hand): a short text made
+                    of the seed and the tiles that differ, that --code reads back to this map.
+                    A code only holds as long as the start rules do: when they change, an old code
+                    is refused, never read as another map. Any map can be shared against any
+                    start, it only costs a longer code.
   --raise <n>       with --pick: raise that many land tiles, in groups that mostly stand on
                     heath, sand and wood, so hills are ridges (default 0)
   --lower <n>       with --pick: lower that many land tiles, in groups, into hollows (default 0)
@@ -50,10 +73,12 @@ Metres, y up, the water at 0. The same map, seed and view always give the same f
                     board allows; mixed: patches of three to five tiles, scattered. With --map
                     the marks are written in the map, as above.
   --out <file>      where to write it; the extension chooses: .svg is the drawing, .glb the
-                    3D model (glTF binary, for Blender or an engine). Any other extension is
-                    an error.
-  --seed <n>        the seed of the arranging and of the layout (default 1)
-  --view <view>     for a .svg only, a model has no view. top (default): straight down, a map. tilted: from the south, looking north,
+                    3D model (glTF binary, for Blender or an engine), .map the map as text,
+                    the form --map reads back (from any source, with no drawing made). Any
+                    other extension is an error.
+  --seed <n>        the seed of the arranging or the start map and of the layout (default 1); with
+                    --share it is the seed of the start map the changes are counted from
+  --view <view>     for a .svg only, a model and a map have no view. top (default): straight down, a map. tilted: from the south, looking north,
                     50 degrees above the horizon, with real heights: trees stand, hedges, scrub
                     and alders have thickness, reeds stand up, and the cut face of the block
                     shows along the southern rim. The scale bar then measures east-west.
@@ -66,11 +91,17 @@ enum Output {
     Svg,
     /// A 3D model, which has no view.
     Glb,
+    /// The map as text, to be edited by hand and read back with `--map`; no layout is made.
+    Map,
 }
 
 struct Arguments {
     map: Option<String>,
     picks: Option<Picks>,
+    start: Option<Start>,
+    code: Option<String>,
+    /// The start map `--share` counts the changes from, and the size as it was written.
+    share: Option<(Start, String)>,
     out: String,
     output: Output,
     seed: u64,
@@ -85,8 +116,9 @@ fn parse_output(path: &str) -> Result<Output, String> {
     match extension.as_deref() {
         Some("svg") => Ok(Output::Svg),
         Some("glb") => Ok(Output::Glb),
+        Some("map") => Ok(Output::Map),
         _ => Err(format!(
-            "--out `{path}` is neither a .svg (a drawing) nor a .glb (a 3D model): the extension chooses what is written"
+            "--out `{path}` is not a .svg (a drawing), a .glb (a 3D model) or a .map (the map as text): the extension chooses what is written"
         )),
     }
 }
@@ -126,6 +158,17 @@ fn parse_patches(text: &str) -> Result<PatchSize, String> {
     }
 }
 
+/// The size in `--start 30x26` or `--share 30x26`.
+fn parse_start(name: &str, text: &str) -> Result<Start, String> {
+    let size = text.split_once('x').and_then(|(columns, rows)| {
+        Some((columns.parse::<usize>().ok()?, rows.parse::<usize>().ok()?))
+    });
+    let (columns, rows) = size.ok_or_else(|| {
+        format!("{name} takes a size like 30x26, columns then rows, not `{text}`")
+    })?;
+    Start::new(columns, rows).map_err(|error| format!("{name} {text}: {error}"))
+}
+
 /// The number of tiles in `--raise <n>` or `--lower <n>`.
 fn parse_count(name: &str, text: &str) -> Result<usize, String> {
     text.parse()
@@ -145,7 +188,9 @@ fn parse_view(text: &str) -> Result<View, String> {
 
 /// The arguments, or what is wrong with them. `Ok(None)` is `--help`.
 fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
-    let (mut map, mut picks, mut out, mut seed, mut view) = (None, None, None, 1u64, None);
+    let (mut map, mut picks, mut start, mut out, mut seed, mut view) =
+        (None, None, None, None, 1u64, None);
+    let (mut code, mut share) = (None, None);
     let (mut raised, mut lowered, mut patches) = (None, None, None);
     let mut remaining = arguments.iter();
     while let Some(argument) = remaining.next() {
@@ -159,6 +204,12 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
             "--help" | "-h" => return Ok(None),
             "--map" => map = Some(value("--map")?),
             "--pick" => picks = Some(parse_picks(&value("--pick")?)?),
+            "--start" => start = Some(parse_start("--start", &value("--start")?)?),
+            "--code" => code = Some(value("--code")?),
+            "--share" => {
+                let size = value("--share")?;
+                share = Some((parse_start("--share", &size)?, size));
+            }
             "--raise" => raised = Some(parse_count("--raise", &value("--raise")?)?),
             "--lower" => lowered = Some(parse_count("--lower", &value("--lower")?)?),
             "--patches" => patches = Some(parse_patches(&value("--patches")?)?),
@@ -172,16 +223,32 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
             other => return Err(format!("`{other}` is not an option")),
         }
     }
-    if map.is_some() == picks.is_some() {
-        return Err("give exactly one of --map and --pick".to_owned());
+    if [
+        map.is_some(),
+        picks.is_some(),
+        start.is_some(),
+        code.is_some(),
+    ]
+    .iter()
+    .filter(|given| **given)
+    .count()
+        != 1
+    {
+        return Err("give exactly one of --map, --pick, --start and --code".to_owned());
     }
-    let out = out.ok_or_else(|| "--out <file.svg|file.glb> is required".to_owned())?;
+    if share.is_some() && map.is_none() {
+        return Err("--share goes with --map: it prints the code of that map as changes on a start map of that size; a --start prints the code of its own start map, and a --code already is one".to_owned());
+    }
+    let out = out.ok_or_else(|| "--out <file.svg|file.glb|file.map> is required".to_owned())?;
     let output = parse_output(&out)?;
     if output == Output::Glb && view.is_some() {
         return Err(
             "--view goes with a .svg drawing: a model has no view, it is the whole 3D scene"
                 .to_owned(),
         );
+    }
+    if output == Output::Map && view.is_some() {
+        return Err("--view goes with a .svg drawing: a .map is the map as text".to_owned());
     }
     if map.is_some() {
         for (given, name) in [
@@ -196,6 +263,32 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
             }
         }
     }
+    if code.is_some() {
+        for (given, name) in [
+            (raised.is_some(), "--raise"),
+            (lowered.is_some(), "--lower"),
+            (patches.is_some(), "--patches"),
+        ] {
+            if given {
+                return Err(format!(
+                    "{name} goes with --pick: a share code stands for a finished map, marks and all"
+                ));
+            }
+        }
+    }
+    if start.is_some() {
+        for (given, name) in [
+            (raised.is_some(), "--raise"),
+            (lowered.is_some(), "--lower"),
+            (patches.is_some(), "--patches"),
+        ] {
+            if given {
+                return Err(format!(
+                    "{name} goes with --pick: a start map makes its own hills, edit the marks in the map it writes"
+                ));
+            }
+        }
+    }
     let picks = picks.map(|kinds| {
         Picks::new(&kinds)
             .raised(raised.unwrap_or(0))
@@ -205,6 +298,9 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
     Ok(Some(Arguments {
         map,
         picks,
+        start,
+        code,
+        share,
         out,
         output,
         seed,
@@ -240,25 +336,60 @@ pub fn main(arguments: &[String]) -> i32 {
                 return 1;
             }
         }
+    } else if let Some(code) = &arguments.code {
+        match TileMap::from_shared(code) {
+            Ok(map) => map,
+            Err(error) => {
+                eprintln!("atrium-cli tiles: --code: {error}");
+                return 1;
+            }
+        }
+    } else if let Some(start) = &arguments.start {
+        TileMap::started(start, arguments.seed)
     } else {
         let picks = arguments.picks.unwrap_or_default();
         match TileMap::arranged(&picks, arguments.seed) {
-            Ok(map) => {
-                // The map is what is on standard output, to be saved and edited.
-                print!("{map}");
-                map
-            }
+            Ok(map) => map,
             Err(error) => {
                 eprintln!("atrium-cli tiles: {error}\n\n{USAGE}");
                 return 2;
             }
         }
     };
+    // A map that was made, not read, is what is on standard output, to be saved and edited
+    // (unless `--out` writes it).
+    if arguments.map.is_none() && arguments.code.is_none() && arguments.output != Output::Map {
+        print!("{map}");
+    }
+    // The code of a start map as it is, and of a map as changes on the start it was crafted from.
+    // A comment, so that standard output stays a map.
+    if let Some(start) = &arguments.start {
+        println!(
+            "# share code of this start map: {}",
+            map.shared(start, arguments.seed)
+        );
+    }
+    if let Some((start, size)) = &arguments.share {
+        println!(
+            "# share code of this map as changes on the {size} start map of seed {}: {}",
+            arguments.seed,
+            map.shared(start, arguments.seed)
+        );
+    }
 
+    if arguments.output == Output::Map {
+        if let Err(error) = std::fs::write(&arguments.out, map.to_string()) {
+            eprintln!("atrium-cli tiles: cannot write {}: {error}", arguments.out);
+            return 1;
+        }
+        println!("# wrote {}: the map as text", arguments.out);
+        return 0;
+    }
     let layout = Layout::new(&map, arguments.seed);
     let written = match arguments.output {
         Output::Svg => layout.svg(arguments.view).into_bytes(),
         Output::Glb => layout.glb(),
+        Output::Map => unreachable!("a map as text is written above"),
     };
     if let Err(error) = std::fs::write(&arguments.out, written) {
         eprintln!("atrium-cli tiles: cannot write {}: {error}", arguments.out);
@@ -480,6 +611,244 @@ mod tests {
             "pa-",
         ] {
             assert!(USAGE.contains(wanted), "{wanted}");
+        }
+    }
+
+    #[test]
+    fn start_takes_a_size_of_columns_by_rows_and_any_other_is_an_argument_error_that_exits_with_2()
+    {
+        let parsed = parse(&arguments("--start 30x26 --out a.svg --seed 7"))
+            .expect("a good size")
+            .expect("not help");
+        assert_eq!(parsed.seed, 7);
+        assert!(parsed.start.is_some() && parsed.map.is_none() && parsed.picks.is_none());
+        for text in [
+            "--start 30 --out a.svg",
+            "--start 30x --out a.svg",
+            "--start x26 --out a.svg",
+            "--start 30by26 --out a.svg",
+            "--start -3x26 --out a.svg",
+            "--start 19x16 --out a.svg",
+            "--start 20x15 --out a.svg",
+            "--start 500x500 --out a.svg",
+            "--start --out a.svg",
+        ] {
+            let message = parse(&arguments(text)).err().expect(text);
+            assert!(message.contains("--start"), "{text}: {message}");
+            assert_eq!(main(&arguments(text)), 2, "{text}");
+        }
+    }
+
+    #[test]
+    fn exactly_one_of_map_pick_and_start_is_given() {
+        for text in [
+            "--start 30x26 --pick pasture=3 --out a.svg",
+            "--start 30x26 --map a.map --out a.svg",
+            "--out a.svg",
+        ] {
+            let message = parse(&arguments(text)).err().expect(text);
+            assert!(message.contains("exactly one"), "{text}: {message}");
+        }
+    }
+
+    #[test]
+    fn the_options_of_picking_are_an_argument_error_with_a_start_map() {
+        for text in [
+            "--start 30x26 --out a.svg --raise 2",
+            "--start 30x26 --out a.svg --lower 1",
+            "--start 30x26 --out a.svg --patches mixed",
+        ] {
+            let message = parse(&arguments(text)).err().expect(text);
+            assert!(message.contains("a start map"), "{text}: {message}");
+            assert_eq!(main(&arguments(text)), 2, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_map_out_writes_the_map_as_text_for_every_source_and_draws_nothing() {
+        let directory = std::env::temp_dir();
+        let identity = std::process::id();
+        let started = directory.join(format!("atrium-tiles-cli-{identity}-started.map"));
+        let picked = directory.join(format!("atrium-tiles-cli-{identity}-picked.map"));
+        let copied = directory.join(format!("atrium-tiles-cli-{identity}-copied.map"));
+        let text_of = |path: &std::path::Path| path.to_string_lossy().into_owned();
+        let codes = [
+            main(&[
+                "--start".to_owned(),
+                "20x16".to_owned(),
+                "--seed".to_owned(),
+                "3".to_owned(),
+                "--out".to_owned(),
+                text_of(&started),
+            ]),
+            main(&[
+                "--pick".to_owned(),
+                "pasture=3,wood=2".to_owned(),
+                "--out".to_owned(),
+                text_of(&picked),
+            ]),
+        ];
+        // The start map read back with --map and written again is the same text.
+        let copy_code = main(&[
+            "--map".to_owned(),
+            text_of(&started),
+            "--out".to_owned(),
+            text_of(&copied),
+        ]);
+        let started_text = std::fs::read_to_string(&started).unwrap_or_default();
+        let picked_text = std::fs::read_to_string(&picked).unwrap_or_default();
+        let copied_text = std::fs::read_to_string(&copied).unwrap_or_default();
+        for path in [&started, &picked, &copied] {
+            let _ = std::fs::remove_file(path);
+        }
+        assert_eq!(codes, [0, 0]);
+        assert_eq!(copy_code, 0);
+        assert!(!started_text.contains("<svg"));
+        assert_eq!(
+            TileMap::parse(&started_text)
+                .expect("reads back")
+                .to_string(),
+            started_text
+        );
+        assert_eq!(
+            TileMap::started(&Start::new(20, 16).expect("a size"), 3).to_string(),
+            started_text
+        );
+        assert!(TileMap::parse(&picked_text).is_ok());
+        assert_eq!(copied_text, started_text);
+    }
+
+    #[test]
+    fn a_view_with_a_map_out_is_an_argument_error_and_the_usage_describes_start_and_map() {
+        let message = parse(&arguments("--start 30x26 --out a.map --view top"))
+            .err()
+            .expect("a map has no view");
+        assert!(message.contains(".map"), "{message}");
+        for wanted in ["--start <columns>x<rows>", "--start <c>x<r>", "file.map"] {
+            assert!(USAGE.contains(wanted), "{wanted}");
+        }
+    }
+
+    #[test]
+    fn code_is_a_fourth_source_and_exactly_one_of_the_four_is_given() {
+        let parsed = parse(&arguments("--code 27ht6-w009j-j --out a.svg"))
+            .expect("a code")
+            .expect("not help");
+        assert_eq!(parsed.code.as_deref(), Some("27ht6-w009j-j"));
+        assert!(parsed.map.is_none() && parsed.start.is_none() && parsed.picks.is_none());
+        for text in [
+            "--code abc --map a.map --out a.svg",
+            "--code abc --start 30x26 --out a.svg",
+            "--code abc --pick pasture=3 --out a.svg",
+            "--code --out a.svg",
+        ] {
+            assert!(parse(&arguments(text)).is_err(), "{text}");
+        }
+        let message = parse(&arguments("--code abc --start 30x26 --out a.svg"))
+            .err()
+            .unwrap();
+        assert!(message.contains("exactly one"), "{message}");
+        for text in [
+            "--code abc --out a.svg --raise 2",
+            "--code abc --out a.svg --lower 1",
+            "--code abc --out a.svg --patches mixed",
+        ] {
+            let message = parse(&arguments(text)).err().expect(text);
+            assert!(message.contains("a share code"), "{text}: {message}");
+        }
+    }
+
+    #[test]
+    fn share_takes_a_size_and_goes_with_map_only() {
+        let parsed = parse(&arguments(
+            "--map a.map --share 30x26 --out a.map --seed 11",
+        ))
+        .expect("a good size")
+        .expect("not help");
+        assert_eq!(parsed.seed, 11);
+        assert_eq!(parsed.share.map(|(_, size)| size).as_deref(), Some("30x26"));
+        for text in [
+            "--start 30x26 --share 30x26 --out a.svg",
+            "--pick pasture=3 --share 30x26 --out a.svg",
+            "--code abc --share 30x26 --out a.svg",
+        ] {
+            let message = parse(&arguments(text)).err().expect(text);
+            assert!(
+                message.contains("--share goes with --map"),
+                "{text}: {message}"
+            );
+            assert_eq!(main(&arguments(text)), 2, "{text}");
+        }
+        for text in [
+            "--map a.map --share 30 --out a.svg",
+            "--map a.map --share 19x16 --out a.svg",
+            "--map a.map --share --out a.svg",
+        ] {
+            let message = parse(&arguments(text)).err().expect(text);
+            assert!(message.contains("--share"), "{text}: {message}");
+            assert_eq!(main(&arguments(text)), 2, "{text}");
+        }
+        for wanted in [
+            "--code <code>",
+            "--share <c>x<r>",
+            "--share <columns>x<rows>",
+        ] {
+            assert!(USAGE.contains(wanted), "{wanted}");
+        }
+    }
+
+    #[test]
+    fn a_code_writes_the_map_it_stands_for_and_a_bad_code_is_an_error_that_exits_with_1() {
+        let directory = std::env::temp_dir();
+        let identity = std::process::id();
+        let written = directory.join(format!("atrium-tiles-cli-{identity}-code.map"));
+        let crafted_file = directory.join(format!("atrium-tiles-cli-{identity}-crafted.map"));
+        let reshared = directory.join(format!("atrium-tiles-cli-{identity}-reshared.map"));
+        let text_of = |path: &std::path::Path| path.to_string_lossy().into_owned();
+        // The start map with a tile changed, shared, and written from its code.
+        let start = Start::new(20, 16).expect("a size");
+        let mut text = TileMap::started(&start, 5).to_string();
+        text = text.replacen("sa", "wo", 1);
+        let crafted = TileMap::parse(&text).expect("a map");
+        let code = crafted.shared(&start, 5);
+        let code_result = main(&[
+            "--code".to_owned(),
+            code.to_uppercase(),
+            "--out".to_owned(),
+            text_of(&written),
+        ]);
+        let written_text = std::fs::read_to_string(&written).unwrap_or_default();
+        // The same map shared from a file, with `--share`, and written again.
+        std::fs::write(&crafted_file, crafted.to_string()).expect("a temporary file");
+        let share_result = main(&[
+            "--map".to_owned(),
+            text_of(&crafted_file),
+            "--share".to_owned(),
+            "20x16".to_owned(),
+            "--seed".to_owned(),
+            "5".to_owned(),
+            "--out".to_owned(),
+            text_of(&reshared),
+        ]);
+        let reshared_text = std::fs::read_to_string(&reshared).unwrap_or_default();
+        for path in [&written, &crafted_file, &reshared] {
+            let _ = std::fs::remove_file(path);
+        }
+        assert_eq!(code_result, 0);
+        assert_eq!(written_text, crafted.to_string());
+        assert_eq!(share_result, 0);
+        assert_eq!(reshared_text, crafted.to_string());
+        for bad in ["", "27ht6-w009j", "27ht6-w009j-k", "!!!"] {
+            assert_eq!(
+                main(&[
+                    "--code".to_owned(),
+                    bad.to_owned(),
+                    "--out".to_owned(),
+                    "a.map".to_owned()
+                ]),
+                1,
+                "{bad:?}"
+            );
         }
     }
 }

@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use super::lattice::{Lattice, DIVISIONS, TRIANGLES_PER_HEX};
 use super::*;
 use crate::api::TileMap;
+use crate::fixtures;
 use crate::hex::{Hex, RADIUS};
 use crate::kinds::{rules, TileKind};
 use crate::layout::{CrossingKind, PATH_WIDTH};
@@ -25,8 +26,14 @@ const POLDER: &str = "pa pa pa pa pa wo wo\n pa pa pa pa pa la wo\ndi di di di d
 /// A lake, a pond and a ditch among pasture.
 const WATERS: &str = "pa pa po pa pa\n pa la la pa pa\ndi di di di di\n pa pa pa pa pa\n";
 
-fn layout_of(text: &str, seed: u64) -> Layout {
-    Layout::new(&TileMap::parse(text).unwrap(), seed)
+/// The layout of the map `text` writes at `seed`, made once for all the tests (`fixtures`).
+fn layout_of(text: &'static str, seed: u64) -> &'static Layout {
+    fixtures::laid_out(text, seed)
+}
+
+/// The model of the map with every kind at `seed`, made once for all the tests (`fixtures`).
+fn every_kind_model(seed: u64) -> &'static Model {
+    fixtures::modelled_by("every kind", seed, || every_kind(seed))
 }
 
 fn hexes_of(layout: &Layout) -> Vec<Hex> {
@@ -138,7 +145,7 @@ fn a_map_of_h_hexes_with_e_shared_edges_has_the_vertex_count_the_formula_gives()
     let gapped = [Hex::new(0, 0), Hex::new(2, 0), Hex::new(0, 1)];
     assert_eq!(Lattice::new(&gapped).points.len(), lattice_formula(&gapped));
     for text in [HILLS, WATERS] {
-        let hexes = hexes_of(&layout_of(text, 1));
+        let hexes = hexes_of(layout_of(text, 1));
         assert_eq!(Lattice::new(&hexes).points.len(), lattice_formula(&hexes));
     }
 }
@@ -146,7 +153,7 @@ fn a_map_of_h_hexes_with_e_shared_edges_has_the_vertex_count_the_formula_gives()
 #[test]
 fn every_ground_triangle_winds_counter_clockwise_from_above_and_the_areas_add_up_to_the_hexes() {
     let layout = layout_of(WATERS, 1);
-    let hexes = hexes_of(&layout);
+    let hexes = hexes_of(layout);
     let lattice = Lattice::new(&hexes);
     let mut total = 0.0;
     let smallest = hex_area() / TRIANGLES_PER_HEX as f64 / 10.0;
@@ -168,7 +175,7 @@ fn every_ground_triangle_winds_counter_clockwise_from_above_and_the_areas_add_up
 fn every_ground_vertex_is_on_the_surface_and_its_normal_is_a_unit_vector_that_points_up() {
     for (text, seed) in [(HILLS, 1), (WATERS, 2)] {
         let layout = layout_of(text, seed);
-        let model = Model::new(&layout);
+        let model = fixtures::modelled(text, seed);
         let ground = &model.vertex_sets[0];
         assert_eq!(ground.positions.len(), ground.normals.len());
         assert_eq!(ground.positions.len(), ground.uvs.len());
@@ -207,7 +214,7 @@ fn every_ground_vertex_is_on_the_surface_and_its_normal_is_a_unit_vector_that_po
 #[test]
 fn the_normals_lean_away_from_the_rise_and_are_flat_on_a_level_field() {
     let layout = layout_of(HILLS, 1);
-    let model = Model::new(&layout);
+    let model = fixtures::modelled(HILLS, 1);
     let ground = &model.vertex_sets[0];
     // Compare a normal with the slope the vertices themselves make: a vertex
     // and the one a step east of it, by the key's order of the lattice, are not
@@ -233,11 +240,11 @@ fn the_normals_lean_away_from_the_rise_and_are_flat_on_a_level_field() {
 #[test]
 fn every_ground_triangle_is_in_exactly_one_part_and_the_part_is_the_ground_under_its_centroid() {
     let layout = layout_of(HILLS, 1);
-    let model = Model::new(&layout);
-    let lattice = Lattice::new(&hexes_of(&layout));
+    let model = fixtures::modelled(HILLS, 1);
+    let lattice = Lattice::new(&hexes_of(layout));
     let mut seen: HashSet<[u32; 3]> = HashSet::new();
     let mut parts = 0;
-    for part in ground_parts(&model) {
+    for part in ground_parts(model) {
         parts += 1;
         let kind = TileKind::from_name(part.name.strip_prefix("ground.").unwrap()).unwrap();
         // The material has the part's name and the kind's fill.
@@ -264,7 +271,7 @@ fn the_materials_are_named_for_what_they_colour_in_the_colour_the_kind_and_the_d
         let [red, green, blue] = colour::linear(rules(kind).fill);
         assert!(red + green + blue > 0.0, "{kind:?}");
     }
-    let model = Model::new(&layout_of(WATERS, 1));
+    let model = fixtures::modelled(WATERS, 1);
     let material = |name: &str| {
         model
             .materials
@@ -324,8 +331,8 @@ fn steps_from_wet(lattice: &Lattice, below: &[bool]) -> Vec<usize> {
 fn the_water_covers_every_vertex_below_the_water_and_reaches_no_more_than_two_steps_past_one() {
     for (text, seed) in [(WATERS, 1), (POLDER, 1), (HILLS, 1)] {
         let layout = layout_of(text, seed);
-        let model = Model::new(&layout);
-        let lattice = Lattice::new(&hexes_of(&layout));
+        let model = fixtures::modelled(text, seed);
+        let lattice = Lattice::new(&hexes_of(layout));
         let ground = &model.vertex_sets[0];
         let below: Vec<bool> = ground
             .positions
@@ -333,7 +340,7 @@ fn the_water_covers_every_vertex_below_the_water_and_reaches_no_more_than_two_st
             .map(|position| position[2] < 0.0)
             .collect();
         assert!(below.iter().any(|under| *under), "{text}");
-        let sheet = part(&model, "water").expect("water");
+        let sheet = part(model, "water").expect("water");
         let vertices = &model.vertex_sets[sheet.vertices];
         // The sheet's own vertices stand where the lattice's do, by position.
         let by_position: HashMap<(u64, u64), usize> = lattice
@@ -384,14 +391,14 @@ fn the_water_covers_every_vertex_below_the_water_and_reaches_no_more_than_two_st
 
 #[test]
 fn a_map_of_only_pasture_has_no_water_part_at_all() {
-    let model = Model::new(&layout_of("pa pa pa\n pa pa pa\n", 1));
-    assert!(part(&model, "water").is_none());
+    let model = fixtures::modelled("pa pa pa\n pa pa pa\n", 1);
+    assert!(part(model, "water").is_none());
     // The ground, and the path across it; nothing else.
     assert!(model
         .parts
         .iter()
         .all(|part| part.name == "ground.pasture" || part.name == "path"));
-    assert_eq!(ground_parts(&model).count(), 1);
+    assert_eq!(ground_parts(model).count(), 1);
 }
 
 /// The ribbon of the layout's path as pairs of edge points, right then left.
@@ -409,17 +416,17 @@ fn ribbon_pairs(model: &Model) -> Vec<([f64; 3], [f64; 3])> {
 fn the_path_ribbon_is_exactly_as_wide_as_the_path_and_never_under_the_ground() {
     for (text, seed) in [(HILLS, 1), (POLDER, 1), (WATERS, 1)] {
         let layout = layout_of(text, seed);
-        let model = Model::new(&layout);
-        let pairs = ribbon_pairs(&model);
+        let model = fixtures::modelled(text, seed);
+        let pairs = ribbon_pairs(model);
         assert!(pairs.len() > 20, "{} cross-sections", pairs.len());
         // The lattice is what is drawn: the ribbon is over it at the edges too.
-        let lattice = Lattice::new(&hexes_of(&layout));
+        let lattice = Lattice::new(&hexes_of(layout));
         let drawn: Vec<f64> = model.vertex_sets[0]
             .positions
             .iter()
             .map(|position| position[2])
             .collect();
-        let path = part(&model, "path").unwrap();
+        let path = part(model, "path").unwrap();
         assert_eq!(path.indices.len(), (pairs.len() - 1) * 6);
         for (right, left) in &pairs {
             let across = Point::new(left[0] - right[0], left[1] - right[1]).length();
@@ -457,24 +464,24 @@ fn the_path_ribbon_is_exactly_as_wide_as_the_path_and_never_under_the_ground() {
 #[test]
 fn over_a_ditch_the_path_stays_at_or_above_the_banks() {
     // Find a map and seed where the path goes over a ditch on a bridge.
-    let found = [
+    let (text, seed) = [
         (POLDER, 1),
         (POLDER, 2),
         (POLDER, 3),
         ("pa pa pa\n di di di\n pa pa pa\n", 1),
     ]
     .into_iter()
-    .map(|(text, seed)| layout_of(text, seed))
-    .find(|layout| {
-        layout.path.as_ref().is_some_and(|path| {
+    .find(|(text, seed)| {
+        layout_of(text, *seed).path.as_ref().is_some_and(|path| {
             path.crossings
                 .iter()
                 .any(|crossing| matches!(crossing.kind, CrossingKind::Bridge { .. }))
         })
     })
     .expect("a layout whose path crosses a ditch");
-    let model = Model::new(&found);
-    let pairs = ribbon_pairs(&model);
+    let found = layout_of(text, seed);
+    let model = fixtures::modelled(text, seed);
+    let pairs = ribbon_pairs(model);
     let ground_at = |pair: &([f64; 3], [f64; 3])| {
         let middle = Point::new((pair.0[0] + pair.1[0]) / 2.0, (pair.0[1] + pair.1[1]) / 2.0);
         found.surface.height_near(middle)
@@ -527,7 +534,7 @@ fn there_is_one_node_per_tree_of_the_layout_each_foot_on_the_ground_and_each_cro
 ) {
     for (text, seed) in [(HILLS, 1), (POLDER, 1)] {
         let layout = layout_of(text, seed);
-        let model = Model::new(&layout);
+        let model = fixtures::modelled(text, seed);
         assert!(!layout.trees.is_empty());
         assert_eq!(model.trees.len(), layout.trees.len());
         assert_eq!(model.shared.len(), 2);
@@ -566,8 +573,7 @@ fn there_is_one_node_per_tree_of_the_layout_each_foot_on_the_ground_and_each_cro
 
 #[test]
 fn a_tree_of_a_planted_row_is_named_for_its_line_and_a_wood_tree_for_its_ground() {
-    let layout = layout_of("wo wo wo wo\n wi wi wi wi\n pa pa pa pa\n", 1);
-    let model = Model::new(&layout);
+    let model = fixtures::modelled("wo wo wo wo\n wi wi wi wi\n pa pa pa pa\n", 1);
     let names: BTreeSet<&str> = model.trees.iter().map(|tree| tree.name.as_str()).collect();
     assert!(names.contains("tree.willows.row"), "{names:?}");
     assert!(
@@ -579,7 +585,7 @@ fn a_tree_of_a_planted_row_is_named_for_its_line_and_a_wood_tree_for_its_ground(
 #[test]
 fn the_highest_ground_vertex_of_the_hills_map_is_within_thirty_centimetres_of_the_reliefs() {
     let layout = layout_of(HILLS, 1);
-    let model = Model::new(&layout);
+    let model = fixtures::modelled(HILLS, 1);
     let highest = model.vertex_sets[0]
         .positions
         .iter()
@@ -592,8 +598,9 @@ fn the_highest_ground_vertex_of_the_hills_map_is_within_thirty_centimetres_of_th
 #[test]
 fn the_model_says_what_it_is_and_the_same_layout_is_the_same_model() {
     let layout = layout_of(WATERS, 1);
-    let first = Model::new(&layout);
-    let second = Model::new(&layout);
+    // The shared model against one made again from the same layout: building is deterministic.
+    let first = fixtures::modelled(WATERS, 1);
+    let second = Model::new(layout);
     assert_eq!(first.summary, layout.summary());
     assert_eq!(first.spacing, 29.44);
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
@@ -605,14 +612,14 @@ fn the_ribbon_is_nowhere_under_the_drawn_ground_by_more_than_a_centimetre_not_on
     // drawn ground (the lattice) is the thing to measure against, at points inside the triangles.
     for (text, seed) in [(POLDER, 1), (WATERS, 1), (HILLS, 1)] {
         let layout = layout_of(text, seed);
-        let model = Model::new(&layout);
-        let lattice = Lattice::new(&hexes_of(&layout));
+        let model = fixtures::modelled(text, seed);
+        let lattice = Lattice::new(&hexes_of(layout));
         let drawn: Vec<f64> = model.vertex_sets[0]
             .positions
             .iter()
             .map(|position| position[2])
             .collect();
-        let path = part(&model, "path").unwrap();
+        let path = part(model, "path").unwrap();
         let vertices = &model.vertex_sets[path.vertices];
         let mut lowest = f64::INFINITY;
         for triangle in path.indices.chunks(3) {
@@ -666,8 +673,7 @@ fn the_crown_of_every_tree_of_every_kind_clears_the_ground_so_the_trunk_is_never
 
 #[test]
 fn a_map_with_every_kind_makes_a_model_of_finite_numbers_and_trees_of_known_kinds() {
-    let layout = every_kind(4);
-    let model = Model::new(&layout);
+    let model = every_kind_model(4);
     for (index, set) in model.vertex_sets.iter().enumerate() {
         assert_eq!(set.positions.len(), set.normals.len(), "set {index}");
         assert_eq!(set.positions.len(), set.uvs.len(), "set {index}");
@@ -719,7 +725,7 @@ fn a_vertex_on_the_middle_of_a_stream_has_the_streams_speed_and_points_downstrea
     let speed = 0.4;
     for seed in 1..=8 {
         let layout = layout_of(STREAM_TO_LAKE, seed);
-        let stream = stream_of(&layout);
+        let stream = stream_of(layout);
         let downstream = match stream.flow.expect("a flow") {
             crate::layout::Flow::Forward => *stream.points.last().unwrap() - stream.points[0],
             crate::layout::Flow::Backward => stream.points[0] - *stream.points.last().unwrap(),
@@ -782,8 +788,8 @@ fn the_middle_of_a_lake_has_exactly_no_flow_and_no_water_vertex_is_faster_than_t
     .fold(0.0, f64::max);
     assert!(fastest >= 0.4);
     let layout = layout_of(STREAM_TO_LAKE, 2);
-    let model = Model::new(&layout);
-    let sheet = part(&model, "water").expect("water");
+    let model = fixtures::modelled(STREAM_TO_LAKE, 2);
+    let sheet = part(model, "water").expect("water");
     let vertices = &model.vertex_sets[sheet.vertices];
     assert_eq!(vertices.flows.len(), vertices.positions.len());
     let lake = layout
@@ -808,12 +814,12 @@ fn the_middle_of_a_lake_has_exactly_no_flow_and_no_water_vertex_is_faster_than_t
     assert!(vertices.flows.iter().any(|flow| flow_length(*flow) > 0.0));
     let (mut flowing, mut still) = (0, 0);
     for seed in 4..=4 {
-        let model = Model::new(&every_kind(seed));
+        let model = every_kind_model(seed);
         for set in &model.vertex_sets {
             // Only the water has flows.
             assert!(set.flows.is_empty() || set.flows.len() == set.positions.len());
         }
-        let Some(sheet) = part(&model, "water") else {
+        let Some(sheet) = part(model, "water") else {
             continue;
         };
         for flow in &model.vertex_sets[sheet.vertices].flows {
@@ -836,8 +842,8 @@ fn the_middle_of_a_lake_has_exactly_no_flow_and_no_water_vertex_is_faster_than_t
 fn where_two_lines_are_in_reach_the_nearer_centre_line_gives_the_flow() {
     // A ditch that joins a canal: at every water vertex the flow is the nearest line's, in size.
     let layout = layout_of("pa pa pa pa\n pa ca ca la\ndi ca di di\n pa pa pa pa\n", 4);
-    let model = Model::new(&layout);
-    let sheet = part(&model, "water").expect("water");
+    let model = fixtures::modelled("pa pa pa pa\n pa ca ca la\ndi ca di di\n pa pa pa pa\n", 4);
+    let sheet = part(model, "water").expect("water");
     let vertices = &model.vertex_sets[sheet.vertices];
     let water: Vec<&crate::layout::Line> = layout
         .lines

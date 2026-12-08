@@ -361,20 +361,14 @@ fn on_poldermolen_the_canal_runs_one_way_and_the_ditch_runs_into_it() {
         let layout = Layout::new(&map, seed);
         let label = format!("seed {seed}");
         let canals = lines_of(&layout, TileKind::Canal);
-        // The two parts of the canal either side of the junction run along the map (east-west).
-        let along: Vec<&&Line> = canals
-            .iter()
-            .filter(|canal| (canal.points[0].y - canal.points.last().unwrap().y).abs() < 1e-6)
-            .collect();
-        assert_eq!(along.len(), 2, "{label}");
-        let compass: Vec<f64> = along
-            .iter()
-            .map(|canal| (downstream_end(canal).x - upstream_end(canal).x).signum())
-            .collect();
-        assert_eq!(
-            compass[0], compass[1],
-            "{label}: the canal runs both ways from the junction"
+        // The ditch runs into the canal and the canal passes through: it is one line
+        // along the map (east-west) with one way to run, not two parts at a junction.
+        assert_eq!(canals.len(), 1, "{label}");
+        assert!(
+            (canals[0].points[0].y - canals[0].points.last().unwrap().y).abs() < 1e-6,
+            "{label}"
         );
+        assert!(canals[0].flow.is_some(), "{label}");
         // The ditch ends in the canal: its downstream end is on a canal line, its upstream end is not.
         let ditch = lines_of(&layout, TileKind::Ditch)[0];
         assert!(
@@ -388,6 +382,42 @@ fn on_poldermolen_the_canal_runs_one_way_and_the_ditch_runs_into_it() {
             "{label}"
         );
         // All of it leaves the map at one place.
+        let mouths = mouths(&layout, &label);
+        assert!(
+            mouths.iter().all(|mouth| mouth.distance(mouths[0]) <= SAME),
+            "{label}: {mouths:?}"
+        );
+    }
+}
+
+#[test]
+fn on_a_canal_down_a_column_every_ditch_that_runs_into_it_ends_on_it_and_all_the_water_has_one_mouth(
+) {
+    // The canal zigzags down the column of tiles and passes through the hexes the
+    // ditches run into: it has a vertex where each ends, so the network sees them joined.
+    let map = TileMap::parse(
+        "pa pa pa pa cn pa pa pa\n pa pa pa cn pa pa pa pa\ndi di di di cn di di di\n pa pa pa cn pa pa pa pa\npa pa pa pa cn pa pa pa\n di di di cn di di pa pa\npa pa pa pa cn pa pa pa\n pa pa pa cn pa pa pa pa\n",
+    )
+    .unwrap();
+    for seed in 1..=5 {
+        let layout = Layout::new(&map, seed);
+        let label = format!("seed {seed}");
+        let canals = lines_of(&layout, TileKind::Canal);
+        assert_eq!(canals.len(), 1, "{label}");
+        let ditches = lines_of(&layout, TileKind::Ditch);
+        let joined = ditches
+            .iter()
+            .filter(|ditch| {
+                is_on(canals[0], downstream_end(ditch)) || is_on(canals[0], upstream_end(ditch))
+            })
+            .count();
+        assert_eq!(joined, 4, "{label}");
+        // The ditches that meet the canal run into it, and it runs on one way to one mouth.
+        for ditch in ditches.iter().filter(|ditch| {
+            is_on(canals[0], downstream_end(ditch)) || is_on(canals[0], upstream_end(ditch))
+        }) {
+            assert!(is_on(canals[0], downstream_end(ditch)), "{label}");
+        }
         let mouths = mouths(&layout, &label);
         assert!(
             mouths.iter().all(|mouth| mouth.distance(mouths[0]) <= SAME),

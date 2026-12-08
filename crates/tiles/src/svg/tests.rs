@@ -4,6 +4,7 @@ use super::palette::{
     LANE_FILL, ROW_TREE_EDGE, ROW_TREE_FILL, SHADE_DARK, SHADE_LIGHT, SHADOW, SOIL, SOIL_DEEP,
     TREE_CORE_EDGE, TREE_CORE_FILL, TREE_FILL, WATER_TINT,
 };
+use crate::fixtures::in_parallel;
 use crate::kinds::{rules, TileKind};
 use crate::{Layout, TileMap, View};
 
@@ -385,11 +386,25 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // when the flow of the water was drawn: the chevrons along every water line
     // and one legend line for them (the scale bar under it moves down a line),
     // and nothing else changed: the ditch map's old drawing, less the chevrons
-    // and the legend line, is the new one but for that move.
+    // and the legend line, is the new one but for that move. The big pick's was
+    // taken once more when lines of tiles were made the same along every axis of
+    // the grid: its ditch and its dike run door to door where they cross a hex
+    // between doors 120 degrees apart, and a line's last hex goes on straight
+    // along the doors before it, so they are straighter (the two other maps
+    // have lines along a row only and did not move). All three were taken
+    // once more when borders were made smooth or straight: the shores and
+    // banks of water and the edges of woods and heaths that grow are smoothed
+    // over a few tiles, and a fence, a hedge or a verge between fields runs in
+    // straight stretches, but a verge along open water is a bank and grows (the
+    // pictures were looked at before the values were taken). And once more
+    // straight after, when the edge of a wood, a heath or a bog was made to
+    // grow as well: only a border between two fields is laid out, because a
+    // hedge along a wood drawn in straight stretches followed the steps of the
+    // tiles as a row of saw teeth (the three pictures were looked at again).
     let drawn = [
-        (0x8108_828b_a3de_ebea, 138_310),
-        (0xb3bc_fe5f_8d30_b1bb, 147_406),
-        (0x462f_4256_557a_3596, 532_038),
+        (0xe53a_6545_63b7_b675, 135_262),
+        (0x715f_1b78_96d0_f302, 142_505),
+        (0x6104_39bf_2173_f796, 525_813),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);
@@ -498,13 +513,16 @@ fn the_face_under_a_lake_at_the_rim_has_a_water_part_and_a_soil_part() {
 
 #[test]
 fn a_tilted_view_is_deterministic_differs_from_the_top_and_has_no_nan() {
-    for (map, seed) in [(mixed_map(), 7), (full_map(), 4), (the_big_pick(), 5)] {
-        let first = Layout::new(&map, seed).svg(View::Tilted);
-        assert_eq!(first, Layout::new(&map, seed).svg(View::Tilted));
-        assert_ne!(first, Layout::new(&map, seed).svg(View::Top));
-        assert_ne!(first, Layout::new(&map, seed + 1).svg(View::Tilted));
+    // The three maps are laid out and drawn at the same time.
+    let maps = [(mixed_map(), 7), (full_map(), 4), (the_big_pick(), 5)];
+    in_parallel(&maps, |(map, seed)| {
+        let seed = *seed;
+        let first = Layout::new(map, seed).svg(View::Tilted);
+        assert_eq!(first, Layout::new(map, seed).svg(View::Tilted));
+        assert_ne!(first, Layout::new(map, seed).svg(View::Top));
+        assert_ne!(first, Layout::new(map, seed + 1).svg(View::Tilted));
         assert!(!first.contains("NaN") && !first.contains("inf") && !first.contains("-0.00"));
-    }
+    });
 }
 
 #[test]

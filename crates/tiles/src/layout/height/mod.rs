@@ -23,8 +23,8 @@
 //!   into its patch each ground goes.
 //!
 //! Two helpers make it fast: `locate` finds the ground under a point from the
-//! rings of the regions, and `index` finds the segments of the chains, the
-//! lines and the ponds near a point.
+//! rings of the regions, and `layout::index` finds the segments of the chains,
+//! the lines and the ponds near a point.
 //!
 //! The same distance, to the nearest chain of a region's ground, is the bed's
 //! depth and the depth of a patch (`Surface::depth`), which the trees read.
@@ -34,7 +34,6 @@
 mod bed;
 mod contours;
 mod hills;
-mod index;
 mod land;
 mod locate;
 mod relief;
@@ -43,13 +42,13 @@ mod water;
 
 use crate::kinds::{rules, LineFamily, Role, TileKind};
 use crate::layout::chains::Chain;
+use crate::layout::index::{segments_of, SegmentIndex};
 use crate::layout::lines::Line;
 use crate::layout::ponds::Pool;
 use crate::layout::regions::Region;
 use crate::meet::Embankment;
 use crate::point::Point;
 
-use index::{Segment, SegmentIndex};
 use locate::Locator;
 
 pub(crate) use contours::Contour;
@@ -287,24 +286,4 @@ impl Surface {
 /// The largest half width of `sections`, 0 for none.
 fn widest_half<Section>(sections: &[(f64, Section)]) -> f64 {
     sections.iter().map(|(half, _)| *half).fold(0.0, f64::max)
-}
-
-/// The segments of a polyline, a ring's last point joined to its first.
-fn segments_of(points: &[Point], closed: bool, owner: usize) -> Vec<Segment> {
-    let mut segments: Vec<Segment> = points
-        .windows(2)
-        .map(|pair| Segment {
-            start: pair[0],
-            end: pair[1],
-            owner,
-        })
-        .collect();
-    if closed && points.len() > 2 {
-        segments.push(Segment {
-            start: points[points.len() - 1],
-            end: points[0],
-            owner,
-        });
-    }
-    segments
 }

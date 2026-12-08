@@ -21,15 +21,22 @@ salt marsh with tidal creeks, dunes and sea. No audio, no engine type, no depend
 **Nothing outside the `atrium-cli tiles` command consumes the layout yet.**
 
 ```text
-atrium-cli tiles (--map <file> | --pick <kind>=<n>,... [--raise <n>] [--lower <n>] [--patches calm|mixed])
-                 --out <file.svg|file.glb> [--seed <n>] [--view top|tilted]
+atrium-cli tiles (--map <file> [--share <columns>x<rows>]
+                  | --pick <kind>=<n>,... [--raise <n>] [--lower <n>] [--patches calm|mixed]
+                  | --start <columns>x<rows> | --code <share code>)
+                 --out <file.svg|file.glb|file.map> [--seed <n>] [--view top|tilted]
 ```
 
 `--pick pasture=8,wood=5,lake=3` arranges that many tiles of each kind into one compact map from
 the seed and prints it as text; save that, edit it by hand, and give it back with `--map`. The seed
 is used for both the arranging and the layout (default 1). The extension of `--out` chooses what is written:
-`.svg` is the drawing and `.glb` the 3D model; any other extension is an argument error that names both, and
-`--view` with a `.glb` is one too (a model has no view). `--raise 3 --lower 2` raise and lower that
+`.svg` is the drawing, `.glb` the 3D model and `.map` the map as text (from any source, with no layout made);
+any other extension is an argument error that names all three, and `--view` with a `.glb` or a `.map` is one
+too (a model and a text have no view). `--start 30x26` makes a start map, see "Start maps" (it also prints the share code of that map, see
+"The share code"). `--code <code>` reads a share code back into a map (the fourth source; it takes no `--raise`, `--lower` or
+`--patches`, the code stands for a finished map, marks and all); `--map <file> --share 30x26 --seed 7` prints the code of the
+map as changes on the start map of that size and seed. With `--code`, `--seed` is the seed of the layout only: the code holds the map,
+not the seed the layout is drawn with. `--raise 3 --lower 2` raise and lower that
 many land tiles, in groups; `--patches calm|mixed` says how big the patches of land are (calm, the
 default, is one patch of each land kind where the board allows). All three go with `--pick` only: with
 `--map` they are an argument error, because the marks are written in the map. `--view` is `top` (the
@@ -110,11 +117,17 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   edge (door to corner, between a sixth of one hex and a sixth of its neighbour) or a spoke (centre
   to door, between two sixths of one hex, which can differ only along a line). A *chain* is a run of
   such segments through nodes (corners, doors, centres) that are not junctions. A *free* chain is
-  half-edges only: its geometry is as before, through the doors. A *line-borne* chain is spokes
+  half-edges only: through the doors, then either *grown* (smoothed over a few tiles) or *laid out*
+  (straight stretches), see "Grown borders are smooth, laid-out borders are straight". A *line-borne* chain is spokes
   only, and its points are copied from the line, so the border and the line are the same points and
   the two regions it separates share every point of it. Its `border` is `None`: nothing stands on a
   line, so nothing is drawn, no gate or reeds are made. A region is a connected set of sixths of one
   ground, so two sides of a line with the same ground are one region and the line is drawn over it.
+  The sixths are cut at the spokes, but a line need not pass through the centre (see "Lines cross
+  their hex" below): the topology stays in sixths and the geometry is the line's own points, whichever
+  way it runs between the doors. So the course of a line comes from one place, `Line::points`, and the
+  border, the cross-section in the height, the reeds, the flow, the path's bridges and the 3D model
+  all read it, and the drawn line and the ground border cannot disagree.
 - **Open water is a kind, not a count of tiles.** A lake or sea hex is a region like any land: one
   lake hex alone is a rounded blob through its six doors, adjacent lake hexes merge. A pond never
   merges and is never a lake.
@@ -124,28 +137,51 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   from the lattice they sit on, so chaining edges never compares floats.
 - **Lines cross their hex from door to door.** A line hex has *links*: doors through which the line
   goes on into the next hex. They are found in steps (`links.rs`): every line is a candidate to link
-  to every adjacent line of its own family and a water line to every adjacent pond; then, of any
-  three hexes that all touch each other and are all linked, one link is dropped (see the decisions);
-  then a water line with fewer than two links takes links to adjacent open water until it has two,
-  the one most opposite to its first link first, so a canal that runs along a lake is not joined to
-  it tile after tile and a lone stream tile between two lakes joins both. A planted lane links only
-  to planted lanes, a dike only to dikes. A hex with one link also has a *tail*, the opposite door,
-  where the line ends; a hex with none has two tails on one axis chosen by the hash of the hex and
-  the seed. A line is a maximal run of hexes of the same kind joined by links. Where three or more
-  lines meet is a junction: each arm is a line of its own that starts at the junction's centre.
-  Where two kinds meet (a ditch and a canal) the two lines both end at the shared door.
-- **Borders run door to door, winding lines centre, door, centre.** A winding line (stream, dike,
-  creek, the path) is a Catmull-Rom spline through its control points with every control point
-  itself a sample, then the warp on each sample. Because doors and centres are control points, two
+  to every adjacent line of its own family and a water line to every adjacent pond; then a line tile
+  that touches a run of a *wider* line it joins keeps one link into it, the one most nearly straight
+  ahead of its own run; then, of any three hexes that all touch each other and are all linked, one
+  link is dropped (see the decisions); then a water line with fewer than two links of its own takes
+  links to adjacent open water until it has two, the one most opposite to its first link first, so a
+  canal that runs along a lake is not joined to it tile after tile and a lone stream tile between two
+  lakes joins both. A planted lane links only to planted lanes, a dike only to dikes. A hex with one
+  link of its own also has a *tail*, the opposite door, where the line ends (after a pass between
+  doors 120 degrees apart, the door that carries the line straight on along the doors before it); a
+  hex with none has two tails on one axis chosen by the hash of the hex and the seed. A line is a
+  maximal run of hexes of the same kind joined by links. Where three or more of a hex's *own* links
+  meet is a junction: each arm is a line of its own that starts at the junction's centre.
+- **A narrower line runs into a wider one, and the wider one passes through.** Where two kinds of
+  one family link (a ditch and a canal, a ditch and a stream) the link is a link of the narrower
+  kind's hex and a *feeder* of the wider kind's, which is crossed by its own line door to door as if
+  the narrow one were not there, and is not a junction because of it. The narrow line carries on
+  from the shared door, straight on in the direction it arrived by, until it meets the wider line's
+  course in that hex, and ends *on* it, at the hex's *joint*. The joint is a vertex of the wider line
+  too (a control point, so after the warp it is exactly the same point on both), the flow graph
+  finds the ditch's end on a vertex of the canal, and for the border graph the joint is where the
+  hex's centre is: the canal's two halves and the narrow line's arm meet there, so a ditch that
+  separates a pasture bank from a meadow bank goes on separating them into the canal. All the narrow
+  lines that run into one hex end at one joint, the first one's. Where the wider hex is a junction
+  on its own links, the narrow line ends at its centre. Equal widths of two kinds would keep today's
+  junction with arms (no pair of kinds is that way yet).
+- **A line crosses its hex from door to door, and turns at the centre only where it turns by 60
+  degrees.** The control points of a line are `door, [centre,] door, [centre,] ...`; the centre is
+  one only where the two doors are adjacent (a 60 degree turn) or are opposite and the line winds
+  (`lines::passes_through_centre`, the one place that says so). A pass between doors 120 degrees
+  apart, and a straight line between opposite doors, goes door to door. So a line of tiles looks the
+  same along every axis of the grid: along a row the doors are on one line, and in a column that
+  zigzags (north-east, north-west, north-east, ...) they are too, and the line through them is
+  dead straight for a straight kind and wanders by the warp alone for a winding one. A winding line
+  is a Catmull-Rom spline through its control points with every control point itself a sample, then
+  the warp on each sample. Because doors and the centres that remain are control points, two
   winding lines that share a door or a centre still meet at exactly the same point after the warp.
-  Gates, winding bridges and the shore ends of lines rely on that.
-- **Straight lines are held still, and so is the warp round them.** A ditch or canal is the polyline
-  of its raw control points and skips the centre of a hex it crosses between opposite doors, so a run
-  of collinear hexes is dead straight (see the decisions). The warp is built from the map, the seed and
+  Gates, winding bridges that turn at the centre and the shore ends of lines rely on that.
+- **Straight lines are held still, and so is the warp round them.** A ditch or canal is the
+  polyline of its raw control points, so a run of collinear hexes (along a row, or down a zigzag
+  column) is dead straight (see the decisions). The warp is built from the map, the seed and
   those raw polylines, and its weight is a smoothstep of the distance to the nearest rim edge *or*
   straight segment, so it is exactly zero on every straight line and grows to full strength over the
-  same 6 m as at the rim. A pond that a ditch runs to is not moved at its centre and a stream that
-  meets a ditch ends exactly on its raw door; nothing is adjusted by hand. The one thing a straight
+  same 6 m as at the rim. A pond that a ditch runs to is not moved at its centre, a stream that
+  meets a ditch ends exactly on its raw door and the joint a narrow line ends on is not moved;
+  nothing is adjusted by hand. The one thing a straight
   line does that is not a polyline of its control points: at open water it runs 4.5 m on past the
   door (the open water is drawn over it), and the door itself is still a vertex before that point.
 - **Height is one function of the world, in metres above the water (0).** `Surface::height(point)`.
@@ -350,7 +386,9 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
 Steps, in the order `Layout::new` runs them, one concern per file in `src/layout/`: `links` (which
 way a line goes through a hex) and `ground` (the ground map per sixth; `sixths` is the combinatorics
 of sixths and the segments between them), `lines` (a plan of the raw straight polylines first, then
-the lines), `curve` and `warp`, `chains` (border chains), `regions`, `ponds` (pools of pond hexes),
+the lines), `curve` and `warp`, `chains` (border chains: `chains.rs` finds them and decides which are grown and which
+laid out; `smooth`, `straight`, `obstacles` and `settle` in `chains/` make their points), `index` (one bucket
+grid of segments that the warp, the height and the chains' clearance checks all ask), `regions`, `ponds` (pools of pond hexes),
 `creeks` (what a marsh grows), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lifts` (the raised and lowered tiles as plain data for the height:
 a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, line
 cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
@@ -358,6 +396,97 @@ crossings), `scatter` (pools, trees, the rows of trees along planted lanes, reed
 and what a path needs to cross it. `src/svg/` draws. The relief (the 1 m samples and what they show)
 is taken the first time the drawing or the summary asks, not when the layout is made. `src/model/` makes a layout
 into geometry and `src/glb/` writes that as glTF; both are private, `Layout::glb` is the one method they add.
+
+## Start maps
+
+`TileMap::started(&Start::new(columns, rows)?, seed)` (and `atrium-cli tiles --start 30x26 --seed 7`) makes a
+map of a whole Dutch estuary landscape from nothing but a size and a seed: the sea on one side, a river that winds
+from the sand country into it with a mouth that widens over the dunes, a salt marsh behind its own dike, beach,
+foredune and dune valley, a wood belt, bulb fields, two polders with ditches every third line, a canal, a peat lake
+with a ring of hay land, an orchard, a willow lane, a wiel behind a river dike, and in the sand country a stream
+with carr and meadow, a duck decoy, a bog and a sand drift. A size is at least 20 columns by 16 rows and at most
+as many hexes as the arranging lays out (`MOST_HEXES`); `Start::new` says which when it is not.
+
+Three rules came from looking at the pictures, and each has a test over the same seeds and sizes as the other start tests: a
+wiel has no ditch, canal or stream tile next to it (the ditches give way to it, as they do to every claimed tile, and keep one tile clear
+all round); a wiel stands in grass (pasture, meadow, hay or damp) and a willow lane runs over grass only, never through the orchard
+or the ring of the peat lake; and an orchard is on every 30x26 map and every 44x36 map, and on most 20x16 maps. The orchard is a flower of
+seven tiles where one fits and otherwise a triangle of three tiles that touch each other and lie off the ditch lines of their polder
+(an earlier orchard that took ditch lines killed the only ditch of a 20x16 map). The polder is drawn before the places for this, so a
+place can ask what the polder will put there.
+
+`START_VERSION` (in `entry.rs`) is written into every share code. A test freezes the text of the start map of three (size, seed) pairs
+by an FNV-1a fingerprint; when it fails, the start rules changed what a seed makes, and `START_VERSION` has to be raised in the same change
+(that is what the comment on the test says), because every code made before it would otherwise read back as a different map.
+
+**Why.** The map is where the hand crafting of a landscape begins, not where it ends: the seed makes a start, the
+person changes tiles by hand (`--out start.map`, edit, `--map start.map`), and later such a map is shared. So a start has to
+be a whole landscape at the first look, with every kind of the vocabulary in its place, and plain text that reads
+back as the same map (it is a `TileMap`, no new type is kept). The only new public surface is `Start` and `TileMap::started`;
+everything under `src/start/` is private.
+
+**The plane.** All of it is planned on one canonical plane in tile units (x east, y south, the sea in the west, the
+marsh and the large polder in the north) and mirrored at the one place where a hex is asked for (`frame.rs`): the
+seed picks whether the sea is west or east and whether the marsh bank and the large polder are north or south. The
+chain rules (dikes, canal, stream) walk the real grid and ask the frame which two directions lead toward the river,
+so a mirror never leaves a rule half done.
+
+**What the seed varies.** The mirrors; the river's middle row, the length and height of each bend and its
+mouth; the width of every belt (sea and dunes about a tenth of the width each with a floor of two tiles, beach and
+foredune one tile each, the wood belt one or two, the sand country about the eastern third); the sites of the places, some of which are
+left out on a small map; the axis of the ditches of each polder and the axis of the canal (always another one);
+the noise that shapes the dunes, the heath, the woods and the parcels.
+
+The rules, each in its own file, in the order `dispatch.rs` paints them (broad to particular, each over what the ones
+before it left):
+
+| file | rule |
+| --- | --- |
+| `frame.rs`, `axis.rs`, `noise.rs`, `canvas.rs` | the mirrored plane, the three hex axes, the seeded noise and dice, the tiles with what is already claimed |
+| `belts.rs` | the widths of the north-south belts |
+| `coast.rs`, `dunes.rs` | sea, beach, foredune; the dune valley (lowered sand, a few ponds that never touch), the lee (heath or sand by noise, raised by noise), the wood belt |
+| `polder.rs` | the fields of the two polders in parcels four tiles long between ditch lines, bulbs on the light soil next to the dunes |
+| `sand_country.rs` | heath and wood on sand, some raised, and a meadow strip one tile wide along the river |
+| `river.rs` | the winding river, two tiles wide inland, widening over the dunes into the mouth; sea and lake tiles |
+| `marsh.rs`, `dikes.rs` | the salt marsh on the first stretch of one bank; one dike per bank as a thin chain from the high ground to the sand country; the wet foreland between dike and river, found by flooding |
+| `places.rs` | peat lake and hay ring, orchard, willow lane, wiel, duck decoy, bog, drift: each by random sites kept clear of everything laid before |
+| `canal.rs` | one straight canal from the rim to the river through the large polder, the only break in a dike |
+| `stream.rs` | a stream through the sand country to the river with carr and meadow beside it |
+| `ditches.rs` | a ditch on every third line of a polder's axis, wherever the land is still free, runs of at least three tiles |
+| `entry.rs`, `dispatch.rs` | `Start`, `TileMap::started`; the order the rules are asked in and nothing else |
+
+## The share code
+
+`TileMap::shared(&start, seed)` gives a short text and `TileMap::from_shared(code)` gives the map back (the CLI: `--share`, `--code`).
+**What is in a code is a start map's size and seed, and the tiles that differ from it** (a changed kind or mark, a tile taken away,
+a tile added, also outside the start's rectangle). It is not the map: a start map of 30x26 is 780 tiles and a code of it is 12
+characters, because the other end can make the start from the seed. The price is that a code dies when the start rules change what a
+seed makes; it is paid in the open: every code carries `START_VERSION`, `from_shared` refuses a code of another start version ("made by an
+older version of the start maps") or another format version in plain words, and there is no layer that reads old codes (the project keeps
+no compatibility layer). The frozen fingerprints in `start/tests.rs` are what makes forgetting to raise the version a failing test.
+
+The text is Crockford base32 in lower case in groups of five with `-`; reading ignores case, spaces and dashes and takes `o` for `0` and
+`i`, `l` for `1`. Under it is a bit string, written by `share/bits.rs`:
+
+| part | bits |
+| --- | --- |
+| seven numbers: format version, start version, columns, rows, seed, extra width (how many columns further right than the start a changed tile lies), count of changes | each a *nibble varint*: groups of 3 payload bits, low group first, each with a continue bit in front (so 0..7 costs 4 bits) |
+| per change, sorted by position (row-major, `row * (columns + extra width) + column`): the gap to the previous position | a varint |
+| per change: the tile | 5 bits kind (0 no tile; 1..21 by the frozen `KINDS` table in `tile_code.rs`) and 2 bits mark (none, raised, lowered; 3 is refused) |
+| zeros up to a multiple of 5 bits, then a CRC-16/CCITT (poly 0x1021, init 0xFFFF) over every bit before it, the zeros included | 16, then the group of five bits is done |
+
+Measured: the unchanged start map is 12 characters for every seed under 64 (7 numbers of 4 bits, 16 of checksum, padded to 60 bits). Over
+20 seeds at 30x26 one changed tile costs 3.6 characters on top of that, ten scattered ones 3.3 each, a hundred 2.4 each. Three tiles edited
+by hand in the text of the 30x26 seed 11 start gave a code of 27 characters with the dashes.
+
+Why a CRC and not a hash: a CRC-16 detects every burst of 16 bits or fewer, and one changed character is a burst of five, so every
+single-character mistake is refused, which a test proves for three codes rather than hoping for it with a hash. The mistyped letters
+`o`, `i`, `l` are read as digits so they never cost the person a refusal.
+
+**Decisions that look wrong and are right** (they are also in that section below): the kind numbers have their own table, not the order of
+`TileKind::ALL`, because a new kind put in the middle of `ALL` would silently change what every code means; the checksum covers the
+padding, so a code cannot be extended with zeros; a tile is 7 bits (5 of kind, 2 of mark) and not fewer, because the five bits leave room for a number
+that is no kind, which is refused by name instead of read as something else.
 
 ## Adding a kind
 
@@ -404,6 +533,24 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 
 ## Decisions that look wrong and are right
 
+- **A share code numbers the kinds by its own table, and the checksum covers the padding.** `share/tile_code.rs` has a frozen list of the
+  21 kinds that can be changed; the number is the place in that list, not in `TileKind::ALL`, so that adding a kind to the vocabulary
+  (put it at the end of the list) never changes what an old code says. A test freezes the numbers. The CRC is computed over the
+  zero bits that pad to a whole character as well, otherwise a code could be lengthened by zeros and still read. A tile costs 7 bits,
+  more than the information needs, and ten scattered changes cost 3.3 characters each, not 3: a six-bit tile or Rice coded gaps would not
+  clearly win and would make "no kind of tile" unreachable.
+- **The start maps' places are not laid in the order of their drawing.** The polder is drawn before `placer.rest`, so an orchard can stay
+  off the ditch lines and a wiel can ask whether a tile is grass; the ditches are drawn last, as before, and give way to what the
+  places claimed. Taking the orchard first (as a flower or a triangle on a ditch line) failed at 20x16 seeds 6, 7, 12 and 33: it
+  killed the only ditch of the map. That is why the triangle is off the ditch lines and of radius 0.6.
+- **`path::ends::choose` floods from the farthest rim pair inwards.** It used to flood for every pair of rim hexes and take the best;
+  it now groups pairs by distance and floods lazily from the largest, which gives the same pair (a test compares it with the old
+  exhaustive search on small maps, odd maps and `every_kind` seeds 1 to 12) and was 98% of the time of `Layout::new`. If that test
+  fails, the lazy order is wrong, not the test.
+- **The tests share their layouts.** `src/fixtures.rs` (test builds only) lays a (map, seed) out once per test binary and every test
+  that needs that layout borrows it; do not call `Layout::new` in a test for a map the fixtures already have, it was a minute of the
+  suite. The start seeds are `START_SEEDS` (12) at three sizes; the cheap map properties still run over 40 seeds per size.
+
 - **A triangle of links loses one, in a fixed order of preference.** Three line hexes that all touch
   each other, with all three pairs linked, made a closed little triangle and, in a clump of canal
   tiles, a mesh of junctions; a ditch that ran up to a row of canal tiles forked into both canal tiles
@@ -415,7 +562,9 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   straighter result; among equals still the greatest pair of hexes, so the choice does not depend on
   the order they were looked at. The thinning goes hex by hex in a fixed order over the hex and its
   neighbours `d` and `d + 1`, and one pass is enough because dropping a link never makes a triangle.
-  Open water is not part of this: it is linked
+  This runs after `one_way_in` (see the zigzag entry): a line tile that touches several tiles of one run of a
+  wider line has already been cut down to the link straight ahead, which a triangle alone could not choose
+  (two triangles, each dropping a link on its own, left a loop). Open water is not part of this: it is linked
   after the thinning and only to a line that has fewer than two links, so a canal along a lake is a
   canal and not a comb of lake links, and the one price is that two tiles of a short ditch that both
   touch one lake end in it twice (a U) rather than fork.
@@ -458,7 +607,63 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 - **Borders go through the doors, not the corners.** A hex boundary zig-zags; the doors of its edges
   lie on a much straighter line, so the outline does not show the grid. A border chain therefore
   runs `[start junction corner, door, door, ..., door, end junction corner]`; only its two ends are
-  corners. A lone island hex becomes a rounded blob through its six doors.
+  corners. A lone island hex of a grown kind becomes a rounded blob through its six doors (of a laid-out
+  kind, a hexagon: see "Grown borders are smooth, laid-out borders are straight").
+- **Grown borders are smooth, laid-out borders are straight, and the kind of border decides which.**
+  A border through the doors is the staircase of the grid at any scale above a tile: at 30 tiles across
+  a river looked like a staircase, and no setting of the warp could fix that, because the warp is noise
+  and the steps are not. Two things stand on borders. A *grown* one (shores, banks, the edge of a wood,
+  heath or bog: everything but a fence, hedge or verge between two fields) was never drawn by anyone, so
+  it is smoothed. A *laid-out* one (a fence, hedge or verge with a farmed ground, grass or arable, on
+  both sides: `meet::is_laid_out`) was drawn by somebody with a line, so it runs in straight stretches.
+  The two must not be one rule: smoothing a fence rounds a field, and straightening a shore makes a
+  lake a polygon (the first version laid out every `Verge`, which includes the one along open water,
+  and the crop field's lake bank became a straight diagonal with a corner). The second version laid out
+  every hedge, which includes the one along a wood: on a start map the wood belt behind the dunes, whose
+  edge steps a tile every few rows, came out as a row of saw teeth 50 m long, because straight stretches
+  follow the steps where smoothing turns them into a slope. So the edge of a wood, a carr, a heath or a
+  bog grows whatever stands on it, and only a border with a field on both sides is laid out.
+  *Grown* (`chains/smooth.rs`): the doors' spline is sampled every 3 m and replaced by `2G - GG`, G a
+  Gaussian mean of sigma 30 m (about a tile), the filter that does not shrink a ring or round a
+  corner's inside as a plain mean does; the move is capped at 11 m (a soft clamp, so nothing has a
+  kink where it starts to bind). The end nodes do not move and the move tapers to nothing over 30 m
+  towards them; nor does it move at a *pin*, a door that a line ends on (a creek's mouth is a door of
+  the shore: without the pin the shore moved away from the creeks and the flow tests found the creeks
+  running into dead ends). Odd reflection at the ends, so a straight chain is not touched and a slope
+  stays one. A closed chain is smoothed all round with sigma `min(30, 0.07 L)`, so a small island is a
+  smaller blob and not a point. The result must cross nothing and keep clear of what is near, and it
+  is checked against the final lines, ponds, the rim and the other chains, not the raw ones, because
+  the warp has run by then. *Clear* is: half a line's width + 2 m from lines, 2 m from ponds, 1 m from
+  the rim, 2 m from other chains; each *relative*: a chain may be no nearer to a piece (4 m long) of an
+  obstacle than the smaller of that clearance and how near it was before smoothing, less 2 cm.
+  A crossing is distance 0, so the unsmoothed chain never breaks the rule, and a chain that ends on a line
+  (nearer than 2 m by construction) is allowed to be as near as it was. Where the rule would break the
+  chain eases its strength there (reach 30 m), ten rounds, then, three more rounds that release a chain
+  back to what it was; every step is deterministic and no step looks at which way a chain runs.
+  *Laid out* (`chains/straight.rs`): the midpoints of consecutive doors lie on one line where the doors
+  zigzag, so they are taken and simplified (Douglas and Peucker, 4 m: a zigzag is 3.7 m either side
+  of its line and a hex-wide jog is over it). Two things were learnt the hard way. A corner of the grid
+  is cut off by the midpoints (3.7 m), so a short stretch between two longer ones is put back as the
+  meeting of the two (corners within 14 m, turns over 12 degrees). And Douglas and Peucker keep a
+  point of a zigzag when the two points it is drawn between are at opposite extremes of it: a border
+  that ends on a hex corner has its node half a door off the line of its doors, so on a chain of six
+  doors or more the stretches are fitted (least squares, cut at the farthest point and rejoined at the
+  corner) to the midpoints between the nodes, and the nodes put on at each end after (a short step
+  onto the stretch). The chain is drawn as a polyline, not a spline, and the warp is held still along
+  it, so a gate and a hedge's posts stand on what is drawn. If the straight version crosses or comes
+  too near anything it goes back to the doors, and that is what the grown chains were checked against.
+  A path gate is where the path crosses the fence or hedge, not at the door: the fence no longer goes
+  through the door (up to 15 m off it, the width of the zigzag of doors).
+  Cost: the 5000-hex `--pick` took 9.2 s before and 8.6 to 9.0 s after (three runs each, alternating).
+  The warp's "nearest held segment" and the clearance checks share one bucket grid (`layout/index.rs`,
+  moved from `height/`): the warp scanned every held segment for every point, and the fences are held now; its output
+  is byte for byte what it was.
+  The bound of 11 m is the first guess, kept: it is under half a row (12.75 m), so a staircase of one
+  row every two tiles is not made flat (13.9 m off its best-fit line before, 6.4 m after, in
+  `a_shore_that_steps_down_one_row_every_two_tiles_becomes_a_slope`) but it is a slope, and no point of
+  a grown chain moves by more than 11 m (just over a third of a tile). Known remains: a lone hex or a small ring of a laid-out
+  kind is a hexagon or an octagon a little smaller than the old blob, and the corner step does not
+  see two stretches of exactly equal length, so a two-hex wood stays an octagon.
 - **The rim is never warped.** The warp's displacement is multiplied by a smoothstep of the distance
   to the nearest rim edge, so it is exactly 0 on the rim. Rim edges are straight corner to corner.
   This is what lets every region share its chains with its neighbours exactly and the areas of all
@@ -732,25 +937,44 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   impossible to place a lone lake hex, a straight ditch or a sea next to a lake. Now `lake` and `sea`
   are open water, `pond` is a pool, and the lines are lines, each by what the author wrote. The
   `water` kind and the one-letter codes are gone, not aliased.
-- **Winding lines keep the centre of every hex; straight lines skip it when the doors are opposite.**
-  The spec for lines says to skip the centre of a hex crossed between opposite doors, which is
-  what makes a ditch dead straight. For a winding line that would break two things that rely on the
-  centre being a control point: a bridge over a stream is the warped hex centre, and a path that
-  follows a dike lies exactly on it because both pass through the same warped centres. So only
-  straight lines skip centres.
+- **A line skips the centre of a hex it crosses between doors 120 degrees apart, and a narrow line runs
+  into a wide one.** Lines used to go `door, centre, door` and only a *straight* line skipped the centre,
+  and only between opposite doors, so along a row a canal was straight and down a column of tiles, where
+  every hex is crossed between two doors 120 degrees apart (the tiles zigzag, a half tile left and right)
+  it swung 7.4 m either side of the line through its doors; a dike wobbled with the grid the same way. The
+  rule now is one function, `lines::passes_through_centre`: the centre is a control point only for doors 60
+  degrees apart, and for opposite doors of a winding line. It is a rule about doors, not a kind, so a column of
+  any line is the same as a row of it. What it cost to learn: a north-south canal with two ditches across it
+  came out as *ten* lines with a diamond-shaped loop and blind stubs, and the two causes were separate.
+  (1) The thinning of triangles looked at one triangle at a time, so a ditch tile that touched three tiles
+  of a zigzag canal (above, ahead, below) was in two triangles and each dropped a link on its own, leaving
+  it joined to the tile above and the tile below and the canal forked round it. A ditch is now joined to
+  *one* tile of a run of canal tiles it touches, the one most nearly straight ahead of its run, before the
+  triangles are looked at (`links::one_way_in`). (2) Where two kinds met, a hex with three or more links was a
+  junction with one arm per link, centre to door, all of the hex's own wide kind, so a ditch made the canal
+  grow a wide round-capped arm half a tile long towards it. Now the wider hex is crossed by its own line as
+  if the narrow one were not there (the link is a *feeder*), and the narrow line carries on into the hex and
+  ends on the wide line's course, at a joint that is a vertex of both. The last hex of a line (its tail) also
+  had to change: the opposite door of the link is off the line through the doors of a zigzag column, so after
+  a pass between doors 120 degrees apart the tail is the door that carries the line straight on. Winding
+  lines still keep the centre between opposite doors and at a 60 degree turn, where a bridge over a stream
+  and a path that follows a dike rely on both passing through the same warped centre. The price: a stream
+  down a column has only its warp to wander by (a row of stream tiles always did), so `beekdal.map` is less
+  sinuous than it was; and a bend of 120 degrees is a corner cut from door to door.
 - **Tails replace spring pools and flowing off the rim.** The first version put a pool at a dead end
   of a stream, so a two-tile stream read as a dumbbell, and sent it off the map through "the most
   opposite rim door". A line now simply crosses its hex door to door, so a dead end continues to
   the opposite door and stops there (or runs off the map if that is a rim edge). The axis of a lone
   hex comes from the hash of the hex and the seed, so it is stateless.
-- **Two mechanisms for bridges, because there are two kinds of line.** Over a winding line the bridge
-  is found by structure: the hex's warped centre, which both lines pass through exactly. Over a
-  straight line the centre is not a control point and the path is warped while the line is not, so the
-  two meet near the centre but not at it; the bridge is found by intersecting the path with the
-  line inside the hex (the odd crossing nearest the centre). Intersecting winding lines instead would
-  find the same places only up to rounding and miss a path that grazes the line; the structure
-  cannot. The tests assert the structural bridge sits at exactly the warped centre and the
-  intersected one is within 1e-6 m of both lines.
+- **Two mechanisms for bridges, because a line may or may not pass through the centre.** Over a winding
+  line that turns at the centre (60 degrees, or opposite doors) the bridge is found by structure: the
+  hex's warped centre, which both lines pass through exactly. Over a straight line, and over a winding line
+  that crosses between doors 120 degrees apart, the centre is not a control point and the path is warped
+  while a straight line is not, so the two meet near the centre but not at it; the bridge is found by
+  intersecting the path with the line inside the hex (the odd crossing nearest the centre). Intersecting
+  every winding line instead would find the same places only up to rounding and miss a path that grazes
+  the line; the structure cannot. The tests assert the structural bridge sits at exactly the warped centre
+  and the intersected one is within 1e-6 m of both lines.
 - **The path may only cross a water line, and the search state carries the door.** A water-line hex
   has two line directions (links or tails), which split the other four doors into two arcs. The
   path must enter and leave through doors that are not line directions, and in different arcs: the
@@ -893,6 +1117,49 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   `Stretch::turning`) are read only by the tests, which check the structure of the layout, and are
   marked so. They are not public.
 
+- **A river dike is a thin chain, not a band.** The first trial painted a band of tiles at a distance from the river
+  (a distance test over the plan). On a hex grid that came out as fragments: a band that is two tiles wide on one
+  slope is one on another, and the layout made a dike of three here and of nine there, where a dike has to be one
+  line from the dunes to the sand country (the layout asks four tiles of a dike line). So a dike is traced as the
+  hexes along an offset curve, consecutive duplicates removed, and *thinned*: where three tiles of the chain touch each
+  other the middle one is dropped, so that no tile has more than two dike neighbours. What it cost to learn: the
+  thinning must leave a six-connected path (on a hex grid it is the path that is the barrier), which the forelands
+  rely on, and the canal that breaks the dike has to be counted: a canal candidate is only taken if every piece of the
+  dike it leaves is still at least four tiles (`Dikes::survives`).
+- **The foreland and the marsh are flooded, not measured.** Between the dike and the river the land is wet (damp
+  meadow, pasture, and salt marsh on the first stretch of the north bank). It is found by flooding from the water with
+  the dike chain and the canal as walls, so that it is exactly the land on the river's side, whatever the dike did to
+  its tiles. A distance would have put marsh behind a dike that bent away. The flood passes over the ground and pools
+  of the dune valley, so a dune pond near the mouth can be swallowed by the marsh; that is the same water in a
+  different state, not a mistake.
+- **The canal and the peat lake are chosen together.** A canal is a straight line that must reach the river through
+  a polder that also needs room for the peat lake and its ring; choosing the lake first left no canal that fit, and
+  the canal first left the lake no room on a small map. So the lake is tried with a clone of the place finder
+  (`Placer` is `Clone`) for each canal candidate, and the first pair that fits is kept. A map where none fits has no
+  canal: measured over seeds 1 to 40, that is 3 maps at 20x16 and none at 30x26 or 44x36 (the tests then ask for
+  nothing of a canal that is not planned).
+- **Places are painted with `claim_free`, the canal and the dike with `claim`.** A place may never overwrite what a
+  rule that cannot give way has laid: the first hay ring was drawn over a dike tile and the layout reported a dike of
+  three. A claim says "this tile is mine, whatever was here" (water, dike, canal); a free claim says "mine if nobody
+  has it". The decoy is the one place that paints in two passes, its pond and pipes first and its wood after, because
+  the wood overwrote the pond.
+- **Ditches come last and give way to everything.** A ditch run is laid over land that nothing else has claimed, and
+  a run of fewer than three tiles is left as the field. Lines three apart in one axis never touch, so no ditch tile has
+  more than two ditch neighbours; across the whole polder that is only true because a ditch never joins the canal's axis
+  (the canal is on another axis than the polder's ditches, by construction).
+- **No sine, no cosine.** The river is a row of knots eased with a smoothstep, and the noise is arithmetic and a
+  square root (`noise.rs`), so a start map does not depend on how a platform rounds a trigonometric function (the
+  pools' circles in the layout do, see the gaps). The first river was a noise curve and was too straight and too
+  uniform; the knot curve is the better river, because the seed chooses the size and the length of every bend and
+  not just where a fixed wiggle falls.
+- **The sea is drawn from the river's mouth, not by the coast.** `river.rs` claims sea and lake tiles itself, from the
+  dunes' end westwards, so the river and the sea are one water with no land tile between the last river tile and the sea;
+  the coast rule only draws the beach and foredune around it. The test of the river reaching the sea asks for a path of
+  open water from the opposite rim to the sea.
+- **The plan is kept for the tests only.** `Plan` and `Built` in `dispatch.rs` exist in test builds, so the tests ask
+  "what did the seed decide" (the canal, the streams, the dikes, the decoys) instead of guessing it back from tiles;
+  a normal build discards it.
+
 ## Known gaps
 
 - No placed things: no camp, mill, pumping station, bird hide or other building, and nothing placed
@@ -985,7 +1252,36 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   between two kinds) to be on, and there is no kind for "half pasture, half crop" with no ditch.
 - Where a line's sides have three grounds meeting the height has a fan (see the decisions), and
   creeks all share one cross-section (0.4 m deep, banks of 2.0 m a metre), whatever their width.
+- Narrow lines that run into one wide hex all end at the joint the first of them found. Where the second comes
+  in at an angle (a ditch down a zigzag canal's flank, not along a row or across it) it is cut short to that
+  point and does not run straight on to the canal. A narrow line that runs *along* the wide line's course
+  (it never meets it) ends at the nearest point of it. Reeds of a narrow line are left out of the water of a
+  wider one, but nothing else (trees, the contour numbers) knows the narrow line's end lies inside it.
+- The tail rule that carries a line straight on after a 120 degree pass is only for the hex that ends a line;
+  a pass after a 60 degree bend still ends at the opposite door, so a line that turns on its last hex turns
+  once more.
 - A stream's tail simply ends at a door, in the middle of the map if the hex beyond is on the map.
 - Pools of a bog may overlap each other.
 - The same map and seed give the same bytes on one platform; the circles of pools use `sin` and
   `cos`, which the platform's maths library may round differently in the last place.
+- Start maps: the drawing of a start map is hex-angled. A river bank, the edge of a wood and the shore of the sea
+  are staircases of whole tiles (the coast is a straight column of hexes with a notch or two), because the map is
+  tiles; the outline smoothing of the layout rounds them but does not make a river bend as a river does. Smoothing a
+  coast needs the layout to know that the tiles on one side of a line are water, which only the hand-made art will.
+- Start maps: a map is one estuary. Only the mirrors, the belts and the places vary, never what the landscape is
+  (a river and a sea always); a lowland without a coast, a bog district or a hill country are other generators.
+- Start maps: a place that finds no site in a hundred tries is left out, so a small map is missing some. Measured over
+  seeds 1 to 40, 16 of 40 maps at 20x16 have no orchard (24 have; the rule asks for at least half), none at 30x26 and none at
+  44x36. The willow lane needs grass all along its way, so it appears less: 18 of 40 maps at 30x26 have one (25 before it
+  had to stay out of the orchard and the lake ring) and no 20x16 map has one. Wiel and lane now keep to grass and a wiel has no
+  ditch beside it; a lane may still run over grass that is a bulb field's neighbour, which is fine, but nothing checks that it
+  leads anywhere.
+- Share codes: a code does not carry the seed of the layout (`--seed` with `--code` draws with the seed you give), only the map;
+  ten scattered changes cost 3.3 characters each (the floor with this tile size is about 3); the size and positions are
+  limited to 2^24 rows or columns; a varint written with a longer form than needed still reads (the checksum is what is
+  checked); and every code dies when `START_VERSION` is raised, which is the intent, with no way to read the old ones.
+- Start maps: a ditch on the rim row of a polder is drawn half out of the picture (seen at 44x36 seed 2, top and
+  bottom rows) and the canal's last tile at the rim is rounded off by the drawing. The marsh creeks are the layout's:
+  they run to the sea but are not laid by the start.
+- Start maps: a stream is always straight enough to be a chain of whole tiles and a canal is straight along one hex axis;
+  a bendy canal is hand work.

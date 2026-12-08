@@ -4,18 +4,21 @@
 //! through; a door that is a line direction of either hex has none, because the
 //! path is on a bridge there, or walks along the line (a dike, a lane).
 //!
-//! The two kinds of water line are bridged by two mechanisms, because they are
-//! two kinds of line. A winding water line (a stream) has the hex's centre as
-//! a control point and so does the path, so after the same warp both pass
+//! A water line is bridged by one of two mechanisms, by how it crosses its hex.
+//! A winding water line (a stream) that turns at the hex's centre has the centre
+//! as a control point and so does the path, so after the same warp both pass
 //! through the same warped centre: the bridge is found by structure, there.
-//! A straight line is never warped and its centre is not a control point, so
-//! the warped path and the raw line meet somewhere near the centre and only
-//! intersecting the two finds exactly where.
+//! A straight line is never warped and its centre is not a control point, and
+//! neither is it for a line that crosses between doors 120 degrees apart (see
+//! `lines::passes_through_centre`), so the warped path and the line meet
+//! somewhere near the centre and only intersecting the two finds exactly where.
 
 use crate::hex::{opposite, Hex, SPACING};
+use crate::layout::chains::Chain;
 use crate::layout::ground::Grounds;
 use crate::layout::lines::Line;
 use crate::layout::links::Links;
+use crate::layout::sixths::Segment;
 use crate::meet::meet;
 use crate::point::Point;
 
@@ -60,14 +63,60 @@ fn intersection(first: (Point, Point), second: (Point, Point)) -> Option<Point> 
         .then(|| first.0 + along_first * on_first)
 }
 
-/// Where a path (the points of its warped line) crosses the straight water
-/// lines inside `hex`, nearest the hex's centre, and which way the path runs
-/// there. There is an odd number of crossings when the path enters and leaves
-/// the hex on different sides of the line; `None` only if rounding hides them all.
-pub(super) fn bridge_on_straight_line(
+/// Where the path (the points of its warped line) goes through the border that
+/// stands in the door of `hex` in `direction`, and which way it runs there: the
+/// crossing of the path with the chain that has the door, nearest to `door`,
+/// which is where the path would go through the door if the border did.
+/// `None` if no chain has the door, or the path does not cross it.
+pub(super) fn gate_on_border(
+    chains: &[Chain],
+    hex: Hex,
+    direction: usize,
+    path_line: &[Point],
+    door: Point,
+) -> Option<(Point, Point)> {
+    let key = hex.door_key(direction);
+    let chain = chains.iter().find(|chain| {
+        chain
+            .segments
+            .iter()
+            .any(|(segment, _)| matches!(segment, Segment::Half { door, .. } if *door == key))
+    })?;
+    let mut segments: Vec<(Point, Point)> = chain
+        .line
+        .windows(2)
+        .map(|pair| (pair[0], pair[1]))
+        .collect();
+    if chain.closed && chain.line.len() > 2 {
+        segments.push((chain.line[chain.line.len() - 1], chain.line[0]));
+    }
+    let mut best: Option<(f64, Point, Point)> = None;
+    for pair in path_line.windows(2) {
+        if pair[0].distance(door) > SPACING && pair[1].distance(door) > SPACING {
+            continue;
+        }
+        for segment in &segments {
+            let Some(point) = intersection(*segment, (pair[0], pair[1])) else {
+                continue;
+            };
+            let distance = point.distance(door);
+            if best.is_none_or(|(nearest, _, _)| distance < nearest) {
+                let along = pair[1] - pair[0];
+                best = Some((distance, point, along * (1.0 / along.length())));
+            }
+        }
+    }
+    best.map(|(_, point, direction)| (point, direction))
+}
+
+/// Where a path (the points of its warped line) crosses the `lines` inside
+/// `hex`, nearest the hex's centre, and which way the path runs there. There is
+/// an odd number of crossings when the path enters and leaves the hex on
+/// different sides of the line; `None` only if rounding hides them all.
+pub(super) fn bridge_on_line<'a>(
     hex: Hex,
     path_line: &[Point],
-    lines: &[Line],
+    lines: impl Iterator<Item = &'a Line>,
 ) -> Option<(Point, Point)> {
     let centre = hex.centre();
     let corners = [hex.corner_points().to_vec()];
@@ -77,7 +126,7 @@ pub(super) fn bridge_on_straight_line(
             .any(|point| point.distance(centre) <= SPACING)
     };
     let mut best: Option<(f64, Point, Point)> = None;
-    for line in lines.iter().filter(|line| line.straight) {
+    for line in lines {
         let mut segments: Vec<(Point, Point)> = line
             .points
             .windows(2)

@@ -3,6 +3,8 @@
 //! concern; this one holds what they share.
 
 mod awkward;
+mod axes;
+mod borders;
 mod creeks;
 mod depth;
 mod height;
@@ -59,15 +61,13 @@ fn hexes_of(map: &TileMap, wanted: TileKind) -> Vec<Hex> {
 }
 
 /// The warp that `Layout::new` builds for `map` and `seed`: held still along
-/// the rim and the straight lines.
+/// the rim, the straight lines and the laid-out borders.
 fn warp_of(map: &TileMap, seed: u64) -> Warp {
     let links = links::Links::new(map, seed);
     let grounds = ground::Grounds::new(map, &links);
-    Warp::new(
-        map,
-        seed,
-        &crate::layout::lines::Plan::new(&grounds, &links).held_segments(),
-    )
+    let mut held = crate::layout::lines::Plan::new(&grounds, &links).held_segments();
+    held.extend(chains::Plan::new(&grounds, &links).held_segments());
+    Warp::new(map, seed, &held)
 }
 
 /// The point where the door of `hex` in `direction` is, before any warp.

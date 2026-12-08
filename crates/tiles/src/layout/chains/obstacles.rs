@@ -1,0 +1,312 @@
+//! What a chain must keep clear of: the lines, the ponds, the rim of the map
+//! and the other chains.
+//!
+//! The rule is the same for all of them and does not say where a chain may be
+//! but how it may differ from what it was: a chain must not come nearer to an
+//! obstacle than that obstacle's clearance, or nearer than the chain as it was
+//! before it was changed came to it, if that was nearer. The second part is
+//! there because a chain ends on a line, on a pond's outline and on other
+//! chains, where it is at distance 0 and cannot be 6 m off; it keeps what the
+//! grid gave it, and changing it may not make that worse. A chain that is
+//! exactly as it was therefore never breaks the rule, however near it was.
+//! Crossing is the same rule at distance 0: the unchanged chain does not cross,
+//! so no chain that does is allowed.
+
+use crate::layout::index::{segments_of, Segment, SegmentIndex};
+use crate::point::Point;
+
+/// How near a changed chain may come to an obstacle nearer than this and not
+/// be told, in metres: rounding.
+const SLACK: f64 = 0.02;
+
+/// The longest piece an obstacle is kept in, in metres. What a chain was
+/// before is measured against a piece, so a straight canal (whose points are a
+/// tile apart) that a chain touches at one end would else be touched all along.
+const PIECE: f64 = 4.0;
+
+/// A set of obstacles, each a polyline with the clearance to keep from it.
+#[derive(Debug)]
+pub(super) struct Obstacles {
+    index: SegmentIndex,
+    /// The clearance of each owner, in metres.
+    clearance: Vec<f64>,
+    widest: f64,
+}
+
+/// A polyline in the set, and the clearance to keep from it.
+pub(super) struct Obstacle<'a> {
+    pub(super) points: &'a [Point],
+    pub(super) closed: bool,
+    pub(super) clearance: f64,
+}
+
+impl Obstacles {
+    /// The set of `obstacles`, for a map inside `bounds`. The owner of an
+    /// obstacle, in `breaks`, is its place in `obstacles`.
+    pub(super) fn new(bounds: (Point, Point), obstacles: &[Obstacle]) -> Obstacles {
+        let segments: Vec<Segment> = obstacles
+            .iter()
+            .enumerate()
+            .flat_map(|(owner, obstacle)| {
+                segments_of(obstacle.points, obstacle.closed, owner)
+                    .into_iter()
+                    .flat_map(cut)
+            })
+            .collect();
+        Obstacles {
+            index: SegmentIndex::new(bounds, segments),
+            clearance: obstacles
+                .iter()
+                .map(|obstacle| obstacle.clearance)
+                .collect(),
+            widest: obstacles
+                .iter()
+                .map(|obstacle| obstacle.clearance)
+                .fold(0.0, f64::max),
+        }
+    }
+
+    /// The segments of `candidate`, counted from its first point, that come
+    /// nearer to an obstacle than the rule allows, given `reference`, the
+    /// chain as it was. The obstacle that is the chain itself, `own`, is left out.
+    pub(super) fn breaks(
+        &self,
+        candidate: &[Point],
+        closed: bool,
+        reference: &[Point],
+        own: Option<usize>,
+    ) -> Vec<usize> {
+        let before_segments = segments_of(reference, closed, 0);
+        let mut broken = Vec::new();
+        for (number, segment) in segments_of(candidate, closed, 0).iter().enumerate() {
+            let middle = (segment.start + segment.end) * 0.5;
+            let radius = segment.start.distance(segment.end) / 2.0 + self.widest;
+            let mut breaks = false;
+            self.index.near(middle, radius, |other| {
+                if breaks || Some(other.owner) == own {
+                    return;
+                }
+                let clearance = self.clearance[other.owner];
+                let apart = distance_between(segment, other);
+                if apart >= clearance {
+                    return;
+                }
+                let before = reference_distance(&before_segments, other);
+                if apart < clearance.min(before) - SLACK {
+                    breaks = true;
+                }
+            });
+            if breaks {
+                broken.push(number);
+            }
+        }
+        broken
+    }
+}
+
+/// A segment cut into pieces no longer than `PIECE`.
+fn cut(segment: Segment) -> Vec<Segment> {
+    let pieces = (segment.start.distance(segment.end) / PIECE)
+        .ceil()
+        .max(1.0) as usize;
+    (0..pieces)
+        .map(|piece| {
+            let at = |number: usize| {
+                segment.start + (segment.end - segment.start) * (number as f64 / pieces as f64)
+            };
+            Segment {
+                start: if piece == 0 { segment.start } else { at(piece) },
+                end: if piece + 1 == pieces {
+                    segment.end
+                } else {
+                    at(piece + 1)
+                },
+                owner: segment.owner,
+            }
+        })
+        .collect()
+}
+
+/// How near the segments of the chain as it was come to `other`.
+fn reference_distance(reference: &[Segment], other: &Segment) -> f64 {
+    reference
+        .iter()
+        .map(|segment| distance_between(segment, other))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The distance between two segments: 0 where they cross.
+fn distance_between(first: &Segment, second: &Segment) -> f64 {
+    if crosses(first, second) {
+        return 0.0;
+    }
+    [
+        first.start.distance_to_segment(second.start, second.end),
+        first.end.distance_to_segment(second.start, second.end),
+        second.start.distance_to_segment(first.start, first.end),
+        second.end.distance_to_segment(first.start, first.end),
+    ]
+    .into_iter()
+    .fold(f64::INFINITY, f64::min)
+}
+
+/// Whether two segments cross each other where neither ends: segments that
+/// touch at an end, as chains do at a junction, do not cross.
+fn crosses(first: &Segment, second: &Segment) -> bool {
+    let along_first = first.end - first.start;
+    let along_second = second.end - second.start;
+    let cross = along_first.x * along_second.y - along_first.y * along_second.x;
+    if cross == 0.0 {
+        return false;
+    }
+    let between = second.start - first.start;
+    let on_first = (between.x * along_second.y - between.y * along_second.x) / cross;
+    let on_second = (between.x * along_first.y - between.y * along_first.x) / cross;
+    let inside = |value: f64| value > 1e-9 && value < 1.0 - 1e-9;
+    inside(on_first) && inside(on_second)
+}
+
+/// The segments of `points` that cross another segment of `points` that is
+/// not next to them: a chain that has gone through itself.
+pub(super) fn crossings_with_itself(points: &[Point], closed: bool) -> Vec<usize> {
+    let segments = segments_of(points, closed, 0);
+    let mut low = points[0];
+    let mut high = points[0];
+    for point in points {
+        low = Point::new(low.x.min(point.x), low.y.min(point.y));
+        high = Point::new(high.x.max(point.x), high.y.max(point.y));
+    }
+    let numbered: Vec<Segment> = segments
+        .iter()
+        .enumerate()
+        .map(|(number, segment)| Segment {
+            owner: number,
+            ..*segment
+        })
+        .collect();
+    let index = SegmentIndex::new((low, high), numbered.clone());
+    let count = numbered.len();
+    let mut crossing = Vec::new();
+    for segment in &numbered {
+        let middle = (segment.start + segment.end) * 0.5;
+        let radius = segment.start.distance(segment.end) / 2.0;
+        let mut found = false;
+        index.near(middle, radius, |other| {
+            let gap = segment.owner.abs_diff(other.owner);
+            let next_to = gap <= 1 || (closed && gap + 1 >= count);
+            if !found && !next_to && crosses(segment, other) {
+                found = true;
+            }
+        });
+        if found {
+            crossing.push(segment.owner);
+        }
+    }
+    crossing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bounds() -> (Point, Point) {
+        (Point::new(-100.0, -100.0), Point::new(100.0, 100.0))
+    }
+
+    fn line(points: &[(f64, f64)]) -> Vec<Point> {
+        points.iter().map(|(x, y)| Point::new(*x, *y)).collect()
+    }
+
+    fn one(points: &[Point], clearance: f64) -> Obstacles {
+        Obstacles::new(
+            bounds(),
+            &[Obstacle {
+                points,
+                closed: false,
+                clearance,
+            }],
+        )
+    }
+
+    #[test]
+    fn a_chain_that_keeps_its_clearance_breaks_nothing() {
+        let ditch = line(&[(-50.0, 0.0), (50.0, 0.0)]);
+        let chain = line(&[(-40.0, 10.0), (40.0, 10.0)]);
+        assert!(one(&ditch, 6.0)
+            .breaks(&chain, false, &chain, None)
+            .is_empty());
+    }
+
+    #[test]
+    fn a_chain_nearer_than_the_clearance_breaks_the_rule_where_it_is_near() {
+        let ditch = line(&[(-50.0, 0.0), (50.0, 0.0)]);
+        let reference = line(&[(-40.0, 10.0), (40.0, 10.0)]);
+        let chain = line(&[(-40.0, 10.0), (0.0, 3.0), (40.0, 10.0)]);
+        let broken = one(&ditch, 6.0).breaks(&chain, false, &reference, None);
+        assert_eq!(broken, [0, 1]);
+    }
+
+    #[test]
+    fn a_chain_may_be_as_near_as_it_was() {
+        // It ends on the ditch, so 0 away there, and must not be nearer than
+        // it was a little way from the end.
+        let ditch = line(&[(-50.0, 0.0), (50.0, 0.0)]);
+        let reference = line(&[(0.0, 0.0), (10.0, 10.0), (10.0, 40.0)]);
+        let chain = reference.clone();
+        assert!(one(&ditch, 6.0)
+            .breaks(&chain, false, &reference, None)
+            .is_empty());
+        let nearer = line(&[(0.0, 0.0), (10.0, 4.0), (10.0, 40.0)]);
+        assert!(!one(&ditch, 6.0)
+            .breaks(&nearer, false, &reference, None)
+            .is_empty());
+    }
+
+    #[test]
+    fn a_chain_that_goes_through_an_obstacle_breaks_the_rule() {
+        let pond = line(&[(0.0, -10.0), (10.0, 0.0), (0.0, 10.0), (-10.0, 0.0)]);
+        let reference = line(&[(-30.0, 30.0), (30.0, 30.0)]);
+        let chain = line(&[(-30.0, 30.0), (0.0, 0.0), (30.0, 30.0)]);
+        let set = Obstacles::new(
+            bounds(),
+            &[Obstacle {
+                points: &pond,
+                closed: true,
+                clearance: 2.0,
+            }],
+        );
+        assert!(!set.breaks(&chain, false, &reference, None).is_empty());
+        assert!(set.breaks(&reference, false, &reference, None).is_empty());
+    }
+
+    #[test]
+    fn segments_that_touch_at_an_end_do_not_cross_and_segments_that_pass_do() {
+        let bar = |from: (f64, f64), to: (f64, f64)| Segment {
+            start: Point::new(from.0, from.1),
+            end: Point::new(to.0, to.1),
+            owner: 0,
+        };
+        assert!(!crosses(
+            &bar((0.0, 0.0), (10.0, 0.0)),
+            &bar((10.0, 0.0), (10.0, 5.0))
+        ));
+        assert!(crosses(
+            &bar((0.0, 0.0), (10.0, 0.0)),
+            &bar((5.0, -3.0), (5.0, 5.0))
+        ));
+    }
+
+    #[test]
+    fn a_chain_that_has_gone_through_itself_is_found() {
+        let loop_in_it = line(&[
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 10.0),
+            (10.0, 10.0),
+            (10.0, -10.0),
+        ]);
+        assert!(!crossings_with_itself(&loop_in_it, false).is_empty());
+        let plain = line(&[(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (10.0, 10.0)]);
+        assert!(crossings_with_itself(&plain, false).is_empty());
+    }
+}

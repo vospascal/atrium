@@ -32,7 +32,8 @@ const FROM_PATH: f64 = 2.0;
 const SALT_REEDS: u64 = 0x7265_6564_0001;
 
 pub(super) fn build(world: &World) -> Vec<Point> {
-    let mut candidates: Vec<(Point, f64)> = Vec::new();
+    // Each candidate with the width of the line it is beside (none for a pond or a shore).
+    let mut candidates: Vec<(Point, f64, Option<f64>)> = Vec::new();
     for line in world.lines.iter().filter(|line| line.family.is_water()) {
         let chance = match line.origin {
             Origin::Tiles => CHANCE,
@@ -41,7 +42,7 @@ pub(super) fn build(world: &World) -> Vec<Point> {
         for (point, normal) in walk(&line.points, line.closed) {
             for side in [1.0, -1.0] {
                 let offset = side * (line.width / 2.0 + BESIDE_LINE);
-                candidates.push((point + normal * offset, chance));
+                candidates.push((point + normal * offset, chance, Some(line.width)));
             }
         }
     }
@@ -52,7 +53,7 @@ pub(super) fn build(world: &World) -> Vec<Point> {
     {
         for (point, normal) in walk(&chain.line, chain.closed) {
             for side in [1.0, -1.0] {
-                candidates.push((point + normal * (side * BESIDE_SHORE), CHANCE));
+                candidates.push((point + normal * (side * BESIDE_SHORE), CHANCE, None));
             }
         }
     }
@@ -61,7 +62,7 @@ pub(super) fn build(world: &World) -> Vec<Point> {
             let outward = point - pond.centre;
             let length = outward.length();
             if length > 0.0 {
-                candidates.push((point + outward * (BESIDE_POND / length), CHANCE));
+                candidates.push((point + outward * (BESIDE_POND / length), CHANCE, None));
             }
         }
     }
@@ -78,11 +79,23 @@ pub(super) fn build(world: &World) -> Vec<Point> {
         .unwrap_or_default();
     candidates
         .into_iter()
-        .filter(|(point, chance)| {
+        .filter(|(point, chance, _)| {
             let cell = |coordinate: f64| (coordinate / STEP).floor() as i64;
             cell_unit(world.seed, cell(point.x), cell(point.y), SALT_REEDS) < *chance
         })
-        .map(|(point, _)| point)
+        .filter(|(point, _, beside)| {
+            // A narrow line runs into a wider one: no reeds in the wider one's water.
+            beside.is_none_or(|width| {
+                world
+                    .lines
+                    .iter()
+                    .filter(|other| other.family.is_water() && other.width > width)
+                    .all(|other| {
+                        point.distance_to_line(&other.points, other.closed) >= other.width / 2.0
+                    })
+            })
+        })
+        .map(|(point, _, _)| point)
         .filter(|point| {
             bridges
                 .iter()

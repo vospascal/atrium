@@ -5,11 +5,14 @@
 //!    the ground map, what every sixth of every hex counts as (a line splits
 //!    its hex into sides, each with the land beside it); `sixths` is the
 //!    combinatorics of the sixths and the segments between them;
-//! 2. `lines` (a plan first: the raw polylines of the straight lines), then
-//!    `curve` and `warp`: the splines and the one displacement every interior
-//!    line goes through, held still along the rim and the straight lines;
-//! 3. `chains`: the lines where grounds meet, free ones through doors and
-//!    line-borne ones along the lines themselves;
+//! 2. `lines` (a plan first: the raw polylines of the straight lines) and
+//!    `chains` (a plan first: which borders are laid out and run straight),
+//!    then `curve` and `warp`: the splines and the one displacement every
+//!    interior line goes through, held still along the rim, the straight lines
+//!    and the laid-out borders;
+//! 3. `chains`: the lines where grounds meet: grown ones through the doors,
+//!    smoothed, laid-out ones as straight stretches, and line-borne ones along
+//!    the lines themselves;
 //! 4. `regions`: connected sixths of one ground and their rings;
 //! 5. (`crate::meet`: what stands on a border, what a path needs to cross it);
 //! 6. `ponds`, the streams, ditches, canals, dikes and willow lanes (`lines`), and `creeks`:
@@ -23,6 +26,7 @@ mod curve;
 mod flow;
 mod ground;
 mod height;
+mod index;
 mod lifts;
 mod lines;
 mod links;
@@ -82,15 +86,10 @@ impl Layout {
         let links = links::Links::new(map, seed);
         let grounds = ground::Grounds::new(map, &links);
         let plan = lines::Plan::new(&grounds, &links);
-        let warp = warp::Warp::new(map, seed, &plan.held_segments());
-        let mut lines = plan.into_lines(&warp);
-        let chains = chains::build(&grounds, &links, &lines, &warp);
-        let regions = regions::build(&grounds, &chains);
-        let ponds = ponds::build(&grounds, &warp);
-        lines.extend(creeks::build(&grounds, &warp));
-        let hex_list: Vec<Hex> = map.hexes().map(|(hex, _)| hex).collect();
-        flow::decide(&mut lines, &regions, &chains, &ponds, &hex_list, seed);
-        let path = path::build(&grounds, &links, &lines, &warp, seed);
+        let borders = chains::Plan::new(&grounds, &links);
+        let mut held = plan.held_segments();
+        held.extend(borders.held_segments());
+        let warp = warp::Warp::new(map, seed, &held);
 
         let hexes: Vec<(Hex, TileKind)> = map.hexes().collect();
         let corners: Vec<Point> = hexes
@@ -119,6 +118,16 @@ impl Layout {
                     .fold(f64::NEG_INFINITY, f64::max),
             ),
         );
+
+        let mut lines = plan.into_lines(&warp);
+        let ponds = ponds::build(&grounds, &warp);
+        lines.extend(creeks::build(&grounds, &warp));
+        let chains = borders.build(&lines, &ponds, bounds, &warp);
+        let regions = regions::build(&grounds, &chains);
+        let hex_list: Vec<Hex> = map.hexes().map(|(hex, _)| hex).collect();
+        flow::decide(&mut lines, &regions, &chains, &ponds, &hex_list, seed);
+        let path = path::build(&grounds, &links, &lines, &chains, &warp, seed);
+
         let hills = lifts::build(map, &grounds, seed);
         let surface = Surface::new(&regions, &chains, &lines, &ponds, bounds, seed, hills);
         let scattered = scatter::build(&scatter::World {

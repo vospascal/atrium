@@ -4,9 +4,10 @@
 //!
 //! The path is a line of hexes first: it enters a hex, goes through its centre
 //! and leaves by a door. A gate belongs to a door between two grounds, found
-//! by structure. A bridge over a winding line is found by structure too (the
-//! hex's warped centre); over a straight line it is found by intersecting the
-//! path with the line, see `crossings`. The search state includes the door a
+//! by structure. A bridge over a winding line that turns at the hex's centre
+//! is found by structure too (the hex's warped centre); over a straight line,
+//! or a line that crosses between doors 120 degrees apart, it is found by
+//! intersecting the path with the line, see `crossings`. The search state includes the door a
 //! hex was entered by, because a water line may only be crossed, never followed:
 //! see `terrain`.
 
@@ -17,9 +18,10 @@ mod terrain;
 
 use crate::hex::{door_point, most_opposite, Hex};
 use crate::kinds::{rules, Role};
+use crate::layout::chains::Chain;
 use crate::layout::curve;
 use crate::layout::ground::Grounds;
-use crate::layout::lines::Line;
+use crate::layout::lines::{passes_through_centre, Line};
 use crate::layout::links::Links;
 use crate::layout::warp::Warp;
 use crate::point::Point;
@@ -60,6 +62,7 @@ pub(crate) fn build(
     grounds: &Grounds,
     links: &Links,
     lines: &[Line],
+    chains: &[Chain],
     warp: &Warp,
     seed: u64,
 ) -> Option<Path> {
@@ -116,12 +119,26 @@ pub(crate) fn build(
             grounds.kind(*hex).map(|kind| rules(kind).role),
         ) {
             let at = 1 + 2 * index;
-            // A winding line passes through the warped centre, as the path does.
+            let doors = links.get(*hex).map(|line_hex| line_hex.own_directions());
+            let through_centre = matches!(
+                doors.as_deref(),
+                Some(&[first, second]) if passes_through_centre(first, second, water.straight)
+            );
+            // A winding line that turns at the centre passes through the warped
+            // centre, as the path does; any other has to be found by intersection.
             let (point, direction) = if water.straight {
-                crossings::bridge_on_straight_line(*hex, &line, lines)
+                crossings::bridge_on_line(*hex, &line, lines.iter().filter(|line| line.straight))
                     .unwrap_or((moved[at], along(at)))
-            } else {
+            } else if through_centre {
                 (moved[at], along(at))
+            } else {
+                let kind = grounds.kind(*hex);
+                crossings::bridge_on_line(
+                    *hex,
+                    &line,
+                    lines.iter().filter(|line| Some(line.kind) == kind),
+                )
+                .unwrap_or((moved[at], along(at)))
             };
             crossings.push(Crossing {
                 kind: CrossingKind::Bridge { width: water.width },
@@ -130,12 +147,18 @@ pub(crate) fn build(
             });
         }
         if let Some(next) = hexes.get(index + 1) {
-            if crossings::needs_gate(grounds, links, *hex, toward(*hex, *next)) {
+            let door = toward(*hex, *next);
+            if crossings::needs_gate(grounds, links, *hex, door) {
                 let at = 2 + 2 * index;
+                // The gate is in the fence or the hedge, which no longer runs
+                // through the door but wherever it was smoothed or made straight to.
+                let (point, direction) =
+                    crossings::gate_on_border(chains, *hex, door, &line, moved[at])
+                        .unwrap_or((moved[at], along(at)));
                 crossings.push(Crossing {
                     kind: CrossingKind::Gate,
-                    point: moved[at],
-                    direction: along(at),
+                    point,
+                    direction,
                 });
             }
         }

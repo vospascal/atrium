@@ -10,7 +10,9 @@
 //! *line-borne*: the line runs along it, so it always lies on a line. The
 //! spokes of a pass (door, centre, door) are one unit and so are those of an
 //! arm of a junction (centre to door); they are not cut at the centre, because
-//! a straight line skips the centre of a hex it crosses between opposite doors.
+//! a line may skip the centre of a hex it crosses (see `lines`): the sixths are
+//! cut at the spokes, but the border is the line's own points, which may run
+//! from door to door.
 //!
 //! A node is a *junction* when it touches the rim, or the number of borders at
 //! it is not two, or it has two and one is line-borne and the other is free.
@@ -21,22 +23,42 @@
 //! A free chain runs through the *doors*, not the corners: a hex boundary
 //! zig-zags and its doors lie on a much straighter line, so the outline does
 //! not show the grid. Its control points are its end nodes and every door on
-//! the way; the corners it passes through are skipped; then a spline, then the
-//! warp. A line-borne chain has no geometry of its own: its points are
+//! the way; the corners it passes through are skipped. What is done with them
+//! depends on what stands on the border:
+//!
+//! - a *grown* border (scrub, reeds, alders, peat, beach, mud, a sea dike, a
+//!   fade) is smoothed at the scale of a few tiles (`smooth`), then a spline,
+//!   then the warp, and then held to the rule that it crosses nothing and
+//!   keeps clear of lines and ponds (`obstacles`, `settle`);
+//! - a *laid-out* border (a fence, a hedge, a verge) is a polyline of straight
+//!   stretches (`straight`), drawn as it is, and the warp is held still along
+//!   it (see `Plan::held_segments`), so it stays straight.
+//!
+//! In both the end nodes stay exactly where they are: they are junctions,
+//! shared with other chains, lines and the rim.
+//!
+//! A line-borne chain has no geometry of its own: its points are
 //! copied from the lines, so the border and the drawn line are the same
 //! points, and nothing stands on it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod obstacles;
+mod settle;
+mod smooth;
+mod straight;
+
 use crate::hex::Hex;
-use crate::layout::curve;
 use crate::layout::ground::{Ground, Grounds};
 use crate::layout::lines::{Line, Stretches};
 use crate::layout::links::Links;
+use crate::layout::ponds::Pool;
 use crate::layout::sixths::{Node, Segment};
 use crate::layout::warp::Warp;
-use crate::meet::{meet, Border};
+use crate::meet::{is_laid_out, meet, Border};
 use crate::point::Point;
+use obstacles::Obstacle;
+use settle::{Grown, CHAIN_CLEARANCE};
 
 #[derive(Debug)]
 pub(crate) struct Chain {
@@ -50,14 +72,17 @@ pub(crate) struct Chain {
     /// Whether the chain closes on itself: an island inside another region, or
     /// a ring of line.
     pub(crate) closed: bool,
-    /// The points a free chain's spline goes through, before the warp: for a
-    /// chain that is not closed its end nodes and the doors between, for a
-    /// closed one the doors. For a line-borne chain, the points of `line`.
+    /// The points a free chain runs through before it is smoothed or made
+    /// straight and before the warp: for a chain that is not closed its end
+    /// nodes and the doors between, for a closed one the doors. For a
+    /// line-borne chain, the points of `line`.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) control: Vec<Point>,
-    /// The chain's points: a free chain's warped spline samples, a line-borne
-    /// chain's own points copied from the lines. The regions on both sides use
-    /// these, and a closed chain does not repeat its first point at its end.
+    /// The chain's points: a grown chain's smoothed and warped spline samples,
+    /// a laid-out chain's straight stretches (their corners only, it is drawn
+    /// as a polyline), a line-borne chain's own points copied from the lines.
+    /// The regions on both sides use these, and a closed chain does not repeat
+    /// its first point at its end.
     pub(crate) line: Vec<Point>,
     /// The segments of the chain in order, each with the node it is entered
     /// from, so that a ring can tell which way it walks the chain.
@@ -147,12 +172,15 @@ struct Graph {
     units: Vec<Unit>,
     at_node: BTreeMap<Node, Vec<usize>>,
     rim: BTreeSet<Node>,
+    /// The half-edges on the rim, each from its door to its corner.
+    rim_segments: Vec<(Point, Point)>,
 }
 
 impl Graph {
     fn new(grounds: &Grounds, links: &Links) -> Graph {
         let mut units: Vec<Unit> = Vec::new();
         let mut rim: BTreeSet<Node> = BTreeSet::new();
+        let mut rim_segments: Vec<(Point, Point)> = Vec::new();
         for (hex, _) in grounds.kinds() {
             for direction in 0..6 {
                 let neighbour = hex.neighbour(direction);
@@ -173,6 +201,7 @@ impl Graph {
                         (_, None) => {
                             rim.insert(ends.0);
                             rim.insert(ends.1);
+                            rim_segments.push((ends.0.point(), ends.1.point()));
                         }
                         (Some(here), Some(beyond)) if hex < neighbour && here != beyond => {
                             units.push(Unit {
@@ -197,19 +226,17 @@ impl Graph {
                         .expect("a line hex is in the map"),
                 )
             };
-            if line_hex.is_junction() {
-                for &direction in &line_hex.links {
-                    let sides = sides_of(direction);
-                    if sides.0 != sides.1 {
-                        units.push(Unit {
-                            shape: Shape::Arm { hex, direction },
-                            ends: (Node::Door(hex.door_key(direction)), Node::Centre(hex)),
-                            sides,
-                        });
-                    }
-                }
+            // A hex whose line is cut at the centre: arms of its own, or a pass that
+            // narrower lines run into (its centre is where they end).
+            let arms: Vec<usize> = if line_hex.has_arms() {
+                line_hex.own_links()
+            } else if line_hex.feeders.is_empty() {
+                Vec::new()
             } else {
-                let directions = line_hex.directions();
+                line_hex.own_directions()
+            };
+            if arms.is_empty() {
+                let directions = line_hex.own_directions();
                 let (first, second) = (directions[0], directions[1]);
                 let sides = sides_of(first);
                 if sides.0 != sides.1 {
@@ -222,6 +249,17 @@ impl Graph {
                         sides,
                     });
                 }
+            } else {
+                for &direction in arms.iter().chain(&line_hex.feeders) {
+                    let sides = sides_of(direction);
+                    if sides.0 != sides.1 {
+                        units.push(Unit {
+                            shape: Shape::Arm { hex, direction },
+                            ends: (Node::Door(hex.door_key(direction)), Node::Centre(hex)),
+                            sides,
+                        });
+                    }
+                }
             }
         }
         let mut at_node: BTreeMap<Node, Vec<usize>> = BTreeMap::new();
@@ -233,6 +271,7 @@ impl Graph {
             units,
             at_node,
             rim,
+            rim_segments,
         }
     }
 
@@ -251,31 +290,297 @@ impl Graph {
     }
 }
 
-pub(crate) fn build(grounds: &Grounds, links: &Links, lines: &[Line], warp: &Warp) -> Vec<Chain> {
-    let graph = Graph::new(grounds, links);
-    let stretches = Stretches::new(lines);
-    let mut used = vec![false; graph.units.len()];
-    let mut chains = Vec::new();
-    // Chains that run from junction to junction first, then what is left is closed.
-    let starts: Vec<(Node, usize)> = graph
-        .at_node
-        .iter()
-        .filter(|(node, _)| graph.is_junction(**node))
-        .flat_map(|(node, incident)| incident.iter().map(|index| (*node, *index)))
-        .collect();
-    for (node, first) in starts {
-        if !used[first] {
-            let walk = trace(&graph, &mut used, node, first);
-            chains.push(chain_of(&graph, &walk, lines, &stretches, warp));
+/// What a chain is made of, decided before the warp is made: the warp is held
+/// still along the laid-out ones.
+enum Course {
+    /// Along a line, which gives its points.
+    LineBorne,
+    /// A grown border, through `control`.
+    Grown { control: Vec<Point> },
+    /// A laid-out border, through `control` and straightened to `straight`.
+    Laid {
+        control: Vec<Point>,
+        straight: Vec<Point>,
+    },
+}
+
+/// Every chain found, and what each is made of, before the warp.
+pub(crate) struct Plan {
+    graph: Graph,
+    walks: Vec<Walk>,
+    courses: Vec<Course>,
+}
+
+impl Plan {
+    pub(crate) fn new(grounds: &Grounds, links: &Links) -> Plan {
+        let graph = Graph::new(grounds, links);
+        let mut used = vec![false; graph.units.len()];
+        let mut walks = Vec::new();
+        // Chains that run from junction to junction first, then what is left is closed.
+        let starts: Vec<(Node, usize)> = graph
+            .at_node
+            .iter()
+            .filter(|(node, _)| graph.is_junction(**node))
+            .flat_map(|(node, incident)| incident.iter().map(|index| (*node, *index)))
+            .collect();
+        for (node, first) in starts {
+            if !used[first] {
+                walks.push(trace(&graph, &mut used, node, first));
+            }
+        }
+        for first in 0..graph.units.len() {
+            if !used[first] {
+                walks.push(trace(&graph, &mut used, graph.units[first].ends.0, first));
+            }
+        }
+        let courses = walks
+            .iter()
+            .map(|walk| {
+                let first_unit = graph.units[walk.units[0]];
+                if first_unit.is_line_borne() {
+                    return Course::LineBorne;
+                }
+                let grounds = first_unit.sides_from(walk.nodes[0]);
+                let control = free_control(walk);
+                if is_laid_out(grounds.0, grounds.1) {
+                    let straight = straight::straighten(&control, walk.closed);
+                    Course::Laid { control, straight }
+                } else {
+                    Course::Grown { control }
+                }
+            })
+            .collect();
+        Plan {
+            graph,
+            walks,
+            courses,
         }
     }
-    for first in 0..graph.units.len() {
-        if !used[first] {
-            let walk = trace(&graph, &mut used, graph.units[first].ends.0, first);
-            chains.push(chain_of(&graph, &walk, lines, &stretches, warp));
+
+    /// The segments of the laid-out borders, as they will be drawn: the warp
+    /// is held still along them.
+    pub(crate) fn held_segments(&self) -> Vec<(Point, Point)> {
+        let mut segments = Vec::new();
+        for (course, walk) in self.courses.iter().zip(&self.walks) {
+            let Course::Laid { straight, .. } = course else {
+                continue;
+            };
+            segments.extend(straight.windows(2).map(|pair| (pair[0], pair[1])));
+            if walk.closed && straight.len() > 2 {
+                segments.push((straight[straight.len() - 1], straight[0]));
+            }
+        }
+        segments
+    }
+
+    /// The chains, with the geometry the lines, the ponds and the warp allow.
+    pub(crate) fn build(
+        self,
+        lines: &[Line],
+        ponds: &[Pool],
+        bounds: (Point, Point),
+        warp: &Warp,
+    ) -> Vec<Chain> {
+        let stretches = Stretches::new(lines);
+        let rim: Vec<[Point; 2]> = self
+            .graph
+            .rim_segments
+            .iter()
+            .map(|(start, end)| [*start, *end])
+            .collect();
+        let mut kept: Vec<Obstacle> = lines
+            .iter()
+            .map(|line| Obstacle {
+                points: &line.points,
+                closed: line.closed,
+                clearance: line.width / 2.0 + LINE_CLEARANCE,
+            })
+            .collect();
+        kept.extend(ponds.iter().map(|pond| Obstacle {
+            points: &pond.outline,
+            closed: true,
+            clearance: POND_CLEARANCE,
+        }));
+        kept.extend(rim.iter().map(|segment| Obstacle {
+            points: segment,
+            closed: false,
+            clearance: RIM_CLEARANCE,
+        }));
+
+        // The grown chains as they would be smoothed, and the laid-out ones
+        // as they would be straight, each held to what it must keep clear of.
+        // Where a line ends, a chain that runs through that point keeps it
+        // (a creek's mouth is a door of the shore).
+        let line_ends: Vec<Point> = lines
+            .iter()
+            .filter(|line| !line.closed)
+            .flat_map(|line| [line.control.first(), line.control.last()])
+            .flatten()
+            .copied()
+            .collect();
+        let mut grown: Vec<Grown> = Vec::new();
+        let mut grown_of: Vec<Option<usize>> = Vec::new();
+        for (course, walk) in self.courses.iter().zip(&self.walks) {
+            match course {
+                Course::Grown { control } => {
+                    grown_of.push(Some(grown.len()));
+                    grown.push(Grown::new(control, walk.closed, &line_ends, warp));
+                }
+                Course::LineBorne | Course::Laid { .. } => grown_of.push(None),
+            }
+        }
+        let laid_out = laid_out_lines(&self, &grown, &grown_of, &kept, bounds);
+        let mut fixed: Vec<Obstacle> = Vec::new();
+        for ((course, walk), line) in self.courses.iter().zip(&self.walks).zip(&laid_out) {
+            if matches!(course, Course::Laid { .. }) {
+                fixed.push(Obstacle {
+                    points: line,
+                    closed: walk.closed,
+                    clearance: CHAIN_CLEARANCE,
+                });
+            }
+        }
+        let mut all_kept: Vec<Obstacle> = kept
+            .iter()
+            .map(|obstacle| Obstacle {
+                points: obstacle.points,
+                closed: obstacle.closed,
+                clearance: obstacle.clearance,
+            })
+            .collect();
+        all_kept.extend(fixed);
+        settle::settle(&mut grown, &all_kept, bounds, warp);
+
+        let mut chains = Vec::with_capacity(self.walks.len());
+        for (index, walk) in self.walks.iter().enumerate() {
+            let first_unit = self.graph.units[walk.units[0]];
+            let grounds = first_unit.sides_from(walk.nodes[0]);
+            let mut segments = Vec::new();
+            for (position, unit_index) in walk.units.iter().enumerate() {
+                segments.extend(self.graph.units[*unit_index].segments_from(walk.nodes[position]));
+            }
+            let (border, control, line) = match &self.courses[index] {
+                Course::LineBorne => {
+                    let mut line = line_borne_points(&self.graph, walk, lines, &stretches);
+                    if walk.closed {
+                        line.pop();
+                    }
+                    (None, line.clone(), line)
+                }
+                Course::Grown { control } => {
+                    let found = grown_of[index].expect("a grown chain is smoothed");
+                    (
+                        Some(meet(grounds.0, grounds.1)),
+                        control.clone(),
+                        std::mem::take(&mut grown[found].line),
+                    )
+                }
+                Course::Laid { control, .. } => (
+                    Some(meet(grounds.0, grounds.1)),
+                    control.clone(),
+                    laid_out[index].clone(),
+                ),
+            };
+            chains.push(Chain {
+                border,
+                grounds,
+                closed: walk.closed,
+                control,
+                line,
+                segments,
+            });
+        }
+        chains
+    }
+}
+
+/// How far a chain keeps from a line, beside half its width, in metres.
+const LINE_CLEARANCE: f64 = 2.0;
+/// How far a chain keeps from a pond's outline, in metres.
+const POND_CLEARANCE: f64 = 2.0;
+/// How far a chain keeps from the rim of the map, in metres.
+const RIM_CLEARANCE: f64 = 1.0;
+
+/// The points of every laid-out chain (an empty list for the others): its
+/// straight stretches, or, if those would break the rule of `obstacles`, the
+/// chain through its doors as it always was.
+fn laid_out_lines(
+    plan: &Plan,
+    grown: &[Grown],
+    grown_of: &[Option<usize>],
+    kept: &[Obstacle],
+    bounds: (Point, Point),
+) -> Vec<Vec<Point>> {
+    let mut chosen: Vec<Vec<Point>> = Vec::new();
+    let mut doors: Vec<Option<&[Point]>> = Vec::new();
+    for course in &plan.courses {
+        match course {
+            Course::Laid { control, straight } => {
+                chosen.push(straight.clone());
+                doors.push(Some(control));
+            }
+            Course::LineBorne | Course::Grown { .. } => {
+                chosen.push(Vec::new());
+                doors.push(None);
+            }
         }
     }
-    chains
+    // Twice: first against the others as they were (the doors of the laid-out
+    // ones), then against the others as they are. A chain that breaks the rule
+    // goes back to its doors, which is what the others were checked against.
+    for pass in 0..2 {
+        let gone_back: Vec<usize> = {
+            let mut set: Vec<Obstacle> = kept
+                .iter()
+                .map(|obstacle| Obstacle {
+                    points: obstacle.points,
+                    closed: obstacle.closed,
+                    clearance: obstacle.clearance,
+                })
+                .collect();
+            for (index, walk) in plan.walks.iter().enumerate() {
+                let points: &[Point] = match (grown_of[index], doors[index]) {
+                    (Some(found), _) => &grown[found].baseline,
+                    (None, Some(control)) if pass == 0 => control,
+                    (None, Some(_)) => &chosen[index],
+                    (None, None) => &[],
+                };
+                set.push(Obstacle {
+                    points,
+                    closed: walk.closed,
+                    clearance: CHAIN_CLEARANCE,
+                });
+            }
+            let obstacles = obstacles::Obstacles::new(bounds, &set);
+            let mut gone_back = Vec::new();
+            for (index, walk) in plan.walks.iter().enumerate() {
+                let Some(control) = doors[index] else {
+                    continue;
+                };
+                if chosen[index] == control {
+                    continue;
+                }
+                let mut broken = obstacles.breaks(
+                    &chosen[index],
+                    walk.closed,
+                    control,
+                    Some(kept.len() + index),
+                );
+                broken.extend(obstacles::crossings_with_itself(
+                    &chosen[index],
+                    walk.closed,
+                ));
+                if !broken.is_empty() {
+                    gone_back.push(index);
+                }
+            }
+            gone_back
+        };
+        for index in gone_back {
+            chosen[index] = doors[index].map(<[Point]>::to_vec).unwrap_or_default();
+        }
+    }
+    chosen
 }
 
 /// A chain as walked: the nodes it visits, the unit between each two of them,
@@ -315,44 +620,6 @@ fn trace(graph: &Graph, used: &mut [bool], start: Node, first: usize) -> Walk {
         nodes,
         units,
         closed,
-    }
-}
-
-fn chain_of(
-    graph: &Graph,
-    walk: &Walk,
-    lines: &[Line],
-    stretches: &Stretches,
-    warp: &Warp,
-) -> Chain {
-    let first_unit = graph.units[walk.units[0]];
-    let grounds = first_unit.sides_from(walk.nodes[0]);
-    let mut segments = Vec::new();
-    for (index, unit_index) in walk.units.iter().enumerate() {
-        segments.extend(graph.units[*unit_index].segments_from(walk.nodes[index]));
-    }
-    let (border, control, line) = if first_unit.is_line_borne() {
-        let mut line = line_borne_points(graph, walk, lines, stretches);
-        if walk.closed {
-            line.pop();
-        }
-        (None, line.clone(), line)
-    } else {
-        let control = free_control(walk);
-        let line = curve::sample(&control, walk.closed)
-            .points
-            .into_iter()
-            .map(|point| warp.apply(point))
-            .collect();
-        (Some(meet(grounds.0, grounds.1)), control, line)
-    };
-    Chain {
-        border,
-        grounds,
-        closed: walk.closed,
-        control,
-        line,
-        segments,
     }
 }
 
@@ -396,8 +663,7 @@ fn line_borne_points(
                 stretches.points(lines, hex, start, Some(start))
             }
             Shape::Arm { hex, direction } => {
-                let start = (from != Node::Centre(hex)).then_some(direction);
-                stretches.points(lines, hex, direction, start)
+                stretches.arm(lines, hex, direction, from != Node::Centre(hex))
             }
             Shape::Half(_) => unreachable!("a line-borne chain has no half-edges"),
         };

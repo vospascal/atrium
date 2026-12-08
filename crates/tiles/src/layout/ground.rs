@@ -128,7 +128,10 @@ impl Grounds {
 }
 
 /// The sides to decide: one for each stretch of sixths between two line
-/// directions of a line hex, and one for each pond, in hex order.
+/// directions of a line hex, and one for each pond, in hex order. The
+/// directions include the doors of narrower lines that run into the hex (its
+/// feeders), so a ditch running into a canal has its own banks, cut from the
+/// canal's.
 fn sides(kinds: &BTreeMap<Hex, TileKind>, links: &Links) -> Vec<Side> {
     let mut sides = Vec::new();
     for (hex, kind) in kinds {

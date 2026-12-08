@@ -114,17 +114,22 @@ fn a_heath_of_nineteen_hexes_has_trees_only_within_ten_metres_of_its_edge() {
 
 #[test]
 fn a_bog_has_trees_only_within_eight_metres_of_its_edge() {
-    for seed in 1..=4 {
+    // A bog has a few stunted trees, a handful for a patch of nineteen hexes,
+    // and which of the tree grid's cells fall in the band by its edge depends
+    // on where the edge runs, so one seed may have none: over many there are some.
+    let mut total = 0;
+    for seed in 1..=12 {
         let (map, _) = patch(TileKind::Bog, 2);
         let layout = Layout::new(&map, seed);
-        assert!(!layout.trees.is_empty(), "seed {seed}");
         for tree in &layout.trees {
             assert!(
                 layout.surface.depth(tree.point, TileKind::Bog) <= 8.0,
                 "seed {seed}"
             );
         }
+        total += layout.trees.len();
     }
+    assert!(total >= 8, "{total}");
 }
 
 #[test]
@@ -226,7 +231,10 @@ fn the_summary_says_how_deep_a_wood_goes_and_its_trees_agree() {
         .copied()
         .find(|(kind, _)| *kind == TileKind::Wood)
         .unwrap();
-    assert!((14.0..crate::layout::DEPTH_CAP).contains(&depth), "{depth}");
+    // The hedge round a two-hex wood is straight, through the midpoints of its
+    // doors, so it is 12.75 m from side to middle where the blob through the
+    // doors was 14.7 m: the wood is deeper than 12 m, as it was deeper than 14 m.
+    assert!((12.0..crate::layout::DEPTH_CAP).contains(&depth), "{depth}");
     assert!(layout.summary().contains(&format!("wood {depth:.0} m")));
     // No tree is deeper than the deepest sample, give or take the metre between samples.
     for tree in &layout.trees {
