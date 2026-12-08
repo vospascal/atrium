@@ -11,6 +11,9 @@ if old: bpy.data.objects.remove(old,do_unlink=True)
 # the main walk (wheat, fence, bridge, hedge, forest pond) and a branch over the hay wall
 PATHS=[[(-18,-57),(-11,-43),(-5,-28),(-3,-14),(1,-4),(4,5),(2,15),(-1,22),(-3,28.6)],
        [(4,5),(10,7.5),(18,10),(30,10),(44,7.5),(57,3.5),(66.5,1.5)]]
+# and a path along the dike crest, when hex_relief.py has drawn the dike
+_dike=bpy.data.objects.get("hex_dike")
+if _dike: PATHS=PATHS+[[(p.co.x,p.co.y) for p in _dike.data.splines[0].bezier_points]]
 cu=bpy.data.curves.new("hex_path",'CURVE'); cu.dimensions='3D'
 for pts in PATHS:
     sp=cu.splines.new('BEZIER'); sp.bezier_points.add(len(pts)-1)

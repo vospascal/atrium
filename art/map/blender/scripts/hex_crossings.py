@@ -9,9 +9,12 @@ ground=bpy.data.objects["hex_ground"]
 for o in [o for o in coll.objects if o.name.startswith(("hex_gate","hex_bridge","hex_stile"))]:
     bpy.data.objects.remove(o,do_unlink=True)
 
-def place(asset, name, position, rotation):
+def place(asset, name, position, rotation, height=None):
+    """A copy of an asset standing on the ground (or at a given height, e.g. a bridge deck)."""
+    if height is None:
+        _,index,_=KD.find(Vector((position.x,position.y,0))); height=GROUND_Z[index]
     o=bpy.data.objects.new(name,bpy.data.objects[asset].data); coll.objects.link(o)
-    o.matrix_world=ground.matrix_world@Matrix.Translation(Vector((position.x,position.y,0)))@Matrix.Rotation(rotation,4,'Z')
+    o.matrix_world=ground.matrix_world@Matrix.Translation(Vector((position.x,position.y,height)))@Matrix.Rotation(rotation,4,'Z')
     return o
 
 # crop weights, so a gate opens onto the grass side and never into the crop
@@ -20,6 +23,7 @@ KD=kdtree.KDTree(len(me.vertices))
 for v in me.vertices: KD.insert(Vector((v.co.x,v.co.y,0)),v.index)
 KD.balance()
 crop=[a.value+b.value for a,b in zip(me.attributes["w_wheat"].data,me.attributes["w_wood"].data)]
+GROUND_Z=[v.co.z for v in me.vertices]
 ev.to_mesh_clear()
 
 placed=[]
@@ -47,5 +51,5 @@ for i,p in enumerate(path):
         if d<best[0]: best=(d,i)
 i=best[1]
 a=path[max(i-2,0)]; b=path[min(i+2,len(path)-1)]
-place("prop_bridge_plank","hex_bridge",path[i],math.atan2(b.y-a.y,b.x-a.x)); placed.append("bridge")
+place("prop_bridge_plank","hex_bridge",path[i],math.atan2(b.y-a.y,b.x-a.x),height=0.0); placed.append("bridge")
 result={"placed":placed,"crossings":[(k,round(g,2)) for k,_,_,g in CROSSINGS]}

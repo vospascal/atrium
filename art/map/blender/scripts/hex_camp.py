@@ -6,12 +6,18 @@ from mathutils import Vector, Matrix
 coll=bpy.data.collections["60_HEX_TEST"]
 ground=bpy.data.objects["hex_ground"]
 FIRE=Vector((4.5,31.5,0))
+from mathutils import kdtree
+_ev=ground.evaluated_get(bpy.context.evaluated_depsgraph_get()); _me=_ev.to_mesh()
+_KD=kdtree.KDTree(len(_me.vertices))
+for _v in _me.vertices: _KD.insert(Vector((_v.co.x,_v.co.y,0)),_v.index)
+_KD.balance(); _Z=[_v.co.z for _v in _me.vertices]; _ev.to_mesh_clear()
 
 for o in [o for o in coll.objects if o.name.startswith(("camp_","snd_"))]: bpy.data.objects.remove(o,do_unlink=True)
 
 def place(asset, name, position, rotation=0.0):
+    _,index,_=_KD.find(Vector((position.x,position.y,0)))
     o=bpy.data.objects.new(name,bpy.data.objects[asset].data); coll.objects.link(o)
-    o.matrix_world=ground.matrix_world@Matrix.Translation(position)@Matrix.Rotation(rotation,4,'Z')
+    o.matrix_world=ground.matrix_world@Matrix.Translation(Vector((position.x,position.y,_Z[index])))@Matrix.Rotation(rotation,4,'Z')
     return o
 
 def facing_fire(position):
