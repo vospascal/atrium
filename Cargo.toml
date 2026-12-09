@@ -84,6 +84,11 @@ strip = false
 # The hex-tile landscape generator too, for its tests: they lay out some forty
 # maps of up to 1 600 tiles, and unoptimized the suite took 68 s (607 s of
 # processor time). Debug assertions and overflow checks stay on. The price is
-# a slower rebuild of this crate after a change.
+# a slower rebuild of this crate after a change: 1 s unoptimized, 7 to 10 s
+# optimized. Measured as the whole loop (edit a line, rebuild, run) on
+# 2026-12-09 it was 72 s at level 0 and 14 to 15 s at levels 1, 2, 3 and "s",
+# which are within a second of each other, so the level stays at 3.
+# `scripts/test-loop-bench.py` measures it again and keeps the history in
+# `docs/benchmarks/tiles-test-loop.csv`; the answer moves as the crate grows.
 [profile.dev.package.atrium-tiles]
 opt-level = 3

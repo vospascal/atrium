@@ -1,0 +1,6 @@
+date,commit,crate,rust_lines,tests,cores,load,level,first_build_s,rebuild_core_s,rebuild_test_s,run_s,loop_core_s,loop_test_s,configured,fastest
+2026-12-09,79b8987,atrium-tiles,42131,609,14,16.2,0,7.3,1.2,1.2,70.5,71.7,71.7,3,s
+2026-12-09,79b8987,atrium-tiles,42131,609,14,16.2,1,14.0,7.9,8.0,6.6,14.5,14.6,3,s
+2026-12-09,79b8987,atrium-tiles,42131,609,14,16.2,2,15.6,9.2,9.1,5.7,14.9,14.8,3,s
+2026-12-09,79b8987,atrium-tiles,42131,609,14,16.2,3,16.3,9.6,9.6,5.6,15.2,15.2,3,s
+2026-12-09,79b8987,atrium-tiles,42131,609,14,16.2,s,13.9,7.4,7.5,6.8,14.1,14.3,3,s
