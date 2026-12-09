@@ -1,0 +1,173 @@
+//! Trees and water: no crown reaches over a pond, a pool, a water line or open
+//! water, and no trunk stands on the path.
+//!
+//! The check is brute force on the layout's own lines, outlines and shores, so
+//! it does not share a line with the rule it holds the trees to. It runs over
+//! the eighteen sketches, the three demo maps and the start maps of twelve
+//! seeds (`borders::cases`).
+
+use super::borders::cases;
+use super::*;
+use crate::fixtures::started_layouts;
+use crate::kinds::{rules, Role};
+
+/// How far the trunk of a tree keeps from the edge of water beyond the radius of its crown, in metres.
+const CROWN_MARGIN: f64 = 1.0;
+/// How far a trunk keeps from the middle of the path, in metres. The path is
+/// 1.4 m wide; the code keeps 2.5 m, which is more.
+const TRUNK_FROM_PATH: f64 = 1.5;
+/// What the distances are held to: rounding only.
+const SLACK: f64 = 1e-6;
+
+/// How far `point` is from the edge of the nearest water, negative inside
+/// water: water lines by their width, ponds and pools by their outline, and
+/// open water by its shore.
+fn from_water(layout: &Layout, point: Point) -> f64 {
+    let mut nearest = f64::INFINITY;
+    for line in layout.lines.iter().filter(|line| line.family.is_water()) {
+        nearest = nearest.min(point.distance_to_line(&line.points, line.closed) - line.width / 2.0);
+    }
+    for pool in layout.ponds.iter().chain(&layout.pools) {
+        let outline = point.distance_to_line(&pool.outline, true);
+        nearest = nearest.min(if point.inside(std::slice::from_ref(&pool.outline)) {
+            -outline
+        } else {
+            outline
+        });
+    }
+    let is_open_water = |ground| matches!(rules(ground).role, Role::OpenWater(_));
+    for chain in layout
+        .chains
+        .iter()
+        .filter(|chain| is_open_water(chain.grounds.0) || is_open_water(chain.grounds.1))
+    {
+        nearest = nearest.min(point.distance_to_line(&chain.line, chain.closed));
+    }
+    nearest
+}
+
+#[test]
+fn no_crown_reaches_over_water_and_no_trunk_stands_on_the_path() {
+    let mut trees = 0;
+    for case in cases() {
+        let layout = case.layout;
+        for tree in &layout.trees {
+            trees += 1;
+            let away = from_water(layout, tree.point);
+            if tree.class == TreeClass::Row {
+                // A planted row is a rule of its own: it only may not stand in water.
+                assert!(
+                    away > 0.0,
+                    "{}: a row tree in water at {:?} ({away:.2} m)",
+                    case.name,
+                    tree.point
+                );
+                continue;
+            }
+            assert!(
+                away >= tree.radius + CROWN_MARGIN - SLACK,
+                "{}: a {:?} tree of crown {:.2} m at {:?} is {away:.2} m from water",
+                case.name,
+                tree.class,
+                tree.radius,
+                tree.point
+            );
+            if let Some(path) = &layout.path {
+                let from_path = tree.point.distance_to_line(&path.line, false);
+                assert!(
+                    from_path >= TRUNK_FROM_PATH,
+                    "{}: a trunk {from_path:.2} m from the path at {:?}",
+                    case.name,
+                    tree.point
+                );
+            }
+        }
+    }
+    assert!(trees > 20_000, "only {trees} trees were checked");
+}
+
+#[test]
+fn the_decoy_pond_of_a_start_map_is_a_clearing() {
+    // A pond whose banks are wood: the duck decoy, a pond in a wood.
+    let mut decoys = 0;
+    for started in started_layouts()
+        .iter()
+        .filter(|started| (started.columns, started.rows) == (30, 26))
+    {
+        let layout = &started.layout;
+        for pond in &layout.ponds {
+            if layout.surface.ground(pond.centre) != Some(TileKind::Wood) {
+                continue;
+            }
+            decoys += 1;
+            let mut near = 0;
+            for tree in layout
+                .trees
+                .iter()
+                .filter(|tree| tree.point.distance(pond.centre) < pond.radius + 30.0)
+            {
+                near += 1;
+                let inside = tree.point.inside(std::slice::from_ref(&pond.outline));
+                let from_outline = tree.point.distance_to_line(&pond.outline, true);
+                assert!(
+                    !inside && from_outline >= tree.radius + CROWN_MARGIN - SLACK,
+                    "seed {}: a crown of {:.2} m reaches over the decoy pond ({from_outline:.2} m from its edge)",
+                    started.seed,
+                    tree.radius
+                );
+            }
+            assert!(near > 0, "seed {}: no tree near the decoy", started.seed);
+        }
+    }
+    assert!(
+        decoys >= 2,
+        "only {decoys} decoy ponds in twelve start maps"
+    );
+}
+
+#[test]
+fn a_wood_with_no_water_has_the_trees_it_always_had() {
+    // The count is what the rule before this one gave (the clearance of
+    // 2.5 m beyond the edge of the path, lines and pools, and nothing for crowns).
+    let woods =
+        TileMap::parse("wo wo wo wo wo\n wo wo wo wo wo\nwo wo wo wo wo\n wo wo wo wo wo\n")
+            .unwrap();
+    let layout = Layout::new(&woods, 5);
+    assert_eq!(layout.trees.len(), WOOD_TREES, "a wood with no water in it");
+}
+
+#[test]
+fn a_pond_in_a_wood_takes_trees_only_from_round_the_pond() {
+    let woods =
+        TileMap::parse("wo wo wo wo wo\n wo wo wo wo wo\nwo wo wo wo wo\n wo wo wo wo wo\n")
+            .unwrap();
+    let with_pond =
+        TileMap::parse("wo wo wo wo wo\n wo wo wo wo wo\nwo wo po wo wo\n wo wo wo wo wo\n")
+            .unwrap();
+    let before = Layout::new(&woods, 5);
+    let after = Layout::new(&with_pond, 5);
+    let pond = &after.ponds[0];
+    // Every tree that went was within a crown and a metre of the pond's edge
+    // or on the pond's own hex, and none was added.
+    let gone: Vec<&Tree> = before
+        .trees
+        .iter()
+        .filter(|tree| !after.trees.iter().any(|other| other.point == tree.point))
+        .collect();
+    assert!(gone.len() > 10, "{} trees gone", gone.len());
+    for tree in gone {
+        assert!(
+            tree.point.distance(pond.centre) < pond.radius + 12.0,
+            "a tree {:.1} m from the pond went",
+            tree.point.distance(pond.centre)
+        );
+    }
+    assert!(after
+        .trees
+        .iter()
+        .all(|tree| before.trees.iter().any(|other| other.point == tree.point)));
+}
+
+/// The trees of the wood above before crowns kept off water: counted with the
+/// previous rule, seed 5.
+const WOOD_TREES: usize = 689;

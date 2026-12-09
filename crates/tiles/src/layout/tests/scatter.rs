@@ -201,8 +201,18 @@ fn every_bog_and_damp_pool_is_inside_its_kind_clear_of_the_path_and_the_trees() 
                 other => panic!("seed {seed}: a pool made by {other:?}"),
             }
             let pool_rules = rules(pool.source).pools.unwrap();
+            // A round pool has the kind's radius; a long pool (damp ground by open water) has
+            // half its length for a radius, and its length is the kind's, or 3.5 times its width.
+            let round =
+                (pool_rules.radius.0 - 1e-9..=pool_rules.radius.1 + 1e-9).contains(&pool.radius);
+            let long = pool_rules.troughs.is_some_and(|troughs| {
+                let longest = troughs.length.1.max(3.5 * troughs.width.1);
+                (troughs.length.0 / 2.0 - 1e-9..=longest / 2.0 + 1e-9).contains(&pool.radius)
+            });
             assert!(
-                (pool_rules.radius.0 - 1e-9..=pool_rules.radius.1 + 1e-9).contains(&pool.radius)
+                round || long,
+                "seed {seed}: a pool of radius {}",
+                pool.radius
             );
             assert!(
                 layout

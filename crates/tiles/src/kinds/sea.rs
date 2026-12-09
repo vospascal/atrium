@@ -11,6 +11,7 @@ pub(super) const RULES: KindRules = KindRules {
         clump: 0.95,
         slope: 0.08,
         deepest: 2.5,
+        sea: true,
     }),
     pattern: Some(Pattern {
         width: 10.0,

@@ -55,6 +55,15 @@ impl<'a> Drawing<'a> {
         format!(" clip-path=\"url(#{CLIP_ID})\"")
     }
 
+    /// `elements` in a group clipped to the map, or nothing for no elements:
+    /// what a line draws (its caps and its width) ends flat at the rim.
+    pub(super) fn clipped_group(&self, elements: String) -> String {
+        if elements.is_empty() {
+            return elements;
+        }
+        format!("<g{}>\n{elements}</g>\n", self.clipped_to_map())
+    }
+
     /// Whether any element was clipped to the map.
     pub(super) fn clip_asked(&self) -> bool {
         self.clip_asked.get()

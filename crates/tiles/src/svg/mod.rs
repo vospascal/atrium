@@ -39,6 +39,8 @@ mod legend;
 mod line_walk;
 mod outline;
 mod palette;
+#[cfg(test)]
+mod rim_tests;
 mod shading;
 mod soil;
 mod spot_heights;

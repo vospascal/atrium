@@ -101,8 +101,17 @@ fn a_pattern_is_defined_for_exactly_the_patterned_kinds_on_the_map() {
     }
     // A map with nothing patterned has no definitions at all.
     let svg = Layout::new(&TileMap::parse("pa pa\n").unwrap(), 1).svg(View::Top);
-    assert!(!svg.contains("<defs>"));
     assert!(!svg.contains("<pattern"));
+    // Its path is a line that ends at the rim, so the clip is the one definition.
+    let defs = svg
+        .split("<defs>\n")
+        .nth(1)
+        .unwrap()
+        .split("</defs>")
+        .next()
+        .unwrap();
+    assert!(defs.starts_with("<clipPath id=\"map-outline\">"), "{defs}");
+    assert_eq!(defs.lines().count(), 1, "{defs}");
 }
 
 #[test]
@@ -401,10 +410,19 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // grow as well: only a border between two fields is laid out, because a
     // hedge along a wood drawn in straight stretches followed the steps of the
     // tiles as a row of saw teeth (the three pictures were looked at again).
+    // And once more when trees were kept off water (a crown no longer reaches
+    // over a pond, a stream or a shore), a fence and a hedge ran through the
+    // nodes they end on (no short step onto the stretch), and what a line
+    // draws was clipped to the map, so that a ditch, a stream, a path and the
+    // flow's chevrons end flat at the rim (the three pictures were looked at
+    // again: the same maps, the trees a little farther from the water, the
+    // ends of the ditch and the stream cut square on the rim). In the same
+    // round the big pick's marsh got one winding creek from one mouth where it
+    // had two parallel stubs (creeks grow as a few branching trees).
     let drawn = [
-        (0xe53a_6545_63b7_b675, 135_262),
-        (0x715f_1b78_96d0_f302, 142_505),
-        (0x6104_39bf_2173_f796, 525_813),
+        (0xedd9_5fac_8f69_762a, 134_273),
+        (0x6e61_af18_d422_b5af, 141_410),
+        (0x8399_638b_f1b6_8525, 509_466),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);

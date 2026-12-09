@@ -140,11 +140,11 @@ pub(super) fn contours(drawing: &Drawing, below_water: bool) -> String {
             number(opacity)
         ));
     }
-    svg
+    drawing.clipped_group(svg)
 }
 
-/// Dikes: a wide body with round ends, then a narrow crest. The crest is the
-/// height of the line.
+/// Dikes: a wide body with round ends, then a narrow crest, which is the
+/// height of the line. A dike that runs off the map ends flat at the rim.
 pub(super) fn dikes(drawing: &Drawing) -> String {
     let mut svg = String::new();
     let dikes = || {
@@ -163,7 +163,7 @@ pub(super) fn dikes(drawing: &Drawing) -> String {
             ));
         }
     }
-    svg
+    drawing.clipped_group(svg)
 }
 
 /// Planted lanes: a pale track with a slightly darker edge.
@@ -183,7 +183,7 @@ pub(super) fn lanes(drawing: &Drawing) -> String {
             ));
         }
     }
-    svg
+    drawing.clipped_group(svg)
 }
 
 fn on_the_ground(drawing: &Drawing, line: &Line) -> Vec<Point> {
@@ -191,7 +191,8 @@ fn on_the_ground(drawing: &Drawing, line: &Line) -> Vec<Point> {
 }
 
 /// Water lines, the widest first so that a narrow one lies over it: every
-/// casing, then every fill. They lie at the water level.
+/// casing, then every fill. They lie at the water level, and one that runs off
+/// the map ends flat at the rim.
 pub(super) fn water_lines(drawing: &Drawing) -> String {
     let mut water: Vec<&Line> = drawing
         .layout
@@ -210,7 +211,7 @@ pub(super) fn water_lines(drawing: &Drawing) -> String {
             ));
         }
     }
-    svg
+    drawing.clipped_group(svg)
 }
 
 /// A faint grid of the hexes.
@@ -371,10 +372,10 @@ pub(super) fn reeds(drawing: &Drawing) -> String {
         if strokes.is_empty() {
             return String::new();
         }
-        return format!(
+        return drawing.clipped_group(format!(
             "<path d=\"{}\" fill=\"none\" stroke=\"{REED_EDGE}\" stroke-width=\"0.45\" stroke-linecap=\"round\"/>\n",
             strokes.join(" ")
-        );
+        ));
     }
     let mut svg = String::new();
     for reed in &drawing.layout.reeds {
@@ -385,7 +386,7 @@ pub(super) fn reeds(drawing: &Drawing) -> String {
             number(at.y)
         ));
     }
-    svg
+    drawing.clipped_group(svg)
 }
 
 pub(super) fn path(drawing: &Drawing) -> String {
@@ -403,7 +404,7 @@ pub(super) fn path(drawing: &Drawing) -> String {
             number(width)
         ));
     }
-    svg
+    drawing.clipped_group(svg)
 }
 
 /// Gates and bridges: a bar along the path, turned to its direction and

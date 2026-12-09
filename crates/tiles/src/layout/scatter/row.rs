@@ -17,13 +17,14 @@ use crate::layout::lines::Line;
 use crate::point::Point;
 
 use super::trees::{Tree, TreeClass};
+use super::water::Water;
 use super::World;
 
 /// How far a row tree keeps from the path where it crosses the lane, and from
 /// water, beyond the edge of it, in metres.
 const CLEARANCE: f64 = 2.5;
 
-pub(super) fn build(world: &World) -> Vec<Tree> {
+pub(super) fn build(world: &World, water: &Water) -> Vec<Tree> {
     let mut trees = Vec::new();
     let mut crossed: Option<Vec<Vec<Point>>> = None;
     for line in world.lines {
@@ -32,7 +33,7 @@ pub(super) fn build(world: &World) -> Vec<Tree> {
         };
         let crossed = crossed.get_or_insert_with(|| crossed_stretches(world));
         for point in stand(line, row) {
-            if is_kept(point, world, crossed) {
+            if is_kept(point, world, water, crossed) {
                 trees.push(Tree {
                     point,
                     radius: row.crown,
@@ -165,14 +166,14 @@ fn crossed_stretches(world: &World) -> Vec<Vec<Point>> {
     stretches
 }
 
-/// Whether a row tree stands at `point`: on land, clear of water lines and
-/// ponds, and clear of the path where it crosses the lane.
-fn is_kept(point: Point, world: &World, crossed: &[Vec<Point>]) -> bool {
+/// Whether a row tree stands at `point`: on land and not in water, clear of
+/// water lines and ponds, and clear of the path where it crosses the lane.
+fn is_kept(point: Point, world: &World, water: &Water, crossed: &[Vec<Point>]) -> bool {
     let on_land = world
         .surface
         .ground(point)
         .is_some_and(|ground| matches!(rules(ground).role, Role::Ground(_)));
-    if !on_land {
+    if !on_land || water.comes_within(point, 0.0) {
         return false;
     }
     let near_water_line = world.lines.iter().any(|line| {

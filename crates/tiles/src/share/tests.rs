@@ -523,10 +523,13 @@ fn numbers_in_groups_of_four_bits_read_back_and_a_number_too_big_is_refused() {
 fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_this() {
     // The layout is frozen by this: a change to it that is not a new format version fails here.
     // It does not depend on the start rules, which `START_VERSION` and the fingerprints in
-    // `start/tests.rs` freeze, so the versions are written out.
+    // `start/tests.rs` freeze, so the versions are written out. A code is refused when its start
+    // version is not `START_VERSION`, so this one is made again, and only its version field and
+    // the checksum at the end differ, when the start version is raised (1 to 2 when the foredune
+    // stopped being a column of raised tiles: the second and the last group of the text changed).
     let code = Code {
         format_version: 1,
-        start_version: 1,
+        start_version: 2,
         columns: 30,
         rows: 26,
         seed: 7,
@@ -556,4 +559,4 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     assert_eq!(format::decode(KNOWN_CODE).unwrap(), code);
 }
 
-const KNOWN_CODE: &str = "27ht6-wsz6g-er59s-trg01-69";
+const KNOWN_CODE: &str = "2bht6-wsz6g-er59s-trg1j-dp";

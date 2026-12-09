@@ -14,6 +14,8 @@ pub(super) const RULES: KindRules = KindRules {
         roughness: 0.1,
         wavelength: 15.0,
         rise: 0.4,
+        foredune: false,
+        swales: None,
     }),
     pattern: Some(Pattern {
         width: 10.0,
@@ -24,8 +26,12 @@ pub(super) const RULES: KindRules = KindRules {
     trees: None,
     pools: None,
     creeks: Some(CreekRules {
-        main_width: 3.0,
-        branch_width: 1.8,
+        trunk_width: 4.5,
+        reach_width: 2.5,
+        tip_width: 1.4,
+        tiles_per_mouth: 4.5,
+        carrying: (0.5, 0.65),
+        meander: 6.0,
         channel: Channel {
             depth: 0.4,
             bank_run: 2.0,

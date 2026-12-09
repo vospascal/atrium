@@ -1,6 +1,6 @@
 //! The rules of the damp kind.
 
-use super::definition::{Class, KindRules, Land, Pattern, PoolRules, Role};
+use super::definition::{Class, KindRules, Land, Pattern, PoolRules, Role, Swales, Troughs};
 
 pub(super) const RULES: KindRules = KindRules {
     name: "damp",
@@ -14,6 +14,12 @@ pub(super) const RULES: KindRules = KindRules {
         roughness: 0.06,
         wavelength: 12.0,
         rise: 0.4,
+        foredune: false,
+        swales: Some(Swales {
+            reach: 80.0,
+            spacing: 20.0,
+            relief: 0.2,
+        }),
     }),
     pattern: Some(Pattern {
         width: 5.0,
@@ -28,6 +34,11 @@ pub(super) const RULES: KindRules = KindRules {
         middle: None,
         radius: (0.7, 1.4),
         fill: "#9db5b0",
+        troughs: Some(Troughs {
+            chance: 0.07,
+            length: (6.0, 14.0),
+            width: (1.2, 2.0),
+        }),
     }),
     creeks: None,
 };

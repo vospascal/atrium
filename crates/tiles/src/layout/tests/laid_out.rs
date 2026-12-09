@@ -1,0 +1,269 @@
+//! Laid-out borders: a lone field of one or two tiles is a patch and not a
+//! polygon, and the stretches of a fence run through the nodes it ends on.
+//!
+//! A border between two fields runs in straight stretches (`chains/straight.rs`).
+//! Two things looked wrong in the drawings: a lone tile of one field in another
+//! came out a hexagon with the tile's exact shape, and a fence that ended on a
+//! hex corner ended with a short hook onto its stretch.
+
+use super::borders::{cases, patch_of};
+use super::*;
+use crate::api::hex_at;
+use crate::hex::Hex;
+use crate::layout::chains::Drawn;
+use crate::meet::is_laid_out;
+
+/// How far a point may be off the chord of a stretch and the stretch still be
+/// straight, in metres: a turn of under 5 degrees in 10 m, which the eye does
+/// not see. The warp wobbles every border by metres, so a grown border is
+/// never straighter than this for long.
+const STRAIGHT: f64 = 0.1;
+/// How far each way along a border the two chords of a corner reach, in metres.
+const CORNER_REACH: f64 = 3.0;
+/// The sharpest corner a patch grown from a lone tile may have, in degrees: the
+/// turn between the chord 3 m before a point and the chord 3 m after it. The
+/// hexagon of a laid-out lone tile turns 60 at each corner; the six patches
+/// measured turn 34 to 50.
+const SHARPEST_PATCH_CORNER: f64 = 55.0;
+/// The longest straight stretch a patch grown from a lone tile may have, in
+/// metres. The six patches measured have 6 to 10; the sides of the hexagon
+/// are 17.
+const LONGEST_PATCH_STRETCH: f64 = 10.0;
+/// The sharpest corner a patch grown from two tiles may have, in degrees: under
+/// the 60 of a hexagon's. The twelve measured turn 31 to 56.
+const SHARPEST_PAIR_CORNER: f64 = 58.0;
+/// The longest straight stretch a patch grown from two tiles may have, in
+/// metres: it is an oval whose two long sides are nearly straight. The twelve
+/// measured have 8 to 16; the sides of the octagon laid out are over 29.
+const LONGEST_PAIR_STRETCH: f64 = 20.0;
+/// A chain longer than this has a first and a last stretch worth looking at, in metres.
+const LONG: f64 = 60.0;
+/// The shortest first or last stretch of a laid-out chain that is long, in metres.
+const SHORTEST_END_STRETCH: f64 = 20.0;
+
+/// The length of `points`, a ring when `closed`.
+fn length(points: &[Point], closed: bool) -> f64 {
+    let open: f64 = points
+        .windows(2)
+        .map(|pair| pair[0].distance(pair[1]))
+        .sum();
+    if closed {
+        open + points[points.len() - 1].distance(points[0])
+    } else {
+        open
+    }
+}
+
+/// How long the longest stretch of the ring `points` is that is straight to
+/// within `STRAIGHT`: the longest chord that every point between its ends is
+/// within `STRAIGHT` of.
+fn longest_straight(points: &[Point]) -> f64 {
+    let count = points.len();
+    let at = |index: usize| points[index % count];
+    let mut longest = 0.0_f64;
+    for first in 0..count {
+        let mut last = first + 1;
+        while last < first + count {
+            let straight = (first + 1..last)
+                .all(|between| at(between).distance_to_segment(at(first), at(last)) <= STRAIGHT);
+            if !straight {
+                break;
+            }
+            longest = longest.max(at(first).distance(at(last)));
+            last += 1;
+        }
+    }
+    longest
+}
+
+/// The point `along` metres from the start of the ring `points`, wrapping.
+fn on_ring(points: &[Point], along: f64) -> Point {
+    let mut remaining = along.rem_euclid(length(points, true));
+    for index in 0..points.len() {
+        let (from, to) = (points[index], points[(index + 1) % points.len()]);
+        let step = from.distance(to);
+        if remaining <= step {
+            return from + (to - from) * (remaining / step.max(1e-12));
+        }
+        remaining -= step;
+    }
+    points[0]
+}
+
+/// The sharpest turn of the ring `points`, in degrees, measured at every point
+/// between the chords `CORNER_REACH` before and after it.
+fn sharpest_corner(points: &[Point]) -> f64 {
+    let mut along = 0.0;
+    let mut sharpest = 0.0_f64;
+    for index in 0..points.len() {
+        let here = points[index];
+        let before = on_ring(points, along - CORNER_REACH);
+        let after = on_ring(points, along + CORNER_REACH);
+        let (incoming, outgoing) = (here - before, after - here);
+        let cosine = (incoming.x * outgoing.x + incoming.y * outgoing.y)
+            / (incoming.length() * outgoing.length()).max(1e-12);
+        sharpest = sharpest.max(cosine.clamp(-1.0, 1.0).acos().to_degrees());
+        along += here.distance(points[(index + 1) % points.len()]);
+    }
+    sharpest
+}
+
+/// A map of ten by ten pasture hexes with the crop field `tiles` in it.
+fn crop_in_pasture(tiles: &[Hex]) -> TileMap {
+    patch_of(10, 10, |q, r| {
+        if tiles.contains(&Hex::new(q, r)) {
+            TileKind::Crop
+        } else {
+            TileKind::Pasture
+        }
+    })
+}
+
+/// The one closed chain of a map with one island in it.
+fn the_island(layout: &Layout) -> &Chain {
+    let islands: Vec<&Chain> = layout
+        .chains
+        .iter()
+        .filter(|chain| chain.closed && chain.border.is_some())
+        .collect();
+    assert_eq!(islands.len(), 1, "{} islands", islands.len());
+    islands[0]
+}
+
+/// The field is a rounded patch: grown, with no straight stretch longer than
+/// `longest_stretch` and no corner sharper than `SHARPEST_PATCH_CORNER`.
+fn assert_is_a_patch(tiles: &[Hex], longest_stretch: f64, sharpest_corner_allowed: f64) {
+    for seed in 1..=6 {
+        let layout = Layout::new(&crop_in_pasture(tiles), seed);
+        let island = the_island(&layout);
+        assert!(is_laid_out(island.grounds.0, island.grounds.1));
+        assert_eq!(island.drawn, None, "seed {seed}: laid out");
+        let stretch = longest_straight(&island.line);
+        let corner = sharpest_corner(&island.line);
+        assert!(
+            stretch <= longest_stretch,
+            "seed {seed}: a straight stretch of {stretch:.1} m"
+        );
+        assert!(
+            corner <= sharpest_corner_allowed,
+            "seed {seed}: a corner of {corner:.1} degrees"
+        );
+    }
+}
+
+#[test]
+fn a_lone_crop_tile_in_pasture_is_a_rounded_patch_with_no_straight_stretch_or_corner() {
+    assert_is_a_patch(
+        &[hex_at(4, 4)],
+        LONGEST_PATCH_STRETCH,
+        SHARPEST_PATCH_CORNER,
+    );
+}
+
+#[test]
+fn two_crop_tiles_in_pasture_are_a_rounded_patch_too() {
+    let first = hex_at(4, 4);
+    assert_is_a_patch(
+        &[first, first.neighbour(0)],
+        LONGEST_PAIR_STRETCH,
+        SHARPEST_PAIR_CORNER,
+    );
+}
+
+#[test]
+fn what_a_laid_out_hexagon_would_be_is_over_the_limits_the_patch_is_held_to() {
+    // The check bites: the lone tile as it was laid out, the hexagon through
+    // the six corners of the tile, is over both limits.
+    let corners: Vec<Point> = hex_at(4, 4).corner_points().to_vec();
+    assert!(longest_straight(&corners) > LONGEST_PATCH_STRETCH);
+    assert!(sharpest_corner(&corners) > SHARPEST_PATCH_CORNER);
+}
+
+#[test]
+fn a_block_of_seven_crop_tiles_in_pasture_still_has_straight_sides() {
+    let centre = hex_at(4, 4);
+    let mut block = vec![centre];
+    block.extend(centre.neighbours());
+    for seed in 1..=6 {
+        let layout = Layout::new(&crop_in_pasture(&block), seed);
+        let island = the_island(&layout);
+        assert_eq!(island.drawn, Some(Drawn::Straight), "seed {seed}");
+        let stretch = longest_straight(&island.line);
+        assert!(
+            stretch >= 30.0,
+            "seed {seed}: the longest side is {stretch:.1} m"
+        );
+    }
+}
+
+#[test]
+fn three_crop_tiles_in_pasture_are_the_smallest_block_that_is_laid_out() {
+    let centre = hex_at(4, 4);
+    let three = [centre, centre.neighbour(0), centre.neighbour(1)];
+    for seed in 1..=6 {
+        let layout = Layout::new(&crop_in_pasture(&three), seed);
+        let island = the_island(&layout);
+        assert!(island.drawn.is_some(), "seed {seed}: grown");
+    }
+}
+
+#[test]
+fn a_long_laid_out_chain_that_runs_through_its_nodes_has_no_short_step_at_either_end() {
+    let (mut long, mut through) = (0, 0);
+    for case in cases() {
+        for chain in &case.layout.chains {
+            let Some(drawn) = chain.drawn else { continue };
+            if chain.closed || length(&chain.line, false) <= LONG {
+                continue;
+            }
+            long += 1;
+            // The nodes are where they were, however the chain is drawn.
+            assert_eq!(chain.line[0], chain.control[0], "{}", case.name);
+            assert_eq!(chain.line.last(), chain.control.last(), "{}", case.name);
+            if drawn != Drawn::Straight {
+                continue;
+            }
+            through += 1;
+            let first = chain.line[0].distance(chain.line[1]);
+            let last = chain.line[chain.line.len() - 1].distance(chain.line[chain.line.len() - 2]);
+            assert!(
+                first >= SHORTEST_END_STRETCH && last >= SHORTEST_END_STRETCH,
+                "{}: a chain of {:.0} m has end stretches of {first:.1} and {last:.1} m",
+                case.name,
+                length(&chain.line, false)
+            );
+        }
+    }
+    // Most chains run through their nodes. The rest are held to the rule that
+    // keeps a border clear of lines and of other borders (see the README) and
+    // are drawn as they were: stepped onto their stretch, or door to door.
+    assert!(long > 80, "only {long} long laid-out chains");
+    assert!(
+        through * 10 >= long * 6,
+        "{through} of {long} run through their nodes"
+    );
+}
+
+#[test]
+fn a_laid_out_chain_between_two_nodes_with_no_corner_between_them_is_exactly_two_points() {
+    let mut straight_ones = 0;
+    for case in cases() {
+        for chain in &case.layout.chains {
+            if chain.closed || chain.drawn != Some(Drawn::Straight) {
+                continue;
+            }
+            let (first, last) = (chain.control[0], *chain.control.last().unwrap());
+            // No corner: every door the chain passes is on the line between its ends.
+            let no_corner = chain
+                .control
+                .iter()
+                .all(|door| door.distance_to_segment(first, last) <= 0.05);
+            if !no_corner {
+                continue;
+            }
+            straight_ones += 1;
+            assert_eq!(chain.line, vec![first, last], "{}", case.name);
+        }
+    }
+    assert!(straight_ones >= 10, "only {straight_ones} such chains");
+}

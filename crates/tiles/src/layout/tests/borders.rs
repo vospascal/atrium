@@ -20,7 +20,7 @@ use crate::layout::TreeClass;
 use crate::meet::{is_laid_out, Border};
 
 /// A map of `columns` by `rows` hexes, each of the kind `kind_of` says for its (q, r).
-fn patch_of(columns: i32, rows: i32, kind_of: impl Fn(i32, i32) -> TileKind) -> TileMap {
+pub(super) fn patch_of(columns: i32, rows: i32, kind_of: impl Fn(i32, i32) -> TileKind) -> TileMap {
     let mut tiles = BTreeMap::new();
     for row in 0..rows {
         for column in 0..columns {
@@ -192,16 +192,16 @@ fn a_shore_along_each_of_the_three_hex_axes_stays_within_two_metres_of_where_it_
 }
 
 /// One map, laid out.
-struct Case {
-    name: String,
-    map: &'static TileMap,
-    seed: u64,
-    layout: &'static Layout,
+pub(super) struct Case {
+    pub(super) name: String,
+    pub(super) map: &'static TileMap,
+    pub(super) seed: u64,
+    pub(super) layout: &'static Layout,
 }
 
 /// The eighteen sketches and the three demo maps of `art/map/tiles`, and the start maps of twelve
 /// seeds at 30 by 26.
-fn cases() -> &'static [Case] {
+pub(super) fn cases() -> &'static [Case] {
     static CASES: OnceLock<Vec<Case>> = OnceLock::new();
     CASES.get_or_init(|| {
         let folder = format!("{}/../../art/map/tiles", env!("CARGO_MANIFEST_DIR"));
@@ -638,20 +638,10 @@ fn a_fence_between_two_fields_in_a_mixed_parcel_row_is_one_straight_stretch_with
             zigzag > 40.0,
             "seed {seed}: the doors turn only {zigzag} degrees"
         );
-        // One stretch from end to end, with a short step at each end from the
-        // node (a corner of a hex) onto it.
-        assert_eq!(fence.line.len(), 4, "seed {seed}: {:?}", fence.line);
-        let stretch = (fence.line[1], fence.line[2]);
-        let whole: f64 = fence
-            .line
-            .windows(2)
-            .map(|pair| pair[0].distance(pair[1]))
-            .sum();
-        assert!(
-            stretch.0.distance(stretch.1) > 0.85 * whole,
-            "seed {seed}: {:?}",
-            fence.line
-        );
+        // One stretch from node to node: two points, through the nodes.
+        assert_eq!(fence.line.len(), 2, "seed {seed}: {:?}", fence.line);
+        assert_eq!(fence.line[0], fence.control[0], "seed {seed}");
+        assert_eq!(fence.line[1], *fence.control.last().unwrap(), "seed {seed}");
         for point in &fence.control {
             // Every door is within the width of the zigzag of doors (14.7 m) of the fence.
             let off = point.distance_to_line(&fence.line, false);
@@ -666,7 +656,11 @@ fn every_laid_out_border_runs_in_straight_stretches_and_has_no_more_corners_than
     for case in cases() {
         for chain in &case.layout.chains {
             // A chain along a line has no border of its own: the line is the border.
-            if chain.border.is_none() || !is_laid_out(chain.grounds.0, chain.grounds.1) {
+            // A lone field of one or two tiles is not laid out either, it is grown.
+            if chain.border.is_none()
+                || chain.drawn.is_none()
+                || !is_laid_out(chain.grounds.0, chain.grounds.1)
+            {
                 continue;
             }
             laid_out += 1;

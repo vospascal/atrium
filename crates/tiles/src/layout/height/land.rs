@@ -10,12 +10,17 @@
 //! two chains meet. The relief, a wander of the ground about its level made
 //! of world-fixed noise, dies away to nothing on every border, so it never
 //! breaks that. Hills and hollows are laid on last (`hills::shape`).
+//!
+//! Two kinds of ground have more than a level and a wander, if their kind says
+//! so: sand by the sea stands as the foredune's profile (`foredune`), which
+//! takes the place of the sea's pull and is what the other borders then pull
+//! from; and wet ground by open water has swales (`swales`), part of the wander.
 
 use crate::kinds::{rules, Land, Role, TileKind};
 use crate::point::{smoothstep, Point};
 use crate::random::value_noise;
 
-use super::{hills, Surface};
+use super::{foredune, hills, swales, Surface};
 
 /// The farthest a border pulls the height, in metres.
 const LONGEST_REACH: f64 = 14.0;
@@ -27,6 +32,14 @@ const REACH_PER_METRE: f64 = 4.0;
 const SALT_RELIEF: u64 = 0x6865_6967_6874_0001;
 
 pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: Land) -> f64 {
+    // Where the sea's foredune reaches, the sand stands at its profile and not
+    // at its level, and the sea's own pull is already in it.
+    let dune = if land.foredune {
+        foredune::at(surface, point, ground, land.level)
+    } else {
+        None
+    };
+    let level = dune.map_or(land.level, |dune| dune.level);
     // The distance to each chain of this ground that is within reach.
     let mut near: Vec<(usize, f64)> = Vec::new();
     surface.chains.index.near(point, LONGEST_REACH, |segment| {
@@ -43,14 +56,22 @@ pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: La
     let (mut pulls, mut weights, mut strongest, mut calm) = (0.0, 0.0, 0.0_f64, 1.0);
     for (chain, distance) in near {
         let edge = edge_height(land, rules(surface.chains.other(chain, ground)).role);
-        let reach =
-            (REACH_PER_METRE * (land.level - edge).abs()).clamp(SHORTEST_REACH, LONGEST_REACH);
+        // The sea's shore, for sand with a foredune, is held by the profile: it is
+        // what the height already is, so it pulls it nowhere, but it still counts
+        // against the other borders (on the shore itself it is the only one that
+        // does, so the shore is at exactly 0) and the wander still dies away on it.
+        let held = land.foredune && surface.chains.borders_sea(chain);
+        let reach = if held {
+            (REACH_PER_METRE * (land.level - edge).abs()).clamp(SHORTEST_REACH, LONGEST_REACH)
+        } else {
+            (REACH_PER_METRE * (level - edge).abs()).clamp(SHORTEST_REACH, LONGEST_REACH)
+        };
         if distance >= reach {
             continue;
         }
         let fade = 1.0 - smoothstep(0.0, reach, distance);
         let weight = fade / distance.max(1e-9);
-        pulls += weight * (edge - land.level);
+        pulls += weight * if held { 0.0 } else { edge - level };
         weights += weight;
         strongest = strongest.max(fade);
         calm *= 1.0 - fade;
@@ -60,15 +81,18 @@ pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: La
     } else {
         0.0
     };
-    let relief = land.roughness
+    let wander = land.roughness
         * value_noise(
             surface.seed,
             point.x / land.wavelength,
             point.y / land.wavelength,
             SALT_RELIEF,
         )
-        * calm;
-    hills::shape(surface, point, land.level + relief + blend)
+        * dune.map_or(1.0, |dune| dune.calm);
+    let swale = land
+        .swales
+        .map_or(0.0, |swales| swales::relief(surface, point, swales));
+    hills::shape(surface, point, level + (wander + swale) * calm + blend)
 }
 
 /// The height on a chain between `land` and what is on its other side.

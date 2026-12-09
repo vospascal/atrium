@@ -11,6 +11,9 @@
 //!   mean of the two levels (0 at open water), and the roughness dies away on
 //!   it, so the height is the same from both sides of a border and the land
 //!   has no step in it anywhere.
+//! - `foredune`: what sand does by the sea (a beach, one ridge, lower ground
+//!   behind it) and `swales`: the troughs of a river foreland, both made of
+//!   `shore`, how the nearest shore lies from a point; they enter the ground field.
 //! - `hills`: raised and lowered tiles, laid on the ground field as one more
 //!   function of the world, which makes way for water (`water` is how far it is).
 //! - `bed`: open water, whose bed falls away from the shore.
@@ -33,14 +36,17 @@
 
 mod bed;
 mod contours;
+mod foredune;
 mod hills;
 mod land;
 mod locate;
 mod relief;
 mod sections;
+mod shore;
+mod swales;
 mod water;
 
-use crate::kinds::{rules, LineFamily, Role, TileKind};
+use crate::kinds::{rules, LineFamily, Role, Swales, TileKind};
 use crate::layout::chains::Chain;
 use crate::layout::index::{segments_of, SegmentIndex};
 use crate::layout::lines::Line;
@@ -54,6 +60,7 @@ use locate::Locator;
 pub(crate) use contours::Contour;
 pub(crate) use hills::{Hill, Hills};
 pub(crate) use relief::{Relief, Samples};
+pub(crate) use swales::Trough;
 
 /// How deep a patch is, at the most, in metres: the search for the nearest
 /// chain stops here, and any point deeper than this is "this or more".
@@ -69,11 +76,17 @@ struct ChainField {
     embankment_reach: f64,
     /// Whether each chain has open water on one side of it: a shore.
     borders_water: Vec<bool>,
+    /// Whether each chain has the sea on one side of it: a shore with dunes.
+    borders_the_sea: Vec<bool>,
 }
 
 impl ChainField {
     fn borders_open_water(&self, chain: usize) -> bool {
         self.borders_water[chain]
+    }
+
+    fn borders_sea(&self, chain: usize) -> bool {
+        self.borders_the_sea[chain]
     }
 
     fn separates(&self, chain: usize, ground: TileKind) -> bool {
@@ -157,6 +170,15 @@ impl Surface {
                 .map(|chain| {
                     let open = |ground: TileKind| matches!(rules(ground).role, Role::OpenWater(_));
                     open(chain.grounds.0) || open(chain.grounds.1)
+                })
+                .collect(),
+            borders_the_sea: chains
+                .iter()
+                .map(|chain| {
+                    let sea = |ground: TileKind| {
+                        matches!(rules(ground).role, Role::OpenWater(bed) if bed.sea)
+                    };
+                    sea(chain.grounds.0) || sea(chain.grounds.1)
                 })
                 .collect(),
         };
@@ -266,6 +288,17 @@ impl Surface {
             }
         }
         0.0
+    }
+
+    /// Whether an open-water shore is within the reach of `swales` of `point`.
+    pub(crate) fn has_swales_near(&self, point: Point, swales: Swales) -> bool {
+        swales::reaches(self, point, swales)
+    }
+
+    /// The nearest trough of `swales` to `point`, which is on the ground of a
+    /// kind that has them: where its pools lie.
+    pub(crate) fn trough_near(&self, point: Point, swales: Swales) -> Option<Trough> {
+        swales::trough_near(self, point, swales)
     }
 
     /// How far `point` is inside its patch: the distance to the nearest chain

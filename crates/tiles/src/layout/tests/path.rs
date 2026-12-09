@@ -149,13 +149,15 @@ fn check_path(map: &TileMap, seed: u64) -> Option<Found> {
                 gates_needed += 1;
                 // The gate is where the path crosses the fence or the hedge, which
                 // runs straight and no longer through the door: on the border, on
-                // the path, and not far from the door.
+                // the path, and not far from the door. A fence that runs through
+                // its end nodes may be a door's zigzag (14.7 m) and a half of one
+                // (7.4 m, the node off the line of the doors) from the door.
                 let gate_door = warp.apply(door(*hex, direction));
                 assert!(
                     path.crossings
                         .iter()
                         .any(|crossing| crossing.kind == CrossingKind::Gate
-                            && crossing.point.distance(gate_door) < 10.0
+                            && crossing.point.distance(gate_door) < 22.0
                             && crossing.point.distance_to_line(&path.line, false) < 1e-6
                             && layout.chains.iter().any(|chain| {
                                 matches!(chain.border, Some(Border::Fence | Border::Hedge))

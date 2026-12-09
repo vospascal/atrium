@@ -121,7 +121,7 @@ impl Layout {
 
         let mut lines = plan.into_lines(&warp);
         let ponds = ponds::build(&grounds, &warp);
-        lines.extend(creeks::build(&grounds, &warp));
+        lines.extend(creeks::build(&grounds, &warp, seed));
         let chains = borders.build(&lines, &ponds, bounds, &warp);
         let regions = regions::build(&grounds, &chains);
         let hex_list: Vec<Hex> = map.hexes().map(|(hex, _)| hex).collect();

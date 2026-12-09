@@ -8,6 +8,7 @@ pub(super) const SALT_ACROSS: u64 = 0x7472_6565_0001;
 pub(super) const SALT_UP: u64 = 0x7472_6565_0002;
 pub(super) const SALT_SIZE: u64 = 0x7472_6565_0003;
 pub(super) const SALT_CHANCE: u64 = 0x7472_6565_0004;
+pub(super) const SALT_WIDTH: u64 = 0x7472_6565_0005;
 
 /// The cells of side `cell` that cover the box from `bounds.0` to `bounds.1`.
 pub(super) fn cells(bounds: (Point, Point), cell: f64) -> impl Iterator<Item = (i64, i64)> {
@@ -32,6 +33,12 @@ pub(super) fn candidate(seed: u64, across: i64, up: i64, cell: f64, jitter: f64)
 /// A value between `range.0` and `range.1` from the cell's hash.
 pub(super) fn size(seed: u64, across: i64, up: i64, range: (f64, f64)) -> f64 {
     range.0 + (range.1 - range.0) * cell_unit(seed, across, up, SALT_SIZE)
+}
+
+/// A second value between `range.0` and `range.1` from the cell's hash, that is
+/// not the one `size` gives: the width of a pool whose length is the size.
+pub(super) fn width(seed: u64, across: i64, up: i64, range: (f64, f64)) -> f64 {
+    range.0 + (range.1 - range.0) * cell_unit(seed, across, up, SALT_WIDTH)
 }
 
 /// The cell's roll for having a candidate at all: it has one when this is below its chance.

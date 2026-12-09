@@ -30,7 +30,8 @@ mod willows;
 mod wood;
 
 pub(crate) use definition::{
-    Bed, Channel, Class, CreekRules, Land, LineFamily, LineRules, Ridge, Role, Row, TreeRules,
+    Bed, Channel, Class, CreekRules, Land, LineFamily, LineRules, Ridge, Role, Row, Swales,
+    TreeRules,
 };
 pub(crate) use dispatch::rules;
 

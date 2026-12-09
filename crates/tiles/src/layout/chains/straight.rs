@@ -35,7 +35,10 @@ const PARALLEL: f64 = 12.0;
 const LONG_CHAIN: usize = 6;
 
 /// `doors`, the points of a free chain (for an open one its end nodes and
-/// every door between), as the corners of straight stretches.
+/// every door between), as the corners of straight stretches that run through
+/// the end nodes: the first stretch is the line from the first node to the
+/// next real corner, the last from the last corner to the last node, and a
+/// chain with no real corner is one stretch from node to node.
 pub(super) fn straighten(doors: &[Point], closed: bool) -> Vec<Point> {
     if doors.len() < 3 {
         return doors.to_vec();
@@ -44,10 +47,43 @@ pub(super) fn straighten(doors: &[Point], closed: bool) -> Vec<Point> {
         return ring(doors);
     }
     let last = doors.len() - 1;
-    let midpoints: Vec<Point> = doors
-        .windows(2)
-        .map(|pair| (pair[0] + pair[1]) * 0.5)
-        .collect();
+    let midpoints = midpoints(doors);
+    // The midpoints next to the end nodes are left out: a chain that begins
+    // at the corner of a hex has its node a half door off the line of its
+    // doors, and a line anchored on it would slant across the whole chain to
+    // reach it.
+    let inner = &midpoints[1..midpoints.len() - 1];
+    // What is left is the line of the chain, and its real corners are the
+    // points that join its stretches. A short chain is simplified against its
+    // nodes, a long one fitted.
+    let corners: Vec<Point> = if doors.len() < LONG_CHAIN {
+        let mut all = vec![doors[0]];
+        all.extend_from_slice(inner);
+        all.push(doors[last]);
+        let kept = simplified(&all);
+        kept[1..kept.len() - 1].to_vec()
+    } else {
+        let fit = fitted(inner);
+        fit[1..fit.len() - 1].to_vec()
+    };
+    let mut stretches = vec![doors[0]];
+    stretches.extend(corners);
+    stretches.push(doors[last]);
+    sharpened(stretches, false)
+}
+
+/// The same chain as `straighten` makes it, but with a short step from each
+/// end node onto the first and last stretch, which is fitted to the midpoints
+/// of the doors: the stretches lie along the doors and no line slants across
+/// the chain to reach a node that is half a door off them. It is what a chain
+/// is drawn as when the stretches that run through its nodes would come nearer
+/// to a line or to another chain than the doors do; an open chain only.
+pub(super) fn stepped(doors: &[Point]) -> Vec<Point> {
+    if doors.len() < 3 {
+        return doors.to_vec();
+    }
+    let last = doors.len() - 1;
+    let midpoints = midpoints(doors);
     if doors.len() < LONG_CHAIN {
         let mut all = vec![doors[0]];
         all.extend(midpoints);
@@ -55,10 +91,8 @@ pub(super) fn straighten(doors: &[Point], closed: bool) -> Vec<Point> {
         return sharpened(simplified(&all), false);
     }
     // A long chain does not simplify against its end nodes, nor against the
-    // midpoints next to them: a chain that begins at the corner of a hex has
-    // its node a half door off the line of its doors, and a line anchored on
-    // it would slant across the whole chain to reach it. The midpoints between
-    // are simplified among themselves, and the nodes put on after.
+    // midpoints next to them: the midpoints between are fitted among
+    // themselves, and the nodes put on after.
     let mut stretches = vec![doors[0]];
     stretches.extend(fitted(&midpoints[1..midpoints.len() - 1]));
     stretches.push(doors[last]);
@@ -78,6 +112,14 @@ pub(super) fn straighten(doors: &[Point], closed: bool) -> Vec<Point> {
         stretches.remove(end - 1);
     }
     sharpened(stretches, false)
+}
+
+/// The middle of every step from one door to the next.
+fn midpoints(doors: &[Point]) -> Vec<Point> {
+    doors
+        .windows(2)
+        .map(|pair| (pair[0] + pair[1]) * 0.5)
+        .collect()
 }
 
 /// A ring of doors: the midpoints of its edges, simplified from the midpoint

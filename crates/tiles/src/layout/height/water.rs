@@ -12,15 +12,16 @@ use super::Surface;
 /// The distance from `point` to the nearest water, or `cap` if none is nearer:
 ///
 /// - any chain that has open water on either side, whatever the ground under
-///   the point (a shore, the foot of a sea dike);
+///   the point (a shore, the foot of a sea dike); the sea's shores only if
+///   `sea_counts`, as the foredune that stands on them is what asks without;
 /// - the edge of any water line, tile lines and creeks: the distance to its
 ///   centre line less its half width, at least 0;
 /// - the outline of any pond, and 0 inside it.
-pub(super) fn distance(surface: &Surface, point: Point, cap: f64) -> f64 {
-    let mut nearest = surface
-        .chains
-        .index
-        .nearest(point, cap, |chain| surface.chains.borders_open_water(chain));
+pub(super) fn distance(surface: &Surface, point: Point, cap: f64, sea_counts: bool) -> f64 {
+    let mut nearest = surface.chains.index.nearest(point, cap, |chain| {
+        surface.chains.borders_open_water(chain)
+            && (sea_counts || !surface.chains.borders_sea(chain))
+    });
     let lines = &surface.water_lines;
     lines
         .index

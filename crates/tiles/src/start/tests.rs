@@ -804,11 +804,11 @@ fn the_start_maps_are_what_the_share_codes_were_made_from() {
     // start rules and MUST ALSO RAISE `START_VERSION` in `start/entry.rs`, so that those codes
     // are refused ("made by an older version of the start maps") instead of misread. Never bless a
     // fingerprint alone.
-    assert_eq!(START_VERSION, 1);
+    assert_eq!(START_VERSION, 2);
     for (columns, rows, seed, wanted) in [
-        (20, 16, 1, 0x0c1d_d391_7848_bdc8),
-        (30, 26, 7, 0x1656_59d1_53f0_b249),
-        (44, 36, 3, 0xf2cb_9f17_9141_a79e),
+        (20, 16, 1, 0x370c_1b92_cd8e_ba83),
+        (30, 26, 7, 0x1782_f25a_df5b_aa92),
+        (44, 36, 3, 0xddc9_a8da_88a9_e71b),
     ] {
         let text = TileMap::started(&start(columns, rows), seed).to_string();
         assert_eq!(

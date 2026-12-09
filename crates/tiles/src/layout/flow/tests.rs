@@ -476,6 +476,54 @@ fn on_kwelder_every_creek_runs_to_the_sea() {
 }
 
 #[test]
+fn on_twelve_start_maps_every_creek_flows_towards_open_water_and_all_creeks_of_a_tree_to_one_mouth()
+{
+    let big: Vec<_> = crate::fixtures::started_layouts()
+        .iter()
+        .filter(|started| (started.columns, started.rows) == (30, 26))
+        .collect();
+    assert_eq!(big.len(), 12);
+    for started in big {
+        let layout = &started.layout;
+        let label = format!("30x26 seed {}", started.seed);
+        let hexes = hexes_of(layout);
+        let around = around(layout, &hexes);
+        let creeks: Vec<usize> = (0..layout.lines.len())
+            .filter(|index| layout.lines[*index].origin == Origin::Creek)
+            .collect();
+        assert!(!creeks.is_empty(), "{label}");
+        let mouths: Vec<Point> = creeks
+            .iter()
+            .map(|index| walk_downstream(layout, &around, *index, &label))
+            .collect();
+        for mouth in &mouths {
+            assert!(
+                around.at_standing_water(*mouth),
+                "{label}: a creek ends at {mouth:?}"
+            );
+        }
+        // Creeks that share an end are one tree and run to the same mouth.
+        for (first, one) in creeks.iter().enumerate() {
+            for (second, other) in creeks.iter().enumerate().skip(first + 1) {
+                let (line, beside) = (&layout.lines[*one], &layout.lines[*other]);
+                let ends = |line: &Line| [line.points[0], *line.points.last().unwrap()];
+                let joined = ends(line).iter().any(|end| {
+                    ends(beside)
+                        .iter()
+                        .any(|other_end| end.distance(*other_end) <= SAME)
+                });
+                if joined {
+                    assert!(
+                        mouths[first].distance(mouths[second]) <= SAME,
+                        "{label}: two creeks of one tree run to different mouths"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_network_that_touches_no_standing_water_has_exactly_one_mouth_whatever_the_map() {
     for seed in 1..=4 {
         for text in [POLDERMOLEN, BEEKDAL, "di di di di di di\n"] {

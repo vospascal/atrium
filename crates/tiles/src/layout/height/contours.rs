@@ -2,7 +2,7 @@
 //!
 //! The levels are `0.25 + i * interval` for a whole number `i`, negative below
 //! the water, and the interval follows the map (`interval_for`): 0.5 m for a
-//! map whose highest land is 8 m or less, 1 m up to 16 m, 2 m above. The
+//! map whose highest land is 8 m or less, 1 m up to 20 m, 2 m above. The
 //! quarter metre stays at every interval: the flat kinds stand at 0.5, 0.9,
 //! 1.0 and 1.1 m, a little way from every level, so a flat field has none,
 //! and 0 (the shore) is never one, so no shore is drawn twice.
@@ -42,11 +42,11 @@ pub(super) const INDEX_EVERY: i64 = 4;
 const HALFWAY_ABOVE: f64 = 0.5;
 
 /// How far apart the levels are on a map whose highest land stands `range`
-/// metres above the water: 0.5 m up to 8 m, 1 m up to 16 m, 2 m above that.
+/// metres above the water: 0.5 m up to 8 m, 1 m up to 20 m, 2 m above that.
 pub(super) fn interval_for(range: f64) -> f64 {
     if range <= 8.0 {
         0.5
-    } else if range <= 16.0 {
+    } else if range <= 20.0 {
         1.0
     } else {
         2.0
@@ -485,14 +485,14 @@ mod tests {
     }
 
     #[test]
-    fn the_interval_is_half_a_metre_up_to_8_m_a_metre_up_to_16_and_two_above() {
+    fn the_interval_is_half_a_metre_up_to_8_m_a_metre_up_to_20_and_two_above() {
         assert_eq!(interval_for(0.0), 0.5);
         assert_eq!(interval_for(1.4), 0.5);
         assert_eq!(interval_for(8.0), 0.5);
         assert_eq!(interval_for(8.000_001), 1.0);
         assert_eq!(interval_for(14.4), 1.0);
-        assert_eq!(interval_for(16.0), 1.0);
-        assert_eq!(interval_for(16.000_001), 2.0);
+        assert_eq!(interval_for(20.0), 1.0);
+        assert_eq!(interval_for(20.000_001), 2.0);
         assert_eq!(interval_for(40.0), 2.0);
     }
 

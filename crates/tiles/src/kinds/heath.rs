@@ -14,6 +14,8 @@ pub(super) const RULES: KindRules = KindRules {
         roughness: 0.6,
         wavelength: 35.0,
         rise: 5.0,
+        foredune: false,
+        swales: None,
     }),
     pattern: Some(Pattern {
         width: 4.0,

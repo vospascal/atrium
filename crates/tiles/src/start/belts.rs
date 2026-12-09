@@ -11,7 +11,8 @@ use super::noise::{field, Dice};
 const SALT_BELTS: u64 = 0x42454C54;
 const SALT_COAST: u64 = 0x434F4153;
 
-/// The beach, and the foredune behind it, are one tile wide each.
+/// The beach, and the tile of sand behind it that the foredune stands on, are one tile wide each
+/// (the foredune is the height's, not a mark: `layout/height/foredune.rs`).
 pub(super) const BEACH: f64 = 1.0;
 pub(super) const FOREDUNE: f64 = 1.0;
 

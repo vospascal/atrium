@@ -104,14 +104,14 @@ impl Annotations {
         if data.is_empty() {
             return String::new();
         }
-        format!(
+        drawing.clipped_group(format!(
             "<path d=\"{}\" fill=\"none\" stroke=\"{CONTOUR_LAND}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-dasharray=\"{} {}\" stroke-linejoin=\"round\"/>\n",
             data.join(" "),
             number(CONTOUR_WIDTH),
             number(HALFWAY_OPACITY),
             number(DASH.0),
             number(DASH.1)
-        )
+        ))
     }
 
     /// The ticks as one path, each at the level of its ring, or nothing.
@@ -138,12 +138,12 @@ impl Annotations {
         if strokes.is_empty() {
             return String::new();
         }
-        format!(
+        drawing.clipped_group(format!(
             "<path d=\"{}\" fill=\"none\" stroke=\"{CONTOUR_LAND}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-linecap=\"round\"/>\n",
             strokes.join(" "),
             number(TICK_WIDTH),
             number(TICK_OPACITY)
-        )
+        ))
     }
 }
 

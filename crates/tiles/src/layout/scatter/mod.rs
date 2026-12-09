@@ -4,13 +4,14 @@
 //! Pools and trees are fixed to the world: a grid of cells, each holding one
 //! candidate at a place and with a size taken from the cell's hash and the seed.
 //! Which cells a map covers does not change what is in a cell. Pools are placed
-//! first and trees keep clear of them. Reeds follow the water.
+//! first and trees keep clear of them, and of every other water. Reeds follow the water.
 
 mod grid;
 mod pools;
 mod reeds;
 mod row;
 mod trees;
+mod water;
 
 use crate::layout::chains::Chain;
 use crate::layout::height::Surface;
@@ -48,8 +49,9 @@ pub(crate) struct Scatter {
 
 pub(crate) fn build(world: &World) -> Scatter {
     let pools = pools::build(world);
-    let mut trees = trees::build(world, &pools);
-    trees.extend(row::build(world));
+    let water = water::Water::new(world, &pools);
+    let mut trees = trees::build(world, &pools, &water);
+    trees.extend(row::build(world, &water));
     let reeds = reeds::build(world);
     Scatter {
         pools,

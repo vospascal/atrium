@@ -154,7 +154,7 @@ pub(super) fn chevrons(layout: &Layout) -> Vec<Chevron> {
 /// The chevrons as SVG, over the water lines and the open water: thin, round,
 /// and see-through, so that they are read and not looked at.
 pub(super) fn arrows(drawing: &Drawing) -> String {
-    chevrons(drawing.layout)
+    let arrows: String = chevrons(drawing.layout)
         .iter()
         .map(|chevron| {
             let points = chevron.points().map(|point| drawing.at(point, 0.0));
@@ -165,7 +165,8 @@ pub(super) fn arrows(drawing: &Drawing) -> String {
                 number(FLOW_ARROW_OPACITY)
             )
         })
-        .collect()
+        .collect();
+    drawing.clipped_group(arrows)
 }
 
 /// The legend's sample: one chevron pointing right, 3 m wide.

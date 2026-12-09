@@ -147,7 +147,11 @@ pub(super) fn shape(surface: &Surface, point: Point, base: f64) -> f64 {
     let hills = &surface.hills;
     let rise = hills.rise(point);
     let raised = if rise > 0.0 {
-        let keep = smoothstep(0.0, WATER_FADE, water::distance(surface, point, WATER_FADE));
+        let keep = smoothstep(
+            0.0,
+            WATER_FADE,
+            water::distance(surface, point, WATER_FADE, true),
+        );
         base + rise * keep
     } else {
         base

@@ -29,6 +29,26 @@ pub(crate) struct Land {
     /// amplitude of a hill on it (see `layout/height/hills.rs`). Heath, wood
     /// and sand are the kinds that stand high.
     pub(crate) rise: f64,
+    /// Whether a foredune stands where the kind meets the sea: a beach that rises
+    /// gently, one ridge parallel to the shore, then lower ground behind it
+    /// (`layout/height/foredune.rs`). Sand does.
+    pub(crate) foredune: bool,
+    /// The long shallow troughs the kind has parallel to open water, if it has
+    /// them: a river foreland does.
+    pub(crate) swales: Option<Swales>,
+}
+
+/// The swales of a ground by open water: long shallow troughs and low ridges
+/// that run parallel to the shore, the scars of the river's old courses
+/// (`layout/height/swales.rs`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Swales {
+    /// How far from the shore they reach, in metres; they fade out towards it.
+    pub(crate) reach: f64,
+    /// How far apart the troughs are, on average, in metres.
+    pub(crate) spacing: f64,
+    /// How far a trough lies under, and a ridge over, the ground's level, in metres.
+    pub(crate) relief: f64,
 }
 
 /// The bed of open water: it falls away from the shore until it is as deep as it gets.
@@ -40,6 +60,8 @@ pub(crate) struct Bed {
     pub(crate) slope: f64,
     /// The deepest it gets, in metres.
     pub(crate) deepest: f64,
+    /// Whether it is the sea, which has dunes along it, and not a lake.
+    pub(crate) sea: bool,
 }
 
 /// The bed of a pond: a parabola, deepest in the middle.
@@ -248,16 +270,40 @@ pub(crate) struct PoolRules {
     pub(crate) radius: (f64, f64),
     /// The colour of the pools in the SVG.
     pub(crate) fill: &'static str,
+    /// Where the ground has swales, the pools lie in their troughs and are long.
+    pub(crate) troughs: Option<Troughs>,
 }
 
-/// The tidal creeks a kind's regions grow: branching water lines that run out
-/// to open water or off the map.
+/// The pools of a ground with swales: long, thin, lying in a trough along its length.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Troughs {
+    /// The chance that a cell has a pool where the ground has swales.
+    pub(crate) chance: f64,
+    /// The smallest and largest length, in metres.
+    pub(crate) length: (f64, f64),
+    /// The smallest and largest width, in metres.
+    pub(crate) width: (f64, f64),
+}
+
+/// The tidal creeks a kind's regions grow: a few branching water lines, each
+/// tree running out to open water or off the map by a mouth, with ground
+/// between them that has no creek.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CreekRules {
-    /// How wide the creek that runs out of a region is, in metres.
-    pub(crate) main_width: f64,
-    /// How wide the creeks that branch off into it are, in metres.
-    pub(crate) branch_width: f64,
+    /// How wide the trunk is, from the mouth to the first fork, in metres.
+    pub(crate) trunk_width: f64,
+    /// How wide the stretches between two forks are, in metres.
+    pub(crate) reach_width: f64,
+    /// How wide the tips are, the stretches that end in no fork, in metres.
+    pub(crate) tip_width: f64,
+    /// How many tiles of shore there are to a mouth, about.
+    pub(crate) tiles_per_mouth: f64,
+    /// The share of a region's hexes that carry a creek, as a range: each
+    /// region takes a value in it from the seed.
+    pub(crate) carrying: (f64, f64),
+    /// How far a creek wanders from the middle of a hex to either side, at
+    /// most, in metres.
+    pub(crate) meander: f64,
     /// The cross-section of every creek.
     pub(crate) channel: Channel,
 }

@@ -1,21 +1,26 @@
 //! Trees, by the rules of the kind each region is: a wood is thick, an orchard
 //! stands in rows, a bog has a few stunted ones.
 //!
-//! A candidate is kept when it is inside a region of a kind that has trees and
-//! clear of the path, the lines and every pool. How deep it
-//! stands inside its patch, the distance to the nearest chain of its ground
-//! and not the rim, decides whether it is scrub, plain or in the core, and
-//! whether the kind has trees there at all (a heath's grow only round its edge).
+//! A candidate is kept when it is inside a region of a kind that has trees,
+//! clear of the path, the lines and every pool, and its crown does not reach
+//! over water. How deep it stands inside its patch, the distance to the nearest
+//! chain of its ground and not the rim, decides whether it is scrub, plain or in
+//! the core, and whether the kind has trees there at all (a heath's grow only
+//! round its edge).
 
 use crate::kinds::{rules, TileKind, TreeRules};
 use crate::layout::ponds::Pool;
 use crate::point::Point;
 
 use super::grid::{candidate, cells, present, size};
+use super::water::Water;
 use super::World;
 
 /// How far a tree keeps from the path, water and pools, beyond the edge of it, in metres.
 const CLEARANCE: f64 = 2.5;
+/// How far past the edge of water a crown stays, in metres: the trunk stands
+/// this and the crown's radius from the edge, so no crown reaches over water.
+const CROWN_CLEARANCE: f64 = 1.0;
 /// How far a tree keeps from a line the path may walk along (a dike, a lane),
 /// beyond the edge of it, in metres.
 const WALKABLE_CLEARANCE: f64 = 1.0;
@@ -45,7 +50,7 @@ pub(crate) struct Tree {
     pub(crate) class: TreeClass,
 }
 
-pub(super) fn build(world: &World, pools: &[Pool]) -> Vec<Tree> {
+pub(super) fn build(world: &World, pools: &[Pool], water: &Water) -> Vec<Tree> {
     let mut trees = Vec::new();
     for kind in TileKind::ALL {
         let Some(tree_rules) = rules(kind).trees else {
@@ -54,13 +59,19 @@ pub(super) fn build(world: &World, pools: &[Pool]) -> Vec<Tree> {
         if !world.regions.iter().any(|region| region.ground == kind) {
             continue;
         }
-        trees.extend(grow(world, pools, kind, tree_rules));
+        trees.extend(grow(world, pools, water, kind, tree_rules));
     }
     trees
 }
 
 /// The trees of one kind in its regions.
-fn grow(world: &World, pools: &[Pool], kind: TileKind, tree_rules: TreeRules) -> Vec<Tree> {
+fn grow(
+    world: &World,
+    pools: &[Pool],
+    water: &Water,
+    kind: TileKind,
+    tree_rules: TreeRules,
+) -> Vec<Tree> {
     let mut trees = Vec::new();
     for (across, up) in cells(world.bounds, tree_rules.cell) {
         if !present(world.seed, across, up, tree_rules.chance) {
@@ -84,6 +95,9 @@ fn grow(world: &World, pools: &[Pool], kind: TileKind, tree_rules: TreeRules) ->
         } else {
             (TreeClass::Plain, crown, tall)
         };
+        if water.comes_within(point, radius + CROWN_CLEARANCE) {
+            continue;
+        }
         trees.push(Tree {
             point,
             radius,

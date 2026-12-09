@@ -1,6 +1,8 @@
-//! The coast: the sea, a beach one tile wide, and the foredune, a column of
-//! raised sand, in the same way along the whole shore. Behind them lie the
-//! dunes (`dunes.rs`); the river cuts through all of it where it meets the sea.
+//! The coast: the sea, a beach one tile wide, and a second tile of sand behind it,
+//! in the same way along the whole shore. Neither is marked: the foredune is not
+//! a column of raised tiles, it stands on the sand by the sea wherever the sea is
+//! (the height, `layout/height/foredune.rs`). Behind them lie the dunes
+//! (`dunes.rs`); the river cuts through all of it where it meets the sea.
 
 use crate::kinds::TileKind;
 
@@ -14,10 +16,8 @@ pub(super) fn paint(canvas: &mut Canvas, belts: &Belts) {
         let shore = belts.coast(site.y);
         if site.x < shore {
             canvas.claim(hex, TileKind::Sea);
-        } else if site.x < shore + BEACH {
-            canvas.paint(hex, TileKind::Sand);
         } else if site.x < shore + BEACH + FOREDUNE {
-            canvas.paint_raised_if(hex, TileKind::Sand, true);
+            canvas.paint(hex, TileKind::Sand);
         }
     }
 }

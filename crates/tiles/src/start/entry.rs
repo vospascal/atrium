@@ -10,7 +10,7 @@ use super::dispatch::build;
 /// made by another version is refused, because the same size and seed would no longer make the
 /// map the code was made from. Whoever changes what `TileMap::started` makes for any size and
 /// seed must raise it (the test `the_start_maps_are_what_the_share_codes_were_made_from` says when).
-pub(crate) const START_VERSION: u64 = 1;
+pub(crate) const START_VERSION: u64 = 2;
 
 /// The fewest columns and rows of a start map: with less, the belts of the
 /// coast (sea, beach, dunes, a wood) leave no room for a polder and the sand country.

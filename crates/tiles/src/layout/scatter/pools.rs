@@ -10,13 +10,20 @@
 //! A pool lies level: one that would lie where the ground is not (the height at
 //! a point of its outline is more than `LEVEL` from the height at its middle)
 //! is not placed.
+//!
+//! A kind whose ground has swales (a river foreland) has long thin pools, 6 to
+//! 14 m by 1.2 to 2 m, within reach of open water: a candidate moves to the
+//! middle of the nearest trough and the pool lies along it, parallel to the
+//! shore, wholly inside its patch and clear of the other long pools. Beyond that
+//! reach the kind's pools are round as any other's.
 
-use crate::kinds::{rules, TileKind};
+use crate::kinds::{rules, Role, TileKind};
 use crate::layout::height::Surface;
-use crate::layout::ponds::{circle, Pool};
+use crate::layout::ponds::{circle, long, Pool};
+use crate::layout::regions::Region;
 use crate::point::smoothstep;
 
-use super::grid::{candidate, cells, roll, size};
+use super::grid::{candidate, cells, roll, size, width};
 use super::World;
 
 /// How far a pool keeps from the path, beyond its own radius, in metres.
@@ -27,19 +34,60 @@ const EDGE_GROUND: f64 = 1.0;
 /// How much the ground may differ between a pool's middle and any point of its
 /// outline, in metres: a pool is level.
 const LEVEL: f64 = 0.3;
+/// How many times as long as wide a long pool is at the least.
+const LONGEST_RATIO: f64 = 3.5;
 
 pub(super) fn build(world: &World) -> Vec<Pool> {
-    let mut pools = Vec::new();
+    let mut pools: Vec<Pool> = Vec::new();
     for kind in TileKind::ALL {
         let Some(pool_rules) = rules(kind).pools else {
             continue;
         };
+        let swales = match rules(kind).role {
+            Role::Ground(land) => land.swales,
+            Role::OpenWater(_) | Role::Pool(_) | Role::Line(_) => None,
+        };
+        let troughs = pool_rules.troughs.zip(swales);
+        let mut laid: Vec<usize> = Vec::new();
         for (across, up) in cells(world.bounds, pool_rules.cell) {
             let roll = roll(world.seed, across, up);
-            if roll >= pool_rules.chance {
+            let most = troughs.map_or(pool_rules.chance, |(troughs, _)| {
+                troughs.chance.max(pool_rules.chance)
+            });
+            if roll >= most {
                 continue;
             }
             let point = candidate(world.seed, across, up, pool_rules.cell, 1.0);
+            if let Some((troughs, swales)) = troughs {
+                if world.surface.has_swales_near(point, swales) {
+                    if roll >= troughs.chance {
+                        continue;
+                    }
+                    let Some(trough) = world.surface.trough_near(point, swales) else {
+                        continue;
+                    };
+                    let thin = width(world.seed, across, up, troughs.width);
+                    let length =
+                        size(world.seed, across, up, troughs.length).max(LONGEST_RATIO * thin);
+                    let pool = long(kind, trough.middle, length, thin, trough.along);
+                    let clear_of_long = laid.iter().all(|other| {
+                        pools[*other].centre.distance(pool.centre)
+                            >= pools[*other].radius + pool.radius
+                    });
+                    if clear_of_long
+                        && is_placeable(&pool, kind, world)
+                        && is_inside_patch(&pool, kind, world.regions)
+                        && is_level(&pool, world.surface)
+                    {
+                        laid.push(pools.len());
+                        pools.push(pool);
+                    }
+                    continue;
+                }
+            }
+            if roll >= pool_rules.chance {
+                continue;
+            }
             let radius = size(world.seed, across, up, pool_rules.radius);
             let pool = circle(kind, point, radius, world.warp);
             if !is_placeable(&pool, kind, world) {
@@ -58,6 +106,15 @@ pub(super) fn build(world: &World) -> Vec<Pool> {
         }
     }
     pools
+}
+
+/// Whether every point of the outline of `pool` is in the one region of `kind`
+/// that its middle is in: wholly inside its patch.
+fn is_inside_patch(pool: &Pool, kind: TileKind, regions: &[Region]) -> bool {
+    regions
+        .iter()
+        .find(|region| region.ground == kind && pool.centre.inside(&region.rings))
+        .is_some_and(|region| pool.outline.iter().all(|point| point.inside(&region.rings)))
 }
 
 /// Whether the ground under `pool` is level: no point of its outline is more

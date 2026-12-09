@@ -43,6 +43,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod islands;
 mod obstacles;
 mod settle;
 mod smooth;
@@ -67,7 +68,6 @@ pub(crate) struct Chain {
     pub(crate) border: Option<Border>,
     /// The two grounds the chain separates: the one on the left when the chain
     /// is walked along `line`, then the one on the right.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) grounds: (Ground, Ground),
     /// Whether the chain closes on itself: an island inside another region, or
     /// a ring of line.
@@ -87,6 +87,23 @@ pub(crate) struct Chain {
     /// The segments of the chain in order, each with the node it is entered
     /// from, so that a ring can tell which way it walks the chain.
     pub(crate) segments: Vec<(Segment, Node)>,
+    /// How a laid-out chain was drawn; `None` for any other.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) drawn: Option<Drawn>,
+}
+
+/// How a laid-out chain is drawn, from the one that looks best to the one that
+/// always keeps the rule of `obstacles`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Drawn {
+    /// Straight stretches that run through the end nodes (`straight::straighten`).
+    Straight,
+    /// Straight stretches with a short step from each end node onto the
+    /// first and last (`straight::stepped`), for a chain whose straight
+    /// stretches would come nearer to something than it may.
+    Stepped,
+    /// Through its doors, which is where the chain was before it was laid out.
+    Doors,
 }
 
 /// What a unit of the border graph is.
@@ -297,10 +314,12 @@ enum Course {
     LineBorne,
     /// A grown border, through `control`.
     Grown { control: Vec<Point> },
-    /// A laid-out border, through `control` and straightened to `straight`.
+    /// A laid-out border, through `control` and straightened to `straight`,
+    /// or if that does not keep the rule, to `stepped` (an open chain only).
     Laid {
         control: Vec<Point>,
         straight: Vec<Point>,
+        stepped: Option<Vec<Point>>,
     },
 }
 
@@ -342,9 +361,18 @@ impl Plan {
                 }
                 let grounds = first_unit.sides_from(walk.nodes[0]);
                 let control = free_control(walk);
-                if is_laid_out(grounds.0, grounds.1) {
+                let lone = walk.closed
+                    && islands::tiles_enclosed(&walk.nodes) < islands::SMALLEST_LAID_OUT_ISLAND;
+                if is_laid_out(grounds.0, grounds.1) && !lone {
                     let straight = straight::straighten(&control, walk.closed);
-                    Course::Laid { control, straight }
+                    let stepped = (!walk.closed)
+                        .then(|| straight::stepped(&control))
+                        .filter(|stepped| *stepped != straight);
+                    Course::Laid {
+                        control,
+                        straight,
+                        stepped,
+                    }
                 } else {
                     Course::Grown { control }
                 }
@@ -429,7 +457,7 @@ impl Plan {
                 Course::LineBorne | Course::Laid { .. } => grown_of.push(None),
             }
         }
-        let laid_out = laid_out_lines(&self, &grown, &grown_of, &kept, bounds);
+        let (laid_out, drawn) = laid_out_lines(&self, &grown, &grown_of, &kept, bounds);
         let mut fixed: Vec<Obstacle> = Vec::new();
         for ((course, walk), line) in self.courses.iter().zip(&self.walks).zip(&laid_out) {
             if matches!(course, Course::Laid { .. }) {
@@ -488,6 +516,7 @@ impl Plan {
                 control,
                 line,
                 segments,
+                drawn: drawn[index],
             });
         }
         chains
@@ -501,86 +530,98 @@ const POND_CLEARANCE: f64 = 2.0;
 /// How far a chain keeps from the rim of the map, in metres.
 const RIM_CLEARANCE: f64 = 1.0;
 
-/// The points of every laid-out chain (an empty list for the others): its
-/// straight stretches, or, if those would break the rule of `obstacles`, the
-/// chain through its doors as it always was.
+/// The points of every laid-out chain (an empty list for the others) and how
+/// each is drawn: its straight stretches through the end nodes, or, if those
+/// would break the rule of `obstacles`, the straight stretches with a step
+/// from each end node, or, if those would too, the chain through its doors as
+/// it always was.
 fn laid_out_lines(
     plan: &Plan,
     grown: &[Grown],
     grown_of: &[Option<usize>],
     kept: &[Obstacle],
     bounds: (Point, Point),
-) -> Vec<Vec<Point>> {
+) -> (Vec<Vec<Point>>, Vec<Option<Drawn>>) {
     let mut chosen: Vec<Vec<Point>> = Vec::new();
+    let mut drawn: Vec<Option<Drawn>> = Vec::new();
     let mut doors: Vec<Option<&[Point]>> = Vec::new();
     for course in &plan.courses {
         match course {
-            Course::Laid { control, straight } => {
+            Course::Laid {
+                control, straight, ..
+            } => {
                 chosen.push(straight.clone());
+                drawn.push(Some(Drawn::Straight));
                 doors.push(Some(control));
             }
             Course::LineBorne | Course::Grown { .. } => {
                 chosen.push(Vec::new());
+                drawn.push(None);
                 doors.push(None);
             }
         }
     }
     // Twice: first against the others as they were (the doors of the laid-out
-    // ones), then against the others as they are. A chain that breaks the rule
-    // goes back to its doors, which is what the others were checked against.
+    // ones), then against the others as they are. In the first a chain that
+    // breaks the rule is tried as its stepped version; a chain that still
+    // breaks it goes back to its doors, which is what the others were checked
+    // against.
     for pass in 0..2 {
-        let gone_back: Vec<usize> = {
-            let mut set: Vec<Obstacle> = kept
-                .iter()
-                .map(|obstacle| Obstacle {
-                    points: obstacle.points,
-                    closed: obstacle.closed,
-                    clearance: obstacle.clearance,
-                })
-                .collect();
-            for (index, walk) in plan.walks.iter().enumerate() {
-                let points: &[Point] = match (grown_of[index], doors[index]) {
-                    (Some(found), _) => &grown[found].baseline,
-                    (None, Some(control)) if pass == 0 => control,
-                    (None, Some(_)) => &chosen[index],
-                    (None, None) => &[],
-                };
-                set.push(Obstacle {
-                    points,
-                    closed: walk.closed,
-                    clearance: CHAIN_CLEARANCE,
-                });
-            }
-            let obstacles = obstacles::Obstacles::new(bounds, &set);
-            let mut gone_back = Vec::new();
-            for (index, walk) in plan.walks.iter().enumerate() {
-                let Some(control) = doors[index] else {
-                    continue;
-                };
-                if chosen[index] == control {
-                    continue;
-                }
-                let mut broken = obstacles.breaks(
-                    &chosen[index],
-                    walk.closed,
-                    control,
-                    Some(kept.len() + index),
-                );
-                broken.extend(obstacles::crossings_with_itself(
-                    &chosen[index],
-                    walk.closed,
-                ));
-                if !broken.is_empty() {
-                    gone_back.push(index);
-                }
-            }
-            gone_back
+        let mut set: Vec<Obstacle> = kept
+            .iter()
+            .map(|obstacle| Obstacle {
+                points: obstacle.points,
+                closed: obstacle.closed,
+                clearance: obstacle.clearance,
+            })
+            .collect();
+        for (index, walk) in plan.walks.iter().enumerate() {
+            let points: &[Point] = match (grown_of[index], doors[index]) {
+                (Some(found), _) => &grown[found].baseline,
+                (None, Some(control)) if pass == 0 => control,
+                (None, Some(_)) => &chosen[index],
+                (None, None) => &[],
+            };
+            set.push(Obstacle {
+                points,
+                closed: walk.closed,
+                clearance: CHAIN_CLEARANCE,
+            });
+        }
+        let obstacles = obstacles::Obstacles::new(bounds, &set);
+        let breaks_the_rule = |index: usize, candidate: &[Point], control: &[Point]| {
+            let closed = plan.walks[index].closed;
+            !obstacles
+                .breaks(candidate, closed, control, Some(kept.len() + index))
+                .is_empty()
+                || !obstacles::crossings_with_itself(candidate, closed).is_empty()
         };
-        for index in gone_back {
-            chosen[index] = doors[index].map(<[Point]>::to_vec).unwrap_or_default();
+        let mut changed: Vec<(usize, Vec<Point>, Drawn)> = Vec::new();
+        for (index, course) in plan.courses.iter().enumerate() {
+            let (Course::Laid { stepped, .. }, Some(control)) = (course, doors[index]) else {
+                continue;
+            };
+            if drawn[index] == Some(Drawn::Doors) || chosen[index] == control {
+                continue;
+            }
+            if !breaks_the_rule(index, &chosen[index], control) {
+                continue;
+            }
+            let stepped = stepped
+                .as_ref()
+                .filter(|_| pass == 0 && drawn[index] == Some(Drawn::Straight))
+                .filter(|stepped| !breaks_the_rule(index, stepped, control));
+            changed.push(match stepped {
+                Some(stepped) => (index, stepped.clone(), Drawn::Stepped),
+                None => (index, control.to_vec(), Drawn::Doors),
+            });
+        }
+        for (index, points, how) in changed {
+            chosen[index] = points;
+            drawn[index] = Some(how);
         }
     }
-    chosen
+    (chosen, drawn)
 }
 
 /// A chain as walked: the nodes it visits, the unit between each two of them,
