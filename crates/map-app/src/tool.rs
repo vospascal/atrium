@@ -1,11 +1,12 @@
 //! What a chosen row does to the tile it is put on. The map's own rules (what
 //! cannot be raised, where it cannot grow) are the tiles crate's, and their
 //! reason is passed on as it is written; the one rule here is where a kind
-//! may add a tile.
+//! may add a tile, which `spots.rs` has.
 
 use atrium_tiles::{Lift, Place, TileMap};
 
 use crate::palette::Choice;
+use crate::spots;
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -19,7 +20,7 @@ pub enum Outcome {
 pub fn apply(choice: Choice, map: &TileMap, place: Place) -> Outcome {
     let result: Result<TileMap, atrium_tiles::TilesError> = match choice {
         Choice::Kind(kind) => {
-            if map.kind(place).is_none() && !touches_a_tile(map, place) {
+            if map.kind(place).is_none() && !spots::is_spot(map, place) {
                 return Outcome::Refused(
                     "a tile can be added only next to a tile that is already on the map".into(),
                 );
@@ -38,30 +39,6 @@ pub fn apply(choice: Choice, map: &TileMap, place: Place) -> Outcome {
     }
 }
 
-fn touches_a_tile(map: &TileMap, place: Place) -> bool {
-    neighbours(place)
-        .into_iter()
-        .any(|neighbour| map.kind(neighbour).is_some())
-}
-
-/// The six places that share an edge with `place`. They are found from the
-/// place's own corners: across the middle of each edge lies the neighbour's
-/// centre, as far past the edge as the place's centre is before it.
-fn neighbours(place: Place) -> [Place; 6] {
-    let (centre_east, centre_north) = place.centre();
-    let corners = place.corners();
-    std::array::from_fn(|at| {
-        let (from_east, from_north) = corners[at];
-        let (to_east, to_north) = corners[(at + 1) % 6];
-        let middle_east = (from_east + to_east) / 2.0;
-        let middle_north = (from_north + to_north) / 2.0;
-        Place::at(
-            2.0 * middle_east - centre_east,
-            2.0 * middle_north - centre_north,
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,32 +49,22 @@ mod tests {
     }
 
     #[test]
-    fn the_neighbours_are_six_other_places_that_have_the_place_as_a_neighbour() {
-        for row in 0..6 {
-            for column in 0..6 {
+    fn a_kind_is_accepted_on_every_spot_and_refused_everywhere_else_without_a_tile() {
+        let map = map("pa pa\n.. pa");
+        let spots = spots::of(&map);
+        for row in -3..6 {
+            for column in -3..6 {
                 let place = Place::new(row, column);
-                let around = neighbours(place);
-                for (at, neighbour) in around.iter().enumerate() {
-                    assert_ne!(*neighbour, place);
-                    assert!(neighbours(*neighbour).contains(&place));
-                    assert!(!around[..at].contains(neighbour), "twice: {neighbour:?}");
+                if map.kind(place).is_some() {
+                    continue;
                 }
+                let outcome = apply(Choice::Kind(TileKind::Wood), &map, place);
+                assert_eq!(
+                    matches!(outcome, Outcome::Changed(_)),
+                    spots.contains(&place),
+                    "{place:?}"
+                );
             }
-        }
-    }
-
-    #[test]
-    fn an_even_row_place_touches_the_ones_beside_it_and_the_rows_above_and_below() {
-        let around = neighbours(Place::new(2, 3));
-        for expected in [
-            Place::new(2, 2),
-            Place::new(2, 4),
-            Place::new(1, 2),
-            Place::new(1, 3),
-            Place::new(3, 2),
-            Place::new(3, 3),
-        ] {
-            assert!(around.contains(&expected), "{expected:?} in {around:?}");
         }
     }
 

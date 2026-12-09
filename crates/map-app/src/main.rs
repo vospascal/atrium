@@ -3,13 +3,15 @@
 //! app can do; see `README.md` beside this crate.
 
 mod app;
+mod camera;
 mod chunks;
-mod close_picture;
 mod command_line;
+mod detail;
 mod extent;
 #[cfg(test)]
 mod fixtures;
 mod geometry;
+mod gesture;
 mod gpu;
 mod history;
 mod image;
@@ -29,12 +31,12 @@ mod scene;
 mod screen;
 mod seams;
 mod session;
-mod sharpen;
 mod shortcut;
 mod shown_page;
+mod sight;
+mod spots;
 mod stroke;
 mod tool;
-mod view;
 mod workers;
 
 use std::process::ExitCode;

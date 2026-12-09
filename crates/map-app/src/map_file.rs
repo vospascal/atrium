@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use atrium_tiles::TileMap;
+use atrium_tiles::{Place, TileKind, TileMap};
 
 use crate::command_line::MapSource;
 
@@ -17,8 +17,18 @@ pub fn load(source: &MapSource) -> Result<TileMap, String> {
                 .map_err(|why| format!("{} does not read: {why}", path.display()))?;
             TileMap::parse(&text).map_err(|why| format!("{}: {why}", path.display()))
         }
-        _ => Ok(TileMap::started(&source.start, source.seed)),
+        _ => Ok(match source.blank {
+            Some(kind) => one_tile(kind),
+            None => TileMap::started(&source.start, source.seed),
+        }),
     }
+}
+
+/// A map of one tile at row 0, column 0.
+pub fn one_tile(kind: TileKind) -> TileMap {
+    TileMap::parse("pa")
+        .expect("one pasture tile is a map")
+        .painted(Place::new(0, 0), kind)
 }
 
 pub fn save(path: &Path, text: &str) -> Result<(), String> {
@@ -35,6 +45,7 @@ mod tests {
             start: Start::new(20, 16).unwrap(),
             seed: 3,
             file,
+            blank: None,
         }
     }
 
@@ -47,6 +58,15 @@ mod tests {
         let started = TileMap::started(&Start::new(20, 16).unwrap(), 3);
         assert_eq!(load(&source(None)).unwrap(), started);
         assert_eq!(load(&source(Some(scratch("absent.map")))).unwrap(), started);
+    }
+
+    #[test]
+    fn a_blank_source_is_one_tile_of_the_kind_at_row_0_column_0() {
+        let mut blank = source(None);
+        blank.blank = Some(TileKind::Wood);
+        let map = load(&blank).unwrap();
+        assert_eq!(map.kind(Place::new(0, 0)), Some(TileKind::Wood));
+        assert_eq!(crate::extent::tiles(&map), [Place::new(0, 0)]);
     }
 
     #[test]

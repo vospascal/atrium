@@ -1,5 +1,5 @@
-//! What the window shows and how a scroll, a pinch or a click on it is read:
-//! the view of the map, the chunks of the page, the close picture and the
+//! What the window shows and how a scroll, a pinch, a drag or a click on it is
+//! read: the camera on the map, the chunks of the page, their detail and the
 //! palette. The window and the offscreen picture both go through this, so the
 //! picture shows what the window would.
 
@@ -8,16 +8,56 @@ use std::time::Duration;
 
 use atrium_tiles::Piece;
 
-use crate::chunks::{reaches, PIXELS_PER_METRE};
+use crate::camera::{Camera, TILTED_DEGREES};
+use crate::command_line::MapSource;
+use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
+use crate::gesture;
 use crate::palette;
-use crate::scene::{self, Draw, FlatHex};
-use crate::sharpen::{Next, Sharpening};
+use crate::scene::{self, Draw, FlatHex, ShownChunk};
 use crate::shown_page::ShownPage;
-use crate::view::View;
+use crate::sight::Sight;
 
 /// One line of a mouse wheel is this much zoom: a notch is a tenth.
 const ZOOM_PER_WHEEL_LINE: f64 = 1.1;
+
+/// How turning and tilting by dragging goes: a pixel of the pointer is this many degrees.
+const DEGREES_PER_PIXEL: f64 = 0.25;
+
+/// How the camera starts, before the first page fits it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Opening {
+    pub tilt_degrees: f64,
+    pub turn_degrees: f64,
+    /// Close to the middle of the page, with this much ground across the map
+    /// area, instead of the whole page.
+    pub metres_across: Option<f64>,
+}
+
+/// How much ground is across the map area when a map starts from one tile: the
+/// tile and the ring of spots round it, 88 m across, fill most of the width.
+pub const BLANK_METRES_ACROSS: f64 = 130.0;
+
+impl Opening {
+    /// The opening for a map source, from the angles asked for if any.
+    pub fn for_source(source: &MapSource, tilt: Option<f64>, turn: Option<f64>) -> Opening {
+        Opening {
+            tilt_degrees: tilt.unwrap_or(TILTED_DEGREES),
+            turn_degrees: turn.unwrap_or(0.0),
+            metres_across: source.blank.map(|_| BLANK_METRES_ACROSS),
+        }
+    }
+}
+
+impl Default for Opening {
+    fn default() -> Opening {
+        Opening {
+            tilt_degrees: TILTED_DEGREES,
+            turn_degrees: 0.0,
+            metres_across: None,
+        }
+    }
+}
 
 /// Where a point of the window is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -30,17 +70,21 @@ pub enum Region {
 pub struct PageChange {
     /// Chunks that are gone from the page.
     pub dropped: Vec<Piece>,
-    /// The close picture was of ground that is about to change.
-    pub sharp_dropped: bool,
+    /// Chunks whose detail (`detail.rs`) is of ground that is about to change, or
+    /// gone: the renderer is to let go of it.
+    pub detail_dropped: Vec<Piece>,
 }
 
 pub struct Screen {
     window_width: f64,
     window_height: f64,
     scale_factor: f64,
-    view: Option<View>,
+    camera: Option<Camera>,
+    /// The ground held by a middle or right button that is down.
+    held: Option<(f64, f64)>,
+    opening: Opening,
     shown: ShownPage,
-    sharpening: Sharpening,
+    detail: Detail,
     palette_size: Option<(f64, f64)>,
 }
 
@@ -50,11 +94,18 @@ impl Screen {
             window_width,
             window_height,
             scale_factor,
-            view: None,
+            camera: None,
+            held: None,
+            opening: Opening::default(),
             shown: ShownPage::default(),
-            sharpening: Sharpening::default(),
+            detail: Detail::default(),
             palette_size: None,
         }
+    }
+
+    /// How the camera is to start. Only the first page uses it.
+    pub fn open_with(&mut self, opening: Opening) {
+        self.opening = opening;
     }
 
     /// The revision of the map the page is meant to show.
@@ -71,8 +122,8 @@ impl Screen {
             self.palette_size = None;
         }
         let area = self.map_area();
-        if let (Some(view), Some(extent)) = (self.view, self.shown.extent()) {
-            self.view = Some(view.moved_to(extent, area));
+        if let (Some(camera), Some(extent)) = (self.camera, self.shown.extent()) {
+            self.camera = Some(camera.moved_to(extent, area));
         }
     }
 
@@ -100,15 +151,17 @@ impl Screen {
         }
     }
 
-    /// The ground at a point of the map area.
+    /// The ground at a point of the window, in metres east and north: where the
+    /// ray through the pixel meets it. Nothing before there is a camera, and
+    /// nothing above the horizon.
     pub fn metres_at(&self, x: f64, y: f64) -> Option<(f64, f64)> {
-        self.view.as_ref().map(|view| view.metres_at(x, y))
+        self.camera.as_ref()?.ground_at(x, y)
     }
 
     /// The page of the map as of `revision` is known: it covers `extent` and its
     /// drawing has `pieces`, of which `drawn` are about to be drawn again. This
     /// lists the chunks of the page before that are no longer on it, so that
-    /// their pictures can go, and whether the close picture was of ground that
+    /// their pictures can go, and whether the detail was of ground that
     /// is about to change; it is nothing if this page is older than the one held.
     pub fn page_arrived(
         &mut self,
@@ -119,24 +172,29 @@ impl Screen {
     ) -> Option<PageChange> {
         let dropped = self.shown.page_arrived(revision, extent, pieces)?;
         let area = self.map_area();
-        // Only the first page fits the view. After it the camera is in metres
+        // Only the first page fits the camera. After it the camera is in metres
         // and stays where it is when the page grows, so a tile added at the
         // edge does not make the map jump.
-        self.view = Some(match self.view {
-            Some(view) => view.moved_to(extent, area),
-            None => View::fitted(extent, area),
+        let opening = self.opening;
+        self.camera = Some(match self.camera {
+            Some(camera) => camera.moved_to(extent, area),
+            None => match opening.metres_across {
+                None => Camera::fitted(extent, area, opening.tilt_degrees, opening.turn_degrees),
+                Some(metres_across) => Camera::centred(
+                    extent,
+                    area,
+                    extent.centre(),
+                    metres_across,
+                    opening.tilt_degrees,
+                    opening.turn_degrees,
+                ),
+            },
         });
-        // the close picture is stale where the edit changes what it shows, and right everywhere else
-        let sharp_dropped = self.view.is_some_and(|view| {
-            reaches(view.visible(), drawn.iter().chain(&dropped).copied())
-                && self.sharpening.is_shown_for(&view)
-        });
-        if sharp_dropped {
-            self.sharpening.picture_stale();
-        }
+        // the detail is stale where the edit changes ground, and right everywhere else
+        let detail_dropped = self.detail.changed(drawn.iter().chain(&dropped).copied());
         Some(PageChange {
             dropped,
-            sharp_dropped,
+            detail_dropped,
         })
     }
 
@@ -146,60 +204,135 @@ impl Screen {
         self.shown.chunk_arrived(piece)
     }
 
-    /// The ground the map area shows, once there is a view.
-    pub fn visible(&self) -> Option<MetreRect> {
-        self.view.as_ref().map(View::visible)
+    /// The ground the camera sees, once there is one.
+    pub fn visible(&self) -> Option<Sight> {
+        self.camera.as_ref().map(Camera::sight)
     }
 
-    /// Shows exactly this ground, as a picture of a place was asked for.
-    pub fn look_at(&mut self, east: f64, north: f64, metres_across: f64) {
+    /// Shows exactly this: the camera looks at a point of the ground with
+    /// `metres_across` metres across the map area there, from this angle.
+    pub fn look_at(
+        &mut self,
+        east: f64,
+        north: f64,
+        metres_across: f64,
+        tilt_degrees: f64,
+        turn_degrees: f64,
+    ) {
         if let Some(extent) = self.shown.extent() {
-            self.view = Some(View::centred(
+            self.camera = Some(Camera::centred(
                 extent,
                 self.map_area(),
-                east,
-                north,
+                (east, north),
                 metres_across,
+                tilt_degrees,
+                turn_degrees,
             ));
         }
     }
 
-    /// A trackpad scroll or a drag with the right button: the map follows the fingers.
+    /// A trackpad scroll: the map follows the fingers along the ground.
     pub fn panned_by_pixels(&mut self, delta_x: f64, delta_y: f64) {
-        if let Some(view) = &mut self.view {
-            view.pan_by_pixels(delta_x, delta_y);
+        if let Some(camera) = &mut self.camera {
+            camera.pan_by_pixels(delta_x, delta_y);
         }
     }
 
-    /// A mouse wheel turned by `lines` (up is positive) with the pointer at a point.
-    pub fn wheeled(&mut self, x: f64, y: f64, lines: f64) {
-        self.zoomed(x, y, ZOOM_PER_WHEEL_LINE.powf(lines));
+    /// A drag with the left button, or a scroll with Option held: sideways turns
+    /// the view the way the pointer goes and up the screen tilts it lower.
+    pub fn orbited_by_pixels(&mut self, delta_x: f64, delta_y: f64) {
+        if let Some(camera) = &mut self.camera {
+            camera.turn_by(-delta_x * DEGREES_PER_PIXEL);
+            camera.tilt_by(-delta_y * DEGREES_PER_PIXEL);
+        }
+    }
+
+    /// The trackpad's rotate gesture: the map turns with the fingers, which is
+    /// the view turning to the east when they turn counter-clockwise.
+    pub fn rotated(&mut self, degrees: f64) {
+        if let Some(camera) = &mut self.camera {
+            camera.turn_by(degrees);
+        }
+    }
+
+    /// The `T` key: between looking straight down and the tilted view.
+    pub fn tilt_toggled(&mut self) {
+        if let Some(camera) = &mut self.camera {
+            camera.toggle_tilt();
+        }
+    }
+
+    /// A mouse wheel turned by `lines` (up is positive): zooms about the point looked at.
+    pub fn wheeled(&mut self, lines: f64) {
+        self.zoomed(ZOOM_PER_WHEEL_LINE.powf(lines));
     }
 
     /// A pinch: `delta` is the fraction the fingers spread by (0.02 is two percent).
-    pub fn pinched(&mut self, x: f64, y: f64, delta: f64) {
-        self.zoomed(x, y, 1.0 + delta);
+    /// Zooms about the point looked at, not about the fingers.
+    pub fn pinched(&mut self, delta: f64) {
+        self.zoomed(1.0 + delta);
     }
 
-    fn zoomed(&mut self, x: f64, y: f64, factor: f64) {
-        if let Some(view) = &mut self.view {
-            view.zoom_about(x, y, factor);
+    fn zoomed(&mut self, factor: f64) {
+        if let Some(camera) = &mut self.camera {
+            camera.zoom_by(factor);
         }
     }
 
-    /// What to do about the close picture at this time.
-    pub fn poll_sharpening(&mut self, now: Duration) -> Next {
-        match (&self.view, self.shown.extent()) {
-            (Some(view), Some(_)) => self.sharpening.poll(view, PIXELS_PER_METRE, now),
-            _ => Next::Nothing,
+    /// A middle or right button went down on the map at a point: the ground there is held.
+    /// The distance in physical pixels the pointer may go with the left button down and
+    /// the press still be a click: the logical distance times the screen's scale.
+    pub fn click_slop(&self) -> f64 {
+        gesture::CLICK_SLOP_LOGICAL_PIXELS * self.scale_factor
+    }
+
+    pub fn grab_started(&mut self, x: f64, y: f64) {
+        self.held = self.metres_at(x, y);
+    }
+
+    /// The pointer moved by `delta` to `x`, `y` with the ground held: the ground follows it.
+    /// With nothing held, or the pointer off the ground, it follows by the pointer's
+    /// own distance at the scale of the point looked at.
+    pub fn grab_moved(&mut self, x: f64, y: f64, delta_x: f64, delta_y: f64) {
+        let Some(camera) = &mut self.camera else {
+            return;
+        };
+        let held = self.held.is_some_and(|held| camera.drag_ground(held, x, y));
+        if !held {
+            camera.drag_flat(delta_x, delta_y);
         }
     }
 
-    /// A close picture came back; it counts if it is of the newest drawing.
-    pub fn sharpened(&mut self, revision: u64, view: &View) {
-        if self.shown.revision() == Some(revision) {
-            self.sharpening.arrived(view);
+    pub fn grab_ended(&mut self) {
+        self.held = None;
+    }
+
+    /// What to do about the chunks' detail at this time.
+    pub fn poll_detail(&mut self, now: Duration) -> Next {
+        match &self.camera {
+            Some(camera) => self.detail.poll(camera, &self.shown.chunks(), now),
+            None => Next::Nothing,
         }
+    }
+
+    /// The picture of `level` for `piece`, drawn from the pieces of the map of
+    /// `revision`, arrived. If it counts it is to be given to the renderer, and
+    /// this lists the pictures the renderer is to let go of to stay within the
+    /// budget; it is `None` if the picture is of an older map than the page or
+    /// of a chunk that is not on it.
+    pub fn detail_arrived(
+        &mut self,
+        revision: u64,
+        piece: Piece,
+        level: u32,
+    ) -> Option<Vec<Piece>> {
+        (self.shown.revision() == Some(revision) && self.shown.has_chunk(piece))
+            .then(|| self.detail.arrived(piece, level))
+    }
+
+    /// The memory the chunks' detail takes of the GPU's, in bytes.
+    pub fn detail_bytes(&self) -> u64 {
+        self.detail.total_bytes()
     }
 
     pub fn palette_scale(&self) -> f64 {
@@ -217,17 +350,27 @@ impl Screen {
 
     /// What to draw. `single_piece` is the page in one piece, for `--seams`, drawn
     /// where it says instead of the chunks.
-    pub fn draws(&self, flat_hexes: &[FlatHex], single_piece: Option<MetreRect>) -> Vec<Draw> {
+    pub fn draws(
+        &self,
+        flat_hexes: &[FlatHex],
+        spots: &[FlatHex],
+        single_piece: Option<MetreRect>,
+    ) -> Vec<Draw> {
         scene::draw_list(&scene::Frame {
             window_height: self.window_height,
-            view: self.view.as_ref(),
-            chunks: &self.shown.chunks(),
+            camera: self.camera.as_ref(),
+            chunks: &self
+                .shown
+                .chunks()
+                .into_iter()
+                .map(|piece| ShownChunk {
+                    piece,
+                    detailed: self.detail.level_of(piece).is_some(),
+                })
+                .collect::<Vec<_>>(),
             single_piece,
-            sharp_is_current: self
-                .view
-                .as_ref()
-                .is_some_and(|view| self.sharpening.is_shown_for(view)),
             flat_hexes,
+            spots,
             palette_size: self.palette_size,
             palette_width: self.palette_width(),
         })
@@ -238,7 +381,7 @@ impl Screen {
 mod tests {
     use super::*;
     use crate::chunks::touching;
-    use crate::scene::Slot;
+    use crate::scene::{Slot, Surface};
 
     /// 600 m by 400 m, a little west of the origin and north of it.
     fn extent() -> MetreRect {
@@ -280,20 +423,20 @@ mod tests {
     #[test]
     fn only_the_first_blueprint_fits_the_page() {
         let mut screen = screen();
-        assert!(screen.view.is_none());
+        assert!(screen.camera.is_none());
         screen.panned_by_pixels(10.0, 10.0);
         assert!(
-            screen.view.is_none(),
+            screen.camera.is_none(),
             "no view to move before the first blueprint"
         );
         arrive(&mut screen, 0);
-        let fitted = *screen.view.as_ref().unwrap();
-        screen.wheeled(900.0, 450.0, 3.0);
-        let zoomed = *screen.view.as_ref().unwrap();
+        let fitted = *screen.camera.as_ref().unwrap();
+        screen.wheeled(3.0);
+        let zoomed = *screen.camera.as_ref().unwrap();
         assert!(zoomed.pixels_per_metre() > fitted.pixels_per_metre());
         arrive(&mut screen, 1);
         assert_eq!(
-            screen.view.as_ref().unwrap().pixels_per_metre(),
+            screen.camera.as_ref().unwrap().pixels_per_metre(),
             zoomed.pixels_per_metre()
         );
     }
@@ -303,7 +446,7 @@ mod tests {
         let mut screen = screen();
         arrive(&mut screen, 0);
         let point_before = screen.metres_at(900.0, 450.0).unwrap();
-        let scale = screen.view.as_ref().unwrap().pixels_per_metre();
+        let scale = screen.camera.as_ref().unwrap().pixels_per_metre();
         // one more tile to the west and the north: the viewBox starts further out and is bigger
         let grown = MetreRect {
             west: -70.0,
@@ -313,30 +456,60 @@ mod tests {
         };
         screen.page_arrived(1, grown, touching(grown), &[]);
         assert_eq!(screen.metres_at(900.0, 450.0).unwrap(), point_before);
-        assert_eq!(screen.view.as_ref().unwrap().pixels_per_metre(), scale);
+        assert_eq!(screen.camera.as_ref().unwrap().pixels_per_metre(), scale);
     }
 
     #[test]
-    fn a_wheel_zooms_about_the_pointer_and_a_pinch_too() {
+    fn a_wheel_zooms_about_the_point_looked_at_and_a_pinch_too_wherever_the_pointer_is() {
         let mut screen = screen();
         arrive(&mut screen, 0);
-        let before = screen.metres_at(700.0, 300.0).unwrap();
-        screen.wheeled(700.0, 300.0, 2.0);
-        let after = screen.metres_at(700.0, 300.0).unwrap();
+        let target = screen.camera.unwrap().target();
+        let middle = screen.camera.unwrap().area().centre();
+        let before = screen.metres_at(middle.0, middle.1).unwrap();
+        screen.wheeled(2.0);
+        let after = screen.metres_at(middle.0, middle.1).unwrap();
         assert!((before.0 - after.0).abs() < 1e-9 && (before.1 - after.1).abs() < 1e-9);
-        let scale = screen.view.as_ref().unwrap().pixels_per_metre();
-        screen.pinched(700.0, 300.0, 0.1);
-        let pinched = screen.view.as_ref().unwrap().pixels_per_metre();
+        assert_eq!(screen.camera.unwrap().target(), target);
+        let scale = screen.camera.as_ref().unwrap().pixels_per_metre();
+        screen.pinched(0.1);
+        let pinched = screen.camera.as_ref().unwrap().pixels_per_metre();
         assert!((pinched / scale - 1.1).abs() < 1e-9);
-        screen.wheeled(700.0, 300.0, -1.0);
-        assert!(screen.view.as_ref().unwrap().pixels_per_metre() < pinched);
+        assert_eq!(screen.camera.unwrap().target(), target);
+        screen.wheeled(-1.0);
+        assert!(screen.camera.as_ref().unwrap().pixels_per_metre() < pinched);
+    }
+
+    #[test]
+    fn a_grab_keeps_the_ground_under_the_pointer_and_off_the_ground_it_moves_by_the_pointer() {
+        let mut screen = screen();
+        arrive(&mut screen, 0);
+        screen.wheeled(6.0);
+        let held = screen.metres_at(900.0, 500.0).unwrap();
+        screen.grab_started(900.0, 500.0);
+        screen.grab_moved(950.0, 470.0, 50.0, -30.0);
+        let under = screen.metres_at(950.0, 470.0).unwrap();
+        assert!((held.0 - under.0).abs() < 1e-6 && (held.1 - under.1).abs() < 1e-6);
+        // above the horizon: nothing under the pointer, so the point looked at moves by the pointer's distance
+        screen.orbited_by_pixels(0.0, -1e6);
+        let target = screen.camera.unwrap().target();
+        let scale = screen.camera.unwrap().pixels_per_metre();
+        screen.grab_moved(900.0, -100_000.0, 0.0, scale * 3.0);
+        let moved = screen.camera.unwrap().target();
+        assert!(
+            (moved.1 - target.1 - 3.0).abs() < 1e-6,
+            "{target:?} {moved:?}"
+        );
+        screen.grab_ended();
+        // with nothing held a move follows the pointer's own distance too
+        screen.grab_moved(900.0, 500.0, 0.0, scale * 3.0);
+        assert!((screen.camera.unwrap().target().1 - moved.1 - 3.0).abs() < 1e-6);
     }
 
     #[test]
     fn before_a_page_only_the_palette_is_drawn_and_after_its_chunks_the_chunks_come_first() {
         let mut screen = screen();
         screen.palette_drawn(440, 1000);
-        let before = screen.draws(&[], None);
+        let before = screen.draws(&[], &[], None);
         assert!(matches!(
             before.last(),
             Some(Draw::Quad {
@@ -347,80 +520,109 @@ mod tests {
         assert_eq!(before.len(), 2);
         arrive(&mut screen, 0);
         assert_eq!(
-            screen.draws(&[], None).len(),
+            screen.draws(&[], &[], None).len(),
             2,
             "a frame has no chunk drawn yet"
         );
         let key = Piece::new(0, -1);
         assert!(screen.chunk_arrived(key));
-        let after = screen.draws(&[], None);
-        assert!(matches!(after[0], Draw::Chunk { key: shown, .. } if shown == key));
+        let after = screen.draws(&[], &[], None);
+        assert!(matches!(
+            after[0],
+            Draw::Ground { surface: Surface::Chunk(shown), .. } if shown == key
+        ));
+    }
+
+    /// A close view of the middle of the page, with the chunks of it shown.
+    fn close(screen: &mut Screen) -> Vec<crate::detail::Want> {
+        arrive(screen, 0);
+        for piece in pieces() {
+            screen.chunk_arrived(piece);
+        }
+        screen.wheeled(40.0);
+        screen.poll_detail(Duration::from_secs(1));
+        let Next::Ask(wants) = screen.poll_detail(Duration::from_secs(2)) else {
+            panic!("a close view asks for detail");
+        };
+        assert!(!wants.is_empty());
+        wants
+    }
+
+    fn detailed(screen: &Screen) -> Vec<Piece> {
+        screen
+            .draws(&[], &[], None)
+            .iter()
+            .filter_map(|draw| match draw {
+                Draw::Ground {
+                    surface: Surface::Detail(piece),
+                    ..
+                } => Some(*piece),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
-    fn a_close_picture_of_an_older_drawing_is_not_shown() {
+    fn a_far_view_asks_for_no_detail_and_a_close_one_asks_once_it_has_rested() {
         let mut screen = screen();
         arrive(&mut screen, 0);
-        screen.wheeled(900.0, 450.0, 40.0);
-        let view = *screen.view.as_ref().unwrap();
-        screen.poll_sharpening(Duration::from_secs(1));
-        let Next::Ask(asked) = screen.poll_sharpening(Duration::from_secs(2)) else {
-            panic!("a close view asks for a close picture");
-        };
-        assert_eq!(asked, view);
+        for piece in pieces() {
+            screen.chunk_arrived(piece);
+        }
+        screen.poll_detail(Duration::from_secs(1));
+        assert_eq!(screen.poll_detail(Duration::from_secs(2)), Next::Nothing);
+        screen.wheeled(40.0);
+        assert!(matches!(
+            screen.poll_detail(Duration::from_secs(3)),
+            Next::WakeAt(_)
+        ));
+        assert!(matches!(
+            screen.poll_detail(Duration::from_secs(4)),
+            Next::Ask(_)
+        ));
+    }
+
+    #[test]
+    fn detail_that_arrives_is_drawn_from_and_one_of_an_older_map_is_not() {
+        let mut screen = screen();
+        let wants = close(&mut screen);
+        let first = wants[0];
+        // of the map before the page's: refused
         arrive(&mut screen, 1);
-        screen.sharpened(0, &view);
-        assert!(!sharp_is_drawn(&screen));
-    }
-
-    fn sharp_is_drawn(screen: &Screen) -> bool {
-        screen.draws(&[], None).iter().any(|draw| {
-            matches!(
-                draw,
-                Draw::Quad {
-                    slot: Slot::Sharp,
-                    ..
-                }
-            )
-        })
-    }
-
-    /// A close view of the middle of the page, with its picture shown.
-    fn close_and_shown(screen: &mut Screen) -> View {
-        arrive(screen, 0);
-        screen.wheeled(900.0, 450.0, 40.0);
-        let view = *screen.view.as_ref().unwrap();
-        screen.poll_sharpening(Duration::from_secs(1));
-        screen.poll_sharpening(Duration::from_secs(2));
-        screen.sharpened(0, &view);
-        assert!(sharp_is_drawn(screen));
-        view
+        assert_eq!(screen.detail_arrived(0, first.piece, first.level), None);
+        assert!(detailed(&screen).is_empty());
+        // of the page's map: held and drawn from
+        assert_eq!(
+            screen.detail_arrived(1, first.piece, first.level),
+            Some(Vec::new())
+        );
+        assert_eq!(detailed(&screen), [first.piece]);
+        // and not for a chunk that is not on the page
+        assert_eq!(screen.detail_arrived(1, Piece::new(40, 40), 1024), None);
     }
 
     #[test]
-    fn a_page_that_changes_ground_the_close_picture_shows_drops_it() {
+    fn a_page_that_changes_ground_drops_its_detail_and_only_its() {
         let mut screen = screen();
-        let view = close_and_shown(&mut screen);
-        let (east, north) = view.visible().centre();
-        let under = Piece::at(east, north);
+        let wants = close(&mut screen);
+        assert!(!wants.is_empty());
+        for want in &wants {
+            screen.detail_arrived(0, want.piece, want.level);
+        }
+        let changed = wants[0].piece;
         let change = screen
-            .page_arrived(1, extent(), pieces(), &[under])
+            .page_arrived(1, extent(), pieces(), &[changed])
             .unwrap();
-        assert!(change.sharp_dropped);
-        assert!(!sharp_is_drawn(&screen));
-        // the picture of the same view that comes back for the new page is shown
-        screen.sharpened(1, &view);
-        assert!(sharp_is_drawn(&screen));
-    }
-
-    #[test]
-    fn a_page_that_changes_ground_elsewhere_keeps_the_close_picture() {
-        let mut screen = screen();
-        close_and_shown(&mut screen);
-        let far = Piece::at(-40.0, 10.0);
-        let change = screen.page_arrived(1, extent(), pieces(), &[far]).unwrap();
-        assert!(!change.sharp_dropped);
-        assert!(sharp_is_drawn(&screen));
+        assert_eq!(change.detail_dropped, [changed]);
+        assert!(!detailed(&screen).contains(&changed));
+        for want in &wants[1..] {
+            assert!(detailed(&screen).contains(&want.piece));
+        }
+        // the dropped one is asked for again from the new page, without waiting for the camera to move
+        assert!(matches!(
+            screen.poll_detail(Duration::from_secs(5)),
+            Next::Ask(_)
+        ));
     }
 
     #[test]
@@ -444,5 +646,85 @@ mod tests {
         assert!(!screen.needs_palette());
         screen.resized(720.0, 450.0, 1.0);
         assert!(screen.needs_palette());
+    }
+
+    #[test]
+    fn the_camera_starts_tilted_fifty_degrees_with_north_up_and_the_whole_page_in_view() {
+        let mut screen = screen();
+        arrive(&mut screen, 0);
+        let camera = screen.camera.unwrap();
+        assert_eq!(camera.tilt_degrees(), 50.0);
+        assert_eq!(camera.turn_degrees(), 0.0);
+        for (east, north) in [
+            (extent().west, extent().north),
+            (extent().east, extent().south),
+        ] {
+            let at = camera.project(east, north).unwrap();
+            assert!(at.x > camera.area().left && at.y > 0.0 && at.y < 900.0);
+        }
+    }
+
+    #[test]
+    fn an_opening_asks_for_the_angles_and_a_close_view_of_the_middle() {
+        let mut screen = screen();
+        screen.open_with(Opening {
+            tilt_degrees: 60.0,
+            turn_degrees: 40.0,
+            metres_across: Some(100.0),
+        });
+        arrive(&mut screen, 0);
+        let camera = screen.camera.unwrap();
+        assert!((camera.tilt_degrees() - 60.0).abs() < 1e-9);
+        assert!((camera.turn_degrees() - 40.0).abs() < 1e-9);
+        assert_eq!(camera.target(), extent().centre());
+        assert!((camera.area().width / camera.pixels_per_metre() - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_tilt_key_goes_to_the_top_view_and_back_keeping_the_point_looked_at() {
+        let mut screen = screen();
+        arrive(&mut screen, 0);
+        screen.wheeled(5.0);
+        let target = screen.camera.unwrap().target();
+        screen.tilt_toggled();
+        assert_eq!(screen.camera.unwrap().tilt_degrees(), 0.0);
+        assert_eq!(screen.camera.unwrap().target(), target);
+        screen.tilt_toggled();
+        assert_eq!(screen.camera.unwrap().tilt_degrees(), 50.0);
+        assert_eq!(screen.camera.unwrap().target(), target);
+    }
+
+    #[test]
+    fn dragging_turns_sideways_and_tilts_up_and_down_within_the_limits() {
+        let mut screen = screen();
+        arrive(&mut screen, 0);
+        screen.orbited_by_pixels(40.0, 0.0);
+        let turned = screen.camera.unwrap().turn_degrees();
+        assert!((turned - 350.0).abs() < 1e-9, "{turned}");
+        screen.orbited_by_pixels(0.0, -40.0);
+        assert!(screen.camera.unwrap().tilt_degrees() > 50.0);
+        screen.orbited_by_pixels(0.0, -1e6);
+        assert_eq!(screen.camera.unwrap().tilt_degrees(), 70.0);
+        screen.orbited_by_pixels(0.0, 1e6);
+        assert_eq!(screen.camera.unwrap().tilt_degrees(), 0.0);
+    }
+
+    #[test]
+    fn the_rotate_gesture_turns_the_view_and_keeps_the_target() {
+        let mut screen = screen();
+        arrive(&mut screen, 0);
+        let target = screen.camera.unwrap().target();
+        screen.rotated(15.0);
+        assert!((screen.camera.unwrap().turn_degrees() - 15.0).abs() < 1e-9);
+        assert_eq!(screen.camera.unwrap().target(), target);
+    }
+
+    #[test]
+    fn a_pointer_above_the_horizon_has_no_ground_and_so_no_place() {
+        let mut screen = screen();
+        arrive(&mut screen, 0);
+        screen.orbited_by_pixels(0.0, -1e6);
+        assert!(screen.metres_at(900.0, 450.0).is_some());
+        assert!(screen.metres_at(900.0, -100_000.0).is_none());
     }
 }

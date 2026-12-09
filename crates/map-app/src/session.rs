@@ -15,8 +15,20 @@ use atrium_tiles::{Lift, Place, Start, TileKind, TileMap};
 use crate::history::{History, Step};
 use crate::palette::Choice;
 use crate::scene::{FlatHex, BACKGROUND};
+use crate::spots;
 use crate::stroke::places_along;
 use crate::tool::{self, Outcome};
+
+/// A spot is drawn this fraction of a tile across, so a gap shows between spots
+/// and between a spot and the map.
+const SPOT_SIZE: f64 = 0.88;
+
+/// A spot is white this much, over the paper: a little lighter than it, so that
+/// it shows without being a colour.
+const SPOT_ALPHA: u8 = 150;
+
+/// The spot under the pointer is the chosen kind's colour this much.
+const POINTER_SPOT_ALPHA: u8 = 128;
 
 /// How much a raised tile is lightened and a lowered one darkened, so the flat
 /// hexagon carries the mark until the blueprint shows the hill.
@@ -37,7 +49,9 @@ pub struct Refresh {
 }
 
 pub struct Session {
-    start: Start,
+    /// The start map the map was made from, which the share code is a change to.
+    /// A map begun from one tile has none, and so has no code.
+    start: Option<Start>,
     seed: u64,
     map: TileMap,
     history: History,
@@ -47,15 +61,18 @@ pub struct Session {
     unshown: Vec<(u64, Vec<Place>)>,
     stroke: Option<Stroke>,
     note: Option<String>,
-    share_code: String,
+    share_code: Option<String>,
+    /// The places a tile can be added, worked out once for each revision of the map.
+    spots: BTreeSet<Place>,
     refresh_requested: Option<u64>,
     refresh_running: bool,
 }
 
 impl Session {
-    pub fn new(start: Start, seed: u64, map: TileMap, choice: Choice) -> Session {
-        let share_code = map.shared(&start, seed);
+    pub fn new(start: Option<Start>, seed: u64, map: TileMap, choice: Choice) -> Session {
+        let share_code = start.as_ref().map(|start| map.shared(start, seed));
         Session {
+            spots: spots::of(&map),
             start,
             seed,
             map,
@@ -90,7 +107,11 @@ impl Session {
     }
 
     pub fn title(&self) -> String {
-        let mut title = format!("Atrium map: {}, {}", self.choice.label(), self.share_code);
+        let mut title = format!("Atrium map: {}", self.choice.label());
+        if let Some(code) = &self.share_code {
+            title.push_str(", ");
+            title.push_str(code);
+        }
         if let Some(note) = &self.note {
             title.push_str(" \u{2014} ");
             title.push_str(note);
@@ -192,7 +213,52 @@ impl Session {
         self.map = map;
         self.revision += 1;
         self.unshown.push((self.revision, places));
-        self.share_code = self.map.shared(&self.start, self.seed);
+        self.share_code = self
+            .start
+            .as_ref()
+            .map(|start| self.map.shared(start, self.seed));
+        self.spots = spots::of(&self.map);
+    }
+
+    /// The places a tile can be added.
+    #[cfg(test)]
+    pub fn spots(&self) -> &BTreeSet<Place> {
+        &self.spots
+    }
+
+    /// The hexagons that show where a tile can be added, when a kind is chosen:
+    /// each spot a pale hexagon a little smaller than a tile, and the spot under
+    /// the pointer (`pointer` is a point of the ground) in the kind's colour,
+    /// half see-through, over it. Nothing for a tool: they work on tiles.
+    pub fn spot_hexes(&self, pointer: Option<(f64, f64)>) -> Vec<FlatHex> {
+        let Choice::Kind(kind) = self.choice else {
+            return Vec::new();
+        };
+        let hex = |place: Place, colour: [u8; 3], alpha: u8| {
+            let (centre_east, centre_north) = place.centre();
+            FlatHex {
+                corners: place.corners().map(|(east, north)| {
+                    (
+                        centre_east + (east - centre_east) * SPOT_SIZE,
+                        centre_north + (north - centre_north) * SPOT_SIZE,
+                    )
+                }),
+                colour,
+                alpha,
+            }
+        };
+        let mut hexes: Vec<FlatHex> = self
+            .spots
+            .iter()
+            .map(|place| hex(*place, [255, 255, 255], SPOT_ALPHA))
+            .collect();
+        if let Some((east, north)) = pointer {
+            let under = Place::at(east, north);
+            if self.spots.contains(&under) {
+                hexes.push(hex(under, kind.colour(), POINTER_SPOT_ALPHA));
+            }
+        }
+        hexes
     }
 
     /// The hexagons that stand in for the blueprint until it catches up.
@@ -207,6 +273,7 @@ impl Session {
             .map(|place| FlatHex {
                 corners: place.corners(),
                 colour: flat_colour(self.map.kind(place), self.map.lift(place)),
+                alpha: 255,
             })
             .collect()
     }
@@ -268,7 +335,7 @@ mod tests {
 
     fn session(text: &str) -> Session {
         Session::new(
-            Start::new(20, 16).unwrap(),
+            Some(Start::new(20, 16).unwrap()),
             1,
             TileMap::parse(text).unwrap(),
             Choice::Kind(TileKind::Wood),
@@ -455,7 +522,7 @@ mod tests {
     #[test]
     fn the_title_names_the_choice_and_the_share_code_and_then_the_note() {
         let mut session = session("pa");
-        let code = session.share_code.clone();
+        let code = session.share_code.clone().unwrap();
         assert_eq!(session.title(), format!("Atrium map: wood, {code}"));
         session.say("saved".into());
         assert_eq!(
@@ -473,5 +540,77 @@ mod tests {
         assert_ne!(session.share_code, before);
         session.undo();
         assert_eq!(session.share_code, before);
+    }
+
+    fn blank(choice: Choice) -> Session {
+        Session::new(None, 1, TileMap::parse("pa").unwrap(), choice)
+    }
+
+    #[test]
+    fn a_map_begun_from_one_tile_has_no_share_code_and_says_so_by_leaving_it_out() {
+        let mut blank = blank(Choice::Kind(TileKind::Wood));
+        assert_eq!(blank.title(), "Atrium map: wood");
+        blank.press(centre(0, 1), false);
+        blank.release();
+        assert_eq!(blank.title(), "Atrium map: wood");
+        assert_eq!(blank.map.kind(Place::new(0, 1)), Some(TileKind::Wood));
+    }
+
+    #[test]
+    fn the_spots_follow_every_change_and_undo() {
+        let mut session = session("pa");
+        assert_eq!(session.spots().len(), 6);
+        session.press(centre(0, 1), false);
+        session.release();
+        assert_eq!(session.spots().len(), 8);
+        assert!(!session.spots().contains(&Place::new(0, 1)));
+        session.undo();
+        assert_eq!(session.spots().len(), 6);
+    }
+
+    #[test]
+    fn a_kind_shows_a_pale_hexagon_smaller_than_a_tile_on_every_spot() {
+        let session = session("pa");
+        let hexes = session.spot_hexes(None);
+        assert_eq!(hexes.len(), 6);
+        for hex in &hexes {
+            assert_eq!(hex.colour, [255, 255, 255]);
+            assert!(hex.alpha < 255 && hex.alpha > 0);
+        }
+        // each is inside the tile of its place, and closer to its centre than the tile's corners
+        for (hex, place) in hexes.iter().zip(session.spots()) {
+            let (east, north) = place.centre();
+            for (corner, tile_corner) in hex.corners.iter().zip(place.corners()) {
+                let inner = (corner.0 - east).hypot(corner.1 - north);
+                let outer = (tile_corner.0 - east).hypot(tile_corner.1 - north);
+                assert!(inner < outer && inner > outer * 0.7);
+            }
+        }
+    }
+
+    #[test]
+    fn the_spot_under_the_pointer_is_the_kinds_colour_and_half_see_through_over_the_pale_one() {
+        let session = session("pa");
+        let spot = *session.spots().iter().next().unwrap();
+        let hexes = session.spot_hexes(Some(spot.centre()));
+        assert_eq!(hexes.len(), 7);
+        let last = hexes.last().unwrap();
+        assert_eq!(last.colour, TileKind::Wood.colour());
+        assert_eq!(last.alpha, 128);
+        // a pointer on the tile or far away shows no such spot
+        assert_eq!(session.spot_hexes(Some(centre(0, 0))).len(), 6);
+        assert_eq!(session.spot_hexes(Some(centre(0, 9))).len(), 6);
+    }
+
+    #[test]
+    fn a_tool_shows_no_spots() {
+        let mut session = session("pa");
+        for choice in [Choice::Raise, Choice::Lower, Choice::Level, Choice::Erase] {
+            session.choose(choice);
+            assert!(
+                session.spot_hexes(Some(centre(0, 1))).is_empty(),
+                "{choice:?}"
+            );
+        }
     }
 }

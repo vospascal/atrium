@@ -1,26 +1,24 @@
 //! `--seams`: what drawing the page in chunks costs against drawing it in one
 //! piece, and where. The one piece is the generator's whole drawing of the map
 //! (`map_svg`), which the app never draws from: it is here only to be the
-//! reference the chunks and the close picture are measured against.
+//! reference the chunks and their detail are measured against.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use atrium_tiles::{Layout, Piece, TileMap, View as DrawingView};
 
-use crate::chunks::{ground, touching, CHUNK_PIXELS, GUTTER, PICTURE_PIXELS, PIXELS_PER_METRE};
-use crate::close_picture::{footprint, picture_size};
+use crate::chunks::{ground, ground_with, CHUNK_PIXELS, GUTTER, PICTURE_PIXELS, PIXELS_PER_METRE};
 use crate::command_line::PictureRequest;
+use crate::detail;
 use crate::geometry::MetreRect;
 use crate::image::Image;
 use crate::offscreen;
 use crate::page_frame::PageFrame;
-use crate::pipeline::Pipeline;
 use crate::rasterise::{self, Tree};
 use crate::renderer::Renderer;
-use crate::scene::{Draw, FlatHex, Slot, BACKGROUND};
+use crate::scene::{Draw, FlatHex, Slot, Surface, BACKGROUND};
 use crate::screen::Screen;
-use crate::sharpen::{Next, REST};
 
 /// How close to the border of two chunks, in screen pixels, a pixel counts as on it.
 const BORDER_BAND: f64 = 2.0;
@@ -32,6 +30,9 @@ const EDGE_BAND: u32 = 6;
 
 /// Level 0 of each chunk of the page, as the picture has them.
 pub type Pictures = BTreeMap<Piece, Image>;
+
+/// Level 0 of the detail of each chunk that has some, with its level (`detail.rs`).
+pub type Details = BTreeMap<Piece, (u32, Image)>;
 
 /// The generator's whole drawing of a map, read.
 struct WholePage {
@@ -77,8 +78,8 @@ impl WholePage {
 pub struct Inputs<'a> {
     pub renderer: &'a mut Renderer,
     pub screen: &'a mut Screen,
-    pub pipeline: &'a mut Pipeline,
     pub pictures: &'a Pictures,
+    pub details: &'a Details,
     pub map: &'a TileMap,
     pub seed: u64,
     /// The frame as drawn from the chunks.
@@ -89,13 +90,13 @@ pub struct Inputs<'a> {
 
 /// Prints the chunks of the page against the page drawn in one piece: first
 /// the pixels of the chunks, then the whole frame by the same renderer, then
-/// the close picture if the view is close enough to have one.
+/// the detail of the chunks, if the view is close enough to have any.
 pub fn report(inputs: Inputs) -> Result<(), String> {
     let Inputs {
         renderer,
         screen,
-        pipeline,
         pictures,
+        details,
         map,
         seed,
         chunked,
@@ -270,14 +271,19 @@ pub fn report(inputs: Inputs) -> Result<(), String> {
         renderer,
         request.width,
         request.height,
-        &screen.draws(flat_hexes, Some(all)),
+        &screen.draws(flat_hexes, &[], Some(all)),
     )?;
-    // where the chunks' borders are on the screen: the lines the rectangles of the chunks have for edges
+    // where the chunks' borders are on the screen: the lines the chunks have for edges, which in
+    // the top view, the one this is for, are straight across and up
     let (mut vertical, mut horizontal) = (Vec::new(), Vec::new());
-    for draw in screen.draws(flat_hexes, None) {
-        if let Draw::Chunk { rect, .. } = draw {
-            vertical.extend([rect.left, rect.left + rect.width]);
-            horizontal.extend([rect.top, rect.top + rect.height]);
+    for draw in screen.draws(flat_hexes, &[], None) {
+        if let Draw::Ground {
+            surface: Surface::Chunk(_) | Surface::Detail(_),
+            corners,
+        } = draw
+        {
+            vertical.extend(corners.iter().map(|corner| f64::from(corner.position[0])));
+            horizontal.extend(corners.iter().map(|corner| f64::from(corner.position[1])));
         }
     }
     let near = |lines: &[f64], at: u32| {
@@ -320,63 +326,53 @@ pub fn report(inputs: Inputs) -> Result<(), String> {
         "seams: within {BORDER_BAND} px of a chunk border ({border_pixels} pixels) at most {border_worst} of 255"
     );
 
-    // and the close picture of the view, from the pieces, against the whole drawing at the same scale
-    // (the view has been as it is for as long as the app waits before it sharpens)
-    screen.poll_sharpening(Duration::ZERO);
-    if let Next::Ask(view) = screen.poll_sharpening(REST) {
-        if let Some((_, close, times)) = pipeline.close_picture(&view)? {
-            let (width, height) = picture_size(&view);
-            let reference = whole.draw(view.visible(), view.pixels_per_metre(), width, height)?;
-            let (largest, pixels) = close.difference(&reference);
-            // the borders of the pieces in the close picture, to say what the seams cost
-            let (mut vertical, mut horizontal) = (Vec::new(), Vec::new());
-            for piece in touching(view.visible()) {
-                if let Some(footprint) = footprint(&view, piece) {
-                    // the picture's own edge is not a piece's border
-                    vertical.extend(
-                        [footprint.left, footprint.left + footprint.width]
-                            .into_iter()
-                            .filter(|line| *line > 0 && *line < width),
-                    );
-                    horizontal.extend(
-                        [footprint.top, footprint.top + footprint.height]
-                            .into_iter()
-                            .filter(|line| *line > 0 && *line < height),
-                    );
-                }
+    // and the detail of the chunks in view, from the pieces, against the whole drawing at the same scale
+    for (piece, (level, held)) in details {
+        let (pixels_per_metre, side) = (
+            detail::pixels_per_metre(*level),
+            detail::picture_pixels(*level),
+        );
+        let region = ground_with(*piece, GUTTER);
+        let reference = whole
+            .draw(region, pixels_per_metre, side, side)?
+            .flattened(BACKGROUND);
+        let held = held.flattened(BACKGROUND);
+        // the rasteriser's own edge reaches as many pixels as it scales
+        let band = (f64::from(EDGE_BAND) * pixels_per_metre / PIXELS_PER_METRE).ceil() as u32;
+        let (mut worst, mut over_four, mut counted) = (0u8, 0u64, 0u64);
+        let (mut edge_worst, mut edge_over_four) = (0u8, 0u64);
+        for (at, (one, other)) in held
+            .pixels
+            .chunks(4)
+            .zip(reference.pixels.chunks(4))
+            .enumerate()
+        {
+            let (x, y) = (at as u32 % side, at as u32 / side);
+            let east = region.west + (f64::from(x) + 0.5) / pixels_per_metre;
+            let north = region.north - (f64::from(y) + 0.5) / pixels_per_metre;
+            if !(east > page.west && east < page.east && north > page.south && north < page.north) {
+                continue;
             }
-            let near = |lines: &[u32], at: u32| {
-                lines
-                    .iter()
-                    .any(|line| (f64::from(*line) - (f64::from(at) + 0.5)).abs() <= BORDER_BAND)
-            };
-            let (mut over_four, mut border_worst, mut border_pixels) = (0u64, 0u8, 0u64);
-            for (at, (one, other)) in close
-                .pixels
-                .chunks(4)
-                .zip(reference.pixels.chunks(4))
-                .enumerate()
-            {
-                let here = one
-                    .iter()
-                    .zip(other)
-                    .map(|(a, b)| a.abs_diff(*b))
-                    .max()
-                    .unwrap_or(0);
+            counted += 1;
+            let here = one
+                .iter()
+                .zip(other)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap_or(0);
+            if !(band..side - band).contains(&x) || !(band..side - band).contains(&y) {
+                edge_worst = edge_worst.max(here);
+                edge_over_four += u64::from(here > 4);
+            } else {
+                worst = worst.max(here);
                 over_four += u64::from(here > 4);
-                let (x, y) = (at as u32 % width, at as u32 / width);
-                if near(&vertical, x) || near(&horizontal, y) {
-                    border_worst = border_worst.max(here);
-                    border_pixels += 1;
-                }
             }
-            eprintln!(
-                "seams: the close picture ({} pieces drawn in {:?}) against the whole drawing at the same scale: at most {largest} of 255, {pixels} of {} pixels differ at all, {over_four} by more than 4; within {BORDER_BAND} px of a piece border ({border_pixels} pixels) at most {border_worst}",
-                times.drawn,
-                times.wall,
-                u64::from(width) * u64::from(height)
-            );
         }
+        eprintln!(
+            "seams: the detail of chunk column {}, row {} at {level} against the whole drawing at the same scale: at most {worst} of 255 and {over_four} of {counted} pixels by more than 4; within {band} px of the picture's edge at most {edge_worst}, {edge_over_four} by more than 4",
+            piece.column(),
+            piece.row()
+        );
     }
     Ok(())
 }

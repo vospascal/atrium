@@ -1,14 +1,16 @@
 # atrium-map
 
-A desktop app (macOS first) that shows the hex-tile landscape of `atrium-tiles` in a window and lets a
-person paint tiles on it. It is the first two steps of `docs/map-creation-plan.md`: the blueprint in a
-window, and placing by hand. No audio, no game engine, no UI toolkit: winit for the window, wgpu for the
+A desktop app (macOS first) that shows the hex-tile landscape of `atrium-tiles` in a window, seen at an
+angle with real perspective, and lets a person lay tiles on it by hand, starting from one tile if they
+like. It is the first two steps of `docs/map-creation-plan.md`: the blueprint in a window, and placing by
+hand. No audio, no game engine, no UI toolkit: winit for the window, wgpu for the
 drawing, resvg to turn the generator's SVG into a picture. ("Blueprint" is the page's picture of the map,
 the generator's drawing as the window shows it; the session and the worker still say so.)
 
 ```text
-atrium-map [--start <columns>x<rows>] [--seed <n>] [--file <path.map>] [--timings] [--threads <n>]
+atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--file <path.map>] [--timings] [--threads <n>]
 atrium-map --picture <out.png> [--size <w>x<h>] [--scale <f>] [--view <east>,<north>,<metres across>]
+           [--tilt <degrees>] [--turn <degrees>] [--pointer <east>,<north>]
            [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
            [--unrefreshed | --patched] [--seams]
 ```
@@ -17,11 +19,38 @@ atrium-map --picture <out.png> [--size <w>x<h>] [--scale <f>] [--view <east>,<no
 app is looked at without a screen, and how a close view, a retina scale (`--scale 2`) or a painted state is
 checked. It does not go through winit, so input is not covered by it. `--patched` draws only the pieces
 whose fingerprint the `--paint`s changed, then draws every chunk again from its piece and says how the page
-differs from that (it must not: 0 of 255 in 0 pixels); with a `--view` it also has the close view rest
-before the edit and draws it again after, as the window's thread does. `--seams` draws the frame twice, once
-from the chunks and once from the generator's whole drawing in one piece, and says how far they differ (the
-chunks' pixels, their gutters, the frame, and at a close view the close picture), overall and within 2 px of
-a border.
+differs from that (it must not: 0 of 255 in 0 pixels); with a `--view` it also has the detail rest
+before the edit and draws it again after, as the window's thread does. `--seams` (top view, `--tilt 0`)
+draws the frame twice, once from the chunks and once from the generator's whole drawing in one piece, and
+says how far they differ (the chunks' pixels, their gutters, the frame, and at a close view the detail),
+overall and within 2 px of a border. `--view` is the point looked at and the metres of ground across the
+map area at that point; the window starts tilted 50 degrees, north up, with the whole map in view.
+
+### Controls
+
+Pascal's own choice (2026-12-10), not the first design (which had a right-drag turn and zoom about the
+pointer). **None of it has been tried by hand**: the logic is tested (`gesture.rs`, `camera.rs`,
+`screen.rs`), the window was only started.
+
+- Left drag turns (sideways) and tilts (up and down) the camera round the point looked at, which stays
+  in the middle of the map area. Middle and right drag move along the ground: the ground that was under the
+  pointer at the press stays under it, at any tilt and turn; above the horizon, where the ray meets no
+  ground, the point looked at moves by the pointer's distance at its own scale.
+- The wheel zooms and so does a pinch, about the point looked at and not about the pointer.
+- The left button also uses the tool. **A press that moves no more than 4 logical pixels is a click and
+  applies the tool once, where the pointer is when the button comes up; past 4 it is a turn and applies
+  nothing, and stays a turn if the pointer comes back.** The tool cannot be applied at the press, because
+  nothing yet says whether it is a click or the start of a turn; painting a tile on a press that then
+  turned the map is the worse mistake, and a hundredth of a second later on a click is not noticed. 4 is
+  more than the shake of a hand pressing a button and less than a deliberate drag; it is in
+  `gesture::CLICK_SLOP_LOGICAL_PIXELS` and measured in logical pixels (times the scale factor on a retina
+  screen). Shift with left drag paints a stroke (once per tile, along the line between pointer reports),
+  so many tiles are still one gesture and one step of undo; Alt with left picks the kind under the pointer.
+  The decision is `gesture::Gesture`, pure.
+- A wheel (`LineDelta`) zooms. A trackpad's two-finger scroll (`PixelDelta`) moves along the ground; with
+  Option it turns and tilts; a rotate gesture turns; a pinch zooms. `T` goes between the top view and 50
+  degrees looking at the same point.
+- No spot is shown under the pointer while a drag is turning or moving.
 
 ## How it is built
 
@@ -29,16 +58,18 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 
 | file | decides |
 |---|---|
-| `view.rs` | pan, zoom about a point, screen point to metres and back, limits |
-| `screen.rs` | what a scroll, pinch, wheel or click means; which chunks, close picture and palette are current |
+| `camera.rs` | the camera: perspective projection of the ground, the ray of a pixel, pan, zoom, turn, tilt, limits |
+| `sight.rs` | the part of the ground the screen sees, as a convex polygon; which chunks it touches |
+| `gesture.rs` | what a press is: a click, a turn, a stroke, a pick or a grab |
+| `spots.rs` | the empty places that touch the map: the one rule shared by the pale hexagons and the tool |
+| `screen.rs` | what a scroll, pinch, wheel or grab means; which chunks, detail and palette are current |
 | `chunks.rs` | the page as chunks, one for each of the generator's `Piece`s: their ground, which touch a rectangle, the order to draw them |
 | `plan.rs` | from two lists of fingerprints, which pieces to draw and which chunks to drop |
 | `shown_page.rs` | which chunks of the window are in, whatever order they arrive in |
 | `extent.rs` | the ground the page covers, from the map's tiles |
 | `scene.rs` | the frame as an ordered list of draws in pixels |
 | `session.rs`, `tool.rs`, `stroke.rs`, `history.rs` | what a gesture changes, the refresh bookkeeping, undo |
-| `sharpen.rs` | when the close picture is asked for, and when a shown one is stale |
-| `close_picture.rs` | where each piece's square falls in the close picture, which pieces to draw again |
+| `detail.rs` | which chunks get a sharper picture and how sharp, the memory budget, what to ask for and what to drop |
 | `palette.rs`, `palette_svg.rs` | the rows and the SVG they are drawn from |
 | `command_line.rs`, `shortcut.rs`, `page_frame.rs` | argument parsing, key shortcuts, the frame of the whole drawing (`--seams` only) |
 | `renderer.rs`, `gpu.rs`, `offscreen.rs`, `app.rs`, `workers.rs`, `pipeline.rs`, `piece_draw.rs`, `parallel.rs`, `rasterise.rs`, `seams.rs` | carry it out |
@@ -67,7 +98,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   a pause, the SVG's frame moved onto a grid and its paper cut out of the text); all of it is gone, and
   with it the half-second after a pause when half the cores drew chunks nobody asked for. 4 px/m: 6 px/m
   (what the generator writes for the whole drawing) made 1.8 times the pixels for a map that is shown at
-  one to three px/m, and the close picture draws anything closer than that.
+  one to three px/m, and the per-chunk detail draws anything closer than that.
 - **Each chunk's picture has a gutter of 16 px (4 m) of its neighbours' ground, and the quad shows only
   the inside.** Without it the GPU's smoothing at a chunk's border repeats the chunk's own last row
   instead of reading the neighbour's, a visible line when zoomed in. The piece draws everything within
@@ -97,23 +128,57 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   once, cold) and overlaps the layout, so the first load never waits for it unless the layout is
   quicker. The palette's labels wait for it too, once.
 - **The page is drawn from the pieces only; the generator's whole drawing is read for `--seams` and
-  nowhere else** (`seams.rs`, `WholePage`). It is the reference the chunks and the close picture are
+  nowhere else** (`seams.rs`, `WholePage`). It is the reference the chunks and the detail are
   measured against, not a path of the app.
 - **A chunk arrives if its piece is on the page, in any order** (`shown_page.rs`). The refresh runs one at
   a time on one thread, so the events of one edit come in order; what is out of order is the chunks of a
   refresh, which land as they finish. There is no revision per chunk any more: the old rule (an older
   revision never replaces a newer) was for two threads drawing the same chunks.
-- **The close picture is drawn from the pieces too, a piece at a time, and kept per piece**
-  (`close_picture.rs`). Each piece in view is drawn at the view's scale into the box of the picture its
-  square covers (rounded out to whole pixels, over the paper), on all cores, and the boxes are laid
-  together with no clipping: a piece holds everything within 6 m, so a pixel on the border of two is
-  complete in either. The pictures are kept for that view with the fingerprint each was drawn from, so
-  after an edit only the pieces that changed are drawn again. An edit that changes no piece in view
-  leaves the shown picture alone (`Screen::page_arrived` says whether the edit reaches the view); one that
-  does drops it when the page arrives, which is after the layout and the cut, so the view is soft only
-  for the chunks and the redraw. The worker draws the close view again itself after such an edit (the
-  window already asked for it) rather than wait for the app to ask again.
-- **Four threads of worker, not one.** The refresh and its chunks (and the close pictures, after them),
+- **Perspective is the GPU's, through the clip-space `w`; there is no depth buffer** (`camera.rs`,
+  `scene.rs`). The CPU turns a ground corner into window pixels and multiplies the clip coordinates by its
+  depth in front of the camera (which is linear in east and north, the ground being flat), so the GPU
+  interpolates the picture's coordinates perspective-correctly and the chunks need no projection matrix of
+  their own. Every corner is worked out once per ground corner, so two chunks that share an edge share its
+  pixels to the bit and there is no crack. A chunk that crosses the near plane (0.5 m in front of the
+  camera) is clipped to it before it is cut into triangles: a corner behind the camera has no pixel. The
+  ground has no height yet: `camera::ground_height()` is the one place that says so (0), and the ray, the
+  projection and the sight all ask it.
+- **The field of view is 35 degrees, vertical, fixed.** Zoom is the distance (`focal / pixels per metre at
+  the point looked at`), so the scale there is the old top view's scale and tilt 0, turn 0 is that view
+  at the same metres across. 35 is narrow enough that a tilt of 70 degrees, the most, still puts the top of
+  the screen on the ground (it meets it 7.8 distances away) so the sight never meets the horizon within the
+  limits; the far clip, at 10 distances, is there for code that goes outside them and is never active.
+  A wider field would put the horizon on screen at the most tilt (a 60 degree field does at 70); a narrower
+  one flattens the perspective that was asked for. Tilt is 0 to 70; the scale at the target stays within the top view's
+  limits (from half the fit of the whole map to 48 px/m); the target stays on the page.
+- **Anisotropic filtering 16 and mipmaps, and 4 samples a pixel.** Tilted, the ground at the top of the
+  screen is a few pixels to the metre and a texel is long and thin there; plain trilinear blurs it and
+  nearest shimmers. Looked at at tilt 60 in `--picture` frames (a close view of the trees, the contours and
+  the labels) the far ground is smooth, not blurred beyond what the distance asks. The 4 samples are for
+  the polygon edges, which a flat hexagon or a chunk's edge makes a staircase of once the camera is turned.
+- **Spots are a function of the map and one function is the rule for both** (`spots.rs`: an empty place that
+  touches a tile, found from `Place::corners`). The pale hexagons, the hexagon under the pointer and
+  `tool.rs`'s "paint only on or next to a tile" ask `spots::is_spot`, and a test holds the tool to it for
+  every spot and every place that is not one. They are computed once per revision and kept. One tile has six,
+  a hole in the map is a spot, a place two away is not. They are lighter than the paper and 88 percent
+  of a tile across, and not drawn for raise, lower, level and erase, which work on tiles.
+- **Detail is one picture per chunk at the sharpest level the view needs** (`detail.rs`), and it replaced the
+  close picture, a screen-aligned overlay that could only exist for the top view (it was a picture of the
+  screen; a tilted screen has no one scale). Base is the 512 px chunk; the detail levels are 1024, 2048 and
+  4096 px for the same 128 m (8, 16 and 32 px/m), with the same 4 m gutter in proportion (a level/32 px
+  gutter, with mips down to a 1 px one: 6, 7 and 8 levels). The level is chosen from the scale at the
+  nearest ground of the chunk (the camera's own `nearest_depth`), with a tolerance of 1.2 so that a view that
+  is a hair over 4 px/m does not ask for 1024. At rest (250 ms without a move) it asks for the missing ones,
+  nearest first, on all cores on a thread of its own (so an edit never waits for a 4096 picture), and keeps
+  each by (fingerprint, level). The budget is **1 GiB of GPU memory, mips included** (a 4096 picture is
+  101 MB, a 2048 25 MB, a 1024 6 MB); past it the pictures longest unwanted go first, and a request is cut to
+  what fits. An edit's fingerprint changes drop the pictures of the chunks it changes, and asks in flight for
+  them are forgotten; a result drawn from an older revision of the map is refused. The drawing threads hold
+  at most 640 MB of pictures at once. Mip chains are made with an exact halving of even sizes
+  (`Image::halved_evenly`, 7 times faster than the general mean, tested equal to it).
+- **A chunk is drawn from the sight, not from a rectangle.** The ground the screen shows is a quadrilateral
+  once the camera is tilted; `chunks::nearest_first` orders by it and the detail asks for the chunks it
+  touches and nothing more.- **Five threads of worker, not one.** The refresh and its chunks, the detail (on a thread of its own),
   the fonts, the palette. Each takes only the newest request: ten edits during a refresh are one refresh
   after it, and the app asks again when one finishes if the map changed. A refresh in progress is not
   abandoned for a newer edit: the session asks for one at a time. Skipping a refresh loses nothing, since
@@ -122,8 +187,8 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   kind, mark and absence one by one is where undo bugs live; a map is some hundreds of tiles.
 - **The flat hexagon of a change goes when a blueprint of that revision or a later one arrives**, not
   when "a refresh finishes": an edit made during a refresh is still shown flat after it.
-- **Painting where there is no tile is refused unless it touches one** (`tool.rs`). The neighbours are
-  found from `Place::corners`, so the app has no hex arithmetic of its own.
+- **Painting where there is no tile is refused unless it touches one** (`tool.rs`, from `spots::is_spot`). The
+  neighbours are found from `Place::corners`, so the app has no hex arithmetic of its own.
 - **A drag walks the line between two pointer reports** (`stroke.rs`), or a quick drag skips tiles.
 - **A map file that exists and does not read is an error**, not a quiet fall back to the start map, or
   Cmd+S would overwrite the person's file with something they never saw.
@@ -165,33 +230,59 @@ difference of any channel over the whole frame and within 2 px of a chunk border
 | 40 m across at a chunk corner (`256,-256,40`) | 11 (233 over 4) | 2 |
 | 12 m across at a chunk corner (`256,-256,12`) | 11 (591 over 4) | 2 |
 
-The close picture, from the pieces, against the whole drawing at the same scale (largest of 255, pixels
-over 4 of 1.1 million, largest within 2 px of a piece border): 40 m across at a corner 23, 788, 8; 12 m
-across 35, 1 853, 11; 100 m across 24, 979, 9. The chunks' own pixels against the whole drawing: at most 27
-of 255, with 5 290 of 9.95 million on-page pixels over 4 (182 within 4 px of a chunk border, 5 108 further
-in: noise, not a seam, since the border is 3 percent of the area and holds 3 percent of the differences).
-Those are the rasteriser anti-aliasing cut shapes and a whole path differently; the whole drawing has
-nothing beyond its page, so pixels off it are left out (a piece draws to 6 m past the map's frame).
+The detail, per chunk, against the whole drawing at the same scale (top view, 1024 px, `--seams --tilt 0
+--view 250,-100,152.5`): at most 23 to 35 of 255 and 488 to 1 566 pixels of 1.18 million by more than 4,
+within 12 px of a picture's edge at most 13 apart from one chunk (99). The chunks' own pixels against the
+whole drawing: at most 27 of 255, with 5 290 of 9.95 million on-page pixels over 4 (182 within 4 px of a chunk
+border, 5 108 further in: noise, not a seam, since the border is 3 percent of the area and holds 3 percent
+of the differences). Those are the rasteriser anti-aliasing cut shapes and a whole path differently; the
+whole drawing has nothing beyond its page, so pixels off it are left out.
 
-- Sharpening at rest from the pieces: 4 pieces at 1440x900, 60 m across, 127 ms (it was 0.55 to
-  0.7 s from the whole tree); 441 ms at 2880x1800; 4 pieces at 40 m across (~30 px/m) 70 ms and at 12 m
-  across (~100 px/m) 71 to 98 ms. Very close (6 m across on 2880x1800, ~400 px/m) it is 460 ms for the 4
-  pieces, and 377 ms for the one piece at 1440x900: what resvg does for one piece's shapes grows with
-  the zoom, and one piece is one core. After an edit that changes ground in
-  view the close view is soft from the page arriving (after the layout and the cut) until the redraw: the
-  changed pieces' chunks (0.04 s) and the changed pieces' close pictures (0.07 s at 40 m), about 0.11 s
-  in all at 30x26; an edit elsewhere never makes it soft. At a corner a tile changes all four pieces
-  in view, so none is kept; with a view of several pieces the unchanged ones are laid together as they
-  were (tested in `close_picture.rs`).
+Top view against the app before the camera (`--tilt 0` against the previous commit, same size and metres
+across, no spots): the whole map 1440x900: at most 1 of 255, 42 302 of 1.3 million pixels differ by 1 (rounding
+of the mip filter), none by more than 1; a close view (152.5 m across) 1440x900: 2 191 pixels differ (0.17
+percent), 595 by more than 4, at most 62 (the old close picture drew each piece at the exact scale, the
+detail is a 1024 px chunk filtered down, so the thin strokes and labels move by a fraction of a pixel); at
+2880x1800, 305 m across: 4 757 pixels (0.09 percent), 1 012 by more than 4, at most 83.
+
+Frame time with `--picture --timings`, debug build with optimised dependencies, offscreen, drawn and read
+back (the second is the same frame again, after the pipelines are made, which is what each frame of the window
+costs; the first is dominated by the setup):
+
+| tilt | size | first frame | same frame again |
+|---|---|---|---|
+| 50, whole map | 1440x900 | 15 ms | 2.2 ms |
+| 60, 70 m close, detail rested | 1440x900 | 27 ms | 1.9 ms |
+| 50, whole map | 2880x1800 | 18 ms | 4.6 ms |
+| 60, 70 m close, detail rested | 2880x1800 | 36 ms | 4.1 ms |
+
+Detail, a 70 m close view at tilt 60: 1440x900 4 chunks (2 at 2048, 2 at 4096) in 2.9 s wall on 13 threads (6.8
+s of thread time), 240 MB held; 2880x1800 4 chunks at 4096 in 2.9 s (10.8 s of thread time, so the four
+chunks are four cores of thirteen), 385 MB held of the 1 GiB. A one-tile start: 2 at 1024 and 2 at 2048 in 0.12
+s, 60 MB. These are debug builds of this crate (the workspace optimises the dependencies, not the crate), so
+resvg is optimised and the crate's own loops are not; the picture is drawn on a core a chunk, and a chunk of
+4096 is 0.5 s of one thread when nothing else is going on in the window.
+
 - One edit including the share code: under 1 ms.
 
 ## Known gaps
 
-- **Input has only been tested as logic.** Nobody has watched the window: pan direction on a trackpad,
-  the pinch's scale, the wheel's feel and chunks appearing as they land are untested by eye. The window was
-  started and ran 9 s with `--timings` and nothing on stderr but the timings; `--picture` frames of
-  the whole map and of a 60 m view were looked at and are right (the labels read, the hatching and the
-  trees are there).
+- **Input has only been tested as logic.** Nobody has watched the window since the camera: the left-drag
+  turn and tilt, the grab of the ground, the wheel's and the pinch's size and sign, the trackpad's two-finger
+  move and Option-turn, the rotate gesture's direction (winit: positive is counter-clockwise, derived to turn
+  the view the same way), the click against drag threshold and `T` are untested by hand. The window was
+  started and ran with `--timings` and nothing on stderr but the timings; `--picture` frames of the whole
+  map, a 70 m view at tilt 60, tilt 50 turned 40 degrees, a one-tile start and spots were looked at.
+- **No share code for a one-tile start.** `atrium_tiles::TileMap::shared` takes a `Start` and makes a map
+  from it, and the share code says how to make the same map; a map begun with `--blank` is not made from a
+  start, so the title shows none, and Cmd+S with `--file` is the way to keep it. A code for any map would be
+  a format for the whole map in `atrium_tiles`; none is invented here. `TileMap` has no `Default`
+  and no way to say where its tiles are (the reason `extent.rs` reads the text form).
+- **Detail at 4096 is slow in a debug build** (0.5 s of one thread a chunk, 4 chunks on 4 cores of 13): a
+  window of four close chunks takes about 3 s to settle. Drawing one chunk in bands across the idle cores
+  would make it a fraction of that; not done.
+- **The whole map at tilt 50 leaves empty paper above and below**: the fit is by width, and the map is
+  wider than tall on the screen. It could be shifted; it was left centred.
 - **The edit is the generator's.** 0.42 s of 0.45 s on 30x26 and 0.92 s of 0.97 s on 44x36 is
   `Layout::new` and `Layout::pieces()`, run again from nothing for every tile; the app's part is 30 to
   120 ms. A change that made the layout incremental would be the generator's.
@@ -199,10 +290,10 @@ nothing beyond its page, so pixels off it are left out (a piece draws to 6 m pas
   one before it (0.45 s on 30x26).
 - **The extent reads the text form of the map**, which is a parse of another crate's output; a
   `TileMap::bounds` would replace `extent.rs`.
-- **A very close view is slow to sharpen** (0.38 to 0.46 s at ~400 px/m) and soft for that long after an edit in
-  view.
+- **Detail is bounded by 4096 px a chunk** (32 px/m); closer than that the ground is a magnified picture,
+  as the top view's 48 px/m limit allows.
 - The first piece with text waits for the fonts if the layout was quicker than they are (up to 0.17 s warm;
   the cold read was 2.6 s once and was not measured again).
 - The palette is 700 logical pixels tall; a shorter window cuts the last rows.
-- There is no hover outline, no new-start command, no save as. The window title is the only place a
+- There is no new-start command, no save as. The window title is the only place a
   refusal shows.

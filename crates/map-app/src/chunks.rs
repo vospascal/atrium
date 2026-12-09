@@ -12,15 +12,17 @@
 //! and the smaller levels (down to the fifth, where the gutter is one pixel) are
 //! of the same pixels a picture in one piece would have had.
 
+#[cfg(test)]
 use std::collections::BTreeSet;
 
 use atrium_tiles::Piece;
 
 use crate::geometry::MetreRect;
+use crate::sight::Sight;
 
 /// The page is drawn at this many pixels to the metre. 6 is what the
 /// generator writes for the whole map; 4 is what its pieces are written at, and
-/// the close picture (`close_view.rs`) draws anything closer than that.
+/// the per-chunk detail (`detail.rs`) draws anything closer than that.
 pub const PIXELS_PER_METRE: f64 = 4.0;
 
 /// The side of a chunk, not counting its gutter.
@@ -31,6 +33,16 @@ pub const GUTTER: u32 = 16;
 
 /// The side of a chunk's picture.
 pub const PICTURE_PIXELS: u32 = CHUNK_PIXELS + 2 * GUTTER;
+
+/// What of a chunk's picture is the chunk (left, top, right, bottom, each from 0
+/// to 1): its gutter is not, and is only there for the GPU to read across the
+/// border of the chunk with a neighbour.
+pub const INNER_UV: [f32; 4] = [
+    GUTTER as f32 / PICTURE_PIXELS as f32,
+    GUTTER as f32 / PICTURE_PIXELS as f32,
+    (GUTTER + CHUNK_PIXELS) as f32 / PICTURE_PIXELS as f32,
+    (GUTTER + CHUNK_PIXELS) as f32 / PICTURE_PIXELS as f32,
+];
 
 /// How many levels a chunk's picture has: the gutter is 16, 8, 4, 2 and 1
 /// pixels wide in them, and below that there is no neighbour pixel left to read.
@@ -60,6 +72,7 @@ pub fn ground_with(piece: Piece, margin_pixels: u32) -> MetreRect {
 }
 
 /// The chunks that have some of the ground in them.
+#[cfg(test)]
 pub fn touching(ground: MetreRect) -> BTreeSet<Piece> {
     let first = |metres: f64| (metres / Piece::SIDE).floor() as i32;
     // a rectangle that ends on a chunk's edge has nothing in the next chunk
@@ -74,33 +87,17 @@ pub fn touching(ground: MetreRect) -> BTreeSet<Piece> {
         .collect()
 }
 
-/// Whether any of the ground of `piece` is in `area`: whether a picture of
-/// `area` shows some of what the piece draws.
-pub fn overlaps(area: MetreRect, piece: Piece) -> bool {
-    let square = ground(piece);
-    square.west < area.east
-        && square.east > area.west
-        && square.south < area.north
-        && square.north > area.south
-}
-
-/// Whether any of the `changed` pieces has ground in `area`: whether a picture
-/// of `area` made before the change is out of date.
-pub fn reaches(area: MetreRect, changed: impl IntoIterator<Item = Piece>) -> bool {
-    changed.into_iter().any(|piece| overlaps(area, piece))
-}
-
-/// The chunks in the order to draw them: those that show in `visible` first,
-/// the nearest to its middle before the rest, then the others by the same
+/// The chunks in the order to draw them: those in `sight` first, the nearest to
+/// the point it is centred on before the rest, then the others by the same
 /// distance. The picture then fills in from where the person is looking.
-pub fn nearest_first(keys: impl IntoIterator<Item = Piece>, visible: MetreRect) -> Vec<Piece> {
-    let (middle_east, middle_north) = visible.centre();
+pub fn nearest_first(keys: impl IntoIterator<Item = Piece>, sight: &Sight) -> Vec<Piece> {
+    let (middle_east, middle_north) = sight.centre();
     let mut keys: Vec<(bool, f64, Piece)> = keys
         .into_iter()
         .map(|key| {
             let (east, north) = ground(key).centre();
             let distance = (east - middle_east).hypot(north - middle_north);
-            (!overlaps(visible, key), distance, key)
+            (!sight.sees(ground(key)), distance, key)
         })
         .collect();
     keys.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
@@ -218,7 +215,7 @@ mod tests {
 
     #[test]
     fn the_chunks_shown_come_first_nearest_the_middle_of_the_view_first() {
-        let visible = rect(100.0, -128.0, 300.0, 0.0);
+        let visible = Sight::of_rect(rect(100.0, -128.0, 300.0, 0.0));
         let keys = [
             key(0, 0),
             key(0, 1),
@@ -227,7 +224,7 @@ mod tests {
             key(1, 1),
             key(-1, 1),
         ];
-        let order = nearest_first(keys, visible);
+        let order = nearest_first(keys, &visible);
         // (0,1) is 128..256 east, 0..-128 north: its middle is the view's, 200, -64
         assert_eq!(order[0], key(0, 1));
         let shown = |chunk: &Piece| {
@@ -241,13 +238,13 @@ mod tests {
 
     #[test]
     fn the_order_is_the_same_for_the_same_chunks_in_any_order() {
-        let visible = rect(0.0, -128.0, 128.0, 0.0);
+        let visible = Sight::of_rect(rect(0.0, -128.0, 128.0, 0.0));
         let keys = [key(0, 0), key(0, 1), key(1, 0), key(1, 1)];
         let mut reversed = keys;
         reversed.reverse();
         assert_eq!(
-            nearest_first(keys, visible),
-            nearest_first(reversed, visible)
+            nearest_first(keys, &visible),
+            nearest_first(reversed, &visible)
         );
     }
 

@@ -10,14 +10,14 @@ use std::collections::BTreeMap;
 use atrium_tiles::Piece;
 
 use crate::chunks::nearest_first;
-use crate::geometry::MetreRect;
+use crate::sight::Sight;
 
 /// The fingerprint of every piece the drawing has.
 pub type Fingerprints = BTreeMap<Piece, u64>;
 
 #[derive(Debug, PartialEq)]
 pub struct Plan {
-    /// To draw, those in `visible` first and then the nearest to its middle.
+    /// To draw, those in sight first and then the nearest to its middle.
     pub draw: Vec<Piece>,
     /// Shown, and no longer in the drawing.
     pub dropped: Vec<Piece>,
@@ -25,7 +25,7 @@ pub struct Plan {
 
 /// `shown` is what has been drawn and handed to the window, `now` the drawing
 /// of the map as it is.
-pub fn plan(shown: &Fingerprints, now: &Fingerprints, visible: MetreRect) -> Plan {
+pub fn plan(shown: &Fingerprints, now: &Fingerprints, visible: &Sight) -> Plan {
     let wanted = now
         .iter()
         .filter(|(piece, fingerprint)| shown.get(piece) != Some(fingerprint))
@@ -59,20 +59,20 @@ mod tests {
             .collect()
     }
 
-    fn everywhere() -> MetreRect {
-        MetreRect {
+    fn everywhere() -> Sight {
+        Sight::of_rect(crate::geometry::MetreRect {
             west: -1000.0,
             south: -2000.0,
             east: 2000.0,
             north: 1000.0,
-        }
+        })
     }
 
     #[test]
     fn nothing_changed_draws_and_drops_nothing() {
         let shown = page();
         assert_eq!(
-            plan(&shown, &page(), everywhere()),
+            plan(&shown, &page(), &everywhere()),
             Plan {
                 draw: vec![],
                 dropped: vec![]
@@ -86,7 +86,7 @@ mod tests {
         let mut now = page();
         now.insert(piece(1, 2), 9999);
         now.insert(piece(2, 0), 8888);
-        let plan = plan(&shown, &now, everywhere());
+        let plan = plan(&shown, &now, &everywhere());
         let mut draw = plan.draw.clone();
         draw.sort();
         assert_eq!(draw, [piece(1, 2), piece(2, 0)]);
@@ -113,7 +113,7 @@ mod tests {
                     now.insert(piece(row, column), fingerprint);
                 }
             }
-            let plan = plan(&shown, &now, everywhere());
+            let plan = plan(&shown, &now, &everywhere());
             assert!(plan.dropped.is_empty(), "{side}");
             assert_eq!(plan.draw.len(), now.len() - shown.len(), "{side}");
             assert!(
@@ -131,7 +131,7 @@ mod tests {
             .filter(|(piece, _)| piece.column() < 3 && piece.row() > 0)
             .map(|(piece, fingerprint)| (*piece, *fingerprint))
             .collect();
-        let plan = plan(&shown, &now, everywhere());
+        let plan = plan(&shown, &now, &everywhere());
         assert!(plan.draw.is_empty());
         assert_eq!(plan.dropped.len(), shown.len() - now.len());
         assert!(plan
@@ -146,7 +146,7 @@ mod tests {
         let mut now = page();
         now.remove(&piece(0, 0));
         now.insert(piece(2, 3), 1);
-        let plan = plan(&shown, &now, everywhere());
+        let plan = plan(&shown, &now, &everywhere());
         assert_eq!(plan.draw, [piece(2, 3)]);
         assert_eq!(plan.dropped, [piece(0, 0)]);
     }
@@ -155,8 +155,8 @@ mod tests {
     fn with_nothing_shown_every_piece_is_drawn_and_those_in_view_come_first() {
         let now = page();
         // the view is on the piece at row 1, column 3
-        let visible = ground(piece(1, 3));
-        let plan = plan(&Fingerprints::new(), &now, visible);
+        let visible = Sight::of_rect(ground(piece(1, 3)));
+        let plan = plan(&Fingerprints::new(), &now, &visible);
         assert_eq!(plan.draw.len(), now.len());
         assert!(plan.dropped.is_empty());
         assert_eq!(plan.draw[0], piece(1, 3));
@@ -169,8 +169,8 @@ mod tests {
 
     #[test]
     fn the_order_does_not_depend_on_how_the_fingerprints_were_collected() {
-        let one = plan(&Fingerprints::new(), &page(), everywhere());
+        let one = plan(&Fingerprints::new(), &page(), &everywhere());
         let reversed: Fingerprints = page().into_iter().rev().collect();
-        assert_eq!(one, plan(&Fingerprints::new(), &reversed, everywhere()));
+        assert_eq!(one, plan(&Fingerprints::new(), &reversed, &everywhere()));
     }
 }

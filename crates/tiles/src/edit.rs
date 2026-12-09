@@ -47,7 +47,9 @@ impl TileMap {
     /// (`Some(Lift::Lowered)`) or level again (`None`).
     ///
     /// Refused where there is no tile, and for open water, a pond and a water
-    /// line, which cannot be raised or lowered.
+    /// line, which cannot be raised or lowered. Lowering is also refused for a
+    /// tile that touches water of any kind: a hollow there has nothing to hold
+    /// the water back and would fill.
     pub fn marked(&self, place: Place, lift: Option<Lift>) -> Result<TileMap, TilesError> {
         let tile = self.tile_at(place.hex()).ok_or_else(|| no_tile(place))?;
         if lift.is_some() {
@@ -55,6 +57,28 @@ impl TileMap {
                 return Err(TilesError::new(format!(
                     "{} is {water}, which cannot be raised or lowered",
                     tile.kind.name()
+                )));
+            }
+        }
+        if lift == Some(Lift::Lowered) {
+            let beside = place
+                .hex()
+                .neighbours()
+                .into_iter()
+                .filter_map(|hex| self.tile_at(hex))
+                .find(|neighbour| Lift::refused_on(neighbour.kind).is_some());
+            if let Some(neighbour) = beside {
+                // There is one sea and many lakes.
+                let article = if neighbour.kind == TileKind::Sea {
+                    "the"
+                } else {
+                    "a"
+                };
+                return Err(TilesError::new(format!(
+                    "this {} touches {article} {}, so a hollow here would fill with water: \
+                     land beside water cannot be lowered",
+                    tile.kind.name(),
+                    neighbour.kind.name()
                 )));
             }
         }
@@ -218,6 +242,50 @@ mod tests {
             // And the text of it reads back, which a marked water tile would not.
             assert_eq!(map(&wet.to_string()), wet);
         }
+    }
+
+    #[test]
+    fn land_that_touches_water_cannot_be_lowered_and_can_still_be_raised_and_levelled() {
+        // The lake is at row 0, column 2; a ditch at row 2, column 0; the heath touches neither.
+        let before = map("pa pa la pa\n pa he pa pa\ndi pa pa pa\n pa pa pa pa\n");
+        let by_the_lake = Place::new(0, 1);
+        let refusal = before.marked(by_the_lake, Some(Lift::Lowered)).unwrap_err();
+        assert_eq!(
+            refusal.to_string(),
+            "this pasture touches a lake, so a hollow here would fill with water: \
+             land beside water cannot be lowered"
+        );
+        // A water line fills a hollow as open water does.
+        let by_the_ditch = Place::new(3, 0);
+        assert!(before
+            .marked(by_the_ditch, Some(Lift::Lowered))
+            .unwrap_err()
+            .to_string()
+            .contains("touches a ditch"));
+        // Raising and levelling beside water are as anywhere.
+        let raised = before.marked(by_the_lake, Some(Lift::Raised)).unwrap();
+        assert_eq!(raised.lift(by_the_lake), Some(Lift::Raised));
+        assert_eq!(raised.marked(by_the_lake, None).unwrap(), before);
+        // Away from water a tile is lowered as before.
+        let away = Place::new(3, 2);
+        let lowered = before.marked(away, Some(Lift::Lowered)).unwrap();
+        assert_eq!(lowered.lift(away), Some(Lift::Lowered));
+        assert!(map("se sa sa\n sa sa sa\n")
+            .marked(Place::new(0, 1), Some(Lift::Lowered))
+            .unwrap_err()
+            .to_string()
+            .starts_with("this sand touches the sea,"));
+        // A map that has a hollow beside water already (a start map's dune slack) keeps it and
+        // reads back: the rule is for the hand, not for what a map may hold.
+        let slack = map("se sa- sa\n sa sa sa\n");
+        assert_eq!(slack.lift(Place::new(0, 1)), Some(Lift::Lowered));
+        assert_eq!(
+            slack
+                .marked(Place::new(0, 1), None)
+                .unwrap()
+                .lift(Place::new(0, 1)),
+            None
+        );
     }
 
     #[test]

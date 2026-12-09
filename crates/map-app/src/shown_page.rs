@@ -41,6 +41,11 @@ impl ShownPage {
         self.chunks.iter().copied().collect()
     }
 
+    /// Whether the chunk of the piece is in.
+    pub fn has_chunk(&self, piece: Piece) -> bool {
+        self.chunks.contains(&piece)
+    }
+
     /// The page of the map of `revision`: it covers `extent` and its drawing has
     /// `pieces`. A page older than the one held does not count. Otherwise the
     /// chunks of pieces the drawing no longer has are forgotten, and this lists

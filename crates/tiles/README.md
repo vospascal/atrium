@@ -503,6 +503,13 @@ has a palette for a key, and the legend's column lies west of the map, where a m
 - **A painted tile keeps its mark when the new kind can carry one.** The mark is the ground's height and the kind is
   what covers it: a raised heath painted wood is a wooded hill. Painted to water it is level, because water cannot be
   marked and the text of the map would not read back.
+- **A tile that touches water cannot be lowered by hand** (Pascal, 2026-12-09: "only allow them on spots that dont get
+  filled with water, at least for now"). A hollow beside a lake, the sea, a pond or a water line has nothing to hold
+  the water back. `marked` refuses it and says which water the tile touches; raising and levelling there are as
+  anywhere. It is a rule for the hand and not for the map: the text form and the start maps may hold a lowered tile
+  beside water (a dune slack by the sea is one), and in the height field a hollow never goes under water anyway
+  (`layout/height/hills.rs`). The other idea, that such a tile becomes water, is not built. The rule is here and not in
+  the app because which kinds are water is the generator's to know.
 - **Taking the mark off a tile that has none is nothing, not a refusal**, also on water: a drag with the Level tool
   across a lake should not complain.
 - **Painting does not ask whether the place touches the map, and cannot be refused.** A map need not be connected, and

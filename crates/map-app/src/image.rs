@@ -10,27 +10,6 @@ pub struct Image {
 }
 
 impl Image {
-    /// An opaque picture of one colour.
-    pub fn filled(width: u32, height: u32, colour: [u8; 3]) -> Image {
-        let pixel = [colour[0], colour[1], colour[2], 255];
-        Image {
-            width,
-            height,
-            pixels: pixel.repeat(width as usize * height as usize),
-        }
-    }
-
-    /// `part` copied into the picture with its top left at `left`, `top`; the
-    /// part must lie inside.
-    pub fn put(&mut self, part: &Image, left: u32, top: u32) {
-        assert!(left + part.width <= self.width && top + part.height <= self.height);
-        let row = part.width as usize * 4;
-        for y in 0..part.height as usize {
-            let to = ((top as usize + y) * self.width as usize + left as usize) * 4;
-            self.pixels[to..to + row].copy_from_slice(&part.pixels[y * row..(y + 1) * row]);
-        }
-    }
-
     /// The picture and its half-size pictures, the picture first, down to one
     /// pixel or until there are `most` levels. The GPU picks the level that fits
     /// the screen, so a map shown small is not drawn with pixels skipped, which
@@ -52,10 +31,42 @@ impl Image {
     fn halved(&self) -> Image {
         let width = (self.width / 2).max(1);
         let height = (self.height / 2).max(1);
+        if self.width.is_multiple_of(2) && self.height.is_multiple_of(2) {
+            return self.halved_evenly(width, height);
+        }
         let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
         for y in 0..height {
             for x in 0..width {
                 pixels.extend(self.mean_of_four(x, y));
+            }
+        }
+        Image {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    /// `halved` for a picture of even sides, which every chunk's is down to its last
+    /// levels: the same mean, a row pair at a time. A chunk's detail has 19 million
+    /// pixels at the most, and this was the larger part of drawing it.
+    fn halved_evenly(&self, width: u32, height: u32) -> Image {
+        let stride = self.width as usize * 4;
+        let mut pixels = vec![0u8; width as usize * height as usize * 4];
+        for (out_row, rows) in pixels
+            .chunks_exact_mut(width as usize * 4)
+            .zip(self.pixels.chunks_exact(stride * 2))
+        {
+            let (top, bottom) = rows.split_at(stride);
+            let pairs = top.chunks_exact(8).zip(bottom.chunks_exact(8));
+            for (out, (above, below)) in out_row.chunks_exact_mut(4).zip(pairs) {
+                for channel in 0..4 {
+                    let sum = u32::from(above[channel])
+                        + u32::from(above[channel + 4])
+                        + u32::from(below[channel])
+                        + u32::from(below[channel + 4]);
+                    out[channel] = ((sum + 2) / 4) as u8;
+                }
             }
         }
         Image {
@@ -255,15 +266,17 @@ mod tests {
     }
 
     #[test]
-    fn a_part_put_into_a_filled_picture_replaces_exactly_its_pixels() {
-        let mut image = Image::filled(5, 4, [9, 9, 9]);
-        let part = flat(2, 2, [1, 2, 3, 255]);
-        image.put(&part, 3, 1);
-        let at = |x: usize, y: usize| image.pixels[(y * 5 + x) * 4..(y * 5 + x) * 4 + 4].to_vec();
-        assert_eq!(at(3, 1), [1, 2, 3, 255]);
-        assert_eq!(at(4, 2), [1, 2, 3, 255]);
-        assert_eq!(at(2, 1), [9, 9, 9, 255]);
-        assert_eq!(at(3, 3), [9, 9, 9, 255]);
-        assert_eq!(image.cropped(3, 1, 2, 2), part);
+    fn halving_an_even_picture_is_the_mean_of_the_four_each_covers_as_the_general_way_has_it() {
+        let mut image = flat(6, 4, [0, 0, 0, 0]);
+        for (at, byte) in image.pixels.iter_mut().enumerate() {
+            *byte = ((at * 37 + at / 5) % 251) as u8;
+        }
+        let fast = image.halved_evenly(3, 2);
+        for y in 0..2 {
+            for x in 0..3 {
+                let at = (y * 3 + x) as usize * 4;
+                assert_eq!(fast.pixels[at..at + 4], image.mean_of_four(x, y), "{x},{y}");
+            }
+        }
     }
 }

@@ -1,23 +1,22 @@
 //! What the refresh thread does with a changed map: lay it out, cut its drawing
 //! into the generator's pieces, compare their fingerprints with those of the
 //! pieces already drawn (`plan.rs`), and draw only the ones that differ, handing
-//! each over as it is done. It also draws the close picture (`close_picture.rs`)
-//! from the same pieces.
+//! each over as it is done. The pieces are handed on with the page, so that the
+//! detail of the chunks in view (`detail.rs`) is drawn from them on a thread of its own.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use atrium_tiles::{Layout, Piece, Pieces, TileMap};
 
-use crate::chunks::reaches;
-use crate::close_picture::{ClosePictures, CloseTimes};
 use crate::extent::page_of;
 use crate::geometry::MetreRect;
 use crate::image::Image;
 use crate::piece_draw::draw_chunks;
 use crate::plan::{plan, Fingerprints};
-use crate::view::View;
+use crate::sight::Sight;
 
 /// How long the map took to lay out and to cut into pieces.
 #[derive(Clone, Copy)]
@@ -73,29 +72,24 @@ pub struct Laid {
     pub extent: MetreRect,
     /// Every piece the drawing has.
     pub on_page: BTreeSet<Piece>,
+    /// The pieces themselves, of the map as it is.
+    pub pieces: Arc<Pieces>,
     /// The ones that will be drawn, in the order they will be.
     pub draw: Vec<Piece>,
-    /// The ones that were shown and are no longer in the drawing.
-    pub dropped: Vec<Piece>,
     pub times: LayoutTimes,
 }
 
 struct Newest {
-    revision: u64,
-    pieces: Pieces,
-    fingerprints: Fingerprints,
+    pieces: Arc<Pieces>,
 }
 
 pub struct Pipeline {
     seed: u64,
     threads: usize,
-    /// The pieces of the newest map laid out, which the close picture draws from.
+    /// The pieces of the newest map laid out.
     newest: Option<Newest>,
     /// The fingerprint of the piece each chunk handed over was drawn from.
     produced: Fingerprints,
-    close: ClosePictures,
-    /// The view the close picture was last asked for.
-    close_view: Option<View>,
 }
 
 impl Pipeline {
@@ -105,14 +99,12 @@ impl Pipeline {
             threads,
             newest: None,
             produced: Fingerprints::new(),
-            close: ClosePictures::default(),
-            close_view: None,
         }
     }
 
     /// The pieces of the newest map laid out.
     pub fn pieces(&self) -> Option<&Pieces> {
-        self.newest.as_ref().map(|newest| &newest.pieces)
+        self.newest.as_ref().map(|newest| newest.pieces.as_ref())
     }
 
     /// The map as of now. `visible` is the ground the window shows, whose
@@ -121,9 +113,8 @@ impl Pipeline {
     /// it is drawn.
     pub fn rebuild(
         &mut self,
-        revision: u64,
         map: &TileMap,
-        visible: Option<MetreRect>,
+        visible: Option<Sight>,
         laid_out: impl FnOnce(&Laid),
         mut deliver: impl FnMut(Piece, Vec<Image>),
     ) -> Result<DrawTimes, String> {
@@ -131,20 +122,24 @@ impl Pipeline {
         let layout = Layout::new(map, self.seed);
         let layout_time = started.elapsed();
         let started = Instant::now();
-        let pieces = layout.pieces();
+        let pieces = Arc::new(layout.pieces());
         let cutting = started.elapsed();
         let fingerprints: Fingerprints = pieces.fingerprints().collect();
         let extent = page_of(map);
 
-        let plan = plan(&self.produced, &fingerprints, visible.unwrap_or(extent));
+        let plan = plan(
+            &self.produced,
+            &fingerprints,
+            &visible.unwrap_or_else(|| Sight::of_rect(extent)),
+        );
         for piece in &plan.dropped {
             self.produced.remove(piece);
         }
         laid_out(&Laid {
             extent,
             on_page: fingerprints.keys().copied().collect(),
+            pieces: Arc::clone(&pieces),
             draw: plan.draw.clone(),
-            dropped: plan.dropped,
             times: LayoutTimes {
                 layout: layout_time,
                 pieces: cutting,
@@ -176,39 +171,11 @@ impl Pipeline {
             },
         );
         times.wall = started.elapsed();
-        self.newest = Some(Newest {
-            revision,
-            pieces,
-            fingerprints,
-        });
+        self.newest = Some(Newest { pieces });
         match failure {
             Some(why) => Err(why),
             None => Ok(times),
         }
-    }
-
-    /// The close picture of `view`, from the newest pieces, and the revision of
-    /// the map they are of.
-    pub fn close_picture(
-        &mut self,
-        view: &View,
-    ) -> Result<Option<(u64, Image, CloseTimes)>, String> {
-        let Some(newest) = &self.newest else {
-            return Ok(None);
-        };
-        self.close_view = Some(*view);
-        let (image, times) =
-            self.close
-                .draw(&newest.pieces, &newest.fingerprints, view, self.threads)?;
-        Ok(Some((newest.revision, image, times)))
-    }
-
-    /// The view the last close picture was of, if the chunks `drawn` show some
-    /// of its ground: the picture is of the drawing as it was and has to be
-    /// drawn again.
-    pub fn close_view_changed_by(&self, drawn: &[Piece], dropped: &[Piece]) -> Option<View> {
-        let view = self.close_view?;
-        reaches(view.visible(), drawn.iter().chain(dropped).copied()).then_some(view)
     }
 }
 
@@ -230,15 +197,12 @@ mod tests {
         map: &TileMap,
     ) -> (Vec<Piece>, Vec<Piece>) {
         let mut drawn = Vec::new();
-        let mut dropped = Vec::new();
         let mut on_page = BTreeSet::new();
         pipeline
             .rebuild(
-                0,
                 map,
                 None,
                 |laid| {
-                    dropped = laid.dropped.clone();
                     on_page = laid.on_page.clone();
                     assert_eq!(
                         laid.draw.iter().copied().collect::<BTreeSet<_>>().len(),
@@ -251,6 +215,12 @@ mod tests {
                 },
             )
             .unwrap();
+        // the chunks the window holds of pieces the drawing no longer has go
+        let dropped: Vec<Piece> = page
+            .keys()
+            .filter(|piece| !on_page.contains(piece))
+            .copied()
+            .collect();
         for piece in &dropped {
             page.remove(piece);
         }
@@ -338,40 +308,68 @@ mod tests {
         assert_every_chunk_is_its_piece_drawn_afresh(&pipeline, &page);
     }
 
+    /// Every kind alone, and a few tiles together: the generator lays out and cuts them, and each
+    /// piece draws a chunk with something on it.
     #[test]
-    fn the_close_view_is_changed_by_a_piece_it_shows_and_by_no_other() {
+    fn a_one_tile_map_and_a_few_tile_maps_lay_out_cut_and_draw() {
+        let kinds = [
+            "pa", "me", "ha", "da", "cr", "bu", "or", "wo", "ca", "he", "bo", "sa", "ma", "la",
+            "se", "po", "st", "di", "cn", "dk", "wi",
+        ];
+        let few = [
+            "pa wo",
+            "pa wo he\n.. la pa",
+            "la la\n la la\n  pa",
+            "pa .. pa\n",
+        ];
+        let maps: Vec<String> = kinds
+            .iter()
+            .map(|kind| kind.to_string())
+            .chain(few.iter().map(|text| text.to_string()))
+            .collect();
+        for text in maps {
+            let map = TileMap::parse(&text).unwrap_or_else(|why| panic!("{text:?}: {why}"));
+            let mut pipeline = Pipeline::new(SEED, 2);
+            let mut page = Page::new();
+            let (drawn, _) = rebuild(&mut pipeline, &mut page, &map);
+            assert!(!drawn.is_empty(), "{text:?}");
+            assert_eq!(drawn.len(), page.len(), "{text:?}");
+            for levels in page.values() {
+                let side = crate::chunks::PICTURE_PIXELS;
+                assert_eq!((levels[0].width, levels[0].height), (side, side));
+                assert_eq!(levels.len(), crate::chunks::LEVELS);
+            }
+            let on_ground = page
+                .values()
+                .any(|levels| levels[0].pixels.chunks(4).any(|pixel| pixel[3] > 0));
+            assert!(on_ground, "a map of {text:?} draws something");
+            // and the page it covers is the tile or tiles and the margin
+            let extent = page_of(&map);
+            assert!(extent.width() > 12.0 && extent.height() > 12.0, "{text:?}");
+        }
+    }
+
+    /// A map that grows tile by tile from one, as a person's does: every step lays out, cuts
+    /// and draws, and what the first tile's pieces drew stays drawn the same.
+    #[test]
+    fn a_map_grown_from_one_tile_draws_at_every_step() {
+        let mut map = TileMap::parse("pa").unwrap();
         let mut pipeline = Pipeline::new(SEED, 2);
         let mut page = Page::new();
-        rebuild(&mut pipeline, &mut page, started_map());
-        assert!(pipeline
-            .close_view_changed_by(&[Piece::new(0, 0)], &[])
-            .is_none());
-        let area = crate::geometry::PixelRect {
-            left: 0.0,
-            top: 0.0,
-            width: 640.0,
-            height: 480.0,
-        };
-        let page_rect = MetreRect {
-            west: -100.0,
-            south: -600.0,
-            east: 700.0,
-            north: 100.0,
-        };
-        let view = View::centred(page_rect, area, 64.0, -64.0, 80.0);
-        let (revision, _, times) = pipeline.close_picture(&view).unwrap().unwrap();
-        assert_eq!(revision, 0);
-        assert!(times.drawn > 0);
-        assert_eq!(
-            pipeline.close_view_changed_by(&[Piece::new(0, 0)], &[]),
-            Some(view)
-        );
-        assert_eq!(
-            pipeline.close_view_changed_by(&[], &[Piece::new(0, 0)]),
-            Some(view)
-        );
-        assert!(pipeline
-            .close_view_changed_by(&[Piece::new(3, 3)], &[])
-            .is_none());
+        rebuild(&mut pipeline, &mut page, &map);
+        for place in crate::spots::of(&map).into_iter().collect::<Vec<_>>() {
+            map = map.painted(place, TileKind::Wood);
+            rebuild(&mut pipeline, &mut page, &map);
+            assert_every_chunk_is_its_piece_drawn_afresh(&pipeline, &page);
+        }
+        for place in crate::spots::of(&map)
+            .into_iter()
+            .take(4)
+            .collect::<Vec<_>>()
+        {
+            map = map.painted(place, TileKind::Heath);
+            rebuild(&mut pipeline, &mut page, &map);
+        }
+        assert!(crate::extent::tiles(&map).len() > 10);
     }
 }

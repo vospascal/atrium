@@ -153,6 +153,15 @@ what is not.
    line's start, contours joined in another order, flow arrows at shares of a line's length make
    far pieces change text when a line grows (15 of 20 far pieces kept on the 30x26 start, seed 1,
    when two rows and columns are added).
+   **Perspective, 2026-12-10.** The app looks at the ground at an angle with a real camera (tilt 0
+   to 70 degrees, turn, 35 degree field of view); the pieces lie on the ground and each gets a
+   sharper picture when the camera is close. The ground is still flat: the one function that
+   gives a ground point its height returns 0, and real height and things that stand up come
+   next. Empty places that touch the map show as pale spots, and `atrium-map --blank` starts
+   from one tile. The controls are Pascal's: left drag turns, middle or right drag moves, the
+   wheel zooms about the centre; a left click places. Open: a share code for a map that did not
+   come from a start map, and more than one level of raising.
+
 4. **The first shader on top: water.** The app's water shader draws over the SVG where the water
    mask is. What it needs from the generator is pulled out by this step and no earlier: the mask
    and which way the water flows (direction and speed are already recorded). A key hides the

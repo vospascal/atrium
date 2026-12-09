@@ -15,8 +15,8 @@ use crate::geometry::MetreRect;
 /// The ground the generator draws round the tiles of the map, in metres.
 const MARGIN: f64 = 6.0;
 
-/// The ground the page of `map` covers: its tiles and the margin round them.
-pub fn page_of(map: &TileMap) -> MetreRect {
+/// Every place of the map that has a tile.
+pub fn tiles(map: &TileMap) -> Vec<Place> {
     let text = map.to_string();
     let mut lines = text.lines().peekable();
     let (mut first_row, mut first_column) = (0, 0);
@@ -30,24 +30,34 @@ pub fn page_of(map: &TileMap) -> MetreRect {
             lines.next();
         }
     }
+    let mut places = Vec::new();
+    for (row, line) in lines.enumerate() {
+        for (column, token) in line.split_whitespace().enumerate() {
+            if token != ".." {
+                places.push(Place::new(
+                    first_row + row as i32,
+                    first_column + column as i32,
+                ));
+            }
+        }
+    }
+    places
+}
+
+/// The ground the page of `map` covers: its tiles and the margin round them.
+pub fn page_of(map: &TileMap) -> MetreRect {
     let mut page = MetreRect {
         west: f64::INFINITY,
         south: f64::INFINITY,
         east: f64::NEG_INFINITY,
         north: f64::NEG_INFINITY,
     };
-    for (row, line) in lines.enumerate() {
-        for (column, token) in line.split_whitespace().enumerate() {
-            if token == ".." {
-                continue;
-            }
-            let place = Place::new(first_row + row as i32, first_column + column as i32);
-            for (east, north) in place.corners() {
-                page.west = page.west.min(east);
-                page.east = page.east.max(east);
-                page.south = page.south.min(north);
-                page.north = page.north.max(north);
-            }
+    for place in tiles(map) {
+        for (east, north) in place.corners() {
+            page.west = page.west.min(east);
+            page.east = page.east.max(east);
+            page.south = page.south.min(north);
+            page.north = page.north.max(north);
         }
     }
     if page.west > page.east {

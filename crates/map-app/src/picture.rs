@@ -1,14 +1,18 @@
 //! `--picture`: one frame drawn offscreen with the window's drawing code and
 //! written as a PNG, so the app can be looked at without a screen.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use atrium_tiles::{Piece, TileMap};
+use atrium_tiles::TileMap;
 
+use crate::camera::TILTED_DEGREES;
 use crate::command_line::{MapSource, PictureRequest};
+use crate::detail::{Next, REST};
 use crate::gpu::Gpu;
 use crate::image::Image;
 use crate::map_file;
@@ -19,16 +23,9 @@ use crate::pipeline::Pipeline;
 use crate::rasterise;
 use crate::renderer::{Renderer, PICTURE_FORMAT};
 use crate::scene::Slot;
-use crate::screen::Screen;
-use crate::seams::{self, Pictures};
+use crate::screen::{Opening, Screen};
+use crate::seams::{self, Details, Pictures};
 use crate::session::Session;
-use crate::sharpen::{Next, REST};
-
-/// The pieces a refresh drew again and dropped.
-struct Changed {
-    drawn: Vec<Piece>,
-    dropped: Vec<Piece>,
-}
 
 struct State {
     session: Session,
@@ -36,6 +33,7 @@ struct State {
     renderer: Renderer,
     pipeline: Pipeline,
     pictures: Pictures,
+    details: Details,
     /// The map the page shown is of.
     map: Option<TileMap>,
     seed: u64,
@@ -51,7 +49,12 @@ pub fn run(
     let map = map_file::load(source)?;
     let gpu = Gpu::new(&wgpu::Instance::default(), None)?;
     let mut state = State {
-        session: Session::new(source.start, source.seed, map, request.choice),
+        session: Session::new(
+            source.blank.is_none().then_some(source.start),
+            source.seed,
+            map,
+            request.choice,
+        ),
         screen: Screen::new(
             f64::from(request.width),
             f64::from(request.height),
@@ -60,11 +63,15 @@ pub fn run(
         renderer: Renderer::new(gpu, PICTURE_FORMAT),
         pipeline: Pipeline::new(source.seed, threads),
         pictures: Pictures::new(),
+        details: Details::new(),
         map: None,
         seed: source.seed,
         threads,
     };
 
+    state
+        .screen
+        .open_with(Opening::for_source(source, request.tilt, request.turn));
     if timings {
         eprintln!("fonts read in {:?}", rasterise::load_fonts());
     }
@@ -73,15 +80,14 @@ pub fn run(
         // a close view that has rested before the edit, as in the window: the edit then
         // draws again only what it changed of it
         if let Some(view) = &request.view {
-            state
-                .screen
-                .look_at(view.east, view.north, view.metres_across);
-            sharpen_if_wanted(
-                &mut state.pipeline,
-                &mut state.screen,
-                &mut state.renderer,
-                timings,
-            )?;
+            state.screen.look_at(
+                view.east,
+                view.north,
+                view.metres_across,
+                request.tilt.unwrap_or(TILTED_DEGREES),
+                request.turn.unwrap_or(0.0),
+            );
+            settle_detail(&mut state, timings)?;
         }
     }
 
@@ -97,43 +103,25 @@ pub fn run(
     }
     state.session.choose(request.choice);
     if !request.unrefreshed {
-        if let Some(changed) = refresh(&mut state, request.patched, timings)? {
-            // what the window's thread does after an edit: the close view is drawn again if the edit
-            // changed ground in it
-            if let Some(view) = state
-                .pipeline
-                .close_view_changed_by(&changed.drawn, &changed.dropped)
-            {
-                let started = Instant::now();
-                if let Some((revision, image, times)) = state.pipeline.close_picture(&view)? {
-                    if timings {
-                        eprintln!(
-                            "sharpen after the edit: {} pieces drawn, {} kept, {:?} (the close view was soft for the layout, the pieces and the chunks before this, {:?} in all after the edit's pieces were known)",
-                            times.drawn,
-                            times.reused,
-                            times.wall,
-                            started.elapsed()
-                        );
-                    }
-                    state.renderer.set_image(Slot::Sharp, &[image]);
-                    state.screen.sharpened(revision, &view);
-                }
-            }
+        let refreshed = refresh(&mut state, request.patched, timings)?;
+        // what the window does after an edit: the detail of the ground the edit changed
+        // was let go with the chunks and is drawn again, the rest is as it was
+        if refreshed && request.patched && request.view.is_some() {
+            settle_detail(&mut state, timings)?;
         }
     }
 
     if let Some(view) = &request.view {
-        state
-            .screen
-            .look_at(view.east, view.north, view.metres_across);
+        state.screen.look_at(
+            view.east,
+            view.north,
+            view.metres_across,
+            request.tilt.unwrap_or(TILTED_DEGREES),
+            request.turn.unwrap_or(0.0),
+        );
     }
     if !request.seams {
-        sharpen_if_wanted(
-            &mut state.pipeline,
-            &mut state.screen,
-            &mut state.renderer,
-            timings,
-        )?;
+        settle_detail(&mut state, timings)?;
     }
 
     let palette = rasterise::draw_svg(
@@ -145,22 +133,43 @@ pub fn run(
 
     let started = Instant::now();
     let flat_hexes = state.session.flat_hexes();
+    // the chunks and the page in one piece are compared without anything over them
+    let spot_hexes = if request.seams {
+        Vec::new()
+    } else {
+        state.session.spot_hexes(request.pointer)
+    };
     let image = offscreen::draw_to_image(
         &mut state.renderer,
         request.width,
         request.height,
-        &state.screen.draws(&flat_hexes, None),
+        &state.screen.draws(&flat_hexes, &spot_hexes, None),
     )?;
     if timings {
         eprintln!("frame, drawn and read back: {:?}", started.elapsed());
+        // the first frame has the GPU's pipelines to set up; a second is what each frame of the window costs
+        let again = Instant::now();
+        offscreen::draw_to_image(
+            &mut state.renderer,
+            request.width,
+            request.height,
+            &state.screen.draws(&flat_hexes, &spot_hexes, None),
+        )?;
+        eprintln!(
+            "the same frame again, drawn and read back: {:?}",
+            again.elapsed()
+        );
     }
     if request.seams {
+        // the detail is compared with the whole drawing, so it is drawn only now: the frame above
+        // is of the chunks, as the page in one piece it is compared with is
+        settle_detail(&mut state, timings)?;
         let map = state.map.as_ref().ok_or("--seams has no page")?;
         seams::report(seams::Inputs {
             renderer: &mut state.renderer,
             screen: &mut state.screen,
-            pipeline: &mut state.pipeline,
             pictures: &state.pictures,
+            details: &state.details,
             map,
             seed: state.seed,
             chunked: &image,
@@ -173,9 +182,9 @@ pub fn run(
 
 /// Lays the map out as it is and shows the page, if the session wants one: the
 /// pieces whose fingerprint changed when `allow_patch`, otherwise all of them.
-fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<Option<Changed>, String> {
+fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<bool, String> {
     let Some(refresh) = state.session.next_refresh() else {
-        return Ok(None);
+        return Ok(false);
     };
     if !allow_patch {
         // a pipeline that has drawn nothing draws every piece
@@ -185,7 +194,6 @@ fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<Option
     let mut laid = None;
     let mut arrived = Vec::new();
     let times = state.pipeline.rebuild(
-        revision,
         &refresh.map,
         state.screen.visible(),
         |page| laid = Some(page.clone()),
@@ -205,10 +213,10 @@ fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<Option
         state.renderer.remove_chunk(piece);
         state.pictures.remove(&piece);
     }
-    let changed = Changed {
-        drawn: laid.draw,
-        dropped: change.dropped.clone(),
-    };
+    for piece in &change.detail_dropped {
+        state.renderer.remove_detail(*piece);
+        state.details.remove(piece);
+    }
     let drawn = arrived.len();
     for (piece, levels) in arrived {
         if state.screen.chunk_arrived(piece) {
@@ -234,7 +242,7 @@ fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<Option
     if allow_patch {
         compare_with_fresh_pieces(&state.pipeline, &state.pictures, drawn)?;
     }
-    Ok(Some(changed))
+    Ok(true)
 }
 
 /// Every chunk the page has against its piece drawn afresh: whatever the edits
@@ -263,28 +271,73 @@ fn compare_with_fresh_pieces(
     Ok(())
 }
 
-fn sharpen_if_wanted(
-    pipeline: &mut Pipeline,
-    screen: &mut Screen,
-    renderer: &mut Renderer,
-    timings: bool,
-) -> Result<(), String> {
-    // the view has been as it is for as long as the app waits before it sharpens
-    screen.poll_sharpening(Duration::ZERO);
-    let Next::Ask(view) = screen.poll_sharpening(REST) else {
+/// Draws the detail the camera wants, as the window does once the camera has rested, but on
+/// the calling thread's wait: every picture is drawn and given to the renderer before this returns.
+fn settle_detail(state: &mut State, timings: bool) -> Result<(), String> {
+    // the camera has been as it is for as long as the app waits before it asks
+    state.screen.poll_detail(Duration::ZERO);
+    let Next::Ask(wanted) = state.screen.poll_detail(REST) else {
         return Ok(());
     };
-    let Some((revision, image, times)) = pipeline.close_picture(&view)? else {
+    let (Some(revision), Some(pieces)) = (state.screen.revision(), state.pipeline.pieces()) else {
         return Ok(());
     };
+    let started = Instant::now();
+    let mut failure = None;
+    let (mut drawn, mut uploaded, mut thread_time) = (0, Duration::ZERO, Duration::ZERO);
+    let mut by_level: BTreeMap<u32, usize> = BTreeMap::new();
+    piece_draw::draw_details(
+        pieces,
+        &wanted,
+        state.threads,
+        &AtomicBool::new(false),
+        |want, result| match result {
+            Ok(chunk) => {
+                thread_time += chunk.reading + chunk.drawing;
+                let Some(let_go) = state
+                    .screen
+                    .detail_arrived(revision, want.piece, want.level)
+                else {
+                    return;
+                };
+                let uploading = Instant::now();
+                state.renderer.set_detail(want.piece, &chunk.levels);
+                uploaded += uploading.elapsed();
+                for piece in let_go {
+                    state.renderer.remove_detail(piece);
+                    state.details.remove(&piece);
+                }
+                let first = chunk
+                    .levels
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| unreachable!("a picture has levels"));
+                state.details.insert(want.piece, (want.level, first));
+                drawn += 1;
+                *by_level.entry(want.level).or_default() += 1;
+            }
+            Err(why) => {
+                failure.get_or_insert(why);
+            }
+        },
+    );
+    if let Some(why) = failure {
+        return Err(why);
+    }
     if timings {
+        let levels: Vec<String> = by_level
+            .iter()
+            .map(|(level, count)| format!("{count} at {level}"))
+            .collect();
         eprintln!(
-            "sharpen: {} pieces drawn, {} kept, {:?}",
-            times.drawn, times.reused, times.wall
+            "detail: {drawn} pictures ({}) in {:?} on {} threads (thread time {thread_time:?}, upload {uploaded:?}); held {} MB of the {} MB budget",
+            levels.join(", "),
+            started.elapsed(),
+            state.threads,
+            state.screen.detail_bytes() >> 20,
+            crate::detail::BUDGET_BYTES >> 20
         );
     }
-    renderer.set_image(Slot::Sharp, &[image]);
-    screen.sharpened(revision, &view);
     Ok(())
 }
 

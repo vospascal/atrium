@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use atrium_tiles::{Piece, Pieces};
 
 use crate::chunks::{ground, ground_with, GUTTER, LEVELS, PICTURE_PIXELS, PIXELS_PER_METRE};
+use crate::detail::{self, Want};
 use crate::geometry::MetreRect;
 use crate::image::Image;
 use crate::parallel::in_finishing_order;
@@ -71,6 +72,24 @@ pub fn chunk_picture(tree: &Tree, piece: Piece) -> Result<Image, String> {
     )
 }
 
+/// The picture of a chunk's detail (`detail.rs`): the same ground as the
+/// chunk's picture, the gutter 4 m, at the level's own scale.
+pub fn detail_picture(tree: &Tree, piece: Piece, level: u32) -> Result<Image, String> {
+    let side = detail::picture_pixels(level);
+    rasterise::draw(
+        tree,
+        transform(
+            rasterise::size(tree).0,
+            piece,
+            ground_with(piece, GUTTER),
+            detail::pixels_per_metre(level),
+        ),
+        side,
+        side,
+        None,
+    )
+}
+
 /// A chunk's picture and its levels, and what they cost.
 pub struct DrawnChunk {
     pub levels: Vec<Image>,
@@ -88,6 +107,49 @@ pub fn draw_chunk(pieces: &Pieces, piece: Piece) -> Result<DrawnChunk, String> {
         reading,
         drawing: started.elapsed(),
     })
+}
+
+/// The memory the pictures being drawn side by side may take, so that a view
+/// that wants many of the largest does not draw them all at once.
+const IN_FLIGHT_BYTES: u64 = 640 << 20;
+
+/// Draws the pictures of `wanted` (`detail.rs`) on `threads` threads, fewer if
+/// they are large, starting them in the order given, and hands each over as it
+/// is done. Once `stop` is set no more are started.
+pub fn draw_details(
+    pieces: &Pieces,
+    wanted: &[Want],
+    threads: usize,
+    stop: &AtomicBool,
+    mut deliver: impl FnMut(Want, Result<DrawnChunk, String>),
+) {
+    let heaviest = wanted
+        .iter()
+        .map(|want| detail::bytes(want.level))
+        .max()
+        .unwrap_or(1);
+    let threads = threads.min(
+        usize::try_from(IN_FLIGHT_BYTES / heaviest)
+            .unwrap_or(1)
+            .max(1),
+    );
+    in_finishing_order(
+        wanted,
+        threads,
+        stop,
+        |want| -> Result<DrawnChunk, String> {
+            let (tree, reading) = read(pieces, want.piece)?;
+            let started = Instant::now();
+            let levels = detail_picture(&tree, want.piece, want.level)?
+                .with_levels(detail::mip_levels(want.level));
+            Ok(DrawnChunk {
+                levels,
+                reading,
+                drawing: started.elapsed(),
+            })
+        },
+        |want, drawn| deliver(*want, drawn),
+    );
 }
 
 /// Draws the chunks of `wanted` on `threads` threads, starting them in the
