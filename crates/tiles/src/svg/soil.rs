@@ -20,8 +20,8 @@ use crate::kinds::{rules, Role};
 use crate::point::Point;
 
 use super::drawing::Drawing;
-use super::format::path_data;
 use super::palette::{BELOW_LOWEST, SOIL, SOIL_DEEP, WATER_FILL};
+use super::sheet::{Group, Paint, Part, PathShape, Shape};
 
 /// How far apart the heights of an edge are sampled, in metres.
 const SAMPLE_SPACING: f64 = 2.0;
@@ -49,9 +49,9 @@ struct Sample {
 /// A point on the bed of a stretch of water and the colour of the water.
 type BedPoint = (Point, f64, &'static str);
 
-pub(super) fn soil_sides(drawing: &Drawing) -> String {
+pub(super) fn soil_sides(drawing: &Drawing) -> Option<Group> {
     if !drawing.view.shows_height() {
-        return String::new();
+        return None;
     }
     let layout = drawing.layout;
     let present: BTreeSet<Hex> = layout.hexes.iter().map(|(hex, _)| *hex).collect();
@@ -87,13 +87,15 @@ pub(super) fn soil_sides(drawing: &Drawing) -> String {
     });
     let lowest = layout.relief().lowest;
     let base = lowest - BELOW_LOWEST;
-    faces
-        .iter()
-        .map(|face| draw(drawing, face, base, lowest))
-        .collect()
+    Group::bare(
+        faces
+            .iter()
+            .flat_map(|face| draw(drawing, face, base, lowest))
+            .collect(),
+    )
 }
 
-fn draw(drawing: &Drawing, face: &Face, base: f64, lowest: f64) -> String {
+fn draw(drawing: &Drawing, face: &Face, base: f64, lowest: f64) -> Vec<Shape> {
     let surface = &drawing.layout.surface;
     let count = ((face.from.distance(face.to) / SAMPLE_SPACING).ceil() as usize).max(1);
     let samples: Vec<Sample> = (0..=count)
@@ -131,16 +133,16 @@ fn draw(drawing: &Drawing, face: &Face, base: f64, lowest: f64) -> String {
         outline
     };
 
-    let mut svg = String::new();
+    let mut shapes = Vec::new();
     // The soil, from the ground (the bed under water) down to the base, and
     // over it the lowest part, under the lowest height of the map, darker.
     let bottom = at(&|_| base);
-    svg.push_str(&fill(
-        &outline(at(&|sample| sample.height), bottom.clone()),
+    shapes.push(fill(
+        outline(at(&|sample| sample.height), bottom.clone()),
         SOIL,
     ));
-    svg.push_str(&fill(
-        &outline(at(&|sample| sample.height.min(lowest)), bottom),
+    shapes.push(fill(
+        outline(at(&|sample| sample.height.min(lowest)), bottom),
         SOIL_DEEP,
     ));
     for run in water_runs(&samples) {
@@ -152,15 +154,18 @@ fn draw(drawing: &Drawing, face: &Face, base: f64, lowest: f64) -> String {
             .iter()
             .map(|(point, _, _)| drawing.at(*point, 0.0))
             .collect();
-        svg.push_str(&fill(&outline(surface, bed), run[0].2));
+        shapes.push(fill(outline(surface, bed), run[0].2));
     }
-    svg
+    shapes
 }
 
-fn fill(outline: &[Point], colour: &str) -> String {
-    format!(
-        "<path d=\"{}\" fill=\"{colour}\" stroke=\"{colour}\" stroke-width=\"0.10\" stroke-linejoin=\"round\"/>\n",
-        path_data(outline, true)
+fn fill(outline: Vec<Point>, colour: &str) -> Shape {
+    PathShape::shape(
+        format!(
+            "fill=\"{colour}\" stroke=\"{colour}\" stroke-width=\"0.10\" stroke-linejoin=\"round\""
+        ),
+        Paint::Filled,
+        vec![Part::line(outline, true)],
     )
 }
 

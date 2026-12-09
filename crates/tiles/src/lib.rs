@@ -3,8 +3,9 @@
 //! outlines, what stands on the border where two kinds meet, lines of water,
 //! raised ground and planted lanes that run through the tiles, tidal creeks in marshes, one
 //! walking path with bridges and gates, and trees, pools and reeds, and a height
-//! over all of it. The layout is drawn as a vector outline, from above or tilted,
-//! and made into a 3D model, written as a glTF binary (`Layout::glb`).
+//! over all of it. The layout is drawn as a vector outline, from above or tilted (from
+//! above also as pieces of ground, `Layout::pieces`), and made into a 3D model, written
+//! as a glTF binary (`Layout::glb`).
 //!
 //! No audio, no engine type, no Blender (the file opens in it, the crate does not know
 //! it) and no dependency. A layout is a pure function of a map
@@ -13,6 +14,7 @@
 
 mod api;
 mod arrange;
+mod edit;
 #[cfg(test)]
 mod fixtures;
 mod glb;
@@ -22,6 +24,9 @@ mod layout;
 mod lift;
 mod meet;
 mod model;
+mod parallel;
+mod piece;
+mod place;
 mod point;
 mod random;
 mod share;
@@ -31,8 +36,11 @@ mod svg;
 pub use api::{PatchSize, Picks, TileMap};
 pub use kinds::TileKind;
 pub use layout::Layout;
+pub use lift::Lift;
+pub use piece::Piece;
+pub use place::Place;
 pub use start::Start;
-pub use svg::View;
+pub use svg::{Pieces, View};
 
 use std::fmt;
 

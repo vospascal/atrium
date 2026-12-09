@@ -3,8 +3,9 @@
 
 use super::shores::*;
 use super::*;
-use crate::fixtures::{in_parallel, laid_out_by, started_layouts};
+use crate::fixtures::{laid_out_by, started_layouts};
 use crate::kinds::{rules, Role};
+use crate::parallel::in_parallel;
 
 const SEEDS: std::ops::RangeInclusive<u64> = 1..=4;
 

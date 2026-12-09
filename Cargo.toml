@@ -5,6 +5,7 @@ members = [
     "crates/analysis",
     "crates/cli",
     "crates/core",
+    "crates/map-app",
     "crates/recipe",
     "crates/session",
     "crates/stream",

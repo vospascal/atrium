@@ -55,10 +55,13 @@ let glb: Vec<u8> = layout.glb();   // the same layout as a 3D model, glTF binary
 One line per row, the top row north, one token per column, separated by white space. A token is the
 **two-character code** of a kind, or `..` for no tile (one `.` alone is an error). Odd rows sit half
 a hex to the right ("odd-r"). Blank lines and lines starting with `#` are skipped and do not count
-as rows. A map need not be connected. A map is always moved to its corner (first row 0, first
-column 0), so `TileMap::parse(&map.to_string()) == map` holds, and two maps drawn in different
-places on the grid are equal when they have the same shape, kinds and marks. The code of a kind lives in
-that kind's rules file.
+as rows. A map need not be connected. A text is moved to its corner (first row 0, first
+column 0), so two maps drawn in different places of a text are equal when they have the same shape, kinds and
+marks, unless it says where it lies: a line `at <row> <column>` before the first row gives the place of the
+first token of the first row (`at -2 -1`), and the map lies there. A map changed by hand keeps its place on the
+grid and can lie north and west of the corner ("Changing a map by hand"); it is written with that line, and a map
+in its corner is written without it, as it always was. `TileMap::parse(&map.to_string()) == map` holds for both.
+No kind has the code `at`. The code of a kind lives in that kind's rules file.
 
 A code may be followed, with no space, by a **mark**: `+` raises the tile and `-` lowers it, `he+` a
 raised heath tile and `pa-` a lowered pasture tile. Land can carry a mark, and so can a dike and a willow
@@ -467,6 +470,156 @@ and what a path needs to cross it. `src/svg/` draws. The relief (the 1 m samples
 is taken the first time the drawing or the summary asks, not when the layout is made. `src/model/` makes a layout
 into geometry and `src/glb/` writes that as glTF; both are private, `Layout::glb` is the one method they add.
 
+## Changing a map by hand
+
+`src/edit.rs` and `src/place.rs`, for a consumer that points at a map and changes it one tile at a time (the map app,
+`docs/map-creation-plan.md`). A `Place` is a row and a column of the text form and knows where it lies in metres
+(`Place::at(east, north)`, `centre`, `corners`); the axial coordinates the layout works in stay inside the crate.
+`TileMap::painted(place, kind)` changes a tile's kind or adds a tile, `marked(place, lift)` raises, lowers or levels
+it (`Lift` is the mark, public for this), `erased(place)` takes it away, and `kind(place)` and `lift(place)` read. Each
+gives a new map and leaves the old one alone, so a list of maps is an undo history. `TileKind::colour()` is the kind's
+fill, for showing a tile before the layout has drawn it. A refusal is a `TilesError` in plain words, written to be shown
+to the person as it is.
+
+**The drawing's frame is a promise** (`Layout::svg`): the `viewBox` is in metres and in the top view a point east and
+north is at `(east, -north)`. A test holds it, because a consumer that shows the drawing finds the tile under a point
+that way. `Layout::map_svg` is the same drawing without the legend, with one margin on all four sides: the map app
+has a palette for a key, and the legend's column lies west of the map, where a map that grows west would push it along.
+
+**Decisions that look wrong and are right**
+
+- **A changed map is not moved to its corner.** A map from text, a seed or picks lies in its corner (first row 0, first
+  column 0), and that used to be true of every map: `from_tiles` moved it there, which is what made two maps equal
+  wherever they were written. The first version of painting therefore refused a tile north of row 0 or west of column 0,
+  because moving the map one row down would move every tile, and the layout decides by position: one tile would redraw
+  the whole map and its share code would list every tile as changed. Pascal wanted maps to grow every way (2026-12-09),
+  so a map now has a place on the grid: a change leaves the other tiles where they are, rows and columns north and west
+  of the corner are negative, two maps are equal when they have the same tiles at the same places, and the text of a
+  map that is not in its corner starts with a line that says where it lies (`at -2 -1`, see "The text form"). Measured
+  on the 20x16 start at seed 3 with two rows added north and two columns west (`layout/tests/grown.rs`): of what stood
+  more than four tiles from the old edge, all 600 trees stand where they stood and the ground is as high to 0.2 mm; 17
+  of 22 pools and 249 of 293 clumps of reeds stayed, the others belong to a patch or a shore that reaches the old edge
+  and is a bigger patch or a longer shore now. Erasing the whole north row or west column moves nothing either.
+- **A painted tile keeps its mark when the new kind can carry one.** The mark is the ground's height and the kind is
+  what covers it: a raised heath painted wood is a wooded hill. Painted to water it is level, because water cannot be
+  marked and the text of the map would not read back.
+- **Taking the mark off a tile that has none is nothing, not a refusal**, also on water: a drag with the Level tool
+  across a lake should not complain.
+- **Painting does not ask whether the place touches the map, and cannot be refused.** A map need not be connected, and
+  a rule about what a person may reach belongs to the tool that points, not to the map. `painted` gives a map and not a
+  `Result`, since nothing is left that could fail.
+
+## Pieces of the drawing
+
+`src/piece.rs` and, in `src/svg/`, `sheet.rs`, `assemble.rs`, `whole.rs`, `cut.rs`, `margin.rs` and `pieces.rs`. The
+map app places one tile at a time. The drawing of the whole map is 4.3 MB at 30x26 tiles (780 tiles), and the app read
+and drew all of it for every change (1.7 s). `Layout::pieces()` writes the same top view as squares of ground, each an
+SVG of its own, and says for each a fingerprint, so a consumer reads and draws only the pieces whose fingerprint changed.
+
+```rust
+let pieces = layout.pieces();
+for (piece, fingerprint) in pieces.fingerprints() { /* in order: row, then column */ }
+let svg: Option<&str> = pieces.svg(Piece::new(column, row));
+```
+
+**What a piece is.** A square of ground of `Piece::SIDE` = 128 m, fixed to the world: column = floor(east / 128), row =
+floor(-north / 128), so rows run south as a `Place`'s do, and both may be negative. Its SVG has the `viewBox` of its square
+in the frame of the top view (a point east, north is at `(east, -north)`, the promise of `Layout::svg`), `width` and
+`height` 512, and nothing of the map it came from: not the map's `viewBox`, not its bounds (a test paints a tile 60 rows and 60 columns
+away, which moves the map's whole frame, and all 56 pieces are the same text). It holds no paper: no background
+rectangle, the consumer clears to the colour. It holds the definitions it uses (the patterns of the kinds drawn in it,
+the blur if something is blurred, the clip path cut to it) and every shape that reaches into its square grown by the
+margin, in the order of the whole drawing, the groups round them as they are in the whole. Fingerprints are FNV-1a over
+the text and are comparable within one run.
+
+**How it is made: the drawing as data, written whole or per piece.** Each layer in `svg/` used to format SVG text and
+`mod.rs` concatenated it; a piece would then have had to find out where things lie by reading the text back, which the
+experiment did (`docs/map-creation-plan.md`) and which is the wrong way round, since the layer knows. Now a layer returns a
+*group* (`sheet.rs`): what wraps it (nothing, clipped to the map, softened and clipped, the label group) and its shapes in
+order. A shape is a path (its attributes, how it is painted, and its parts: points, whether closed, and the data exactly as
+the whole drawing writes it, the shading's relative `h` and `v` or the absolute `M L`), a circle (centre, radius, and what
+else is said of it), or a thing placed at a point (a text, a bar of a bridge, a shadow: where it is, how far it reaches,
+its text). `whole.rs` writes the whole drawing from the list, byte for byte what it was: the existing test holds the top
+view of the three demo maps, and this change was held to the bytes by comparing, before and after, the CLI's drawings of the
+start maps 30x26 seed 1, 20x16 seed 3 and 44x36 seed 2 and of the three demo maps, and `svg` and `map_svg` in both views of
+seven maps (an oracle outside the crate). `pieces.rs` writes a piece from the same list.
+`assemble.rs` is the one place that says which layer comes after which.
+
+**The margin** (`margin.rs`, one place): half the widest stroke or three standard deviations of the blur, whichever is
+more, to the next whole metre, and a metre more: 6 m. The widest stroke is a canal's casing, 8 m and a thin outline on
+both sides; the blur is `SOFTEN`, 0.5 m, which reaches 1.5 m. A shape whose box does not touch the square grown by 6 m
+cannot colour a pixel of the square. A test reads every stroke width of the drawings of every start map and fails when one
+is wider than `widest_stroke()` knows of, so a wider stroke added anywhere makes it say that the margin must grow.
+
+**What is cut and what is kept whole** (`cut.rs`, pure geometry with its own tests). A part wholly inside the grown
+square is written as the whole drawing writes it. A part that crosses it is cut: a closed or filled one as a polygon
+(Sutherland-Hodgman, per ring, so a hole is cut like any other ring; the new sides lie in the margin, where nothing
+shows), an open unfilled line into the stretches inside it (Liang-Barsky per segment; a line that leaves and comes
+back is two stretches). Circles and placed things are in or out by their reach. A cut part keeps the way its data is
+written: the shading's strips stay relative `h` and `v`, which halved the size of a piece (170 to 104 kB on average).
+
+**Why long lines are cut.** A contour line that crosses the map, kept whole, makes every piece it passes look changed
+when a tile far away changes: 46 of 56 pieces for one tile in the experiment, 6 cut. The cut keeps what a piece shows of a
+line and nothing of the rest of it.
+
+**Why dashed lines are not cut.** A dash pattern starts at the start of the subpath, so a stretch cut out of the middle
+starts its dashes somewhere else and every dash shifts. A dashed part is therefore kept whole in every piece its box
+touches. The longest on the 30x26 start at seed 1 is 216 m in 277 points (a half-way contour), more than a piece and less
+than three; a test holds that none is over 500 m, which is the length at which this stops being cheap.
+
+**Why there is no paper.** The paper is the colour of the consumer's canvas and not a property of the ground: a piece is
+ground only, and the consumer clears to the paper colour before it lays pieces down.
+
+**Measured** (release build, 14 cores, medians of 5): 30x26 seed 1: `Layout::new` 116 ms, `map_svg` 167 ms (299 ms the first
+time, which makes the relief that is lazy), `pieces()` 172 ms (306 ms the first time): 56 pieces, mean 104 kB, largest 331 kB,
+5.8 MB in all (the whole drawing is 4.3 MB; a shape that crosses a side is in both pieces). 44x36 seed 1: 269, 379
+(635 first), 376 (660 first) ms; 108 pieces, mean 99 kB, largest 331 kB, 10.7 MB in all. `map_svg` is about 5% slower
+than before the display list (160 and 362 ms with the relief made, before), the price of holding points and text for
+every part.
+
+On the 30x26 start at seed 1, the pieces that change (of 56): paint row 13, column 15 to wood 6; add a pasture at row -1,
+column 10: 1; add a heath at row 8, column -1: 2; erase row 0, column 10: 10; erase row 13, column 15: 10 (12 before the parts
+of a path were put in order, see below). One tile painted far from the rest (row 20, column 25, wood) changes 8, and at other
+seeds 1 to 8. The tests hold ceilings with room (10, 3, 4, 16, 16).
+
+**Decisions that look wrong and are right**
+
+- **The parts of a path are written in the order of their data, not the order the layout has them in.** The parts of one
+  path are one shape to the renderer, so the order does not show, but the order the contours were traced in changes when
+  tiles are added, and a piece then differed with no line of it different. Sorting dropped "erase row 13, column 15" from
+  12 pieces to 10. It is the one place where a piece is not the whole drawing's order; a part wholly inside is still its
+  text as the whole drawing writes it.
+- **The blur of a piece is defined over the piece, in user space.** An SVG filter that says nothing of its region covers
+  the box of what it blurs, grown by a tenth: in the whole drawing that is the whole map, in a piece it is whatever strips
+  are left in it, a few metres, and the blur would stop short of the box and show a seam where the next piece begins.
+  `definition_over` gives the filter the grown square as its region. This is reasoned from the SVG specification and not
+  yet seen: the app's rasteriser is what compares a piece with the whole drawing.
+- **The shading's own piece type is called `Strip`.** It was `Piece` before there was a `Piece` that anyone may name.
+- **Texts, circles and the bars of bridges are in a piece by their reach, and never cut.** A text reaches as far as its
+  box and its halo, a bridge as far as half its diagonal; a circle as far as its radius. The margin already covers their
+  strokes.
+
+**Known gaps**
+
+- **A piece far from a change is not always the same text.** Two rows added north and two columns west of the 30x26 start
+  (seed 1) leave 15 of the 20 pieces more than six tiles from the old edge the same text (the test holds 60%); at other
+  seeds it is 8 to 10 of 20, and on 44x36 30 of 54. What differs is never the ground but what the generator makes of a
+  whole thing: **the reeds** along a stream, which are walked from the start of the line (`scatter/reeds.rs`), so a line
+  that grows at its north end shifts every clump on it by the fraction of a step (0.06 m at 250 m from the change);
+  **the contours**, whose lines come out with the same points in another order or the other way round (so a stretch of
+  one is written from its other end, and the label of its number, placed on the first free stretch from the start of the
+  line, moves); this is the order `join` in `height/contours.rs` traces them in, which follows the order of the grid's
+  crossings, and why adding tiles reverses some of them was not followed further; **the chevrons**, which are placed at
+  equal shares of a line's length, so a longer line moves them (0.01 m seen); and **a few gates and bridges** of the path
+  (which differ by position, cause not looked into). Each is a candidate to make local by anchoring it in the world and
+  none is done: the pieces were to be a way of writing the drawing, and the generator is another job.
+- **Only the top view has pieces.** The tilted view's shapes are in the sheet and are written whole; nothing cuts them.
+- **No pixels are compared here.** That a piece looks like the whole drawing is the app's check, which has a rasteriser;
+  what is held here is the text: that every shape that reaches into a piece is in it, that no shape that does not is,
+  and that what is cut keeps every point of it inside the square.
+- **A piece is a square of 128 m for all maps.** A map of one tile is as many pieces as its drawing touches (four or six),
+  and a dense piece is 330 kB; neither side was tuned.
+
 ## Start maps
 
 `TileMap::started(&Start::new(columns, rows)?, seed)` (and `atrium-cli tiles --start 30x26 --seed 7`) makes a
@@ -500,8 +653,12 @@ tiles at 1.73 and left out the six at exactly 2: six hay tiles that did not touc
 It is 2.1, twelve tiles. That changed start maps, so `START_VERSION` is 4 (3 was the bulb fields).
 
 `START_VERSION` (in `entry.rs`) is written into every share code. A test freezes the text of the start map of three (size, seed) pairs
-by an FNV-1a fingerprint; when it fails, the start rules changed what a seed makes, and `START_VERSION` has to be raised in the same change
-(that is what the comment on the test says), because every code made before it would otherwise read back as a different map.
+as snapshots (`src/start/snapshots/`, kept with `insta`, the crate's one development dependency); when it fails, the start rules changed
+what a seed makes, and `START_VERSION` has to be raised in the same change (that is what the comment on the test says), because every code
+made before it would otherwise read back as a different map. The version is in each snapshot's name, so raising it asks for new snapshots
+(`INSTA_UPDATE=always cargo test -p atrium-tiles the_start_maps_are_what`) and the old files are deleted with it. They were three FNV-1a
+fingerprints until 2026-12-09: a fingerprint says that a map changed, a snapshot shows the rows and tiles that moved, which is what was
+looked for by hand each time the start rules changed.
 
 **Why.** The map is where the hand crafting of a landscape begins, not where it ends: the seed makes a start, the
 person changes tiles by hand (`--out start.map`, edit, `--map start.map`), and later such a map is shared. So a start has to
@@ -543,23 +700,27 @@ before it left):
 
 `TileMap::shared(&start, seed)` gives a short text and `TileMap::from_shared(code)` gives the map back (the CLI: `--share`, `--code`).
 **What is in a code is a start map's size and seed, and the tiles that differ from it** (a changed kind or mark, a tile taken away,
-a tile added, also outside the start's rectangle). It is not the map: a start map of 30x26 is 780 tiles and a code of it is 12
-characters, because the other end can make the start from the seed. The price is that a code dies when the start rules change what a
+a tile added, also outside the start's rectangle on any side). It is not the map: a start map of 30x26 is 780 tiles and a code of it is 12
+or 13 characters, because the other end can make the start from the seed. The price is that a code dies when the start rules change what a
 seed makes; it is paid in the open: every code carries `START_VERSION`, `from_shared` refuses a code of another start version ("made by an
 older version of the start maps") or another format version in plain words, and there is no layer that reads old codes (the project keeps
-no compatibility layer). The frozen fingerprints in `start/tests.rs` are what makes forgetting to raise the version a failing test.
+no compatibility layer). The frozen snapshots of `start/tests.rs` are what makes forgetting to raise the version a failing test.
 
 The text is Crockford base32 in lower case in groups of five with `-`; reading ignores case, spaces and dashes and takes `o` for `0` and
 `i`, `l` for `1`. Under it is a bit string, written by `share/bits.rs`:
 
 | part | bits |
 | --- | --- |
-| seven numbers: format version, start version, columns, rows, seed, extra width (how many columns further right than the start a changed tile lies), count of changes | each a *nibble varint*: groups of 3 payload bits, low group first, each with a continue bit in front (so 0..7 costs 4 bits) |
-| per change, sorted by position (row-major, `row * (columns + extra width) + column`): the gap to the previous position | a varint |
+| nine numbers: format version, start version, columns, rows, seed, reach north (how many rows north of the start's first a changed tile lies), reach west and reach east (columns west of its first and east of its last), count of changes | each a *nibble varint*: groups of 3 payload bits, low group first, each with a continue bit in front (so 0..7 costs 4 bits) |
+| per change, sorted by position (row-major, `(row + reach north) * width + (column + reach west)` with `width = reach west + columns + reach east`): the gap to the previous position | a varint |
 | per change: the tile | 5 bits kind (0 no tile; 1..21 by the frozen `KINDS` table in `tile_code.rs`) and 2 bits mark (none, raised, lowered; 3 is refused) |
 | zeros up to a multiple of 5 bits, then a CRC-16/CCITT (poly 0x1021, init 0xFFFF) over every bit before it, the zeros included | 16, then the group of five bits is done |
 
-Measured: the unchanged start map is 12 characters for every seed under 64 (7 numbers of 4 bits, 16 of checksum, padded to 60 bits). Over
+This is format 2 (2026-12-09). Format 1 had one number, how far east a changed tile lay, because a map was always in its corner; a map now
+keeps its place and grows north and west too, so there are three. A code of format 1 is refused as "an older version of the share format".
+
+Measured: the unchanged start map is 12 characters for a seed under 8 and 13 for one under 64 (it was 12 for both in format 1; the two
+new numbers are 8 bits). The figures that follow were measured in format 1 and are a character more at most now. Over
 20 seeds at 30x26 one changed tile costs 3.6 characters on top of that, ten scattered ones 3.3 each, a hundred 2.4 each. Three tiles edited
 by hand in the text of the 30x26 seed 11 start gave a code of 27 characters with the dashes.
 
@@ -600,8 +761,8 @@ One new file and the lines the compiler forces:
    is a variant of `LineFamily` with its answers in `definition.rs` (`is_water`, `is_walkable`, `row`),
    and the compiler then stops at the three places that have to say what it does: `height/mod.rs`
    (its effect on height, if any), and wherever a match over the family is exhaustive. What it
-   *draws* is a function in `svg/layers.rs` with a colour in `svg/palette.rs` and a line in
-   `svg/mod.rs`, and what it *scatters* is a file in `layout/scatter/` (the willows' row is
+   *draws* is a function in `svg/layers.rs` that returns its shapes as a group (see "Pieces of the drawing") with a
+   colour in `svg/palette.rs` and a line in `svg/assemble.rs`, and what it *scatters* is a file in `layout/scatter/` (the willows' row is
    `row.rs`). Also: the CLI's help text (`crates/cli/src/tiles.rs`) lists the kinds by hand, and the
    text-form table above.
 
@@ -611,7 +772,7 @@ count the roles and list the names, and the SVG test that lists every kind, are 
 new kind shows. Adding the willows (the first line family added after the model was made) touched
 the rules file, `kinds/mod.rs`, `kinds/dispatch.rs`, `kinds/definition.rs` (the family and its
 questions), `height/mod.rs` (forced), `path/terrain.rs` (forced), `scatter/trees.rs` (forced, and
-`TreeClass::Row`), a new `scatter/row.rs`, `svg/layers.rs`, `svg/palette.rs`, `svg/mod.rs`, and the CLI
+`TreeClass::Row`), a new `scatter/row.rs`, `svg/layers.rs`, `svg/palette.rs`, `svg/assemble.rs`, and the CLI
 help; the surprise was that three places matched on `Raised` where they meant "the path may walk
 here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 
@@ -631,6 +792,15 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   it now groups pairs by distance and floods lazily from the largest, which gives the same pair (a test compares it with the old
   exhaustive search on small maps, odd maps and `every_kind` seeds 1 to 12) and was 98% of the time of `Layout::new`. If that test
   fails, the lazy order is wrong, not the test.
+- **The drawing uses every core, and is the same on any machine.** Sampling the height on the 1 m grid, shading its cells and
+  the ticks of the height lines are done by `src/parallel.rs` (`std::thread::scope`, no dependency): jobs in a fixed order, results
+  in the order of the jobs, and each job reads its own point or line and nothing a neighbour made. A cell the rim cuts tries the
+  hexes beside it, not every hex of the map (that alone was 137 ms). Measured on 2026-12-09, release, 10 performance cores: the
+  drawing of 320 / 780 / 1584 tiles went from 415 / 1061 / 2331 ms to 120 / 298 / 590 ms, and every drawing is byte for byte what it
+  was (the three in `art/map/tiles` and a 30x26 start). It was done for the map app, where a placed tile waits for the drawing. Do not
+  "simplify" a job into pushing to a shared list: the order of the SVG's pieces would then depend on which thread finished first.
+  What is left is the height lines being traced (74 ms of 780 tiles), the sampling (63 ms), writing the shading's 1.6 MB of paths
+  (52 ms) and the numbers on the heavy lines (41 ms).
 - **The tests share their layouts.** `src/fixtures.rs` (test builds only) lays a (map, seed) out once per test binary and every test
   that needs that layout borrows it; do not call `Layout::new` in a test for a map the fixtures already have, it was a minute of the
   suite. The start seeds are `START_SEEDS` (12) at three sizes; the cheap map properties still run over 40 seeds per size.

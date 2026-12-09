@@ -1,11 +1,12 @@
 //! Trees, pools and reeds: what grows where, and what keeps clear of what.
 
 use super::*;
-use crate::fixtures::{in_parallel, laid_out_by};
+use crate::fixtures::laid_out_by;
 use crate::kinds::rules;
 use crate::layout::path::CrossingKind;
 use crate::layout::TreeClass;
 use crate::meet::Border;
+use crate::parallel::in_parallel;
 use crate::random::cell_unit;
 
 /// A map with every kind that grows trees, holds pools or has water in it.

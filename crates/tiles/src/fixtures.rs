@@ -5,10 +5,10 @@
 //! layout are checked on. Only the tests build this module.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::model::Model;
+use crate::parallel::in_parallel;
 use crate::{Layout, Start, TileMap};
 
 /// Things made once for a key, each made by the first thread to ask and waited for by the others.
@@ -102,32 +102,6 @@ pub(crate) struct StartedLayout {
     pub(crate) seed: u64,
     pub(crate) map: TileMap,
     pub(crate) layout: Layout,
-}
-
-/// Runs `work` on every job, on as many threads as there are cores, and gives the results in the
-/// order of the jobs. The jobs that cost most should come first, so that the last one taken is small.
-pub(crate) fn in_parallel<J: Sync, R: Send>(jobs: &[J], work: impl Fn(&J) -> R + Sync) -> Vec<R> {
-    let next = AtomicUsize::new(0);
-    let results: Mutex<BTreeMap<usize, R>> = Mutex::new(BTreeMap::new());
-    let threads = std::thread::available_parallelism().map_or(2, |threads| threads.get());
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(job) = jobs.get(index) else { break };
-                let result = work(job);
-                results
-                    .lock()
-                    .expect("no thread panicked")
-                    .insert(index, result);
-            });
-        }
-    });
-    results
-        .into_inner()
-        .expect("no thread panicked")
-        .into_values()
-        .collect()
 }
 
 /// The seeds 1 to `START_SEEDS` of every size in `START_SIZES`, laid out once, at the same time:

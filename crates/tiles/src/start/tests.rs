@@ -9,10 +9,11 @@ use super::entry::START_VERSION;
 use super::places::Place;
 use super::polder;
 use crate::api::column_of;
-use crate::fixtures::{in_parallel, started_layouts, StartedLayout};
+use crate::fixtures::{started_layouts, StartedLayout};
 use crate::hex::Hex;
 use crate::kinds::{rules, Class, Role, TileKind};
 use crate::layout::Origin;
+use crate::parallel::in_parallel;
 use crate::{Start, TileMap};
 
 const SIZES: [(usize, usize); 3] = [(20, 16), (30, 26), (44, 36)];
@@ -890,32 +891,22 @@ fn the_sea_and_the_dunes_are_about_a_tenth_of_the_width_each_with_a_floor_of_two
 
 // What a share code is made from.
 
-/// FNV-1a over the bytes of a text: a fingerprint of a map's text form.
-fn fingerprint(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
-}
-
 #[test]
 fn the_start_maps_are_what_the_share_codes_were_made_from() {
     // A share code holds a size and a seed and the tiles that differ from the start map they make.
     // If what a size and a seed make ever changes, every code made before would decode, without a
-    // word, to another map. So whoever has to change one of these fingerprints has changed the
-    // start rules and MUST ALSO RAISE `START_VERSION` in `start/entry.rs`, so that those codes
-    // are refused ("made by an older version of the start maps") instead of misread. Never bless a
-    // fingerprint alone.
-    assert_eq!(START_VERSION, 4);
-    for (columns, rows, seed, wanted) in [
-        (20, 16, 1, 0xf4f5_2c38_349f_ff3d),
-        (30, 26, 7, 0xd92f_7696_b518_b0cd),
-        (44, 36, 3, 0xe4de_2d6b_6a4b_89a4),
-    ] {
+    // word, to another map. The three maps are kept as snapshots of their text (`snapshots/`
+    // beside this file), so a change shows as the rows and tiles that moved. Whoever sees one
+    // change has changed the start rules and MUST RAISE `START_VERSION` in `start/entry.rs`, so
+    // that those codes are refused ("made by an older version of the start maps") instead of
+    // misread. The version is in each snapshot's name: raising it asks for new snapshots, and
+    // the old files are deleted in the same change. Never accept a changed snapshot under the
+    // version it had.
+    for (columns, rows, seed) in [(20, 16, 1), (30, 26, 7), (44, 36, 3)] {
         let text = TileMap::started(&start(columns, rows), seed).to_string();
-        assert_eq!(
-            fingerprint(&text),
-            wanted,
-            "the start map of {columns}x{rows} at seed {seed} has changed: raise START_VERSION"
+        insta::assert_snapshot!(
+            format!("start_version_{START_VERSION}_{columns}x{rows}_seed_{seed}"),
+            text
         );
     }
 }

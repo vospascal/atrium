@@ -47,14 +47,17 @@ impl Outline {
     }
 }
 
-/// The definition of the clip path, to go in the document's definitions: the
-/// map's outline on the page, every hex, with the rim edges following the
-/// ground, as one path so that the hexes are one shape and no seam shows
-/// between them.
-pub(super) fn clip_definition(drawing: &Drawing) -> String {
+/// The attribute that clips an element to the map.
+pub(super) fn clip_attribute() -> String {
+    format!(" clip-path=\"url(#{CLIP_ID})\"")
+}
+
+/// The map's outline on the page, a ring for every hex, with the rim edges
+/// following the ground.
+pub(super) fn clip_rings(drawing: &Drawing) -> Vec<Vec<Point>> {
     let layout = drawing.layout;
     let present: BTreeSet<Hex> = layout.hexes.iter().map(|(hex, _)| *hex).collect();
-    let mut data = Vec::new();
+    let mut rings = Vec::new();
     for (hex, _) in &layout.hexes {
         let corners = hex.corner_points();
         let mut ring = Vec::new();
@@ -67,8 +70,16 @@ pub(super) fn clip_definition(drawing: &Drawing) -> String {
                 ring.extend(&edge[..edge.len() - 1]);
             }
         }
-        data.push(path_data(&ring, true));
+        rings.push(ring);
     }
+    rings
+}
+
+/// The definition of the clip path, to go in the document's definitions: the
+/// map's outline (`clip_rings`) as one path so that the hexes are one shape and
+/// no seam shows between them.
+pub(super) fn clip_definition(rings: &[Vec<Point>]) -> String {
+    let data: Vec<String> = rings.iter().map(|ring| path_data(ring, true)).collect();
     format!(
         "<clipPath id=\"{CLIP_ID}\"><path d=\"{}\"/></clipPath>\n",
         data.join(" ")

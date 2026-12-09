@@ -1,5 +1,6 @@
 //! One function for each layer of the drawing, bottom to top. Each returns the
-//! elements of its layer, in a fixed order.
+//! shapes of its layer, in a fixed order, as a group of the sheet (`sheet`); what
+//! is written of them is the writers' business.
 //!
 //! A layer asks the `Drawing` where a point goes on the page and never does
 //! the arithmetic of a view itself: a point stands on the ground, at the
@@ -15,8 +16,9 @@ use crate::point::Point;
 
 use super::border::{border_drawing, stroke_attributes, tapered, BorderDrawing, BorderStyle};
 use super::drawing::Drawing;
-use super::format::{number, path_data};
+use super::format::number;
 use super::palette::*;
+use super::sheet::{Circle, Group, Paint, Part, PathShape, Placed, Shape};
 use super::view::View;
 
 /// The patterns of the kinds that are on the map, defined once. A view that
@@ -55,13 +57,13 @@ pub(super) fn defs(kinds: &[TileKind], view: View, others: &str) -> String {
 
 /// The regions of land, or of open water: fill, then the kind's pattern. Land
 /// lies on the ground, open water at the water level.
-pub(super) fn regions(drawing: &Drawing, open_water: bool) -> String {
-    let mut svg = String::new();
+pub(super) fn regions(drawing: &Drawing, open_water: bool) -> Option<Group> {
+    let mut shapes = Vec::new();
     for region in &drawing.layout.regions {
         if matches!(rules(region.ground).role, Role::OpenWater(_)) != open_water {
             continue;
         }
-        let data: String = region
+        let parts: Vec<Part> = region
             .rings
             .iter()
             .map(|ring| {
@@ -70,31 +72,40 @@ pub(super) fn regions(drawing: &Drawing, open_water: bool) -> String {
                 } else {
                     drawing.line_on_ground(ring, true, 0.0)
                 };
-                path_data(&outline, true)
+                Part::line(outline, true)
             })
-            .collect::<Vec<_>>()
-            .join(" ");
+            .collect();
         let region_rules = rules(region.ground);
-        svg.push_str(&format!(
-            "<path d=\"{data}\" fill=\"{fill}\" fill-rule=\"evenodd\" stroke=\"{fill}\" stroke-width=\"{}\" stroke-linejoin=\"round\"/>\n",
-            number(OUTLINE_WIDTH),
-            fill = region_rules.fill
+        let patterned = region_rules.pattern.is_some();
+        let pattern_parts = if patterned { parts.clone() } else { Vec::new() };
+        shapes.push(PathShape::shape(
+            format!(
+                "fill=\"{fill}\" fill-rule=\"evenodd\" stroke=\"{fill}\" stroke-width=\"{}\" stroke-linejoin=\"round\"",
+                number(OUTLINE_WIDTH),
+                fill = region_rules.fill
+            ),
+            Paint::Filled,
+            parts,
         ));
-        if region_rules.pattern.is_some() {
-            svg.push_str(&format!(
-                "<path d=\"{data}\" fill=\"url(#pattern-{})\" fill-rule=\"evenodd\" stroke=\"none\"/>\n",
-                region_rules.name
+        if patterned {
+            shapes.push(PathShape::patterned(
+                format!(
+                    "fill=\"url(#pattern-{})\" fill-rule=\"evenodd\" stroke=\"none\"",
+                    region_rules.name
+                ),
+                region.ground,
+                pattern_parts,
             ));
         }
     }
-    svg
+    Group::bare(shapes)
 }
 
 /// The contours on land, or those below the water, each at its own level: the
 /// ordinary lines in one thin path and the index lines (every fourth level, bar
 /// the foot line), heavier and more opaque, in another over it. The half-way
 /// lines are not here: only some stretches of them are drawn (`Annotations`).
-pub(super) fn contours(drawing: &Drawing, below_water: bool) -> String {
+pub(super) fn contours(drawing: &Drawing, below_water: bool) -> Option<Group> {
     let (colour, light_opacity, heavy_opacity) = if below_water {
         (
             CONTOUR_WATER,
@@ -108,12 +119,12 @@ pub(super) fn contours(drawing: &Drawing, below_water: bool) -> String {
             CONTOUR_INDEX_LAND_OPACITY,
         )
     };
-    let mut svg = String::new();
+    let mut shapes = Vec::new();
     for (index, width, opacity) in [
         (false, CONTOUR_WIDTH, light_opacity),
         (true, CONTOUR_INDEX_WIDTH, heavy_opacity),
     ] {
-        let data: Vec<String> = drawing
+        let parts: Vec<Part> = drawing
             .layout
             .relief()
             .contours
@@ -124,29 +135,32 @@ pub(super) fn contours(drawing: &Drawing, below_water: bool) -> String {
                     && contour.is_index() == index
             })
             .map(|contour| {
-                path_data(
-                    &drawing.line_at(&contour.points, contour.level),
+                Part::line(
+                    drawing.line_at(&contour.points, contour.level),
                     contour.closed,
                 )
             })
             .collect();
-        if data.is_empty() {
+        if parts.is_empty() {
             continue;
         }
-        svg.push_str(&format!(
-            "<path d=\"{}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-linejoin=\"round\"/>\n",
-            data.join(" "),
-            number(width),
-            number(opacity)
+        shapes.push(PathShape::shape(
+            format!(
+                "fill=\"none\" stroke=\"{colour}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-linejoin=\"round\"",
+                number(width),
+                number(opacity)
+            ),
+            Paint::Line,
+            parts,
         ));
     }
-    drawing.clipped_group(svg)
+    Group::clipped(shapes)
 }
 
 /// Dikes: a wide body with round ends, then a narrow crest, which is the
 /// height of the line. A dike that runs off the map ends flat at the rim.
-pub(super) fn dikes(drawing: &Drawing) -> String {
-    let mut svg = String::new();
+pub(super) fn dikes(drawing: &Drawing) -> Option<Group> {
+    let mut shapes = Vec::new();
     let dikes = || {
         drawing
             .layout
@@ -156,19 +170,19 @@ pub(super) fn dikes(drawing: &Drawing) -> String {
     };
     for (colour, width_of) in [(DIKE_BODY, None), (DIKE_CREST, Some(DIKE_CREST_WIDTH))] {
         for line in dikes() {
-            svg.push_str(&format!(
-                "<path d=\"{}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
-                path_data(&on_the_ground(drawing, line), line.closed),
-                number(width_of.unwrap_or(line.width))
+            shapes.push(round_stroke(
+                colour,
+                width_of.unwrap_or(line.width),
+                Part::line(on_the_ground(drawing, line), line.closed),
             ));
         }
     }
-    drawing.clipped_group(svg)
+    Group::clipped(shapes)
 }
 
 /// Planted lanes: a pale track with a slightly darker edge.
-pub(super) fn lanes(drawing: &Drawing) -> String {
-    let mut svg = String::new();
+pub(super) fn lanes(drawing: &Drawing) -> Option<Group> {
+    let mut shapes = Vec::new();
     for (colour, extra) in [(LANE_EDGE, 2.0 * OUTLINE_WIDTH), (LANE_FILL, 0.0)] {
         for line in drawing
             .layout
@@ -176,14 +190,26 @@ pub(super) fn lanes(drawing: &Drawing) -> String {
             .iter()
             .filter(|line| line.family.row().is_some())
         {
-            svg.push_str(&format!(
-                "<path d=\"{}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
-                path_data(&on_the_ground(drawing, line), line.closed),
-                number(line.width + extra)
+            shapes.push(round_stroke(
+                colour,
+                line.width + extra,
+                Part::line(on_the_ground(drawing, line), line.closed),
             ));
         }
     }
-    drawing.clipped_group(svg)
+    Group::clipped(shapes)
+}
+
+/// A line in `colour`, `width` metres wide, with round caps and joins.
+fn round_stroke(colour: &str, width: f64, part: Part) -> Shape {
+    PathShape::shape(
+        format!(
+            "fill=\"none\" stroke=\"{colour}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"",
+            number(width)
+        ),
+        Paint::Line,
+        vec![part],
+    )
 }
 
 fn on_the_ground(drawing: &Drawing, line: &Line) -> Vec<Point> {
@@ -193,7 +219,7 @@ fn on_the_ground(drawing: &Drawing, line: &Line) -> Vec<Point> {
 /// Water lines, the widest first so that a narrow one lies over it: every
 /// casing, then every fill. They lie at the water level, and one that runs off
 /// the map ends flat at the rim.
-pub(super) fn water_lines(drawing: &Drawing) -> String {
+pub(super) fn water_lines(drawing: &Drawing) -> Option<Group> {
     let mut water: Vec<&Line> = drawing
         .layout
         .lines
@@ -201,49 +227,65 @@ pub(super) fn water_lines(drawing: &Drawing) -> String {
         .filter(|line| line.family.is_water())
         .collect();
     water.sort_by(|first, second| second.width.total_cmp(&first.width));
-    let mut svg = String::new();
+    let mut shapes = Vec::new();
     for (colour, extra) in [(OUTLINE, 2.0 * OUTLINE_WIDTH), (WATER_FILL, 0.0)] {
         for line in &water {
-            svg.push_str(&format!(
-                "<path d=\"{}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
-                path_data(&drawing.line_at(&line.points, 0.0), line.closed),
-                number(line.width + extra)
+            shapes.push(round_stroke(
+                colour,
+                line.width + extra,
+                Part::line(drawing.line_at(&line.points, 0.0), line.closed),
             ));
         }
     }
-    drawing.clipped_group(svg)
+    Group::clipped(shapes)
 }
 
 /// A faint grid of the hexes.
-pub(super) fn hex_grid(drawing: &Drawing) -> String {
-    let mut svg = String::new();
-    for (hex, _) in &drawing.layout.hexes {
-        svg.push_str(&format!(
-            "<path d=\"{}\" fill=\"none\" stroke=\"{OUTLINE}\" stroke-width=\"0.15\" stroke-dasharray=\"1 1\" opacity=\"0.3\"/>\n",
-            path_data(&drawing.line_on_ground(&hex.corner_points(), true, 0.0), true)
-        ));
-    }
-    svg
+pub(super) fn hex_grid(drawing: &Drawing) -> Option<Group> {
+    let shapes = drawing
+        .layout
+        .hexes
+        .iter()
+        .map(|(hex, _)| {
+            PathShape::shape(
+                format!(
+                    "fill=\"none\" stroke=\"{OUTLINE}\" stroke-width=\"0.15\" stroke-dasharray=\"1 1\" opacity=\"0.3\""
+                ),
+                Paint::Dashed,
+                vec![Part::line(
+                    drawing.line_on_ground(&hex.corner_points(), true, 0.0),
+                    true,
+                )],
+            )
+        })
+        .collect();
+    Group::bare(shapes)
 }
 
 /// The rim: every hex edge with no hex on its other side.
-pub(super) fn rim(drawing: &Drawing) -> String {
+pub(super) fn rim(drawing: &Drawing) -> Option<Group> {
     let present: BTreeSet<Hex> = drawing.layout.hexes.iter().map(|(hex, _)| *hex).collect();
-    let mut svg = String::new();
+    let mut shapes = Vec::new();
     for (hex, _) in &drawing.layout.hexes {
         let corners = hex.corner_points();
         for direction in 0..6 {
             if !present.contains(&hex.neighbour(direction)) {
                 let edge = [corners[direction], corners[(direction + 1) % 6]];
-                svg.push_str(&format!(
-                    "<path d=\"{}\" fill=\"none\" stroke=\"{OUTLINE}\" stroke-width=\"{}\" stroke-linecap=\"round\"/>\n",
-                    path_data(&drawing.line_on_ground(&edge, false, 0.0), false),
-                    number(OUTLINE_WIDTH)
+                shapes.push(PathShape::shape(
+                    format!(
+                        "fill=\"none\" stroke=\"{OUTLINE}\" stroke-width=\"{}\" stroke-linecap=\"round\"",
+                        number(OUTLINE_WIDTH)
+                    ),
+                    Paint::Line,
+                    vec![Part::line(
+                        drawing.line_on_ground(&edge, false, 0.0),
+                        false,
+                    )],
                 ));
             }
         }
     }
-    svg
+    Group::bare(shapes)
 }
 
 /// A border with something on it: a thin dark line, then what stands there.
@@ -251,17 +293,20 @@ pub(super) fn rim(drawing: &Drawing) -> String {
 /// stands (a hedge, scrub, alders) is drawn in a view that shows height as it
 /// stands: once on the ground in a darker tone, and once lifted by its height,
 /// with the tone between where the two do not meet.
-pub(super) fn borders(drawing: &Drawing) -> String {
-    let mut svg = String::new();
+pub(super) fn borders(drawing: &Drawing) -> Option<Group> {
+    let mut shapes = Vec::new();
     for chain in &drawing.layout.chains {
         let Some(drawing_of) = chain.border.and_then(border_drawing) else {
             continue;
         };
         let outline = drawing.line_on_ground(&chain.line, chain.closed, 0.0);
-        svg.push_str(&format!(
-            "<path d=\"{}\" fill=\"none\" stroke=\"{OUTLINE}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
-            path_data(&outline, chain.closed),
-            number(OUTLINE_WIDTH)
+        shapes.push(PathShape::shape(
+            format!(
+                "fill=\"none\" stroke=\"{OUTLINE}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"",
+                number(OUTLINE_WIDTH)
+            ),
+            Paint::Line,
+            vec![Part::line(outline, chain.closed)],
         ));
         let BorderDrawing::Stroke(style) = drawing_of else {
             continue;
@@ -271,7 +316,7 @@ pub(super) fn borders(drawing: &Drawing) -> String {
             .and_then(Border::standing_height)
             .filter(|_| drawing.view.shows_height());
         let Some(height) = standing else {
-            svg.push_str(&border_shape(drawing, chain, &style, style.colour, 0.0));
+            shapes.extend(border_shape(drawing, chain, &style, style.colour, 0.0));
             continue;
         };
         // Strokes lifted by less than their own width run into each other; a
@@ -281,39 +326,48 @@ pub(super) fn borders(drawing: &Drawing) -> String {
         let base = darkened(style.colour, BASE_SHADE);
         for step in 0..=between {
             let above = height * step as f64 / (between + 1) as f64;
-            svg.push_str(&border_shape(drawing, chain, &style, &base, above));
+            shapes.extend(border_shape(drawing, chain, &style, &base, above));
         }
-        svg.push_str(&border_shape(drawing, chain, &style, style.colour, height));
+        shapes.extend(border_shape(drawing, chain, &style, style.colour, height));
     }
-    svg
+    Group::bare(shapes)
 }
 
-/// One drawing of the border of a chain in `colour`, `above` metres over the ground.
+/// One drawing of the border of a chain in `colour`, `above` metres over the
+/// ground; none for a ribbon of no length.
 fn border_shape(
     drawing: &Drawing,
     chain: &Chain,
     style: &BorderStyle,
     colour: &str,
     above: f64,
-) -> String {
+) -> Option<Shape> {
     if style.tapers() && !chain.closed {
         let outline = tapered(&chain.line, style.width);
         if outline.is_empty() {
-            return String::new();
+            return None;
         }
-        format!(
-            "<path d=\"{}\" fill=\"{colour}\"/>\n",
-            path_data(&drawing.line_on_ground(&outline, true, above), true)
-        )
+        Some(PathShape::shape(
+            format!("fill=\"{colour}\""),
+            Paint::Filled,
+            vec![Part::line(
+                drawing.line_on_ground(&outline, true, above),
+                true,
+            )],
+        ))
     } else {
-        format!(
-            "<path d=\"{}\" {}/>\n",
-            path_data(
-                &drawing.line_on_ground(&chain.line, chain.closed, above),
-                chain.closed
-            ),
-            stroke_attributes(style, colour)
-        )
+        Some(PathShape::shape(
+            stroke_attributes(style, colour),
+            if style.dash.is_some() {
+                Paint::Dashed
+            } else {
+                Paint::Line
+            },
+            vec![Part::line(
+                drawing.line_on_ground(&chain.line, chain.closed, above),
+                chain.closed,
+            )],
+        ))
     }
 }
 
@@ -323,9 +377,9 @@ fn border_shape(
 /// there, not at the height of the pool's middle, which on a slope floated the
 /// high side of the pool up to the 0.3 m the placement allows over the ground
 /// (a fifth of a metre on the page tilted) and sank the low side.
-pub(super) fn pools(drawing: &Drawing) -> String {
+pub(super) fn pools(drawing: &Drawing) -> Option<Group> {
     let layout = drawing.layout;
-    let mut svg = String::new();
+    let mut shapes = Vec::new();
     for (pool, perched) in layout
         .ponds
         .iter()
@@ -339,20 +393,23 @@ pub(super) fn pools(drawing: &Drawing) -> String {
         } else {
             drawing.line_at(&pool.outline, 0.0)
         };
-        svg.push_str(&format!(
-            "<path d=\"{}\" fill=\"{fill}\" stroke=\"{OUTLINE}\" stroke-width=\"{}\" stroke-linejoin=\"round\"/>\n",
-            path_data(&outline, true),
-            number(OUTLINE_WIDTH)
+        shapes.push(PathShape::shape(
+            format!(
+                "fill=\"{fill}\" stroke=\"{OUTLINE}\" stroke-width=\"{}\" stroke-linejoin=\"round\"",
+                number(OUTLINE_WIDTH)
+            ),
+            Paint::Filled,
+            vec![Part::line(outline, true)],
         ));
     }
-    svg
+    Group::bare(shapes)
 }
 
 /// Clumps of reeds: from above a dot, in a view that shows height a short
 /// upright stroke from the ground up.
-pub(super) fn reeds(drawing: &Drawing) -> String {
+pub(super) fn reeds(drawing: &Drawing) -> Option<Group> {
     if drawing.view.shows_height() {
-        let strokes: Vec<String> = drawing
+        let strokes: Vec<Part> = drawing
             .layout
             .reeds
             .iter()
@@ -360,60 +417,55 @@ pub(super) fn reeds(drawing: &Drawing) -> String {
                 let ground = drawing.ground_height(*reed);
                 let foot = drawing.at(*reed, ground);
                 let top = drawing.at(*reed, ground + REED_HEIGHT);
-                format!(
-                    "M{},{} L{},{}",
-                    number(foot.x),
-                    number(foot.y),
-                    number(top.x),
-                    number(top.y)
-                )
+                Part::line(vec![foot, top], false)
             })
             .collect();
         if strokes.is_empty() {
-            return String::new();
+            return None;
         }
-        return drawing.clipped_group(format!(
-            "<path d=\"{}\" fill=\"none\" stroke=\"{REED_EDGE}\" stroke-width=\"0.45\" stroke-linecap=\"round\"/>\n",
-            strokes.join(" ")
-        ));
+        return Group::clipped(vec![PathShape::shape(
+            format!(
+                "fill=\"none\" stroke=\"{REED_EDGE}\" stroke-width=\"0.45\" stroke-linecap=\"round\""
+            ),
+            Paint::Line,
+            strokes,
+        )]);
     }
-    let mut svg = String::new();
-    for reed in &drawing.layout.reeds {
-        let at = drawing.at(*reed, 0.0);
-        svg.push_str(&format!(
-            "<circle cx=\"{}\" cy=\"{}\" r=\"0.7\" fill=\"{REED_FILL}\" stroke=\"{REED_EDGE}\" stroke-width=\"0.15\"/>\n",
-            number(at.x),
-            number(at.y)
-        ));
-    }
-    drawing.clipped_group(svg)
+    let shapes = drawing
+        .layout
+        .reeds
+        .iter()
+        .map(|reed| {
+            Circle::shape(
+                drawing.at(*reed, 0.0),
+                0.7,
+                format!(
+                    "r=\"0.7\" fill=\"{REED_FILL}\" stroke=\"{REED_EDGE}\" stroke-width=\"0.15\""
+                ),
+            )
+        })
+        .collect();
+    Group::clipped(shapes)
 }
 
-pub(super) fn path(drawing: &Drawing) -> String {
-    let Some(path) = &drawing.layout.path else {
-        return String::new();
-    };
-    let data = path_data(&drawing.line_on_ground(&path.line, false, 0.0), false);
-    let mut svg = String::new();
-    for (colour, width) in [
+pub(super) fn path(drawing: &Drawing) -> Option<Group> {
+    let path = drawing.layout.path.as_ref()?;
+    let points = drawing.line_on_ground(&path.line, false, 0.0);
+    let shapes = [
         (PATH_EDGE, PATH_WIDTH + 2.0 * OUTLINE_WIDTH),
         (PATH_FILL, PATH_WIDTH),
-    ] {
-        svg.push_str(&format!(
-            "<path d=\"{data}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
-            number(width)
-        ));
-    }
-    drawing.clipped_group(svg)
+    ]
+    .into_iter()
+    .map(|(colour, width)| round_stroke(colour, width, Part::line(points.clone(), false)))
+    .collect();
+    Group::clipped(shapes)
 }
 
 /// Gates and bridges: a bar along the path, turned to its direction and
 /// flattened with the ground.
-pub(super) fn crossings(drawing: &Drawing) -> String {
-    let Some(path) = &drawing.layout.path else {
-        return String::new();
-    };
-    let mut svg = String::new();
+pub(super) fn crossings(drawing: &Drawing) -> Option<Group> {
+    let path = drawing.layout.path.as_ref()?;
+    let mut shapes = Vec::new();
     for crossing in &path.crossings {
         let (long, short, fill) = match crossing.kind {
             CrossingKind::Gate => (0.6, 3.0, GATE_FILL),
@@ -424,14 +476,18 @@ pub(super) fn crossings(drawing: &Drawing) -> String {
         let mut transform = vec![format!("translate({} {})", number(at.x), number(at.y))];
         transform.extend(drawing.view.flattening());
         transform.push(format!("rotate({})", number(y.atan2(x).to_degrees())));
-        svg.push_str(&format!(
-            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{fill}\" transform=\"{}\"/>\n",
-            number(-long / 2.0),
-            number(-short / 2.0),
-            number(long),
-            number(short),
-            transform.join(" ")
+        shapes.push(Placed::shape(
+            at,
+            long.hypot(short) / 2.0,
+            format!(
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{fill}\" transform=\"{}\"/>\n",
+                number(-long / 2.0),
+                number(-short / 2.0),
+                number(long),
+                number(short),
+                transform.join(" ")
+            ),
         ));
     }
-    svg
+    Group::bare(shapes)
 }

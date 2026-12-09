@@ -9,7 +9,9 @@ use crate::point::Point;
 
 use super::drawing::Drawing;
 use super::format::number;
+use super::outline::clip_attribute;
 use super::palette::*;
+use super::sheet::{Circle, Group, Paint, Part, PathShape, Placed, Shape};
 
 /// The shadow lies this far, as a fraction of the crown's radius, to the
 /// south-east, away from the light.
@@ -19,7 +21,7 @@ const SHADOW_OFFSET: f64 = 0.35;
 const PATCH_SIZE: f64 = 0.55;
 const PATCH_OFFSET: f64 = 0.3;
 
-pub(super) fn trees(drawing: &Drawing) -> String {
+pub(super) fn trees(drawing: &Drawing) -> Option<Group> {
     let mut trees: Vec<&Tree> = drawing.layout.trees.iter().collect();
     if drawing.view.shows_height() {
         // The farthest first, north down the page.
@@ -31,15 +33,15 @@ pub(super) fn trees(drawing: &Drawing) -> String {
                 .then(first.point.x.total_cmp(&second.point.x))
         });
     }
-    let mut svg = String::new();
+    let mut shapes = Vec::new();
     for tree in trees {
         if drawing.view.shows_height() {
-            svg.push_str(&standing(drawing, tree));
+            shapes.extend(standing(drawing, tree));
         } else {
-            svg.push_str(&crown_from_above(drawing, tree));
+            shapes.push(crown_from_above(drawing, tree));
         }
     }
-    svg
+    Group::bare(shapes)
 }
 
 /// The colours of a crown and its outline, by where the tree stands.
@@ -51,14 +53,15 @@ pub(crate) fn colours(class: TreeClass) -> (&'static str, &'static str) {
     }
 }
 
-fn crown_from_above(drawing: &Drawing, tree: &Tree) -> String {
+fn crown_from_above(drawing: &Drawing, tree: &Tree) -> Shape {
     let (fill, edge) = colours(tree.class);
-    let middle = drawing.at(tree.point, 0.0);
-    format!(
-        "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{fill}\" fill-opacity=\"0.85\" stroke=\"{edge}\" stroke-width=\"0.25\"/>\n",
-        number(middle.x),
-        number(middle.y),
-        number(tree.radius)
+    Circle::shape(
+        drawing.at(tree.point, 0.0),
+        tree.radius,
+        format!(
+            "r=\"{}\" fill=\"{fill}\" fill-opacity=\"0.85\" stroke=\"{edge}\" stroke-width=\"0.25\"",
+            number(tree.radius)
+        ),
     )
 }
 
@@ -102,55 +105,69 @@ fn shadow_fate(inside: bool, rim_distance: f64, radius: f64) -> Shadow {
     }
 }
 
-fn shadow(drawing: &Drawing, tree: &Tree) -> String {
+fn shadow(drawing: &Drawing, tree: &Tree) -> Option<Shape> {
     let radius = tree.radius;
     let middle = tree.point + Point::new(1.0, -1.0) * (SHADOW_OFFSET * radius);
-    let clip = match shadow_fate(
+    let clipped = match shadow_fate(
         drawing.layout.surface.ground(middle).is_some(),
         drawing.outline.distance(middle),
         radius,
     ) {
-        Shadow::Left => return String::new(),
-        Shadow::Whole => String::new(),
-        Shadow::Clipped => drawing.clipped_to_map(),
+        Shadow::Left => return None,
+        Shadow::Whole => false,
+        Shadow::Clipped => true,
     };
     // The shadow is the crown's disc on the ground, a little away from the light.
     let on_the_page = drawing.on_ground(middle);
-    format!(
-        "<ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"{SHADOW}\" fill-opacity=\"{}\"{clip}/>\n",
+    let text = format!(
+        "<ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"{SHADOW}\" fill-opacity=\"{}\"{}/>\n",
         number(on_the_page.x),
         number(on_the_page.y),
         number(radius),
         number(radius * drawing.view.foreshortening()),
-        number(SHADOW_OPACITY)
-    )
+        number(SHADOW_OPACITY),
+        if clipped { clip_attribute() } else { String::new() }
+    );
+    Some(if clipped {
+        Placed::clipped(on_the_page, radius, text)
+    } else {
+        Placed::shape(on_the_page, radius, text)
+    })
 }
 
-fn standing(drawing: &Drawing, tree: &Tree) -> String {
+fn standing(drawing: &Drawing, tree: &Tree) -> Vec<Shape> {
     let (fill, edge) = colours(tree.class);
     let place = place(drawing, tree);
     let radius = tree.radius;
     let trunk_width = 0.3 + 0.1 * radius;
     let towards_the_light = Point::new(-PATCH_OFFSET * radius, PATCH_OFFSET * radius);
-    let shadow = shadow(drawing, tree);
-    format!(
-        "{shadow}\
-         <path d=\"M{},{} L{},{}\" fill=\"none\" stroke=\"{TRUNK}\" stroke-width=\"{}\"/>\n\
-         <circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{fill}\" stroke=\"{edge}\" stroke-width=\"0.25\"/>\n\
-         <circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{CROWN_LIGHT}\" fill-opacity=\"{}\"/>\n",
-        number(place.foot.x),
-        number(place.foot.y),
-        number(place.crown.x),
-        number(place.crown.y),
-        number(trunk_width),
-        number(place.crown.x),
-        number(place.crown.y),
-        number(radius),
-        number(place.crown.x + towards_the_light.x),
-        number(place.crown.y + towards_the_light.y),
-        number(radius * PATCH_SIZE),
-        number(CROWN_LIGHT_OPACITY)
-    )
+    let mut shapes: Vec<Shape> = shadow(drawing, tree).into_iter().collect();
+    shapes.push(PathShape::shape(
+        format!(
+            "fill=\"none\" stroke=\"{TRUNK}\" stroke-width=\"{}\"",
+            number(trunk_width)
+        ),
+        Paint::Line,
+        vec![Part::line(vec![place.foot, place.crown], false)],
+    ));
+    shapes.push(Circle::shape(
+        place.crown,
+        radius,
+        format!(
+            "r=\"{}\" fill=\"{fill}\" stroke=\"{edge}\" stroke-width=\"0.25\"",
+            number(radius)
+        ),
+    ));
+    shapes.push(Circle::shape(
+        place.crown + towards_the_light,
+        radius * PATCH_SIZE,
+        format!(
+            "r=\"{}\" fill=\"{CROWN_LIGHT}\" fill-opacity=\"{}\"",
+            number(radius * PATCH_SIZE),
+            number(CROWN_LIGHT_OPACITY)
+        ),
+    ));
+    shapes
 }
 
 #[cfg(test)]

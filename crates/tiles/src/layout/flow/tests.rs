@@ -484,7 +484,7 @@ fn on_twelve_start_maps_every_creek_flows_towards_open_water_and_all_creeks_of_a
         .filter(|started| (started.columns, started.rows) == (30, 26))
         .collect();
     assert_eq!(big.len(), 12);
-    crate::fixtures::in_parallel(&big, |started| {
+    crate::parallel::in_parallel(&big, |started| {
         let layout = &started.layout;
         let label = format!("30x26 seed {}", started.seed);
         let hexes = hexes_of(layout);

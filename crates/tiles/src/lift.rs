@@ -5,9 +5,12 @@
 
 use crate::kinds::{rules, TileKind};
 
+/// The mark a tile can carry: its ground stands above or below its flat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Lift {
+pub enum Lift {
+    /// Written `+` after the code in the text form.
     Raised,
+    /// Written `-` after the code in the text form.
     Lowered,
 }
 

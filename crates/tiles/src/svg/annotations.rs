@@ -15,13 +15,14 @@ use crate::point::Point;
 
 use super::contour_numbers::{is_free, stretches, RIM_MARGIN, TREE_CLEARANCE};
 use super::drawing::Drawing;
-use super::format::{number, path_data};
+use super::format::number;
 use super::halfway::{self, Halfway, DASH};
 use super::labels::{readable_angle, text_width, Label, Rectangle, DOT_RADIUS};
 use super::line_walk::bounds;
 use super::palette::{
     CONTOUR_LAND, CONTOUR_WIDTH, HALFWAY_OPACITY, LABEL_FONT_SIZE, TICK_OPACITY, TICK_WIDTH,
 };
+use super::sheet::{Group, Paint, Part, PathShape};
 use super::spot_heights::{choose, is_prominent, top_of, Spot};
 use super::ticks::{self, LineTicks};
 
@@ -89,61 +90,63 @@ impl Annotations {
 
     /// The stretches of the half-way lines as one thin dashed path, each at the
     /// level of its line, or nothing.
-    pub(super) fn halfway_lines(&self, drawing: &Drawing) -> String {
+    pub(super) fn halfway_lines(&self, drawing: &Drawing) -> Option<Group> {
         let relief = drawing.layout.relief();
-        let data: Vec<String> = self
+        let parts: Vec<Part> = self
             .halfway
             .iter()
             .flat_map(|line| {
                 let level = relief.contours[line.contour].level;
                 line.pieces
                     .iter()
-                    .map(move |piece| path_data(&drawing.line_at(piece, level), false))
+                    .map(move |piece| Part::line(drawing.line_at(piece, level), false))
             })
             .collect();
-        if data.is_empty() {
-            return String::new();
+        if parts.is_empty() {
+            return None;
         }
-        drawing.clipped_group(format!(
-            "<path d=\"{}\" fill=\"none\" stroke=\"{CONTOUR_LAND}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-dasharray=\"{} {}\" stroke-linejoin=\"round\"/>\n",
-            data.join(" "),
-            number(CONTOUR_WIDTH),
-            number(HALFWAY_OPACITY),
-            number(DASH.0),
-            number(DASH.1)
-        ))
+        Group::clipped(vec![PathShape::shape(
+            format!(
+                "fill=\"none\" stroke=\"{CONTOUR_LAND}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-dasharray=\"{} {}\" stroke-linejoin=\"round\"",
+                number(CONTOUR_WIDTH),
+                number(HALFWAY_OPACITY),
+                number(DASH.0),
+                number(DASH.1)
+            ),
+            Paint::Dashed,
+            parts,
+        )])
     }
 
     /// The ticks as one path, each at the level of its ring, or nothing.
-    pub(super) fn ticks(&self, drawing: &Drawing) -> String {
-        let strokes: Vec<String> = self
+    pub(super) fn ticks(&self, drawing: &Drawing) -> Option<Group> {
+        let strokes: Vec<Part> = self
             .lines
             .iter()
             .flat_map(|line| {
                 line.ticks.iter().map(move |tick| {
-                    let (foot, tip) = (
-                        drawing.at(tick.foot, line.level),
-                        drawing.at(tick.tip, line.level),
-                    );
-                    format!(
-                        "M{},{} L{},{}",
-                        number(foot.x),
-                        number(foot.y),
-                        number(tip.x),
-                        number(tip.y)
+                    Part::line(
+                        vec![
+                            drawing.at(tick.foot, line.level),
+                            drawing.at(tick.tip, line.level),
+                        ],
+                        false,
                     )
                 })
             })
             .collect();
         if strokes.is_empty() {
-            return String::new();
+            return None;
         }
-        drawing.clipped_group(format!(
-            "<path d=\"{}\" fill=\"none\" stroke=\"{CONTOUR_LAND}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-linecap=\"round\"/>\n",
-            strokes.join(" "),
-            number(TICK_WIDTH),
-            number(TICK_OPACITY)
-        ))
+        Group::clipped(vec![PathShape::shape(
+            format!(
+                "fill=\"none\" stroke=\"{CONTOUR_LAND}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-linecap=\"round\"",
+                number(TICK_WIDTH),
+                number(TICK_OPACITY)
+            ),
+            Paint::Line,
+            strokes,
+        )])
     }
 }
 

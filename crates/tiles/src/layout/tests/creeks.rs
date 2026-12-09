@@ -5,10 +5,11 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::fixtures::{in_parallel, laid_out_by_seeds, laid_out_seeds, started_layouts};
+use crate::fixtures::{laid_out_by_seeds, laid_out_seeds, started_layouts};
 use crate::hex::{RADIUS, SPACING};
 use crate::kinds::{rules, Role};
 use crate::layout::{curve, Origin};
+use crate::parallel::in_parallel;
 
 /// How close two line ends are when they are one joint, in metres.
 const JOINT: f64 = 0.01;

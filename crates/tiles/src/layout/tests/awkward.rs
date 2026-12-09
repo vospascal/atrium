@@ -1,8 +1,8 @@
 //! Odd maps lay out without a panic, keep their area and give finite points.
 
 use super::*;
-use crate::fixtures::in_parallel;
 use crate::hex::RADIUS;
+use crate::parallel::in_parallel;
 
 #[test]
 fn every_kind_of_odd_map_lays_out_and_keeps_its_area() {

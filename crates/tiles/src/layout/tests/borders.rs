@@ -12,12 +12,13 @@ use std::sync::OnceLock;
 
 use super::*;
 use crate::api::hex_at;
-use crate::fixtures::{in_parallel, started_layouts};
+use crate::fixtures::started_layouts;
 use crate::kinds::{rules, Role};
 use crate::layout::curve;
 use crate::layout::path::CrossingKind;
 use crate::layout::TreeClass;
 use crate::meet::{is_laid_out, Border};
+use crate::parallel::in_parallel;
 
 /// A map of `columns` by `rows` hexes, each of the kind `kind_of` says for its (q, r).
 pub(super) fn patch_of(columns: i32, rows: i32, kind_of: impl Fn(i32, i32) -> TileKind) -> TileMap {

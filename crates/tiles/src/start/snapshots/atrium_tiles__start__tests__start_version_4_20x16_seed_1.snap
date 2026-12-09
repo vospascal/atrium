@@ -1,0 +1,20 @@
+---
+source: crates/tiles/src/start/tests.rs
+expression: text
+---
+se  se  se  sa  sa  sa+ sa+ wo+ me  me  bu  di  me  me  he+ ca  st  ca  he+ wo+
+  se  se  se  sa  sa  sa+ wo+ pa  or  me  di  bu  me  he+ he  ca  st  ca  he+ wo+
+se  se  se  sa  sa  sa  sa+ wo+ or  or  di  bu  pa  me  he  me  st  me  he  wo
+  se  se  se  sa  dk  dk  dk  dk  pa  di  bu  bu  pa  he  he  me  st  me  wo  wo
+se  se  se  sa  ma  ma  ma  ma  dk  dk  dk  dk  dk  dk  he  he  me  st  me  wo
+  se  se  se  sa  ma  ma  ma  da  da  da  pa  pa  pa  pa  me  me  st  me  wo  wo
+se  se  se  sa  ma  ma  ma  ma  da  da  da  pa  la  la  me  me  st  me  he  he
+  se  se  se  se  ma  ma  ma  da  da  la  la  la  la  la  la  la  la  me  me  me
+se  se  se  se  se  se  la  la  la  la  la  la  la  da  la  la  la  la  la  la
+  se  se  se  se  se  la  la  la  la  la  da  da  da  da  me  me  la  la  la  la
+se  se  se  se  se  se  la  la  la  da  da  da  dk  dk  dk  he+ me  me  me  la
+  se  se  se  se  se  la  la  da  da  dk  dk  dk  pa  he+ he+ wo  wo  wo  me  me
+se  se  se  se  se  se  sa+ pa  dk  dk  bu  bu  pa  pa  he+ wo  wo  st  wo  he+
+  se  se  se  se  sa+ sa+ wo+ dk  po  da  di  di  di  he+ wo  wo  po  wo  wo  he+
+se  se  se  sa  sa  sa+ sa+ wo  da  da  ha  bu  pa  pa  he+ wo  st  wo  wo  he+
+  se  se  sa  sa  sa+ sa+ wo+ cr  cr  cr  cr  bu  me  he+ he+ wo+ wo  wo  he+ he+

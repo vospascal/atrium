@@ -100,6 +100,16 @@ impl TileKind {
             .find(|kind| rules(*kind).name == name)
     }
 
+    /// The colour of the kind in the drawing, as red, green and blue: what a
+    /// consumer fills a tile with before the layout has drawn it.
+    pub fn colour(self) -> [u8; 3] {
+        let fill = rules(self).fill;
+        let channel = |at: usize| {
+            u8::from_str_radix(&fill[at..at + 2], 16).expect("a fill is written #rrggbb")
+        };
+        [channel(1), channel(3), channel(5)]
+    }
+
     /// The kind written as `code` in the text form of a map.
     pub(crate) fn from_code(code: &str) -> Option<TileKind> {
         TileKind::ALL
@@ -115,6 +125,19 @@ pub(crate) const FALLBACK_GROUND: TileKind = TileKind::Pasture;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kind_s_colour_is_its_fill_in_the_drawing() {
+        for kind in TileKind::ALL {
+            let [red, green, blue] = kind.colour();
+            assert_eq!(
+                format!("#{red:02x}{green:02x}{blue:02x}"),
+                rules(kind).fill,
+                "{kind:?}"
+            );
+        }
+        assert_eq!(TileKind::Pasture.colour(), [0xb4, 0xbb, 0x62]);
+    }
 
     #[test]
     fn names_and_codes_are_unique_two_characters_and_found_again() {

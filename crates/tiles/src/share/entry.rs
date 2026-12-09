@@ -24,7 +24,7 @@ impl TileMap {
             columns: start.columns() as u64,
             rows: start.rows() as u64,
             seed,
-            extra_width: diff::extra_width(&changes, start.columns()),
+            reach: diff::reach(&changes, start.columns()),
             changes,
         })
     }

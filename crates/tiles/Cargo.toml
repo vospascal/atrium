@@ -4,3 +4,9 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Tiles: a hex map where each tile only has a kind, turned into a layout of merged regions, borders, water, a path and trees, drawn as an SVG outline"
+
+# For the tests only; the crate has no dependency for whoever uses it.
+[dev-dependencies]
+# Apache-2.0. Snapshots of what reads as text (the start maps), so that a change
+# shows as the lines that changed and not as another checksum.
+insta = { version = "1.49", default-features = false }

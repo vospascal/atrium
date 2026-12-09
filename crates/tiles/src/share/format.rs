@@ -7,13 +7,16 @@
 //! | columns of the start | number |
 //! | rows of the start | number |
 //! | seed of the start | number |
-//! | extra width: how much wider than the start the positions are counted | number |
+//! | reach north: how many rows north of the start's first the positions are counted | number |
+//! | reach west: how many columns west of the start's first | number |
+//! | reach east: how many columns east of the start's last | number |
 //! | number of changes | number |
 //! | each change: the gap from the one before, and the tile there | number, tile |
 //! | zeros up to a whole number of characters | 0 to 4 |
 //! | checksum of everything above | 16 |
 //!
-//! A position is `row * width + column` with `width = columns + extra width`, and
+//! A position is `(row + reach north) * width + (column + reach west)` with
+//! `width = reach west + columns + reach east`, and
 //! the changes are in the order of that number, so the first change's gap is its
 //! position and every later one's is how many positions lie between it and the one
 //! before (0 for the next). Row by row, a changed tile costs a gap of a few bits and
@@ -29,21 +32,31 @@ use crate::TilesError;
 use super::base32::{self, CHARACTER_BITS};
 
 /// The version of this layout of bits. A code made by another one is refused.
-pub(super) const FORMAT_VERSION: u64 = 1;
+pub(super) const FORMAT_VERSION: u64 = 2;
 
 /// The most rows or columns a position can have: far beyond any map a person edits by hand, and
 /// what keeps a position's arithmetic far from overflowing.
 pub(super) const MOST_ROWS_OR_COLUMNS: u64 = 1 << 24;
 
-/// The fewest bits of a code: the seven numbers of the header at their smallest, and the checksum.
-const FEWEST_BITS: usize = 7 * 4 + CHECKSUM_BITS as usize;
+/// The fewest bits of a code: the nine numbers of the header at their smallest, and the checksum.
+const FEWEST_BITS: usize = 9 * 4 + CHECKSUM_BITS as usize;
 
 /// A tile that differs from the start's: where it is, and what stands there (`None`: no tile).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Change {
-    pub(super) row: u32,
-    pub(super) column: u32,
+    pub(super) row: i32,
+    pub(super) column: i32,
     pub(super) tile: Option<Tile>,
+}
+
+/// How far beyond the start's rectangle the positions of a code are counted: a crafted map can
+/// have grown to the north and the west (negative rows and columns) and to the east. South needs
+/// no number, rows are counted as far as they go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Reach {
+    pub(super) north: u64,
+    pub(super) west: u64,
+    pub(super) east: u64,
 }
 
 /// What a code holds.
@@ -54,7 +67,7 @@ pub(super) struct Code {
     pub(super) columns: u64,
     pub(super) rows: u64,
     pub(super) seed: u64,
-    pub(super) extra_width: u64,
+    pub(super) reach: Reach,
     /// In the order of their positions, no two at one.
     pub(super) changes: Vec<Change>,
 }
@@ -62,7 +75,8 @@ pub(super) struct Code {
 impl Code {
     fn width(&self) -> Option<u64> {
         self.columns
-            .checked_add(self.extra_width)
+            .checked_add(self.reach.west)?
+            .checked_add(self.reach.east)
             .filter(|width| *width > 0)
     }
 }
@@ -76,7 +90,9 @@ pub(super) fn encode(code: &Code) -> String {
         code.columns,
         code.rows,
         code.seed,
-        code.extra_width,
+        code.reach.north,
+        code.reach.west,
+        code.reach.east,
         code.changes.len() as u64,
     ] {
         writer.write_number(number);
@@ -84,7 +100,9 @@ pub(super) fn encode(code: &Code) -> String {
     let width = code.width().expect("a code has a width to count in");
     let mut next = 0;
     for change in &code.changes {
-        let position = u64::from(change.row) * width + u64::from(change.column);
+        let row = (i64::from(change.row) + code.reach.north as i64) as u64;
+        let column = (i64::from(change.column) + code.reach.west as i64) as u64;
+        let position = row * width + column;
         writer.write_number(position - next);
         tile_code::write(&mut writer, change.tile);
         next = position + 1;
@@ -146,9 +164,19 @@ pub(super) fn decode(text: &str) -> Result<Code, TilesError> {
         columns: reader.read_number()?,
         rows: reader.read_number()?,
         seed: reader.read_number()?,
-        extra_width: reader.read_number()?,
+        reach: Reach {
+            north: reader.read_number()?,
+            west: reader.read_number()?,
+            east: reader.read_number()?,
+        },
         changes: Vec::new(),
     };
+    if [code.reach.north, code.reach.west, code.reach.east]
+        .iter()
+        .any(|reach| *reach >= MOST_ROWS_OR_COLUMNS)
+    {
+        return Err(too_far());
+    }
     let count = reader.read_number()?;
     let mut next = 0u64;
     for _ in 0..count {
@@ -161,8 +189,8 @@ pub(super) fn decode(text: &str) -> Result<Code, TilesError> {
             return Err(too_far());
         }
         code.changes.push(Change {
-            row: row as u32,
-            column: column as u32,
+            row: (row as i64 - code.reach.north as i64) as i32,
+            column: (column as i64 - code.reach.west as i64) as i32,
             tile: tile_code::read(&mut reader)?,
         });
         next = position + 1;

@@ -6,13 +6,13 @@ use std::collections::BTreeMap;
 
 use super::base32;
 use super::bits::{BitReader, BitWriter};
-use super::format::{self, Change, Code, FORMAT_VERSION, MOST_ROWS_OR_COLUMNS};
+use super::format::{self, Change, Code, Reach, FORMAT_VERSION, MOST_ROWS_OR_COLUMNS};
 use super::tile_code::KINDS;
 use crate::api::{column_of, hex_at, Tile, TileMap};
 use crate::kinds::TileKind;
 use crate::lift::Lift;
 use crate::start::START_VERSION;
-use crate::Start;
+use crate::{Place, Start};
 
 const SEEDS: u64 = 20;
 
@@ -107,12 +107,13 @@ fn a_start_map_shared_with_its_own_start_and_seed_is_a_short_code_that_reads_bac
         let map = TileMap::started(&start, seed);
         let code = map.shared(&start, seed);
         longest = longest.max(characters(&code));
-        // 12 characters (56 bits and the checksum, in characters of five bits) for every seed under 64:
-        // a seed under 8 is 4 bits and under 64 is 8.
+        // 12 characters for a seed under 8 and 13 for one under 64 (44 or 48 bits of header and the
+        // checksum, in characters of five bits): a seed under 8 is 4 bits and under 64 is 8. It was
+        // 12 for both in format 1, which had one number for how far a map reaches and not three.
         assert!(characters(&code) <= 16, "seed {seed}: {code}");
         assert_eq!(TileMap::from_shared(&code).unwrap(), map, "seed {seed}");
     }
-    assert_eq!(longest, 12);
+    assert_eq!(longest, 13);
 }
 
 #[test]
@@ -246,7 +247,7 @@ fn every_kind_with_every_mark_it_can_carry_reads_back_and_the_kind_numbers_are_t
     for kind in TileKind::ALL {
         assert!(KINDS.contains(&kind), "{kind:?} has no number in a code");
     }
-    assert_eq!(FORMAT_VERSION, 1);
+    assert_eq!(FORMAT_VERSION, 2);
     let mut text = String::new();
     for kind in KINDS {
         let code = crate::kinds::rules(kind).code;
@@ -356,9 +357,9 @@ fn a_cut_or_a_lengthened_code_is_refused() {
     assert!(message.contains("too short"), "{message}");
 }
 
-/// The text of a code made with bits that `encode` would never write: the seven numbers of the
+/// The text of a code made with bits that `encode` would never write: the nine numbers of the
 /// header, then whatever `body` writes.
-fn forged(header: [u64; 7], body: impl FnOnce(&mut BitWriter)) -> String {
+fn forged(header: [u64; 9], body: impl FnOnce(&mut BitWriter)) -> String {
     let mut writer = BitWriter::default();
     for number in header {
         writer.write_number(number);
@@ -368,8 +369,8 @@ fn forged(header: [u64; 7], body: impl FnOnce(&mut BitWriter)) -> String {
 }
 
 /// The header of an honest code of a 20 by 16 start at seed 1 with this many changes.
-fn header(changes: u64) -> [u64; 7] {
-    [FORMAT_VERSION, START_VERSION, 20, 16, 1, 0, changes]
+fn header(changes: u64) -> [u64; 9] {
+    [FORMAT_VERSION, START_VERSION, 20, 16, 1, 0, 0, 0, changes]
 }
 
 #[test]
@@ -382,7 +383,7 @@ fn a_code_with_another_start_version_is_refused_with_the_message_about_an_older_
         columns: 20,
         rows: 16,
         seed: 1,
-        extra_width: 0,
+        reach: Reach::default(),
         changes: Vec::new(),
     };
     assert_eq!(TileMap::from_shared(&format::encode(&honest)).unwrap(), map);
@@ -426,7 +427,7 @@ fn a_start_the_start_maps_refuse_a_position_off_the_map_a_tile_that_is_no_kind_a
     };
     // A start of 5 by 5.
     refused(
-        forged([FORMAT_VERSION, START_VERSION, 5, 5, 1, 0, 0], |_| {}),
+        forged([FORMAT_VERSION, START_VERSION, 5, 5, 1, 0, 0, 0, 0], |_| {}),
         "at least 20 columns by 16 rows",
     );
     // A change at a row no map has.
@@ -487,7 +488,7 @@ fn a_start_the_start_maps_refuse_a_position_off_the_map_a_tile_that_is_no_kind_a
     };
     refused(
         forged(
-            [FORMAT_VERSION, START_VERSION, 20, 16, 1, 0, 320],
+            [FORMAT_VERSION, START_VERSION, 20, 16, 1, 0, 0, 0, 320],
             everywhere,
         ),
         "no tiles",
@@ -520,6 +521,47 @@ fn numbers_in_groups_of_four_bits_read_back_and_a_number_too_big_is_refused() {
 }
 
 #[test]
+fn a_map_grown_to_the_north_and_the_west_is_shared_and_read_back_at_the_same_places() {
+    let start = start(20, 16);
+    let started = TileMap::started(&start, 2);
+    let grown = started
+        .painted(Place::new(-1, 3), TileKind::Wood)
+        .painted(Place::new(-2, 3), TileKind::Heath)
+        .painted(Place::new(4, -1), TileKind::Sand)
+        .painted(Place::new(4, -2), TileKind::Sea)
+        .painted(Place::new(16, 5), TileKind::Hay)
+        .painted(Place::new(7, 20), TileKind::Meadow);
+    let code = grown.shared(&start, 2);
+    let read = TileMap::from_shared(&code).unwrap();
+    assert_eq!(read, grown);
+    assert_eq!(read.kind(Place::new(-2, 3)), Some(TileKind::Heath));
+    assert_eq!(read.kind(Place::new(4, -2)), Some(TileKind::Sea));
+    // Every tile of the start is where it was: growing costs the new tiles and nothing else.
+    for (hex, tile) in started.tiles() {
+        assert_eq!(read.tile_at(hex), Some(tile));
+    }
+    let growth = characters(&code) - characters(&started.shared(&start, 2));
+    assert!(growth <= 6 * 5, "{growth} characters for six tiles: {code}");
+}
+
+#[test]
+fn a_map_whose_north_row_and_west_column_were_erased_is_shared_as_those_tiles_and_no_more() {
+    let start = start(20, 16);
+    let started = TileMap::started(&start, 2);
+    let mut trimmed = started.clone();
+    for column in 0..20 {
+        trimmed = trimmed.erased(Place::new(0, column)).unwrap();
+    }
+    for row in 1..16 {
+        trimmed = trimmed.erased(Place::new(row, 0)).unwrap();
+    }
+    let code = trimmed.shared(&start, 2);
+    assert_eq!(TileMap::from_shared(&code).unwrap(), trimmed);
+    // 35 tiles taken away; were the map moved to its new corner, all 285 others would differ.
+    assert!(characters(&code) <= 12 + 35 * 3, "{code}");
+}
+
+#[test]
 fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_this() {
     // The layout is frozen by this: a change to it that is not a new format version fails here.
     // It does not depend on the start rules, which `START_VERSION` and the fingerprints in
@@ -527,14 +569,25 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     // version is not `START_VERSION`, so this one is made again, and only its version field and
     // the checksum at the end differ, when the start version is raised (1 to 2 when the foredune
     // stopped being a column of raised tiles: the second and the last group of the text changed).
+    // Format 2 (2026-12-09) counts how far a map reaches to the north and the west as well as to
+    // the east, so the known code has a tile two rows north and one column west of the start.
     let code = Code {
-        format_version: 1,
+        format_version: 2,
         start_version: 4,
         columns: 30,
         rows: 26,
         seed: 7,
-        extra_width: 3,
+        reach: Reach {
+            north: 2,
+            west: 1,
+            east: 3,
+        },
         changes: vec![
+            Change {
+                row: -2,
+                column: -1,
+                tile: Some(Tile::plain(TileKind::Sand)),
+            },
             Change {
                 row: 0,
                 column: 31,
@@ -559,4 +612,4 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     assert_eq!(format::decode(KNOWN_CODE).unwrap(), code);
 }
 
-const KNOWN_CODE: &str = "2kht6-wsz6g-er59s-trg0g-v9";
+const KNOWN_CODE: &str = "4kht6-wgk81-gqga1-b8n6w-w20rb-9";

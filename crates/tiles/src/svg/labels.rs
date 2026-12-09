@@ -17,6 +17,7 @@ use super::format::number;
 use super::palette::{
     LABEL_FONT_SIZE, LABEL_HALO, LABEL_HALO_OPACITY, LABEL_HALO_WIDTH, LABEL_TEXT,
 };
+use super::sheet::{Circle, Group, Placed, Shape, Wrap};
 
 /// How far a label's box reaches beyond its text, in metres.
 const PADDING: f64 = 0.35;
@@ -150,39 +151,50 @@ impl Label {
     }
 }
 
-/// The group of dots and text for `labels`, to be written outside the flipped
-/// group. The text has a soft halo of the paper's colour so that it can be read
-/// over a pattern and a shaded slope.
-pub(super) fn text_group(labels: &[Label]) -> String {
-    if labels.is_empty() {
-        return String::new();
-    }
-    let mut svg = format!(
-        "<g font-family=\"sans-serif\" font-size=\"{}\" text-anchor=\"middle\" fill=\"{LABEL_TEXT}\" stroke=\"{LABEL_HALO}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-linejoin=\"round\" paint-order=\"stroke\">\n",
+/// What the group of dots and text has for attributes: the font, and a soft
+/// halo of the paper's colour so that the text can be read over a pattern and a
+/// shaded slope.
+pub(super) fn group_attributes() -> String {
+    format!(
+        "font-family=\"sans-serif\" font-size=\"{}\" text-anchor=\"middle\" fill=\"{LABEL_TEXT}\" stroke=\"{LABEL_HALO}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-linejoin=\"round\" paint-order=\"stroke\"",
         number(LABEL_FONT_SIZE),
         number(LABEL_HALO_WIDTH),
         number(LABEL_HALO_OPACITY)
-    );
+    )
+}
+
+/// The group of dots and text for `labels`, to be written outside the flipped
+/// group, in the page's own frame (y down), or nothing for no labels. The dots
+/// come first and the text over them.
+pub(super) fn group(labels: &[Label]) -> Option<Group> {
+    let mut shapes: Vec<Shape> = Vec::new();
     for label in labels {
         if let Some(dot) = label.dot {
-            svg.push_str(&format!(
-                "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" stroke-width=\"0.35\" stroke-opacity=\"0.9\"/>\n",
-                number(dot.x),
-                number(-dot.y),
-                number(DOT_RADIUS)
+            shapes.push(Circle::shape(
+                Point::new(dot.x, -dot.y),
+                DOT_RADIUS,
+                format!(
+                    "r=\"{}\" stroke-width=\"0.35\" stroke-opacity=\"0.9\"",
+                    number(DOT_RADIUS)
+                ),
             ));
         }
     }
     for label in labels {
-        svg.push_str(&format!(
-            "<text transform=\"{}\" y=\"{}\">{}</text>\n",
-            label.transform(),
-            number(LABEL_FONT_SIZE * DIGIT_HEIGHT / 2.0),
-            label.text
+        // The text is inside the box it covers, and the halo goes a little way beyond it.
+        let text_box = Rectangle::of_text(label.page, &label.text, label.angle);
+        shapes.push(Placed::shape(
+            Point::new(label.page.x, -label.page.y),
+            text_box.half_along + text_box.half_across + LABEL_HALO_WIDTH,
+            format!(
+                "<text transform=\"{}\" y=\"{}\">{}</text>\n",
+                label.transform(),
+                number(LABEL_FONT_SIZE * DIGIT_HEIGHT / 2.0),
+                label.text
+            ),
         ));
     }
-    svg.push_str("</g>\n");
-    svg
+    Group::new(Wrap::Labels, shapes)
 }
 
 #[cfg(test)]
@@ -256,8 +268,8 @@ mod tests {
         };
         // Page coordinates are y down, and a counter-clockwise angle is a negative rotate.
         assert_eq!(label.transform(), "translate(10.00 -20.00) rotate(-30.00)");
-        let svg = text_group(&[label]);
+        let svg = super::super::whole::group_text(&group(&[label]).unwrap());
         assert!(svg.contains(">4.25</text>") && !svg.contains("scale"));
-        assert!(text_group(&[]).is_empty());
+        assert!(group(&[]).is_none());
     }
 }

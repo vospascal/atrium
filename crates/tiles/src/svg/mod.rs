@@ -6,6 +6,11 @@
 //! never covers a tile. Numbers have two decimals and elements come in a fixed
 //! order, so the same layout is always the same bytes.
 //!
+//! The layers do not write text. Each makes a group of shapes, which know where
+//! they lie (`sheet`), `assemble` puts the groups in order, and the whole drawing
+//! is written from them (`whole`), as are the pieces of ground the top view is
+//! cut into (`pieces`, `cut`, `margin`).
+//!
 //! The document is drawn in one of two views (`View`). Every point goes through
 //! `View::project`, and the layers ask the `Drawing` where a point goes rather
 //! than do any arithmetic of a view; see `view`. In the tilted view the page is
@@ -23,8 +28,10 @@
 //! another (pasture into heath) the two fills simply meet.
 
 mod annotations;
+mod assemble;
 mod border;
 mod contour_numbers;
+mod cut;
 mod drawing;
 mod flow_arrows;
 #[cfg(test)]
@@ -37,11 +44,14 @@ mod labels;
 mod layers;
 mod legend;
 mod line_walk;
+mod margin;
 mod outline;
 mod palette;
+mod pieces;
 #[cfg(test)]
 mod rim_tests;
 mod shading;
+mod sheet;
 mod soil;
 mod spot_heights;
 #[cfg(test)]
@@ -49,6 +59,7 @@ mod tests;
 mod ticks;
 mod tree;
 mod view;
+mod whole;
 
 use std::collections::BTreeSet;
 
@@ -57,6 +68,7 @@ use crate::layout::Layout;
 use crate::meet::Border;
 
 use annotations::Annotations;
+use assemble::assemble;
 use border::border_drawing;
 use drawing::Drawing;
 use format::number;
@@ -64,6 +76,7 @@ use legend::ContourKey;
 use palette::{BACKGROUND, LEGEND_LINE, LEGEND_WIDTH, MARGIN, SCALE};
 use shading::Shading;
 
+pub use pieces::Pieces;
 pub use view::View;
 
 // What the model colours its path and trees with, so that the two outputs agree.
@@ -76,7 +89,36 @@ impl Layout {
     /// borders, pools, reeds, the path, trees, gates and bridges, and a legend.
     /// The tilted view also has the cut face of the map along its southern
     /// rim, and plants that stand.
+    ///
+    /// The drawing's `viewBox` is in metres. In `View::Top` a point `east`,
+    /// `north` of the layout is at `(east, -north)` in the SVG's user units, so
+    /// a consumer that shows the drawing can tell which `Place` a point of it
+    /// is (`Place::at`).
     pub fn svg(&self, view: View) -> String {
+        self.drawn(view, true)
+    }
+
+    /// The same drawing without the legend: the map alone, with the same
+    /// margin on every side, for a consumer that has a key of its own and
+    /// shows the map to be pointed at. The frame is that of `svg`.
+    pub fn map_svg(&self, view: View) -> String {
+        self.drawn(view, false)
+    }
+
+    /// The top-view drawing as pieces of ground (`Piece`): the map's drawing cut
+    /// to squares fixed to the world, each written as an SVG of its own, so that
+    /// a change to one tile changes only the pieces it reaches. Every piece is cut and
+    /// written here, on every core. A piece has no paper and no legend.
+    pub fn pieces(&self) -> Pieces {
+        let drawing = Drawing::new(self, View::Top);
+        let notes = Annotations::new(&drawing);
+        let shading = Shading::new(self);
+        let assembled = assemble(&drawing, &notes, &shading);
+        let rings = outline::clip_rings(&drawing);
+        pieces::cut(&assembled.sheet, &rings, margin::margin())
+    }
+
+    fn drawn(&self, view: View, with_legend: bool) -> String {
         let (kinds, borders) = self.legend_entries();
         let relief = self.relief();
         let drawing = Drawing::new(self, view);
@@ -93,30 +135,9 @@ impl Layout {
         });
 
         let shading = Shading::new(self);
-        let mut map = String::new();
-        map.push_str(&soil::soil_sides(&drawing));
-        map.push_str(&layers::regions(&drawing, false));
-        map.push_str(&shading.land(&drawing));
-        map.push_str(&layers::contours(&drawing, false));
-        map.push_str(&notes.halfway_lines(&drawing));
-        map.push_str(&notes.ticks(&drawing));
-        map.push_str(&layers::dikes(&drawing));
-        map.push_str(&layers::lanes(&drawing));
-        map.push_str(&layers::water_lines(&drawing));
-        map.push_str(&layers::regions(&drawing, true));
-        map.push_str(&shading.open_water(&drawing));
-        map.push_str(&layers::contours(&drawing, true));
-        map.push_str(&layers::hex_grid(&drawing));
-        map.push_str(&layers::rim(&drawing));
-        map.push_str(&layers::borders(&drawing));
-        map.push_str(&layers::pools(&drawing));
-        map.push_str(&shading.ponds(&drawing));
-        let flowing = flow_arrows::arrows(&drawing);
-        map.push_str(&flowing);
-        map.push_str(&layers::reeds(&drawing));
-        map.push_str(&layers::path(&drawing));
-        map.push_str(&tree::trees(&drawing));
-        map.push_str(&layers::crossings(&drawing));
+        let assembled = assemble(&drawing, &notes, &shading);
+        let map = whole::map_text(&assembled.sheet);
+        let flowing = assembled.flowing;
 
         // The kinds, the borders, the contours and the scale bar, a line each
         // (the contours' lines wrap).
@@ -124,14 +145,14 @@ impl Layout {
             * (kinds.len()
                 + borders.len()
                 + legend::contour_lines(contour_key.as_ref())
-                + usize::from(!flowing.is_empty())
+                + usize::from(flowing)
                 + legend::scale_lines(view.scale_label())) as f64
             + 2.0 * MARGIN;
         // What the document defines for the clip and the blur: asked for while
         // the map was drawn, and projected before the page is measured.
         let mut others = shading.definitions();
-        if drawing.clip_asked() {
-            others.push_str(&outline::clip_definition(&drawing));
+        if assembled.sheet.uses_clip() {
+            others.push_str(&outline::clip_definition(&outline::clip_rings(&drawing)));
         }
         let (low, high) = self.bounds;
         // The map is as high as its hexes from above, and as high as everything
@@ -141,8 +162,15 @@ impl Layout {
         } else {
             (low.y, high.y)
         };
-        let (left, top) = (low.x - MARGIN - LEGEND_WIDTH, -(highest + MARGIN));
-        let width = high.x - low.x + 2.0 * MARGIN + LEGEND_WIDTH;
+        // The legend has a column of its own west of the map, and the page is
+        // at least as high as the legend is long.
+        let (legend_width, legend_height) = if with_legend {
+            (LEGEND_WIDTH, legend_height)
+        } else {
+            (0.0, 0.0)
+        };
+        let (left, top) = (low.x - MARGIN - legend_width, -(highest + MARGIN));
+        let width = high.x - low.x + 2.0 * MARGIN + legend_width;
         let height = (highest - lowest + 2.0 * MARGIN).max(legend_height);
         let mut svg = String::new();
         svg.push_str(&format!(
@@ -167,16 +195,18 @@ impl Layout {
         svg.push_str("</g>\n");
         // Written after the flipped group so that the text is not mirrored, and
         // over everything, so that no tree covers a number.
-        svg.push_str(&labels::text_group(&notes.labels));
-        svg.push_str(&legend::legend(
-            left,
-            top,
-            &kinds,
-            &borders,
-            contour_key.as_ref(),
-            !flowing.is_empty(),
-            view.scale_label(),
-        ));
+        svg.push_str(&whole::labels_text(&assembled.sheet));
+        if with_legend {
+            svg.push_str(&legend::legend(
+                left,
+                top,
+                &kinds,
+                &borders,
+                contour_key.as_ref(),
+                flowing,
+                view.scale_label(),
+            ));
+        }
         svg.push_str("</svg>\n");
         svg
     }

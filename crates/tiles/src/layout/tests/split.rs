@@ -5,13 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::fixtures::in_parallel;
 use crate::hex::RADIUS;
 use crate::kinds::{rules, Role};
 use crate::layout::ground::Grounds;
 use crate::layout::links::Links;
 use crate::layout::path::crossings;
 use crate::meet::Border;
+use crate::parallel::in_parallel;
 
 /// The map of `art/map/tiles/ditch-between-fields.map`.
 const DEMO: &str = include_str!("../../../../../art/map/tiles/ditch-between-fields.map");

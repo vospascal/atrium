@@ -11,10 +11,10 @@
 use super::borders::{cases, patch_of};
 use super::*;
 use crate::api::hex_at;
-use crate::fixtures::in_parallel;
 use crate::hex::Hex;
 use crate::layout::chains::Drawn;
 use crate::meet::is_laid_out;
+use crate::parallel::in_parallel;
 
 /// How far a point may be off the chord of a stretch and the stretch still be
 /// straight, in metres: a turn of under 5 degrees in 10 m, which the eye does

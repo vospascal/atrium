@@ -8,8 +8,9 @@
 
 use super::borders::{cases, Case};
 use super::*;
-use crate::fixtures::{in_parallel, started_layouts};
+use crate::fixtures::started_layouts;
 use crate::kinds::{rules, Role};
+use crate::parallel::in_parallel;
 
 /// How far the trunk of a tree keeps from the edge of water beyond the radius of its crown, in metres.
 const CROWN_MARGIN: f64 = 1.0;

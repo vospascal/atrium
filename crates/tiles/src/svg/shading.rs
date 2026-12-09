@@ -34,13 +34,22 @@
 //! What a cell is, and how strong, is decided by `hill_overlay` and
 //! `water_overlay`, which read numbers and nothing else.
 
+use std::collections::BTreeSet;
+
+use crate::hex::Hex;
 use crate::kinds::{rules, Role};
 use crate::layout::{Layout, Pool, Samples};
+use crate::parallel::{in_parallel, runs};
 use crate::point::Point;
 
+use super::cut::Window;
 use super::drawing::Drawing;
-use super::format::{number, polygon_data};
+use super::format::number;
 use super::palette::{SHADE_DARK, SHADE_LIGHT, WATER_TINT};
+use super::sheet::{Group, Paint, Part, PathShape, Shape};
+
+/// How many rows of cells one job shades (see `parallel::runs`).
+const ROWS_PER_JOB: usize = 8;
 
 /// How many steps of strength the shading of land has, each way, and the tint
 /// of water. A land step is `MAX_LAND_OPACITY / LAND_STEPS`, 0.025, which is
@@ -67,9 +76,9 @@ const DEAD_BRIGHTNESS: f64 = 0.02;
 const LIGHT: [f64; 3] = [-0.5, 0.5, std::f64::consts::FRAC_1_SQRT_2];
 /// The standard deviation of the blur laid over the shading and the tints, in
 /// metres: half a cell, enough to take the corners off the strips and no more.
-const SOFTEN: f64 = 0.5;
+pub(super) const SOFTEN: f64 = 0.5;
 /// The identity of that blur in the document.
-const SOFTEN_ID: &str = "soften";
+pub(super) const SOFTEN_ID: &str = "soften";
 /// How far from the middle of a pool a point may be and still be inside its
 /// outline: the warp moves the outline by at most 3.8 m.
 const POOL_SLACK: f64 = 6.0;
@@ -124,7 +133,7 @@ struct Corner {
 
 /// A strip of cells, or a cell cut to the map: a polygon with an overlay.
 #[derive(Debug)]
-struct Piece {
+struct Strip {
     overlay: Overlay,
     outline: Vec<Corner>,
 }
@@ -132,9 +141,9 @@ struct Piece {
 /// The shading of a layout, in its three layers.
 #[derive(Debug, Default)]
 pub(super) struct Shading {
-    land: Vec<Piece>,
-    open_water: Vec<Piece>,
-    ponds: Vec<Piece>,
+    land: Vec<Strip>,
+    open_water: Vec<Strip>,
+    ponds: Vec<Strip>,
 }
 
 /// What reading one cell says.
@@ -157,10 +166,25 @@ impl Shading {
     pub(super) fn new(layout: &Layout) -> Shading {
         let samples = &layout.relief().samples;
         let mut shading = Shading::default();
+        // What each cell is shaded as is worked out on every core, a run of rows per job; the
+        // runs and the cut cells are then put together row by row, in order, as before.
+        let cells = samples.columns().saturating_sub(1);
+        let shaded_rows = in_parallel(
+            &runs(samples.rows().saturating_sub(1), ROWS_PER_JOB),
+            |rows| {
+                rows.clone()
+                    .flat_map(|row| {
+                        (0..cells).map(move |column| shade_cell(layout, samples, column, row))
+                    })
+                    .collect::<Vec<Option<Shaded>>>()
+            },
+        );
+        let mut shaded_cells = shaded_rows.into_iter().flatten();
         for row in 0..samples.rows().saturating_sub(1) {
             let mut run: Option<Run> = None;
-            for column in 0..samples.columns().saturating_sub(1) {
-                let Some(shaded) = shade_cell(layout, samples, column, row) else {
+            for column in 0..cells {
+                let shaded = shaded_cells.next().expect("a cell per column of every row");
+                let Some(shaded) = shaded else {
                     shading.finish(run.take(), samples, row);
                     continue;
                 };
@@ -193,7 +217,7 @@ impl Shading {
         shading
     }
 
-    fn pieces(&mut self, domain: Domain) -> &mut Vec<Piece> {
+    fn strips(&mut self, domain: Domain) -> &mut Vec<Strip> {
         match domain {
             Domain::Land => &mut self.land,
             Domain::OpenWater => &mut self.open_water,
@@ -216,7 +240,7 @@ impl Shading {
             .map(|column| corner(column, row))
             .chain(across.rev().map(|column| corner(column, row + 1)))
             .collect();
-        self.pieces(run.domain).push(Piece {
+        self.strips(run.domain).push(Strip {
             overlay: run.overlay,
             outline,
         });
@@ -255,10 +279,10 @@ impl Shading {
             let above = high_left + (high_right - high_left) * across;
             level(shaded.domain, below + (above - below) * up)
         };
-        for (hex, _) in &layout.hexes {
+        for hex in hexes_near(layout, &square) {
             let outline = clip_to_convex(&square, &hex.corner_points());
             if outline.len() >= 3 {
-                self.pieces(shaded.domain).push(Piece {
+                self.strips(shaded.domain).push(Strip {
                     overlay: shaded.overlay,
                     outline: outline
                         .into_iter()
@@ -296,17 +320,17 @@ impl Shading {
     }
 
     /// The shading of the land, to lie over the land regions.
-    pub(super) fn land(&self, drawing: &Drawing) -> String {
+    pub(super) fn land(&self, drawing: &Drawing) -> Option<Group> {
         softened(&self.land, drawing)
     }
 
     /// The tint of the open water, to lie over its regions.
-    pub(super) fn open_water(&self, drawing: &Drawing) -> String {
+    pub(super) fn open_water(&self, drawing: &Drawing) -> Option<Group> {
         softened(&self.open_water, drawing)
     }
 
     /// The tint of the ponds, to lie over their fills.
-    pub(super) fn ponds(&self, drawing: &Drawing) -> String {
+    pub(super) fn ponds(&self, drawing: &Drawing) -> Option<Group> {
         softened(&self.ponds, drawing)
     }
 
@@ -323,18 +347,44 @@ impl Shading {
     }
 }
 
+/// The blur for a drawing of its own ground: over `region` and nothing but,
+/// where the usual one is over the box of what it blurs. A piece has only some
+/// of a layer, and a blur that stopped at the edge of what is left of it would
+/// show a seam where the next piece begins.
+pub(super) fn definition_over(region: &Window) -> String {
+    format!(
+        "<filter id=\"{SOFTEN_ID}\" filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"><feGaussianBlur stdDeviation=\"{}\"/></filter>\n",
+        number(region.low.x),
+        number(region.low.y),
+        number(region.high.x - region.low.x),
+        number(region.high.y - region.low.y),
+        number(SOFTEN)
+    )
+}
+
+/// The hexes of the map that can reach into a cell of a metre with these corners: each hex
+/// that holds a corner, and the hexes beside it. They come in the order the layout has its
+/// hexes in, which is sorted, so that the pieces of a cut cell are written in the order they
+/// were when every hex of the map was tried (that was 137 ms of a 780-tile drawing; this is 2).
+fn hexes_near<'a>(layout: &'a Layout, square: &[Point]) -> impl Iterator<Item = Hex> + 'a {
+    let near: BTreeSet<Hex> = square
+        .iter()
+        .map(|corner| Hex::containing(*corner))
+        .flat_map(|hex| std::iter::once(hex).chain(hex.neighbours()))
+        .collect();
+    near.into_iter().filter(|hex| {
+        layout
+            .hexes
+            .binary_search_by_key(hex, |(present, _)| *present)
+            .is_ok()
+    })
+}
+
 /// The pieces of a layer as paths, in a group that is blurred by `SOFTEN` and
 /// then clipped to the map, so that the 1 m cells do not show as steps and
 /// nothing of the layer reaches over the rim. Nothing for no pieces.
-fn softened(pieces: &[Piece], drawing: &Drawing) -> String {
-    if pieces.is_empty() {
-        return String::new();
-    }
-    format!(
-        "<g filter=\"url(#{SOFTEN_ID})\"{}>\n{}</g>\n",
-        drawing.clipped_to_map(),
-        paths(pieces, drawing)
-    )
+fn softened(strips: &[Strip], drawing: &Drawing) -> Option<Group> {
+    Group::softened(paths(strips, drawing))
 }
 
 /// How high a corner of the shading lies: on the ground for land, at the water
@@ -572,32 +622,36 @@ fn clip_to_convex(subject: &[Point], clip: &[Point]) -> Vec<Point> {
 }
 
 /// One path for each overlay in use, weakest first.
-fn paths(pieces: &[Piece], drawing: &Drawing) -> String {
-    let mut overlays: Vec<Overlay> = pieces.iter().map(|piece| piece.overlay).collect();
+fn paths(strips: &[Strip], drawing: &Drawing) -> Vec<Shape> {
+    let mut overlays: Vec<Overlay> = strips.iter().map(|strip| strip.overlay).collect();
     overlays.sort();
     overlays.dedup();
-    let mut svg = String::new();
-    for overlay in overlays {
-        let data: Vec<String> = pieces
-            .iter()
-            .filter(|piece| piece.overlay == overlay)
-            .map(|piece| {
-                let placed: Vec<Point> = piece
-                    .outline
-                    .iter()
-                    .map(|corner| drawing.at(corner.point, corner.height))
-                    .collect();
-                polygon_data(&placed)
-            })
-            .collect();
-        svg.push_str(&format!(
-            "<path d=\"{}\" fill=\"{}\" fill-opacity=\"{}\"/>\n",
-            data.join(" "),
-            overlay.fill(),
-            number(overlay.opacity())
-        ));
-    }
-    svg
+    overlays
+        .into_iter()
+        .map(|overlay| {
+            let parts: Vec<Part> = strips
+                .iter()
+                .filter(|strip| strip.overlay == overlay)
+                .map(|strip| {
+                    let placed: Vec<Point> = strip
+                        .outline
+                        .iter()
+                        .map(|corner| drawing.at(corner.point, corner.height))
+                        .collect();
+                    Part::relative(placed)
+                })
+                .collect();
+            PathShape::shape(
+                format!(
+                    "fill=\"{}\" fill-opacity=\"{}\"",
+                    overlay.fill(),
+                    number(overlay.opacity())
+                ),
+                Paint::Filled,
+                parts,
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -608,7 +662,7 @@ mod tests {
 
     /// The overlay of the piece that holds `point`, if one does. A piece is a
     /// rectangle unless the rim cut it, and the tests ask about points well inside.
-    fn overlay_at(pieces: &[Piece], point: Point) -> Option<Overlay> {
+    fn overlay_at(pieces: &[Strip], point: Point) -> Option<Overlay> {
         pieces
             .iter()
             .find(|piece| {
@@ -628,7 +682,7 @@ mod tests {
     }
 
     /// The middle of the box round a piece.
-    fn middle_of(piece: &Piece) -> Point {
+    fn middle_of(piece: &Strip) -> Point {
         let xs = piece.outline.iter().map(|corner| corner.point.x);
         let ys = piece.outline.iter().map(|corner| corner.point.y);
         Point::new(
@@ -643,6 +697,46 @@ mod tests {
         )
         .unwrap();
         Layout::new(&map, 3)
+    }
+
+    #[test]
+    fn a_cut_cell_tries_the_hexes_beside_it_and_misses_none_that_reaches_into_it() {
+        // A map with a hole and a ragged rim, so that cells are cut on every side of a hex.
+        let map = TileMap::parse("pa pa .. pa\n pa la pa\n.. pa pa pa\n pa\n").unwrap();
+        let layout = Layout::new(&map, 3);
+        assert!(layout.hexes.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        let (low, high) = layout.bounds;
+        let (mut cells, mut cut) = (0, 0);
+        // Cells of a metre off the grid of whole metres too, so that corners fall anywhere.
+        let mut east = low.x - 2.0;
+        while east < high.x + 2.0 {
+            let mut north = low.y - 2.0;
+            while north < high.y + 2.0 {
+                let square = [
+                    Point::new(east, north),
+                    Point::new(east + 1.0, north),
+                    Point::new(east + 1.0, north + 1.0),
+                    Point::new(east, north + 1.0),
+                ];
+                let reaches = |hex: &Hex| clip_to_convex(&square, &hex.corner_points()).len() >= 3;
+                let every: Vec<Hex> = layout
+                    .hexes
+                    .iter()
+                    .map(|(hex, _)| *hex)
+                    .filter(reaches)
+                    .collect();
+                let near: Vec<Hex> = hexes_near(&layout, &square).filter(reaches).collect();
+                assert_eq!(near, every, "the cell at {east}, {north}");
+                cells += 1;
+                cut += usize::from(every.len() > 1);
+                north += 0.83;
+            }
+            east += 0.83;
+        }
+        assert!(
+            cells > 10_000 && cut > 300,
+            "{cells} cells, {cut} over an edge"
+        );
     }
 
     /// The slope of a cell of side 1 m with these heights at its corners

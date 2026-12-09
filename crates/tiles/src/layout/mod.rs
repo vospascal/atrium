@@ -58,7 +58,8 @@ pub(crate) use scatter::{Tree, TreeClass, REED_HEIGHT};
 /// A map made into regions, borders, water, a path and trees.
 #[derive(Debug)]
 pub struct Layout {
-    /// Every hex of the map and its kind.
+    /// Every hex of the map and its kind, sorted by hex (the order of the map's own table):
+    /// a hex is looked up in it by halving.
     pub(crate) hexes: Vec<(Hex, TileKind)>,
     /// The lowest and the highest corner of the map, in metres.
     pub(crate) bounds: (Point, Point),

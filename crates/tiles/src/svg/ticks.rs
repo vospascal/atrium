@@ -21,6 +21,7 @@
 //! the way it points, is at or under the water, the whole line has none.
 
 use crate::layout::Contour;
+use crate::parallel::in_parallel;
 use crate::point::Point;
 
 use super::halfway::Halfway;
@@ -220,37 +221,41 @@ pub(super) fn ticks_of(
 pub(super) fn all(
     contours: &[Contour],
     halfway: &[Halfway],
-    height: impl Fn(Point) -> Option<f64>,
+    height: impl Fn(Point) -> Option<f64> + Sync,
 ) -> Vec<LineTicks> {
-    let candidates: Vec<LineTicks> = contours
+    // A line's ticks depend on that line alone, and whether it is the innermost on the others
+    // as they are: both are worked out on every core and kept in the order of the lines.
+    let above_water: Vec<(usize, &Contour)> = contours
         .iter()
         .enumerate()
         .filter(|(_, contour)| !contour.below_water())
-        .filter_map(|(number, contour)| {
-            let drawn = contour.is_halfway().then(|| {
-                halfway
-                    .iter()
-                    .find(|line| line.contour == number)
-                    .map_or(&[][..], |line| &line.ranges[..])
-            });
-            ticks_of(&contour.points, contour.closed, drawn, &height).map(|(ticks, hilltop)| {
-                LineTicks {
-                    contour: number,
-                    level: contour.level,
-                    ticks,
-                    hilltop,
-                }
-            })
-        })
         .collect();
+    let candidates: Vec<LineTicks> = in_parallel(&above_water, |&(number, contour)| {
+        let drawn = contour.is_halfway().then(|| {
+            halfway
+                .iter()
+                .find(|line| line.contour == number)
+                .map_or(&[][..], |line| &line.ranges[..])
+        });
+        ticks_of(&contour.points, contour.closed, drawn, &height).map(|(ticks, hilltop)| {
+            LineTicks {
+                contour: number,
+                level: contour.level,
+                ticks,
+                hilltop,
+            }
+        })
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     let boxes: Vec<(Point, Point)> = candidates
         .iter()
         .map(|line| bounds(&contours[line.contour].points))
         .collect();
-    let innermost: Vec<bool> = candidates
-        .iter()
-        .enumerate()
-        .map(|(number, outer)| {
+    let numbered: Vec<(usize, &LineTicks)> = candidates.iter().enumerate().collect();
+    let innermost: Vec<bool> =
+        in_parallel(&numbered, |&(number, outer)| {
             let outline = &contours[outer.contour];
             let (low, high) = boxes[number];
             let rings = std::slice::from_ref(&outline.points);
@@ -276,8 +281,7 @@ pub(super) fn all(
                             .any(|point| point.inside(rings))
                 },
             )
-        })
-        .collect();
+        });
     candidates
         .into_iter()
         .zip(innermost)

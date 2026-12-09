@@ -8,9 +8,9 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::fixtures::in_parallel;
 use crate::hex::opposite;
 use crate::layout::links::Links;
+use crate::parallel::in_parallel;
 
 fn lines_of(layout: &Layout, kind: TileKind) -> Vec<&Line> {
     layout

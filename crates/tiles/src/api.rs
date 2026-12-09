@@ -24,9 +24,12 @@ impl Tile {
 }
 
 /// Which hexes exist, the kind of each and whether it is raised or lowered.
-/// It need not be connected. Two maps are equal when they have the same shape,
-/// kinds and marks, wherever they were written on the grid: a map is always
-/// moved so that its first row is row 0 and its first column column 0.
+/// It need not be connected. A map has a place on the grid: a map read from
+/// text, started from a seed or arranged from picks lies in its corner (its
+/// first row is row 0, its first column column 0), and a change by hand
+/// leaves every other tile where it was, so a map can grow to the north and
+/// the west of its corner and its tiles there have negative rows and columns.
+/// Two maps are equal when they have the same tiles at the same places.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TileMap {
     tiles: BTreeMap<Hex, Tile>,
@@ -50,14 +53,29 @@ impl TileMap {
     /// cannot be raised or lowered. Odd rows sit half a hex to the right.
     /// Blank lines and lines that start with `#` are skipped and do not count
     /// as rows.
+    ///
+    /// A map that does not lie in its corner says where it lies in a line
+    /// before its first row: `at <row> <column>`, the place of the first
+    /// token of the first row (`at -2 -1`). Without that line the map is
+    /// moved to its corner.
     pub fn parse(text: &str) -> Result<TileMap, TilesError> {
         let mut tiles = BTreeMap::new();
         let mut row = 0;
+        let mut origin: Option<(i32, i32)> = None;
         for (line_index, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
+            if row == 0 && origin.is_none() {
+                if let Some(place) = read_origin(line) {
+                    origin = Some(place.map_err(|why| {
+                        TilesError::new(format!("line {}: {why}", line_index + 1))
+                    })?);
+                    continue;
+                }
+            }
+            let (first_row, first_column) = origin.unwrap_or((0, 0));
             for (column_index, token) in line.split_whitespace().enumerate() {
                 if token == NO_HEX {
                     continue;
@@ -72,7 +90,7 @@ impl TileMap {
                 let column = i32::try_from(column_index).map_err(|_| {
                     TilesError::new(format!("line {}: too many columns", line_index + 1))
                 })?;
-                tiles.insert(hex_at(row, column), tile);
+                tiles.insert(hex_at(first_row + row, first_column + column), tile);
             }
             row += 1;
         }
@@ -82,10 +100,19 @@ impl TileMap {
                 known_codes()
             )));
         }
-        Ok(TileMap::from_tiles(tiles))
+        Ok(match origin {
+            Some(_) => TileMap::at_their_places(tiles),
+            None => TileMap::from_tiles(tiles),
+        })
     }
 
-    /// A map from tiles anywhere on the grid, moved to the origin. There must be at least one.
+    /// A map of tiles that stay where they are on the grid: what a change by
+    /// hand gives, and a text that says where it lies. There must be at least one.
+    pub(crate) fn at_their_places(tiles: BTreeMap<Hex, Tile>) -> TileMap {
+        TileMap { tiles }
+    }
+
+    /// A map from tiles anywhere on the grid, moved to its corner. There must be at least one.
     pub(crate) fn from_tiles(tiles: BTreeMap<Hex, Tile>) -> TileMap {
         let first_row = tiles.keys().map(|hex| hex.r).min().unwrap_or(0);
         let moved_rows: Vec<(Hex, Tile)> = tiles
@@ -109,6 +136,15 @@ impl TileMap {
         self.tiles.get(&hex).map(|tile| tile.kind)
     }
 
+    pub(crate) fn tile_at(&self, hex: Hex) -> Option<Tile> {
+        self.tiles.get(&hex).copied()
+    }
+
+    /// The tiles by hex, a copy for a change by hand to work on.
+    pub(crate) fn tile_table(&self) -> BTreeMap<Hex, Tile> {
+        self.tiles.clone()
+    }
+
     /// Every hex and its kind, in a fixed order.
     pub(crate) fn hexes(&self) -> impl Iterator<Item = (Hex, TileKind)> + '_ {
         self.tiles.iter().map(|(hex, tile)| (*hex, tile.kind))
@@ -129,6 +165,25 @@ impl TileMap {
 
 /// How the text form writes a hex that is not there.
 const NO_HEX: &str = "..";
+/// The word that starts the line saying where a map lies. No kind has this code (a test holds that).
+pub(crate) const ORIGIN_WORD: &str = "at";
+
+/// Where the line says the map lies, if it is such a line: `at <row> <column>`.
+/// `None` for any other line; an error for a line that starts with the word
+/// and does not go on with two whole numbers.
+fn read_origin(line: &str) -> Option<Result<(i32, i32), String>> {
+    let mut words = line.split_whitespace();
+    if words.next() != Some(ORIGIN_WORD) {
+        return None;
+    }
+    let numbers: Vec<Option<i32>> = words.map(|word| word.parse().ok()).collect();
+    Some(match numbers.as_slice() {
+        [Some(row), Some(column)] => Ok((*row, *column)),
+        _ => Err(format!(
+            "`{line}` does not say where the map lies: write `{ORIGIN_WORD} <row> <column>`, two whole numbers, as in `{ORIGIN_WORD} -2 -1`"
+        )),
+    })
+}
 
 /// The tile a token writes, or what is wrong with it, as the end of a message
 /// that starts "`token` is not a tile".
@@ -184,22 +239,26 @@ impl fmt::Display for TileMap {
     /// marks line up and a person can edit it; one without is written as it
     /// always was.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let last_row = self.tiles.keys().map(|hex| hex.r).max().unwrap_or(0);
-        let last_column = self
-            .tiles
-            .keys()
-            .map(|hex| column_of(*hex))
-            .max()
-            .unwrap_or(0);
+        let rows = self.tiles.keys().map(|hex| hex.r);
+        let (first_row, last_row) = (rows.clone().min().unwrap_or(0), rows.max().unwrap_or(0));
+        let columns = self.tiles.keys().map(|hex| column_of(*hex));
+        let (first_column, last_column) = (
+            columns.clone().min().unwrap_or(0),
+            columns.max().unwrap_or(0),
+        );
+        // A map in its corner is written as it always was; one that is not says where it lies.
+        if (first_row, first_column) != (0, 0) {
+            writeln!(formatter, "{ORIGIN_WORD} {first_row} {first_column}")?;
+        }
         let marked = self.lifted().next().is_some();
         let (indent, padding) = if marked { ("  ", 3) } else { (" ", 2) };
-        for row in 0..=last_row {
+        for row in first_row..=last_row {
             let mut line = String::new();
             if row & 1 == 1 {
                 line.push_str(indent);
             }
-            for column in 0..=last_column {
-                if column > 0 {
+            for column in first_column..=last_column {
+                if column > first_column {
                     line.push(' ');
                 }
                 let mut token = String::new();

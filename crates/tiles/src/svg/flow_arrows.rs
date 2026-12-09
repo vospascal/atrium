@@ -15,6 +15,7 @@ use crate::point::Point;
 use super::drawing::Drawing;
 use super::format::{number, path_data};
 use super::palette::{FLOW_ARROW, FLOW_ARROW_OPACITY, FLOW_ARROW_WIDTH};
+use super::sheet::{Group, Paint, Part, PathShape};
 
 /// About how far apart the chevrons of a line are, in metres.
 const SPACING: f64 = 15.0;
@@ -151,22 +152,25 @@ pub(super) fn chevrons(layout: &Layout) -> Vec<Chevron> {
         .collect()
 }
 
-/// The chevrons as SVG, over the water lines and the open water: thin, round,
-/// and see-through, so that they are read and not looked at.
-pub(super) fn arrows(drawing: &Drawing) -> String {
-    let arrows: String = chevrons(drawing.layout)
+/// The chevrons, over the water lines and the open water: thin, round, and
+/// see-through, so that they are read and not looked at.
+pub(super) fn arrows(drawing: &Drawing) -> Option<Group> {
+    let arrows = chevrons(drawing.layout)
         .iter()
         .map(|chevron| {
             let points = chevron.points().map(|point| drawing.at(point, 0.0));
-            format!(
-                "<path d=\"{}\" fill=\"none\" stroke=\"{FLOW_ARROW}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
-                path_data(&points, false),
-                number(FLOW_ARROW_WIDTH),
-                number(FLOW_ARROW_OPACITY)
+            PathShape::shape(
+                format!(
+                    "fill=\"none\" stroke=\"{FLOW_ARROW}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"",
+                    number(FLOW_ARROW_WIDTH),
+                    number(FLOW_ARROW_OPACITY)
+                ),
+                Paint::Line,
+                vec![Part::line(points.to_vec(), false)],
             )
         })
         .collect();
-    drawing.clipped_group(arrows)
+    Group::clipped(arrows)
 }
 
 /// The legend's sample: one chevron pointing right, 3 m wide.

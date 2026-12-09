@@ -1,0 +1,870 @@
+//! The top view cut into pieces of ground, each written as a drawing of its own.
+//!
+//! The map app places one tile at a time. Writing the whole drawing again for
+//! each change, and reading it, costs seconds on a big map; most of it is
+//! unchanged. A piece is a square of ground fixed to the world (`Piece`), so a
+//! change to a tile changes only the pieces it reaches, and a consumer that
+//! compares the pieces' fingerprints reads and draws only those.
+//!
+//! A piece is made from the same sheet as the whole drawing (`sheet`): every
+//! shape that reaches into the square grown by the margin (`margin`), in the
+//! same order, the groups round them as they are in the whole. A shape that lies
+//! wholly inside the grown square is written as the whole drawing writes it, a
+//! filled or closed one that crosses it is cut to it as a polygon, an open line
+//! into the stretches inside, and a dashed line is kept whole so that no dash
+//! moves. A piece has no paper: the consumer clears to the colour.
+
+use std::collections::BTreeSet;
+
+use crate::kinds::TileKind;
+use crate::parallel::in_parallel;
+use crate::piece::Piece;
+use crate::point::Point;
+
+use super::cut::{line_in, polygon_in, Window};
+use super::format::{number, path_data};
+use super::layers::defs;
+use super::outline::clip_definition;
+use super::shading::definition_over;
+use super::sheet::{Group, Paint, PathShape, Shape, Sheet, Wrap};
+use super::view::View;
+use super::whole::{closing, opening};
+
+/// The side of a piece in pixels: four to the metre.
+const PIXELS: f64 = 512.0;
+
+/// The top view of a layout cut into pieces of ground, each written as an SVG
+/// of its own, with a fingerprint to tell whether it changed.
+#[derive(Debug)]
+pub struct Pieces {
+    /// The pieces that have anything in them, in order (row, then column).
+    entries: Vec<Entry>,
+}
+
+#[derive(Debug)]
+struct Entry {
+    piece: Piece,
+    svg: String,
+    fingerprint: u64,
+}
+
+impl Pieces {
+    /// Every piece the drawing reaches into, in order (row, then column), with its
+    /// fingerprint: two pieces with the same fingerprint are the same drawing.
+    /// Fingerprints are comparable within one run of the program only.
+    pub fn fingerprints(&self) -> impl Iterator<Item = (Piece, u64)> + '_ {
+        self.entries
+            .iter()
+            .map(|entry| (entry.piece, entry.fingerprint))
+    }
+
+    /// The SVG of a piece, or `None` where the drawing has nothing. It is a
+    /// drawing of its own square: its `viewBox` is the square in the frame of the
+    /// top view (a point `east`, `north` is at `(east, -north)`), and it holds
+    /// no paper.
+    pub fn svg(&self, piece: Piece) -> Option<&str> {
+        self.entries
+            .binary_search_by_key(&piece, |entry| entry.piece)
+            .ok()
+            .map(|index| self.entries[index].svg.as_str())
+    }
+}
+
+/// The sheet cut to pieces on every core. `rings` are the rings of the clip
+/// path (the map's outline) and `margin` is how far a shape may lie from a
+/// piece's square and still go into it.
+pub(super) fn cut(sheet: &Sheet, rings: &[Vec<Point>], margin: f64) -> Pieces {
+    let candidates = candidates(sheet, margin);
+    let written = in_parallel(&candidates, |piece| write(*piece, sheet, rings, margin));
+    let entries = candidates
+        .iter()
+        .zip(written)
+        .filter_map(|(piece, svg)| {
+            svg.map(|svg| Entry {
+                piece: *piece,
+                fingerprint: fingerprint(&svg),
+                svg,
+            })
+        })
+        .collect();
+    Pieces { entries }
+}
+
+/// The pieces whose grown square the sheet's shapes reach into, in order, or
+/// rather a box of pieces that holds them all: those with nothing are left out
+/// when they are written.
+fn candidates(sheet: &Sheet, margin: f64) -> Vec<Piece> {
+    let Some(extent) = extent(sheet) else {
+        return Vec::new();
+    };
+    let first = Piece::at(extent.low.x - margin, extent.high.y + margin);
+    let last = Piece::at(extent.high.x + margin, extent.low.y - margin);
+    (first.row()..=last.row())
+        .flat_map(|row| (first.column()..=last.column()).map(move |column| Piece::new(column, row)))
+        .collect()
+}
+
+/// The box round every shape of the sheet, north up.
+fn extent(sheet: &Sheet) -> Option<Window> {
+    let mut found: Option<Window> = None;
+    let mut grow = |low: Point, high: Point| {
+        found = Some(match found {
+            None => Window::new(low, high),
+            Some(window) => Window::new(
+                Point::new(window.low.x.min(low.x), window.low.y.min(low.y)),
+                Point::new(window.high.x.max(high.x), window.high.y.max(high.y)),
+            ),
+        });
+    };
+    for (group, flipped) in sheet
+        .map
+        .iter()
+        .map(|group| (group, false))
+        .chain(sheet.labels.iter().map(|group| (group, true)))
+    {
+        for shape in &group.shapes {
+            let (low, high) = bounds(shape);
+            if flipped {
+                grow(Point::new(low.x, -high.y), Point::new(high.x, -low.y));
+            } else {
+                grow(low, high);
+            }
+        }
+    }
+    found
+}
+
+/// The box round a shape, in the frame of its group.
+fn bounds(shape: &Shape) -> (Point, Point) {
+    match shape {
+        Shape::Path(path) => path.parts.iter().fold(
+            (
+                Point::new(f64::INFINITY, f64::INFINITY),
+                Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+            ),
+            |(low, high), part| {
+                (
+                    Point::new(low.x.min(part.low.x), low.y.min(part.low.y)),
+                    Point::new(high.x.max(part.high.x), high.y.max(part.high.y)),
+                )
+            },
+        ),
+        Shape::Circle(circle) => reach_of(circle.centre, circle.radius),
+        Shape::Placed(placed) => reach_of(placed.at, placed.reach),
+    }
+}
+
+fn reach_of(at: Point, reach: f64) -> (Point, Point) {
+    (
+        Point::new(at.x - reach, at.y - reach),
+        Point::new(at.x + reach, at.y + reach),
+    )
+}
+
+/// The SVG of `piece`, or `None` when no shape reaches into its grown square.
+fn write(piece: Piece, sheet: &Sheet, rings: &[Vec<Point>], margin: f64) -> Option<String> {
+    let (east, north) = piece.corner();
+    // The square and the square grown, in the frame of the map (north up).
+    let square = Window::new(
+        Point::new(east, north - Piece::SIDE),
+        Point::new(east + Piece::SIDE, north),
+    );
+    let grown = square.grown(margin);
+    let mut written = Written::default();
+    let mut map = String::new();
+    for group in &sheet.map {
+        map.push_str(&group_in(group, &grown, &mut written));
+    }
+    let labels = sheet
+        .labels
+        .as_ref()
+        .map(|group| group_in(group, &grown.flipped(), &mut written))
+        .unwrap_or_default();
+    if map.is_empty() && labels.is_empty() {
+        return None;
+    }
+
+    let kinds: Vec<TileKind> = TileKind::ALL
+        .into_iter()
+        .filter(|kind| written.patterns.contains(kind))
+        .collect();
+    let mut others = String::new();
+    if written.softened {
+        others.push_str(&definition_over(&grown));
+    }
+    if written.clipped {
+        others.push_str(&clip_definition(&rings_in(rings, &grown)));
+    }
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" width=\"{}\" height=\"{}\">\n",
+        number(east),
+        number(-north),
+        number(Piece::SIDE),
+        number(Piece::SIDE),
+        number(PIXELS),
+        number(PIXELS)
+    );
+    svg.push_str(&defs(&kinds, View::Top, &others));
+    if !map.is_empty() {
+        svg.push_str("<g transform=\"scale(1,-1)\">\n");
+        svg.push_str(&map);
+        svg.push_str("</g>\n");
+    }
+    svg.push_str(&labels);
+    svg.push_str("</svg>\n");
+    Some(svg)
+}
+
+/// What a piece turned out to need besides its shapes.
+#[derive(Default)]
+struct Written {
+    /// The kinds whose patterns its paths are filled with.
+    patterns: BTreeSet<TileKind>,
+    /// Whether anything is blurred.
+    softened: bool,
+    /// Whether anything is clipped to the map.
+    clipped: bool,
+}
+
+/// The group's shapes that reach into `grown`, in a group of their own, or
+/// nothing when none does. `grown` is in the frame of the group.
+fn group_in(group: &Group, grown: &Window, written: &mut Written) -> String {
+    let mut shapes = String::new();
+    let mut clipped = matches!(group.wrap, Wrap::Clipped | Wrap::Softened);
+    for shape in &group.shapes {
+        match shape {
+            Shape::Path(path) => {
+                if let Some(text) = path_in(path, grown) {
+                    if let Some(kind) = path.pattern {
+                        written.patterns.insert(kind);
+                    }
+                    shapes.push_str(&text);
+                }
+            }
+            Shape::Circle(circle) => {
+                let (low, high) = reach_of(circle.centre, circle.radius);
+                if grown.touches(low, high) {
+                    shapes.push_str(&circle.written());
+                }
+            }
+            Shape::Placed(placed) => {
+                let (low, high) = reach_of(placed.at, placed.reach);
+                if grown.touches(low, high) {
+                    clipped |= placed.clipped;
+                    shapes.push_str(&placed.text);
+                }
+            }
+        }
+    }
+    if shapes.is_empty() {
+        return shapes;
+    }
+    written.softened |= group.wrap == Wrap::Softened;
+    written.clipped |= clipped;
+    format!("{}{shapes}{}", opening(group), closing(group))
+}
+
+/// The path with the parts that reach into `grown`, cut to it where they
+/// cross it, or nothing when no part does.
+fn path_in(path: &PathShape, grown: &Window) -> Option<String> {
+    let mut data: Vec<String> = Vec::new();
+    for part in &path.parts {
+        if !grown.touches(part.low, part.high) {
+            continue;
+        }
+        if grown.holds(part.low, part.high) || path.paint == Paint::Dashed {
+            data.push(part.data.clone());
+        } else if part.closed || path.paint == Paint::Filled {
+            let polygon = polygon_in(&part.points, grown);
+            if polygon.len() >= 3 {
+                data.push(part.style.written(&polygon, true));
+            }
+        } else {
+            data.extend(
+                line_in(&part.points, grown)
+                    .iter()
+                    .map(|stretch| path_data(stretch, false)),
+            );
+        }
+    }
+    // The parts of one path are drawn as one shape, whatever their order, and the order the
+    // layout happens to have them in (the order contours were traced in) is not a property of
+    // the ground: with the data in order, a piece is the same text whenever it is the same drawing.
+    data.sort_unstable();
+    (!data.is_empty()).then(|| path.written(&data))
+}
+
+/// The rings of the clip path that reach into `grown`, cut to it.
+fn rings_in(rings: &[Vec<Point>], grown: &Window) -> Vec<Vec<Point>> {
+    rings
+        .iter()
+        .filter_map(|ring| {
+            let (low, high) = ring.iter().fold(
+                (
+                    Point::new(f64::INFINITY, f64::INFINITY),
+                    Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+                ),
+                |(low, high), point| {
+                    (
+                        Point::new(low.x.min(point.x), low.y.min(point.y)),
+                        Point::new(high.x.max(point.x), high.y.max(point.y)),
+                    )
+                },
+            );
+            if !grown.touches(low, high) {
+                return None;
+            }
+            let cut = if grown.holds(low, high) {
+                ring.clone()
+            } else {
+                polygon_in(ring, grown)
+            };
+            (cut.len() >= 3).then_some(cut)
+        })
+        .collect()
+}
+
+/// A 64-bit hash of the text (FNV-1a): the same text is always the same
+/// number, within a run and between them, and a different text is nearly always
+/// a different one.
+fn fingerprint(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+    use super::*;
+    use crate::fixtures::started_layouts;
+    use crate::hex::SPACING;
+    use crate::svg::annotations::Annotations;
+    use crate::svg::assemble::assemble;
+    use crate::svg::drawing::Drawing;
+    use crate::svg::margin::margin;
+    use crate::svg::outline::clip_rings;
+    use crate::svg::palette::BACKGROUND;
+    use crate::svg::shading::Shading;
+    use crate::svg::sheet::Shape;
+    use crate::{Layout, Place, TileKind, TileMap};
+
+    /// The start map of 30 by 26 tiles at seed 1, whose drawing the experiment cut into 56 pieces.
+    fn start() -> (&'static TileMap, &'static Layout) {
+        let started = started_layouts()
+            .iter()
+            .find(|started| (started.columns, started.rows, started.seed) == (30, 26, 1))
+            .expect("the start map of 30 by 26 at seed 1");
+        (&started.map, &started.layout)
+    }
+
+    /// The pieces of `map` laid out at the seed of the start map.
+    fn pieces_of(map: &TileMap) -> Pieces {
+        Layout::new(map, 1).pieces()
+    }
+
+    /// The fingerprints of every piece of both, and the text where the two differ or only one has it.
+    fn pieces_that_differ(before: &Pieces, after: &Pieces) -> (BTreeSet<Piece>, usize) {
+        let all: BTreeSet<Piece> = before
+            .fingerprints()
+            .chain(after.fingerprints())
+            .map(|(piece, _)| piece)
+            .collect();
+        let differing = all
+            .iter()
+            .filter(|piece| before.svg(**piece) != after.svg(**piece))
+            .copied()
+            .collect();
+        (differing, all.len())
+    }
+
+    /// The pieces and what is in them, as the same sheet shows them.
+    fn sheet_of(layout: &Layout) -> (Sheet, Vec<Vec<Point>>) {
+        let drawing = Drawing::new(layout, View::Top);
+        let notes = Annotations::new(&drawing);
+        let shading = Shading::new(layout);
+        let assembled = assemble(&drawing, &notes, &shading);
+        (assembled.sheet, clip_rings(&drawing))
+    }
+
+    #[test]
+    fn the_start_map_is_cut_to_the_pieces_the_experiment_found_and_each_is_a_drawing_of_its_own() {
+        let (_, layout) = start();
+        let pieces = layout.pieces();
+        let all: Vec<(Piece, u64)> = pieces.fingerprints().collect();
+        // 56 pieces of 128 m cover the map and its margin.
+        assert!((50..=62).contains(&all.len()), "{} pieces", all.len());
+        assert!(all.windows(2).all(|pair| pair[0].0 < pair[1].0), "in order");
+        assert!(pieces.svg(Piece::new(1000, 1000)).is_none());
+        let mut seen = HashSet::new();
+        for (piece, print) in &all {
+            let svg = pieces
+                .svg(*piece)
+                .expect("a piece that is listed has a text");
+            assert_eq!(*print, fingerprint(svg));
+            seen.insert(*print);
+            let (east, north) = piece.corner();
+            assert!(
+                svg.starts_with(&format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} 128.00 128.00\" width=\"512.00\" height=\"512.00\">\n",
+                    number(east),
+                    number(-north)
+                )),
+                "{}",
+                svg.lines().next().unwrap()
+            );
+            // No paper: the consumer clears to its colour.
+            assert!(
+                !svg.contains(&format!("fill=\"{BACKGROUND}\"/>")),
+                "{piece:?}"
+            );
+            assert!(svg.ends_with("</svg>\n") && !svg.contains("NaN") && !svg.contains("inf"));
+            // The defs are what the piece uses and nothing else.
+            for name in ["map-outline", "soften"] {
+                let defined = svg.contains(&format!("id=\"{name}\""));
+                let used = svg.contains(&format!("url(#{name})"));
+                assert_eq!(defined, used, "{piece:?} {name}");
+            }
+            let kinds_drawn: BTreeSet<&str> = svg
+                .split("fill=\"url(#pattern-")
+                .skip(1)
+                .filter_map(|rest| rest.split(')').next())
+                .collect();
+            let kinds_defined: BTreeSet<&str> = svg
+                .split("<pattern id=\"pattern-")
+                .skip(1)
+                .filter_map(|rest| rest.split('"').next())
+                .collect();
+            assert_eq!(kinds_drawn, kinds_defined, "{piece:?}");
+        }
+        // Different pieces have different drawings, so (all but) different prints.
+        assert!(seen.len() + 1 >= all.len());
+    }
+
+    #[test]
+    fn two_calls_give_the_same_pieces_whatever_thread_cut_which() {
+        let (_, layout) = start();
+        let (first, second) = (layout.pieces(), layout.pieces());
+        let texts = |pieces: &Pieces| -> Vec<(Piece, String)> {
+            pieces
+                .fingerprints()
+                .map(|(piece, _)| (piece, pieces.svg(piece).unwrap().to_owned()))
+                .collect()
+        };
+        assert_eq!(texts(&first), texts(&second));
+        assert!(first.fingerprints().eq(second.fingerprints()));
+    }
+
+    /// Two rows are added north of the map and two columns west of it, in the pasture the
+    /// start map has next to them. A piece more than six tiles from the old edge on those two
+    /// sides is of ground the change cannot be near; it is measured here how many of them are
+    /// the same text. 15 of 20 were on this map: the rest differ in what the generator makes of
+    /// a whole line or a whole contour and not of the ground (see the README, "pieces").
+    #[test]
+    fn pieces_far_from_a_change_are_mostly_the_same_text() {
+        let (map, layout) = start();
+        let mut grown = map.clone();
+        for row in -2..26 {
+            for column in -2..30 {
+                if row < 0 || column < 0 {
+                    grown = grown.painted(Place::new(row, column), TileKind::Pasture);
+                }
+            }
+        }
+        let (before, after) = (layout.pieces(), pieces_of(&grown));
+        // The old map's west edge and north edge, in metres.
+        let west = (0..26)
+            .map(|row| Place::new(row, 0).centre().0)
+            .fold(f64::INFINITY, f64::min)
+            - SPACING / 2.0;
+        let north = (0..30)
+            .map(|column| Place::new(0, column).centre().1)
+            .fold(f64::NEG_INFINITY, f64::max)
+            + crate::hex::RADIUS;
+        let far = |piece: &Piece| {
+            let (east, top) = piece.corner();
+            east > west + 6.0 * SPACING && top < north - 6.0 * SPACING
+        };
+        let (differing, _) = pieces_that_differ(&before, &after);
+        let far_pieces: Vec<Piece> = before
+            .fingerprints()
+            .map(|(piece, _)| piece)
+            .filter(far)
+            .collect();
+        let same = far_pieces
+            .iter()
+            .filter(|piece| !differing.contains(piece))
+            .count();
+        eprintln!(
+            "{same} of {} pieces far from two added rows and columns are the same text",
+            far_pieces.len()
+        );
+        assert!(far_pieces.len() >= 15, "{} far pieces", far_pieces.len());
+        assert!(
+            same * 100 >= far_pieces.len() * 60,
+            "only {same} of {} far pieces are the same text",
+            far_pieces.len()
+        );
+    }
+
+    /// One tile far from the others is painted: most of the pieces are the same text.
+    #[test]
+    fn one_tile_painted_far_away_leaves_most_pieces_as_they_were() {
+        let (map, layout) = start();
+        let before = layout.pieces();
+        let after = pieces_of(&map.painted(Place::new(20, 25), TileKind::Wood));
+        let (differing, total) = pieces_that_differ(&before, &after);
+        eprintln!("{} of {total} pieces change", differing.len());
+        // 8 of 56 were different. The tile is far from the north and west of the map, and so
+        // are all the pieces that changed; none of the north-west corner may.
+        assert!(differing.len() * 100 <= total * 20, "{}", differing.len());
+        assert!(differing.iter().all(|piece| piece.column() >= 3));
+        assert!(before
+            .fingerprints()
+            .any(|(piece, _)| !differing.contains(&piece)));
+    }
+
+    /// What painting, adding and erasing a tile does to the 56 pieces of the start map.
+    #[test]
+    fn one_tile_changes_few_of_the_pieces() {
+        let (map, layout) = start();
+        let before = layout.pieces();
+        let edits: Vec<(&str, TileMap, usize)> = vec![
+            // The experiment found 6, 1, 2, 10 and 12; the ceilings have room for the luck of a seed.
+            (
+                "paint row 13, column 15 to wood",
+                map.painted(Place::new(13, 15), TileKind::Wood),
+                10,
+            ),
+            (
+                "add a pasture at row -1, column 10",
+                map.painted(Place::new(-1, 10), TileKind::Pasture),
+                3,
+            ),
+            (
+                "add a heath at row 8, column -1",
+                map.painted(Place::new(8, -1), TileKind::Heath),
+                4,
+            ),
+            (
+                "erase row 0, column 10",
+                map.erased(Place::new(0, 10)).unwrap(),
+                16,
+            ),
+            (
+                "erase row 13, column 15",
+                map.erased(Place::new(13, 15)).unwrap(),
+                16,
+            ),
+        ];
+        let changed: Vec<(usize, usize)> =
+            crate::parallel::in_parallel(&edits, |(_, edited, _)| {
+                let (differing, total) = pieces_that_differ(&before, &pieces_of(edited));
+                (differing.len(), total)
+            });
+        for ((name, _, ceiling), (differing, total)) in edits.iter().zip(&changed) {
+            eprintln!("{name}: {differing} of {total} pieces change");
+            assert!(differing <= ceiling, "{name}: {differing} of {total}");
+            assert!(*differing >= 1, "{name}: nothing changed");
+        }
+    }
+
+    /// Everything that reaches into a piece is in it, and nothing that does not.
+    #[test]
+    fn every_shape_that_reaches_into_a_piece_is_in_it_and_no_shape_that_does_not() {
+        let (_, layout) = start();
+        let (sheet, rings) = sheet_of(layout);
+        let margin = margin();
+        let pieces = cut(&sheet, &rings, margin);
+        let (mut circles, mut placed, mut parts, mut vertices) = (0, 0, 0, 0);
+        for piece in candidates(&sheet, margin) {
+            let (east, north) = piece.corner();
+            let grown = Window::new(
+                Point::new(east, north - Piece::SIDE),
+                Point::new(east + Piece::SIDE, north),
+            )
+            .grown(margin);
+            let square = Window::new(
+                Point::new(east, north - Piece::SIDE),
+                Point::new(east + Piece::SIDE, north),
+            );
+            let text = pieces.svg(piece).unwrap_or("");
+            // Each element has a line to itself.
+            let lines: HashSet<&str> = text.lines().collect();
+            // A border that is dashed is drawn once more under its own line, with the same points.
+            let undashed: String = text
+                .lines()
+                .filter(|line| !line.contains("stroke-dasharray"))
+                .collect();
+            let in_the_piece = |written: &str| lines.contains(written.trim_end());
+            for (group, flipped) in sheet
+                .map
+                .iter()
+                .map(|group| (group, false))
+                .chain(sheet.labels.iter().map(|group| (group, true)))
+            {
+                let window = if flipped { grown.flipped() } else { grown };
+                let ground = if flipped { square.flipped() } else { square };
+                for shape in &group.shapes {
+                    match shape {
+                        Shape::Circle(circle) => {
+                            let (low, high) = reach_of(circle.centre, circle.radius);
+                            assert_eq!(
+                                in_the_piece(&circle.written()),
+                                window.touches(low, high),
+                                "{piece:?} {}",
+                                circle.written()
+                            );
+                            circles += 1;
+                        }
+                        Shape::Placed(thing) => {
+                            let (low, high) = reach_of(thing.at, thing.reach);
+                            assert_eq!(
+                                in_the_piece(&thing.text),
+                                window.touches(low, high),
+                                "{piece:?} {}",
+                                thing.text
+                            );
+                            placed += 1;
+                        }
+                        Shape::Path(path) => {
+                            for (number, part) in path.parts.iter().enumerate() {
+                                // Every few parts, for the time a test takes.
+                                if number % 29 != 0 {
+                                    continue;
+                                }
+                                if !window.touches(part.low, part.high) {
+                                    // A dashed line that crosses the piece is kept whole, and may
+                                    // have a part of itself, a stretch, that is outside.
+                                    if path.paint != Paint::Dashed {
+                                        assert!(!undashed.contains(&part.data), "{piece:?}");
+                                        parts += 1;
+                                    }
+                                } else if window.holds(part.low, part.high) {
+                                    assert!(text.contains(&part.data), "{piece:?} {}", part.data);
+                                    parts += 1;
+                                } else if part.style == crate::svg::sheet::DataStyle::Absolute
+                                    && path.paint != Paint::Dashed
+                                {
+                                    // A part the box cuts keeps every point of it that is inside the piece.
+                                    for point in part
+                                        .points
+                                        .iter()
+                                        .filter(|point| ground.touches(**point, **point))
+                                    {
+                                        let written = format!(
+                                            "{},{}",
+                                            number_text(point.x),
+                                            number_text(point.y)
+                                        );
+                                        assert!(
+                                            text.contains(&written),
+                                            "{piece:?} lost {written}"
+                                        );
+                                        vertices += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            circles > 1000 && placed > 10 && parts > 1000 && vertices > 1000,
+            "{circles} {placed} {parts} {vertices}"
+        );
+    }
+
+    fn number_text(value: f64) -> String {
+        number(value)
+    }
+
+    /// The numbers a piece writes are the crate's own: two decimals and never `-0.00`.
+    #[test]
+    fn the_numbers_of_a_piece_have_two_decimals_and_no_negative_zero() {
+        let (_, layout) = start();
+        let pieces = layout.pieces();
+        let mut checked = 0;
+        for (piece, _) in pieces.fingerprints() {
+            let svg = pieces.svg(piece).unwrap();
+            assert!(!svg.contains("-0.00"), "{piece:?}");
+            for line in svg.lines().filter(|line| line.starts_with("<path d=\"M")) {
+                let data = line.split('"').nth(1).unwrap();
+                // Absolute data only: every number of it has two decimals.
+                if data.contains(['h', 'v', 'l', 'z']) {
+                    continue;
+                }
+                for number in data
+                    .split(['M', 'L', 'Z', ' ', ','])
+                    .filter(|text| !text.is_empty())
+                {
+                    let decimals = number.split('.').nth(1).map(str::len);
+                    assert_eq!(decimals, Some(2), "{piece:?} {number}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 10_000);
+    }
+
+    /// The same ground gives the same text, wherever the map's own frame is: a piece is
+    /// of its ground and says nothing of the map it was cut from.
+    #[test]
+    fn a_piece_does_not_know_the_frame_of_the_map_it_was_cut_from() {
+        let (map, layout) = start();
+        let before = layout.pieces();
+        // A tile painted far from the map moves the map's bounds, and so its frame, a long way.
+        let after = pieces_of(&map.painted(Place::new(60, 60), TileKind::Pasture));
+        let same = before
+            .fingerprints()
+            .filter(|(piece, print)| {
+                after
+                    .fingerprints()
+                    .any(|(other, other_print)| other == *piece && other_print == *print)
+            })
+            .count();
+        let total = before.fingerprints().count();
+        eprintln!("{same} of {total} pieces are the same after a tile far away moved the frame");
+        assert!(same * 100 >= total * 70, "{same} of {total}");
+        let sizes: BTreeMap<Piece, usize> = before
+            .fingerprints()
+            .map(|(piece, _)| (piece, before.svg(piece).unwrap().len()))
+            .collect();
+        assert!(sizes.values().all(|size| *size > 100));
+    }
+
+    /// The length of a part along its points, in metres.
+    fn length_of(part: &crate::svg::sheet::Part) -> f64 {
+        part.points
+            .windows(2)
+            .map(|pair| pair[0].distance(pair[1]))
+            .sum::<f64>()
+            + if part.closed && part.points.len() > 1 {
+                part.points[0].distance(part.points[part.points.len() - 1])
+            } else {
+                0.0
+            }
+    }
+
+    /// A dashed line is kept whole in every piece it crosses, so that no dash moves, which is
+    /// only cheap while no dashed line is long. The longest on the start map is measured here.
+    #[test]
+    fn the_longest_dashed_line_is_short_enough_to_keep_whole() {
+        let (_, layout) = start();
+        let (sheet, _) = sheet_of(layout);
+        let mut longest: (f64, usize, String) = (0.0, 0, String::new());
+        let mut dashed_parts = 0;
+        for group in &sheet.map {
+            for shape in &group.shapes {
+                let Shape::Path(path) = shape else { continue };
+                if path.paint != Paint::Dashed {
+                    continue;
+                }
+                for part in &path.parts {
+                    dashed_parts += 1;
+                    let length = length_of(part);
+                    if length > longest.0 {
+                        longest = (length, part.points.len(), path.attributes.clone());
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "{dashed_parts} dashed parts, the longest {:.0} m in {} points: {}",
+            longest.0, longest.1, longest.2
+        );
+        assert!(dashed_parts > 100);
+        assert!(longest.0 < 500.0, "{:.0} m", longest.0);
+    }
+
+    fn square_path(paint: Paint, parts: Vec<crate::svg::sheet::Part>) -> PathShape {
+        let Shape::Path(path) = PathShape::shape("fill=\"none\"".to_owned(), paint, parts) else {
+            unreachable!()
+        };
+        path
+    }
+
+    #[test]
+    fn a_path_is_cut_by_how_it_is_painted_and_its_parts_are_written_in_order() {
+        use crate::svg::sheet::Part;
+        let window = Window::new(Point::new(0.0, 0.0), Point::new(10.0, 10.0));
+        let line = |from: (f64, f64), to: (f64, f64)| {
+            Part::line(
+                vec![Point::new(from.0, from.1), Point::new(to.0, to.1)],
+                false,
+            )
+        };
+        // A line that crosses the window is a stretch of it; one outside is nothing; the parts
+        // inside are as they are, in the order of their data and not of how they were given.
+        let lines = square_path(
+            Paint::Line,
+            vec![
+                line((2.0, 2.0), (4.0, 2.0)),
+                line((-5.0, 5.0), (15.0, 5.0)),
+                line((20.0, 0.0), (30.0, 0.0)),
+                line((1.0, 1.0), (3.0, 1.0)),
+            ],
+        );
+        assert_eq!(
+            path_in(&lines, &window).unwrap(),
+            "<path d=\"M0.00,5.00 L10.00,5.00 M1.00,1.00 L3.00,1.00 M2.00,2.00 L4.00,2.00\" fill=\"none\"/>\n"
+        );
+        assert!(path_in(
+            &square_path(Paint::Line, vec![line((20.0, 0.0), (30.0, 0.0))]),
+            &window
+        )
+        .is_none());
+        // A dashed line is whole, even where it leaves the window.
+        let dashed = square_path(Paint::Dashed, vec![line((-5.0, 5.0), (15.0, 5.0))]);
+        assert_eq!(
+            path_in(&dashed, &window).unwrap(),
+            "<path d=\"M-5.00,5.00 L15.00,5.00\" fill=\"none\"/>\n"
+        );
+        // A filled part that crosses is a polygon cut to the window, closed.
+        let filled = square_path(
+            Paint::Filled,
+            vec![Part::line(
+                vec![
+                    Point::new(5.0, 5.0),
+                    Point::new(15.0, 5.0),
+                    Point::new(15.0, 8.0),
+                    Point::new(5.0, 8.0),
+                ],
+                true,
+            )],
+        );
+        assert_eq!(
+            path_in(&filled, &window).unwrap(),
+            "<path d=\"M5.00,5.00 L10.00,5.00 L10.00,8.00 L5.00,8.00 Z\" fill=\"none\"/>\n"
+        );
+        // A part with a ring of relative data is cut to relative data.
+        let shaded = square_path(
+            Paint::Filled,
+            vec![Part::relative(vec![
+                Point::new(5.0, 5.0),
+                Point::new(15.0, 5.0),
+                Point::new(15.0, 8.0),
+                Point::new(5.0, 8.0),
+            ])],
+        );
+        assert_eq!(
+            path_in(&shaded, &window).unwrap(),
+            "<path d=\"M5.00,5.00h5.00v3.00h-5.00z\" fill=\"none\"/>\n"
+        );
+        // A ring of line (an unfilled closed part) is cut like a polygon, its cut sides in the margin.
+        let ring = square_path(
+            Paint::Line,
+            vec![Part::line(
+                vec![
+                    Point::new(5.0, 5.0),
+                    Point::new(15.0, 5.0),
+                    Point::new(15.0, 8.0),
+                ],
+                true,
+            )],
+        );
+        assert!(path_in(&ring, &window).unwrap().contains(" Z\""));
+    }
+}

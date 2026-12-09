@@ -2,8 +2,9 @@
 
 use super::shores::*;
 use super::*;
-use crate::fixtures::{in_parallel, laid_out, laid_out_by, started_layouts};
+use crate::fixtures::{laid_out, laid_out_by, started_layouts};
 use crate::kinds::{rules, Role};
+use crate::parallel::in_parallel;
 
 const SEEDS: std::ops::RangeInclusive<u64> = 1..=4;
 /// How far the swales of damp ground reach, in metres (the kind's own number).

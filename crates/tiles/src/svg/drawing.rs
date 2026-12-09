@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use crate::layout::Layout;
 use crate::point::Point;
 
-use super::outline::{Outline, CLIP_ID};
+use super::outline::Outline;
 use super::view::View;
 
 /// How far apart a line that follows the ground is sampled for its height, in
@@ -31,9 +31,6 @@ pub(super) struct Drawing<'a> {
     heights: RefCell<HashMap<(u64, u64), f64>>,
     /// The rim of the map.
     pub(super) outline: Outline,
-    /// Whether anything asked to be clipped to the map, so that the document
-    /// defines the clip path.
-    clip_asked: Cell<bool>,
 }
 
 impl<'a> Drawing<'a> {
@@ -44,29 +41,7 @@ impl<'a> Drawing<'a> {
             reach: Cell::new((f64::INFINITY, f64::NEG_INFINITY)),
             heights: RefCell::new(HashMap::new()),
             outline: Outline::new(layout),
-            clip_asked: Cell::new(false),
         }
-    }
-
-    /// The attribute that clips an element to the map, and a note that the
-    /// document must define the clip (`clip_asked`).
-    pub(super) fn clipped_to_map(&self) -> String {
-        self.clip_asked.set(true);
-        format!(" clip-path=\"url(#{CLIP_ID})\"")
-    }
-
-    /// `elements` in a group clipped to the map, or nothing for no elements:
-    /// what a line draws (its caps and its width) ends flat at the rim.
-    pub(super) fn clipped_group(&self, elements: String) -> String {
-        if elements.is_empty() {
-            return elements;
-        }
-        format!("<g{}>\n{elements}</g>\n", self.clipped_to_map())
-    }
-
-    /// Whether any element was clipped to the map.
-    pub(super) fn clip_asked(&self) -> bool {
-        self.clip_asked.get()
     }
 
     /// The height of what is seen at `point`: the ground, or the water where

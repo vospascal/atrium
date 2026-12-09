@@ -4,8 +4,8 @@ use super::palette::{
     LANE_FILL, ROW_TREE_EDGE, ROW_TREE_FILL, SHADE_DARK, SHADE_LIGHT, SHADOW, SOIL, SOIL_DEEP,
     TREE_CORE_EDGE, TREE_CORE_FILL, TREE_FILL, WATER_TINT,
 };
-use crate::fixtures::in_parallel;
 use crate::kinds::{rules, TileKind};
+use crate::parallel::in_parallel;
 use crate::{Layout, TileMap, View};
 
 pub(super) fn mixed_map() -> TileMap {

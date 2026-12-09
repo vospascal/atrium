@@ -8,31 +8,41 @@
 use super::annotations::Annotations;
 use super::drawing::Drawing;
 use super::outline::{Outline, CLIP_ID};
+use super::sheet::Group;
+use super::whole::group_text;
 use super::{flow_arrows, layers};
 use std::collections::BTreeSet;
 
-use crate::fixtures::{in_parallel, laid_out, started_layouts};
+use crate::fixtures::{laid_out, started_layouts};
 use crate::hex::Hex;
+use crate::parallel::in_parallel;
 use crate::{Layout, View};
 
 /// A canal that runs off the map at the top and a path that runs off it on two sides.
 const CANAL: &str = "pa cn pa\n pa cn pa\npa cn pa\n pa pa pa\n";
 
-/// What every layer a line draws makes, by name.
+/// What every layer a line draws makes, by name, as it is written.
 fn layers_of(layout: &Layout, view: View) -> Vec<(&'static str, String)> {
     let drawing = Drawing::new(layout, view);
     let notes = Annotations::new(&drawing);
+    let written = |layer: Option<Group>| layer.as_ref().map(group_text).unwrap_or_default();
     vec![
-        ("water lines", layers::water_lines(&drawing)),
-        ("dikes", layers::dikes(&drawing)),
-        ("lanes", layers::lanes(&drawing)),
-        ("reeds", layers::reeds(&drawing)),
-        ("flow chevrons", flow_arrows::arrows(&drawing)),
-        ("contours on land", layers::contours(&drawing, false)),
-        ("contours under water", layers::contours(&drawing, true)),
-        ("half-way lines", notes.halfway_lines(&drawing)),
-        ("ticks", notes.ticks(&drawing)),
-        ("path", layers::path(&drawing)),
+        ("water lines", written(layers::water_lines(&drawing))),
+        ("dikes", written(layers::dikes(&drawing))),
+        ("lanes", written(layers::lanes(&drawing))),
+        ("reeds", written(layers::reeds(&drawing))),
+        ("flow chevrons", written(flow_arrows::arrows(&drawing))),
+        (
+            "contours on land",
+            written(layers::contours(&drawing, false)),
+        ),
+        (
+            "contours under water",
+            written(layers::contours(&drawing, true)),
+        ),
+        ("half-way lines", written(notes.halfway_lines(&drawing))),
+        ("ticks", written(notes.ticks(&drawing))),
+        ("path", written(layers::path(&drawing))),
     ]
 }
 

@@ -3,16 +3,17 @@
 
 use std::collections::BTreeMap;
 
-use super::format::Change;
+use super::format::{Change, Reach};
 use crate::api::{column_of, hex_at, Tile, TileMap};
 use crate::TilesError;
 
-type Tiles = BTreeMap<(u32, u32), Tile>;
+type Tiles = BTreeMap<(i32, i32), Tile>;
 
-/// Where each tile is, as row and column in the text form. A map's first row and column are 0.
+/// Where each tile is, as row and column in the text form. A start map's first row and column
+/// are 0; a crafted map may have grown north and west of that, into negative rows and columns.
 fn positions(map: &TileMap) -> Tiles {
     map.tiles()
-        .map(|(hex, tile)| ((hex.r as u32, column_of(hex) as u32), tile))
+        .map(|(hex, tile)| ((hex.r, column_of(hex)), tile))
         .collect()
 }
 
@@ -38,13 +39,21 @@ pub(super) fn changes(start: &TileMap, crafted: &TileMap) -> Vec<Change> {
     changes
 }
 
-/// How many columns wider than the start's the positions are, so that every change has a column.
-pub(super) fn extra_width(changes: &[Change], columns: usize) -> u64 {
-    let widest = changes
-        .iter()
-        .map(|change| u64::from(change.column) + 1)
-        .max();
-    widest.map_or(0, |widest| widest.saturating_sub(columns as u64))
+/// How far beyond the start's rectangle the positions are counted, so that every change has a
+/// row and a column that is not negative: rows north of row 0, columns west of column 0, and
+/// columns east of the start's last.
+pub(super) fn reach(changes: &[Change], columns: usize) -> Reach {
+    let beyond = |furthest: Option<i64>| furthest.map_or(0, |furthest| furthest.max(0) as u64);
+    Reach {
+        north: beyond(changes.iter().map(|change| -i64::from(change.row)).max()),
+        west: beyond(changes.iter().map(|change| -i64::from(change.column)).max()),
+        east: beyond(
+            changes
+                .iter()
+                .map(|change| i64::from(change.column) + 1 - columns as i64)
+                .max(),
+        ),
+    }
 }
 
 /// `start` with the changes made, or why they cannot be: a change that leaves a tile as it was (a code
@@ -69,10 +78,11 @@ pub(super) fn apply(start: &TileMap, changes: &[Change]) -> Result<TileMap, Tile
             "the code stands for a map with no tiles: write at least one",
         ));
     }
-    Ok(TileMap::from_tiles(
+    // The tiles stay where the code says they are: a crafted map has its place on the grid.
+    Ok(TileMap::at_their_places(
         tiles
             .into_iter()
-            .map(|((row, column), tile)| (hex_at(row as i32, column as i32), tile))
+            .map(|((row, column), tile)| (hex_at(row, column), tile))
             .collect(),
     ))
 }
