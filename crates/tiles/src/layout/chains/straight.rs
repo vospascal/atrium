@@ -72,46 +72,56 @@ pub(super) fn straighten(doors: &[Point], closed: bool) -> Vec<Point> {
     sharpened(stretches, false)
 }
 
-/// The same chain as `straighten` makes it, but with a short step from each
-/// end node onto the first and last stretch, which is fitted to the midpoints
-/// of the doors: the stretches lie along the doors and no line slants across
-/// the chain to reach a node that is half a door off them. It is what a chain
-/// is drawn as when the stretches that run through its nodes would come nearer
-/// to a line or to another chain than the doors do; an open chain only.
-pub(super) fn stepped(doors: &[Point]) -> Vec<Point> {
-    if doors.len() < 3 {
-        return doors.to_vec();
-    }
-    let last = doors.len() - 1;
-    let midpoints = midpoints(doors);
-    if doors.len() < LONG_CHAIN {
-        let mut all = vec![doors[0]];
-        all.extend(midpoints);
-        all.push(doors[last]);
-        return sharpened(simplified(&all), false);
-    }
-    // A long chain does not simplify against its end nodes, nor against the
-    // midpoints next to them: the midpoints between are fitted among
-    // themselves, and the nodes put on after.
-    let mut stretches = vec![doors[0]];
-    stretches.extend(fitted(&midpoints[1..midpoints.len() - 1]));
-    stretches.push(doors[last]);
-    // Then the first and the last of them go if the straight line from the
-    // node to the next one passes within the tolerance: the stretch runs on to
-    // the node, with no step to the line of the doors.
-    while stretches.len() > 2
-        && stretches[1].distance_to_segment(stretches[0], stretches[2]) <= TOLERANCE
-    {
-        stretches.remove(1);
-    }
-    while stretches.len() > 2 {
-        let end = stretches.len() - 1;
-        if stretches[end - 1].distance_to_segment(stretches[end - 2], stretches[end]) > TOLERANCE {
-            break;
+/// The shortest stretch a corner may leave either side of it, in metres: a
+/// fence that bends is two lengths of fence, and not a short step.
+const SHORTEST_LEG: f64 = 20.0;
+
+/// How far a corner must be off the stretch it is put in, in metres, to count
+/// as a corner and not as the stretch itself.
+const REAL_CORNER: f64 = 1.0;
+
+/// How far a corner of the straight stretches may be moved to a door, in metres.
+const MOVE_CORNER: f64 = 10.0;
+
+/// The ways to change stretch `stretch` of `straight` (the one from point
+/// `stretch` to the next) by one corner, from the least change to the most:
+/// a corner added in it, at a door of the chain or the middle between two,
+/// wherever both legs are at least `SHORTEST_LEG` long; or a corner at either
+/// end of it (not an end node) moved to a door or the middle between two
+/// within `MOVE_CORNER`. A person who lays a fence round the corner of a pond
+/// puts a corner of the field there, and the doors are where the grid says
+/// the border has been.
+pub(super) fn cornered(doors: &[Point], straight: &[Point], stretch: usize) -> Vec<Vec<Point>> {
+    let (from, to) = (straight[stretch], straight[stretch + 1]);
+    let places: Vec<Point> = doors.iter().copied().chain(midpoints(doors)).collect();
+    let mut changes: Vec<(f64, Vec<Point>)> = Vec::new();
+    for place in &places {
+        let off = place.distance_to_segment(from, to);
+        if off >= REAL_CORNER
+            && place.distance(from) >= SHORTEST_LEG
+            && place.distance(to) >= SHORTEST_LEG
+        {
+            let mut bent = straight[..=stretch].to_vec();
+            bent.push(*place);
+            bent.extend_from_slice(&straight[stretch + 1..]);
+            changes.push((off, bent));
         }
-        stretches.remove(end - 1);
     }
-    sharpened(stretches, false)
+    for corner in [stretch, stretch + 1] {
+        if corner == 0 || corner + 1 == straight.len() {
+            continue;
+        }
+        for place in &places {
+            let moved = place.distance(straight[corner]);
+            if (REAL_CORNER..=MOVE_CORNER).contains(&moved) {
+                let mut shifted = straight.to_vec();
+                shifted[corner] = *place;
+                changes.push((moved, shifted));
+            }
+        }
+    }
+    changes.sort_by(|first, second| first.0.total_cmp(&second.0));
+    changes.into_iter().map(|(_, change)| change).collect()
 }
 
 /// The middle of every step from one door to the next.
@@ -366,6 +376,40 @@ mod tests {
             stretches[1].distance(Point::new(60.0, 0.0)) < 1e-9,
             "{stretches:?}"
         );
+    }
+
+    #[test]
+    fn a_corner_is_added_at_the_door_nearest_to_the_stretch_that_leaves_both_legs_long() {
+        let straight = line(&[(0.0, 0.0), (100.0, 0.0)]);
+        let doors = line(&[
+            (0.0, 0.0),
+            (10.0, -3.0),
+            (50.0, -6.0),
+            (60.0, -12.0),
+            (100.0, 0.0),
+        ]);
+        let bent = cornered(&doors, &straight, 0);
+        // The door at (10, -3) and the middle (5, -1.5) leave a leg under 20 m;
+        // of the rest the middle (30, -4.5) is the nearest to the stretch.
+        assert_eq!(bent[0], line(&[(0.0, 0.0), (30.0, -4.5), (100.0, 0.0)]));
+        for way in bent.iter().filter(|way| way.len() == 3) {
+            assert!(way[1].distance(way[0]) >= SHORTEST_LEG);
+            assert!(way[1].distance(way[2]) >= SHORTEST_LEG);
+        }
+    }
+
+    #[test]
+    fn a_corner_that_is_not_an_end_node_may_move_to_a_door_but_the_nodes_stay() {
+        let straight = line(&[(0.0, 0.0), (40.0, 0.0), (80.0, 30.0)]);
+        let doors = line(&[(0.0, 0.0), (40.0, -5.0), (80.0, 30.0)]);
+        // The corner between the two stretches (point 1) may move to the door
+        // 5 m off it; the end nodes, points 0 and 2, never move.
+        let ways = cornered(&doors, &straight, 0);
+        assert!(!ways.is_empty());
+        assert!(ways
+            .iter()
+            .all(|way| way[0] == straight[0] && *way.last().unwrap() == straight[2]));
+        assert!(ways.iter().any(|way| way[1] == doors[1]));
     }
 
     #[test]

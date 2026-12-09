@@ -27,7 +27,7 @@
 //!
 //! ```text
 //! keep   = smoothstep(0, WATER_FADE, distance from p to the nearest water)
-//! height = (base + rise(p) * keep) * (1 - HOLLOW * hollow(p))
+//! height = (base + rise(p) * room(p) * keep) * (1 - HOLLOW * hollow(p))
 //! ```
 //!
 //! A hill makes way for water, because all inland water stands at one level:
@@ -35,6 +35,27 @@
 //! a function of the point alone, so it cannot step where one land meets
 //! another near a shore. Lowering multiplies, so land never goes under water
 //! and a hollow fades by itself at a shore.
+//!
+//! A hill does not stack on a foredune (`room`). Sand by the sea already stands over
+//! its level where the foredune is, `over` metres, and a high dune behind the beach
+//! *is* the foredune there, grown higher, so the rise is multiplied by
+//!
+//! ```text
+//! room(p) = 1 - smoothstep(0, amplitude(p), over(p))
+//! ```
+//!
+//! with `amplitude(p)` the mean of the hills' own amplitudes there (the same weighted
+//! mean `rise` uses). Where the foredune is at its level (`over` = 0: behind the lee,
+//! on a beach, anywhere there is no foredune) the room is exactly 1 and the hill is
+//! what it always was; where the dune already stands as high over its level as the
+//! hill would, the hill adds nothing; between, a smoothstep, so there is no crease.
+//! `over` is itself a function of the point alone (`land::height`: the foredune over
+//! the sand's level, less what a border near the point takes away, so it is 0 on every
+//! border and the ground on the other side, which has no foredune, is lifted by the
+//! same hill). The hill's own top, `level + amplitude`, is therefore passed by little:
+//! at the hill's centre the sum is `over + amplitude * (1 - smoothstep(over / amplitude))`
+//! over the level, which exceeds `amplitude` by at most 0.11 of it (where `over` is 0.21 of
+//! the amplitude), and the dune is never lowered.
 //!
 //! Only the hills in the hex a point is in and the six beside it can reach
 //! it: a point is at most `RADIUS` from its own centre, and the next ring of
@@ -81,11 +102,9 @@ impl Hills {
         }
     }
 
-    /// What the raised tiles add at `point`, before the water makes way, in metres.
-    pub(super) fn rise(&self, point: Point) -> f64 {
-        if self.raised.is_empty() {
-            return 0.0;
-        }
+    /// The sum of the kernels of the raised tiles at `point` and the sum of
+    /// each kernel times its tile's amplitude.
+    fn raised_at(&self, point: Point) -> (f64, f64) {
         let (mut total, mut weighted) = (0.0, 0.0);
         for hex in near(point) {
             if let Some(amplitude) = self.raised.get(&hex) {
@@ -94,10 +113,33 @@ impl Hills {
                 weighted += kernel * amplitude;
             }
         }
+        (total, weighted)
+    }
+
+    /// What the raised tiles add at `point`, before the water makes way, in metres.
+    pub(super) fn rise(&self, point: Point) -> f64 {
+        if self.raised.is_empty() {
+            return 0.0;
+        }
+        let (total, weighted) = self.raised_at(point);
         if total == 0.0 {
             return 0.0;
         }
         weighted / total * saturate(total)
+    }
+
+    /// How much of the rise is left where the ground already stands `over`
+    /// metres over its own level (a foredune): 1 where it does not, falling to
+    /// 0 as `over` reaches the amplitude of the hills there (see `shape`).
+    pub(super) fn room(&self, point: Point, over: f64) -> f64 {
+        if over <= 0.0 {
+            return 1.0;
+        }
+        let (total, weighted) = self.raised_at(point);
+        if total == 0.0 {
+            return 1.0;
+        }
+        1.0 - smoothstep(0.0, weighted / total, over)
     }
 
     /// How much of a hollow there is at `point`: 0 outside, 1 at its middle.
@@ -142,10 +184,12 @@ fn saturate(total: f64) -> f64 {
     1.0 - short * short
 }
 
-/// The height of the ground at `point` with the hills and hollows laid on `base`.
-pub(super) fn shape(surface: &Surface, point: Point, base: f64) -> f64 {
+/// The height of the ground at `point` with the hills and hollows laid on `base`,
+/// where `over` is how many metres of `base` already stand over the ground's own
+/// level because of a foredune (0 on ground that has none).
+pub(super) fn shape(surface: &Surface, point: Point, base: f64, over: f64) -> f64 {
     let hills = &surface.hills;
-    let rise = hills.rise(point);
+    let rise = hills.rise(point) * hills.room(point, over);
     let raised = if rise > 0.0 {
         let keep = smoothstep(
             0.0,
@@ -281,5 +325,53 @@ mod tests {
             assert!(hills.hollow(hex.neighbour(direction).centre()) < 1e-12);
         }
         assert_eq!(hills.rise(hex.centre()), 0.0);
+    }
+
+    #[test]
+    fn a_hill_has_all_its_room_where_the_ground_stands_at_its_level_none_where_the_dune_is_as_high_as_the_hill_and_a_smoothstep_between(
+    ) {
+        let hex = Hex::new(1, 1);
+        let hills = Hills::new(
+            &[Hill {
+                hex,
+                amplitude: 8.0,
+            }],
+            &[],
+        );
+        let middle = hex.centre();
+        // No foredune (or none here): the rise is what it always was, exactly.
+        assert_eq!(hills.room(middle, 0.0), 1.0);
+        assert_eq!(hills.room(middle, -2.0), 1.0);
+        // A dune as high over the sand's level as the hill: no room; higher: none either.
+        assert_eq!(hills.room(middle, 8.0), 0.0);
+        assert_eq!(hills.room(middle, 12.0), 0.0);
+        // Half way up the hill's height: half the room, falling smoothly and never rising.
+        assert!((hills.room(middle, 4.0) - 0.5).abs() < 1e-12);
+        let mut before = 1.0;
+        for step in 0..=160 {
+            let room = hills.room(middle, f64::from(step) * 0.05);
+            assert!(room <= before + 1e-12);
+            // No crease: the room changes by little from step to step (the steepest is 1.5 per amplitude).
+            assert!((before - room).abs() < 1.5 * 0.05 / 8.0 + 1e-9);
+            before = room;
+        }
+        // Where no hill reaches there is nothing to make room for.
+        assert_eq!(hills.room(middle + Point::new(60.0, 0.0), 5.0), 1.0);
+    }
+
+    #[test]
+    fn a_hill_on_a_dune_stands_no_higher_over_the_sands_level_than_the_hill_alone_by_more_than_a_ninth_of_it_and_never_lower_than_the_dune(
+    ) {
+        let hex = Hex::new(1, 1);
+        let amplitude = 8.0;
+        let hills = Hills::new(&[Hill { hex, amplitude }], &[]);
+        let middle = hex.centre();
+        for step in 0..=70 {
+            let over = f64::from(step) * 0.1;
+            // At the hill's centre: the dune plus what is left of the hill's rise.
+            let height = over + hills.rise(middle) * hills.room(middle, over);
+            assert!(height >= over - 1e-12);
+            assert!(height <= amplitude * (1.0 + 1.0 / 9.0), "{over}: {height}");
+        }
     }
 }

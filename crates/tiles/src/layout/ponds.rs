@@ -1,7 +1,7 @@
 //! Pools: a warped circle of water. A hex of the pond kind gets one at its
 //! centre; the pool scatter makes the same shape for the puddles of a damp
-//! meadow and the pools of a bog, and a long thin one, an ellipse that is not
-//! warped, for the pools of a swale. Whatever its shape, a pool is its outline,
+//! meadow and the pools of a bog, and a long thin one, an ellipse moved a little by the
+//! same warp, for the pools of a swale. Whatever its shape, a pool is its outline,
 //! its centre (the middle of the outline) and `radius`, how far the outline gets
 //! from the centre: the drawing, the shading, the height of a pond and what
 //! keeps clear of a pool all read those.
@@ -47,20 +47,41 @@ pub(crate) fn circle(source: TileKind, centre: Point, radius: f64, warp: &Warp) 
     }
 }
 
+/// How far the warp moves a point at the most, in metres: the two amplitudes of `Warp`'s octaves
+/// added (`layout/warp.rs`).
+const WARP_REACH: f64 = 3.8;
+/// How far the outline of a long pool is moved across it at the most, as a fraction of its width.
+const IRREGULARITY: f64 = 0.2;
+
 /// A long thin pool of `length` and `width` centred on `centre`, its length in the
-/// direction `along` (a unit vector): an ellipse. It is not warped: a pool this
-/// thin would be folded by the warp, and it is placed in a trough that is in its
-/// final place already.
-pub(crate) fn long(source: TileKind, centre: Point, length: f64, width: f64, along: Point) -> Pool {
+/// direction `along` (a unit vector): an ellipse whose outline is moved sideways by the
+/// warp, as a pond's is, but only by `IRREGULARITY` of its width where the warp moves a
+/// point by up to `WARP_REACH`: a pool this thin would be folded by the warp whole. The
+/// outline bends and swells a little, by at most 0.2 of the width, and the middle stays
+/// where it was put, in the trough.
+pub(crate) fn long(
+    source: TileKind,
+    centre: Point,
+    length: f64,
+    width: f64,
+    along: Point,
+    warp: &Warp,
+) -> Pool {
     let across = Point::new(-along.y, along.x);
     let perimeter = std::f64::consts::PI
         * (3.0 * (length + width) / 2.0
             - ((3.0 * length / 2.0 + width / 2.0) * (length / 2.0 + 3.0 * width / 2.0)).sqrt());
     let count = ((perimeter / curve::SAMPLE_SPACING).ceil() as usize).max(FEWEST_POINTS);
+    let most = IRREGULARITY * width;
     let outline = (0..count)
         .map(|index| {
             let angle = std::f64::consts::TAU * index as f64 / count as f64;
-            centre + along * (angle.cos() * length / 2.0) + across * (angle.sin() * width / 2.0)
+            let point = centre
+                + along * (angle.cos() * length / 2.0)
+                + across * (angle.sin() * width / 2.0);
+            let moved = warp.apply(point) - point;
+            let sideways = (moved.x * across.x + moved.y * across.y) * (most / WARP_REACH);
+            point + across * sideways.clamp(-most, most)
         })
         .collect();
     Pool {

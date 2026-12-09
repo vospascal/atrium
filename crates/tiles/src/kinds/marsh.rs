@@ -31,7 +31,10 @@ pub(super) const RULES: KindRules = KindRules {
         tip_width: 1.4,
         tiles_per_mouth: 4.5,
         carrying: (0.5, 0.65),
-        meander: 6.0,
+        joint: (2.5, 7.5),
+        door_margin: 2.0,
+        swing: 3.0,
+        swing_per_width: 1.1,
         channel: Channel {
             depth: 0.4,
             bank_run: 2.0,

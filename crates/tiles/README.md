@@ -277,15 +277,42 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   the first version's 2.2 m of wander put the 1 m of beach under the water. The *start maps* no longer mark the column of
   tiles behind the beach as raised (`start/coast.rs` paints sand): the height makes the dune, and a hill on top of it
   stacked to 12 m. That changed every start map, so `START_VERSION` is 2 and the three fingerprints were taken again.
+  (5) A tile the user raises on the foredune does not stack on it either, and it cost a second look: the hills sum on top
+  of the ground, so a raised sand tile on the ridge made 16 to 19 m (a crest of 7 to 10 m and a hill of 8 m times 0.75 to
+  1.25) and put a round bump on the ridge. A high dune behind the beach *is* the foredune there, grown higher, so the hill's
+  rise is multiplied by `room = 1 - smoothstep(0, amplitude, over)` (`hills::Hills::room`), where `over` is how many metres
+  the foredune already stands over the sand's level at that point (`land::height`, less what a border near it takes
+  away, so it is 0 on every border and the ground across it, which has no foredune, is lifted by the same hill and the height
+  cannot step). Behind the lee, on the beach and wherever sand has no foredune `over` is 0 and the room is exactly 1, so
+  heath, lake sand and every map without a sea are byte for byte what they were (`hills.map`, seed 1, is identical); where the
+  dune is as high over its level as the hill the hill adds nothing; between them a smoothstep, with no crease. A hill of 8 m
+  centred on a crest of 8.5 m therefore adds about 1.9 m and not 8, and the highest point of such a tile is at most 0.11 of
+  the hill over what the hill alone would be. The amplitude is the hills' own there (the weighted mean `rise` uses) and not
+  the kind's `rise`: a tile at the water has sixths that are water and count as 0, so the hill of the shore tile of a
+  sand strip is lower than 8 m times its factor. A smooth maximum of the dune and the hill was thought of and not
+  built; it needs the hill as a surface of its own (the ground without the foredune), where this rule stays inside `land::height`.
   Swales are `relief * cos(2 pi (distance / spacing + wobble))` in the nearest open water's distance, a seeded wobble of
   the phase (80 m wavelength, 0.15 cycle) and of the depth (70 m, 25 percent), so the troughs are 15 to 25 m apart and
   0.2 m deep, faded in over the first 12 m from the shore and out over the last 40 percent of the reach, and killed by
   `calm` at the borders, so they never take damp ground under the water or make a step. The long pools of the troughs
   (6 to 14 m by 1.2 to 2 m, `Troughs`) are found by stepping across the swales to where the wave is lowest
   (`swales::trough_near`) and turned along the chord of the trough 6 m either side, not the wiggle of the shore at one point;
-  a pool has an `outline` of its own so that a long one is an ellipse that is not warped (`ponds::long`, `radius` is half its
-  length) and drawing, height, reeds and the model all follow that one shape. Far damp ground (past the reach of the water)
-  keeps its round puddles. Contours, shading, trees, the path and the 3D model read the same `Surface::height`, so
+  a pool has an `outline` of its own (`ponds::long`, `radius` is half its length) and drawing, height, reeds and the model all
+  follow that one shape. Far damp ground (past the reach of the water) keeps its round puddles. Two more things about the long
+  pools were learned by measuring and are deliberate. (6) They are **not rolled for**. A chance of 0.07 per 10 m cell, the first
+  version, laid one pool to about 2300 m2 of damp ground within reach (99 on 227 000 m2 over twelve start maps) and none on
+  `uiterwaard.map` seed 3: the roll alone was 1 in 1430 m2, and the snap to the trough and the clearances took another 41 percent
+  (level 15, another pool 16, centre outside the patch 10, line 9, outline outside the patch 8, path 7, no trough 3 of 167
+  candidates). Now every cell of a patch within reach is a candidate, taken in the order of its hash, and it is laid where it
+  keeps `Troughs::gap` (11 m) clear of every other pool and is level, inside, clear of the path, lines and ponds and its trough
+  does not bend by more than 15 degrees where it lies (`Trough::tangent`, across a bay or round a spit it does, and a pool
+  there was up to 66 degrees off the shore). The gap, and not a chance, says how many: the 11 m is a choice, no figure is
+  published for pools in a river foreland, taken to give one pool to 600 to 1000 m2 of ground within reach (a tile is 750 m2):
+  measured 733 to 959 m2 on each of the twelve start maps, 802 m2 over all of them (283 pools, sampled areas), and four on `uiterwaard.map` (1926 m2
+  of it within reach). A failed candidate costs nothing, the next cell snaps to the same trough. (7) The outline is moved
+  across by the same warp a pond's is, scaled so that its largest move (3.8 m) is a fifth of the pool's width: the pool bends
+  and swells by up to 0.3 m, is never folded and stays more than three times as long as wide (`LONGEST_RATIO` 4.5, as 1.4 of
+  the width is the most the outline can add). Contours, shading, trees, the path and the 3D model read the same `Surface::height`, so
   nothing else changed: the path stays off the sea because the beach is above the water (a test walks the path of every start map).
 - **The drawing asks one function where a thing goes.** `View::project(point, height)` gives a place on
   the page: from above it ignores the height, tilted it puts north up, foreshortens north-south by
@@ -326,7 +353,7 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   the graph from a layout). The water lines are a graph. *Nodes*, by position with a tolerance of 0.05 m (lines that
   meet are made to meet at the very same point, so no hex links are needed): the two ends of a line within 0.05 m of
   each other are one node (the arms of a junction, a ditch that ends at a canal's door, a creek branch that ends at the
-  hex centre another creek runs through), and an end that lies on a vertex inside another line is also a node of that
+  fork point where another creek ends), and an end that lies on a vertex inside another line is also a node of that
   line, which splits it there. *Outlets*, per connected network: every node at standing water (inside a region of open water, within 0.5 m of a shore
   chain with open water on one side, in a pond or within 0.5 m of its outline), and the rim is then not an outlet at all.
   A network that touches no standing water has exactly ONE outlet: a node on the rim (within 0.5 m of a hex edge with
@@ -454,6 +481,15 @@ seven tiles where one fits and otherwise a triangle of three tiles that touch ea
 (an earlier orchard that took ditch lines killed the only ditch of a 20x16 map). The polder is drawn before the places for this, so a
 place can ask what the polder will put there.
 
+Two more came from the user looking at them. Bulb fields lie inland: a band that begins about a third of the way into the polder
+(`Belts::bulb_start`, never less than two tiles from the wood belt, and a tile and a half short of the sand country), in which a
+parcel is bulbs by the polder's share (0.40 to 0.85) and every other parcel is the polder's own mix, so the bulbs have grass
+round them ("tulip fields are mostly not close to the beach, they are more inland near grass fields"). The first rule put them in the
+strip nearest the dunes, as on the old dune sand of the Bollenstreek, and on a map this compressed that read as tulips behind
+the beach. Measured over the 120 test maps: every map has bulb fields, none beside the sea, sand, the wood belt or the marsh, and
+their neighbours are grass 3175 times against 331 for crop and orchard. And a wiel is given up on a map it would leave without a
+ditch (`dispatch.rs`): a wiel keeps the ditches one tile away, and on one 20x16 map that was the only ditch of the polder.
+
 `START_VERSION` (in `entry.rs`) is written into every share code. A test freezes the text of the start map of three (size, seed) pairs
 by an FNV-1a fingerprint; when it fails, the start rules changed what a seed makes, and `START_VERSION` has to be raised in the same change
 (that is what the comment on the test says), because every code made before it would otherwise read back as a different map.
@@ -484,7 +520,7 @@ before it left):
 | `frame.rs`, `axis.rs`, `noise.rs`, `canvas.rs` | the mirrored plane, the three hex axes, the seeded noise and dice, the tiles with what is already claimed |
 | `belts.rs` | the widths of the north-south belts |
 | `coast.rs`, `dunes.rs` | sea, beach, the sand tile the foredune stands on (the height makes the dune: `layout/height/foredune.rs`); the dune valley (lowered sand, a few ponds that never touch), the lee (heath or sand by noise, raised by noise), the wood belt |
-| `polder.rs` | the fields of the two polders in parcels four tiles long between ditch lines, bulbs on the light soil next to the dunes |
+| `polder.rs` | the fields of the two polders in parcels four tiles long between ditch lines, bulb fields in a band inland among the grass |
 | `sand_country.rs` | heath and wood on sand, some raised, and a meadow strip one tile wide along the river |
 | `river.rs` | the winding river, two tiles wide inland, widening over the dunes into the mouth; sea and lake tiles |
 | `marsh.rs`, `dikes.rs` | the salt marsh on the first stretch of one bank; one dike per bank as a thin chain from the high ground to the sand country; the wet foreland between dike and river, found by flooding |
@@ -695,13 +731,44 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   corner) to the midpoints between the nodes. The first and the last stretch run *through the end nodes*, to
   the next real corner or to the other node (a chain between two nodes with no corner is two points), and
   not to a point near them with a short step from the node onto it: a fence that ended on a hex corner
-  ended with a hook of 5 to 15 m. When the through-node version breaks the rule of clearance below, the
-  chain is tried with the old step onto the stretch (`Drawn::Stepped`) before it goes back to the doors
-  (`Drawn::Doors`). Over the start maps and the demo maps 70 of 101 chains over 60 m run through their nodes,
-  13 keep the step and 18 the doors; those 31 are the ones where the straight line comes nearer to a
-  line or a pond than the doors did. The chain is drawn as a polyline, not a spline, and the warp is held still along
-  it, so a gate and a hedge's posts stand on what is drawn. If the straight version crosses or comes
-  too near anything it goes back to the doors, and that is what the grown chains were checked against.
+  ended with a hook of 5 to 15 m. The straight version is kept unless it breaks the rule of clearance
+  below, and the rule was the cause of most fences that were not straight: over the start maps (12
+  seeds at 30 by 26), the demo maps and the eighteen sketches, 31 of 101 chains over 60 m were a
+  stepped hook (13) or door to door (18). Measured before anything was changed, 29 of the 31 were
+  refused where the chain *meets* a line, a ridge, a pond's outline or another chain, 2 to 8 m from
+  the end node it ends on: 11 against another laid-out chain at a junction (0.0 to 0.6 m too near what
+  the doors came to), 9 against a hedge-ridge line (0.0 to 1.0 m), 8 against a water line (0.1 to 1.0
+  m, 6 m from the node, the stream's 6 m clearance) and 1 against a planted row. The doors leave a
+  line at a right angle and the straight stretch through the node at some other angle, so a piece of
+  the line a few metres along is a little nearer to the straight fence than it was to the doors, and
+  the rule said "no nearer than the doors were". The other 2 were mid-chain, 34 and 49 m from the
+  nearer end, 3.0 and 0.9 m too near a ditch: the fence crosses the ditch at a door (the hex where
+  the ditch runs through the border), the straight stretch crosses it at an angle at some other place.
+  The rule near a *meeting*, which is a door of the chain that lies within 2 m of a line, a pond or
+  another chain (where it ends on one or crosses one), is now that a piece of that obstacle must be
+  as far from the chain as a fence that leaves it at 20 degrees would be: the distance along the
+  obstacle from the meeting times sin 20 degrees, up to the clearance and no more than the doors
+  were (`obstacles::LEAVES_AT`; the clearance is whole again 17.5 m from a meeting for a stream's
+  6 m, 11.7 m for a ridge's 4 m and 5.8 m for a pond's 2 m). A fence that runs along a ditch at 10
+  degrees is still refused, and so is one that runs alongside it further on. The rule at the end nodes
+  alone made 94 of 96 straight and left those two; the same rule at a crossing door made one of them
+  straight too. Where the straight version still breaks the rule it is tried with *one corner* (`Drawn::Cornered`,
+  `straight::cornered`): in the first stretch that breaks it, a corner added at a door of the chain
+  or the middle of two (both legs at least 20 m, the corner at least 1 m off the stretch), or a
+  corner between two stretches moved to a door or a middle within 10 m of it; the smallest change
+  that keeps the rule is taken, the end nodes stay, and it is checked as a whole. A field corner
+  is what a real parcel has where a fence has to cross a ditch where the grid says. Only then the
+  doors (`Drawn::Doors`). The old step onto the stretch (`Drawn::Stepped`) is gone: after the
+  rule above nothing chose it (0 of about 1,460 chains over 73 maps), and what it drew was the hook. Over
+  the same 33 maps now: 96 of 97 chains over 60 m straight, 1 with one corner (a 47 degree corner at
+  the ditch crossing, legs of 37 m each), 0 door to door; counted by the doors' length, as the
+  101 were, 129 straight, 1 cornered and 0 doors, from 93, 19 stepped and 18 doors. Over 40 more
+  start maps (20 by 16 and 44 by 36, seeds 1 to 20 of each) 1109 chains are straight, 15 cornered
+  and 2 door to door, both 38 m long (a straight line 1.2 and 1.8 m from a pond's edge, where the
+  clearance is 2 m, with no corner to put in 38 m). The chain is drawn as a polyline, not a spline, and the warp is held still along
+  it, so a gate and a hedge's posts stand on what is drawn (a corner that was added or moved is not on
+  the segments the warp was held still along, as door to door never was). If nothing straight keeps the
+  rule it goes back to the doors, and that is what the grown chains were checked against.
   A path gate is where the path crosses the fence or hedge, not at the door: the fence no longer goes
   through the door (up to 15 m off it, the width of the zigzag of doors).
   Cost: the 5000-hex `--pick` took 9.2 s before and 8.6 to 9.0 s after (three runs each, alternating).
@@ -712,7 +779,12 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   row every two tiles is not made flat (13.9 m off its best-fit line before, 6.4 m after, in
   `a_shore_that_steps_down_one_row_every_two_tiles_becomes_a_slope`) but it is a slope, and no point of
   a grown chain moves by more than 11 m (just over a third of a tile). Known remains: the corner step does not
-  see two stretches of exactly equal length, and 31 of 101 long chains have a hook or are on the doors, see above.
+  see two stretches of exactly equal length; a chain that needs more than one corner to keep clear is on
+  the doors (none over 60 m in the maps measured); and the sharpest corner of a grown patch of two tiles
+  is 31 to 56 degrees: no setting of the closed ring's smoothing (the part of the length that is sigma,
+  0.05 to 0.18, or a plain mean at 1 to 1.6 sigma) brought all six seeds under 45 and the worst moved
+  between seeds from 31 to 75 degrees with no trend, so it is not how much is smoothed (the cause was
+  not found), and the test still allows 58.
 - **Trees keep off water by their crown, and everything a line draws is clipped to the map.** Before, a tree
   was kept 2.5 m from a water line's edge, a pond's outline or a pool by its trunk alone, so any crown over
   2.5 m reached over the water; a planted row was only kept off ground that is not land. Now a trunk keeps its
@@ -1081,9 +1153,15 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   creek (a region of one or two hexes keeps one creek). The trunk and the forks are never pruned. A tree is cut at
   its forks into *reaches*, because a line has one width: trunk 4.5 m (the way from the mouth to the first fork),
   reach 2.5 m, tip 1.4 m, by how much of the basin drains through it, so widths only grow towards the mouth. A
-  narrower creek ends at the fork's hex centre, which is a vertex of the wider one. Control points are the hex
-  centres, moved sideways by a seeded 3 to 6 m, to one side and then the other, so a creek meanders where the grid
-  would make it straight. Nothing in it looks at which way the shore faces. A marsh with neither open water nor
+  narrower creek ends at the fork's *joint*, which is a vertex of the wider one. A joint (a fork or a tip) is one
+  seeded point in its hex, 2.5 to 7.5 m from the centre in any direction, the same for every reach that meets there;
+  a mouth stays at the middle of the shore door. Between joints a creek crosses each door at a seeded point along
+  it, keeping its half width and 2 m from the door's ends, and no control point is at a hex centre. A hex the
+  lattice runs the creek through nearly straight (opposite doors, or a zigzag whose door middles turn under 15
+  degrees) gets one *swing*, a point beside the way across, on the other side from the hex before it: 3 m plus 1.1 m
+  for every metre of width (trunk about 8 m, tip about 4.5 m, three quarters to all of it by the hex's hash), never
+  nearer than half its width and 2 m to the hex's edge, nor 3 m to its centre. A course that still passes within 2 m
+  of a centre is led round it. Nothing in it looks at which way the shore faces. A marsh with neither open water nor
   a rim edge has none, because they would have nowhere to run.
 - **The random source is copied, not shared.** `src/random.rs` is the xorshift64* of `atrium-recipe`
   copied in: the workspace deliberately has no random crate, and depending on the recipe crate for
@@ -1190,7 +1268,21 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   that ends on the one before it at a shared vertex and the flow graph already makes those one node; the
   12 start maps of 30x26 are tested to run to standing water. (5) The spacing of mouths was first 0.6 of the tiles
   per mouth, which left a thin start-map marsh (30x26 seed 2) with two lines and failed the start test's three:
-  it is 1.0 now.
+  it is 1.0 now. (6) *The course was the lattice with rounded corners.* Every fork and bend was a hex centre moved
+  sideways by 3 to 6 m, always across the way to the parent, so every fork sat in one of six directions from its
+  centre (288 of 288 joints on the measured maps) and a creek was straight runs of a tile or two with 60 or 120
+  degree turns. Now joints are seeded anywhere in a ring of the hex (18 % within 5 degrees of the six corner
+  directions, which is what an even spread gives), doors are crossed anywhere along them and straight runs swing.
+  The three measures first asked for (share of length within 10 degrees of a hex axis under 45 %, trunk sinuosity
+  1.15 to 1.8, few passes within 1 m of a centre) were *already met by the old course* (23 % as laid, 1.38, 2 %),
+  because 3 to 6 m of zigzag at every centre is nowhere near an axis: they do not tell a lattice from a meander,
+  and are kept only as floors. What does tell them apart is the share of length in straight runs of 20 m or more
+  (22 % before, 11 % now), and joints in the six corner directions (100 % before). The first swing, a bump in each
+  straight hex, put the course through the centre (a wave with its zero at the middle of the hex), and a second
+  swing in the same hex made the wave one hex long, which needs bends tighter than the creek is wide; a swing a
+  hex, alternating, wave two hexes long, is what stays smooth. A zigzag of left and right turns has its door
+  middles in one straight line, so swings must be chosen by that line and not by the hex directions. Only about a
+  dozen trunks of the measured maps are over 60 m (the marshes are small), so the sinuosity mean rests on few.
 - **No `state.rs` and no `gpu.rs`.** The default layout has them for crates with runtime state and a
   GPU; this one has neither, only pure functions of a map and a seed. The crate is not small enough
   to opt out of the layout otherwise.
@@ -1251,15 +1343,18 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   breach down to the beach, and a foredune with a pond or ditch in its lee is cut by the 12 m hill rule, not
   shaped like a blowout.
 - A foredune of 7 to 10 m puts a map of the sea and its sand country up to a contour interval of 1 m (the interval follows the
-  highest land), and where a raised sand tile is laid over it the two stack (the hills sum on top), so a spot of 12 m
-  is the foredune plus the tile's hill. The half-metre swales of a damp patch are then not drawn on such a map.
+  highest land), and where a raised sand tile is laid over it the two used to stack (the hills summed on top); now they
+  combine (decision 5 above) and a raised tile on the ridge stands at most 1.5 m over the higher of the dune and a hill on
+  sand far from the sea. The half-metre swales of a damp patch are then not drawn on such a map.
   Measured on 14 start maps at 30x26: the highest land went from 13 to 16 m before the foredune to 13 to 19 m with
   it, and five of them passed 16 m, where the interval used to become 2 m and the dunes lost half their lines. The
   step to 2 m was therefore moved from 16 m to 20 m (`interval_for`): a dune coast keeps its lines every metre.
 - The swales' spacing is 20 m, but the contours show 18 to 22 m because the wobble moves the phase: the measured
-  swing is within the 15 to 25 m asked for, not narrower. Long pools are not warped (the ellipse is the shape),
-  so the outline of one is smoother than the lake shore beside it, and a long pool is placed with a chance of 0.07 per cell
-  roll of damp ground in reach, so a small damp patch near a lake may have none (the uiterwaard map has none).
+  swing is within the 15 to 25 m asked for, not narrower. The outline of a long pool is only gently irregular (a fifth of
+  its width at most), smoother than the lake shore beside it. A damp patch under three tiles within reach has long pools by
+  the same rule but not a guaranteed count (`uiterwaard.map` seed 3 has 4 on 1926 m2, one per 481 m2, denser than the asked
+  600 to 1000 because a patch that small is mostly edge). The highest plain hill (no foredune under it) is 15.1 m (start seed 4), 0.1 m over
+  the 15 m asked for; the test bounds it at 15.2 m. The hills' steep sides at water are pre-existing and untouched.
 - No placed things: no camp, mill, pumping station, bird hide or other building, and nothing placed
   because of what the land is (a pond beside a wood, a path to a gate).
 - No animals and no sound points; nothing to hear yet.

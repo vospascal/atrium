@@ -10,7 +10,9 @@
 //! grid gave it, and changing it may not make that worse. A chain that is
 //! exactly as it was therefore never breaks the rule, however near it was.
 //! Crossing is the same rule at distance 0: the unchanged chain does not cross,
-//! so no chain that does is allowed.
+//! so no chain that does is allowed. For a laid-out chain, which is drawn from
+//! node to node and may leave the doors by several metres, the second part
+//! is wider next to a meeting with an obstacle: see `LEAVES_AT`.
 
 use crate::layout::index::{segments_of, Segment, SegmentIndex};
 use crate::point::Point;
@@ -23,6 +25,19 @@ const SLACK: f64 = 0.02;
 /// before is measured against a piece, so a straight canal (whose points are a
 /// tile apart) that a chain touches at one end would else be touched all along.
 const PIECE: f64 = 4.0;
+
+/// How near to an obstacle a point of a chain lies for the chain to meet it
+/// there (end on it, or cross it at a door), in metres.
+const MEETS: f64 = 2.0;
+
+/// The angle, in degrees, that a laid-out chain leaves an obstacle at where it
+/// meets it, for the rule near that meeting: a piece of the obstacle a distance
+/// `d` from the meeting may be approached to `d` times the sine of this angle,
+/// up to the clearance. A fence that ends on a ditch has to come to it, so
+/// within `clearance / sin(angle)` of the meeting (17 m for a stream's 6 m, 6 m
+/// for a pond's 2) it cannot be the whole clearance off, and a fence at 20
+/// degrees or more to the ditch is as far off as it can be.
+const LEAVES_AT: f64 = 20.0;
 
 /// A set of obstacles, each a polyline with the clearance to keep from it.
 #[derive(Debug)]
@@ -76,7 +91,48 @@ impl Obstacles {
         reference: &[Point],
         own: Option<usize>,
     ) -> Vec<usize> {
+        self.broken(candidate, closed, reference, own, false)
+    }
+
+    /// The same as `breaks`, for a laid-out chain, which is drawn from node to
+    /// node through the doors and meets lines and ponds where it ends and
+    /// where it crosses one at a door: near such a meeting `reference` makes,
+    /// the chain may come as near as a fence that leaves the obstacle at
+    /// `LEAVES_AT` degrees does, and not only as near as the doors did.
+    pub(super) fn breaks_near_meetings(
+        &self,
+        candidate: &[Point],
+        closed: bool,
+        reference: &[Point],
+        own: Option<usize>,
+    ) -> Vec<usize> {
+        self.broken(candidate, closed, reference, own, true)
+    }
+
+    fn broken(
+        &self,
+        candidate: &[Point],
+        closed: bool,
+        reference: &[Point],
+        own: Option<usize>,
+        near_meetings: bool,
+    ) -> Vec<usize> {
         let before_segments = segments_of(reference, closed, 0);
+        // The points where the chain as it was meets an obstacle: where it
+        // ends on one, and where it crosses one at a door.
+        let mut meetings: Vec<(Point, usize)> = Vec::new();
+        if near_meetings {
+            for point in reference {
+                self.index.near(*point, MEETS, |piece| {
+                    if point.distance_to_segment(piece.start, piece.end) <= MEETS
+                        && !meetings.contains(&(*point, piece.owner))
+                    {
+                        meetings.push((*point, piece.owner));
+                    }
+                });
+            }
+        }
+        let leaving = LEAVES_AT.to_radians().sin();
         let mut broken = Vec::new();
         for (number, segment) in segments_of(candidate, closed, 0).iter().enumerate() {
             let middle = (segment.start + segment.end) * 0.5;
@@ -91,8 +147,14 @@ impl Obstacles {
                 if apart >= clearance {
                     return;
                 }
-                let before = reference_distance(&before_segments, other);
-                if apart < clearance.min(before) - SLACK {
+                let mut allowed = reference_distance(&before_segments, other);
+                for (point, owner) in &meetings {
+                    if *owner == other.owner {
+                        let from_meeting = point.distance_to_segment(other.start, other.end);
+                        allowed = allowed.min(from_meeting * leaving);
+                    }
+                }
+                if apart < clearance.min(allowed) - SLACK {
                     breaks = true;
                 }
             });
@@ -259,6 +321,48 @@ mod tests {
         let nearer = line(&[(0.0, 0.0), (10.0, 4.0), (10.0, 40.0)]);
         assert!(!one(&ditch, 6.0)
             .breaks(&nearer, false, &reference, None)
+            .is_empty());
+    }
+
+    #[test]
+    fn a_chain_that_ends_on_a_ditch_may_leave_it_at_a_fair_angle_but_not_a_slant() {
+        // The doors leave the ditch straight up, so a piece of it 10 m along
+        // is 10 m from them; a fence at 30 degrees is 5 m from that piece,
+        // under its 6 m. Near the node that is allowed (a fence has to leave
+        // the ditch somewhere): at 20 degrees or more, and the ditch's own
+        // clearance holds beyond.
+        let ditch = line(&[(-50.0, 0.0), (50.0, 0.0)]);
+        let doors = line(&[(0.0, 0.0), (0.0, 40.0), (40.0, 80.0)]);
+        let fair = line(&[(0.0, 0.0), (40.0, 23.1), (40.0, 80.0)]);
+        let slant = line(&[(0.0, 0.0), (50.0, 8.8), (50.0, 80.0)]);
+        let set = one(&ditch, 6.0);
+        assert!(!set.breaks(&fair, false, &doors, None).is_empty());
+        assert!(set
+            .breaks_near_meetings(&fair, false, &doors, None)
+            .is_empty());
+        // 10 degrees is under the angle: still too near the ditch.
+        assert!(!set
+            .breaks_near_meetings(&slant, false, &doors, None)
+            .is_empty());
+        // Further on, a fence that runs along the ditch at 3 m breaks the rule.
+        let along = line(&[(0.0, 0.0), (20.0, 20.0), (45.0, 3.0), (80.0, 3.0)]);
+        assert!(!set
+            .breaks_near_meetings(&along, false, &doors, None)
+            .is_empty());
+    }
+
+    #[test]
+    fn a_chain_that_crosses_a_ditch_at_a_door_may_leave_the_crossing_at_a_fair_angle_too() {
+        // The doors cross the ditch at (0, 0) and run on straight; the fence
+        // is a corner there at 45 degrees, so near the crossing it is
+        // nearer to the ditch than the doors were, and allowed.
+        let ditch = line(&[(-60.0, 0.0), (60.0, 0.0)]);
+        let doors = line(&[(0.0, -40.0), (0.0, 0.0), (0.0, 40.0)]);
+        let fence = line(&[(-30.0, -30.0), (0.0, 0.0), (30.0, 30.0)]);
+        let set = one(&ditch, 6.0);
+        assert!(!set.breaks(&fence, false, &doors, None).is_empty());
+        assert!(set
+            .breaks_near_meetings(&fence, false, &doors, None)
             .is_empty());
     }
 

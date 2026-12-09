@@ -1,6 +1,7 @@
 //! Trees, pools and reeds: what grows where, and what keeps clear of what.
 
 use super::*;
+use crate::fixtures::{in_parallel, laid_out_by};
 use crate::kinds::rules;
 use crate::layout::path::CrossingKind;
 use crate::layout::TreeClass;
@@ -32,6 +33,33 @@ fn wet_map(seed: u64) -> TileMap {
     .unwrap()
 }
 
+/// The layout of `wet_map(seed)`, made once for every test that reads it. The twelve seeds are made
+/// at the same time, whichever is asked for first.
+fn wet_layout(seed: u64) -> &'static Layout {
+    let seeds: Vec<u64> = (1..=12).collect();
+    in_parallel(&seeds, |seed| wet_layout_of(*seed));
+    wet_layout_of(seed)
+}
+
+fn wet_layout_of(seed: u64) -> &'static Layout {
+    laid_out_by("a map of every wet kind", seed, || {
+        Layout::new(&wet_map(seed), seed)
+    })
+}
+
+/// The bog in pasture with no tile raised or lowered, at seeds 1 to 10, made once and at the same time.
+fn plain_bogs() -> Vec<(u64, &'static Layout)> {
+    let seeds: Vec<u64> = (1..=10).collect();
+    in_parallel(&seeds, |seed| {
+        (
+            *seed,
+            laid_out_by("a bog in pasture", *seed, || {
+                Layout::new(&bog_in_pasture(&[]), *seed)
+            }),
+        )
+    })
+}
+
 fn region_at(layout: &Layout, point: Point) -> Option<&Region> {
     layout
         .regions
@@ -43,10 +71,9 @@ fn region_at(layout: &Layout, point: Point) -> Option<&Region> {
 fn trees_grow_only_where_the_kind_says_and_keep_clear() {
     let mut seen: BTreeMap<TileKind, usize> = BTreeMap::new();
     for seed in 1..=12 {
-        let map = wet_map(seed);
-        let layout = Layout::new(&map, seed);
+        let layout = wet_layout(seed);
         for tree in &layout.trees {
-            let region = region_at(&layout, tree.point)
+            let region = region_at(layout, tree.point)
                 .unwrap_or_else(|| panic!("seed {seed}: a tree outside every region"));
             let tree_rules = rules(region.ground)
                 .trees
@@ -145,9 +172,9 @@ fn orchard_trees_stand_in_rows_within_eight_percent_of_their_cell_centre() {
 fn wood_trees_are_where_their_cell_puts_them_whatever_the_map() {
     let mut woods = 0;
     for seed in 1..=6 {
-        let layout = Layout::new(&wet_map(seed), seed);
+        let layout = wet_layout(seed);
         for tree in &layout.trees {
-            let Some(region) = region_at(&layout, tree.point) else {
+            let Some(region) = region_at(layout, tree.point) else {
                 continue;
             };
             if region.ground != TileKind::Wood {
@@ -193,7 +220,7 @@ fn the_same_cell_gives_the_same_tree_in_a_bigger_map() {
 fn every_bog_and_damp_pool_is_inside_its_kind_clear_of_the_path_and_the_trees() {
     let (mut bog_pools, mut damp_pools) = (0, 0);
     for seed in 1..=12 {
-        let layout = Layout::new(&wet_map(seed), seed);
+        let layout = wet_layout(seed);
         for pool in &layout.pools {
             match pool.source {
                 TileKind::Bog => bog_pools += 1,
@@ -202,11 +229,11 @@ fn every_bog_and_damp_pool_is_inside_its_kind_clear_of_the_path_and_the_trees() 
             }
             let pool_rules = rules(pool.source).pools.unwrap();
             // A round pool has the kind's radius; a long pool (damp ground by open water) has
-            // half its length for a radius, and its length is the kind's, or 3.5 times its width.
+            // half its length for a radius, and its length is the kind's, or 4.5 times its width.
             let round =
                 (pool_rules.radius.0 - 1e-9..=pool_rules.radius.1 + 1e-9).contains(&pool.radius);
             let long = pool_rules.troughs.is_some_and(|troughs| {
-                let longest = troughs.length.1.max(3.5 * troughs.width.1);
+                let longest = troughs.length.1.max(4.5 * troughs.width.1);
                 (troughs.length.0 / 2.0 - 1e-9..=longest / 2.0 + 1e-9).contains(&pool.radius)
             });
             assert!(
@@ -242,7 +269,7 @@ fn every_bog_and_damp_pool_is_inside_its_kind_clear_of_the_path_and_the_trees() 
 
 #[test]
 fn a_pool_is_a_warped_circle_like_a_pond() {
-    let layout = Layout::new(&wet_map(2), 2);
+    let layout = wet_layout(2);
     let pool = layout.pools.first().expect("a pool");
     let nearest_to_centre = pool
         .outline
@@ -263,7 +290,7 @@ fn a_pool_is_a_warped_circle_like_a_pond() {
 fn every_reed_clump_stands_by_water_and_clear_of_the_path_and_the_bridges() {
     let mut reeds = 0;
     for seed in 1..=12 {
-        let layout = Layout::new(&wet_map(seed), seed);
+        let layout = wet_layout(seed);
         for reed in &layout.reeds {
             reeds += 1;
             let by_line = layout
@@ -332,14 +359,14 @@ fn a_tree_is_as_tall_as_its_crown_is_big_within_the_height_of_its_kind() {
     }
     let (mut scrub, mut core, mut plain, mut row) = (0, 0, 0, 0);
     for seed in 1..=12 {
-        let layout = Layout::new(&wet_map(seed), seed);
+        let layout = wet_layout(seed);
         for tree in &layout.trees {
             if tree.class == TreeClass::Row {
                 assert_eq!(tree.height, 4.0, "a pollard willow");
                 row += 1;
                 continue;
             }
-            let region = region_at(&layout, tree.point).unwrap();
+            let region = region_at(layout, tree.point).unwrap();
             let tree_rules = rules(region.ground).trees.unwrap();
             // The crown, and the height with it, as the kind's cell value puts it
             // between its two ends, then scaled the way the class of tree scales both.
@@ -408,10 +435,8 @@ fn bog_in_pasture(marks: &[(usize, crate::lift::Lift)]) -> TileMap {
 
 #[test]
 fn a_bogs_pools_are_in_the_middle_of_it_and_a_large_bog_has_as_many_as_before() {
-    let map = bog_in_pasture(&[]);
     let (mut total, mut deep) = (0, 0);
-    for seed in 1..=10 {
-        let layout = Layout::new(&map, seed);
+    for (seed, layout) in plain_bogs() {
         for pool in layout
             .pools
             .iter()
@@ -457,9 +482,9 @@ fn a_pool_lies_level_on_ground_that_is_raised_and_lowered() {
         })
         .collect();
     let (mut marked_pools, mut plain_pools, mut checked) = (0, 0, 0);
-    for seed in 1..=10 {
-        let marked = Layout::new(&bog_in_pasture(&marks), seed);
-        let plain = Layout::new(&bog_in_pasture(&[]), seed);
+    let seeds: Vec<u64> = (1..=10).collect();
+    let marked_layouts = in_parallel(&seeds, |seed| Layout::new(&bog_in_pasture(&marks), *seed));
+    for ((seed, plain), marked) in plain_bogs().into_iter().zip(&marked_layouts) {
         plain_pools += plain.pools.len();
         marked_pools += marked.pools.len();
         for pool in &marked.pools {

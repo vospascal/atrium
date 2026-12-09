@@ -562,6 +562,59 @@ fn every_start_map_at_30_by_26_has_an_orchard_and_at_least_half_of_those_at_20_b
     }
 }
 
+#[test]
+fn bulb_fields_lie_inland_among_the_grass_and_never_beside_the_wood_belt_the_dunes_or_the_sea() {
+    // Asked for by the user: tulip fields are not the first thing behind the dunes, they lie
+    // inland with fields of grass round them.
+    let coast = [
+        TileKind::Sea,
+        TileKind::Sand,
+        TileKind::Wood,
+        TileKind::Marsh,
+    ];
+    for (columns, rows) in SIZES {
+        let start = start(columns, rows);
+        let mut with_bulbs = 0;
+        let mut grass = 0;
+        let mut other_fields = 0;
+        for seed in 1..=SEEDS {
+            let kinds = kinds_of(&TileMap::started(&start, seed));
+            let bulbs = hexes_of(&kinds, TileKind::Bulbs);
+            if bulbs.is_empty() {
+                continue;
+            }
+            with_bulbs += 1;
+            for hex in &bulbs {
+                for neighbour in hex.neighbours() {
+                    let Some(kind) = kinds.get(&neighbour).copied() else {
+                        continue;
+                    };
+                    assert!(
+                        !coast.contains(&kind),
+                        "{columns}x{rows} seed {seed}: bulbs at {hex:?} beside {kind:?}"
+                    );
+                    if is_grass(kind) {
+                        grass += 1;
+                    } else if matches!(rules(kind).role, Role::Ground(_)) && kind != TileKind::Bulbs
+                    {
+                        other_fields += 1;
+                    }
+                }
+            }
+        }
+        // Measured over the 120 maps: every one has bulb fields, and their neighbours are grass
+        // 3175 times and another field (crop, orchard) 331 times.
+        assert_eq!(
+            with_bulbs, SEEDS,
+            "{columns}x{rows}: {with_bulbs} of {SEEDS} maps have bulb fields"
+        );
+        assert!(
+            grass >= 3 * other_fields,
+            "{columns}x{rows}: bulb fields have {grass} grass neighbours and {other_fields} others"
+        );
+    }
+}
+
 // The canal, the stream, the ditches.
 
 #[test]
@@ -804,11 +857,11 @@ fn the_start_maps_are_what_the_share_codes_were_made_from() {
     // start rules and MUST ALSO RAISE `START_VERSION` in `start/entry.rs`, so that those codes
     // are refused ("made by an older version of the start maps") instead of misread. Never bless a
     // fingerprint alone.
-    assert_eq!(START_VERSION, 2);
+    assert_eq!(START_VERSION, 3);
     for (columns, rows, seed, wanted) in [
-        (20, 16, 1, 0x370c_1b92_cd8e_ba83),
-        (30, 26, 7, 0x1782_f25a_df5b_aa92),
-        (44, 36, 3, 0xddc9_a8da_88a9_e71b),
+        (20, 16, 1, 0xf4f5_2c38_349f_ff3d),
+        (30, 26, 7, 0x75f3_53df_2aff_3067),
+        (44, 36, 3, 0xe4de_2d6b_6a4b_89a4),
     ] {
         let text = TileMap::started(&start(columns, rows), seed).to_string();
         assert_eq!(

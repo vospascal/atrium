@@ -6,9 +6,9 @@
 //! the eighteen sketches, the three demo maps and the start maps of twelve
 //! seeds (`borders::cases`).
 
-use super::borders::cases;
+use super::borders::{cases, Case};
 use super::*;
-use crate::fixtures::started_layouts;
+use crate::fixtures::{in_parallel, started_layouts};
 use crate::kinds::{rules, Role};
 
 /// How far the trunk of a tree keeps from the edge of water beyond the radius of its crown, in metres.
@@ -46,42 +46,46 @@ fn from_water(layout: &Layout, point: Point) -> f64 {
     nearest
 }
 
-#[test]
-fn no_crown_reaches_over_water_and_no_trunk_stands_on_the_path() {
-    let mut trees = 0;
-    for case in cases() {
-        let layout = case.layout;
-        for tree in &layout.trees {
-            trees += 1;
-            let away = from_water(layout, tree.point);
-            if tree.class == TreeClass::Row {
-                // A planted row is a rule of its own: it only may not stand in water.
-                assert!(
-                    away > 0.0,
+/// Every tree of `case` held to the rules: how many were checked, or the first that breaks one.
+fn trees_of_a_case_keep_off_water(case: &Case) -> Result<usize, String> {
+    let layout = case.layout;
+    for tree in &layout.trees {
+        let away = from_water(layout, tree.point);
+        if tree.class == TreeClass::Row {
+            // A planted row is a rule of its own: it only may not stand in water.
+            if away <= 0.0 {
+                return Err(format!(
                     "{}: a row tree in water at {:?} ({away:.2} m)",
-                    case.name,
-                    tree.point
-                );
-                continue;
+                    case.name, tree.point
+                ));
             }
-            assert!(
-                away >= tree.radius + CROWN_MARGIN - SLACK,
+            continue;
+        }
+        if away < tree.radius + CROWN_MARGIN - SLACK {
+            return Err(format!(
                 "{}: a {:?} tree of crown {:.2} m at {:?} is {away:.2} m from water",
-                case.name,
-                tree.class,
-                tree.radius,
-                tree.point
-            );
-            if let Some(path) = &layout.path {
-                let from_path = tree.point.distance_to_line(&path.line, false);
-                assert!(
-                    from_path >= TRUNK_FROM_PATH,
+                case.name, tree.class, tree.radius, tree.point
+            ));
+        }
+        if let Some(path) = &layout.path {
+            let from_path = tree.point.distance_to_line(&path.line, false);
+            if from_path < TRUNK_FROM_PATH {
+                return Err(format!(
                     "{}: a trunk {from_path:.2} m from the path at {:?}",
-                    case.name,
-                    tree.point
-                );
+                    case.name, tree.point
+                ));
             }
         }
+    }
+    Ok(layout.trees.len())
+}
+
+#[test]
+fn no_crown_reaches_over_water_and_no_trunk_stands_on_the_path() {
+    // The check is brute force and every map is its own job.
+    let mut trees = 0;
+    for checked in in_parallel(cases(), trees_of_a_case_keep_off_water) {
+        trees += checked.unwrap_or_else(|failure| panic!("{failure}"));
     }
     assert!(trees > 20_000, "only {trees} trees were checked");
 }

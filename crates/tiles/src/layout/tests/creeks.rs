@@ -5,18 +5,37 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::fixtures::{in_parallel, started_layouts};
+use crate::fixtures::{in_parallel, laid_out_by_seeds, laid_out_seeds, started_layouts};
 use crate::hex::{RADIUS, SPACING};
 use crate::kinds::{rules, Role};
-use crate::layout::Origin;
+use crate::layout::{curve, Origin};
 
 /// How close two line ends are when they are one joint, in metres.
 const JOINT: f64 = 0.01;
 
-/// How far a creek's course is from the centre of a hex it runs through, at
-/// most: the meander of the marsh, with a little over for rounding.
-fn meander() -> f64 {
-    rules(TileKind::Marsh).creeks.unwrap().meander + 0.01
+/// How near a point must be to a door, in metres, to lie on it.
+const ON_THE_DOOR: f64 = 1e-6;
+
+/// How many sample points of a creek's course a hex holds when the creek runs through it: a creek
+/// that only brushes a corner has a point or two there, one that crosses it has ten or more.
+const POINTS_IN_A_HEX: usize = 3;
+
+/// A creek's course where the rule lays it, before the warp: the spline through its control points.
+fn course_of(line: &Line) -> Vec<Point> {
+    curve::sample(&line.control, false).points
+}
+
+/// The hexes a creek runs through.
+fn hexes_run_through(line: &Line) -> BTreeSet<Hex> {
+    let mut counts: std::collections::BTreeMap<Hex, usize> = std::collections::BTreeMap::new();
+    for point in course_of(line) {
+        *counts.entry(Hex::containing(point)).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count >= POINTS_IN_A_HEX)
+        .map(|(hex, _)| hex)
+        .collect()
 }
 
 fn trunk_width() -> f64 {
@@ -44,8 +63,12 @@ fn marsh_island(sea: &[Hex]) -> TileMap {
     surrounded(&special).0
 }
 
+/// The door of `hex` that `point` lies on, anywhere along it.
 fn is_door_of(point: Point, hex: Hex) -> Option<usize> {
-    (0..6).find(|direction| door(hex, *direction).distance(point) < 1e-9)
+    let corners = hex.corner_points();
+    (0..6).find(|direction| {
+        point.distance_to_segment(corners[*direction], corners[(*direction + 1) % 6]) < ON_THE_DOOR
+    })
 }
 
 /// The side of a marsh that the sea lies along.
@@ -100,6 +123,23 @@ fn marsh_block(columns: i32, rows: i32, side: Side) -> TileMap {
         }
     }
     surrounded(&special).0
+}
+
+/// The map of `marsh_block(columns, rows, side)` and its layouts at the seeds 1 to `seeds`, each made
+/// once for the whole test run, whichever test asks, and the new ones at the same time.
+fn block_layouts(
+    columns: i32,
+    rows: i32,
+    side: Side,
+    seeds: u64,
+) -> (TileMap, Vec<&'static Layout>) {
+    let map = marsh_block(columns, rows, side);
+    // A name for the fixtures to remember the layouts by: a few dozen are made, and they live as
+    // long as the layouts do.
+    let key: &'static str =
+        Box::leak(format!("marsh block {columns}x{rows} {side:?}").into_boxed_str());
+    let layouts = laid_out_by_seeds(key, 1..=seeds, |seed| Layout::new(&map, seed));
+    (map, layouts)
 }
 
 /// Whether a creek that ends at `point`, a control point, leaves its marsh
@@ -273,9 +313,11 @@ fn a_marsh_touching_the_sea_grows_creeks_that_run_out_to_it_through_some_of_its_
     let map = marsh_island(&sea);
     let marsh = hexes_of(&map, TileKind::Marsh);
     assert_eq!(marsh.len(), 7);
-    for seed in 1..=8 {
-        let layout = Layout::new(&map, seed);
-        let creeks = creeks_of(&layout);
+    let layouts = laid_out_by_seeds("marsh island, sea to the east", 1..=12, |seed| {
+        Layout::new(&map, seed)
+    });
+    for (seed, layout) in (1..=8).zip(&layouts) {
+        let creeks = creeks_of(layout);
         assert!(!creeks.is_empty(), "seed {seed}");
         // At least one creek ends at a door shared with a sea hex.
         assert!(
@@ -284,24 +326,22 @@ fn a_marsh_touching_the_sea_grows_creeks_that_run_out_to_it_through_some_of_its_
                 .any(|creek| leaves_the_marsh_at(&map, *creek.control.last().unwrap())),
             "seed {seed}"
         );
-        // A creek only runs through the marsh: every control point is within
-        // the meander of a marsh centre, or is a door between two marsh hexes
-        // or between a marsh hex and the sea.
+        // A creek only runs through the marsh: every control point is in a
+        // marsh hex, or is on a door between two marsh hexes or between a
+        // marsh hex and the sea.
         let sea_hexes = hexes_of(&map, TileKind::Sea);
         for creek in &creeks {
             assert!(creek.family.is_water());
             assert!(!creek.straight && !creek.closed);
             for point in &creek.control {
-                let near_a_centre = marsh
-                    .iter()
-                    .any(|hex| hex.centre().distance(*point) <= meander());
+                let in_the_marsh = marsh.contains(&Hex::containing(*point));
                 let on_allowed_door = marsh.iter().any(|hex| {
                     is_door_of(*point, *hex).is_some_and(|direction| {
                         let beyond = hex.neighbour(direction);
                         marsh.contains(&beyond) || sea_hexes.contains(&beyond)
                     })
                 });
-                assert!(near_a_centre || on_allowed_door, "seed {seed}: {point:?}");
+                assert!(in_the_marsh || on_allowed_door, "seed {seed}: {point:?}");
             }
         }
     }
@@ -311,12 +351,11 @@ fn a_marsh_touching_the_sea_grows_creeks_that_run_out_to_it_through_some_of_its_
 fn a_marsh_of_five_by_four_tiles_with_the_sea_along_one_side_has_one_or_two_mouths_not_five() {
     let mut counts = BTreeSet::new();
     for side in [Side::North, Side::East, Side::South, Side::West] {
-        let map = marsh_block(5, 4, side);
+        let (map, layouts) = block_layouts(5, 4, side, 20);
         let sea = hexes_of(&map, TileKind::Sea);
         assert!(sea.len() >= 4, "{side:?}: {} sea hexes", sea.len());
-        for seed in 1..=20 {
-            let layout = Layout::new(&map, seed);
-            let mouths = creeks_of(&layout)
+        for (seed, layout) in (1..=20).zip(&layouts) {
+            let mouths = creeks_of(layout)
                 .iter()
                 .filter(|creek| leaves_the_marsh_at(&map, *creek.control.last().unwrap()))
                 .count();
@@ -334,50 +373,38 @@ fn a_marsh_of_five_by_four_tiles_with_the_sea_along_one_side_has_one_or_two_mout
 #[test]
 fn the_creeks_of_every_marsh_form_trees_whichever_side_the_sea_is_on() {
     for side in [Side::North, Side::East, Side::South, Side::West] {
-        let map = marsh_block(5, 4, side);
-        for seed in 1..=10 {
-            assert_trees(
-                &Layout::new(&map, seed),
-                &map,
-                &format!("{side:?} seed {seed}"),
-            );
+        let (map, layouts) = block_layouts(5, 4, side, 10);
+        for (seed, layout) in (1..).zip(layouts) {
+            assert_trees(layout, &map, &format!("{side:?} seed {seed}"));
         }
     }
     let kwelder = TileMap::parse(KWELDER).unwrap();
     let wad = TileMap::parse(WAD).unwrap();
-    for seed in 1..=10 {
-        assert_trees(
-            &Layout::new(&kwelder, seed),
-            &kwelder,
-            &format!("kwelder seed {seed}"),
-        );
-        assert_trees(&Layout::new(&wad, seed), &wad, &format!("wad seed {seed}"));
+    for (seed, layout) in (1..).zip(laid_out_seeds(KWELDER, 1..=10)) {
+        assert_trees(layout, &kwelder, &format!("kwelder seed {seed}"));
     }
-    let start_layouts: Vec<_> = started_layouts().iter().collect();
-    for started in start_layouts {
+    for (seed, layout) in (1..).zip(laid_out_seeds(WAD, 1..=10)) {
+        assert_trees(layout, &wad, &format!("wad seed {seed}"));
+    }
+    in_parallel(started_layouts(), |started| {
         assert_trees(
             &started.layout,
             &started.map,
             &format!("{}x{} seed {}", started.columns, started.rows, started.seed),
         );
-    }
+    });
 }
 
-/// How many hexes of `map` of `kind` a creek runs through: those with a control
-/// point within the meander of their centre.
+/// How many hexes of `map` of `kind` a creek runs through.
 fn hexes_with_a_creek(layout: &Layout, map: &TileMap, kind: TileKind) -> (usize, usize) {
-    let creeks = creeks_of(layout);
+    let run_through: BTreeSet<Hex> = creeks_of(layout)
+        .into_iter()
+        .flat_map(hexes_run_through)
+        .collect();
     let region = hexes_of(map, kind);
     let carrying = region
         .iter()
-        .filter(|hex| {
-            creeks.iter().any(|creek| {
-                creek
-                    .control
-                    .iter()
-                    .any(|point| point.distance(hex.centre()) <= meander())
-            })
-        })
+        .filter(|hex| run_through.contains(hex))
         .count();
     (carrying, region.len())
 }
@@ -385,11 +412,10 @@ fn hexes_with_a_creek(layout: &Layout, map: &TileMap, kind: TileKind) -> (usize,
 #[test]
 fn between_a_third_and_two_thirds_of_the_hexes_of_a_marsh_of_twelve_tiles_or_more_carry_a_creek() {
     for (columns, rows, side) in [(5, 4, Side::North), (4, 3, Side::West), (6, 5, Side::South)] {
-        let map = marsh_block(columns, rows, side);
+        let (map, layouts) = block_layouts(columns, rows, side, 20);
         let mut shares = Vec::new();
-        for seed in 1..=20 {
-            let layout = Layout::new(&map, seed);
-            let (carrying, all) = hexes_with_a_creek(&layout, &map, TileKind::Marsh);
+        for layout in layouts {
+            let (carrying, all) = hexes_with_a_creek(layout, &map, TileKind::Marsh);
             shares.push(carrying as f64 / all as f64);
         }
         let average = shares.iter().sum::<f64>() / shares.len() as f64;
@@ -463,12 +489,11 @@ fn every_creek_has_one_of_three_widths_that_never_narrow_on_the_way_from_a_tip_t
         }
     };
     for side in [Side::North, Side::West] {
-        let map = marsh_block(5, 4, side);
-        for seed in 1..=10 {
-            let layout = Layout::new(&map, seed);
+        let (map, layouts) = block_layouts(5, 4, side, 10);
+        for (seed, layout) in (1..).zip(layouts) {
             check(
                 &format!("{side:?} seed {seed}"),
-                &layout,
+                layout,
                 &map,
                 &mut seen_all_three,
             );
@@ -512,9 +537,9 @@ fn where_a_narrower_creek_joins_a_wider_one_its_end_lies_on_the_wider_ones_point
         }
     };
     for side in [Side::North, Side::South] {
-        let map = marsh_block(5, 4, side);
-        for seed in 1..=10 {
-            check(&Layout::new(&map, seed), &format!("{side:?} seed {seed}"));
+        let (_, layouts) = block_layouts(5, 4, side, 10);
+        for (seed, layout) in (1..).zip(layouts) {
+            check(layout, &format!("{side:?} seed {seed}"));
         }
     }
     for started in started_layouts()
@@ -563,19 +588,15 @@ fn no_two_creeks_that_share_no_joint_come_nearer_than_their_half_widths_and_two_
         }
     };
     for side in [Side::North, Side::East, Side::South, Side::West] {
-        let map = marsh_block(6, 5, side);
-        for seed in 1..=10 {
-            check(
-                &Layout::new(&map, seed),
-                &map,
-                &format!("{side:?} seed {seed}"),
-            );
+        let (map, layouts) = block_layouts(6, 5, side, 20);
+        for (seed, layout) in (1..=10).zip(layouts) {
+            check(layout, &map, &format!("{side:?} seed {seed}"));
         }
     }
-    for started in started_layouts() {
+    in_parallel(started_layouts(), |started| {
         let label = format!("{}x{} seed {}", started.columns, started.rows, started.seed);
         check(&started.layout, &started.map, &label);
-    }
+    });
 }
 
 #[test]
@@ -608,15 +629,15 @@ fn creeks_stay_inside_their_marsh_or_at_its_mouth() {
         }
     };
     for side in [Side::North, Side::East, Side::South, Side::West] {
-        let map = marsh_block(5, 4, side);
-        for seed in 1..=8 {
-            check(&Layout::new(&map, seed), &format!("{side:?} seed {seed}"));
+        let (_, layouts) = block_layouts(5, 4, side, 10);
+        for (seed, layout) in (1..=8).zip(layouts) {
+            check(layout, &format!("{side:?} seed {seed}"));
         }
     }
-    for started in started_layouts() {
+    in_parallel(started_layouts(), |started| {
         let label = format!("{}x{} seed {}", started.columns, started.rows, started.seed);
         check(&started.layout, &label);
-    }
+    });
 }
 
 #[test]
@@ -696,10 +717,10 @@ fn creeks_are_deterministic_and_belong_to_the_marsh_that_grew_them() {
 
 #[test]
 fn twenty_seeds_give_at_least_fifteen_different_networks_on_kwelder() {
-    let map = TileMap::parse(KWELDER).unwrap();
-    let networks: BTreeSet<Vec<Vec<u64>>> = (1..=20)
-        .map(|seed| {
-            creeks_of(&Layout::new(&map, seed))
+    let networks: BTreeSet<Vec<Vec<u64>>> = laid_out_seeds(KWELDER, 1..=20)
+        .into_iter()
+        .map(|layout| {
+            creeks_of(layout)
                 .iter()
                 .map(|creek| {
                     creek
@@ -770,19 +791,18 @@ fn tiles_with_creeks(layout: &Layout, map: &TileMap) -> (BTreeSet<Hex>, BTreeSet
         .iter()
         .flat_map(|creek| creek.control.iter().copied())
         .collect();
+    let run_through: BTreeSet<Hex> = creeks.iter().copied().flat_map(hexes_run_through).collect();
     let mut carrying = BTreeSet::new();
     let mut joined = BTreeSet::new();
     for hex in hexes_of(map, TileKind::Marsh) {
-        if controls
-            .iter()
-            .any(|point| point.distance(hex.centre()) <= meander())
-        {
+        if run_through.contains(&hex) {
             carrying.insert(hex);
         }
         for direction in 0..6 {
+            // A creek crosses from one hex into the next wherever along the door it is.
             if controls
                 .iter()
-                .any(|point| point.distance(door(hex, direction)) < 1e-9)
+                .any(|point| is_door_of(*point, hex) == Some(direction))
             {
                 joined.insert((hex, hex.neighbour(direction)));
                 joined.insert((hex.neighbour(direction), hex));
@@ -832,17 +852,241 @@ fn no_creek_runs_beside_another_through_three_tiles_without_joining_it() {
         }
     };
     for side in [Side::North, Side::East, Side::South, Side::West] {
-        let map = marsh_block(7, 5, side);
-        for seed in 1..=8 {
-            check(
-                &Layout::new(&map, seed),
-                &map,
-                &format!("{side:?} seed {seed}"),
-            );
+        let (map, layouts) = block_layouts(7, 5, side, 8);
+        for (seed, layout) in (1..).zip(layouts) {
+            check(layout, &map, &format!("{side:?} seed {seed}"));
         }
     }
-    for started in started_layouts() {
+    in_parallel(started_layouts(), |started| {
         let label = format!("{}x{} seed {}", started.columns, started.rows, started.seed);
         check(&started.layout, &started.map, &label);
+    });
+}
+
+/// The layouts the shape of the creeks is measured over: kwelder at twenty seeds, wad at ten, and
+/// the twelve start maps of 30 by 26.
+fn measured() -> Vec<&'static Layout> {
+    let mut layouts = laid_out_seeds(KWELDER, 1..=20);
+    layouts.extend(laid_out_seeds(WAD, 1..=10));
+    layouts.extend(
+        started_layouts()
+            .iter()
+            .filter(|started| (started.columns, started.rows) == (30, 26))
+            .map(|started| &started.layout),
+    );
+    layouts
+}
+
+/// A creek of the measured layouts: its course where the rule lays it, before the warp, and as drawn.
+struct Measured {
+    course: Vec<Point>,
+    drawn: Vec<Point>,
+    width: f64,
+}
+
+fn measured_creeks() -> Vec<Measured> {
+    measured()
+        .into_iter()
+        .flat_map(creeks_of)
+        .map(|line| Measured {
+            course: course_of(line),
+            drawn: line.points.clone(),
+            width: line.width,
+        })
+        .collect()
+}
+
+/// How long a line is.
+fn length_of(points: &[Point]) -> f64 {
+    points
+        .windows(2)
+        .map(|pair| pair[0].distance(pair[1]))
+        .sum()
+}
+
+/// The points of `line` a `step` apart along it, the first one included.
+fn every(points: &[Point], step: f64) -> Vec<Point> {
+    let mut found = vec![points[0]];
+    // How far it is along the line since the last point found.
+    let mut carry = 0.0;
+    for pair in points.windows(2) {
+        let segment = pair[0].distance(pair[1]);
+        let mut offset = step - carry;
+        while offset <= segment {
+            found.push(pair[0] + (pair[1] - pair[0]) * (offset / segment));
+            offset += step;
+        }
+        carry = segment - (offset - step);
     }
+    found
+}
+
+/// The share of the length of `lines` that runs within `within` degrees of one of the three hex
+/// axes (a pointy-top hex has its neighbours east and at 60 and 120 degrees from it), taking the
+/// direction of every piece of `step` metres.
+fn share_along_the_axes(lines: &[&[Point]], step: f64, within: f64) -> f64 {
+    let (mut along, mut total) = (0.0, 0.0);
+    for line in lines {
+        for pair in every(line, step).windows(2) {
+            let angle = (pair[1].y - pair[0].y)
+                .atan2(pair[1].x - pair[0].x)
+                .to_degrees();
+            // The axes are 60 degrees apart, in both senses.
+            let folded = angle.rem_euclid(60.0);
+            let length = pair[0].distance(pair[1]);
+            if folded.min(60.0 - folded) <= within {
+                along += length;
+            }
+            total += length;
+        }
+    }
+    along / total
+}
+
+/// The share of the length of `lines` that lies in straight runs of at least `least` metres: pieces
+/// of `step` metres in a row whose direction stays within `tolerance` degrees of the direction of
+/// the first of them.
+fn share_in_straight_runs(lines: &[&[Point]], step: f64, tolerance: f64, least: f64) -> f64 {
+    let (mut straight, mut total) = (0.0, 0.0);
+    for line in lines {
+        let headings: Vec<f64> = every(line, step)
+            .windows(2)
+            .map(|pair| {
+                (pair[1].y - pair[0].y)
+                    .atan2(pair[1].x - pair[0].x)
+                    .to_degrees()
+            })
+            .collect();
+        let mut start = 0;
+        for end in 1..=headings.len() {
+            let turned = end < headings.len()
+                && ((headings[end] - headings[start] + 180.0).rem_euclid(360.0) - 180.0).abs()
+                    > tolerance;
+            if end == headings.len() || turned {
+                let run = (end - start) as f64 * step;
+                if run >= least {
+                    straight += run;
+                }
+                start = end;
+            }
+        }
+        total += headings.len() as f64 * step;
+    }
+    straight / total
+}
+
+#[test]
+fn less_than_15_percent_of_the_length_of_the_creeks_is_in_straight_runs_of_twenty_metres_or_more() {
+    let creeks = measured_creeks();
+    let by_the_rule: Vec<&[Point]> = creeks.iter().map(|creek| &creek.course[..]).collect();
+    let as_drawn: Vec<&[Point]> = creeks.iter().map(|creek| &creek.drawn[..]).collect();
+    let rule = share_in_straight_runs(&by_the_rule, 2.0, 5.0, 20.0);
+    let drawn = share_in_straight_runs(&as_drawn, 2.0, 5.0, 20.0);
+    assert!(
+        rule < 0.15 && drawn < 0.15,
+        "in straight runs: {rule:.3} as the rule lays it, {drawn:.3} as drawn"
+    );
+}
+
+#[test]
+fn the_forks_and_tips_of_the_creeks_lie_all_round_their_hex_centres_not_in_the_six_corner_directions(
+) {
+    let (mut joints, mut in_a_corner_direction) = (0, 0);
+    let mut nearest = f64::INFINITY;
+    let mut furthest: f64 = 0.0;
+    for layout in measured() {
+        for creek in creeks_of(layout) {
+            for point in [creek.control[0], *creek.control.last().unwrap()] {
+                let hex = Hex::containing(point);
+                // The creek leaves its marsh at a door; every other end is a fork or a tip.
+                if is_door_of(point, hex).is_some()
+                    || hex
+                        .neighbours()
+                        .into_iter()
+                        .any(|beside| is_door_of(point, beside).is_some())
+                {
+                    continue;
+                }
+                let aside = point - hex.centre();
+                let angle = aside.y.atan2(aside.x).to_degrees();
+                // The corners of a pointy-top hex are at 30, 90, 150 degrees and so on.
+                let off = (angle - 30.0).rem_euclid(60.0);
+                joints += 1;
+                if off.min(60.0 - off) <= 5.0 {
+                    in_a_corner_direction += 1;
+                }
+                nearest = nearest.min(aside.length());
+                furthest = furthest.max(aside.length());
+            }
+        }
+    }
+    assert!(joints >= 100, "{joints} joints");
+    let share = f64::from(in_a_corner_direction) / f64::from(joints);
+    // Spread evenly round the centre, ten degrees of every sixty is a sixth.
+    assert!(
+        share < 0.3,
+        "{in_a_corner_direction} of {joints} joints are in a corner direction: {share:.3}"
+    );
+}
+
+#[test]
+fn no_creek_course_passes_within_a_metre_of_a_hex_centre_in_more_than_a_tenth_of_the_reaches() {
+    let creeks = measured_creeks();
+    let near_a_centre = creeks
+        .iter()
+        .filter(|creek| {
+            creek.course.iter().any(|point| {
+                Hex::containing(*point)
+                    .centre()
+                    .distance_to_line(&creek.course, false)
+                    < 1.0
+            })
+        })
+        .count();
+    let share = near_a_centre as f64 / creeks.len() as f64;
+    assert!(
+        share <= 0.1,
+        "{near_a_centre} of {} reaches pass within a metre of a hex centre: {share:.3}",
+        creeks.len()
+    );
+}
+
+#[test]
+fn less_than_45_percent_of_the_length_of_the_creeks_runs_within_10_degrees_of_a_hex_axis() {
+    let creeks = measured_creeks();
+    let by_the_rule: Vec<&[Point]> = creeks.iter().map(|creek| &creek.course[..]).collect();
+    let as_drawn: Vec<&[Point]> = creeks.iter().map(|creek| &creek.drawn[..]).collect();
+    let rule = share_along_the_axes(&by_the_rule, 2.0, 10.0);
+    let drawn = share_along_the_axes(&as_drawn, 2.0, 10.0);
+    assert!(
+        rule < 0.45 && drawn < 0.45,
+        "along the axes: {rule:.3} as the rule lays it, {drawn:.3} as drawn"
+    );
+}
+
+#[test]
+fn a_trunk_over_sixty_metres_is_on_average_between_1_15_and_1_8_times_as_long_as_the_way_between_its_ends(
+) {
+    let sinuosity = |line: &[Point]| length_of(line) / line[0].distance(line[line.len() - 1]);
+    let trunks: Vec<Measured> = measured_creeks()
+        .into_iter()
+        .filter(|creek| creek.width == trunk_width() && length_of(&creek.course) > 60.0)
+        .collect();
+    assert!(trunks.len() >= 10, "{} trunks", trunks.len());
+    let count = trunks.len() as f64;
+    let rule = trunks
+        .iter()
+        .map(|trunk| sinuosity(&trunk.course))
+        .sum::<f64>()
+        / count;
+    let drawn = trunks
+        .iter()
+        .map(|trunk| sinuosity(&trunk.drawn))
+        .sum::<f64>()
+        / count;
+    assert!(
+        (1.15..=1.8).contains(&rule) && (1.15..=1.8).contains(&drawn),
+        "{} trunks: {rule:.3} on average as the rule lays them, {drawn:.3} as drawn",
+        trunks.len()
+    );
 }

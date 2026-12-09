@@ -69,6 +69,28 @@ pub(crate) fn modelled_by(
     MODELS.get(key, seed, || Model::new(laid_out_by(key, seed, make)))
 }
 
+/// The layouts of the map `text` writes at every seed of `seeds`, each made once and the ones not made
+/// yet at the same time, in the order of the seeds.
+pub(crate) fn laid_out_seeds(
+    text: &'static str,
+    seeds: std::ops::RangeInclusive<u64>,
+) -> Vec<&'static Layout> {
+    laid_out_by_seeds(text, seeds, |seed| {
+        Layout::new(&TileMap::parse(text).expect("a map that reads"), seed)
+    })
+}
+
+/// The layouts `make` makes at every seed of `seeds`, made once for the name `key` and the seed,
+/// the ones not made yet at the same time, in the order of the seeds.
+pub(crate) fn laid_out_by_seeds(
+    key: &'static str,
+    seeds: std::ops::RangeInclusive<u64>,
+    make: impl Fn(u64) -> Layout + Sync,
+) -> Vec<&'static Layout> {
+    let seeds: Vec<u64> = seeds.collect();
+    in_parallel(&seeds, |seed| laid_out_by(key, *seed, || make(*seed)))
+}
+
 /// The sizes of the start maps the layout is checked on, and how many seeds of each.
 pub(crate) const START_SIZES: [(usize, usize); 3] = [(20, 16), (30, 26), (44, 36)];
 pub(crate) const START_SEEDS: u64 = 12;

@@ -1,8 +1,12 @@
 //! The polders behind the dikes, one on each bank: fields in parcels bounded by
 //! ditches. The ditches of a polder run along one axis of the hex grid, every
 //! third line (`ditches.rs`), so a parcel is the strip between two ditches and
-//! four tiles long; the parcel's kind is a roll of the seed's mix. The strip
-//! nearest the dunes is bulb country, on the light soil there.
+//! four tiles long; the parcel's kind is a roll of the seed's mix. The bulb
+//! fields are parcels in a band inland (`Belts::bulb_start`), among the grass:
+//! the user's call, "tulip fields are mostly not close to the beach, they are
+//! more inland near grass fields". (An earlier rule put them in the strip
+//! nearest the dunes, as in the Bollenstreek, and the picture read as tulips
+//! behind the beach.)
 
 use crate::hex::Hex;
 use crate::kinds::TileKind;
@@ -39,7 +43,7 @@ pub(super) struct Polder {
     pub(super) ditch_offset: i32,
     seed: u64,
     weights: [f64; 5],
-    /// The share of the bulb strip that is bulbs and not crop.
+    /// The share of the parcels in the bulb band that are bulbs; the others are the polder's mix.
     bulb_share: f64,
 }
 
@@ -55,8 +59,8 @@ impl Polder {
         let ditch_offset = dice.below(DITCH_SPACING as usize) as i32;
         let weights = MIX.map(|(_, low, high)| dice.between(low, high));
         let bulb_share = match side {
-            Side::North => 1.0,
-            Side::South => dice.between(0.5, 0.9),
+            Side::North => dice.between(0.55, 0.85),
+            Side::South => dice.between(0.40, 0.75),
         };
         Polder {
             side,
@@ -108,19 +112,18 @@ pub(super) fn draw(canal_axis: Option<Axis>, seed: u64) -> [Polder; 2] {
     ]
 }
 
-/// The kind of field the polder's parcel has at `hex`: bulbs or crop on the light soil
-/// next to the dunes, otherwise a roll of the seed's mix.
+/// The kind of field the polder's parcel has at `hex`: in the bulb band a parcel is bulbs by
+/// the polder's share, and every other parcel is a roll of the seed's mix.
 fn field(polder: &Polder, hex: Hex, site: Site, belts: &Belts) -> TileKind {
     let roll = polder.parcel_roll(hex);
-    if site.x < belts.bulb_end {
-        // The roll is reused, rescaled, so that a parcel is all bulbs or all crop.
-        if roll < polder.bulb_share {
-            TileKind::Bulbs
-        } else {
-            TileKind::Crop
-        }
+    if site.x < belts.bulb_start || site.x >= belts.bulb_end {
+        return polder.parcel_kind(roll);
+    }
+    if roll < polder.bulb_share {
+        TileKind::Bulbs
     } else {
-        polder.parcel_kind(roll)
+        // The roll is reused, rescaled, so that a parcel is one kind.
+        polder.parcel_kind((roll - polder.bulb_share) / (1.0 - polder.bulb_share))
     }
 }
 

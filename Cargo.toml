@@ -80,3 +80,10 @@ opt-level = 3
 inherits = "release"
 debug = true
 strip = false
+
+# The hex-tile landscape generator too, for its tests: they lay out some forty
+# maps of up to 1 600 tiles, and unoptimized the suite took 68 s (607 s of
+# processor time). Debug assertions and overflow checks stay on. The price is
+# a slower rebuild of this crate after a change.
+[profile.dev.package.atrium-tiles]
+opt-level = 3

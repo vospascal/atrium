@@ -434,59 +434,99 @@ fn no_two_chains_cross_and_no_chain_crosses_itself() {
 /// How far a free chain keeps from a line (beyond half its width) and from a pond.
 const LINE_CLEARANCE: f64 = 2.0;
 const POND_CLEARANCE: f64 = 2.0;
+/// How near a point of the doors of a laid-out chain lies to a line or a pond for the chain to meet
+/// it there (end on it, or cross it at a door), and the angle a fence leaves it at, in degrees: near
+/// a meeting a fence may come to a piece of the obstacle as near as that angle puts it, which is the
+/// distance along the obstacle times its sine (`chains/obstacles.rs`).
+const MEETING: f64 = 2.0;
+const LEAVES_AT: f64 = 20.0;
+
+/// Whether every free chain of `case` keeps clear of lines and ponds by two metres or as near as it
+/// was (see the test), or the first that does not.
+fn free_chains_keep_clear(case: &Case) -> Result<(), String> {
+    let layout = &case.layout;
+    // What is in the way: pieces of lines and pond outlines, each with how far to keep and
+    // which line or pond it is of.
+    let mut in_the_way: Vec<((Point, Point), f64, usize)> = Vec::new();
+    for (owner, line) in layout.lines.iter().enumerate() {
+        for segment in segments(&line.points, line.closed) {
+            for piece in pieces(segment) {
+                in_the_way.push((piece, line.width / 2.0 + LINE_CLEARANCE, owner));
+            }
+        }
+    }
+    for (pond, owner) in layout.ponds.iter().zip(layout.lines.len()..) {
+        for segment in segments(&pond.outline, true) {
+            in_the_way.push((segment, POND_CLEARANCE, owner));
+        }
+    }
+    let grid = Grid::new(in_the_way.iter().map(|(segment, _, _)| *segment).collect());
+    for chain in layout.chains.iter().filter(|chain| chain.border.is_some()) {
+        // Where it ran before: the doors' polyline of a laid-out chain, the
+        // warped spline of a grown one.
+        let laid_out = is_laid_out(chain.grounds.0, chain.grounds.1);
+        let was: Vec<(Point, Point)> = if laid_out {
+            segments(&chain.control, chain.closed)
+        } else {
+            segments(&as_it_was(case.map, case.seed, chain), chain.closed)
+        };
+        // The doors of a laid-out chain that lie on a line or a pond, and which.
+        let mut meetings: Vec<(Point, usize)> = Vec::new();
+        if laid_out {
+            for door in &chain.control {
+                for index in grid.near((*door, *door), MEETING) {
+                    let (obstacle, _, owner) = in_the_way[index];
+                    if door.distance_to_segment(obstacle.0, obstacle.1) <= MEETING
+                        && !meetings.contains(&(*door, owner))
+                    {
+                        meetings.push((*door, owner));
+                    }
+                }
+            }
+        }
+        let was_grid = Grid::new(was);
+        for segment in segments(&chain.line, chain.closed) {
+            for index in grid.near(segment, 4.0) {
+                let (obstacle, clearance, owner) = in_the_way[index];
+                let apart = between(segment, obstacle);
+                if apart >= clearance - 0.05 {
+                    continue;
+                }
+                // Nearer than it has to be kept: then no nearer than it was
+                // to this piece (where a chain ends on a line, it was at the line),
+                // and, for a laid-out chain, no nearer than a fence that leaves the
+                // obstacle at `LEAVES_AT` from a meeting would be.
+                let mut before = was_grid
+                    .near(obstacle, clearance + 8.0)
+                    .into_iter()
+                    .map(|old| between(was_grid.segments[old], obstacle))
+                    .fold(f64::INFINITY, f64::min);
+                for (door, meeting_owner) in &meetings {
+                    if *meeting_owner == owner {
+                        let along = door.distance_to_segment(obstacle.0, obstacle.1);
+                        before = before.min(along * LEAVES_AT.to_radians().sin());
+                    }
+                }
+                if apart < before.min(clearance) - 0.05 {
+                    return Err(format!(
+                        "{}: a {:?} chain is {apart:.2} m from a piece of a line or pond that asks \
+                         {clearance:.2} m, and it may be {:.2} m from it",
+                        case.name,
+                        chain.border,
+                        before.min(clearance),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 #[test]
 fn a_free_chain_keeps_clear_of_lines_and_ponds_by_two_metres_or_as_near_as_it_was() {
-    for case in cases() {
-        let layout = &case.layout;
-        // What is in the way: pieces of lines and pond outlines, each with how far to keep.
-        let mut in_the_way: Vec<((Point, Point), f64)> = Vec::new();
-        for line in &layout.lines {
-            for segment in segments(&line.points, line.closed) {
-                for piece in pieces(segment) {
-                    in_the_way.push((piece, line.width / 2.0 + LINE_CLEARANCE));
-                }
-            }
-        }
-        for pond in &layout.ponds {
-            for segment in segments(&pond.outline, true) {
-                in_the_way.push((segment, POND_CLEARANCE));
-            }
-        }
-        let grid = Grid::new(in_the_way.iter().map(|(segment, _)| *segment).collect());
-        for chain in layout.chains.iter().filter(|chain| chain.border.is_some()) {
-            // Where it ran before: the doors' polyline of a laid-out chain, the
-            // warped spline of a grown one.
-            let was: Vec<(Point, Point)> = if is_laid_out(chain.grounds.0, chain.grounds.1) {
-                segments(&chain.control, chain.closed)
-            } else {
-                segments(&as_it_was(case.map, case.seed, chain), chain.closed)
-            };
-            let was_grid = Grid::new(was);
-            for segment in segments(&chain.line, chain.closed) {
-                for index in grid.near(segment, 4.0) {
-                    let (obstacle, clearance) = in_the_way[index];
-                    let apart = between(segment, obstacle);
-                    if apart >= clearance - 0.05 {
-                        continue;
-                    }
-                    // Nearer than it has to be kept: then no nearer than it was
-                    // to this piece (where a chain ends on a line, it was at the line).
-                    let before = was_grid
-                        .near(obstacle, clearance + 8.0)
-                        .into_iter()
-                        .map(|old| between(was_grid.segments[old], obstacle))
-                        .fold(f64::INFINITY, f64::min);
-                    assert!(
-                        apart >= before.min(clearance) - 0.05,
-                        "{}: a {:?} chain is {apart:.2} m from a piece of a line or pond that asks \
-                         {clearance:.2} m, and it was {before:.2} m from it",
-                        case.name,
-                        chain.border,
-                    );
-                }
-            }
-        }
+    // Every map is its own job.
+    for checked in in_parallel(cases(), free_chains_keep_clear) {
+        checked.unwrap_or_else(|failure| panic!("{failure}"));
     }
 }
 
@@ -553,27 +593,23 @@ fn regions_at(layout: &Layout, point: Point) -> Vec<&Region> {
         .collect()
 }
 
-#[test]
-fn every_tree_pool_and_reed_clump_is_in_a_region_of_the_right_ground() {
-    let (mut trees, mut pools, mut reeds) = (0, 0, 0);
-    for case in cases() {
-        let layout = &case.layout;
-        for tree in &layout.trees {
-            trees += 1;
-            let regions = regions_at(layout, tree.point);
-            assert!(
-                !regions.is_empty(),
-                "{}: a tree outside every region",
-                case.name
-            );
-            // The row of a lane stands where the lane is, on any land; the rest
-            // grow in a kind that says it grows trees.
-            let right = regions.iter().any(|region| match tree.class {
-                TreeClass::Row => matches!(rules(region.ground).role, Role::Ground(_)),
-                _ => rules(region.ground).trees.is_some(),
-            });
-            assert!(
-                right,
+/// How many trees, pools and reed clumps of `case` stand in a region of the right ground, or the
+/// first that does not.
+fn things_stand_on_the_right_ground(case: &Case) -> Result<(usize, usize, usize), String> {
+    let layout = &case.layout;
+    for tree in &layout.trees {
+        let regions = regions_at(layout, tree.point);
+        if regions.is_empty() {
+            return Err(format!("{}: a tree outside every region", case.name));
+        }
+        // The row of a lane stands where the lane is, on any land; the rest
+        // grow in a kind that says it grows trees.
+        let right = regions.iter().any(|region| match tree.class {
+            TreeClass::Row => matches!(rules(region.ground).role, Role::Ground(_)),
+            _ => rules(region.ground).trees.is_some(),
+        });
+        if !right {
+            return Err(format!(
                 "{}: a {:?} tree in {:?}",
                 case.name,
                 tree.class,
@@ -581,30 +617,41 @@ fn every_tree_pool_and_reed_clump_is_in_a_region_of_the_right_ground() {
                     .iter()
                     .map(|region| region.ground)
                     .collect::<Vec<_>>()
-            );
+            ));
         }
-        for pool in &layout.pools {
-            pools += 1;
-            assert!(
-                regions_at(layout, pool.centre)
-                    .iter()
-                    .any(|region| region.ground == pool.source),
+    }
+    for pool in &layout.pools {
+        if !regions_at(layout, pool.centre)
+            .iter()
+            .any(|region| region.ground == pool.source)
+        {
+            return Err(format!(
                 "{}: a pool of {:?} outside its ground",
-                case.name,
-                pool.source
-            );
+                case.name, pool.source
+            ));
         }
-        for reed in &layout.reeds {
-            reeds += 1;
-            let in_open_water = regions_at(layout, *reed)
-                .iter()
-                .any(|region| matches!(rules(region.ground).role, Role::OpenWater(_)));
-            assert!(
-                !in_open_water,
-                "{}: reeds in open water at {reed:?}",
-                case.name
-            );
+    }
+    for reed in &layout.reeds {
+        let in_open_water = regions_at(layout, *reed)
+            .iter()
+            .any(|region| matches!(rules(region.ground).role, Role::OpenWater(_)));
+        if in_open_water {
+            return Err(format!("{}: reeds in open water at {reed:?}", case.name));
         }
+    }
+    Ok((layout.trees.len(), layout.pools.len(), layout.reeds.len()))
+}
+
+#[test]
+fn every_tree_pool_and_reed_clump_is_in_a_region_of_the_right_ground() {
+    let (mut trees, mut pools, mut reeds) = (0, 0, 0);
+    // Every map is its own job.
+    for checked in in_parallel(cases(), things_stand_on_the_right_ground) {
+        let (map_trees, map_pools, map_reeds) =
+            checked.unwrap_or_else(|failure| panic!("{failure}"));
+        trees += map_trees;
+        pools += map_pools;
+        reeds += map_reeds;
     }
     assert!(
         trees > 500 && pools > 5 && reeds > 100,

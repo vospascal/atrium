@@ -8,7 +8,8 @@
 //! 4. `prune`: the tips taken off again, so that not every hex has a creek;
 //! 5. `reaches`: the tree cut at its forks into the stretches that are lines,
 //!    each with its width;
-//! 6. `course`: the control points of a stretch, with the meander;
+//! 6. `course`: the control points of a stretch: joints off the hex centres,
+//!    the doors crossed somewhere along them, a swing where it runs straight;
 //! 7. `network`: the steps in order, for every region, as `Line`s.
 //!
 //! Everything up to `reaches` is about hexes and not about metres, so what the

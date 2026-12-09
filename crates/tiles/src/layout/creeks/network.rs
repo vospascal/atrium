@@ -70,7 +70,7 @@ fn creeks_of(
     reaches::cut(&tree)
         .into_iter()
         .map(|reach| {
-            let control = course::control(&tree, &reach, creek_rules.meander, seed);
+            let control = course::control(&reach, &creek_rules, seed);
             let points = curve::sample(&control, false)
                 .points
                 .into_iter()

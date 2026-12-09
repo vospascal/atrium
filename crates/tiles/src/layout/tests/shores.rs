@@ -101,7 +101,7 @@ fn smoothed_across(points: &[Point], index: usize, closed: bool) -> Point {
 }
 
 /// The direction of the line at `index` of `points`, from the points 30 m before and after it.
-pub(super) fn smoothed_along(points: &[Point], index: usize, closed: bool) -> Point {
+fn smoothed_along(points: &[Point], index: usize, closed: bool) -> Point {
     const REACH: f64 = 30.0;
     let count = points.len();
     let walk = |step: isize| {

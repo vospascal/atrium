@@ -56,6 +56,10 @@ pub(crate) struct Trough {
     pub(crate) middle: Point,
     /// The unit vector along the trough: parallel to the shore there.
     pub(crate) along: Point,
+    /// The unit vector at right angles to the way to the nearest shore, at the middle
+    /// itself: which way the trough runs there, as against the chord of the stretch
+    /// round it. They differ where the nearest shore changes (a bay's middle, a spit's tip).
+    pub(crate) tangent: Point,
 }
 
 fn is_shore(surface: &Surface) -> impl Fn(usize) -> bool + '_ {
@@ -120,7 +124,11 @@ fn settle(surface: &Surface, point: Point, swales: Swales) -> Option<Trough> {
         let wanted = (cycles - 0.5).round() + 0.5;
         if (wanted - cycles).abs() < SETTLED {
             let along = Point::new(-shore.away.y, shore.away.x);
-            return Some(Trough { middle, along });
+            return Some(Trough {
+                middle,
+                along,
+                tangent: along,
+            });
         }
         if step == STEPS {
             return None;
@@ -151,5 +159,6 @@ pub(super) fn trough_near(surface: &Surface, point: Point, swales: Swales) -> Op
     Some(Trough {
         middle: here.middle,
         along,
+        tangent: here.tangent,
     })
 }

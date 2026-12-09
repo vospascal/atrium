@@ -98,10 +98,9 @@ pub(crate) struct Chain {
 pub(crate) enum Drawn {
     /// Straight stretches that run through the end nodes (`straight::straighten`).
     Straight,
-    /// Straight stretches with a short step from each end node onto the
-    /// first and last (`straight::stepped`), for a chain whose straight
-    /// stretches would come nearer to something than it may.
-    Stepped,
+    /// Straight stretches through the end nodes with one corner added where
+    /// they would come nearer to something than they may (`straight::cornered`).
+    Cornered,
     /// Through its doors, which is where the chain was before it was laid out.
     Doors,
 }
@@ -314,12 +313,10 @@ enum Course {
     LineBorne,
     /// A grown border, through `control`.
     Grown { control: Vec<Point> },
-    /// A laid-out border, through `control` and straightened to `straight`,
-    /// or if that does not keep the rule, to `stepped` (an open chain only).
+    /// A laid-out border, through `control` and straightened to `straight`.
     Laid {
         control: Vec<Point>,
         straight: Vec<Point>,
-        stepped: Option<Vec<Point>>,
     },
 }
 
@@ -365,14 +362,7 @@ impl Plan {
                     && islands::tiles_enclosed(&walk.nodes) < islands::SMALLEST_LAID_OUT_ISLAND;
                 if is_laid_out(grounds.0, grounds.1) && !lone {
                     let straight = straight::straighten(&control, walk.closed);
-                    let stepped = (!walk.closed)
-                        .then(|| straight::stepped(&control))
-                        .filter(|stepped| *stepped != straight);
-                    Course::Laid {
-                        control,
-                        straight,
-                        stepped,
-                    }
+                    Course::Laid { control, straight }
                 } else {
                     Course::Grown { control }
                 }
@@ -532,9 +522,8 @@ const RIM_CLEARANCE: f64 = 1.0;
 
 /// The points of every laid-out chain (an empty list for the others) and how
 /// each is drawn: its straight stretches through the end nodes, or, if those
-/// would break the rule of `obstacles`, the straight stretches with a step
-/// from each end node, or, if those would too, the chain through its doors as
-/// it always was.
+/// would break the rule of `obstacles`, the same with one corner added or
+/// moved, or, if that would too, the chain through its doors as it always was.
 fn laid_out_lines(
     plan: &Plan,
     grown: &[Grown],
@@ -563,9 +552,8 @@ fn laid_out_lines(
     }
     // Twice: first against the others as they were (the doors of the laid-out
     // ones), then against the others as they are. In the first a chain that
-    // breaks the rule is tried as its stepped version; a chain that still
-    // breaks it goes back to its doors, which is what the others were checked
-    // against.
+    // breaks the rule is tried with one corner; a chain that still breaks it
+    // goes back to its doors, which is what the others were checked against.
     for pass in 0..2 {
         let mut set: Vec<Obstacle> = kept
             .iter()
@@ -589,30 +577,46 @@ fn laid_out_lines(
             });
         }
         let obstacles = obstacles::Obstacles::new(bounds, &set);
-        let breaks_the_rule = |index: usize, candidate: &[Point], control: &[Point]| {
+        // The segments of `candidate` that break the rule.
+        let broken_by = |index: usize, candidate: &[Point], control: &[Point]| {
             let closed = plan.walks[index].closed;
-            !obstacles
-                .breaks(candidate, closed, control, Some(kept.len() + index))
-                .is_empty()
-                || !obstacles::crossings_with_itself(candidate, closed).is_empty()
+            let mut broken = obstacles.breaks_near_meetings(
+                candidate,
+                closed,
+                control,
+                Some(kept.len() + index),
+            );
+            broken.extend(obstacles::crossings_with_itself(candidate, closed));
+            broken.sort_unstable();
+            broken.dedup();
+            broken
         };
         let mut changed: Vec<(usize, Vec<Point>, Drawn)> = Vec::new();
         for (index, course) in plan.courses.iter().enumerate() {
-            let (Course::Laid { stepped, .. }, Some(control)) = (course, doors[index]) else {
+            let (Course::Laid { .. }, Some(control)) = (course, doors[index]) else {
                 continue;
             };
             if drawn[index] == Some(Drawn::Doors) || chosen[index] == control {
                 continue;
             }
-            if !breaks_the_rule(index, &chosen[index], control) {
+            let broken = broken_by(index, &chosen[index], control);
+            if broken.is_empty() {
                 continue;
             }
-            let stepped = stepped
-                .as_ref()
-                .filter(|_| pass == 0 && drawn[index] == Some(Drawn::Straight))
-                .filter(|stepped| !breaks_the_rule(index, stepped, control));
-            changed.push(match stepped {
-                Some(stepped) => (index, stepped.clone(), Drawn::Stepped),
+            // One corner in the first stretch that breaks the rule, if that is
+            // all it takes, and an open chain in its first try only.
+            let cornered =
+                (pass == 0 && drawn[index] == Some(Drawn::Straight) && !plan.walks[index].closed)
+                    .then(|| {
+                        broken.iter().find_map(|segment| {
+                            straight::cornered(control, &chosen[index], *segment)
+                                .into_iter()
+                                .find(|bent| broken_by(index, bent, control).is_empty())
+                        })
+                    })
+                    .flatten();
+            changed.push(match cornered {
+                Some(bent) => (index, bent, Drawn::Cornered),
                 None => (index, control.to_vec(), Drawn::Doors),
             });
         }

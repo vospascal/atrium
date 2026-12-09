@@ -2,13 +2,15 @@
 //! polygon, and the stretches of a fence run through the nodes it ends on.
 //!
 //! A border between two fields runs in straight stretches (`chains/straight.rs`).
-//! Two things looked wrong in the drawings: a lone tile of one field in another
-//! came out a hexagon with the tile's exact shape, and a fence that ended on a
-//! hex corner ended with a short hook onto its stretch.
+//! Three things looked wrong in the drawings: a lone tile of one field in another
+//! came out a hexagon with the tile's exact shape, a fence that ended on a
+//! hex corner ended with a short hook onto its stretch, and one that came too
+//! near a ditch or a pond went back to the zigzag of the doors.
 
 use super::borders::{cases, patch_of};
 use super::*;
 use crate::api::hex_at;
+use crate::fixtures::in_parallel;
 use crate::hex::Hex;
 use crate::layout::chains::Drawn;
 use crate::meet::is_laid_out;
@@ -119,6 +121,17 @@ fn crop_in_pasture(tiles: &[Hex]) -> TileMap {
     })
 }
 
+/// The layouts of the crop field `tiles` in pasture at the seeds 1 to 6, made at the same time.
+fn patches(tiles: &[Hex]) -> Vec<(u64, Layout)> {
+    let map = crop_in_pasture(tiles);
+    let seeds: Vec<u64> = (1..=6).collect();
+    seeds
+        .iter()
+        .copied()
+        .zip(in_parallel(&seeds, |seed| Layout::new(&map, *seed)))
+        .collect()
+}
+
 /// The one closed chain of a map with one island in it.
 fn the_island(layout: &Layout) -> &Chain {
     let islands: Vec<&Chain> = layout
@@ -133,8 +146,7 @@ fn the_island(layout: &Layout) -> &Chain {
 /// The field is a rounded patch: grown, with no straight stretch longer than
 /// `longest_stretch` and no corner sharper than `SHARPEST_PATCH_CORNER`.
 fn assert_is_a_patch(tiles: &[Hex], longest_stretch: f64, sharpest_corner_allowed: f64) {
-    for seed in 1..=6 {
-        let layout = Layout::new(&crop_in_pasture(tiles), seed);
+    for (seed, layout) in patches(tiles) {
         let island = the_island(&layout);
         assert!(is_laid_out(island.grounds.0, island.grounds.1));
         assert_eq!(island.drawn, None, "seed {seed}: laid out");
@@ -184,8 +196,7 @@ fn a_block_of_seven_crop_tiles_in_pasture_still_has_straight_sides() {
     let centre = hex_at(4, 4);
     let mut block = vec![centre];
     block.extend(centre.neighbours());
-    for seed in 1..=6 {
-        let layout = Layout::new(&crop_in_pasture(&block), seed);
+    for (seed, layout) in patches(&block) {
         let island = the_island(&layout);
         assert_eq!(island.drawn, Some(Drawn::Straight), "seed {seed}");
         let stretch = longest_straight(&island.line);
@@ -200,16 +211,16 @@ fn a_block_of_seven_crop_tiles_in_pasture_still_has_straight_sides() {
 fn three_crop_tiles_in_pasture_are_the_smallest_block_that_is_laid_out() {
     let centre = hex_at(4, 4);
     let three = [centre, centre.neighbour(0), centre.neighbour(1)];
-    for seed in 1..=6 {
-        let layout = Layout::new(&crop_in_pasture(&three), seed);
+    for (seed, layout) in patches(&three) {
         let island = the_island(&layout);
         assert!(island.drawn.is_some(), "seed {seed}: grown");
     }
 }
 
 #[test]
-fn a_long_laid_out_chain_that_runs_through_its_nodes_has_no_short_step_at_either_end() {
-    let (mut long, mut through) = (0, 0);
+fn a_long_laid_out_chain_runs_through_its_nodes_with_no_short_step_and_none_is_drawn_door_to_door()
+{
+    let (mut long, mut straight, mut cornered, mut doors) = (0, 0, 0, 0);
     for case in cases() {
         for chain in &case.layout.chains {
             let Some(drawn) = chain.drawn else { continue };
@@ -220,10 +231,14 @@ fn a_long_laid_out_chain_that_runs_through_its_nodes_has_no_short_step_at_either
             // The nodes are where they were, however the chain is drawn.
             assert_eq!(chain.line[0], chain.control[0], "{}", case.name);
             assert_eq!(chain.line.last(), chain.control.last(), "{}", case.name);
-            if drawn != Drawn::Straight {
-                continue;
+            match drawn {
+                Drawn::Straight => straight += 1,
+                Drawn::Cornered => cornered += 1,
+                Drawn::Doors => {
+                    doors += 1;
+                    continue;
+                }
             }
-            through += 1;
             let first = chain.line[0].distance(chain.line[1]);
             let last = chain.line[chain.line.len() - 1].distance(chain.line[chain.line.len() - 2]);
             assert!(
@@ -234,14 +249,20 @@ fn a_long_laid_out_chain_that_runs_through_its_nodes_has_no_short_step_at_either
             );
         }
     }
-    // Most chains run through their nodes. The rest are held to the rule that
-    // keeps a border clear of lines and of other borders (see the README) and
-    // are drawn as they were: stepped onto their stretch, or door to door.
+    // Nearly every chain is straight through its nodes. The few that were not
+    // (a fence that crosses a ditch at a door, a pond close to the stretch) have
+    // one corner added (see the README); none was drawn door to door, which shows
+    // the grid as a zigzag, over these maps.
     assert!(long > 80, "only {long} long laid-out chains");
     assert!(
-        through * 10 >= long * 6,
-        "{through} of {long} run through their nodes"
+        straight * 100 >= long * 90,
+        "{straight} of {long} are straight ({cornered} cornered)"
     );
+    assert!(
+        (1..=long / 10).contains(&cornered),
+        "{cornered} of {long} are cornered"
+    );
+    assert_eq!(doors, 0, "{doors} of {long} are door to door");
 }
 
 #[test]

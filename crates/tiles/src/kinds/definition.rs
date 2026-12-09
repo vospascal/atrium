@@ -277,8 +277,10 @@ pub(crate) struct PoolRules {
 /// The pools of a ground with swales: long, thin, lying in a trough along its length.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Troughs {
-    /// The chance that a cell has a pool where the ground has swales.
-    pub(crate) chance: f64,
+    /// How much clear ground a long pool keeps from every other pool of its kind, beyond
+    /// the two half lengths, in metres. It is what says how many there are: every cell in
+    /// reach is a candidate, and a pool is laid wherever it keeps this clear.
+    pub(crate) gap: f64,
     /// The smallest and largest length, in metres.
     pub(crate) length: (f64, f64),
     /// The smallest and largest width, in metres.
@@ -301,9 +303,18 @@ pub(crate) struct CreekRules {
     /// The share of a region's hexes that carry a creek, as a range: each
     /// region takes a value in it from the seed.
     pub(crate) carrying: (f64, f64),
-    /// How far a creek wanders from the middle of a hex to either side, at
-    /// most, in metres.
-    pub(crate) meander: f64,
+    /// How far from the centre of its hex a fork or a tip lies, nearest and
+    /// furthest, in metres: each takes a distance in it and a direction all
+    /// round, from the seed.
+    pub(crate) joint: (f64, f64),
+    /// How far a creek keeps from the ends of a door, beyond half its own
+    /// width, in metres. Where it crosses a door is somewhere along the rest.
+    pub(crate) door_margin: f64,
+    /// How far a creek swings aside from the centre of a hex it runs straight
+    /// through, for a creek of no width, in metres.
+    pub(crate) swing: f64,
+    /// How much further it swings for every metre of its width, in metres.
+    pub(crate) swing_per_width: f64,
     /// The cross-section of every creek.
     pub(crate) channel: Channel,
 }

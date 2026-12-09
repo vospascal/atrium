@@ -92,7 +92,18 @@ pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: La
     let swale = land
         .swales
         .map_or(0.0, |swales| swales::relief(surface, point, swales));
-    hills::shape(surface, point, level + (wander + swale) * calm + blend)
+    // How much of the sand's own level the foredune already stands over here, less what a
+    // border near it takes away: nothing on a border, so that the ground on the other
+    // side, which has no foredune, is lifted by the same hill and the height does not step.
+    let over = dune.map_or(0.0, |dune| {
+        (dune.level - land.level).max(0.0) * (1.0 - strongest)
+    });
+    hills::shape(
+        surface,
+        point,
+        level + (wander + swale) * calm + blend,
+        over,
+    )
 }
 
 /// The height on a chain between `land` and what is on its other side.

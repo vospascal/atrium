@@ -4,6 +4,7 @@
 
 use super::graph::{build, Around};
 use crate::api::TileMap;
+use crate::fixtures::{laid_out_by_seeds, laid_out_seeds};
 use crate::hex::Hex;
 use crate::kinds::TileKind;
 use crate::layout::tests::{every_kind, surrounded};
@@ -179,10 +180,12 @@ fn the_creeks_of_a_marsh_beside_the_sea_all_flow_towards_it_branches_too() {
     special.extend(sea.iter().map(|hex| (*hex, TileKind::Sea)));
     let (map, _) = surrounded(&special);
     let mut branches_seen = 0;
-    for seed in 1..=12 {
-        let layout = Layout::new(&map, seed);
-        let hexes = hexes_of(&layout);
-        let around = around(&layout, &hexes);
+    let layouts = laid_out_by_seeds("marsh island, sea to the east", 1..=12, |seed| {
+        Layout::new(&map, seed)
+    });
+    for (seed, layout) in (1..).zip(layouts) {
+        let hexes = hexes_of(layout);
+        let around = around(layout, &hexes);
         let creeks: Vec<usize> = (0..layout.lines.len())
             .filter(|index| layout.lines[*index].origin == Origin::Creek)
             .collect();
@@ -190,7 +193,7 @@ fn the_creeks_of_a_marsh_beside_the_sea_all_flow_towards_it_branches_too() {
         for index in &creeks {
             let line = &layout.lines[*index];
             assert!(line.flow.is_some(), "seed {seed}");
-            walk_downstream(&layout, &around, *index, &format!("seed {seed}"));
+            walk_downstream(layout, &around, *index, &format!("seed {seed}"));
             // A branch runs out onto another creek's line, not into the sea.
             let end = downstream_end(line);
             if creeks
@@ -456,17 +459,15 @@ fn on_beekdal_the_stream_runs_one_way_from_end_to_end() {
 
 #[test]
 fn on_kwelder_every_creek_runs_to_the_sea() {
-    let map = TileMap::parse(KWELDER).unwrap();
-    for seed in 1..=6 {
-        let layout = Layout::new(&map, seed);
-        let hexes = hexes_of(&layout);
-        let around = around(&layout, &hexes);
+    for (seed, layout) in (1..).zip(laid_out_seeds(KWELDER, 1..=6)) {
+        let hexes = hexes_of(layout);
+        let around = around(layout, &hexes);
         let creeks: Vec<usize> = (0..layout.lines.len())
             .filter(|index| layout.lines[*index].origin == Origin::Creek)
             .collect();
         assert!(!creeks.is_empty(), "seed {seed}");
         for index in creeks {
-            let mouth = walk_downstream(&layout, &around, index, &format!("seed {seed}"));
+            let mouth = walk_downstream(layout, &around, index, &format!("seed {seed}"));
             assert!(
                 around.at_standing_water(mouth),
                 "seed {seed}: a creek ends at {mouth:?}"
@@ -483,7 +484,7 @@ fn on_twelve_start_maps_every_creek_flows_towards_open_water_and_all_creeks_of_a
         .filter(|started| (started.columns, started.rows) == (30, 26))
         .collect();
     assert_eq!(big.len(), 12);
-    for started in big {
+    crate::fixtures::in_parallel(&big, |started| {
         let layout = &started.layout;
         let label = format!("30x26 seed {}", started.seed);
         let hexes = hexes_of(layout);
@@ -520,7 +521,7 @@ fn on_twelve_start_maps_every_creek_flows_towards_open_water_and_all_creeks_of_a
                 }
             }
         }
-    }
+    });
 }
 
 #[test]

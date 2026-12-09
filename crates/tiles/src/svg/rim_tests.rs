@@ -9,7 +9,10 @@ use super::annotations::Annotations;
 use super::drawing::Drawing;
 use super::outline::{Outline, CLIP_ID};
 use super::{flow_arrows, layers};
-use crate::fixtures::{laid_out, started_layouts};
+use std::collections::BTreeSet;
+
+use crate::fixtures::{in_parallel, laid_out, started_layouts};
+use crate::hex::Hex;
 use crate::{Layout, View};
 
 /// A canal that runs off the map at the top and a path that runs off it on two sides.
@@ -52,22 +55,24 @@ fn every_layer_a_line_draws_is_clipped_to_the_map_in_both_views() {
             .expect("a start map")
             .layout
     };
-    // The cost is the relief of each map, so each is drawn in one view, and the
-    // small canal map in both.
-    let drawn: [(&Layout, &[View]); 3] = [
-        (started(44, 36, 2), &[View::Top]),
-        (started(30, 26, 11), &[View::Tilted]),
-        (laid_out(CANAL, 1), &[View::Top, View::Tilted]),
+    // The cost is the relief of each map (the contours are most of it), so each is drawn in one
+    // view, and the small canal map in both, all four at the same time.
+    let drawn: [(&Layout, View); 4] = [
+        (started(44, 36, 2), View::Top),
+        (started(30, 26, 11), View::Tilted),
+        (laid_out(CANAL, 1), View::Top),
+        (laid_out(CANAL, 1), View::Tilted),
     ];
-    for (layout, views) in drawn {
-        for view in views {
-            for (name, layer) in layers_of(layout, *view) {
-                if layer.is_empty() {
-                    continue;
-                }
-                seen.insert(name);
-                assert!(is_clipped(&layer), "{name}, {view:?}");
+    for (layers, (_, view)) in in_parallel(&drawn, |(layout, view)| layers_of(layout, *view))
+        .into_iter()
+        .zip(drawn)
+    {
+        for (name, layer) in layers {
+            if layer.is_empty() {
+                continue;
             }
+            seen.insert(name);
+            assert!(is_clipped(&layer), "{name}, {view:?}");
         }
     }
     // The document defines the clip once, and the layers point at it.
@@ -97,10 +102,11 @@ fn no_point_of_a_line_is_outside_the_map_and_the_top_view_box_is_the_maps() {
             || (started.columns, started.rows) == (30, 26)
     }) {
         let layout = &started.layout;
+        let in_the_map: BTreeSet<Hex> = layout.hexes.iter().map(|(hex, _)| *hex).collect();
         for line in &layout.lines {
             for point in &line.points {
                 assert!(
-                    in_a_hex(layout, *point),
+                    in_a_hex(&in_the_map, *point),
                     "seed {}: a {:?} line has a point at {point:?} off the map",
                     started.seed,
                     line.kind
@@ -131,12 +137,17 @@ fn no_point_of_a_line_is_outside_the_map_and_the_top_view_box_is_the_maps() {
     );
 }
 
-/// Whether `point` is in a hex of the map or on its edge: a door on the rim is.
-fn in_a_hex(layout: &Layout, point: crate::point::Point) -> bool {
-    layout.hexes.iter().any(|(hex, _)| {
-        let corners = hex.corner_points();
-        point.inside(&[corners.to_vec()]) || point.distance_to_line(&corners, true) < 1e-6
-    })
+/// Whether `point` is in a hex of the map or on its edge: a door on the rim is. A point is in the
+/// hex that contains it or on the edge it shares with a neighbour, so those are the ones looked at.
+fn in_a_hex(in_the_map: &BTreeSet<Hex>, point: crate::point::Point) -> bool {
+    let nearest = Hex::containing(point);
+    std::iter::once(nearest)
+        .chain(nearest.neighbours())
+        .filter(|hex| in_the_map.contains(hex))
+        .any(|hex| {
+            let corners = hex.corner_points();
+            point.inside(&[corners.to_vec()]) || point.distance_to_line(&corners, true) < 1e-6
+        })
 }
 
 fn outline_distance(layout: &Layout, point: crate::point::Point) -> f64 {

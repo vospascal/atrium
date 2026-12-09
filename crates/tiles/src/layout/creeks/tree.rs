@@ -80,17 +80,6 @@ impl Tree {
         }
     }
 
-    /// How many hexes lie between `hex` and its mouth hex, counting neither.
-    pub(super) fn depth(&self, hex: Hex) -> usize {
-        let mut depth = 0;
-        let mut current = hex;
-        while let Some(parent) = self.parent(current) {
-            depth += 1;
-            current = parent;
-        }
-        depth
-    }
-
     /// Adds `hex`, draining into `parent`, a hex of the forest.
     pub(super) fn add(&mut self, hex: Hex, parent: Hex) {
         debug_assert!(self.contains(parent) && !self.contains(hex));
@@ -247,7 +236,6 @@ mod tests {
         assert_eq!(tree.arrival(Hex::new(0, 0)), 0);
         assert_eq!(tree.arrival(Hex::new(1, 0)), 0);
         assert_eq!(tree.arrival(Hex::new(2, 0)), 0);
-        assert_eq!(tree.depth(Hex::new(2, 0)), 2);
     }
 
     #[test]

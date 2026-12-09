@@ -419,10 +419,18 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // ends of the ditch and the stream cut square on the rim). In the same
     // round the big pick's marsh got one winding creek from one mouth where it
     // had two parallel stubs (creeks grow as a few branching trees).
+    // Then the creek was laid off the hex lattice (joints off the centres, doors
+    // crossed along them, swings in straight runs) and the big pick's one
+    // creek is a gently winding one (the picture was looked at; the two
+    // other maps have no marsh and did not move). And in that same round a
+    // fence that comes to a ditch or a pond keeps straight through its end
+    // nodes (the big pick's crop field had a west fence that was a spike
+    // through the doors, 12 m off the line, and is the straight line now; the
+    // picture was looked at before and after).
     let drawn = [
         (0xedd9_5fac_8f69_762a, 134_273),
         (0x6e61_af18_d422_b5af, 141_410),
-        (0x8399_638b_f1b6_8525, 509_466),
+        (0x2e96_a1e8_f2e8_9d5a, 510_413),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);

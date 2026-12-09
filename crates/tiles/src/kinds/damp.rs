@@ -35,7 +35,7 @@ pub(super) const RULES: KindRules = KindRules {
         radius: (0.7, 1.4),
         fill: "#9db5b0",
         troughs: Some(Troughs {
-            chance: 0.07,
+            gap: 11.0,
             length: (6.0, 14.0),
             width: (1.2, 2.0),
         }),
