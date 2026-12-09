@@ -13,7 +13,8 @@
 //! 3. `chains`: the lines where grounds meet: grown ones through the doors,
 //!    smoothed, laid-out ones as straight stretches, and line-borne ones along
 //!    the lines themselves;
-//! 4. `regions`: connected sixths of one ground and their rings;
+//! 4. `patches`: connected sixths of one ground, and `regions`: those with
+//!    their rings;
 //! 5. (`crate::meet`: what stands on a border, what a path needs to cross it);
 //! 6. `ponds`, the streams, ditches, canals, dikes and willow lanes (`lines`), and `creeks`:
 //!    the tidal creeks a marsh grows;
@@ -30,6 +31,7 @@ mod index;
 mod lifts;
 mod lines;
 mod links;
+mod patches;
 mod path;
 mod ponds;
 mod regions;
@@ -86,7 +88,8 @@ impl Layout {
         let links = links::Links::new(map, seed);
         let grounds = ground::Grounds::new(map, &links);
         let plan = lines::Plan::new(&grounds, &links);
-        let borders = chains::Plan::new(&grounds, &links);
+        let patches = patches::Patches::new(&grounds);
+        let borders = chains::Plan::new(&grounds, &patches, &links);
         let mut held = plan.held_segments();
         held.extend(borders.held_segments());
         let warp = warp::Warp::new(map, seed, &held);
@@ -123,7 +126,7 @@ impl Layout {
         let ponds = ponds::build(&grounds, &warp);
         lines.extend(creeks::build(&grounds, &warp, seed));
         let chains = borders.build(&lines, &ponds, bounds, &warp);
-        let regions = regions::build(&grounds, &chains);
+        let regions = regions::build(&grounds, &patches, &chains);
         let hex_list: Vec<Hex> = map.hexes().map(|(hex, _)| hex).collect();
         flow::decide(&mut lines, &regions, &chains, &ponds, &hex_list, seed);
         let path = path::build(&grounds, &links, &lines, &chains, &warp, seed);

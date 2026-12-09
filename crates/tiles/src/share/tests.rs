@@ -529,7 +529,7 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     // stopped being a column of raised tiles: the second and the last group of the text changed).
     let code = Code {
         format_version: 1,
-        start_version: 3,
+        start_version: 4,
         columns: 30,
         rows: 26,
         seed: 7,
@@ -559,4 +559,4 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     assert_eq!(format::decode(KNOWN_CODE).unwrap(), code);
 }
 
-const KNOWN_CODE: &str = "2fht6-wsz6g-er59s-trg13-b3";
+const KNOWN_CODE: &str = "2kht6-wsz6g-er59s-trg0g-v9";

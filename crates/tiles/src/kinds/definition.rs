@@ -315,6 +315,11 @@ pub(crate) struct CreekRules {
     pub(crate) swing: f64,
     /// How much further it swings for every metre of its width, in metres.
     pub(crate) swing_per_width: f64,
+    /// How many times its own width a creek's meander is long. Rivers of every
+    /// size have about 11 (Leopold and Wolman 1960, wavelength = 10.9 times
+    /// width to the power 1.01), and tidal channels were found to keep the same
+    /// kind of fixed ratio (Marani and others 2002).
+    pub(crate) meander_per_width: f64,
     /// The cross-section of every creek.
     pub(crate) channel: Channel,
 }

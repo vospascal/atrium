@@ -463,8 +463,9 @@ fn free_chains_keep_clear(case: &Case) -> Result<(), String> {
     let grid = Grid::new(in_the_way.iter().map(|(segment, _, _)| *segment).collect());
     for chain in layout.chains.iter().filter(|chain| chain.border.is_some()) {
         // Where it ran before: the doors' polyline of a laid-out chain, the
-        // warped spline of a grown one.
-        let laid_out = is_laid_out(chain.grounds.0, chain.grounds.1);
+        // warped spline of a grown one. How it was drawn says which it is: a
+        // fence round a patch of one or two tiles is grown.
+        let laid_out = chain.drawn.is_some();
         let was: Vec<(Point, Point)> = if laid_out {
             segments(&chain.control, chain.closed)
         } else {

@@ -72,6 +72,21 @@ pub(super) fn straighten(doors: &[Point], closed: bool) -> Vec<Point> {
     sharpened(stretches, false)
 }
 
+/// How far a polyline turns from its first stretch to its last, in degrees:
+/// left turns less right turns, so a zigzag is nothing and a line that comes
+/// back the way it went is 180.
+pub(super) fn turning(points: &[Point]) -> f64 {
+    points
+        .windows(3)
+        .map(|corner| {
+            let (before, after) = (corner[1] - corner[0], corner[2] - corner[1]);
+            let cross = before.x * after.y - before.y * after.x;
+            let dot = before.x * after.x + before.y * after.y;
+            cross.atan2(dot).to_degrees()
+        })
+        .sum()
+}
+
 /// The shortest stretch a corner may leave either side of it, in metres: a
 /// fence that bends is two lengths of fence, and not a short step.
 const SHORTEST_LEG: f64 = 20.0;
@@ -410,6 +425,18 @@ mod tests {
             .iter()
             .all(|way| way[0] == straight[0] && *way.last().unwrap() == straight[2]));
         assert!(ways.iter().any(|way| way[1] == doors[1]));
+    }
+
+    #[test]
+    fn turning_is_left_less_right_so_a_zigzag_is_nothing_and_a_hairpin_is_half_a_turn() {
+        let zigzag = line(&[(0.0, 0.0), (10.0, 5.0), (20.0, 0.0), (30.0, 5.0)]);
+        assert!(turning(&zigzag).abs() < 1e-9, "{}", turning(&zigzag));
+        let bend = line(&[(0.0, 0.0), (10.0, 0.0), (20.0, 10.0)]);
+        assert!((turning(&bend) - 45.0).abs() < 1e-9);
+        let hairpin = line(&[(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)]);
+        assert!((turning(&hairpin) - 180.0).abs() < 1e-9);
+        let straight = line(&[(0.0, 0.0), (50.0, 0.0)]);
+        assert_eq!(turning(&straight), 0.0);
     }
 
     #[test]

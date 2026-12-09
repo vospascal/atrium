@@ -43,7 +43,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-mod islands;
 mod obstacles;
 mod settle;
 mod smooth;
@@ -53,13 +52,14 @@ use crate::hex::Hex;
 use crate::layout::ground::{Ground, Grounds};
 use crate::layout::lines::{Line, Stretches};
 use crate::layout::links::Links;
+use crate::layout::patches::Patches;
 use crate::layout::ponds::Pool;
-use crate::layout::sixths::{Node, Segment};
+use crate::layout::sixths::{Node, Segment, Sixth};
 use crate::layout::warp::Warp;
 use crate::meet::{is_laid_out, meet, Border};
 use crate::point::Point;
 use obstacles::Obstacle;
-use settle::{Grown, CHAIN_CLEARANCE};
+use settle::{Grown, CHAIN_CLEARANCE, FIELD_WOBBLE};
 
 #[derive(Debug)]
 pub(crate) struct Chain {
@@ -127,6 +127,8 @@ struct Unit {
     ends: (Node, Node),
     /// The grounds on the left and on the right walking from `ends.0` to `ends.1`.
     sides: (Ground, Ground),
+    /// A sixth on either side of it, whose grounds those are.
+    beside: [Sixth; 2],
 }
 
 impl Unit {
@@ -224,6 +226,10 @@ impl Graph {
                                 shape: Shape::Half(Segment::Half { door, corner }),
                                 ends,
                                 sides: (here, beyond),
+                                beside: [
+                                    Sixth::new(hex, direction + end),
+                                    Sixth::new(neighbour, direction + 4 - end),
+                                ],
                             });
                         }
                         _ => {}
@@ -263,6 +269,7 @@ impl Graph {
                             Node::Door(hex.door_key(second)),
                         ),
                         sides,
+                        beside: beside_spoke(hex, first),
                     });
                 }
             } else {
@@ -273,6 +280,7 @@ impl Graph {
                             shape: Shape::Arm { hex, direction },
                             ends: (Node::Door(hex.door_key(direction)), Node::Centre(hex)),
                             sides,
+                            beside: beside_spoke(hex, direction),
                         });
                     }
                 }
@@ -306,13 +314,33 @@ impl Graph {
     }
 }
 
+/// The sixths either side of the spoke of `hex` in `direction`.
+fn beside_spoke(hex: Hex, direction: usize) -> [Sixth; 2] {
+    [Sixth::new(hex, direction), Sixth::new(hex, direction + 1)]
+}
+
+/// The fewest sixths a patch has for its borders to be laid out whatever their
+/// shape: three tiles. Round a smaller one a border is laid out only where it
+/// runs along the patch (a fence across between two ditches, a side with a
+/// slight corner); where it goes round the patch, turning by more than `ROUND`
+/// from its first stretch to its last, it is grown instead, smoothed like the
+/// edge of a wood. Laid out, a lone tile in a field is a hexagon with the tile's
+/// exact shape and a pair of them an octagon, and a lone tile on a shore is a
+/// triangle that sticks out of the water's edge like a spike. Three tiles are
+/// the smallest block with a side longer than a tile.
+const SMALLEST_LAID_OUT_PATCH: usize = 3 * 6;
+
+/// How far a border may turn and still run along a patch and not round it, in
+/// degrees: a right angle.
+const ROUND: f64 = 90.0;
+
 /// What a chain is made of, decided before the warp is made: the warp is held
 /// still along the laid-out ones.
 enum Course {
     /// Along a line, which gives its points.
     LineBorne,
-    /// A grown border, through `control`.
-    Grown { control: Vec<Point> },
+    /// A grown border, through `control`, which takes `wobble` of the warp.
+    Grown { control: Vec<Point>, wobble: f64 },
     /// A laid-out border, through `control` and straightened to `straight`.
     Laid {
         control: Vec<Point>,
@@ -328,7 +356,7 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    pub(crate) fn new(grounds: &Grounds, links: &Links) -> Plan {
+    pub(crate) fn new(grounds: &Grounds, patches: &Patches, links: &Links) -> Plan {
         let graph = Graph::new(grounds, links);
         let mut used = vec![false; graph.units.len()];
         let mut walks = Vec::new();
@@ -358,13 +386,24 @@ impl Plan {
                 }
                 let grounds = first_unit.sides_from(walk.nodes[0]);
                 let control = free_control(walk);
-                let lone = walk.closed
-                    && islands::tiles_enclosed(&walk.nodes) < islands::SMALLEST_LAID_OUT_ISLAND;
-                if is_laid_out(grounds.0, grounds.1) && !lone {
-                    let straight = straight::straighten(&control, walk.closed);
-                    Course::Laid { control, straight }
+                if !is_laid_out(grounds.0, grounds.1) {
+                    return Course::Grown {
+                        control,
+                        wobble: 1.0,
+                    };
+                }
+                let straight = straight::straighten(&control, walk.closed);
+                let beside_small_patch = first_unit
+                    .beside
+                    .iter()
+                    .any(|sixth| patches.sixth_count(*sixth) < SMALLEST_LAID_OUT_PATCH);
+                let goes_round = walk.closed || straight::turning(&straight).abs() > ROUND;
+                if beside_small_patch && goes_round {
+                    // A fence all the way round is rounder than a shore.
+                    let wobble = if walk.closed { FIELD_WOBBLE } else { 1.0 };
+                    Course::Grown { control, wobble }
                 } else {
-                    Course::Grown { control }
+                    Course::Laid { control, straight }
                 }
             })
             .collect();
@@ -440,9 +479,9 @@ impl Plan {
         let mut grown_of: Vec<Option<usize>> = Vec::new();
         for (course, walk) in self.courses.iter().zip(&self.walks) {
             match course {
-                Course::Grown { control } => {
+                Course::Grown { control, wobble } => {
                     grown_of.push(Some(grown.len()));
-                    grown.push(Grown::new(control, walk.closed, &line_ends, warp));
+                    grown.push(Grown::new(control, walk.closed, &line_ends, warp, *wobble));
                 }
                 Course::LineBorne | Course::Laid { .. } => grown_of.push(None),
             }
@@ -485,7 +524,7 @@ impl Plan {
                     }
                     (None, line.clone(), line)
                 }
-                Course::Grown { control } => {
+                Course::Grown { control, .. } => {
                     let found = grown_of[index].expect("a grown chain is smoothed");
                     (
                         Some(meet(grounds.0, grounds.1)),
@@ -520,6 +559,12 @@ const POND_CLEARANCE: f64 = 2.0;
 /// How far a chain keeps from the rim of the map, in metres.
 const RIM_CLEARANCE: f64 = 1.0;
 
+/// The most rounds the laid-out chains are checked against each other as they
+/// are. Every round but the last makes a straight chain cornered or ends the
+/// checking, so this is only reached by a map where chain after chain needs
+/// its corner because of the one before.
+const MOST_ROUNDS: usize = 6;
+
 /// The points of every laid-out chain (an empty list for the others) and how
 /// each is drawn: its straight stretches through the end nodes, or, if those
 /// would break the rule of `obstacles`, the same with one corner added or
@@ -550,11 +595,9 @@ fn laid_out_lines(
             }
         }
     }
-    // Twice: first against the others as they were (the doors of the laid-out
-    // ones), then against the others as they are. In the first a chain that
-    // breaks the rule is tried with one corner; a chain that still breaks it
-    // goes back to its doors, which is what the others were checked against.
-    for pass in 0..2 {
+    // What is in the way of a chain: the lines, the ponds and the rim, the grown
+    // chains, and the laid-out ones either through their doors or as `shapes` has them.
+    let obstacles_with = |shapes: Option<&[Vec<Point>]>| {
         let mut set: Vec<Obstacle> = kept
             .iter()
             .map(|obstacle| Obstacle {
@@ -564,11 +607,11 @@ fn laid_out_lines(
             })
             .collect();
         for (index, walk) in plan.walks.iter().enumerate() {
-            let points: &[Point] = match (grown_of[index], doors[index]) {
-                (Some(found), _) => &grown[found].baseline,
-                (None, Some(control)) if pass == 0 => control,
-                (None, Some(_)) => &chosen[index],
-                (None, None) => &[],
+            let points: &[Point] = match (grown_of[index], doors[index], shapes) {
+                (Some(found), _, _) => &grown[found].baseline,
+                (None, Some(control), None) => control,
+                (None, Some(_), Some(shapes)) => &shapes[index],
+                (None, None, _) => &[],
             };
             set.push(Obstacle {
                 points,
@@ -576,53 +619,124 @@ fn laid_out_lines(
                 clearance: CHAIN_CLEARANCE,
             });
         }
-        let obstacles = obstacles::Obstacles::new(bounds, &set);
-        // The segments of `candidate` that break the rule.
-        let broken_by = |index: usize, candidate: &[Point], control: &[Point]| {
-            let closed = plan.walks[index].closed;
-            let mut broken = obstacles.breaks_near_meetings(
-                candidate,
-                closed,
-                control,
-                Some(kept.len() + index),
-            );
-            broken.extend(obstacles::crossings_with_itself(candidate, closed));
-            broken.sort_unstable();
-            broken.dedup();
-            broken
-        };
-        let mut changed: Vec<(usize, Vec<Point>, Drawn)> = Vec::new();
-        for (index, course) in plan.courses.iter().enumerate() {
-            let (Course::Laid { .. }, Some(control)) = (course, doors[index]) else {
-                continue;
-            };
-            if drawn[index] == Some(Drawn::Doors) || chosen[index] == control {
-                continue;
-            }
-            let broken = broken_by(index, &chosen[index], control);
-            if broken.is_empty() {
-                continue;
-            }
-            // One corner in the first stretch that breaks the rule, if that is
-            // all it takes, and an open chain in its first try only.
-            let cornered =
-                (pass == 0 && drawn[index] == Some(Drawn::Straight) && !plan.walks[index].closed)
-                    .then(|| {
-                        broken.iter().find_map(|segment| {
-                            straight::cornered(control, &chosen[index], *segment)
-                                .into_iter()
-                                .find(|bent| broken_by(index, bent, control).is_empty())
-                        })
-                    })
-                    .flatten();
-            changed.push(match cornered {
+        obstacles::Obstacles::new(bounds, &set)
+    };
+    // The segments of `candidate`, a shape for chain `index`, that break the rule.
+    let broken_by = |obstacles: &obstacles::Obstacles, index: usize, candidate: &[Point]| {
+        let closed = plan.walks[index].closed;
+        let control = doors[index].expect("a laid-out chain has doors");
+        let mut broken =
+            obstacles.breaks_near_meetings(candidate, closed, control, Some(kept.len() + index));
+        broken.extend(obstacles::crossings_with_itself(candidate, closed));
+        broken.sort_unstable();
+        broken.dedup();
+        broken
+    };
+    // The laid-out chains that are not on their doors, in order.
+    let straight_ones = |drawn: &[Option<Drawn>], chosen: &[Vec<Point>]| -> Vec<usize> {
+        (0..plan.courses.len())
+            .filter(|index| {
+                doors[*index].is_some_and(|control| {
+                    drawn[*index] != Some(Drawn::Doors) && chosen[*index] != control
+                })
+            })
+            .collect()
+    };
+    // The chain with one corner in the first stretch that breaks the rule, if
+    // that is all it takes to keep it against every set of `against`: only an
+    // open chain that is still straight is tried.
+    let cornered = |against: &[&obstacles::Obstacles],
+                    index: usize,
+                    shape: &[Point],
+                    how: Option<Drawn>,
+                    broken: &[usize]| {
+        if how != Some(Drawn::Straight) || plan.walks[index].closed {
+            return None;
+        }
+        let control = doors[index].expect("a laid-out chain has doors");
+        broken.iter().find_map(|segment| {
+            straight::cornered(control, shape, *segment)
+                .into_iter()
+                .find(|bent| {
+                    against
+                        .iter()
+                        .all(|obstacles| broken_by(obstacles, index, bent).is_empty())
+                })
+        })
+    };
+
+    // First against the others as they were: through their doors. A chain that
+    // breaks the rule is tried with one corner, and goes back to its doors if
+    // that does not keep it either.
+    let through_doors = obstacles_with(None);
+    let mut changed: Vec<(usize, Vec<Point>, Drawn)> = Vec::new();
+    for index in straight_ones(&drawn, &chosen) {
+        let broken = broken_by(&through_doors, index, &chosen[index]);
+        if broken.is_empty() {
+            continue;
+        }
+        let control = doors[index].expect("a laid-out chain has doors");
+        changed.push(
+            match cornered(
+                &[&through_doors],
+                index,
+                &chosen[index],
+                drawn[index],
+                &broken,
+            ) {
                 Some(bent) => (index, bent, Drawn::Cornered),
                 None => (index, control.to_vec(), Drawn::Doors),
-            });
+            },
+        );
+    }
+    for (index, points, how) in changed {
+        chosen[index] = points;
+        drawn[index] = Some(how);
+    }
+    // Then against the others as they are, in rounds. Two straight chains that
+    // leave one node may both keep clear of the other's doors and not of the
+    // other's straight stretch: a chain that breaks the rule now is tried with
+    // one corner, which must keep it against the others as they are and
+    // through their doors (what they fall back to). A round that finds no
+    // corner sends what still breaks the rule back to its doors, and that is
+    // the end: every other chain was checked against those.
+    for round in 0..MOST_ROUNDS {
+        let as_they_are = obstacles_with(Some(&chosen));
+        let breaking: Vec<(usize, Vec<usize>)> = straight_ones(&drawn, &chosen)
+            .into_iter()
+            .map(|index| (index, broken_by(&as_they_are, index, &chosen[index])))
+            .filter(|(_, broken)| !broken.is_empty())
+            .collect();
+        if breaking.is_empty() {
+            break;
         }
-        for (index, points, how) in changed {
+        let bent: Vec<(usize, Vec<Point>)> = if round + 1 < MOST_ROUNDS {
+            breaking
+                .iter()
+                .filter_map(|(index, broken)| {
+                    cornered(
+                        &[&as_they_are, &through_doors],
+                        *index,
+                        &chosen[*index],
+                        drawn[*index],
+                        broken,
+                    )
+                    .map(|bent| (*index, bent))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if bent.is_empty() {
+            for (index, _) in breaking {
+                chosen[index] = doors[index].expect("a laid-out chain has doors").to_vec();
+                drawn[index] = Some(Drawn::Doors);
+            }
+            break;
+        }
+        for (index, points) in bent {
             chosen[index] = points;
-            drawn[index] = Some(how);
+            drawn[index] = Some(Drawn::Cornered);
         }
     }
     (chosen, drawn)

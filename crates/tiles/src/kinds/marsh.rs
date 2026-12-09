@@ -35,6 +35,7 @@ pub(super) const RULES: KindRules = KindRules {
         door_margin: 2.0,
         swing: 3.0,
         swing_per_width: 1.1,
+        meander_per_width: 11.0,
         channel: Channel {
             depth: 0.4,
             bank_run: 2.0,

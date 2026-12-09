@@ -29,10 +29,22 @@ const EASED_ROUNDS: usize = 10;
 const EASE_REACH: f64 = 30.0;
 const EASE: f64 = 0.4;
 
+/// How much of the warp the fence round a lone field of one or two tiles
+/// takes. The warp moves a point by up to 3 m with a wavelength of 12 m, which
+/// is the wobble of a shore or the edge of a wood; on a ring of 100 to 150 m
+/// it is a corner every few metres (the sharpest turn over 6 m of twelve such
+/// rings was 14 degrees before the warp and 31 to 57 after it), and a field
+/// somebody fenced is rounder than that.
+pub(super) const FIELD_WOBBLE: f64 = 0.35;
+
 /// A grown chain, smoothed as far as it may be.
 #[derive(Debug)]
 pub(super) struct Grown {
     closed: bool,
+    /// How much of the warp the chain takes, 0 to 1. Only a closed chain may
+    /// take less than all of it: the ends of an open one are nodes that other
+    /// chains share, and those are where the whole warp puts them.
+    wobble: f64,
     /// The points of the chain, evenly spaced, before the smoothing.
     points: Vec<Point>,
     /// Where the smoothing takes each point, at full strength.
@@ -50,13 +62,23 @@ pub(super) struct Grown {
 impl Grown {
     /// The chain through `control`, a free chain's end nodes and doors, as it
     /// always was and as it is smoothed. The doors in `pinned` do not move:
-    /// something else ends on them.
-    pub(super) fn new(control: &[Point], closed: bool, pinned: &[Point], warp: &Warp) -> Grown {
+    /// something else ends on them. `wobble` is how much of the warp it takes.
+    pub(super) fn new(
+        control: &[Point],
+        closed: bool,
+        pinned: &[Point],
+        warp: &Warp,
+        wobble: f64,
+    ) -> Grown {
+        debug_assert!(
+            closed || wobble == 1.0,
+            "an open chain takes the whole warp"
+        );
         let sampled = curve::sample(control, closed);
         let baseline: Vec<Point> = sampled
             .points
             .iter()
-            .map(|point| warp.apply(*point))
+            .map(|point| warped(warp, *point, wobble))
             .collect();
         let mut along = vec![0.0];
         for pair in sampled.points.windows(2) {
@@ -72,6 +94,7 @@ impl Grown {
         let strength = vec![1.0; smoothed.points.len()];
         let mut grown = Grown {
             closed,
+            wobble,
             points: smoothed.points,
             moves: smoothed.moves,
             strength,
@@ -101,7 +124,7 @@ impl Grown {
         self.line = sampled
             .points
             .into_iter()
-            .map(|point| warp.apply(point))
+            .map(|point| warped(warp, point, self.wobble))
             .collect();
         self.at_point = sampled.at_control;
     }
@@ -137,6 +160,16 @@ impl Grown {
         self.strength
             .iter_mut()
             .for_each(|strength| *strength = 0.0);
+    }
+}
+
+/// `point` moved by `wobble` of what the warp moves it by.
+fn warped(warp: &Warp, point: Point, wobble: f64) -> Point {
+    let moved = warp.apply(point);
+    if wobble == 1.0 {
+        moved
+    } else {
+        point + (moved - point) * wobble
     }
 }
 

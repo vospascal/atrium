@@ -16,9 +16,17 @@
 //!   by the door opposite the one it came in by, or the middles of the doors
 //!   before, in and after it turn by less than 15 degrees, as in the zigzag of
 //!   two directions that makes a straight line) gets a *swing*: one more point
-//!   beside the way across, on the other side from the swing of the hex before
-//!   it if that had one, so a long straight run becomes a train of bends, a
-//!   wave two hexes long. How far out is `swing` plus `swing_per_width` for
+//!   beside the way across, on the other side from the swing before it if the
+//!   hex before had one, so a long straight run becomes a train of bends. A
+//!   wide creek swings once in a hex, half way across, which is a wave two
+//!   hexes long; a narrow one swings twice, a quarter and three quarters of
+//!   the way across, a wave one hex long, because a meander is about
+//!   `meander_per_width` times as long as its channel is wide
+//!   (`swings_in_a_hex`). A narrow one also swings once in the half hex at
+//!   either end of it, between the door and the joint, however that half runs
+//!   and by no more than `END_SWING` of its length: a side creek is often two
+//!   hexes long, which is two such halves and nothing between them, and it was
+//!   drawn as one straight line. How far out is `swing` plus `swing_per_width` for
 //!   every metre of the creek's width, three quarters to all of it by the hex's
 //!   own hash, so a trunk swings wider than a tip, but never nearer to the edge
 //!   of the hex than the creek's half width and the door margin, nor nearer to
@@ -56,6 +64,10 @@ const SWING_STEP: f64 = 0.5;
 
 /// How much further out than wanted a swing may go to be clear of the centre, in metres.
 const SWING_MORE: f64 = 4.0;
+
+/// How far out a swing between a door and a joint goes at most, as a part of the way between them:
+/// more on so short a way is a hairpin.
+const END_SWING: f64 = 0.3;
 
 /// How near to the centre of a hex it runs through a course may come, in metres.
 const CENTRE_CLEARANCE: f64 = 2.0;
@@ -108,31 +120,43 @@ fn turn(from: Point, through: Point, to: Point) -> f64 {
     cross.atan2(dot).to_degrees().abs()
 }
 
-/// The swing in `hex` for a course that comes in at `entry` and goes out at `exit`: a point
-/// about `wanted` metres to one side of the middle of the way across, on `side` (1 for the left of
+/// How many swings a creek of `width` makes in a hex it runs straight through. Two swings on
+/// alternate sides are one wave, a hex is `SPACING` across, and a wave is `meander_per_width`
+/// widths long, so that is two hexes' length over the wave's, to the nearest whole swing; but at
+/// least one, and no more than two: a third would be a bend every 10 m, which a spline through
+/// so few points turns into a zigzag.
+fn swings_in_a_hex(width: f64, creek_rules: &CreekRules) -> usize {
+    let wave = creek_rules.meander_per_width * width;
+    ((2.0 * SPACING / wave).round() as usize).clamp(1, 2)
+}
+
+/// A swing in `hex` for a course that comes in at `entry` and goes out at `exit`: a point
+/// about `wanted` metres to one side of the way across, `along` of the way from `entry` to `exit`
+/// (a half is the middle), on `side` (1 for the left of
 /// the way, -1 for the right) or, if there is no place for it there, the other. A place keeps
 /// `margin` from the edges of the hex and `CENTRE_DETOUR` from its centre, and is as near to
-/// `wanted` metres out as `SWING_MORE` more allows. It gives the place and the side it is on, or
+/// `wanted` metres out as `more` more allows. It gives the place and the side it is on, or
 /// `None` where there is no place.
 fn swing(
     hex: Hex,
     (entry, exit): (Point, Point),
-    wanted: f64,
+    along: f64,
+    (wanted, more): (f64, f64),
     margin: f64,
     side: f64,
 ) -> Option<(Point, f64)> {
     let across = exit - entry;
     let left = Point::new(-across.y, across.x) * (1.0 / across.length());
-    let middle = (entry + exit) * 0.5;
+    let middle = entry + across * along;
     let fit = |side: f64| {
         // The sizes from the wanted one outwards, a step more and a step less in turn.
-        let steps = (SWING_MORE / SWING_STEP) as usize;
+        let steps = (more / SWING_STEP) as usize;
         (0..=2 * steps)
             .map(|number| {
                 let step = number.div_ceil(2) as f64 * SWING_STEP;
                 wanted + if number % 2 == 1 { step } else { -step }
             })
-            .filter(|size| (LEAST_SWING..=wanted + SWING_MORE).contains(size))
+            .filter(|size| (LEAST_SWING..=wanted + more).contains(size))
             .map(|size| (middle + left * (side * size), size))
             .find(|(candidate, _)| {
                 room(hex, *candidate) >= margin && candidate.distance(hex.centre()) >= CENTRE_DETOUR
@@ -140,7 +164,7 @@ fn swing(
     };
     match (fit(side), fit(-side)) {
         (Some((point, size)), Some((_, other)))
-            if (size - wanted).abs() <= (other - wanted).abs() + SWING_MORE =>
+            if (size - wanted).abs() <= (other - wanted).abs() + more =>
         {
             Some((point, side))
         }
@@ -202,31 +226,73 @@ pub(super) fn control(reach: &Reach, creek_rules: &CreekRules, seed: u64) -> Vec
         .map(|door| crossing(hexes[door], directions[door], width, creek_rules, seed))
         .collect();
     let mut points = vec![joint(hexes[0], creek_rules, seed)];
-    // The side of the swing of the hex before this one, if it swung.
+    // Where along the way across a hex the swings are.
+    let places: &[f64] = if swings_in_a_hex(width, creek_rules) == 2 {
+        &[0.25, 0.75]
+    } else {
+        &[0.5]
+    };
+    let two_in_a_hex = places.len() == 2;
+    // How far out a hex's swings are wanted, and the side its hash gives the first.
+    let wanted_in = |hex: Hex| {
+        let (q, r) = (i64::from(hex.q), i64::from(hex.r));
+        (creek_rules.swing + creek_rules.swing_per_width * width)
+            * (1.0 - SWING_VARIATION * cell_unit(seed, q, r, SALT_SWING_SIZE))
+    };
+    let side_of = |hex: Hex| {
+        let (q, r) = (i64::from(hex.q), i64::from(hex.r));
+        if cell_unit(seed, q, r, SALT_SWING_SIDE) < 0.5 {
+            1.0
+        } else {
+            -1.0
+        }
+    };
+    // The swing of a narrow creek between a door and a joint of `hex`, on `side`.
+    let end_swing = |hex: Hex, way: (Point, Point), side: f64| {
+        let wanted = wanted_in(hex).min(END_SWING * way.0.distance(way.1));
+        (two_in_a_hex && wanted >= LEAST_SWING)
+            .then(|| swing(hex, way, 0.5, (wanted, 0.0), margin, side))
+            .flatten()
+    };
+    // The side the next swing takes, if the hex before this one swung: the other
+    // side from its last swing.
     let mut before: Option<f64> = None;
+    let first_exit = if last >= 1 { crossings[0] } else { end };
+    if let Some((point, taken)) = end_swing(hexes[0], (points[0], first_exit), side_of(hexes[0])) {
+        points.push(point);
+        before = Some(-taken);
+    }
     for (index, hex) in hexes.iter().enumerate().skip(1) {
         points.push(crossings[index - 1]);
+        let mut side = before.unwrap_or(side_of(*hex));
+        if index == last && reach.mouth.is_none() {
+            // The last half hex, from the door to the joint.
+            if let Some((point, _)) = end_swing(*hex, (crossings[index - 1], end), side) {
+                points.push(point);
+            }
+            continue;
+        }
         if !swings[index] {
             before = None;
             continue;
         }
-        let (q, r) = (i64::from(hex.q), i64::from(hex.r));
-        let side = before.unwrap_or(if cell_unit(seed, q, r, SALT_SWING_SIDE) < 0.5 {
-            1.0
-        } else {
-            -1.0
-        });
         let exit = if index < last { crossings[index] } else { end };
-        let wanted = (creek_rules.swing + creek_rules.swing_per_width * width)
-            * (1.0 - SWING_VARIATION * cell_unit(seed, q, r, SALT_SWING_SIZE));
-        if let Some((point, taken)) =
-            swing(*hex, (crossings[index - 1], exit), wanted, margin, side)
-        {
-            points.push(point);
-            before = Some(-taken);
-        } else {
-            before = None;
+        let mut swung = false;
+        for along in places {
+            if let Some((point, taken)) = swing(
+                *hex,
+                (crossings[index - 1], exit),
+                *along,
+                (wanted_in(*hex), SWING_MORE),
+                margin,
+                side,
+            ) {
+                points.push(point);
+                side = -taken;
+                swung = true;
+            }
         }
+        before = swung.then_some(side);
     }
     points.push(end);
     for hex in hexes {
@@ -446,10 +512,27 @@ mod tests {
                 "seed {seed}: swings on sides {sides:?}"
             );
             for (index, width) in [Width::Trunk, Width::Tip].into_iter().enumerate() {
-                let points = control(&row(5, width), &creek_rules, seed);
-                let course = curve::sample(&points, false).points;
-                let aside = course.iter().map(|point| point.y.abs()).fold(0.0, f64::max);
-                widest[index] += aside / 20.0;
+                let reach = row(5, width);
+                let points = control(&reach, &creek_rules, seed);
+                // How far each swing is from the way across its hex, door to door: the points
+                // between two doors, which are not in the first hex (the joint's).
+                let is_door = |point: &Point| {
+                    reach
+                        .hexes
+                        .iter()
+                        .any(|hex| door_of(*hex, *point).is_some())
+                };
+                let doors: Vec<usize> = (0..points.len())
+                    .filter(|at| is_door(&points[*at]))
+                    .collect();
+                let mut swings = Vec::new();
+                for pair in doors.windows(2) {
+                    for swing in &points[pair[0] + 1..pair[1]] {
+                        swings.push(swing.distance_to_segment(points[pair[0]], points[pair[1]]));
+                    }
+                }
+                assert!(!swings.is_empty(), "{width:?} seed {seed}");
+                widest[index] += swings.iter().sum::<f64>() / swings.len() as f64 / 20.0;
             }
         }
         assert!(plain >= 12, "{plain} of 20 courses need no detour");
@@ -458,6 +541,91 @@ mod tests {
             "a trunk swings {:.1} m, a tip {:.1} m",
             widest[0],
             widest[1]
+        );
+    }
+
+    #[test]
+    fn a_trunk_swings_once_in_a_hex_and_the_narrower_creeks_twice() {
+        let creek_rules = creek_rules();
+        assert_eq!(swings_in_a_hex(creek_rules.trunk_width, &creek_rules), 1);
+        assert_eq!(swings_in_a_hex(creek_rules.reach_width, &creek_rules), 2);
+        assert_eq!(swings_in_a_hex(creek_rules.tip_width, &creek_rules), 2);
+        // A row of five hexes out through a mouth: the first hex has the joint and the half way
+        // from it to the door, each of the four after it the whole way across.
+        let (mut trunk_points, mut tip_points) = (0, 0);
+        for seed in 1..=20 {
+            trunk_points += control(&row(5, Width::Trunk), &creek_rules, seed).len();
+            tip_points += control(&row(5, Width::Tip), &creek_rules, seed).len();
+        }
+        // Joint, four doors, mouth and four swings are ten; twice the swings and one in the
+        // first half are fifteen. A swing with no place is left out and a detour round a
+        // centre adds a point, so the counts are not exact: twenty trunks have about 200
+        // points, and twenty tips at least four more each.
+        assert!((190..=215).contains(&trunk_points), "{trunk_points}");
+        assert!(tip_points >= trunk_points + 4 * 20, "{tip_points}");
+    }
+
+    #[test]
+    fn a_tip_of_two_hexes_swings_in_both_its_halves_and_a_trunk_of_two_does_not() {
+        let creek_rules = creek_rules();
+        let two = |width: Width| Reach {
+            hexes: vec![Hex::new(1, 0), Hex::new(0, 0)],
+            mouth: None,
+            width,
+        };
+        let (mut swings, mut longer) = (0, 0);
+        for seed in 1..=30 {
+            // A point that leads the course round a centre is not a swing.
+            let is_detour = |point: &Point| {
+                [Hex::new(1, 0), Hex::new(0, 0)]
+                    .iter()
+                    .any(|hex| (point.distance(hex.centre()) - CENTRE_DETOUR).abs() < 1e-6)
+            };
+            // Joint, door, joint and no swing between them for a trunk.
+            let trunk = control(&two(Width::Trunk), &creek_rules, seed);
+            assert_eq!(
+                trunk.iter().filter(|point| !is_detour(point)).count(),
+                3,
+                "seed {seed}"
+            );
+            let tip: Vec<Point> = control(&two(Width::Tip), &creek_rules, seed)
+                .into_iter()
+                .filter(|point| !is_detour(point))
+                .collect();
+            swings += tip.len() - 3;
+            let straight = tip[0].distance(tip[tip.len() - 1]);
+            let course = curve::sample(&tip, false).points;
+            let length: f64 = course
+                .windows(2)
+                .map(|pair| pair[0].distance(pair[1]))
+                .sum();
+            if length > 1.1 * straight {
+                longer += 1;
+            }
+            // No swing is a hairpin: each is at most `END_SWING` of its half out.
+            let door = tip
+                .iter()
+                .position(|point| door_of(Hex::new(1, 0), *point).is_some())
+                .expect("the course crosses the door between its hexes");
+            for (range, ends) in [
+                (1..door, (tip[0], tip[door])),
+                (door + 1..tip.len() - 1, (tip[door], tip[tip.len() - 1])),
+            ] {
+                for point in &tip[range] {
+                    let out = point.distance_to_segment(ends.0, ends.1);
+                    assert!(
+                        out <= END_SWING * ends.0.distance(ends.1) + 1e-9,
+                        "seed {seed}: {out:.1} m out on a way of {:.1} m",
+                        ends.0.distance(ends.1)
+                    );
+                }
+            }
+        }
+        // Sixty halves in thirty tips: most are long enough and have a place for their swing.
+        assert!(swings >= 40, "{swings} swings in 60 halves");
+        assert!(
+            longer >= 15,
+            "{longer} of 30 tips are over a tenth longer than straight"
         );
     }
 

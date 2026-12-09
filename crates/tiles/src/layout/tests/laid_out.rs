@@ -1,5 +1,6 @@
-//! Laid-out borders: a lone field of one or two tiles is a patch and not a
-//! polygon, and the stretches of a fence run through the nodes it ends on.
+//! Laid-out borders: a field of one or two tiles is a patch and not a polygon
+//! (in another field, or on a shore), and the stretches of a fence run through
+//! the nodes it ends on.
 //!
 //! A border between two fields runs in straight stretches (`chains/straight.rs`).
 //! Three things looked wrong in the drawings: a lone tile of one field in another
@@ -25,15 +26,18 @@ const CORNER_REACH: f64 = 3.0;
 /// The sharpest corner a patch grown from a lone tile may have, in degrees: the
 /// turn between the chord 3 m before a point and the chord 3 m after it. The
 /// hexagon of a laid-out lone tile turns 60 at each corner; the six patches
-/// measured turn 34 to 50.
-const SHARPEST_PATCH_CORNER: f64 = 55.0;
+/// measured turn 20 to 24. With the whole warp they turned 34 to 50: the warp
+/// is the wobble of a shore, and the fence round a lone field takes a third of
+/// it (`chains::settle::FIELD_WOBBLE`).
+const SHARPEST_PATCH_CORNER: f64 = 30.0;
 /// The longest straight stretch a patch grown from a lone tile may have, in
 /// metres. The six patches measured have 6 to 10; the sides of the hexagon
 /// are 17.
 const LONGEST_PATCH_STRETCH: f64 = 10.0;
-/// The sharpest corner a patch grown from two tiles may have, in degrees: under
-/// the 60 of a hexagon's. The twelve measured turn 31 to 56.
-const SHARPEST_PAIR_CORNER: f64 = 58.0;
+/// The sharpest corner a patch grown from two tiles may have, in degrees: well
+/// under the 60 of a hexagon's. The six measured turn 20 to 30, and with the
+/// whole warp they turned 31 to 56.
+const SHARPEST_PAIR_CORNER: f64 = 35.0;
 /// The longest straight stretch a patch grown from two tiles may have, in
 /// metres: it is an oval whose two long sides are nearly straight. The twelve
 /// measured have 8 to 16; the sides of the octagon laid out are over 29.
@@ -180,6 +184,97 @@ fn two_crop_tiles_in_pasture_are_a_rounded_patch_too() {
         LONGEST_PAIR_STRETCH,
         SHARPEST_PAIR_CORNER,
     );
+}
+
+/// A lake of seven tiles in pasture, ten by ten, with hay on `hay`.
+fn hay_by_a_lake(hay: &[Hex]) -> TileMap {
+    let centre = hex_at(4, 4);
+    patch_of(10, 10, |q, r| {
+        let hex = Hex::new(q, r);
+        if hex == centre || centre.neighbours().contains(&hex) {
+            TileKind::Lake
+        } else if hay.contains(&hex) {
+            TileKind::Hay
+        } else {
+            TileKind::Pasture
+        }
+    })
+}
+
+/// The chains of `layout` with hay on one side and pasture on the other.
+fn hay_fences(layout: &Layout) -> Vec<&Chain> {
+    layout
+        .chains
+        .iter()
+        .filter(|chain| {
+            matches!(
+                chain.grounds,
+                (TileKind::Hay, TileKind::Pasture) | (TileKind::Pasture, TileKind::Hay)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_lone_hay_tile_on_a_lake_shore_is_a_rounded_lobe_and_not_a_spike() {
+    // The six tiles of the second ring that touch two lake tiles each: laid
+    // out, each was a triangle with its point away from the water, and six of
+    // them round a lake were a star (the start maps' smaller peat lake).
+    let centre = hex_at(4, 4);
+    let around: Vec<Hex> = (0..6)
+        .map(|direction| centre.neighbour(direction).neighbour((direction + 1) % 6))
+        .collect();
+    let map = hay_by_a_lake(&around);
+    for seed in 1..=3 {
+        let layout = Layout::new(&map, seed);
+        let fences = hay_fences(&layout);
+        assert_eq!(fences.len(), 6, "seed {seed}");
+        for fence in fences {
+            assert!(is_laid_out(fence.grounds.0, fence.grounds.1));
+            assert_eq!(fence.drawn, None, "seed {seed}: laid out");
+            assert!(!fence.closed);
+            // Laid out, its two sides were straight for 30 m and more each.
+            let stretch = longest_straight_of_open(&fence.line);
+            assert!(
+                stretch <= LONGEST_PAIR_STRETCH,
+                "seed {seed}: a straight stretch of {stretch:.1} m"
+            );
+        }
+    }
+}
+
+/// `longest_straight` for a chain that is not a ring: no chord joins its ends.
+fn longest_straight_of_open(points: &[Point]) -> f64 {
+    let mut longest = 0.0_f64;
+    for first in 0..points.len() {
+        for last in first + 1..points.len() {
+            let straight = (first + 1..last).all(|between| {
+                points[between].distance_to_segment(points[first], points[last]) <= STRAIGHT
+            });
+            if !straight {
+                break;
+            }
+            longest = longest.max(points[first].distance(points[last]));
+        }
+    }
+    longest
+}
+
+#[test]
+fn a_ring_of_hay_round_a_lake_is_laid_out_where_it_meets_the_pasture() {
+    // All twelve tiles of the second ring: one patch of twelve tiles, and its
+    // outer side is a fence in straight stretches.
+    let centre = hex_at(4, 4);
+    let ring: Vec<Hex> = crate::hex::spiral(19)
+        .into_iter()
+        .skip(7)
+        .map(|offset| Hex::new(centre.q + offset.q, centre.r + offset.r))
+        .collect();
+    assert_eq!(ring.len(), 12);
+    let layout = Layout::new(&hay_by_a_lake(&ring), 1);
+    let fences = hay_fences(&layout);
+    assert_eq!(fences.len(), 1);
+    assert!(fences[0].drawn.is_some(), "grown");
 }
 
 #[test]

@@ -291,6 +291,10 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   the kind's `rise`: a tile at the water has sixths that are water and count as 0, so the hill of the shore tile of a
   sand strip is lower than 8 m times its factor. A smooth maximum of the dune and the hill was thought of and not
   built; it needs the hill as a surface of its own (the ground without the foredune), where this rule stays inside `land::height`.
+  The top of such a dune is level along the shore and was looked at again as a possible fault: two raised tiles side by side on
+  the ridge stand within 0.2 m of 13.5 m for 18 m along the shore, and across it the top is a shoulder (11.3 m to 12.3 m and back
+  over 21 m). It is left so. Two raised tiles are one ridge by the rule of the hills, and a crest that runs level along the shore is
+  what a foredune is.
   Swales are `relief * cos(2 pi (distance / spacing + wobble))` in the nearest open water's distance, a seeded wobble of
   the phase (80 m wavelength, 0.15 cycle) and of the depth (70 m, 25 percent), so the troughs are 15 to 25 m apart and
   0.2 m deep, faded in over the first 12 m from the shore and out over the last 40 percent of the reach, and killed by
@@ -454,7 +458,7 @@ way a line goes through a hex) and `ground` (the ground map per sixth; `sixths` 
 of sixths and the segments between them), `lines` (a plan of the raw straight polylines first, then
 the lines), `curve` and `warp`, `chains` (border chains: `chains.rs` finds them and decides which are grown and which
 laid out; `smooth`, `straight`, `obstacles` and `settle` in `chains/` make their points), `index` (one bucket
-grid of segments that the warp, the height and the chains' clearance checks all ask), `regions`, `ponds` (pools of pond hexes),
+grid of segments that the warp, the height and the chains' clearance checks all ask), `patches` (the connected sixths of one ground, which the chains ask for a patch's size and the regions take their outlines round), `regions`, `ponds` (pools of pond hexes),
 `creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lifts` (the raised and lowered tiles as plain data for the height:
 a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, line
 cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
@@ -489,6 +493,11 @@ strip nearest the dunes, as on the old dune sand of the Bollenstreek, and on a m
 the beach. Measured over the 120 test maps: every map has bulb fields, none beside the sea, sand, the wood belt or the marsh, and
 their neighbours are grass 3175 times against 331 for crop and orchard. And a wiel is given up on a map it would leave without a
 ditch (`dispatch.rs`): a wiel keeps the ditches one tile away, and on one 20x16 map that was the only ditch of the polder.
+
+And the hay round the peat lake is a closed ring at both sizes (`places::LAKE_SIZES`). Tiles lie at 1, 1.73, 2 and 2.65
+tile widths from a centre tile and a tile is in when it is nearer than the radius, so the smaller ring's radius of 2.0 took the six
+tiles at 1.73 and left out the six at exactly 2: six hay tiles that did not touch, each a field of its own, and round the lake a star.
+It is 2.1, twelve tiles. That changed start maps, so `START_VERSION` is 4 (3 was the bulb fields).
 
 `START_VERSION` (in `entry.rs`) is written into every share code. A test freezes the text of the start map of three (size, seed) pairs
 by an FNV-1a fingerprint; when it fails, the start rules changed what a seed makes, and `START_VERSION` has to be raised in the same change
@@ -698,11 +707,28 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   edge steps a tile every few rows, came out as a row of saw teeth 50 m long, because straight stretches
   follow the steps where smoothing turns them into a slope. So the edge of a wood, a carr, a heath or a
   bog grows whatever stands on it, and only a border with a field on both sides is laid out.
-  *Not a lone patch*: a laid-out ring that encloses fewer than three hexes (`islands::SMALLEST_LAID_OUT_ISLAND`,
-  counted as the ring's area over a hex's) is grown and not laid out. One crop tile in pasture was a
-  hexagon with the tile's own shape and six 17 m sides, which is a grid showing and not a field; a patch of
-  one or two tiles has no side long enough to be straight (one: 6 to 10 m, two: 8 to 16 m), and three
-  tiles in a row is the smallest block that is still laid out.
+  *Not round a small patch*: a border with a patch of fewer than three tiles on either side of it
+  (`chains::SMALLEST_LAID_OUT_PATCH`, counted in sixths by `layout/patches.rs`) is grown and not laid out where
+  it goes *round* the patch: where it is closed, or its straight stretches turn by more than a right angle from
+  the first to the last (`chains::ROUND`, `straight::turning`: left turns less right turns, so a zigzag counts
+  for nothing). One crop tile in pasture was a hexagon with the tile's own shape and six 17 m sides, which is a
+  grid showing and not a field; a patch of one or two tiles has no side long enough to be straight (one: 6 to
+  10 m, two: 8 to 16 m), and three tiles in a row is the smallest block that is still laid out. The first rule
+  was for closed rings only (the area a ring encloses, `islands.rs`, now gone), and it missed the same tile on
+  a shore: one hay tile against a lake has an open border from shore to shore, which was laid out as a triangle
+  with its point away from the water, and the six loose hay tiles round a start map's smaller peat lake made a
+  star. The second try grew every border of a small patch that had a corner at all, and that undid two good
+  fences on `lake-wood-heath.map` (a pasture tile below the lake with a 40 degree corner, a pair of pasture
+  tiles on the rim with one of 35): a border that runs *along* a small patch is a fence like any other, so the
+  test is how far it turns. A lone tile with three of its six sides on the water turns about 80 degrees and
+  stays two fences of 22 m.
+  A closed fence round such a patch also takes only 0.35 of the warp (`settle::FIELD_WOBBLE`). The corners of a
+  grown patch of two tiles were 31 to 57 degrees (the turn over 6 m) and no setting of the smoothing helped,
+  because it is not the smoothing: before the warp the ring's sharpest turn is 14 degrees, after it 31 to 57.
+  The warp moves a point by up to 3 m with a 12 m wavelength, which on a shore is wobble and on a ring of 150 m
+  is a corner every few metres. With a third of it the corners are 20 to 30 degrees (lone tile 20 to 24) and
+  the tests hold them to 35 and 30. Only a closed chain can take less: the ends of an open one are nodes that
+  other chains share, and they are where the whole warp puts them.
   *Grown* (`chains/smooth.rs`): the doors' spline is sampled every 3 m and replaced by `2G - GG`, G a
   Gaussian mean of sigma 30 m (about a tile), the filter that does not shrink a ring or round a
   corner's inside as a plain mean does; the move is capped at 11 m (a soft clamp, so nothing has a
@@ -758,7 +784,14 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   corner between two stretches moved to a door or a middle within 10 m of it; the smallest change
   that keeps the rule is taken, the end nodes stay, and it is checked as a whole. A field corner
   is what a real parcel has where a fence has to cross a ditch where the grid says. Only then the
-  doors (`Drawn::Doors`). The old step onto the stretch (`Drawn::Stepped`) is gone: after the
+  doors (`Drawn::Doors`). The corner is tried twice over: first against the other chains through their doors,
+  then, in rounds (`MOST_ROUNDS`), against the others as they are now. Two straight chains that leave one node
+  can each keep clear of the other's doors and still not of the other's straight stretch (start map 12 of
+  version 4: a hay field of four tiles in an L, whose long side was drawn as one chord across its own corner and
+  left the node 19 degrees from the fence next to it); the second check used to send both back to their doors.
+  Now a chain that breaks the rule there is tried with one corner that keeps it against the others as they are
+  *and* through their doors, and only a round that finds no corner sends what is left to its doors, which every
+  other chain was checked against. The old step onto the stretch (`Drawn::Stepped`) is gone: after the
   rule above nothing chose it (0 of about 1,460 chains over 73 maps), and what it drew was the hook. Over
   the same 33 maps now: 96 of 97 chains over 60 m straight, 1 with one corner (a 47 degree corner at
   the ditch crossing, legs of 37 m each), 0 door to door; counted by the doors' length, as the
@@ -780,11 +813,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   `a_shore_that_steps_down_one_row_every_two_tiles_becomes_a_slope`) but it is a slope, and no point of
   a grown chain moves by more than 11 m (just over a third of a tile). Known remains: the corner step does not
   see two stretches of exactly equal length; a chain that needs more than one corner to keep clear is on
-  the doors (none over 60 m in the maps measured); and the sharpest corner of a grown patch of two tiles
-  is 31 to 56 degrees: no setting of the closed ring's smoothing (the part of the length that is sigma,
-  0.05 to 0.18, or a plain mean at 1 to 1.6 sigma) brought all six seeds under 45 and the worst moved
-  between seeds from 31 to 75 degrees with no trend, so it is not how much is smoothed (the cause was
-  not found), and the test still allows 58.
+  the doors (none over 60 m in the maps measured).
 - **Trees keep off water by their crown, and everything a line draws is clipped to the map.** Before, a tree
   was kept 2.5 m from a water line's edge, a pond's outline or a pool by its trunk alone, so any crown over
   2.5 m reached over the water; a planted row was only kept off ground that is not land. Now a trunk keeps its
@@ -1280,7 +1309,18 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   (22 % before, 11 % now), and joints in the six corner directions (100 % before). The first swing, a bump in each
   straight hex, put the course through the centre (a wave with its zero at the middle of the hex), and a second
   swing in the same hex made the wave one hex long, which needs bends tighter than the creek is wide; a swing a
-  hex, alternating, wave two hexes long, is what stays smooth. A zigzag of left and right turns has its door
+  hex, alternating, wave two hexes long, is what stays smooth *for a trunk*. (7) *The side creeks were straight.*
+  A wave of two hexes is 59 m, which is 13 widths of a trunk and right for it (a meander is about 11 widths
+  long: Leopold and Wolman 1960 for rivers, and tidal channels keep such a ratio too, Marani and others 2002),
+  but 24 widths of a 2.5 m creek and 42 of a tip; and most side creeks are two or three hexes long, joint to
+  door to joint, with no hex between to swing in at all. Over the measured maps the tips were 1.09 times as
+  long as the way between their ends and the stretches between forks 1.08. Now a creek swings as often in a
+  hex as its width asks (`course::swings_in_a_hex`, `CreekRules::meander_per_width`, at most twice): the two
+  narrower widths swing twice, a quarter and three quarters of the way across, and once in the half hex between
+  a door and a joint at either end, by no more than 0.3 of that half's length (`END_SWING`). The bend that was
+  too tight for a trunk is not for them: a wave of 29 m swinging 5 m has a radius of 4.4 m, under one trunk
+  width and nearly two of a 2.5 m creek. Tips are 1.21 now and the stretches between forks 1.25 (1.24 and 1.30
+  as drawn); trunks are as they were. A zigzag of left and right turns has its door
   middles in one straight line, so swings must be chosen by that line and not by the hex directions. Only about a
   dozen trunks of the measured maps are over 60 m (the marshes are small), so the sinuosity mean rests on few.
 - **No `state.rs` and no `gpu.rs`.** The default layout has them for crates with runtime state and a

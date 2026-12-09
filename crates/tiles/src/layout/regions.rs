@@ -1,10 +1,6 @@
-//! Regions: connected sets of sixths of one ground, with their outlines.
-//!
-//! Two sixths are connected across a segment that is not a border: the next
-//! sixth of the same hex across a spoke, and a sixth of the neighbouring hex
-//! across a half-edge, when their grounds are the same. So the two sides of a
-//! line hex that have the same ground are one region, and the line is drawn on
-//! top as before.
+//! Regions: connected sets of sixths of one ground (`patches`), with their
+//! outlines. The two sides of a line hex that have the same ground are one
+//! region, and the line is drawn on top as before.
 //!
 //! An outline is one or more rings, each walked with the region on its left.
 //! The sides of the sixths in the region that border something else make up
@@ -23,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::layout::chains::Chain;
 use crate::layout::ground::{Ground, Grounds};
+use crate::layout::patches::Patches;
 use crate::layout::sixths::{Node, Segment, Side, Sixth};
 use crate::point::Point;
 
@@ -47,27 +44,7 @@ enum Item {
     Chain { index: usize, forward: bool },
 }
 
-pub(crate) fn build(grounds: &Grounds, chains: &[Chain]) -> Vec<Region> {
-    let sixths: Vec<(Sixth, Ground)> = grounds.sixths().collect();
-    let index_of: BTreeMap<Sixth, usize> = sixths
-        .iter()
-        .enumerate()
-        .map(|(index, (sixth, _))| (*sixth, index))
-        .collect();
-    let mut parent: Vec<usize> = (0..sixths.len()).collect();
-    for (index, (sixth, ground)) in sixths.iter().enumerate() {
-        for side in sixth.sides() {
-            let joined = index_of
-                .get(&side.across)
-                .filter(|other| sixths[**other].1 == *ground);
-            if let Some(other) = joined {
-                let (a, b) = (root(&mut parent, index), root(&mut parent, *other));
-                // The earlier sixth is the root, so a region is found at its first sixth.
-                parent[a.max(b)] = a.min(b);
-            }
-        }
-    }
-
+pub(crate) fn build(grounds: &Grounds, patches: &Patches, chains: &[Chain]) -> Vec<Region> {
     let by_segment: BTreeMap<Segment, (usize, Node)> = chains
         .iter()
         .enumerate()
@@ -78,31 +55,14 @@ pub(crate) fn build(grounds: &Grounds, chains: &[Chain]) -> Vec<Region> {
                 .map(move |(segment, from)| (*segment, (chain_index, *from)))
         })
         .collect();
-
-    let mut members: BTreeMap<usize, BTreeSet<Sixth>> = BTreeMap::new();
-    for (index, (sixth, _)) in sixths.iter().enumerate() {
-        let region = root(&mut parent, index);
-        members.entry(region).or_default().insert(*sixth);
-    }
-    members
-        .into_iter()
-        .map(|(first, sixths_of)| {
-            let ground = sixths[first].1;
-            Region {
-                ground,
-                sixth_count: sixths_of.len(),
-                rings: rings(&sixths_of, grounds, chains, &by_segment),
-            }
+    patches
+        .iter()
+        .map(|(ground, sixths_of)| Region {
+            ground,
+            sixth_count: sixths_of.len(),
+            rings: rings(sixths_of, grounds, chains, &by_segment),
         })
         .collect()
-}
-
-fn root(parent: &mut [usize], mut index: usize) -> usize {
-    while parent[index] != index {
-        parent[index] = parent[parent[index]];
-        index = parent[index];
-    }
-    index
 }
 
 /// The rings of a region: every side of its sixths whose other side is not in it.

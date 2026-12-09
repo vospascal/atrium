@@ -436,6 +436,54 @@ fn a_wiel_is_one_pond_right_behind_a_river_dike_on_the_land_side() {
 }
 
 #[test]
+fn the_hay_round_a_peat_lake_is_a_closed_ring_of_tiles_that_touch() {
+    // At the smaller size the ring was six tiles that did not touch each other, and each was
+    // drawn as a field of its own: a star of six spikes round the lake.
+    let (mut lakes, mut small) = (0, 0);
+    for (columns, rows) in SIZES {
+        let start = start(columns, rows);
+        for seed in 1..=SEEDS {
+            let Built { plan, .. } = build(&start, seed);
+            for place in &plan.places {
+                let Place::PeatLake { centre, lake, ring } = place else {
+                    continue;
+                };
+                lakes += 1;
+                let middle = plan.frame.site(*centre);
+                let around: BTreeSet<Hex> = plan
+                    .frame
+                    .hexes()
+                    .into_iter()
+                    .filter(|hex| {
+                        let away = plan.frame.site(*hex).distance(middle);
+                        away >= *lake && away < *ring
+                    })
+                    .collect();
+                small += usize::from(around.len() == 12);
+                assert!(
+                    around.len() >= 12,
+                    "{columns}x{rows} seed {seed}: a ring of {} tiles",
+                    around.len()
+                );
+                for hex in &around {
+                    let beside = hex
+                        .neighbours()
+                        .into_iter()
+                        .filter(|neighbour| around.contains(neighbour))
+                        .count();
+                    assert!(
+                        beside >= 2,
+                        "{columns}x{rows} seed {seed}: the ring tile {hex:?} touches {beside} others"
+                    );
+                }
+            }
+        }
+    }
+    assert!(lakes >= 60, "{lakes} peat lakes");
+    assert!(small >= 5, "{small} of the smaller size");
+}
+
+#[test]
 fn no_ditch_canal_or_stream_tile_touches_the_wiel() {
     let mut seen = 0;
     for (columns, rows) in SIZES {
@@ -857,10 +905,10 @@ fn the_start_maps_are_what_the_share_codes_were_made_from() {
     // start rules and MUST ALSO RAISE `START_VERSION` in `start/entry.rs`, so that those codes
     // are refused ("made by an older version of the start maps") instead of misread. Never bless a
     // fingerprint alone.
-    assert_eq!(START_VERSION, 3);
+    assert_eq!(START_VERSION, 4);
     for (columns, rows, seed, wanted) in [
         (20, 16, 1, 0xf4f5_2c38_349f_ff3d),
-        (30, 26, 7, 0x75f3_53df_2aff_3067),
+        (30, 26, 7, 0xd92f_7696_b518_b0cd),
         (44, 36, 3, 0xe4de_2d6b_6a4b_89a4),
     ] {
         let text = TileMap::started(&start(columns, rows), seed).to_string();

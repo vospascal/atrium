@@ -42,7 +42,11 @@ pub(super) const STREAM_KEEP: f64 = -0.5;
 const BEHIND_DIKE: f64 = SETBACK + 1.0;
 
 /// The peat lake and its ring: the two sizes it is tried at, `(lake, ring)` radii in tile units.
-const LAKE_SIZES: [(f64, f64); 2] = [(1.7, 2.7), (1.2, 2.0)];
+/// Tiles lie at 1, 1.73, 2, 2.65 and 3 from a centre tile, and a tile is in when it is nearer
+/// than the radius: both lakes are the seven tiles within 1, the larger ring the 24 tiles out to
+/// 2.65 and the smaller the twelve out to 2. The smaller ring was 2.0, which left out the six
+/// tiles at exactly 2: its hay was six tiles that did not touch, each drawn as its own field.
+const LAKE_SIZES: [(f64, f64); 2] = [(1.7, 2.7), (1.2, 2.1)];
 /// The orchard: a flower of seven tiles, and where that fits in neither polder three tiles that
 /// touch each other. The radius of the disc each keeps clear, in tile units.
 const ORCHARD_FLOWER_RADIUS: f64 = 1.5;

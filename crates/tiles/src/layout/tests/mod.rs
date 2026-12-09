@@ -71,7 +71,8 @@ fn warp_of(map: &TileMap, seed: u64) -> Warp {
     let links = links::Links::new(map, seed);
     let grounds = ground::Grounds::new(map, &links);
     let mut held = crate::layout::lines::Plan::new(&grounds, &links).held_segments();
-    held.extend(chains::Plan::new(&grounds, &links).held_segments());
+    let patches = crate::layout::patches::Patches::new(&grounds);
+    held.extend(chains::Plan::new(&grounds, &patches, &links).held_segments());
     Warp::new(map, seed, &held)
 }
 

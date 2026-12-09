@@ -1090,3 +1090,35 @@ fn a_trunk_over_sixty_metres_is_on_average_between_1_15_and_1_8_times_as_long_as
         trunks.len()
     );
 }
+
+#[test]
+fn the_side_creeks_over_thirty_metres_are_on_average_over_1_15_times_as_long_as_the_way_between_their_ends(
+) {
+    // A side creek is often two or three hexes long, and was the joint, the doors and the other
+    // joint with nothing between: 1.09 for the tips and 1.08 for the stretches between forks.
+    let creeks = measured_creeks();
+    let mut found = 0;
+    for creek_width in [
+        rules(TileKind::Marsh).creeks.unwrap().tip_width,
+        rules(TileKind::Marsh).creeks.unwrap().reach_width,
+    ] {
+        let (mut along, mut straight, mut drawn) = (0.0, 0.0, 0.0);
+        for creek in creeks
+            .iter()
+            .filter(|creek| creek.width == creek_width && length_of(&creek.course) > 30.0)
+        {
+            found += 1;
+            along += length_of(&creek.course);
+            drawn += length_of(&creek.drawn);
+            straight += creek.course[0].distance(creek.course[creek.course.len() - 1]);
+        }
+        assert!(
+            along / straight >= 1.15 && drawn / straight >= 1.15,
+            "creeks {creek_width} m wide: {:.3} as the rule lays them, {:.3} as drawn",
+            along / straight,
+            drawn / straight
+        );
+        assert!(along / straight <= 1.8, "{:.3}", along / straight);
+    }
+    assert!(found >= 60, "{found} side creeks over 30 m");
+}
