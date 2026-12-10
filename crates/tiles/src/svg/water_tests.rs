@@ -235,12 +235,16 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // depth tint, five bank strokes, two depth contours, two reed strokes and the pond. And once
     // more when the sea got the bed of a sandy coast (`kinds/sea.rs`; it was 0xce21_147c_9e97_4c3b,
     // and the whole drawing 4_245_532 bytes, now 1_857 longer): the sea's depth tint and depth contours,
-    // which are many more and farther apart over a long gentle bed.
+    // which are many more and farther apart over a long gentle bed. And once more when a wide mouth
+    // got its sandbanks (`layout/bars`; it was 0xfad1_21a6_88a4_c4b0, and the whole drawing
+    // 4_247_389 bytes, now 40_623 longer): this river's mouth is 143 m wide and has two, one behind the other, each drawn as
+    // a fill and a beach edge, with the depth tint and the contours round it that the shallows make. The
+    // map's drawing without its legend differs in 12 of its 6173 lines and has eight more.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0xfad1_21a6_88a4_c4b0);
+    assert_eq!(hash_of_texts(&pieces), 0x32ca_b678_f0d6_0702);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
-    assert_eq!(whole.len(), 4_247_389);
+    assert_eq!(whole.len(), 4_288_012);
 }
 
 #[test]
@@ -288,9 +292,10 @@ fn the_depth_is_nothing_on_land_and_outside_the_map_and_minus_the_height_in_the_
 
 #[test]
 fn the_depth_of_a_piece_runs_on_through_the_mouth_of_the_river_and_is_no_bar() {
-    // Within 10 m of the border between the river's lake and the sea, and 50 m or more from land,
-    // the water is at least as deep as the shallower bed is 50 m from land: the sea's 1 in 50 is
-    // 1.0 m there, the lake's is 1.5 m. It was nothing on the border.
+    // Within 10 m of the border between the river's lake and the sea, and 30 m or more from land
+    // (the sandbanks of a wide mouth are land, and 30 m is as near as they come to the middle of it),
+    // the water is at least 0.9 m deep: the sea's bed 30 m from land is 0.6 m (1 in 50), the lake's
+    // is 1.5 m, and the two are mixed across 30 m. It was nothing on the border.
     let layout = start();
     let pieces = layout.pieces();
     let open = |ground: TileKind| matches!(rules(ground).role, Role::OpenWater(_));
@@ -312,7 +317,7 @@ fn the_depth_of_a_piece_runs_on_through_the_mouth_of_the_river_and_is_no_bar() {
         if !on_the_border
             || land
                 .iter()
-                .any(|chain| point.distance_to_line(&chain.line, chain.closed) < 50.0)
+                .any(|chain| point.distance_to_line(&chain.line, chain.closed) < 30.0)
         {
             continue;
         }
@@ -321,7 +326,7 @@ fn the_depth_of_a_piece_runs_on_through_the_mouth_of_the_river_and_is_no_bar() {
     }
     assert!(counted > 500, "{counted}");
     assert!(
-        shallowest > 0.95,
+        shallowest > 0.9,
         "{shallowest} m at the shallowest of {counted}"
     );
 }

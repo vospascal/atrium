@@ -19,8 +19,11 @@
 //! 6. `ponds`, the streams, ditches, canals, dikes and willow lanes (`lines`), and `creeks`:
 //!    the tidal creeks a marsh grows;
 //! 7. `path`: the walking path, its gates and bridges;
-//! 8. `scatter`: pools, trees and reeds.
+//! 8. `bars`: the sandbanks of a mouth that is wide for its depth, made islands in the lake's
+//!    region before the height is taken;
+//! 9. `scatter`: pools, trees and reeds.
 
+mod bars;
 mod chains;
 mod creeks;
 mod curve;
@@ -49,6 +52,7 @@ use crate::lift::Lift;
 use crate::point::Point;
 
 pub(crate) use chains::Chain;
+use height::Rises;
 pub(crate) use height::{Contour, Relief, Samples, Surface, DEPTH_CAP};
 pub(crate) use lakes::Lakes;
 pub(crate) use lines::{Flow, Line, Origin};
@@ -130,14 +134,27 @@ impl Layout {
         let mut lines = plan.into_lines(&warp);
         let ponds = ponds::build(&grounds, &warp);
         lines.extend(creeks::build(&grounds, &warp, seed));
-        let chains = borders.build(&lines, &ponds, bounds, &warp);
-        let regions = regions::build(&grounds, &patches, &chains);
+        let mut chains = borders.build(&lines, &ponds, bounds, &warp);
+        let mut regions = regions::build(&grounds, &patches, &chains);
         let hex_list: Vec<Hex> = map.hexes().map(|(hex, _)| hex).collect();
         flow::decide(&mut lines, &regions, &chains, &ponds, &hex_list, seed);
         let path = path::build(&grounds, &links, &lines, &chains, &warp, seed);
 
+        // The sandbanks of a wide mouth come last: the flow of the lines and the path are decided
+        // as if they were not there, as they are in the water where neither goes.
+        let bars = bars::build(&regions, &chains, &lines, seed);
+        bars::attach(&bars, &mut regions, &mut chains);
+
         let hills = lifts::build(map, &grounds, seed);
-        let surface = Surface::new(&regions, &chains, &lines, &ponds, bounds, seed, hills);
+        let surface = Surface::new(
+            &regions,
+            &chains,
+            &lines,
+            &ponds,
+            bounds,
+            seed,
+            Rises { hills, bars },
+        );
         let lakes = Lakes::new(&regions, &lines, &surface, &hex_list, seed);
         let scattered = scatter::build(&scatter::World {
             regions: &regions,

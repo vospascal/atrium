@@ -21,12 +21,25 @@ fn mouths(layout: &Layout) -> Vec<&Chain> {
         .collect()
 }
 
-/// The distance from `point` to the nearest shore of land.
+/// The distance from `point` to the nearest shore of land, a sandbank in the water (`layout/bars`)
+/// counted as land.
 fn land_distance(layout: &Layout, point: Point) -> f64 {
     layout
         .chains
         .iter()
         .filter(|chain| is_open(chain.grounds.0) != is_open(chain.grounds.1))
+        .map(|chain| point.distance_to_line(&chain.line, chain.closed))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The distance from `point` to the nearest shore of the land, the sandbanks left out: a bank
+/// is made by `layout/bars` and has no segments, as a chain grown from the map's hexes has.
+fn shore_distance(layout: &Layout, point: Point) -> f64 {
+    layout
+        .chains
+        .iter()
+        .filter(|chain| is_open(chain.grounds.0) != is_open(chain.grounds.1))
+        .filter(|chain| !chain.segments.is_empty())
         .map(|chain| point.distance_to_line(&chain.line, chain.closed))
         .fold(f64::INFINITY, f64::min)
 }
@@ -44,7 +57,7 @@ fn middle(layout: &Layout, chain: &Chain) -> (Point, Point) {
         let steps = (length / 1.0).ceil().max(1.0) as usize;
         for step in 0..=steps {
             let point = pair[0] + (pair[1] - pair[0]) * (step as f64 / steps as f64);
-            let from = land_distance(layout, point);
+            let from = shore_distance(layout, point);
             if from > best.0 {
                 best = (from, point);
             }
@@ -97,10 +110,9 @@ fn along_the_middle_of_a_mouth_the_depth_runs_on_from_the_river_to_the_sea_and_n
         seeds += 1;
         let chain = mouths(layout)[0];
         let (centre, into) = middle(layout, chain);
-        // What each bed is where the channel is farthest from land: the least of the two is what
-        // the depth along the middle must not drop below.
-        let from_land = land_distance(layout, centre);
-        let floor = lake.depth_at(from_land).min(sea.depth_at(from_land));
+        // What each bed is where the channel is farthest from the shore: the least of the two.
+        let from_shore = shore_distance(layout, centre);
+        let floor = lake.depth_at(from_shore).min(sea.depth_at(from_shore));
         assert!(
             floor > 1.2,
             "seed {seed}: a mouth wide enough to be a river's: {floor}"
@@ -111,14 +123,27 @@ fn along_the_middle_of_a_mouth_the_depth_runs_on_from_the_river_to_the_sea_and_n
         for step in 0..=120 {
             let offset = f64::from(step) - 60.0;
             let point = centre + into * offset;
+            // A sandbank in the middle is dry, and the water round it is as shallow as the beds are
+            // at its distance from the bank: the least of the two beds there is the floor.
+            if layout
+                .surface
+                .height(point)
+                .is_some_and(|height| height >= 0.0)
+            {
+                previous = None;
+                continue;
+            }
             let here = depth(layout, point);
+            let near = land_distance(layout, point);
+            let floor_here = lake.depth_at(near).min(sea.depth_at(near)).min(floor);
             assert!(
-                here >= floor - 0.05,
-                "seed {seed}: {here} at {offset} m, the beds are {floor} at the middle"
+                here >= floor_here - 0.05,
+                "seed {seed}: {here} at {offset} m, the beds are {floor_here} there"
             );
             // No step either way: a metre on, the depth has moved by less than the beds' steepest
             // slope allows (the sea is the shallower bed here, so it rises towards the river).
-            if let Some(last) = previous {
+            // Not within 8 m of a sandbank's shore, where the bed falls away at its own slope.
+            if let Some(last) = previous.filter(|_| near >= 8.0) {
                 assert!(
                     (here - last).abs() < 0.1,
                     "seed {seed}: {last} then {here} at {offset} m"
@@ -175,8 +200,10 @@ fn across_the_border_of_a_mouth_the_water_is_shallow_at_both_banks_and_deep_in_t
                 end_depth(end)
             );
         }
+        // Deep in the middle, as deep as the sandbanks a way up the water leave it: they count as
+        // land, and the sea's bed is the shallower.
         assert!(
-            depth(layout, centre) > 1.3,
+            depth(layout, centre) > 0.8,
             "seed {seed}: {}",
             depth(layout, centre)
         );

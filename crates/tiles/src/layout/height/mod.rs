@@ -48,6 +48,7 @@ mod swales;
 mod water;
 
 use crate::kinds::{rules, LineFamily, Role, Swales, TileKind};
+use crate::layout::bars::Bar;
 use crate::layout::chains::Chain;
 use crate::layout::index::{segments_of, SegmentIndex};
 use crate::layout::lines::Line;
@@ -145,6 +146,13 @@ struct Pond {
     depth: f64,
 }
 
+/// What rises out of the ground or the water of its own accord, and not from a border or a line:
+/// the hills the lifted tiles make, and the sandbanks of a wide mouth.
+pub(crate) struct Rises {
+    pub(crate) hills: Hills,
+    pub(crate) bars: Vec<Bar>,
+}
+
 /// The height of every point of a map, and how deep a point is inside its patch.
 #[derive(Debug)]
 pub(crate) struct Surface {
@@ -156,6 +164,8 @@ pub(crate) struct Surface {
     /// Where a line of water runs into open water or a pond.
     arrivals: Vec<arrivals::Arrival>,
     hills: Hills,
+    /// The sandbanks of a mouth: sand above the water, which have their own height.
+    bars: Vec<Bar>,
     seed: u64,
 }
 
@@ -167,8 +177,9 @@ impl Surface {
         ponds: &[Pool],
         bounds: (Point, Point),
         seed: u64,
-        hills: Hills,
+        rises: Rises,
     ) -> Surface {
+        let Rises { hills, bars } = rises;
         let ponds: Vec<Pond> = ponds
             .iter()
             .filter_map(|pool| match rules(pool.source).role {
@@ -309,6 +320,7 @@ impl Surface {
             ponds,
             arrivals,
             hills,
+            bars,
             seed,
         }
     }
@@ -321,6 +333,9 @@ impl Surface {
     /// The height at `point` in metres above the water, or `None` outside the map.
     pub(crate) fn height(&self, point: Point) -> Option<f64> {
         let ground = self.ground(point)?;
+        if let Some(sand) = self.bars.iter().find_map(|bar| bar.height(point)) {
+            return Some(sand);
+        }
         let bare = match rules(ground).role {
             Role::Ground(land) => land::height(self, point, ground, land),
             Role::OpenWater(bed) => bed::height(self, point, ground, bed),

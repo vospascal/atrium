@@ -1798,6 +1798,66 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     its end. The canal's depth is held to its bank from the land, so a wide canal into a shallow lake runs out of
     bank before its stretch is over. The picture still shows the canal's deeper tongue in the river (2.0 against 1.5)
     as a darker patch: it is the depth running on, and if it is not wanted the way to lose it is a shorter stretch.
+- **A wide mouth has sandbanks, and the number is the river's own rule, not a width picked by eye (2026-12-10).** The
+  owner's picture of a river mouth (`docs/sketches/river-mouth-tiles.png`, "Tidal sandbanks") has two or three long bars
+  in the mouth, drawn out along the current, with a deeper channel between and pale shallows round each. "If it's wide
+  it might have a sandbank, if not just a normal mouth": so the layout decides them itself (`layout/bars`), from the
+  mouth's shape and the seed, with no hand placing and no new kind of tile.
+  - *When, and how many* (`layout/bars/rule.rs`). The bar-mode predictor of Crosato and Mosselman (2009, Water
+    Resources Research 45, W03424, equation 18, read in the paper's own text): `m = (B/h) / pi * sqrt((b - 3) * f(theta)
+    * Cf)`, with `b = 4` for a sand-bed river, `f(theta) = 1.7 sqrt(theta)`, `Cf = g / C^2` and `theta = h i / (Delta
+    D50)` (the Chezy equation gives the speed, so the mode depends on width and depth only). The mode is the number of
+    half bars across: 1 is alternate bars, 2 central bars, 3 two across (their table 1), a river of mode 1.5 or less
+    meanders and one of 2.5 or more braids, and their data put braiding at a width-to-depth ratio of about 50. A mouth
+    below 1.5 has no bar. The count is `floor((m + 1) / 2 + 0.5)`, none below 1.5, at most 3. **Not in the paper and
+    chosen here: C = 40 m^0.5/s, D50 = 0.25 mm, relative density 1.65, a slope of 1 in 10 000.** They are a lowland
+    sand-bed river's (the paper's table has slopes from 1.1 in 10 000 up, Chezy 20 to 70), and a river at its mouth is
+    flatter, so they err towards fewer bars. With them `m = (B/h) / 39.6` at 1.5 m deep, and the mouth's depth `h` is the
+    mean of the lake's bed across the mouth (about 1.4 m on the start maps). The paper's own warning: it is good up
+    to a ratio of about 100 and worse above it, being linear, which is why the count stops at three. **The game's
+    flow speed is not used**: it is a scaled-down picture of a river, and bankfull speed from the slope is what
+    the predictor is about. Numbers: 40 m wide is none, 85 m none, 95 m one (at 1.5 m deep), 130 m two, 240 m three.
+    The start maps' mouths are 95 to 175 m wide: 32 of the 36 (20x16, 30x26, 44x36, seeds 1 to 12) get two by the
+    rule, four of the 20x16 ones (under 100 m) get one.
+  - *Where and what shape.* Wholly in the lake's water above the mouth, never out in the sea: the downstream tip is 14 m or
+    more from the border, the nose a bar's length farther up. The flow is the way the lake's water lies about the mouth
+    (the middle of the lake's water within 160 m, kept within 55 degrees of straight through the border), because the
+    water above a mouth is often a funnel that lies slantwise to it. The room is the stretch across the flow that is
+    water at 20, 40, 60 and 80 m above the mouth; the bars share it, `n` bars and `n + 1` channels of the same width.
+    A bar is **7 times as long as wide at most** (the tidal bars of the numerical models of Zhang et al. 2022, Frontiers
+    in Earth Science, table 1, are 4.6 to 9.9 times; **the field range of Leuven et al. 2016 was not read**), rounded at
+    the upstream nose, widest a quarter of the way down, drawn out to a point downstream (`shape.rs`), with a sideways bend
+    of up to a quarter of a channel. One that does not fit is made slimmer and shorter, never less than 3.5 times as long
+    as it is wide; when it still does not fit it is tried 0.6 and then 1.2 of its lengths farther up the water, behind
+    where it would be (alternate bars lie one behind another, and a funnel has room up its length where it has none
+    across), and then **left out**. Three of the 36 start maps get fewer bars than the rule (20x16 seeds 11 and 12,
+    30x26 seed 10: one for two). It keeps **8 m of water** (`MIN_CHANNEL`) from every shore, other bar and line of
+    water, a creek that runs into the mouth included.
+  - *What a bar is.* An island: a region of sand, a hole of the same outline in the lake's region and a closed chain with a
+    beach on it (`attach`), added after the path and before the height. So the depth (the distance to land: the shallows
+    come free: the lake's bed, 1 in 5 down to 1.5 m), the lake's flow (a wall: the same discharge goes round it, through the
+    channels, which are faster), the drawing (sand with the beach's own fill and edge, no reeds, no trees) and the
+    pieces' fingerprint all follow without a line of their own. Only the height is the bar's (`Bar::height`): 0 at its
+    shore, rising to **0.3 m** over 4 m with a smoothstep, no dune (a beach's foredune lift is only on the sea's shore).
+    A bar is dry in `Water` (no kind, no depth) and in the height.
+  - *What a near edit does.* The bars follow the mouth chain, the shores about it and the lake's shape: they come from
+    those and the seed, with the random numbers keyed on the mouth's place to 100 m. An edit of a tile far from the
+    mouth leaves them where they are (a test paints two far corners and compares the rings); an edit that moves the mouth's
+    chain or the banks within about 160 m of it moves or drops them, as it moves the beach.
+  - *What it cost to learn.* (1) A row of bars as wide as the mouth did not fit: the river above the mouth is a funnel,
+    50 to 100 m wide where the mouth is 130 to 170, so the first version laid fewer than the rule on most start maps; the room is measured above the mouth now, and a bar that finds none
+    abreast goes behind its neighbour (that took 17 of 36 short of the rule down to 3). (2) A bar straight along the mouth's normal
+    ran into a bank on a funnel that lies at 45 degrees; the flow is read from the water's own shape. (3) Counting a bar
+    as land makes the sea beyond its tip shallow too, as the sea's bed is the distance to land, so the middle of the
+    mouth can be 0.8 to 1.1 m deep and not the 1.4 it was: the mouth tests that read the depth along the middle (`layout/tests/
+    mouth.rs`) now skip the dry sand and ask for the beds' floor at the distance to the bar. (4) The flow field reads
+    through a bilinear grid of 4 m cells, so right at a bar's shore the velocity is not zero: the test that nothing
+    flows through sand asks 5 m in from the shore.
+  - *Known gaps.* The bars are a row across the mouth and not a braided pattern (no bar behind a bar, no channels that split
+    and join); one bar where the rule says two is the funnel's fault, not a better rule; the 7 to 1 length is the models'
+    and not read off a river; the sea beyond the tip is as shallow as the beach profile says at that distance, which is
+    shallower than a river's real mouth bar and its channel; no tide turns the water; a mouth that is a river round a
+    spit (several mouth chains) gets bars at each in turn, none of the maps has one.
 - **A creek has one mouth and one width per line, so the tree is cut where it forks.** The first version made every
   hex of the shore a mouth and walked the whole marsh by breadth-first search: a comb of parallel stubs, each a
   few tiles long, with no creek winding and none joining another. The rule now: 1 mouth per 4.5 shore tiles
