@@ -34,15 +34,15 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 | 1 | MCP server for the map app (commands, control channel, snapshot key `P`) | done, 8952a98 |
 | 2 | Generator: no bank where water meets water (canal into river, and every other join) | done, see `git log` ("where water meets water there is no bank") |
 | 3 | Debug views of what a shader is given (depth, flow, kind of water) | done, e71d7ca (key `D`, `--debug`, `world {"debug":…}`) |
-| 4 | Look settings in a live file, so a look is tuned in the bench without a build | running |
+| 4 | Look settings in a live file, so a look is tuned in the bench without a build | done, d15ef17 (`crates/map-app/src/water.look`, 39 numbers; `world {"look": {…}}`) |
 | 5 | Fast tests apart from slow picture checks | done, e71d7ca (`cargo test -p atrium-map` 2 s; `-- --include-ignored` before a commit) |
 | 6 | Commit the work so far | done: 2dc8d9b (tiles), 8952a98 (map-app), 0533c45 (rule, queue, skill) |
-| 7 | Shader: no colour step where a canal meets the river | running |
-| 8 | The surf look: wavy lines and lace instead of straight bars | |
-| 9 | A real beach in the generator (gentler and deeper than 1:13 to 2.5 m) | running (the bench showed several rows of surf on a faked 1:50 beach against one or two on 1:13) |
-| 10 | Sandbanks in a wide river mouth | |
-| 11 | Depth of field: modes to switch, depending on zoom, a soft fade | |
-| 12 | HBAO, mild, with its own key | |
+| 7 | Shader: no colour step where a canal meets the river | done, d15ef17 (a test walks every join on the start map) |
+| 8 | The surf look: wavy lines and lace instead of straight bars | done, 7637e5e (two rounds of taste in `water.look`): thin lines with gaps and a lace edge; see "The surf on the real beach" below |
+| 9 | A real beach in the generator (gentler and deeper than 1:13 to 2.5 m) | done, 37dbb88 (generator: 1 in 50 to 1.5 m, then 1 in 100 to 2.5 m) and 7637e5e (app: the surf's phase from the depth alone) |
+| 10 | Sandbanks in a wide river mouth | done, 4cc80bc (generator: bars by the Crosato and Mosselman 2009 predictor, two on the 30x26 start maps) and ee91686 (bench scenario `sandbanks-tiles`) |
+| 11 | Depth of field: modes to switch, depending on zoom, a soft fade | running |
+| 12 | HBAO, mild, with its own key | running |
 
 After 12, not started without a word from Pascal: the next shaders (ground, trees).
 
@@ -79,5 +79,16 @@ Filled in as steps finish: what to look at, where, and what I was unsure about.
   share, wetness, fill. `kind` and `fill` are approximate (the water's texture has four channels
   and no kind); `probe` gives them exactly per point. The `D` and `P` keys were never pressed by
   hand.
-- **The surf (bench, `sea-faked-1-50-beach-*`).** Rows come from the physics now, but they are
-  straight bars with blocky foam, far from the sketch. Step 8 continues it.
+- **The surf on the real beach (steps 8 and 9).** `sea-bay-tiles-4ms` and `-8ms` (real tiles, a curved
+  shore and a corner between two coasts) and `--picture p.png --size 1440x900 --view 60,-180,260 --tilt 50
+  --turn 90 --wind 8,225` for the start map's west coast. Several thin foam lines follow the shore round the
+  corner and are continuous across chunk edges; at 12 m/s the whole 2.5 m shelf breaks and still reads as rows.
+  Not like the sketch: its lines are slantwise with more lace, ours are parallel to the shore; the rows have a
+  sharp corner where two coasts meet, and the map's own edge still has a thin foam line. Only stills were judged.
+  The debug views `shoreward`, `slope`, `phase` and `near` (key `D`) show what the surf is made from.
+- **The sandbanks (step 10).** Bench `sandbanks-tiles`, and the start map's mouth:
+  `--view 300,-400,330 --tilt 50`. Two bars, the water runs round them (`D` to the flow view).
+  Chosen, not measured: the sand's grain (0.25 mm), the river's roughness and a bed slope of 1 in
+  10,000 in the predictor; a bar 7 times as long as wide (from a modelling paper). The fastest
+  water between the bars is 1.8 m/s on some seeds, which is high. In a small scenario the bars
+  run the whole length of the river.
