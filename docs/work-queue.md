@@ -171,7 +171,8 @@ a little (all goldens), and the wait was not there. Layout and cutting of the wh
 edit at 70x70, and the changed chunks 0.06 s (the usual tile) to 0.9 s (the worst).
 
 So the whole-map work was made faster instead, with the same output (`made` is the same at all six sizes):
-the sheet's shading and height lines are written on every core, and the hills are asked through a table per
+the sheet's shading and height lines are written on every core (round 5 took that out again: the text is
+no longer made on the sheet at all), and the hills are asked through a table per
 tile. The generator: 70x70 1.8 s to 1.2 s, a hundred thousand tiles 42 s to 32 s; the sheet alone 470 to
 120 ms at 70x70 and 9.3 to 3.4 s at a hundred thousand. Memory is 5 % up at the largest (9.4 GB). The app,
 the same middle tile and command as above:
@@ -212,12 +213,27 @@ What a usual edit at 70x70 is made of now (0.92 s): the layout 400 ms (borders 1
 sheet 110, notes 115, shading 80, the heights 74 (of which the height lines traced whole 48), each piece's
 heights 62, the pieces written 31, and the changed chunks 59. It keeps about 30 MB more at 70x70.
 
-The order from here, each a small round with its number before and after: (4, the rest) the same numbers
-per cell can say which pieces' shading, heights, notes and sheet text are unchanged, and the layout's own
-steps (borders, pools) are whole still; the four carriers are bounded when they are what is left. (5) memory: what the generator holds
-per tile (the 1 m samples first), and in the app hold and draw by distance: chunks near the camera, trees
-with a level of detail, the far view from one texel per tile; (6) lift the 5000 hexes and make the shelter
-map in tiles.
+**Round 5, the generator's memory, done (not committed): 0.55 to 0.34 GB at 70x70 and 9.4 to 5.6 GB at a
+hundred thousand tiles, the same pieces.** A measurement first (`ATRIUM_TILES_MEMORY=1` before the steps'
+test: what every step leaves held, the most while it runs, and what the system has after it), then the six
+things it showed, each the drawing or the heights held more than once: the shading's strips kept until the
+pieces were cut, the text of every part of the sheet beside its points, the heights as sampled and again
+grown past the rim, a table per crossing while the height lines are joined, a strip as points with a height
+and again as the sheet's part, and the water's tints on two sheets. In `crates/tiles/README.md`, "Where the
+memory goes". The time is a little less (30.9 s at a hundred thousand tiles, 1.15 s at 70x70).
+
+The app was measured once, not worked on: a first load at 70x70 has 2.5 GB (`vmmap`): 1.3 GB of the
+graphics card's (the chunks' pictures with their five levels are about 390 MB of it, the water's pictures and
+fields 115, the meshes 114, the trees 92; half is not accounted for yet), 0.8 GB of the program's own (the
+pieces 130), 0.4 GB other. That is half a megabyte a tile, so the app and not the generator is what a bigger
+map runs out of.
+
+The order from here, each a small round with its number before and after: (5, the app) say what holds the
+2.5 GB, by holder, in `--timings`, then hold and draw by distance: chunks near the camera, trees with a
+level of detail, the far view from one texel per tile. (4, the rest) the same numbers per cell can say which
+pieces' shading, heights, notes and sheet text are unchanged, and the layout's own steps (borders, pools) are
+whole still; the four carriers are bounded when they are what is left. (6) lift the 5000 hexes and make the
+shelter map in tiles.
 
 ## Parked
 
