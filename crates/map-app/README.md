@@ -2,7 +2,7 @@
 
 A desktop app (macOS first) that shows the hex-tile landscape of `atrium-tiles` in a window, seen at an
 angle with real perspective over ground that really rises (the generator's heights, in metres, no
-exaggeration), and lets a person lay tiles on it by hand, starting from one tile if they like. It is the first two steps of `docs/map-creation-plan.md`: the blueprint in a window, and placing by
+exaggeration) and trees that stand on it, and lets a person lay tiles on it by hand, starting from one tile if they like. It is the first two steps of `docs/map-creation-plan.md`: the blueprint in a window, and placing by
 hand. No audio, no game engine, no UI toolkit: winit for the window, wgpu for the
 drawing, resvg to turn the generator's SVG into a picture. ("Blueprint" is the page's picture of the map,
 the generator's drawing as the window shows it; the session and the worker still say so.)
@@ -23,7 +23,8 @@ differs from that (it must not: 0 of 255 in 0 pixels); with a `--view` it also h
 before the edit and draws it again after, as the window's thread does. `--seams` (top view, `--tilt 0`)
 draws the frame twice, once from the chunks and once from the generator's whole drawing in one piece, and
 says how far they differ (the chunks' pixels, their gutters, the frame, and at a close view the detail),
-overall and within 2 px of a border. `--view` is the point looked at and the metres of ground across the
+overall and within 2 px of a border. It draws no trees and takes the crowns out of the whole drawing (see
+"Trees that stand"). `--view` is the point looked at and the metres of ground across the
 map area at that point; the window starts tilted 50 degrees, north up, with the whole map in view.
 
 ### Controls
@@ -61,6 +62,8 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `camera.rs` | the camera: perspective projection of the ground, the ray of a pixel, pan, zoom, turn, tilt, limits |
 | `sight.rs` | the part of the ground the screen sees, as a convex polygon (the hull of the screen's corners on the paper and on the highest ground); which chunks it touches |
 | `terrain.rs` | the ground: a mesh for each chunk from its `Heights`, the height at a point (the same triangles), the ray against the ground |
+| `trees.rs` | the trees: an instance for each, the shadows, the shapes every tree is an instance of, the light |
+| `land.rs` | what comes with a chunk: its heights and its trees |
 | `rim.rs` | which sides of which tiles are the map's rim: the one rule the walls are made from |
 | `walls.rs` | the soil walls along the rim: triangles from the rim and the terrain |
 | `gesture.rs` | what a press is: a click, a turn, a stroke, a pick or a grab |
@@ -137,15 +140,15 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   a time on one thread, so the events of one edit come in order; what is out of order is the chunks of a
   refresh, which land as they finish. There is no revision per chunk any more: the old rule (an older
   revision never replaces a newer) was for two threads drawing the same chunks.
-- **Perspective is the GPU's, through the clip-space `w`; there is no depth buffer** (`camera.rs`,
-  `scene.rs`). The CPU turns a ground corner into window pixels and multiplies the clip coordinates by its
-  depth in front of the camera (which is linear in east and north, the ground being flat), so the GPU
-  interpolates the picture's coordinates perspective-correctly and the chunks need no projection matrix of
-  their own. Every corner is worked out once per ground corner, so two chunks that share an edge share its
-  pixels to the bit and there is no crack. A chunk that crosses the near plane (0.5 m in front of the
-  camera) is clipped to it before it is cut into triangles: a corner behind the camera has no pixel. The
-  ground has no height yet: `camera::ground_height()` is the one place that says so (0), and the ray, the
-  projection and the sight all ask it.
+- **Perspective is the GPU's, through the clip-space `w`, in two ways** (`camera.rs`, `shader.wgsl`,
+  `scene.rs`). Things in window pixels (the palette, and the page in one piece for `--seams`) have their
+  clip position made on the CPU: a ground corner turned into window pixels and multiplied by its depth in
+  front of the camera, so the GPU interpolates a picture's coordinates perspective-correctly; every corner
+  is worked out once per ground corner, so two squares that share an edge share it to the bit and there is
+  no crack. Things in the world (the ground's meshes, walls, hexagons, spots and trees) go through the
+  camera's three rows (`Camera::view_rows`) in the vertex shader and a depth buffer (see "The ground rises").
+  A world triangle that crosses the near plane (0.5 m in front of the camera) is cut by the hardware's own
+  clip; a window-pixel square is clipped on the CPU first, because a corner behind the camera has no pixel.
 - **The field of view is 35 degrees, vertical, fixed.** Zoom is the distance (`focal / pixels per metre at
   the point looked at`), so the scale there is the old top view's scale and tilt 0, turn 0 is that view
   at the same metres across. 35 is narrow enough that a tilt of 70 degrees, the most, still puts the top of
@@ -275,6 +278,67 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   (a point h metres up, d metres from the camera, is scaled by d/(d-h) about the middle of the
   screen), and that is all it is: it is not an error.
 
+### Trees that stand (2026-12-10)
+
+The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app stands them on the ground.
+
+- **A tree is an instance of two shared shapes, and every proportion is the generator's.** One unit ball
+  (20 segments by 12 rings, 440 triangles) is every crown, scaled in the vertex shader to `radius` along
+  the ground and `crown_half_height` up and down, its middle `crown_middle` over the foot; one 6-sided
+  cylinder is every trunk, `trunk_radius` wide and `trunk_height` high. The app has no proportion of its
+  own: `TreeInstance::of` copies the methods of `StandingTree`, and a test holds the top of a crown to
+  `height()`. A chunk has one instance buffer (48 bytes a tree), made when the chunk arrives (the
+  fingerprint covers the trees, so a changed chunk comes again with new ones) and dropped with the chunk.
+  Opaque, depth-tested and depth-writing, 4 samples like the ground. 20x12 was chosen by looking at a close
+  picture: 12x7 showed its facets on a near crown, 16x10 still a little, and 24x14 cost 20 percent more frame
+  time than 16x10 at the whole-map view (10 against 8 ms) for nothing more that I could see.
+- **The foot is on the drawn ground.** Its height is `Terrain::height` at the foot, the same triangles as
+  the mesh and the pointer (0 where there are none). A trunk is a flat-based cylinder, so on a slope its downhill
+  edge would hang over the ground by `trunk_radius x slope`; the trunk goes down under the foot by exactly
+  that (`trunk_sink`, the ground's slope from the heights half a metre either side; the steepest tree on
+  the 30x26 map stands on a slope of about 0.8). That is the one thing here that is not copied from a method of the tree,
+  and it is the ground's, not a proportion.
+- **The look is the drawing's, made to stand.** Flat colour with at most three tones with hard edges: the
+  crown's colour; that mixed with 16 percent white on the side towards the light; that darkened to 0.7 on
+  the underside (normal below -0.15 high, my own threshold: the drawing has none). The light is where the
+  drawing's lit patch is (0.3 of a radius to the north-west, which on a ball is a normal leaning 25 degrees
+  towards the north-west, and a patch 0.55 of a radius wide, a cap 33 degrees across), so from above a
+  crown is a disc with a lighter patch up-left, as the tilted drawing had. The line round it is the same
+  ball pushed out 0.25 m along its normals and drawn with its inside showing (front faces culled), so only
+  its rim shows round the crown, which hides the rest; it is the generator's 0.25 m stroke width, wholly
+  outside the crown where the stroke was half in. The pieces' own top view drew crowns 85 percent opaque;
+  these are opaque, because a crown that does not hide what is behind it cannot stand.
+  The uniform carries the light, the cosines and the width, from `trees.rs`, so there is one place for them.
+- **The shadow is cheap and kept.** A disc of the crown's radius, 0.35 of it to the south-east, in the
+  generator's shadow colour at its 0.25 opacity, 48 triangles, each vertex 8 cm over `Terrain::height`
+  there (the foot's height where there is none, so a shadow over a chunk that has not arrived yet is level
+  rather than at 0). It is built once with the chunk, drawn see-through after all the ground and before all
+  the trees. It follows the dune slopes without poking through in the pictures (checked on a slope turned to
+  the camera and on the wood by the dunes). Overlapping shadows add, as the drawing's did. It costs 10.8
+  of the 10.9 MB the trees hold on 30x26, because each vertex is 24 bytes where a position and a colour
+  would do (not changed).
+- **Whose trees are drawn is decided by the sight, and the sight knows how tall the trees are.** The ground
+  of every chunk is always drawn (the GPU cuts what is off the screen); a tree is 900 triangles, so a chunk
+  draws its trees only if the camera's sight, grown by the widest crown of the chunk, touches the chunk
+  (`scene::standing_in_sight`). `Camera::with_relief` is now given `Terrain::tallest` (ground or the top
+  of a crown, whichever is higher), because the sight is the hull of the screen on the paper and on that
+  height. A test puts every tree of the start map in 72 views (three zooms, two tilts, twelve turns) at sixteen
+  targets each and holds that every tree with a crown point on the screen is drawn; with the ground's relief alone
+  (before this) 17 of 381 000 shown (tree, view) pairs were missed, so the test has teeth. `Terrain::hit` still
+  starts from `highest()`, the ground's: pointing ignores trees.
+- **Pointing ignores trees.** A click through a crown lands on the ground behind it, because a tile is
+  picked by its ground and a wood is its tile (a test projects the top of the tallest tree and points at it).
+  A tree is not a thing to click.
+- **The top view is the same trees seen from above**, with the same perspective: a wood at tilt 0 reads as
+  discs with a line round them, larger than the drawing's because a 15 m crown is nearer the camera than the
+  paper (d/(d-h)), and it hides the ground under it, the spot heights and labels included. `T` goes between
+  the two as before.
+- **`--seams` stays, and compares without the trees.** The generator offers no whole drawing without them, so
+  `seams.rs` takes the crowns out of the whole drawing's text (`<circle>` with `fill-opacity="0.85"` and
+  `stroke-width="0.25"`, which nothing else has) and refuses to run if it did not take out exactly as many
+  as the pieces have trees (checked at run time and by a test). The chunked frame of `--seams` is drawn
+  without trees too. The residual numbers are in "Measured".
+
 ## Measured (release, this Mac, 14 cores, 13 draw threads unless said)
 
 30x26 start (780 tiles): a page of 56 pieces. 44x36: 108 pieces. From an edit to the changed chunks being
@@ -318,6 +382,47 @@ frame again, which is the cost of a frame in the window without the copy of the 
 includes shader compilation and the first look at the pictures). Whole-resolution meshes cost about 0.4 MB a
 chunk (129x129 vertices) and are held next to the 1 MB of each chunk's 512x512 picture; the
 frame costs at most 1.5 ms more than flat in these measurements. The edit is unchanged: it is the generator's.
+
+### With the trees (release, 2026-12-10)
+
+3 120 trees on 30x26 (56 chunks), 5 892 on 44x36 (108). 892 triangles a tree (crown 440 twice, trunk 12) and 48 of
+shadow; 2.8 million triangles for every tree of 30x26, which only the whole-map view draws.
+
+| | before (`6b62f1e`, crowns in the pictures) | with trees |
+|---|---|---|
+| trees made and uploaded, first load, 30x26 / 44x36 | none | 9.3 ms / 18.8 ms |
+| memory held | none | 10.9 MB / 20.6 MB (shadows are 10.8 of the 10.9) |
+| one edit's trees (4 chunks) | none | 0.7 ms |
+| frame 1440x900, whole map, tilt 50 (first / again) | 21.6 / 5.6 ms | 27.2 / 8.1 ms |
+| frame 1440x900, tilt 0 | 24.1 / 6.3 ms | 27.3 / 8.8 ms |
+| frame 1440x900, tilt 68, 140 m across at the wood | 20.9 / 2.9 ms | 23.8 / 3.8 ms |
+| frame 2880x1800, whole map, tilt 50 | 28.9 / 7.9 ms | 32.0 / 10.7 ms |
+| frame 2880x1800, tilt 0 | 32.5 / 7.1 ms | 37.0 / 11.4 ms |
+| frame 2880x1800, tilt 68 at the wood | 33.8 / 3.8 ms | 35.9 / 5.5 ms |
+| a tile inside the map, edit to screen | 0.114 + 0.294 + 0.040 + 0.0014 = 0.45 s | 0.113 + 0.295 + 0.040 + 0.0021 + 0.0007 = 0.45 s |
+
+The worst frame is the whole map, where every chunk's trees are in sight; a view that fills the screen with
+a few chunks draws a few chunks' trees. A level of detail by distance (a smaller ball for far chunks) was not
+needed at these figures and is not built; 44x36 is twice the trees and not measured by frame.
+
+`--seams` at 30x26, 1440x900, the frame of chunks against the whole drawing with the crowns taken out
+(largest difference of any channel, over the frame, then within 2 px of a chunk border), now, and with the
+generator of `6b62f1e` (crowns in both):
+
+| view | now | `6b62f1e` |
+|---|---|---|
+| the whole map | 73, 63 | 188, 151 |
+| 1500 m across | 72, 59 | 185, 159 |
+| 700 m across | 82, 40 | 192, 41 |
+| 300 m across | 93, 24 | 93, 24 |
+| 40 m across at a chunk corner | 11, 1 | 11, 2 |
+
+**The table of `--seams` just below this one is older than the ground that rises**: at `6b62f1e`, built and run
+today, the same commands read what is in the right column, not the 5 of 255 below. The residual at the whole-map
+views is not the trees (it is there with none, `--blank sea` reads 17 of 255 in both builds at the same pixel,
+and the 300 m view has the same figures in both) and is probably the ground's edge, which is now sampled by
+the depth buffer's 4 samples, against the whole drawing's anti-aliasing; I did not chase it. What `--seams` is
+good for now is the interior: chunk borders and gutters (the 300 m and 40 m views).
 
 `--seams`, the frame drawn from chunks against the frame of the whole drawing in one piece, largest
 difference of any channel over the whole frame and within 2 px of a chunk border (30x26, 1440x900):
@@ -377,6 +482,21 @@ resvg is optimised and the crate's own loops are not; the picture is drawn on a 
 - **The rising ground has not been looked at in the window or driven by hand.** Pictures (`--picture`) at
   tilt 70 and 50 from four turns, the rim and a dike close and low, and a raised blank tile were looked at;
   pointing, grabbing and painting on hills are tested as logic and by pictures with `--paint`, not clicked.
+- **The tree's look is copied from the generator, and its numbers are mine where it has none.**
+  `trees.rs` has `PATCH_SIZE`, `PATCH_OFFSET`, `LIT_WHITE` (`CROWN_LIGHT_OPACITY`), `UNDERSIDE_KEEPS`
+  (`BASE_SHADE`), the shadow's colour, opacity and offset and the outline width (0.25), all from
+  `crates/tiles/src/svg/tree.rs` and `palette.rs`, which the crate does not export; a change there is not seen
+  here. `UNDERSIDE_BELOW` has no source: it is my threshold.
+- **Scrub with its crown's middle under the ground was not seen.** Nothing I could lay out (the 30x26 start map,
+  one-tile woods, a willow lane) has a `crown_middle` under 1.2 m. `TreeInstance` copies the value with its sign
+  and the shader puts the ball there, so the ground should hide the lower half by the depth test, but it was not
+  drawn once. A test holds the copy only.
+- **A crown that reaches over the rim stays whole**, so woods at the rim hang over the soil wall and the paper
+  beyond. That is the generator's rule ("draw it whole"), and looks like a tree at a cliff's edge.
+- **The camera can be inside a crown.** There is no collision, so a close low view in a wood puts the camera in a
+  crown, where the near cut shows its inside. It was seen at 40 m across in the middle of a wood.
+- **No level of detail for trees**, and a shadow vertex is 24 bytes (see above).
+- **A spot behind a crown is hidden by it**: spots are on the paper and depth-tested, as everything in the world is.
 - **The soil colour is copied.** `walls::SOIL` is the generator's `SOIL` (`crates/tiles/src/svg/palette.rs`),
   which the crate keeps to itself; a change there is not seen here.
 - **The camera can be inside a hill or under a hilltop.** There is no collision between the camera and

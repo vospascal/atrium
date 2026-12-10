@@ -168,6 +168,13 @@ what is not.
    lands on the raised ground. A frame is 3 to 6 ms; the meshes of one edit are 0.4 ms. Next:
    things that stand up (trees first), and raising a tile more than once.
 
+   **Trees that stand, 2026-12-10.** A piece says which trees stand on it (`Pieces::trees`) and
+   its drawing leaves the crowns out; the app stands each tree on the ground as a crown on a
+   trunk in the drawing's own look (flat colour in three tones, a dark line round the crown, a
+   soft shadow). 3,120 trees on 780 tiles; a frame is 4 to 11 ms. Open: the trees' proportions
+   are the model's (long thin trunks) and have not been judged by Pascal; reeds, fences, gates
+   and bridges still lie flat; the camera can end up inside a crown or a hill.
+
 4. **The first shader on top: water.** The app's water shader draws over the SVG where the water
    mask is. What it needs from the generator is pulled out by this step and no earlier: the mask
    and which way the water flows (direction and speed are already recorded). A key hides the

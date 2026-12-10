@@ -4,10 +4,9 @@
 //! picture shows what the window would.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::time::Duration;
 
-use atrium_tiles::{Heights, Piece};
+use atrium_tiles::Piece;
 
 use crate::camera::{Camera, TILTED_DEGREES};
 use crate::chunks;
@@ -15,12 +14,14 @@ use crate::command_line::MapSource;
 use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
+use crate::land::Land;
 use crate::palette;
 use crate::rim::Side;
 use crate::scene::{self, Draw, FlatHex, ShownChunk};
 use crate::shown_page::ShownPage;
 use crate::sight::Sight;
 use crate::terrain::Terrain;
+use crate::trees::Stand;
 
 /// One line of a mouse wheel is this much zoom: a notch is a tenth.
 const ZOOM_PER_WHEEL_LINE: f64 = 1.1;
@@ -220,13 +221,20 @@ impl Screen {
 
     /// A chunk arrived. This says whether it counts, and is then to be given to
     /// the renderer.
-    pub fn chunk_arrived(&mut self, piece: Piece, heights: Arc<Heights>) -> bool {
+    pub fn chunk_arrived(&mut self, piece: Piece, land: &Land) -> bool {
         let counts = self.shown.chunk_arrived(piece);
         if counts {
-            self.terrain.insert(piece, heights);
+            self.terrain.insert(piece, land);
             self.sync_relief();
         }
         counts
+    }
+
+    /// The trees of a chunk that is shown, standing on the ground as it is now.
+    pub fn stand(&self, piece: Piece) -> Option<Stand> {
+        self.terrain
+            .trees(piece)
+            .map(|trees| Stand::of(trees, &self.terrain))
     }
 
     /// The outlines of the chunks that are shown on the screen, as the paper
@@ -285,7 +293,7 @@ impl Screen {
 
     /// The camera knows how high the ground rises, for what it sees of it.
     fn sync_relief(&mut self) {
-        let highest = self.terrain.highest();
+        let highest = self.terrain.tallest();
         if let Some(camera) = &mut self.camera {
             *camera = camera.with_relief(highest);
         }
@@ -418,6 +426,7 @@ impl Screen {
         rim: &[Side],
         single_piece: Option<MetreRect>,
     ) -> Vec<Draw> {
+        let sight = self.visible();
         scene::draw_list(&scene::Frame {
             window_height: self.window_height,
             camera: self.camera.as_ref(),
@@ -431,6 +440,7 @@ impl Screen {
                 })
                 .collect::<Vec<_>>(),
             terrain: &self.terrain,
+            sight: sight.as_ref(),
             rim,
             single_piece,
             flat_hexes,
@@ -445,7 +455,7 @@ impl Screen {
 mod tests {
     use super::*;
     use crate::chunks::touching;
-    use crate::fixtures::some_heights;
+    use crate::fixtures::some_land;
     use crate::scene::{Slot, Surface};
 
     /// 600 m by 400 m, a little west of the origin and north of it.
@@ -590,7 +600,7 @@ mod tests {
             "a frame has the camera and no chunk drawn yet"
         );
         let key = Piece::new(0, -1);
-        assert!(screen.chunk_arrived(key, some_heights()));
+        assert!(screen.chunk_arrived(key, &some_land()));
         let after = screen.draws(&[], &[], &[], None);
         assert!(after.contains(&Draw::Mesh {
             surface: Surface::Chunk(key)
@@ -601,7 +611,7 @@ mod tests {
     fn close(screen: &mut Screen) -> Vec<crate::detail::Want> {
         arrive(screen, 0);
         for piece in pieces() {
-            screen.chunk_arrived(piece, some_heights());
+            screen.chunk_arrived(piece, &some_land());
         }
         screen.wheeled(40.0);
         screen.poll_detail(Duration::from_secs(1));
@@ -630,7 +640,7 @@ mod tests {
         let mut screen = screen();
         arrive(&mut screen, 0);
         for piece in pieces() {
-            screen.chunk_arrived(piece, some_heights());
+            screen.chunk_arrived(piece, &some_land());
         }
         screen.poll_detail(Duration::from_secs(1));
         assert_eq!(screen.poll_detail(Duration::from_secs(2)), Next::Nothing);
@@ -693,7 +703,7 @@ mod tests {
         let mut screen = screen();
         arrive(&mut screen, 0);
         let gone = Piece::new(-1, -1);
-        assert!(screen.chunk_arrived(gone, some_heights()));
+        assert!(screen.chunk_arrived(gone, &some_land()));
         let mut fewer = pieces();
         fewer.remove(&gone);
         let change = screen.page_arrived(1, extent(), fewer, &[]).unwrap();
@@ -731,11 +741,8 @@ mod tests {
         };
         screen.page_arrived(0, extent, pieces.clone(), &[]);
         for piece in pieces {
-            let heights = crate::fixtures::started_pieces()
-                .heights(piece)
-                .unwrap()
-                .clone();
-            assert!(screen.chunk_arrived(piece, Arc::new(heights)));
+            let land = Land::of(crate::fixtures::started_pieces(), piece).unwrap();
+            assert!(screen.chunk_arrived(piece, &land));
         }
         screen
     }
@@ -747,8 +754,9 @@ mod tests {
         screen.look_at(east, north, 120.0, 65.0, 20.0);
         let camera = screen.camera.unwrap();
         assert!(
-            (camera.relief_for_test() - top).abs() < 1e-6,
-            "the camera knows the relief"
+            (camera.relief_for_test() - screen.terrain.tallest()).abs() < 1e-6
+                && camera.relief_for_test() >= top,
+            "the camera knows the relief, the tops of the trees included"
         );
         let at = camera.project_at(east, north, top);
         let (hit_east, hit_north) = screen.metres_at(at.x, at.y).unwrap();
@@ -880,5 +888,32 @@ mod tests {
         screen.orbited_by_pixels(0.0, -1e6);
         assert!(screen.metres_at(900.0, 450.0).is_some());
         assert!(screen.metres_at(900.0, -100_000.0).is_none());
+    }
+
+    /// A tile is picked by its ground: the pointer goes through a crown to the ground behind it.
+    #[test]
+    fn a_click_on_a_crown_lands_on_the_ground_behind_it() {
+        let mut screen = screen_with_relief();
+        let pieces = crate::fixtures::started_pieces();
+        let tallest = pieces
+            .fingerprints()
+            .flat_map(|(piece, _)| pieces.trees(piece).to_vec())
+            .max_by(|a, b| a.height().total_cmp(&b.height()))
+            .unwrap();
+        screen.look_at(tallest.east(), tallest.north(), 60.0, 68.0, 20.0);
+        let ground = screen
+            .terrain
+            .height_or_paper(tallest.east(), tallest.north());
+        let top = screen.camera.unwrap().project_at(
+            tallest.east(),
+            tallest.north(),
+            ground + tallest.height(),
+        );
+        let point = screen.ground_point_at(top.x, top.y).unwrap();
+        // on the ground, whatever stands over it
+        assert!((point[2] - screen.terrain.height_or_paper(point[0], point[1])).abs() < 0.05);
+        // and not at the foot of the tree whose top it is: that is a different pixel
+        let from_foot = (point[0] - tallest.east()).hypot(point[1] - tallest.north());
+        assert!(from_foot > 3.0, "{from_foot} m from the foot");
     }
 }

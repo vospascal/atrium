@@ -39,6 +39,12 @@ struct View {
     row_x: vec4<f32>,
     row_y: vec4<f32>,
     row_depth: vec4<f32>,
+    // where the light is, as a direction, and how near to it a normal is lit (a cosine)
+    light: vec4<f32>,
+    // for trees: how much white the lit patch has, how much of its colour the underside
+    // keeps, the height of the normal below which a crown's side is its underside, and the
+    // width of the line round a crown in metres
+    tones: vec4<f32>,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
@@ -54,16 +60,21 @@ fn vertex_screen(vertex: ScreenVertex) -> Fragment {
     return fragment;
 }
 
-@vertex
-fn vertex_world(vertex: WorldVertex) -> Fragment {
-    let offset = vertex.position - view.position.xyz;
-    var fragment: Fragment;
-    fragment.clip = vec4<f32>(
+// A point of the world as clip coordinates, as the header says.
+fn project(world: vec3<f32>) -> vec4<f32> {
+    let offset = world - view.position.xyz;
+    return vec4<f32>(
         dot(offset, view.row_x.xyz),
         dot(offset, view.row_y.xyz),
         view.position.w,
         dot(offset, view.row_depth.xyz),
     );
+}
+
+@vertex
+fn vertex_world(vertex: WorldVertex) -> Fragment {
+    var fragment: Fragment;
+    fragment.clip = project(vertex.position);
     fragment.uv = vertex.uv;
     fragment.colour = vertex.colour;
     return fragment;
@@ -89,5 +100,106 @@ fn ground_main(fragment: Fragment) -> @location(0) vec4<f32> {
 
 @fragment
 fn flat_main(fragment: Fragment) -> @location(0) vec4<f32> {
+    return fragment.colour;
+}
+
+// Trees. Every tree is the same unit ball (its crown) and unit cylinder (its trunk),
+// put in the world by its instance: a crown is the ball scaled to the tree's radius
+// along the ground and its half-height up and down, with its middle `crown_middle`
+// above the foot; a trunk is the cylinder scaled to its radius and height. Every
+// proportion is the generator's and arrives in the instance.
+struct TreePoint {
+    @location(0) point: vec3<f32>,
+}
+
+struct TreeInstance {
+    // the foot (east, north, up) and the radius of the crown
+    @location(1) foot_radius: vec4<f32>,
+    // the height of the crown's middle, its half-height, the trunk's radius and height
+    @location(2) shape: vec4<f32>,
+    // how far the trunk goes down under the foot
+    @location(3) sink: f32,
+    @location(4) crown: vec4<f32>,
+    @location(5) outline: vec4<f32>,
+    @location(6) trunk: vec4<f32>,
+}
+
+struct TreeFragment {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) colour: vec4<f32>,
+}
+
+fn crown_place(point: vec3<f32>, tree: TreeInstance) -> vec3<f32> {
+    let radius = tree.foot_radius.w;
+    return tree.foot_radius.xyz + vec3<f32>(
+        point.x * radius,
+        point.y * radius,
+        tree.shape.x + point.z * tree.shape.y,
+    );
+}
+
+// The normal of the ellipsoid at the point of the unit ball that becomes the point.
+fn crown_normal(point: vec3<f32>, tree: TreeInstance) -> vec3<f32> {
+    let radius = max(tree.foot_radius.w, 0.0001);
+    return normalize(vec3<f32>(
+        point.x / radius,
+        point.y / radius,
+        point.z / max(tree.shape.y, 0.0001),
+    ));
+}
+
+@vertex
+fn vertex_crown(vertex: TreePoint, tree: TreeInstance) -> TreeFragment {
+    var fragment: TreeFragment;
+    fragment.clip = project(crown_place(vertex.point, tree));
+    fragment.normal = crown_normal(vertex.point, tree);
+    fragment.colour = tree.crown;
+    return fragment;
+}
+
+// The line round a crown: the same ball pushed out along its normals by the width of
+// the line, drawn with its inside showing (the pipeline culls front faces), so that
+// only the rim of it is seen round the crown, which hides the rest.
+@vertex
+fn vertex_outline(vertex: TreePoint, tree: TreeInstance) -> TreeFragment {
+    let normal = crown_normal(vertex.point, tree);
+    var fragment: TreeFragment;
+    fragment.clip = project(crown_place(vertex.point, tree) + normal * view.tones.w);
+    fragment.normal = normal;
+    fragment.colour = tree.outline;
+    return fragment;
+}
+
+@vertex
+fn vertex_trunk(vertex: TreePoint, tree: TreeInstance) -> TreeFragment {
+    var fragment: TreeFragment;
+    let world = tree.foot_radius.xyz + vec3<f32>(
+        vertex.point.x * tree.shape.z,
+        vertex.point.y * tree.shape.z,
+        vertex.point.z * (tree.shape.w + tree.sink) - tree.sink,
+    );
+    fragment.clip = project(world);
+    fragment.normal = vec3<f32>(vertex.point.x, vertex.point.y, 0.0);
+    fragment.colour = tree.trunk;
+    return fragment;
+}
+
+// A crown has three flat tones with hard edges, as the drawing's has: its colour; that
+// lightened on the side towards the light; and that darkened on its underside.
+@fragment
+fn crown_main(fragment: TreeFragment) -> @location(0) vec4<f32> {
+    let normal = normalize(fragment.normal);
+    var colour = fragment.colour.rgb;
+    if (dot(normal, view.light.xyz) > view.light.w) {
+        colour = mix(colour, vec3<f32>(1.0), view.tones.x);
+    } else if (normal.z < view.tones.z) {
+        colour = colour * view.tones.y;
+    }
+    return vec4<f32>(colour, 1.0);
+}
+
+@fragment
+fn tree_flat_main(fragment: TreeFragment) -> @location(0) vec4<f32> {
     return fragment.colour;
 }

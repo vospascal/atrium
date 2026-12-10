@@ -20,10 +20,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use atrium_tiles::{Heights, Piece, Pieces, TileMap};
+use atrium_tiles::{Piece, Pieces, TileMap};
 
 use crate::detail::Want;
 use crate::image::Image;
+use crate::land::Land;
 use crate::palette::Choice;
 use crate::palette_svg;
 use crate::piece_draw::draw_details;
@@ -43,8 +44,8 @@ pub enum Event {
     Chunk {
         piece: atrium_tiles::Piece,
         levels: Vec<Image>,
-        /// The heights of its ground, which the chunk is drawn over.
-        heights: Arc<Heights>,
+        /// The ground it is drawn over and the trees that stand on it.
+        land: Land,
     },
     /// Every chunk the edit of `revision` changed has been sent.
     Drawn {
@@ -138,11 +139,11 @@ fn blueprint_loop(mut pipeline: Pipeline, inbox: Receiver<Rebuild>, deliver: imp
                     laid: laid.clone(),
                 });
             },
-            |piece, levels, heights| {
+            |piece, levels, land| {
                 deliver(Event::Chunk {
                     piece,
                     levels,
-                    heights,
+                    land,
                 })
             },
         );

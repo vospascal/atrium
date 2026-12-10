@@ -4,24 +4,17 @@
 //! tree is a node named `tree.<kind>.<class>` that says its kind, class, crown
 //! radius and height, with a trunk and a crown placed relative to its foot.
 //! The foot is the tree's point on the ground. The crown is the unit sphere
-//! scaled to the tree's radius and flattened to `FLATTENING` of it in height,
-//! with its centre `FLATTENING * radius` under the tree's top, so the top of
-//! the crown is exactly the tree's height. The trunk is the unit cylinder, `TRUNK_RADIUS`
-//! of the crown's radius wide, from the ground to the crown's centre.
+//! scaled to the tree's radius and flattened in height, with its top exactly
+//! at the tree's height; the trunk is the unit cylinder from the ground to the
+//! crown's centre. How a tree is proportioned is said in `standing`, which a
+//! consumer that draws trees itself reads too.
 
 use crate::layout::{Layout, Tree, TreeClass};
+use crate::standing::{crown_half_height, crown_middle, trunk_height, trunk_radius};
 use crate::svg;
 
 use super::materials::{matte, Materials};
 use super::parts::{PlacedTree, Placing};
-
-/// How much of its radius a crown is high.
-const FLATTENING: f64 = 0.8;
-/// How wide a trunk is, as a fraction of the crown's radius.
-const TRUNK_RADIUS: f64 = 0.08;
-/// The shortest a trunk is, in metres, for a tree whose crown reaches the
-/// ground: it is still a cylinder with a height and a normal.
-const SHORTEST_TRUNK: f64 = 0.05;
 
 /// What a class is called in a name and in the numbers a tree carries.
 fn class_name(class: TreeClass) -> &'static str {
@@ -71,7 +64,7 @@ pub(super) fn place(
             let class = class_name(tree.class);
             let kind = kind_name(layout, tree);
             let ground = layout.surface.height_near(tree.point);
-            let crown_centre = tree.height - FLATTENING * tree.radius;
+            let crown_centre = crown_middle(tree.height, tree.radius);
             let (fill, _) = svg::tree_colours(tree.class);
             let crown_material = materials.id(matte(format!("tree.crown.{class}"), fill, 1.0));
             PlacedTree {
@@ -86,16 +79,16 @@ pub(super) fn place(
                     material: trunk_material,
                     translation: [0.0, 0.0, 0.0],
                     scale: [
-                        TRUNK_RADIUS * tree.radius,
-                        TRUNK_RADIUS * tree.radius,
-                        crown_centre.max(SHORTEST_TRUNK),
+                        trunk_radius(tree.radius),
+                        trunk_radius(tree.radius),
+                        trunk_height(tree.height, tree.radius),
                     ],
                 },
                 crown: Placing {
                     shared: crown,
                     material: crown_material,
                     translation: [0.0, 0.0, crown_centre],
-                    scale: [tree.radius, tree.radius, FLATTENING * tree.radius],
+                    scale: [tree.radius, tree.radius, crown_half_height(tree.radius)],
                 },
             }
         })

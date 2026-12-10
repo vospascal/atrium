@@ -68,7 +68,7 @@ use crate::layout::Layout;
 use crate::meet::Border;
 
 use annotations::Annotations;
-use assemble::assemble;
+use assemble::{assemble, Trees};
 use border::border_drawing;
 use drawing::Drawing;
 use format::number;
@@ -108,18 +108,21 @@ impl Layout {
     /// The top-view drawing as pieces of ground (`Piece`): the map's drawing cut
     /// to squares fixed to the world, each written as an SVG of its own, so that
     /// a change to one tile changes only the pieces it reaches. Every piece is cut and
-    /// written here, on every core. A piece has no paper and no legend.
+    /// written here, on every core. A piece has no paper and no legend, and its
+    /// drawing has no trees: they stand on it (`Pieces::trees`), on ground that
+    /// rises (`Pieces::heights`).
     pub fn pieces(&self) -> Pieces {
         let drawing = Drawing::new(self, View::Top);
         let notes = Annotations::new(&drawing);
         let shading = Shading::new(self);
-        let assembled = assemble(&drawing, &notes, &shading);
+        let assembled = assemble(&drawing, &notes, &shading, Trees::LeftOut);
         let rings = outline::clip_rings(&drawing);
         pieces::cut(
             &assembled.sheet,
             &rings,
             margin::margin(),
             &self.relief().samples,
+            &self.trees,
         )
     }
 
@@ -140,7 +143,7 @@ impl Layout {
         });
 
         let shading = Shading::new(self);
-        let assembled = assemble(&drawing, &notes, &shading);
+        let assembled = assemble(&drawing, &notes, &shading, Trees::Drawn);
         let map = whole::map_text(&assembled.sheet);
         let flowing = assembled.flowing;
 

@@ -8,8 +8,10 @@
 //! the page in one piece are drawn in window pixels.
 
 use crate::camera::Camera;
+use crate::chunks;
 use crate::geometry::{MetreRect, PixelRect};
 use crate::rim::Side;
+use crate::sight::Sight;
 use crate::terrain::{Terrain, WorldVertex};
 use crate::walls;
 use atrium_tiles::Piece;
@@ -91,6 +93,10 @@ pub enum Draw {
     Solid(Vec<WorldVertex>),
     /// See-through triangles standing in the world, over what is solid.
     Overlay(Vec<WorldVertex>),
+    /// The shadows on the ground of a chunk's trees: see-through, over the ground.
+    Shadows(Piece),
+    /// The trees of a chunk: solid, standing on the ground.
+    Trees(Piece),
 }
 
 /// A hexagon of the ground to fill with a colour, more or less see-through.
@@ -108,8 +114,12 @@ pub struct Frame<'a> {
     pub camera: Option<&'a Camera>,
     /// The chunks of the page that are shown, in any order.
     pub chunks: &'a [ShownChunk],
-    /// The heights of the chunks that are shown.
+    /// The heights of the chunks that are shown, and their trees.
     pub terrain: &'a Terrain,
+    /// The ground the camera sees, which decides whose trees are drawn: a chunk's
+    /// ground is always drawn (the GPU cuts what is off the screen), a tree is
+    /// thousands of triangles. `None` draws every chunk's trees.
+    pub sight: Option<&'a Sight>,
     /// The sides of tiles with no tile beside them, which have a wall.
     pub rim: &'a [Side],
     /// Where the page in one piece is, instead of the chunks, when `--seams`
@@ -152,6 +162,11 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             if !wall.is_empty() {
                 draws.push(Draw::Solid(wall));
             }
+            // shadows are see-through and lie on every chunk's ground, so they come
+            // after all of it; the trees after them, solid, hide what they stand over
+            let in_sight = standing_in_sight(frame);
+            draws.extend(in_sight.iter().map(|piece| Draw::Shadows(*piece)));
+            draws.extend(in_sight.iter().map(|piece| Draw::Trees(*piece)));
         }
         let draped = triangles_on_ground(frame.flat_hexes, frame.terrain, DRAPE_PARTS);
         if !draped.is_empty() {
@@ -183,6 +198,30 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         });
     }
     draws
+}
+
+/// The chunks whose trees are drawn: those with trees whose ground, grown by
+/// the widest crown, any of the camera's sight touches. A tree's foot is in its own
+/// chunk and its crown may reach over the side by its radius; how high the trees
+/// stand is the sight's own (`Camera::with_relief` knows the tallest).
+fn standing_in_sight(frame: &Frame) -> Vec<Piece> {
+    frame
+        .chunks
+        .iter()
+        .filter_map(|chunk| {
+            let reach = frame.terrain.crown_reach(chunk.piece)?;
+            let sees = frame.sight.is_none_or(|sight| {
+                let ground = chunks::ground(chunk.piece);
+                sight.sees(MetreRect {
+                    west: ground.west - reach,
+                    south: ground.south - reach,
+                    east: ground.east + reach,
+                    north: ground.north + reach,
+                })
+            });
+            sees.then_some(chunk.piece)
+        })
+        .collect()
 }
 
 /// A square of the paper with a picture on it, of which `uv` (left, top, right,
@@ -348,6 +387,7 @@ mod tests {
             camera,
             chunks: &*CHUNKS,
             terrain: &NO_TERRAIN,
+            sight: None,
             rim: &[],
             single_piece: None,
             flat_hexes: flat,
@@ -366,6 +406,8 @@ mod tests {
         Flat,
         Wall,
         Overlay,
+        Shadows,
+        Trees,
     }
 
     fn things(draws: &[Draw]) -> Vec<Thing> {
@@ -378,6 +420,8 @@ mod tests {
                 Draw::Triangles(_) => Thing::Flat,
                 Draw::Solid(_) => Thing::Wall,
                 Draw::Overlay(_) => Thing::Overlay,
+                Draw::Shadows(_) => Thing::Shadows,
+                Draw::Trees(_) => Thing::Trees,
             })
             .collect()
     }
@@ -731,5 +775,196 @@ mod tests {
             .rposition(|thing| *thing == Thing::Chunk)
             .unwrap();
         assert!(last_chunk < wall && wall < overlay);
+    }
+
+    /// Shown chunks of the start map, each as the screen lists them.
+    fn started_chunks() -> Vec<ShownChunk> {
+        crate::fixtures::started_pieces()
+            .fingerprints()
+            .map(|(piece, _)| ShownChunk {
+                piece,
+                detailed: false,
+            })
+            .collect()
+    }
+
+    fn started_page() -> MetreRect {
+        let pieces: Vec<Piece> = started_chunks().iter().map(|chunk| chunk.piece).collect();
+        let reach = |value: fn(MetreRect) -> f64, best: fn(f64, f64) -> f64, start: f64| {
+            pieces
+                .iter()
+                .map(|piece| value(chunks::ground(*piece)))
+                .fold(start, best)
+        };
+        MetreRect {
+            west: reach(|ground| ground.west, f64::min, f64::MAX),
+            south: reach(|ground| ground.south, f64::min, f64::MAX),
+            east: reach(|ground| ground.east, f64::max, f64::MIN),
+            north: reach(|ground| ground.north, f64::max, f64::MIN),
+        }
+    }
+
+    /// The pieces whose trees `draw_list` draws for `camera`, which knows `relief` of the ground.
+    fn pieces_with_trees_drawn(camera: &Camera) -> Vec<Piece> {
+        let chunks = started_chunks();
+        let sight = camera.sight();
+        let mut with_sight = frame(Some(camera), &[], &[]);
+        with_sight.chunks = &chunks;
+        with_sight.terrain = started_terrain();
+        with_sight.sight = Some(&sight);
+        draw_list(&with_sight)
+            .into_iter()
+            .filter_map(|draw| match draw {
+                Draw::Trees(piece) => Some(piece),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A tree whose crown shows on the screen is drawn, whichever chunk it is on and
+    /// however low the camera: the worst case is a tall tree on a chunk whose ground is
+    /// out of sight, because the camera is low and the tree stands over its edge.
+    #[test]
+    fn every_tree_whose_crown_is_on_the_screen_is_drawn() {
+        let terrain = started_terrain();
+        let pieces = crate::fixtures::started_pieces();
+        let page = started_page();
+        let (mut shown, mut missed_by_a_ground_only_sight) = (0, 0);
+        let views = [60.0_f64, 100.0, 200.0]
+            .into_iter()
+            .flat_map(|metres_across| {
+                [66.0_f64, 70.0].into_iter().flat_map(move |tilt| {
+                    (0..12).map(move |step| (metres_across, tilt, f64::from(step) * 30.0))
+                })
+            });
+        for (metres_across, tilt, turn) in views {
+            let targets = (0..4).flat_map(|east| {
+                (0..4).map(move |north| {
+                    (
+                        50.0 + f64::from(east) * 90.0,
+                        -40.0 - f64::from(north) * 70.0,
+                    )
+                })
+            });
+            for target in targets {
+                let camera = Camera::centred(page, area(), target, metres_across, tilt, turn)
+                    .with_relief(terrain.tallest());
+                let ground_only = Camera::centred(page, area(), target, metres_across, tilt, turn)
+                    .with_relief(terrain.highest());
+                let drawn = pieces_with_trees_drawn(&camera);
+                let drawn_flat = pieces_with_trees_drawn(&ground_only);
+                for (piece, _) in pieces.fingerprints() {
+                    for tree in pieces.trees(piece) {
+                        let ground = terrain.height_or_paper(tree.east(), tree.north());
+                        // the middle of the crown and the points of it a radius off
+                        let middle = ground + tree.crown_middle();
+                        let points = [
+                            (tree.east(), tree.north(), ground + tree.height()),
+                            (tree.east(), tree.north(), middle),
+                            (tree.east() + tree.radius(), tree.north(), middle),
+                            (tree.east() - tree.radius(), tree.north(), middle),
+                            (tree.east(), tree.north() + tree.radius(), middle),
+                            (tree.east(), tree.north() - tree.radius(), middle),
+                        ];
+                        let on_screen = points.iter().any(|(east, north, up)| {
+                            let at = camera.project_at(*east, *north, *up);
+                            at.depth > crate::camera::NEAR_METRES
+                                && at.x > area().left
+                                && at.x < area().left + area().width
+                                && at.y > area().top
+                                && at.y < area().top + area().height
+                        });
+                        if on_screen {
+                            shown += 1;
+                            assert!(
+                                drawn.contains(&piece),
+                                "a crown on the screen is on {piece:?}, whose trees are not drawn: tilt {tilt}, turn {turn}, {metres_across} m, at {target:?}"
+                            );
+                            missed_by_a_ground_only_sight +=
+                                usize::from(!drawn_flat.contains(&piece));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(shown > 100_000, "{shown} trees seen");
+        // the control: the sight the camera had before trees (the ground's relief alone) misses some
+        assert!(
+            missed_by_a_ground_only_sight > 0,
+            "the tops of the trees matter in these views: a camera that knows only the ground misses some"
+        );
+    }
+
+    #[test]
+    fn trees_are_drawn_after_all_the_ground_and_walls_with_their_shadows_before_them() {
+        let terrain = started_terrain();
+        let (_, (east, north, _)) = highest_piece();
+        let camera = Camera::centred(started_page(), area(), (east, north), 150.0, 60.0, 0.0)
+            .with_relief(terrain.tallest());
+        let chunks = started_chunks();
+        let sight = camera.sight();
+        let mut standing = frame(Some(&camera), &[], &[]);
+        standing.chunks = &chunks;
+        standing.terrain = terrain;
+        standing.sight = Some(&sight);
+        let draws = things(&draw_list(&standing));
+        let last_chunk = draws
+            .iter()
+            .rposition(|thing| *thing == Thing::Chunk)
+            .unwrap();
+        let first_shadow = draws
+            .iter()
+            .position(|thing| *thing == Thing::Shadows)
+            .unwrap();
+        let last_shadow = draws
+            .iter()
+            .rposition(|thing| *thing == Thing::Shadows)
+            .unwrap();
+        let first_tree = draws
+            .iter()
+            .position(|thing| *thing == Thing::Trees)
+            .unwrap();
+        assert!(last_chunk < first_shadow && last_shadow < first_tree);
+        // a shadow for each chunk that draws trees
+        assert_eq!(
+            draws
+                .iter()
+                .filter(|thing| **thing == Thing::Shadows)
+                .count(),
+            draws.iter().filter(|thing| **thing == Thing::Trees).count()
+        );
+    }
+
+    #[test]
+    fn without_a_sight_every_chunk_with_trees_draws_them_and_one_without_trees_does_not() {
+        let terrain = started_terrain();
+        let chunks = started_chunks();
+        let mut all = frame(None, &[], &[]);
+        all.chunks = &chunks;
+        all.terrain = terrain;
+        assert!(
+            draw_list(&all)
+                .iter()
+                .all(|draw| !matches!(draw, Draw::Trees(_))),
+            "no camera, no world"
+        );
+        let camera = Camera::centred(started_page(), area(), (200.0, -150.0), 300.0, 50.0, 0.0);
+        let mut with_camera = frame(Some(&camera), &[], &[]);
+        with_camera.chunks = &chunks;
+        with_camera.terrain = terrain;
+        let drawn: Vec<Piece> = draw_list(&with_camera)
+            .into_iter()
+            .filter_map(|draw| match draw {
+                Draw::Trees(piece) => Some(piece),
+                _ => None,
+            })
+            .collect();
+        let pieces = crate::fixtures::started_pieces();
+        let with_trees = pieces
+            .fingerprints()
+            .filter(|(piece, _)| !pieces.trees(*piece).is_empty())
+            .count();
+        assert_eq!(drawn.len(), with_trees);
+        assert!(with_trees < chunks.len(), "some chunk has no trees");
     }
 }

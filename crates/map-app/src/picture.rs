@@ -6,7 +6,6 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use atrium_tiles::TileMap;
@@ -27,6 +26,7 @@ use crate::scene::Slot;
 use crate::screen::{Opening, Screen};
 use crate::seams::{self, Details, Pictures};
 use crate::session::Session;
+use crate::trees;
 
 struct State {
     session: Session,
@@ -39,6 +39,8 @@ struct State {
     map: Option<TileMap>,
     seed: u64,
     threads: usize,
+    /// `--seams`: the page is compared with the generator's drawing, which has no trees standing.
+    seams: bool,
 }
 
 pub fn run(
@@ -71,6 +73,7 @@ pub fn run(
         map: None,
         seed: source.seed,
         threads,
+        seams: request.seams,
     };
 
     state
@@ -207,7 +210,7 @@ fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<bool, 
         &refresh.map,
         state.screen.visible(),
         |page| laid = Some(page.clone()),
-        |piece, levels, heights| arrived.push((piece, levels, heights)),
+        |piece, levels, land| arrived.push((piece, levels, land)),
     )?;
     let started = Instant::now();
     let Some(laid) = laid else {
@@ -229,12 +232,21 @@ fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<bool, 
     }
     let drawn = arrived.len();
     let mut meshes = Duration::ZERO;
-    for (piece, levels, heights) in arrived {
-        if state.screen.chunk_arrived(piece, Arc::clone(&heights)) {
+    let mut trees = Duration::ZERO;
+    for (piece, levels, land) in arrived {
+        if state.screen.chunk_arrived(piece, &land) {
             state.renderer.set_chunk(piece, &levels);
             let mesh_started = Instant::now();
-            state.renderer.set_ground(piece, &heights);
+            state.renderer.set_ground(piece, &land.heights);
             meshes += mesh_started.elapsed();
+            let trees_started = Instant::now();
+            // `--seams` compares the page with the generator's drawing, which has no trees standing
+            if !state.seams {
+                if let Some(stand) = state.screen.stand(piece) {
+                    state.renderer.set_trees(piece, &stand);
+                }
+            }
+            trees += trees_started.elapsed();
             state.pictures.insert(
                 piece,
                 levels
@@ -253,6 +265,14 @@ fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<bool, 
             started.elapsed(),
             state.renderer.ground_bytes() as f64 / 1e6,
             state.pictures.len(),
+        );
+        let (tree_bytes, tree_count) = state.renderer.tree_bytes();
+        eprintln!(
+            "trees: {tree_count} on {} chunks, instances and shadows made and uploaded in {trees:?}, {:.1} MB held; {} triangles a tree (crown twice, trunk) and {} of shadow",
+            state.pictures.len(),
+            tree_bytes as f64 / 1e6,
+            trees::triangles_per_tree(),
+            trees::shadow_triangle_count(),
         );
     }
     if allow_patch {

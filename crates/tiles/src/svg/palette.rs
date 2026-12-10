@@ -86,6 +86,14 @@ pub(super) const CROWN_LIGHT_OPACITY: f64 = 0.16;
 /// How much of its colour a plant keeps where it meets the ground, standing in the tilted view.
 pub(super) const BASE_SHADE: f64 = 0.7;
 
+/// `colour`, a `#rrggbb`, as red, green and blue.
+pub(super) fn rgb(colour: &str) -> [u8; 3] {
+    let channel = |from: usize| {
+        u8::from_str_radix(&colour[from..from + 2], 16).expect("a colour is written #rrggbb")
+    };
+    [channel(1), channel(3), channel(5)]
+}
+
 /// `colour`, a `#rrggbb`, with each channel multiplied by `keep` (0 to 1).
 pub(super) fn darkened(colour: &str, keep: f64) -> String {
     let channel = |from: usize| {

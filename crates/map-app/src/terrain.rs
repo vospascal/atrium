@@ -14,9 +14,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use atrium_tiles::{Heights, Piece};
+use atrium_tiles::{Heights, Piece, StandingTree};
 
 use crate::chunks::INNER_UV;
+use crate::land::Land;
 
 /// Cells along a chunk's side.
 pub const CELLS: usize = Heights::ACROSS - 1;
@@ -43,7 +44,13 @@ pub struct Terrain {
 #[derive(Debug, Clone)]
 struct Grid {
     heights: Arc<Heights>,
+    trees: Arc<[StandingTree]>,
+    /// The highest sample of the ground.
     highest: f64,
+    /// The highest top of a crown over the paper, or 0 if there are no trees.
+    tallest: f64,
+    /// The widest crown, in metres of radius, or 0.
+    widest: f64,
 }
 
 /// The height of the surface of a cell at a point of it, `across` of the way from
@@ -75,17 +82,37 @@ impl Terrain {
         Terrain::default()
     }
 
-    /// The heights of a chunk, which replace those it had.
-    pub fn insert(&mut self, piece: Piece, heights: Arc<Heights>) {
+    /// The land of a chunk, which replaces what it had.
+    pub fn insert(&mut self, piece: Piece, land: &Land) {
         let mut highest = 0.0_f64;
         for row in 0..Heights::ACROSS {
             for column in 0..Heights::ACROSS {
-                if let Some(height) = heights.at(column, row) {
+                if let Some(height) = land.heights.at(column, row) {
                     highest = highest.max(f64::from(height));
                 }
             }
         }
-        self.grids.insert(piece, Grid { heights, highest });
+        let mut grid = Grid {
+            heights: Arc::clone(&land.heights),
+            trees: Arc::clone(&land.trees),
+            highest,
+            tallest: highest,
+            widest: land
+                .trees
+                .iter()
+                .map(StandingTree::radius)
+                .fold(0.0, f64::max),
+        };
+        let tallest = land
+            .trees
+            .iter()
+            .map(|tree| {
+                Terrain::height_of(&grid, piece, tree.east(), tree.north()).unwrap_or(0.0)
+                    + tree.height()
+            })
+            .fold(highest, f64::max);
+        grid.tallest = tallest;
+        self.grids.insert(piece, grid);
     }
 
     pub fn remove(&mut self, piece: Piece) {
@@ -103,6 +130,28 @@ impl Terrain {
             .values()
             .map(|grid| grid.highest)
             .fold(0.0, f64::max)
+    }
+
+    /// The highest thing standing on the paper, ground or the top of a crown.
+    pub fn tallest(&self) -> f64 {
+        self.grids
+            .values()
+            .map(|grid| grid.tallest)
+            .fold(0.0, f64::max)
+    }
+
+    /// How far the crowns of a chunk's trees reach over its sides at most, in
+    /// metres; `None` for a chunk with no trees, or that is not held.
+    pub fn crown_reach(&self, piece: Piece) -> Option<f64> {
+        self.grids
+            .get(&piece)
+            .filter(|grid| !grid.trees.is_empty())
+            .map(|grid| grid.widest)
+    }
+
+    /// The trees whose feet are on a chunk, if it is held.
+    pub fn trees(&self, piece: Piece) -> Option<&[StandingTree]> {
+        self.grids.get(&piece).map(|grid| &*grid.trees)
     }
 
     /// The height of the surface at a point, which is the height of the triangle
@@ -125,7 +174,10 @@ impl Terrain {
     }
 
     fn height_in(&self, piece: Piece, east: f64, north: f64) -> Option<f64> {
-        let grid = self.grids.get(&piece)?;
+        Terrain::height_of(self.grids.get(&piece)?, piece, east, north)
+    }
+
+    fn height_of(grid: &Grid, piece: Piece, east: f64, north: f64) -> Option<f64> {
         let (corner_east, corner_north) = piece.corner();
         let across_metres = ((east - corner_east) / Heights::STEP).clamp(0.0, CELLS as f64);
         let down_metres = ((corner_north - north) / Heights::STEP).clamp(0.0, CELLS as f64);
@@ -648,5 +700,51 @@ mod tests {
         assert_eq!(Terrain::new().highest(), 0.0);
         assert_eq!(Terrain::new().height(10.0, 10.0), None);
         assert_eq!(Terrain::new().height_or_paper(10.0, 10.0), 0.0);
+    }
+
+    #[test]
+    fn the_tallest_thing_is_a_crown_top_or_the_ground_and_a_chunk_says_how_far_its_crowns_reach() {
+        let terrain = started_terrain();
+        let pieces = crate::fixtures::started_pieces();
+        let mut best = terrain.highest();
+        for (piece, _) in pieces.fingerprints() {
+            let trees = pieces.trees(piece);
+            for tree in trees {
+                let top = terrain.height_or_paper(tree.east(), tree.north()) + tree.height();
+                best = best.max(top);
+            }
+            match terrain.crown_reach(piece) {
+                Some(reach) => {
+                    assert!(!trees.is_empty());
+                    let widest = trees.iter().map(StandingTree::radius).fold(0.0, f64::max);
+                    assert_eq!(reach, widest);
+                }
+                None => assert!(trees.is_empty()),
+            }
+        }
+        assert!((terrain.tallest() - best).abs() < 1e-9);
+        assert!(
+            terrain.tallest() > terrain.highest(),
+            "a tree stands taller than the ground here"
+        );
+        assert_eq!(Terrain::new().tallest(), 0.0);
+        assert_eq!(Terrain::new().crown_reach(Piece::new(0, 0)), None);
+    }
+
+    #[test]
+    fn a_chunk_that_goes_takes_its_trees_with_it() {
+        let pieces = crate::fixtures::started_pieces();
+        let (piece, _) = pieces
+            .fingerprints()
+            .find(|(piece, _)| !pieces.trees(*piece).is_empty())
+            .unwrap();
+        let mut terrain = Terrain::new();
+        assert!(terrain.trees(piece).is_none());
+        terrain.insert(piece, &Land::of(pieces, piece).unwrap());
+        assert_eq!(terrain.trees(piece).unwrap(), pieces.trees(piece));
+        assert!(terrain.tallest() > 0.0);
+        terrain.remove(piece);
+        assert!(terrain.trees(piece).is_none());
+        assert_eq!(terrain.tallest(), 0.0);
     }
 }

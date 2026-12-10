@@ -170,7 +170,12 @@ mod tests {
         let drawing = super::super::drawing::Drawing::new(layout, View::Top);
         let notes = super::super::annotations::Annotations::new(&drawing);
         let shading = super::super::shading::Shading::new(layout);
-        let assembled = super::super::assemble::assemble(&drawing, &notes, &shading);
+        let assembled = super::super::assemble::assemble(
+            &drawing,
+            &notes,
+            &shading,
+            super::super::assemble::Trees::Drawn,
+        );
         assembled
             .sheet
             .map

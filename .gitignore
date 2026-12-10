@@ -1,4 +1,6 @@
 /target
+# A build run from inside a crate puts its output there
+/crates/*/target/
 /research papers
 *.log
 .DS_Store

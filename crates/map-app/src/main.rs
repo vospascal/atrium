@@ -15,6 +15,7 @@ mod gesture;
 mod gpu;
 mod history;
 mod image;
+mod land;
 mod map_file;
 mod offscreen;
 mod page_frame;
@@ -39,6 +40,7 @@ mod spots;
 mod stroke;
 mod terrain;
 mod tool;
+mod trees;
 mod walls;
 mod workers;
 

@@ -13,8 +13,23 @@ pub(super) struct Assembled {
     pub(super) flowing: bool,
 }
 
+/// Whether the trees are drawn on the sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Trees {
+    /// As the drawing of the whole map has them: crowns from above, or standing.
+    Drawn,
+    /// Left out, for a consumer that stands the trees on the ground itself
+    /// (`Pieces::trees`): a crown drawn on the ground would lie under its own tree.
+    LeftOut,
+}
+
 /// Every layer of `drawing`, in the order it is drawn.
-pub(super) fn assemble(drawing: &Drawing, notes: &Annotations, shading: &Shading) -> Assembled {
+pub(super) fn assemble(
+    drawing: &Drawing,
+    notes: &Annotations,
+    shading: &Shading,
+    trees: Trees,
+) -> Assembled {
     let mut sheet = Sheet::default();
     sheet.add(soil::soil_sides(drawing));
     sheet.add(layers::regions(drawing, false));
@@ -38,7 +53,9 @@ pub(super) fn assemble(drawing: &Drawing, notes: &Annotations, shading: &Shading
     sheet.add(flowing);
     sheet.add(layers::reeds(drawing));
     sheet.add(layers::path(drawing));
-    sheet.add(tree::trees(drawing));
+    if trees == Trees::Drawn {
+        sheet.add(tree::trees(drawing));
+    }
     sheet.add(layers::crossings(drawing));
     // Written after the flipped group so that the text is not mirrored, and
     // over everything, so that no tree covers a number.

@@ -14,21 +14,24 @@
 //! into the stretches inside, and a dashed line is kept whole so that no dash
 //! moves. A piece has no paper: the consumer clears to the colour.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::heights::Heights;
 use crate::kinds::TileKind;
-use crate::layout::Samples;
+use crate::layout::{Samples, Tree};
 use crate::parallel::in_parallel;
 use crate::piece::Piece;
 use crate::point::Point;
+use crate::standing::StandingTree;
 
 use super::cut::{line_in, polygon_in, Window};
 use super::format::{number, path_data};
 use super::layers::defs;
 use super::outline::clip_definition;
+use super::palette::{rgb, TRUNK};
 use super::shading::definition_over;
 use super::sheet::{Group, Paint, PathShape, Shape, Sheet, Wrap};
+use super::tree;
 use super::view::View;
 use super::whole::{closing, opening};
 
@@ -48,13 +51,15 @@ struct Entry {
     piece: Piece,
     svg: String,
     heights: Heights,
+    /// The trees whose foot is on the piece, in the layout's order.
+    trees: Vec<StandingTree>,
     fingerprint: u64,
 }
 
 impl Pieces {
     /// Every piece the drawing reaches into, in order (row, then column), with its
     /// fingerprint: two pieces with the same fingerprint are the same drawing over the
-    /// same heights.
+    /// same heights with the same trees on it.
     /// Fingerprints are comparable within one run of the program only.
     pub fn fingerprints(&self) -> impl Iterator<Item = (Piece, u64)> + '_ {
         self.entries
@@ -82,13 +87,41 @@ impl Pieces {
             .ok()
             .map(|index| &self.entries[index].heights)
     }
+
+    /// The trees that stand on a piece: those whose foot is on it, so every tree
+    /// of the map is in one piece. A crown may reach over the side. None where
+    /// the drawing has nothing. The piece's drawing does not show them.
+    pub fn trees(&self, piece: Piece) -> &[StandingTree] {
+        self.entries
+            .binary_search_by_key(&piece, |entry| entry.piece)
+            .map_or(&[], |index| &self.entries[index].trees)
+    }
 }
 
 /// The sheet cut to pieces on every core. `rings` are the rings of the clip
 /// path (the map's outline) and `margin` is how far a shape may lie from a
 /// piece's square and still go into it. `samples` are the heights the drawing was
-/// made from.
-pub(super) fn cut(sheet: &Sheet, rings: &[Vec<Point>], margin: f64, samples: &Samples) -> Pieces {
+/// made from and `trees` the trees of the layout, which the sheet leaves out.
+pub(super) fn cut(
+    sheet: &Sheet,
+    rings: &[Vec<Point>],
+    margin: f64,
+    samples: &Samples,
+    trees: &[Tree],
+) -> Pieces {
+    let mut standing: BTreeMap<Piece, Vec<StandingTree>> = BTreeMap::new();
+    for tree in trees {
+        let (crown, outline) = tree::colours(tree.class);
+        standing
+            .entry(Piece::at(tree.point.x, tree.point.y))
+            .or_default()
+            .push(StandingTree::new(
+                tree,
+                rgb(crown),
+                rgb(outline),
+                rgb(TRUNK),
+            ));
+    }
     let candidates = candidates(sheet, margin);
     let written = in_parallel(&candidates, |piece| write(*piece, sheet, rings, margin));
     let entries = candidates
@@ -97,11 +130,18 @@ pub(super) fn cut(sheet: &Sheet, rings: &[Vec<Point>], margin: f64, samples: &Sa
         .filter_map(|(piece, svg)| {
             svg.map(|svg| {
                 let heights = Heights::over(*piece, samples);
+                let trees = standing.remove(piece).unwrap_or_default();
+                let fingerprint = trees
+                    .iter()
+                    .fold(heights.mixed_into(fingerprint(&svg)), |hash, tree| {
+                        tree.mixed_into(hash)
+                    });
                 Entry {
                     piece: *piece,
-                    fingerprint: heights.mixed_into(fingerprint(&svg)),
+                    fingerprint,
                     svg,
                     heights,
+                    trees,
                 }
             })
         })
@@ -360,11 +400,11 @@ mod tests {
     use crate::fixtures::started_layouts;
     use crate::hex::SPACING;
     use crate::svg::annotations::Annotations;
-    use crate::svg::assemble::assemble;
+    use crate::svg::assemble::{assemble, Trees};
     use crate::svg::drawing::Drawing;
     use crate::svg::margin::margin;
     use crate::svg::outline::clip_rings;
-    use crate::svg::palette::BACKGROUND;
+    use crate::svg::palette::{BACKGROUND, ROW_TREE_FILL, TREE_CORE_FILL, TREE_FILL};
     use crate::svg::shading::Shading;
     use crate::svg::sheet::Shape;
     use crate::{Layout, Place, TileKind, TileMap};
@@ -403,7 +443,7 @@ mod tests {
         let drawing = Drawing::new(layout, View::Top);
         let notes = Annotations::new(&drawing);
         let shading = Shading::new(layout);
-        let assembled = assemble(&drawing, &notes, &shading);
+        let assembled = assemble(&drawing, &notes, &shading, Trees::LeftOut);
         (assembled.sheet, clip_rings(&drawing))
     }
 
@@ -424,7 +464,13 @@ mod tests {
             let heights = pieces
                 .heights(*piece)
                 .expect("a piece that is listed has heights");
-            assert_eq!(*print, heights.mixed_into(fingerprint(svg)));
+            let with_trees = pieces
+                .trees(*piece)
+                .iter()
+                .fold(heights.mixed_into(fingerprint(svg)), |hash, tree| {
+                    tree.mixed_into(hash)
+                });
+            assert_eq!(*print, with_trees);
             seen.insert(*print);
             let (east, north) = piece.corner();
             assert!(
@@ -592,13 +638,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_tree_of_the_map_stands_on_one_piece_and_no_piece_draws_a_crown() {
+        let (_, layout) = start();
+        let pieces = layout.pieces();
+        let mut standing = 0;
+        for (piece, _) in pieces.fingerprints() {
+            let (east, north) = piece.corner();
+            for tree in pieces.trees(piece) {
+                assert!((east..east + Piece::SIDE).contains(&tree.east()));
+                assert!(tree.north() <= north && tree.north() > north - Piece::SIDE);
+                assert!(tree.height() > 0.0 && tree.radius() > 0.0);
+                standing += 1;
+            }
+            // A crown from above is a circle in a crown's colour; the piece has none.
+            let svg = pieces.svg(piece).unwrap();
+            for fill in [TREE_FILL, TREE_CORE_FILL, ROW_TREE_FILL] {
+                assert!(
+                    !svg.contains(&format!("fill=\"{fill}\" fill-opacity=\"0.85\"")),
+                    "{piece:?} draws a crown"
+                );
+            }
+        }
+        assert_eq!(standing, layout.trees.len());
+        assert!(standing > 1000, "{standing} trees");
+        // The drawing of the whole map keeps its crowns.
+        let whole = layout.map_svg(View::Top);
+        assert!(whole.contains(&format!("fill=\"{TREE_FILL}\" fill-opacity=\"0.85\"")));
+        assert!(pieces.trees(Piece::new(1000, 1000)).is_empty());
+    }
+
     /// Everything that reaches into a piece is in it, and nothing that does not.
     #[test]
     fn every_shape_that_reaches_into_a_piece_is_in_it_and_no_shape_that_does_not() {
         let (_, layout) = start();
         let (sheet, rings) = sheet_of(layout);
         let margin = margin();
-        let pieces = cut(&sheet, &rings, margin, &layout.relief().samples);
+        let pieces = cut(
+            &sheet,
+            &rings,
+            margin,
+            &layout.relief().samples,
+            &layout.trees,
+        );
         let (mut circles, mut placed, mut parts, mut vertices) = (0, 0, 0, 0);
         for piece in candidates(&sheet, margin) {
             let (east, north) = piece.corner();

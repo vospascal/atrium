@@ -11,6 +11,7 @@ use crate::gpu::Gpu;
 use crate::image::Image;
 use crate::scene::{Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
 use crate::terrain::{complete_indices, GroundMesh, WorldVertex};
+use crate::trees::{self, Stand, TreeInstance};
 use atrium_tiles::{Heights, Piece};
 
 /// Colours are bytes in the sRGB encoding all the way to the screen, so the
@@ -51,6 +52,10 @@ struct ViewUniform {
     row_x: [f32; 4],
     row_y: [f32; 4],
     row_depth: [f32; 4],
+    /// Where the light is and how near to it a normal is lit; see `trees.rs`.
+    light: [f32; 4],
+    /// The tones of a crown and the width of its line; see `trees.rs`.
+    tones: [f32; 4],
 }
 
 /// A chunk's mesh on the GPU.
@@ -60,6 +65,23 @@ struct GpuGround {
     /// the shared `complete_indices`.
     own_indices: Option<(wgpu::Buffer, u32)>,
     bytes: u64,
+}
+
+/// A chunk's trees on the GPU: an instance of the shared crown and trunk for each,
+/// and the triangles of their shadows.
+struct GpuStand {
+    instances: wgpu::Buffer,
+    trees: u32,
+    shadows: wgpu::Buffer,
+    shadow_vertices: u32,
+    bytes: u64,
+}
+
+/// The shapes every tree is an instance of: points, and the triangles of them.
+struct GpuShape {
+    points: wgpu::Buffer,
+    triangles: wgpu::Buffer,
+    triangle_indices: u32,
 }
 
 struct GpuImage {
@@ -75,6 +97,8 @@ enum Run {
     Mesh { surface: Surface },
     Solid { vertices: Range<u32> },
     Overlay { vertices: Range<u32> },
+    Shadows { piece: Piece },
+    Trees { piece: Piece },
 }
 
 /// The most the GPU may read along the long way of a picture seen at a slant: the
@@ -97,6 +121,13 @@ pub struct Renderer {
     /// Opaque and see-through triangles in the world.
     solid_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
+    /// Crowns, the line round them (their inside, made larger) and trunks.
+    crown_pipeline: wgpu::RenderPipeline,
+    outline_pipeline: wgpu::RenderPipeline,
+    trunk_pipeline: wgpu::RenderPipeline,
+    crown_shape: GpuShape,
+    trunk_shape: GpuShape,
+    stands: HashMap<Piece, GpuStand>,
     picture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     view_buffer: wgpu::Buffer,
@@ -170,7 +201,7 @@ impl Renderer {
             label: Some("view"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -208,12 +239,13 @@ impl Renderer {
         let pipeline = |label: &str,
                         layout: &wgpu::PipelineLayout,
                         vertex_entry: &str,
-                        vertices: &wgpu::VertexBufferLayout,
+                        buffers: &[Option<wgpu::VertexBufferLayout>],
                         fragment_entry: &str,
                         blend: Option<wgpu::BlendState>,
                         write_mask: wgpu::ColorWrites,
                         depth: Depth,
-                        alpha_to_coverage: bool| {
+                        alpha_to_coverage: bool,
+                        cull_mode: Option<wgpu::Face>| {
             let (write, compare) = match depth {
                 Depth::Ignored => (false, wgpu::CompareFunction::Always),
                 Depth::Solid => (true, wgpu::CompareFunction::Greater),
@@ -226,9 +258,12 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some(vertex_entry),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[Some(vertices.clone())],
+                    buffers,
                 },
-                primitive: wgpu::PrimitiveState::default(),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode,
+                    ..wgpu::PrimitiveState::default()
+                },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
                     depth_write_enabled: Some(write),
@@ -260,23 +295,25 @@ impl Renderer {
             "screen pictures",
             &screen_picture_layout,
             "vertex_screen",
-            &screen_vertices,
+            &[Some(screen_vertices.clone())],
             "picture_main",
             premultiplied,
             wgpu::ColorWrites::ALL,
             Depth::Ignored,
             false,
+            None,
         );
         let screen_flat_pipeline = pipeline(
             "screen flat fills",
             &screen_flat_layout,
             "vertex_screen",
-            &screen_vertices,
+            &[Some(screen_vertices.clone())],
             "flat_main",
             premultiplied,
             wgpu::ColorWrites::ALL,
             Depth::Ignored,
             false,
+            None,
         );
         // the ground replaces what it covers, as much of each sample as the picture's alpha
         // says, and leaves the target's own alpha (1) alone
@@ -284,35 +321,118 @@ impl Renderer {
             "ground",
             &ground_layout,
             "vertex_world",
-            &world_vertices,
+            &[Some(world_vertices.clone())],
             "ground_main",
             None,
             wgpu::ColorWrites::COLOR,
             Depth::Solid,
             true,
+            None,
         );
         let solid_pipeline = pipeline(
             "world solid",
             &world_flat_layout,
             "vertex_world",
-            &world_vertices,
+            &[Some(world_vertices.clone())],
             "flat_main",
             None,
             wgpu::ColorWrites::COLOR,
             Depth::Solid,
             false,
+            None,
         );
         let overlay_pipeline = pipeline(
             "world overlay",
             &world_flat_layout,
             "vertex_world",
-            &world_vertices,
+            &[Some(world_vertices.clone())],
             "flat_main",
             premultiplied,
             wgpu::ColorWrites::ALL,
             Depth::Overlay,
             false,
+            None,
         );
+        let shape_attributes = wgpu::vertex_attr_array![0 => Float32x3];
+        let shape_points = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<[f32; 3]>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &shape_attributes,
+        };
+        // the order of `TreeInstance`'s fields: foot and radius, the four sizes, the sink, three colours
+        let instance_attributes = wgpu::vertex_attr_array![
+            1 => Float32x4,
+            2 => Float32x4,
+            3 => Float32,
+            4 => Unorm8x4,
+            5 => Unorm8x4,
+            6 => Unorm8x4,
+        ];
+        let tree_instances = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<TreeInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &instance_attributes,
+        };
+        let tree_buffers = [Some(shape_points), Some(tree_instances)];
+        let tree_pipeline =
+            |label: &str, vertex_entry: &str, fragment_entry: &str, cull: wgpu::Face| {
+                pipeline(
+                    label,
+                    &world_flat_layout,
+                    vertex_entry,
+                    &tree_buffers,
+                    fragment_entry,
+                    None,
+                    wgpu::ColorWrites::COLOR,
+                    Depth::Solid,
+                    false,
+                    Some(cull),
+                )
+            };
+        let crown_pipeline = tree_pipeline(
+            "tree crowns",
+            "vertex_crown",
+            "crown_main",
+            wgpu::Face::Back,
+        );
+        // the line round a crown is its larger copy seen from inside
+        let outline_pipeline = tree_pipeline(
+            "tree outlines",
+            "vertex_outline",
+            "tree_flat_main",
+            wgpu::Face::Front,
+        );
+        let trunk_pipeline = tree_pipeline(
+            "tree trunks",
+            "vertex_trunk",
+            "tree_flat_main",
+            wgpu::Face::Back,
+        );
+        let shape = |label: &str, shape: trees::Shape| {
+            let buffer = |bytes: &[u8], usage: wgpu::BufferUsages| {
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: (bytes.len() as u64).next_multiple_of(4),
+                    usage: usage | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                gpu.queue.write_buffer(&buffer, 0, bytes);
+                buffer
+            };
+            GpuShape {
+                points: buffer(
+                    bytemuck::cast_slice(&shape.points),
+                    wgpu::BufferUsages::VERTEX,
+                ),
+                triangles: buffer(
+                    bytemuck::cast_slice(&shape.triangles),
+                    wgpu::BufferUsages::INDEX,
+                ),
+                triangle_indices: shape.triangles.len() as u32,
+            }
+        };
+        let crown_shape = shape("crown", trees::ball());
+        let trunk_shape = shape("trunk", trees::trunk());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("pictures"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -350,6 +470,12 @@ impl Renderer {
             ground_pipeline,
             solid_pipeline,
             overlay_pipeline,
+            crown_pipeline,
+            outline_pipeline,
+            trunk_pipeline,
+            crown_shape,
+            trunk_shape,
+            stands: HashMap::new(),
             picture_layout,
             sampler,
             view_buffer,
@@ -447,6 +573,66 @@ impl Renderer {
     pub fn remove_chunk(&mut self, key: Piece) {
         self.chunks.remove(&key);
         self.grounds.remove(&key);
+        self.stands.remove(&key);
+    }
+
+    /// Replaces a chunk's trees: one instance buffer for the chunk, and the buffer of
+    /// the triangles of their shadows.
+    pub fn set_trees(&mut self, key: Piece, stand: &Stand) {
+        if stand.instances.is_empty() {
+            self.stands.remove(&key);
+            return;
+        }
+        let buffer = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
+            let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: (bytes.len() as u64).next_multiple_of(4),
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.gpu.queue.write_buffer(&buffer, 0, bytes);
+            buffer
+        };
+        let shadows: Vec<WorldGpuVertex> = stand
+            .shadows
+            .iter()
+            .map(|vertex| WorldGpuVertex {
+                position: vertex.position,
+                uv: [0.0, 0.0],
+                colour: vertex.colour,
+            })
+            .collect();
+        self.stands.insert(
+            key,
+            GpuStand {
+                instances: buffer(
+                    "chunk trees",
+                    bytemuck::cast_slice(&stand.instances),
+                    wgpu::BufferUsages::VERTEX,
+                ),
+                trees: stand.instances.len() as u32,
+                shadows: buffer(
+                    "chunk shadows",
+                    bytemuck::cast_slice(&shadows),
+                    wgpu::BufferUsages::VERTEX,
+                ),
+                shadow_vertices: shadows.len() as u32,
+                bytes: (stand.instances.len() * std::mem::size_of::<TreeInstance>()
+                    + shadows.len() * std::mem::size_of::<WorldGpuVertex>())
+                    as u64,
+            },
+        );
+    }
+
+    /// The memory the chunks' trees take of the GPU's, in bytes, and how many trees there are.
+    pub fn tree_bytes(&self) -> (u64, u64) {
+        (
+            self.stands.values().map(|stand| stand.bytes).sum(),
+            self.stands
+                .values()
+                .map(|stand| u64::from(stand.trees))
+                .sum(),
+        )
     }
 
     /// Replaces a chunk's sharper picture, with its levels.
@@ -661,6 +847,34 @@ impl Renderer {
                             }
                         }
                     }
+                    Run::Shadows { piece } => {
+                        if let Some(stand) = self.stands.get(piece) {
+                            pass.set_pipeline(&self.overlay_pipeline);
+                            pass.set_bind_group(1, &self.view_group, &[]);
+                            pass.set_vertex_buffer(0, stand.shadows.slice(..));
+                            pass.draw(0..stand.shadow_vertices, 0..1);
+                        }
+                    }
+                    Run::Trees { piece } => {
+                        if let Some(stand) = self.stands.get(piece) {
+                            pass.set_bind_group(1, &self.view_group, &[]);
+                            pass.set_vertex_buffer(1, stand.instances.slice(..));
+                            // the trunk, the line round the crown (its larger inside), the crown
+                            for (pipeline, shape) in [
+                                (&self.trunk_pipeline, &self.trunk_shape),
+                                (&self.outline_pipeline, &self.crown_shape),
+                                (&self.crown_pipeline, &self.crown_shape),
+                            ] {
+                                pass.set_pipeline(pipeline);
+                                pass.set_vertex_buffer(0, shape.points.slice(..));
+                                pass.set_index_buffer(
+                                    shape.triangles.slice(..),
+                                    wgpu::IndexFormat::Uint16,
+                                );
+                                pass.draw_indexed(0..shape.triangle_indices, 0, 0..stand.trees);
+                            }
+                        }
+                    }
                     Run::Solid { vertices } | Run::Overlay { vertices } => {
                         let pipeline = if matches!(run, Run::Solid { .. }) {
                             &self.solid_pipeline
@@ -713,6 +927,16 @@ impl Renderer {
                         row_x: rows.row_x,
                         row_y: rows.row_y,
                         row_depth: rows.row_depth,
+                        light: {
+                            let [east, north, up] = trees::light_direction();
+                            [east, north, up, trees::lit_cosine()]
+                        },
+                        tones: [
+                            trees::LIT_WHITE as f32,
+                            trees::UNDERSIDE_KEEPS as f32,
+                            trees::UNDERSIDE_BELOW as f32,
+                            trees::OUTLINE_WIDTH_METRES as f32,
+                        ],
                     });
                 }
                 Draw::Quad { slot, rect } => {
@@ -745,6 +969,8 @@ impl Renderer {
                     });
                 }
                 Draw::Mesh { surface } => runs.push(Run::Mesh { surface: *surface }),
+                Draw::Shadows(piece) => runs.push(Run::Shadows { piece: *piece }),
+                Draw::Trees(piece) => runs.push(Run::Trees { piece: *piece }),
                 Draw::Triangles(triangles) => {
                     screen.extend(triangles.iter().map(
                         |Vertex {

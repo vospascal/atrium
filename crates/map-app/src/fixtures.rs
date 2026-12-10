@@ -1,10 +1,11 @@
 //! Maps and their pieces laid out once per test run: laying a map out costs
 //! more than the test that wants it, and a lot of tests want the same one.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use atrium_tiles::{Heights, Layout, Piece, Pieces, Start, TileMap};
 
+use crate::land::Land;
 use crate::terrain::Terrain;
 
 pub const SEED: u64 = 3;
@@ -23,6 +24,16 @@ pub fn started_pieces() -> &'static Pieces {
     PIECES.get_or_init(|| Layout::new(started_map(), SEED).pieces())
 }
 
+/// The pieces of the 30x26 start map at seed 1, the one the pictures are made of, which has
+/// scrub and willow lanes the small one lacks.
+pub fn large_pieces() -> &'static Pieces {
+    static PIECES: OnceLock<Pieces> = OnceLock::new();
+    PIECES.get_or_init(|| {
+        let map = TileMap::started(&Start::new(30, 26).expect("a size the start allows"), 1);
+        Layout::new(&map, 1).pieces()
+    })
+}
+
 /// The terrain of every piece of the start map.
 pub fn started_terrain() -> &'static Terrain {
     static TERRAIN: OnceLock<Terrain> = OnceLock::new();
@@ -30,8 +41,8 @@ pub fn started_terrain() -> &'static Terrain {
         let pieces = started_pieces();
         let mut terrain = Terrain::new();
         for (piece, _) in pieces.fingerprints() {
-            if let Some(heights) = pieces.heights(piece) {
-                terrain.insert(piece, Arc::new(heights.clone()));
+            if let Some(land) = Land::of(pieces, piece) {
+                terrain.insert(piece, &land);
             }
         }
         terrain
@@ -68,12 +79,12 @@ pub fn highest_piece() -> (Piece, (f64, f64, f64)) {
     best.expect("the start map has ground")
 }
 
-/// The heights of some piece of the start map, for tests that need a chunk to have some.
-pub fn some_heights() -> Arc<Heights> {
+/// The land of some piece of the start map, for tests that need a chunk to have some.
+pub fn some_land() -> Land {
     let pieces = started_pieces();
     let (piece, _) = pieces
         .fingerprints()
         .next()
         .expect("the start map has pieces");
-    Arc::new(pieces.heights(piece).expect("it has heights").clone())
+    Land::of(pieces, piece).expect("it has heights")
 }

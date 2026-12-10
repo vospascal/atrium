@@ -31,6 +31,7 @@ mod place;
 mod point;
 mod random;
 mod share;
+mod standing;
 mod start;
 mod svg;
 
@@ -41,6 +42,7 @@ pub use layout::Layout;
 pub use lift::Lift;
 pub use piece::Piece;
 pub use place::Place;
+pub use standing::StandingTree;
 pub use start::Start;
 pub use svg::{Pieces, View};
 

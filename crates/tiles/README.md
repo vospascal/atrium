@@ -545,6 +545,23 @@ drawing over ground that rises. Four things about it are deliberate:
   it changed. Two pieces that share a side hold the same samples along it, because the grid is whole metres of the
   world and so are a piece's sides.
 
+**A piece also says which trees stand on it, and does not draw them** (`src/standing.rs`, 2026-12-10):
+`pieces.trees(piece)` are `StandingTree`s, each with its foot, the radius of its crown, its height and its colours, for
+a consumer that stands the trees on the ground. Deliberate:
+
+- *The pieces' drawing leaves the crowns out* (`assemble::Trees::LeftOut`), because a crown drawn on the ground would
+  lie under its own tree. The drawing of the whole map (`svg`, `map_svg`) keeps them, so the two no longer show the
+  same thing where a tree is. A consumer that compares a piece with the whole drawing has to leave the trees aside.
+- *A tree is in the piece its foot is on*, once; its crown may reach over the side, and a consumer draws it whole.
+- *How a tree is proportioned is said once*, in `standing.rs`: the crown is a ball of the tree's radius flattened to 0.8
+  of it up and down, its top at the tree's height, on a trunk of 0.08 of the radius to the crown's middle. The 3D model
+  (`model/trees.rs`) reads the same functions, so the tree in the `.glb` and the tree on the screen are one shape.
+- *Scrub is lower than its crown is high*, so the middle of its crown is under the ground and half a ball shows. That
+  is what scrub is here; do not clamp it.
+- *The colours travel with the tree* (crown, the line round it, trunk), as `TileKind::colour` does for a tile: the
+  palette is the generator's.
+- *The fingerprint covers the trees.*
+
 Known gap: a corner of the rim that pokes into a square of samples none of which is inside the map has no heights
 round it (a sliver of at most a few decimetres).
 

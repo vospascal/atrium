@@ -167,13 +167,16 @@ impl ApplicationHandler<Event> for App {
             Event::Chunk {
                 piece,
                 levels,
-                heights,
+                land,
             } => {
-                if self.screen.chunk_arrived(piece, Arc::clone(&heights)) {
+                if self.screen.chunk_arrived(piece, &land) {
                     if let Some(window) = &mut self.window {
                         let started = Instant::now();
                         window.renderer.set_chunk(piece, &levels);
-                        window.renderer.set_ground(piece, &heights);
+                        window.renderer.set_ground(piece, &land.heights);
+                        if let Some(stand) = self.screen.stand(piece) {
+                            window.renderer.set_trees(piece, &stand);
+                        }
                         self.upload += started.elapsed();
                     }
                 }

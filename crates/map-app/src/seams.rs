@@ -42,7 +42,22 @@ struct WholePage {
 
 impl WholePage {
     fn lay_out(map: &TileMap, seed: u64) -> Result<WholePage, String> {
-        let svg = Layout::new(map, seed).map_svg(DrawingView::Top);
+        let layout = Layout::new(map, seed);
+        let svg = layout.map_svg(DrawingView::Top);
+        // the pieces' drawing leaves the trees out (they stand: `trees.rs`) and the whole
+        // drawing keeps them, so the crowns are taken out of the whole one; it is trusted
+        // only if what is taken out is exactly the trees the pieces say there are
+        let pieces = layout.pieces();
+        let standing: usize = pieces
+            .fingerprints()
+            .map(|(piece, _)| pieces.trees(piece).len())
+            .sum();
+        let (svg, crowns) = without_crowns(&svg);
+        if crowns != standing {
+            return Err(format!(
+                "--seams cannot tell the crowns in the whole drawing from the rest: it has {crowns} circles that look like crowns and the pieces have {standing} trees"
+            ));
+        }
         Ok(WholePage {
             frame: PageFrame::from_svg(&svg)?,
             tree: rasterise::parse(&svg)?,
@@ -72,6 +87,31 @@ impl WholePage {
             None,
         )
     }
+}
+
+/// The generator's top view draws a crown as a `<circle>` of a fill and an
+/// outline with `fill-opacity="0.85"` and `stroke-width="0.25"` (`svg/tree.rs`) and
+/// nothing else is drawn with that pair. `svg` without them, and how many there were.
+fn without_crowns(svg: &str) -> (String, usize) {
+    const OPACITY: &str = "fill-opacity=\"0.85\"";
+    const WIDTH: &str = "stroke-width=\"0.25\"";
+    let mut kept = String::with_capacity(svg.len());
+    let (mut rest, mut crowns) = (svg, 0);
+    while let Some(start) = rest.find("<circle") {
+        let Some(length) = rest[start..].find("/>").map(|end| end + 2) else {
+            break;
+        };
+        let element = &rest[start..start + length];
+        kept.push_str(&rest[..start]);
+        if element.contains(OPACITY) && element.contains(WIDTH) {
+            crowns += 1;
+        } else {
+            kept.push_str(element);
+        }
+        rest = &rest[start + length..];
+    }
+    kept.push_str(rest);
+    (kept, crowns)
 }
 
 /// What the report is made from.
@@ -369,4 +409,37 @@ pub fn report(inputs: Inputs) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::{started_map, started_pieces, SEED};
+
+    #[test]
+    fn crowns_are_taken_out_and_counted_and_the_rest_is_left_as_it_was() {
+        let crown = r##"<circle cx="1" cy="-2" r="2.5" fill="#5f7a3a" fill-opacity="0.85" stroke="#3f5526" stroke-width="0.25"/>"##;
+        let other = r##"<circle cx="3" cy="4" r="1" fill="#000000" stroke-width="0.25"/>"##;
+        let text = format!("<g>{crown}\n{other}{crown}</g>");
+        let (kept, crowns) = without_crowns(&text);
+        assert_eq!(crowns, 2);
+        assert_eq!(kept, format!("<g>\n{other}</g>"));
+        assert_eq!(without_crowns("<g/>"), ("<g/>".to_string(), 0));
+    }
+
+    /// The test that makes `--seams` honest: what is taken out of the generator's whole
+    /// drawing is as many circles as the pieces say there are trees.
+    #[test]
+    fn the_crowns_of_the_whole_drawing_are_as_many_as_the_trees_of_the_pieces() {
+        let svg = Layout::new(started_map(), SEED).map_svg(DrawingView::Top);
+        let (kept, crowns) = without_crowns(&svg);
+        let pieces = started_pieces();
+        let standing: usize = pieces
+            .fingerprints()
+            .map(|(piece, _)| pieces.trees(piece).len())
+            .sum();
+        assert!(standing > 50);
+        assert_eq!(crowns, standing);
+        assert!(kept.len() < svg.len());
+    }
 }
