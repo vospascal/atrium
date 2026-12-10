@@ -195,7 +195,8 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   (`Image::halved_evenly`, 7 times faster than the general mean, tested equal to it).
 - **A chunk is drawn from the sight, not from a rectangle.** The ground the screen shows is a quadrilateral
   once the camera is tilted; `chunks::nearest_first` orders by it and the detail asks for the chunks it
-  touches and nothing more.- **Five threads of worker, not one.** The refresh and its chunks, the detail (on a thread of its own),
+  touches and nothing more.
+- **Five threads of worker, not one.** The refresh and its chunks, the detail (on a thread of its own),
   the fonts, the palette. Each takes only the newest request: ten edits during a refresh are one refresh
   after it, and the app asks again when one finishes if the map changed. A refresh in progress is not
   abandoned for a newer edit: the session asks for one at a time. Skipping a refresh loses nothing, since
@@ -423,9 +424,9 @@ How it is made, in the order the data goes:
   distance, and where the shore a wave is heading to is a *bar with water behind it* (the shader looks
   3 m beyond where the depth would be nothing: water, not land) it breaks 80% less, has no run-up, and
   meets no less than 0.5 m of depth. The flow marks of the river are not weighted, so they run out over the
-  sea share. The generator makes the mouth a shallow bar (depth about 0 at the contact), not a channel, so the
-  picture has a pale band there and no dark channel; that is its depth, and sandbanks are a matter for the
-  generator.
+  sea share. The generator's bed runs on through the mouth (the border between a lake and the sea is no shore:
+  `crates/tiles/README.md`, "A river's bed runs on through its mouth"), so there is no pale band across it; a
+  dark channel with sandbanks beside it is a matter for the generator.
 - **Time** is one uniform. The window draws again and again while the water is on and some is in sight
   (`Screen::animating`, which is pure and tested), and not otherwise: with the key off or the camera over
   dry land the window is as idle as before.
@@ -641,14 +642,14 @@ together to tell apart.)
 
 ### Against `docs/sketches/river-mouth-tiles.png` (the left picture), looked at
 
-My picture of the mouth is `/private/tmp/claude-502/s/090104287147/scratchpad/w/r-mouth-top.png` (top view, 160 m
-across, the river from the right). Close: one body of water from the river into the sea with no line at the
-contact, the swell dying away into the river, surf only on the shores that face the sea (the marsh edge)
-and none in the mouth, fine ripples in the river. Not close: the sketch has a dark channel down the middle and
-pale shallows along both banks, continuing out to sea. The generator's depth is a bar (depth about 0 at the
-contact, 1.5 m a few metres into the river, 2.5 m a few tens of metres into the sea), so ours has a pale band
-across the mouth and the flow marks end there; the river does not look as if it enters the sea in a
-channel. The sketch's ripple texture is also finer and denser. I made no side-by-side composite (there is
+Looked at from above, 160 m across, the river from the right. Close: one body of water from the river into
+the sea with no line at the contact, the swell dying away into the river, surf only on the shores that face
+the sea (the marsh edge) and none in the mouth, fine ripples in the river. Not close: the sketch has a dark
+channel down the middle and pale shallows along both banks, continuing out to sea; ours has one even bed.
+When this was first looked at the generator's depth was a bar (about 0 at the contact) and the picture had a
+pale band across the mouth; the generator's bed has run on through the mouth since (a probe along north -430
+of the 30x26 start map, seed 1, finds 1.5 m in the river, never less than 0.9 m through the mouth, and 2.4 m
+at the map's rim). The sketch's ripple texture is also finer and denser. I made no side-by-side composite (there is
 no image tool here): the two pictures are looked at one after the other.
 
 ### Against the sketch (`docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png`), looked at side by side
@@ -666,8 +667,13 @@ no image tool here): the two pictures are looked at one after the other.
 
 ### Passes over the frame: depth of field and ambient occlusion (2026-12-10)
 
-Written to Pascal's brief (queue steps 11 and 12). **Both are looks only his eye can judge: the numbers are in
-`src/frame.look` and were tuned by me in two rounds each at most; neither has been seen by him.**
+Written to Pascal's brief (queue steps 11 and 12). The numbers are in `src/frame.look`, tuned by me in two rounds
+each at most. His verdict the same day: "depth of field mild is nice occlusion also nice", and then "depth of field
+mild should be default and ambient occlusion on". So **the app starts with the mild depth of field and the occlusion
+on** (`Passes::default()`), in a window, in a `--picture` and for the tools; the tilt mode he has not judged.
+**The bench starts with neither** (`Passes::NONE`): a look is judged as its approved picture is drawn, and a scenario
+that wants a pass says so. **A debug view of the water has neither** either: it shows what the shader is given, and a
+blur or a shade over false colours would be a lie (`passes::plan`).
 
 **Keys and commands.** `F` steps the depth of field (off, mild, tilt, off) and `O` turns the occlusion on and off, in the
 window and in the bench; `--dof off|mild|tilt` and `--ao on|off` on `--picture` and `--bench-picture`;
@@ -1095,6 +1101,10 @@ in the window, split (`--patched --timings`, which does what the window's thread
 | a tile added at the west edge | 2: 0.11, 0.32, 0.03, 0.001 = 0.46 s | 4: 0.26, 0.68, 0.02, 0.001 = 0.96 s |
 | the largest change seen (a tile at row 18, column 22) | | 38: 0.23, 0.66, 0.12, 0.008 = 1.0 s |
 | a tile inside, 1 thread / 4 threads | 0.19 s / 0.07 s drawing | 0.16 s / 0.06 s drawing |
+
+`--timings` also names every step of the layout and of the cutting with its time (two lines, `layout steps:` and
+`pieces steps:`, from the generator's `Layout::timed` and `Layout::pieces_timed`); how those steps grow with the
+map, up to a hundred thousand tiles, is in `crates/tiles/README.md`, "How long it takes as the map grows".
 
 Before the pieces the same edits took 0.62 to 0.69 s on 30x26 and 1.15 to 1.27 s on 44x36, the first
 load 1.42 s and 2.9 s; the settling after a pause took another 1 to 4 s. What is left is the

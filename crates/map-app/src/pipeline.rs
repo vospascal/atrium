@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atrium_tiles::{Layout, Piece, Pieces, TileMap};
+use atrium_tiles::{Layout, Piece, Pieces, StepTimes, TileMap};
 
 use crate::extent::page_of;
 use crate::geometry::MetreRect;
@@ -19,11 +19,21 @@ use crate::piece_draw::draw_chunks;
 use crate::plan::{plan, Fingerprints};
 use crate::sight::Sight;
 
-/// How long the map took to lay out and to cut into pieces.
-#[derive(Clone, Copy)]
+/// How long the map took to lay out and to cut into pieces, step by step.
+#[derive(Clone)]
 pub struct LayoutTimes {
-    pub layout: Duration,
-    pub pieces: Duration,
+    pub layout: StepTimes,
+    pub pieces: StepTimes,
+}
+
+impl LayoutTimes {
+    /// Two lines that name every step of the layout and of the cutting with its time.
+    pub fn steps(&self) -> String {
+        format!(
+            "layout steps: {}\npieces steps: {}",
+            self.layout, self.pieces
+        )
+    }
 }
 
 /// How long drawing the chunks took: the time they were drawn in, and the time
@@ -56,8 +66,8 @@ impl std::fmt::Display for LayoutTimes {
         write!(
             formatter,
             "layout {:.0} ms, pieces {:.0} ms",
-            milliseconds(self.layout),
-            milliseconds(self.pieces)
+            milliseconds(self.layout.total()),
+            milliseconds(self.pieces.total())
         )
     }
 }
@@ -130,12 +140,9 @@ impl Pipeline {
         laid_out: impl FnOnce(&Laid),
         mut deliver: impl FnMut(Piece, Drawn),
     ) -> Result<DrawTimes, String> {
-        let started = Instant::now();
-        let layout = Layout::new(map, self.seed);
-        let layout_time = started.elapsed();
-        let started = Instant::now();
-        let pieces = Arc::new(layout.pieces());
-        let cutting = started.elapsed();
+        let (layout, layout_steps) = Layout::timed(map, self.seed);
+        let (pieces, piece_steps) = layout.pieces_timed();
+        let pieces = Arc::new(pieces);
         let fingerprints: Fingerprints = pieces.fingerprints().collect();
         let extent = page_of(map);
 
@@ -153,8 +160,8 @@ impl Pipeline {
             pieces: Arc::clone(&pieces),
             draw: plan.draw.clone(),
             times: LayoutTimes {
-                layout: layout_time,
-                pieces: cutting,
+                layout: layout_steps,
+                pieces: piece_steps,
             },
         });
 

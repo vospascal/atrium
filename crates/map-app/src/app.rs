@@ -425,10 +425,10 @@ impl App {
             let since_edit = edit_at.map_or(String::new(), |at| {
                 format!(", {:.0} ms since the edit", milliseconds(at.elapsed()))
             });
-            let layout = self
-                .refresh_layout
-                .take()
-                .map_or(String::new(), |layout| format!(": {layout},"));
+            let layout = self.refresh_layout.take().map_or(String::new(), |layout| {
+                eprintln!("{}", layout.steps());
+                format!(": {layout},")
+            });
             eprintln!(
                 "revision {revision}{since_edit}{layout} {times}, upload {:.0} ms",
                 milliseconds(self.upload)

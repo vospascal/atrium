@@ -453,6 +453,7 @@ pub fn refresh(
     state.session.blueprint_arrived(revision);
     state.map = Some(refresh.map);
     if timings {
+        eprintln!("{}", layout.steps());
         eprintln!(
             "{drawn} of {} chunks: {layout}, {times}, upload {:?} (of which meshes {meshes:?}; {:.1} MB of meshes held for {} chunks)",
             state.pictures.len(),
