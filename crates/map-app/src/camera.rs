@@ -83,6 +83,25 @@ pub struct CameraView {
     pub turn_degrees: f64,
 }
 
+/// A camera as a pass over the finished frame uses it: the point of the world at a pixel whose depth along the
+/// way the camera looks is `z` is `position + z * (forward + right_per_pixel * (x - centre.0) - up_per_pixel * (y - centre.1))`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PassView {
+    pub position: [f64; 3],
+    pub forward: [f64; 3],
+    pub right_per_pixel: [f64; 3],
+    pub up_per_pixel: [f64; 3],
+    pub centre: (f64, f64),
+    /// The pixels the map is drawn in: the palette's strip is outside it.
+    pub area: PixelRect,
+    /// The distance to the point the camera looks at, which is the focus.
+    pub focus_distance: f64,
+    /// The depth buffer holds `near / z`.
+    pub near: f64,
+    /// Where the camera is and how it looks: the zoom and the tilt.
+    pub view: CameraView,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     page: MetreRect,
@@ -375,6 +394,25 @@ impl Camera {
             row_x: narrow(row_x),
             row_y: narrow(row_y),
             row_depth: narrow(forward),
+        }
+    }
+
+    /// What a pass over the finished frame needs of the camera (`passes.rs`): where a pixel is in the world
+    /// from its depth, and the zoom and the tilt that decide how much depth of field there is.
+    pub fn pass_view(&self) -> PassView {
+        let (forward, right, up) = self.axes();
+        let focal = self.focal();
+        let per_pixel = |axis: Vector| axis.map(|component| component / focal);
+        PassView {
+            position: self.position(),
+            forward,
+            right_per_pixel: per_pixel(right),
+            up_per_pixel: per_pixel(up),
+            centre: self.area.centre(),
+            area: self.area,
+            focus_distance: self.distance(),
+            near: NEAR_METRES,
+            view: self.view(),
         }
     }
 

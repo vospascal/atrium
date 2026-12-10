@@ -1,0 +1,12 @@
+shows:  A wood, pasture, a dike and a canal side by side, seen close: the ambient occlusion darkens softly the ground at the feet of the trees and where the dike and the banks rise out of the field, and leaves the open pasture and the flat water clean
+scene:  tiles
+map:
+  wo wo pa dk cn cn pa pa
+   wo wo pa dk cn cn pa pa
+  wo wo pa dk cn cn pa pa
+   wo wo pa dk cn cn pa pa
+  wo wo pa dk cn cn pa pa
+camera: view=105,-50,110 tilt=55 turn=0
+wind:   4,225
+times:  0
+passes: ao=on

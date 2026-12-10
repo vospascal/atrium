@@ -22,11 +22,15 @@ pub enum DebugView {
     Slope,
     Phase,
     Near,
+    /// The circle of confusion of the depth of field (`passes.wgsl`), not the water's.
+    Circle,
+    /// The ambient occlusion's term alone (`passes.wgsl`).
+    Occlusion,
 }
 
 impl DebugView {
     /// Every view, in the order the key goes through them.
-    pub const ALL: [DebugView; 11] = [
+    pub const ALL: [DebugView; 13] = [
         DebugView::Off,
         DebugView::Depth,
         DebugView::Flow,
@@ -38,6 +42,8 @@ impl DebugView {
         DebugView::Slope,
         DebugView::Phase,
         DebugView::Near,
+        DebugView::Circle,
+        DebugView::Occlusion,
     ];
 
     pub fn name(self) -> &'static str {
@@ -53,6 +59,8 @@ impl DebugView {
             DebugView::Slope => "slope",
             DebugView::Phase => "phase",
             DebugView::Near => "near",
+            DebugView::Circle => "circle",
+            DebugView::Occlusion => "occlusion",
         }
     }
 
@@ -63,6 +71,21 @@ impl DebugView {
     /// The names, for a message that says what is allowed.
     pub fn names() -> String {
         DebugView::ALL.map(DebugView::name).join(", ")
+    }
+
+    /// Whether this view is a pass over the frame (`passes.wgsl`) and not a view of what the water is given: the
+    /// water draws as it does with no view.
+    pub fn is_pass_view(self) -> bool {
+        matches!(self, DebugView::Circle | DebugView::Occlusion)
+    }
+
+    /// The view the water's shader is given: the pass views are not its.
+    pub fn for_water(self) -> DebugView {
+        if self.is_pass_view() {
+            DebugView::Off
+        } else {
+            self
+        }
     }
 
     /// The number the shader switches on (`water.wgsl` reads it as `view.water.y`).
@@ -110,6 +133,12 @@ impl DebugView {
             DebugView::Near => {
                 "near: white = a beach (rows of waves made from the depth), black = a floor (a plane wave); sea only"
             }
+            DebugView::Circle => {
+                "circle: the depth of field's circle of confusion, black = sharp, orange = blurred in front of the focus, blue = behind it, full colour at the mode's widest blur (the mild mode's if the mode is off); the whole picture, no blur applied"
+            }
+            DebugView::Occlusion => {
+                "occlusion: the ambient occlusion's term alone, white = open, black = closed in, at full strength; the whole picture"
+            }
         }
     }
 }
@@ -132,7 +161,7 @@ mod tests {
         assert_eq!(DebugView::default(), DebugView::Off);
         assert_eq!(DebugView::Off.index(), 0);
         let indices: Vec<u32> = DebugView::ALL.map(DebugView::index).to_vec();
-        assert_eq!(indices, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(indices, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     }
 
     #[test]
@@ -146,6 +175,14 @@ mod tests {
         assert_eq!(seen.last(), Some(&DebugView::Off));
         assert_eq!(seen.len(), DebugView::ALL.len());
         assert_eq!(seen[0], DebugView::Depth);
+    }
+
+    #[test]
+    fn the_pass_views_are_not_the_waters_and_the_water_draws_as_it_does_for_them() {
+        assert!(DebugView::Circle.is_pass_view() && DebugView::Occlusion.is_pass_view());
+        assert!(!DebugView::Near.is_pass_view() && !DebugView::Off.is_pass_view());
+        assert_eq!(DebugView::Circle.for_water(), DebugView::Off);
+        assert_eq!(DebugView::Phase.for_water(), DebugView::Phase);
     }
 
     #[test]

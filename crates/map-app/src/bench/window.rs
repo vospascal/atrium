@@ -20,6 +20,7 @@ use crate::bench::scenario::Scenario;
 use crate::bench::show::Show;
 use crate::bench::{scenarios_directory, shaders_directory};
 use crate::debug_view::DebugView;
+use crate::passes::DepthOfField;
 use crate::shaders::ShaderId;
 use crate::shortcut::wind_key;
 
@@ -135,7 +136,8 @@ pub fn run(first: Option<&str>) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|why| format!("no event loop: {why}"))?;
     let mut bench = Bench {
         watch: Watch::new(ShaderId::Water.shader(), &shaders_directory()),
-        look_watch: LookWatch::new(&shaders_directory()),
+        look_watch: LookWatch::new(&shaders_directory(), &crate::look::WATER),
+        frame_look_watch: LookWatch::new(&shaders_directory(), &crate::look::FRAME),
         scenarios,
         index,
         window: None,
@@ -170,6 +172,7 @@ struct Bench {
     show: Option<Show>,
     watch: Watch,
     look_watch: LookWatch,
+    frame_look_watch: LookWatch,
     clock: Clock,
     last_tick: Instant,
     last_poll: Instant,
@@ -221,9 +224,20 @@ impl Bench {
             self.index,
             self.scenarios.len(),
             &self.scenarios[self.index],
-            &match show.debug() {
-                DebugView::Off => show.wind().to_string(),
-                view => format!("{} | debug: {}", show.wind(), view.name()),
+            &{
+                let text = match show.debug() {
+                    DebugView::Off => show.wind().to_string(),
+                    view => format!("{} | debug: {}", show.wind(), view.name()),
+                };
+                let passes = show.passes();
+                match (passes.dof, passes.occlusion) {
+                    (DepthOfField::Off, false) => text,
+                    (dof, occlusion) => format!(
+                        "{text} | dof {}{}",
+                        dof.name(),
+                        if occlusion { " + ao" } else { "" }
+                    ),
+                }
             },
             self.clock,
             &self.shader_status,
@@ -263,6 +277,23 @@ impl Bench {
             }
             Some(Err(why)) => {
                 eprintln!("water.look REFUSED, the last good look stays: {why}");
+                self.shader_status = format!("LOOK ERROR (last good stays) {why}");
+            }
+        }
+    }
+
+    /// `frame.look`, the same: the numbers of the depth of field and the occlusion.
+    fn poll_frame_look(&mut self) {
+        let Some(show) = &mut self.show else { return };
+        match self.frame_look_watch.poll() {
+            None => {}
+            Some(Ok(look)) => {
+                show.set_frame_look(look);
+                eprintln!("frame.look read again");
+                self.shader_status = "frame.look read again".into();
+            }
+            Some(Err(why)) => {
+                eprintln!("frame.look REFUSED, the last good look stays: {why}");
                 self.shader_status = format!("LOOK ERROR (last good stays) {why}");
             }
         }
@@ -322,11 +353,21 @@ impl Bench {
                     if let Some(show) = &mut self.show {
                         eprintln!("water debug view {}", show.debug_stepped().legend());
                     }
+                } else if text.eq_ignore_ascii_case("f") {
+                    if let Some(show) = &mut self.show {
+                        eprintln!("depth of field {}", show.dof_stepped().name());
+                    }
+                } else if text.eq_ignore_ascii_case("o") {
+                    if let Some(show) = &mut self.show {
+                        let on = show.occlusion_toggled();
+                        eprintln!("ambient occlusion {}", if on { "on" } else { "off" });
+                    }
                 } else if text.eq_ignore_ascii_case("r") {
                     // a reload of the shader's files on request
                     self.watch = Watch::new(ShaderId::Water.shader(), &shaders_directory());
                     self.watch.forget();
                     self.look_watch.forget();
+                    self.frame_look_watch.forget();
                 } else if text == "0" {
                     if let Some(show) = &mut self.show {
                         show.look_at_start(&self.scenarios[self.index]);
@@ -435,6 +476,7 @@ impl ApplicationHandler for Bench {
             self.last_poll = now;
             self.poll_shader();
             self.poll_look();
+            self.poll_frame_look();
         }
         self.refresh_title();
         if let Some(surface) = &self.window {

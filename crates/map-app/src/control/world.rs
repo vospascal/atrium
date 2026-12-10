@@ -13,6 +13,7 @@ use crate::control::survey::Survey;
 use crate::debug_view::DebugView;
 use crate::image::Image;
 use crate::palette::Choice;
+use crate::passes::DepthOfField;
 use crate::requests::MapSource;
 use crate::wind::Wind;
 
@@ -42,8 +43,17 @@ pub struct WorldState {
     /// What the water's drawing shows in place of the look (`debug_view.rs`), by name.
     #[serde(serialize_with = "debug_name")]
     pub debug: DebugView,
-    /// Every key of the water's look with its value.
+    /// The depth of field mode (`passes.rs`), by name.
+    #[serde(serialize_with = "dof_name")]
+    pub dof: DepthOfField,
+    /// Whether the ambient occlusion is on.
+    pub ao: bool,
+    /// Every key of the water's look (water.look) and of the frame's (frame.look) with its value.
     pub look: serde_json::Value,
+}
+
+fn dof_name<S: serde::Serializer>(mode: &DepthOfField, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(mode.name())
 }
 
 fn debug_name<S: serde::Serializer>(view: &DebugView, serializer: S) -> Result<S::Ok, S::Error> {
@@ -59,7 +69,9 @@ pub struct StateChange {
     pub rate: Option<f64>,
     pub living_water: Option<bool>,
     pub debug: Option<DebugView>,
-    /// Keys of the water's look to set (`look.rs`), as the tool was given them.
+    pub dof: Option<DepthOfField>,
+    pub ao: Option<bool>,
+    /// Keys of the water's look and the frame's to set (`look.rs`), as the tool was given them.
     pub look: Option<serde_json::Map<String, serde_json::Value>>,
 }
 

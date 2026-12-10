@@ -8,6 +8,7 @@ use crate::camera::CameraView;
 use crate::control::roots::Roots;
 use crate::control::world::{ShotRequest, World, WorldState};
 use crate::debug_view::DebugView;
+use crate::passes::DepthOfField;
 use crate::requests::MapSource;
 
 pub struct Snapshot {
@@ -73,6 +74,12 @@ pub fn redraw_command(
     }
     if state.debug != DebugView::Off {
         command.push_str(&format!(" --debug {}", state.debug.name()));
+    }
+    if state.dof != DepthOfField::Off {
+        command.push_str(&format!(" --dof {}", state.dof.name()));
+    }
+    if state.ao {
+        command.push_str(" --ao on");
     }
     command.push(' ');
     command.push_str(&map.options);
@@ -155,6 +162,8 @@ mod tests {
             },
             living_water: true,
             debug: DebugView::Flow,
+            dof: DepthOfField::TiltShift,
+            ao: true,
             look: serde_json::Value::Null,
         };
         let camera = CameraView {
@@ -203,6 +212,11 @@ mod tests {
             picture.debug,
             DebugView::Flow,
             "the view that was on is on again"
+        );
+        assert_eq!(
+            (picture.passes.dof, picture.passes.occlusion),
+            (DepthOfField::TiltShift, true),
+            "the passes that were on are on again"
         );
         assert_eq!(
             (picture.tilt, picture.turn, picture.seconds),

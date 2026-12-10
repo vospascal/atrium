@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use super::{read, ToolError};
 use crate::control::world::{StateChange, World};
 use crate::debug_view::DebugView;
+use crate::passes::DepthOfField;
 use crate::wind::Wind;
 
 #[derive(Deserialize, Default)]
@@ -18,6 +19,8 @@ pub(super) struct Arguments {
     rate: Option<f64>,
     living_water: Option<bool>,
     debug: Option<String>,
+    dof: Option<String>,
+    ao: Option<bool>,
     look: Option<serde_json::Map<String, Value>>,
 }
 
@@ -29,6 +32,14 @@ pub(super) fn change_of(arguments: &Arguments, current: Wind) -> Result<StateCha
         .map(|name| {
             DebugView::from_name(name)
                 .ok_or_else(|| format!("`debug` is one of {}, not `{name}`", DebugView::names()))
+        })
+        .transpose()?;
+    let dof = arguments
+        .dof
+        .as_deref()
+        .map(|name| {
+            DepthOfField::from_name(name)
+                .ok_or_else(|| format!("`dof` is one of {}, not `{name}`", DepthOfField::names()))
         })
         .transpose()?;
     let wind = if arguments.wind_speed.is_some() || arguments.wind_from.is_some() {
@@ -48,6 +59,8 @@ pub(super) fn change_of(arguments: &Arguments, current: Wind) -> Result<StateCha
         rate: arguments.rate,
         living_water: arguments.living_water,
         debug,
+        dof,
+        ao: arguments.ao,
         look: arguments.look.clone(),
     })
 }

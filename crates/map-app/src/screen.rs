@@ -17,8 +17,9 @@ use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
 use crate::land::Land;
-use crate::look::Look;
+use crate::look::{self, Look};
 use crate::palette;
+use crate::passes::{self, Passes};
 use crate::requests::MapSource;
 use crate::rim::Side;
 use crate::scene::{self, Draw, FlatHex, ShownChunk};
@@ -110,6 +111,9 @@ pub struct Screen {
     debug: DebugView,
     /// The numbers of the water's look (`look.rs`).
     look: Arc<Look>,
+    /// Which passes over the finished frame are on, and the numbers of their look (`frame.look`).
+    passes: Passes,
+    frame_look: Arc<Look>,
     /// Whether the palette's strip is at the left of the window (the bench has none).
     palette_shown: bool,
 }
@@ -132,7 +136,9 @@ impl Screen {
             seconds: 0.0,
             wind: Wind::default(),
             debug: DebugView::Off,
-            look: Look::defaults(),
+            look: look::WATER.defaults(),
+            passes: Passes::default(),
+            frame_look: look::FRAME.defaults(),
             palette_shown: true,
         }
     }
@@ -180,6 +186,22 @@ impl Screen {
 
     pub fn look(&self) -> &Arc<Look> {
         &self.look
+    }
+
+    pub fn set_passes(&mut self, passes: Passes) {
+        self.passes = passes;
+    }
+
+    pub fn passes(&self) -> Passes {
+        self.passes
+    }
+
+    pub fn set_frame_look(&mut self, look: Arc<Look>) {
+        self.frame_look = look;
+    }
+
+    pub fn frame_look(&self) -> &Arc<Look> {
+        &self.frame_look
     }
 
     /// The living water's time is now `seconds`.
@@ -580,12 +602,21 @@ impl Screen {
             palette_size: self.palette_size,
             palette_width: self.palette_width(),
             // a debug view is drawn with the water's shader whether the water lives or not
-            water: (self.living || self.debug != DebugView::Off).then_some((
+            water: (self.living || self.debug.for_water() != DebugView::Off).then_some((
                 self.seconds,
                 self.wind,
-                self.debug,
+                self.debug.for_water(),
                 self.look.clone(),
             )),
+            passes: self.camera.as_ref().and_then(|camera| {
+                passes::plan(
+                    self.passes,
+                    self.debug,
+                    &self.frame_look,
+                    &camera.pass_view(),
+                    (self.window_width as u32, self.window_height as u32),
+                )
+            }),
         })
     }
 }

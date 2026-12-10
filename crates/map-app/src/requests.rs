@@ -57,6 +57,8 @@ pub struct PictureRequest {
     pub wind: Wind,
     /// What the water shows in place of the look (`debug_view.rs`).
     pub debug: DebugView,
+    /// The passes over the finished frame (`passes.rs`).
+    pub passes: crate::passes::Passes,
 }
 
 pub fn pair<T: std::str::FromStr>(

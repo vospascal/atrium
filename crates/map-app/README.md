@@ -50,7 +50,7 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   The decision is `gesture::Gesture`, pure.
 - A wheel (`LineDelta`) zooms. A trackpad's two-finger scroll (`PixelDelta`) moves along the ground; with
   Option it turns and tilts; a rotate gesture turns; a pinch zooms. `T` goes between the top view and 50
-  degrees looking at the same point. `W` turns the living water (below) on and off, and `D` goes to the next debug view of the water ("Debug views", below). The wind
+  degrees looking at the same point. `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
@@ -646,13 +646,93 @@ no image tool here): the two pictures are looked at one after the other.
 - **Broad water (Veenplassen)** is the lake look: dark, with sparse short ripples and soft gust streaks. The
   sketch's is darker and plainer, so the lake is nearer it than the canal.
 
-### For a later depth-of-field or ambient-occlusion pass
+### Passes over the frame: depth of field and ambient occlusion (2026-12-10)
 
-Today the 4x MSAA colour and depth (reversed-Z `Depth32Float`) are resolved straight to the window target
-with the depth stores discarded. A later pass needs: colour rendered to an intermediate texture (not the
-window's), the depth resolved and stored (a store op instead of Discard, plus a resolve target or a
-depth-only prepass), and the water's weight kept out of the depth (it is a colour change, so it does not
-need a pass of its own). Nothing in the water shader would have to change: it only writes colour.
+Written to Pascal's brief (queue steps 11 and 12). **Both are looks only his eye can judge: the numbers are in
+`src/frame.look` and were tuned by me in two rounds each at most; neither has been seen by him.**
+
+**Keys and commands.** `F` steps the depth of field (off, mild, tilt, off) and `O` turns the occlusion on and off, in the
+window and in the bench; `--dof off|mild|tilt` and `--ao on|off` on `--picture` and `--bench-picture`;
+`world {"dof": "tilt", "ao": true}` over MCP (the answer has both, and every key of both looks);
+a bench scenario says `passes: dof=tilt ao=on`; the `P` snapshot's redraw command carries them. `D` has two more views:
+`circle` (the circle of confusion, black sharp, orange in front of the focus, blue behind, full colour at the mode's widest
+blur; it shows the mild mode's when the mode is off) and `occlusion` (the term alone, white open to black closed in).
+`world {"look": {"ao_strength": 0.5}}` sets keys of `frame.look` like those of `water.look` (one call may mix them; a key
+in neither is refused with all the keys); the bench window polls `frame.look` like `water.look` (`R` reads both again).
+
+**The frame.** With both off the frame is drawn exactly as before: the 4x MSAA colour resolves straight to the target and the
+depth is discarded (`Draw::Passes` is not in the list, and the renderer then makes nothing). With one on (`passes_gpu.rs`,
+shader `passes.wgsl`): the colour resolves into a texture of its own, the MSAA depth is **stored** (it has `TEXTURE_BINDING`
+always; the store is only when a pass runs), then full-screen passes: depth to metres (R32Float, the nearest of the four
+samples), occlusion at half resolution (R8Unorm) and its depth-aware blur laid over the colour, depth of field to the target.
+**What it costs**, 1440x900 on this Mac, release, the start map at `--view 334,-345,130 --tilt 55`, median of 30 frames
+drawn *and read back* (the read back is a constant; `--timings` prints it, best of 5 runs): HEAD 2.26 ms, passes off 2.25 ms
+(the same), depth of field mild 2.61 and tilt 2.66, occlusion 4.42, both 4.89. **Memory** while a pass is on:
+scene colour, shaded colour and the distances, 5.2 MB each, and the half-resolution occlusion 0.3 MB: 16 MB, made the first
+time a pass is asked for and again when the size changes; off, none exists.
+
+**The rule for depth of field** (`passes::dof_strength`, pure, tested without a device): strength = tilt share times zoom
+share, and the mode's widest blur is multiplied by it.
+- tilt share: 0 up to 8 degrees from straight down, 1 from 45, a smooth step between;
+- zoom share: 1 up to 180 m across the map area, 0 from 700 m, a smooth step between (**the whole start map, 1000 m, is 0**);
+- so straight above it is nothing at any zoom, zoomed out it is nothing at any tilt, and it is whole at 45 degrees or more
+  with 180 m or less across. There is no step: the tests walk both axes.
+- The modes (`frame.look`): `mild` 3.5 px at most, `tilt` 9 px at most, in pixels of a screen 900 high (scaled by the height).
+- The focus is the distance to the point the camera looks at, on the ground. A pixel's blur is its relative defocus
+  `|z - focus| / z` (the thin lens's shape, bounded by 1): none inside the mode's band (0.06 and 0.03), the full blur from
+  `full_at` (0.5 and 0.35), a smooth step between, no band visible.
+
+**Blur method.** A variable-radius gather of 32 golden-angle taps in the disc of the pixel's own circle. **A sample nearer
+than the pixel counts only as much as it is itself blurred** (`dof_keep_edges`), so a sharp thing in front does not bleed
+into a blurred thing behind it. A sharp pixel gathers nothing, so a blurred thing in front of a sharp one does not spread
+over it either: the near field is never bleeding (a stated limit: a real lens does that, and a miniature does not). Every
+tap stays inside the map area, so the palette's strip is copied unchanged and stays sharp. One pass, no downsample: 0.4 ms.
+
+**Occlusion method.** Horizon-based (Bavoil, Sainz and Dimitrov 2008), simplified: 8 directions rotated by a per-pixel
+noise, 6 steps each out to `ao_radius` (4 m, in the world, so it is the same at any zoom) in screen space; from each
+direction the highest the ground rises above the surface's own tangent plane (less `ao_bias`), weaker towards the radius;
+the normal is from the depths' differences on the nearer side, so an edge is not a slope. At half resolution, the texel
+stands for the nearest pixel of its four, then a 7x7 depth-aware blur (`ao_blur`, `ao_edge`) is laid over the colour at
+full resolution. `ao_gain` multiplies the horizon, because a dike or a bank rises only a few degrees and would shade
+nothing; a thing that stands saturates, which `ao_strength` then limits. A pixel with a neighbour farther by `ao_rim` is the
+rim of a thing and is not shaded (its foot is). Flat water, flat fields and the sea are exactly 1.
+
+**What I looked at.** `target/map-app/mcp/passes/` (the pictures of the report) and the two approved scenarios
+`ao-trees-on-a-dike-tiles` (a wood, pasture, a dike and a canal: the ground at the trees' feet, along the dike and at the
+canal's banks is a little darker; the open pasture and the water are not) and `dof-close-and-tilted-tiles` (the tilt-shift:
+sharp round the middle, the far field and the near ground soft). On the start map the relief is low and the occlusion is
+faint at a dike and a bank and plain only at trees.
+
+**Decisions that look wrong and are right.**
+- **The tall crowns of a wood stay sharp while the ground behind them blurs.** The focus is a distance, and a crown 10 m
+  above the ground is nearly as near as the ground looked at, so it stays in focus. A miniature that blurred by the
+  screen's height would blur the crowns too; Pascal asked for the distance, and it is not yet seen by him.
+- **A scenario's `passes:` are its own.** A bench scenario that sets them shows them while it is shown and leaves
+  them to no other scenario (a first version leaked them into the next one and changed 22 approved pictures; the GPU
+  test loads one after the other). What the person sets with `F`, `O` or `--dof` stays across scenarios as the water's
+  settings do.
+- **The occlusion's term is shown whether the occlusion is on or not**, and `circle` shows a blur even with the mode off:
+  a view that showed nothing when its switch was off would show nothing to the person who is looking for why.
+- **The rim guard (`ao_rim`)** was added because the first picture had a dark outline round every tree crown and
+  trunk. With `ao_bias` high enough to clean that, a dike's foot was gone too, so the bias stays low and the gain is up.
+  The crowns still have a faint grey rim in `occlusion`; in the picture it reads as the crown's own shading.
+- **Depth is read with `textureLoad` on the multisampled depth, not resolved**: wgpu cannot resolve depth in a pass. The
+  nearest of the four samples is taken, which keeps the edge of a thing in front.
+
+**Not checked by hand.** The keys `F` and `O` and the title in the window (only the logic and the bench window's
+build); the look at other zooms and tilts than the pictures; the occlusion's cost on a far larger map; the depth of field
+with the palette on in a real window (the picture is sharp there, as the headless picture shows).
+**With a third round**: the near field's blur (a sharp thing in front of the focus does not blur into what is behind it, a
+lens does), a separable occlusion blur (the 7x7 is most of its 2.2 ms), and the strength of the occlusion at the dikes.
+
+Tests of the passes: `passes::tests` (the zoom and tilt rule walked on both axes, the modes and the key, no plan with both
+off, the blur as the mode's width by the rule and the screen's height, the shader valid in naga with its entry points),
+`debug_view::tests`, `look::tests` (the frame look's parse and refusal, a change goes to the look that has the key),
+`scene::tests` (`Draw::Passes` is in the list only when a pass is on, and nothing else in it changes),
+`control::snapshot::tests` (the redraw command carries both), and three GPU tests in `passes_gpu.rs`: off draws the same
+bytes after a pass was on and a scenario's passes do not leak into the next; the focus keeps its contrast (95 % or more)
+and the far field loses it (a quarter or more); the open pasture is unchanged within 2 grey steps and the wood's feet are
+darker. `--bench-check` shows the 22 approved pictures before them unchanged to the pixel.
 
 ### What is not checked by hand
 
@@ -692,6 +772,9 @@ a key left out is refused with the line (`water.look line 24: ...`) and the last
   (where the mouth blend starts, the swash's depths, the foam's front); the gusts' lattice
   (12 and 3.6 wavelengths); and the `JOIN_*` numbers of the join blend, which are baked into the water pictures (below).
   A number is in the file when a person could want it otherwise without a reason from physics.
+- **`src/frame.look`** is the same thing for the passes over the frame (`look::FRAME`, `frame_*()` in `passes.wgsl`, a
+  uniform of its own in the passes' shader): one parser and one set of refusal rules (`look::Sheet`), a bench window
+  watch of its own, and `world {"look": {...}}` takes keys of both files in one call ("Passes over the frame").
 - Tests: `look::tests` (parse, refusal with the line, the file is the defaults, a range cannot be widened, order of
   keys that must keep an order), `bench::reload::tests::gpu` (a changed file changes the picture, a refused one keeps the
   last good look, the fixed file is used again, with no new pipeline), `headless::tests::gpu` (a look set by name changes
@@ -791,7 +874,7 @@ It must not:
   bench could not draw it the same);
 - depend on the chunk's pixel position or on which chunk it is in: everything is in world metres, so
   two chunks join and the bench's one-tile scene is the same as the map;
-- write depth (the water is a colour change; see "For a later depth-of-field ..." below);
+- write depth (the water is a colour change; the depth is stored only for the passes over the frame, "Passes over the frame");
 - use anything the scenario files cannot say: if a shader needs a new input, the input goes in the
   contract, in `Show`, in `faked.rs` and in a shape, in the same change.
 
@@ -911,8 +994,8 @@ points are not); its own `@group` for its textures (the contract above grows by 
 holds one, a list is a loop); and scenarios that exercise it. Several shaders on one pass (ground, trees,
 water) share `shader.wgsl`, so changing it reloads none of them live: **only the water pipeline reloads live
 today** (the shared file is read, but the other pipelines are made once). Depth of field and ambient
-occlusion are not a shader of a chunk but a pass over the frame: they need the intermediate colour and stored
-depth of "For a later depth-of-field ..." and a `Show` that can draw the pass.
+occlusion are not a shader of a chunk but a pass over the frame (built: "Passes over the frame"): `passes.wgsl`
+is compiled in and does not reload live, its numbers are in `frame.look` and do.
 
 ### Decisions that look wrong and are right: the bench
 
@@ -1092,7 +1175,7 @@ detail is a 1024 px chunk filtered down, so the thin strokes and labels move by 
 2880x1800, 305 m across: 4 757 pixels (0.09 percent), 1 012 by more than 4, at most 83.
 
 Frame time with `--picture --timings`, debug build with optimised dependencies, offscreen, drawn and read
-back (the second is the same frame again, after the pipelines are made, which is what each frame of the window
+back (the second is the same frame again, now the median of 30, after the pipelines are made, which is what each frame of the window
 costs; the first is dominated by the setup):
 
 | tilt | size | first frame | same frame again |
@@ -1115,7 +1198,7 @@ resvg is optimised and the crate's own loops are not; the picture is drawn on a 
 
 Twice a generator bug looked like a shader bug because nothing showed that the depth was zero across a river
 mouth. A debug view replaces the water's look with one of the things the shader is given, in false colour. `D`
-steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, shoreward, slope, phase, near, off), the
+steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, shoreward, slope, phase, near, circle, occlusion, off), the
 legend is printed once as a view is chosen and is in the title; `world {"debug": "flow"}` over MCP and `call`
 sets one (the answer carries the legend); `--debug <view>` is for `--picture` and `--bench-picture`, and the `bench`
 tool's `draw` takes `debug`. It is one number in the view's uniform (`view.water.y`, `debug_view.rs`), so a
@@ -1133,6 +1216,8 @@ change rebuilds nothing; a debug view is drawn whether the living water is on or
 | `slope` | the local slope of the bed over 6 m, black = flat to white = 1 in 20; sea only |
 | `phase` | where in its cycle the wave is at time 0, black to white, the crest where it falls back; blue = not a beach proper (floor, bank, mostly fresh); sea only |
 | `near` | white = a beach (rows made from the depth), black = a floor (plane wave); sea only |
+| `circle` | not the water's: the depth of field's circle of confusion, black sharp, orange in front of the focus, blue behind; the mild mode's when the mode is off |
+| `occlusion` | not the water's: the ambient occlusion's term alone, white open to black closed in (the water draws as the look) |
 
 On the river mouth of the start map (`--picture p.png --size 900x600 --view 213,-421,330 --tilt 0 --debug <view>`)
 the views showed, for the first time at a glance: the depth continuous from the river into the sea (no step to
@@ -1162,7 +1247,7 @@ flow is zero in the sea), and the sea share going from 0 to 1 over the mouth's b
 
 ```sh
 cargo test -p atrium-map                          # everyday: the pure tests, about 1.5 s run (2.4 s with the start)
-cargo test -p atrium-map -- --ignored gpu::       # only the 9 that draw with a GPU adapter, about 45 s
+cargo test -p atrium-map -- --ignored gpu::       # only the 12 that draw with a GPU adapter, about 45 s
 cargo test -p atrium-map -- --include-ignored     # all of them; run this before a commit, about a minute
 ```
 
@@ -1267,8 +1352,8 @@ not one (this copy is a rewrite for the map's tools, so it has not been compared
   `shader.wgsl` is read but changes nothing until a restart). Scenes with real tiles have no sharper detail pictures.
   The faked colours are not the generator's. The window (keys, title, reload, refusal) was run for seconds and its reload and
   refusal seen in the log, but the keys and the drag were not tried by hand. The approved pictures' tolerance
-  is a judgement made on one machine. There is no depth-of-field or ambient-occlusion scenario, because
-  there is no frame pass to draw (see "What a second shader would add"). The sheet's sketch crops are my reading of
+  is a judgement made on one machine. The depth of field and the occlusion have a scenario each, and
+  their shader (`passes.wgsl`) is compiled in and does not reload live. The sheet's sketch crops are my reading of
   the sketches. No scenario for rain, trees or the ground yet. The generator gives no river mouth in a few tiles
   (a lake beside the sea joins it over the whole width of the tiles), so the river mouth is faked.
   **The sea shader's `SEA_FLOOR` of 2.5 m** is the generator's; a faked beach deeper than that (`floor=6`) draws

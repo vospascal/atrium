@@ -1,0 +1,17 @@
+shows:  A close, tilted view over a long run of fields, a canal, a wood and a lake with things near and far: the focus is the ground looked at and the depth of field softens what is nearer and farther, like a miniature, with the palette-free picture sharp at the middle
+scene:  tiles
+map:
+  pa pa pa pa pa pa pa pa pa pa pa pa
+   pa cr cr pa wo wo wo pa la la la la
+  pa cr cr pa wo wo wo pa la la la la
+   pa cr cr pa wo wo wo pa la la la la
+  pa pa pa pa pa cn cn pa la la pa pa
+   pa he he pa pa cn cn pa pa pa pa pa
+  pa he he pa pa cn cn pa wo wo pa pa
+   pa he he pa pa cn cn pa wo wo pa pa
+  pa pa pa pa pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa pa pa pa pa
+camera: view=130,-85,100 tilt=60 turn=0
+wind:   4,225
+times:  0
+passes: dof=tilt

@@ -90,16 +90,24 @@ impl World for App {
             },
             living_water: self.screen.living(),
             debug: self.screen.debug(),
-            look: self.screen.look().to_json(),
+            dof: self.screen.passes().dof,
+            ao: self.screen.passes().occlusion,
+            look: crate::look::merged_json(self.screen.look(), self.screen.frame_look()),
         }
     }
 
     fn change_state(&mut self, change: &StateChange) -> Result<(), String> {
         // everything that can be refused is checked before anything changes
-        let look = change
+        let looks = change
             .look
             .as_ref()
-            .map(|changes| self.screen.look().with_changes(changes))
+            .map(|changes| {
+                crate::look::with_split_changes(
+                    self.screen.look(),
+                    self.screen.frame_look(),
+                    changes,
+                )
+            })
             .transpose()?;
         let now = self.now();
         self.clock
@@ -113,8 +121,16 @@ impl World for App {
         if let Some(debug) = change.debug {
             self.screen.set_debug(debug);
         }
-        if let Some(look) = look {
-            self.screen.set_look(std::sync::Arc::new(look));
+        if let Some((water, frame)) = looks {
+            self.screen.set_look(std::sync::Arc::new(water));
+            self.screen.set_frame_look(std::sync::Arc::new(frame));
+        }
+        if change.dof.is_some() || change.ao.is_some() {
+            let now = self.screen.passes();
+            self.screen.set_passes(crate::passes::Passes {
+                dof: change.dof.unwrap_or(now.dof),
+                occlusion: change.ao.unwrap_or(now.occlusion),
+            });
         }
         self.screen.set_seconds(self.clock.seconds(now) as f32);
         self.needs_redraw = true;

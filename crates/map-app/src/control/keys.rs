@@ -3,6 +3,7 @@
 
 use crate::control::world::{StateChange, World};
 use crate::debug_view::DebugView;
+use crate::passes::DepthOfField;
 use crate::wind::{Wind, WindStep};
 
 /// `W`: the living water on and off.
@@ -32,4 +33,24 @@ pub fn step_debug(world: &mut dyn World) -> Result<DebugView, String> {
         ..StateChange::default()
     })?;
     Ok(next)
+}
+
+/// `F`: the next depth of field mode (off, mild, tilt, off). Returns the mode now.
+pub fn step_dof(world: &mut dyn World) -> Result<DepthOfField, String> {
+    let next = world.state().dof.next();
+    world.change_state(&StateChange {
+        dof: Some(next),
+        ..StateChange::default()
+    })?;
+    Ok(next)
+}
+
+/// `O`: the ambient occlusion on and off. Returns whether it is on now.
+pub fn toggle_occlusion(world: &mut dyn World) -> Result<bool, String> {
+    let on = !world.state().ao;
+    world.change_state(&StateChange {
+        ao: Some(on),
+        ..StateChange::default()
+    })?;
+    Ok(on)
 }

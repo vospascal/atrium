@@ -12,6 +12,7 @@ use crate::chunks;
 use crate::debug_view::DebugView;
 use crate::geometry::{MetreRect, PixelRect};
 use crate::look::Look;
+use crate::passes::PassPlan;
 use crate::rim::Side;
 use crate::sight::Sight;
 use crate::terrain::{Terrain, WorldVertex};
@@ -94,6 +95,8 @@ pub enum Draw {
         /// The look's numbers (`look.rs`).
         look: Arc<Look>,
     },
+    /// The passes over the finished frame that are on (`passes.rs`); not in the list when none is.
+    Passes(PassPlan),
     /// A picture stretched over a rectangle of the window.
     Quad { slot: Slot, rect: PixelRect },
     /// A picture on a convex polygon of the paper, given by its corners in
@@ -152,12 +155,17 @@ pub struct Frame<'a> {
     /// The time of the living water in seconds and the wind it is under, or `None` for the
     /// drawing's water.
     pub water: Option<(f32, Wind, DebugView, Arc<Look>)>,
+    /// The passes over the finished frame, if any is on (`passes.rs`).
+    pub passes: Option<PassPlan>,
 }
 
 pub fn draw_list(frame: &Frame) -> Vec<Draw> {
     let mut draws = Vec::new();
     if let Some(camera) = frame.camera {
         draws.push(Draw::View(*camera));
+        if let Some(plan) = frame.passes.clone() {
+            draws.push(Draw::Passes(plan));
+        }
         if let Some((seconds, wind, debug, look)) = frame.water.clone() {
             draws.push(Draw::Water {
                 seconds,
@@ -369,6 +377,7 @@ mod tests {
     use super::*;
     use crate::chunks::{self, INNER_UV};
     use crate::fixtures::{highest_piece, started_terrain};
+    use crate::look;
     use atrium_tiles::Place;
 
     fn page() -> MetreRect {
@@ -420,6 +429,7 @@ mod tests {
             palette_size: Some((440.0, 700.0)),
             palette_width: 440.0,
             water: None,
+            passes: None,
         }
     }
 
@@ -434,6 +444,7 @@ mod tests {
         Overlay,
         Shadows,
         Trees,
+        Passes,
         Water,
     }
 
@@ -450,6 +461,7 @@ mod tests {
                 Draw::Overlay(_) => Thing::Overlay,
                 Draw::Shadows(_) => Thing::Shadows,
                 Draw::Trees(_) => Thing::Trees,
+                Draw::Passes(_) => Thing::Passes,
             })
             .collect()
     }
@@ -479,11 +491,35 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_over_the_frame_is_in_the_list_only_when_one_is_on() {
+        let camera = camera(50.0, 0.0);
+        let without = draw_list(&frame(Some(&camera), &[], &[]));
+        assert!(!without.iter().any(|draw| matches!(draw, Draw::Passes(_))));
+        let mut with = frame(Some(&camera), &[], &[]);
+        with.passes = crate::passes::plan(
+            crate::passes::Passes {
+                dof: crate::passes::DepthOfField::Mild,
+                occlusion: false,
+            },
+            DebugView::Off,
+            &look::FRAME.defaults(),
+            &camera.pass_view(),
+            (1440, 900),
+        );
+        let draws = draw_list(&with);
+        assert!(
+            matches!(draws[1], Draw::Passes(_)),
+            "right after the camera"
+        );
+        assert_eq!(&draws[2..], &without[1..], "nothing else changes");
+    }
+
+    #[test]
     fn the_clock_and_the_wind_come_right_after_the_camera_and_only_when_the_water_lives() {
         let camera = camera(50.0, 0.0);
         let mut with = frame(Some(&camera), &[], &[]);
         let wind = Wind::new(8.0, 90.0).unwrap();
-        let look = Look::defaults();
+        let look = look::WATER.defaults();
         with.water = Some((2.5, wind, DebugView::Depth, look.clone()));
         let draws = draw_list(&with);
         assert_eq!(draws[0], Draw::View(camera));

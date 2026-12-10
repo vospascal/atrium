@@ -78,11 +78,16 @@ pub fn run(command: command::Command) -> Result<(), String> {
             size,
             wind,
             debug,
+            passes,
         } => {
             let scenario = chosen(&[scenario])?.remove(0);
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
             show.set_debug(debug);
+            // given on the command line the passes are those, and `--dof off --ao off` is off whatever the scenario says
+            if let Some(passes) = passes {
+                show.set_passes(passes);
+            }
             show.picture(
                 seconds.unwrap_or(scenario.times[0]),
                 wind.unwrap_or(scenario.wind),

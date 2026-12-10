@@ -93,19 +93,21 @@ impl Watch {
     }
 }
 
-/// Live reload of the water's look: the file `water.look` in the source folder is polled like the shader's, and
-/// when it changes it is read and checked (`Look::parse`, which names the line of a mistake). **A text that is
+/// Live reload of a look: the file (`water.look`, `frame.look`) in the source folder is polled like the shader's, and
+/// when it changes it is read and checked (`Sheet::parse`, which names the line of a mistake). **A text that is
 /// refused changes nothing**: the last good look stays in use and the reason is what comes back.
 pub struct LookWatch {
+    sheet: &'static look::Sheet,
     path: PathBuf,
     seen: Option<(SystemTime, u64)>,
 }
 
 impl LookWatch {
-    /// Watches `water.look` in `directory`, as it is now.
-    pub fn new(directory: &Path) -> LookWatch {
+    /// Watches the file of `sheet` (`water.look`, `frame.look`) in `directory`, as it is now.
+    pub fn new(directory: &Path, sheet: &'static look::Sheet) -> LookWatch {
         let mut watch = LookWatch {
-            path: directory.join(look::FILE_NAME),
+            sheet,
+            path: directory.join(sheet.file_name),
             seen: None,
         };
         watch.seen = watch.stamp();
@@ -126,7 +128,7 @@ impl LookWatch {
     pub fn read(&self) -> Result<Look, String> {
         let text = std::fs::read_to_string(&self.path)
             .map_err(|why| format!("{} does not read: {why}", self.path.display()))?;
-        Look::parse(&text)
+        self.sheet.parse(&text)
     }
 
     /// If the file changed: the look in it, or why not. `None` if nothing changed.
@@ -285,9 +287,9 @@ mod tests {
             let before = show.picture(0.0, scenario.wind).unwrap();
 
             let directory = scratch("look-live");
-            let file = directory.join(look::FILE_NAME);
-            std::fs::write(&file, look::COMPILED_IN).unwrap();
-            let mut watch = LookWatch::new(&directory);
+            let file = directory.join(look::WATER.file_name);
+            std::fs::write(&file, look::WATER.compiled_in).unwrap();
+            let mut watch = LookWatch::new(&directory, &look::WATER);
             assert!(watch.poll().is_none(), "nothing changed yet");
 
             // 1. a valid change: the deep water goes dark and the foam goes red

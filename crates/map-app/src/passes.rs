@@ -1,0 +1,401 @@
+//! The passes over the finished frame, and the decisions that are pure: depth of field and ambient occlusion.
+//!
+//! A pass is not a shader of a chunk: it reads the frame's colour and depth after everything is drawn (`passes_gpu.rs`
+//! does it on the GPU, `passes.wgsl` is its shader). What is decided *before* the GPU is here, so that it is tested
+//! without a device: which modes there are, **how much depth of field there is for a zoom and a tilt**
+//! (`dof_strength`), and what a pass is given (`plan`, `PassUniform`). The numbers of taste are in `frame.look`.
+//!
+//! The rule for depth of field, stated once: it is strong when the camera is close and tilted (a miniature), and
+//! nothing from straight above or with the whole map in view.
+//! - the tilt's share is 0 up to `TILT_NONE_BELOW` (8 degrees from straight down), 1 from `TILT_FULL_FROM` (45), a
+//!   smooth step between;
+//! - the zoom's share is 1 up to `ZOOM_FULL_BELOW` (180 m across the map area), 0 from `ZOOM_NONE_ABOVE` (700 m), a
+//!   smooth step between;
+//! - the strength is their product, and the widest blur of the mode (`frame.look`, in pixels of a screen 900 high,
+//!   scaled by the height) is multiplied by it.
+
+use std::sync::Arc;
+
+use bytemuck::{Pod, Zeroable};
+
+use crate::camera::PassView;
+use crate::debug_view::DebugView;
+use crate::look::{self, Look};
+
+/// Depth of field up to this tilt from straight above is nothing.
+pub const TILT_NONE_BELOW: f64 = 8.0;
+/// and from this tilt it has its whole strength.
+pub const TILT_FULL_FROM: f64 = 45.0;
+/// Depth of field with this many metres across the map area or fewer has its whole strength,
+pub const ZOOM_FULL_BELOW: f64 = 180.0;
+/// and with this many or more (the whole start map is 1000) there is none.
+pub const ZOOM_NONE_ABOVE: f64 = 700.0;
+
+/// The depth of field modes: none, a mild one, and a strong tilt-shift one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DepthOfField {
+    #[default]
+    Off,
+    Mild,
+    TiltShift,
+}
+
+impl DepthOfField {
+    pub const ALL: [DepthOfField; 3] = [
+        DepthOfField::Off,
+        DepthOfField::Mild,
+        DepthOfField::TiltShift,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            DepthOfField::Off => "off",
+            DepthOfField::Mild => "mild",
+            DepthOfField::TiltShift => "tilt",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<DepthOfField> {
+        DepthOfField::ALL
+            .into_iter()
+            .find(|mode| mode.name() == name)
+    }
+
+    /// The names, for a message that says what is allowed.
+    pub fn names() -> String {
+        DepthOfField::ALL.map(DepthOfField::name).join(", ")
+    }
+
+    /// The mode the `F` key goes to: off, mild, tilt, off.
+    pub fn next(self) -> DepthOfField {
+        match self {
+            DepthOfField::Off => DepthOfField::Mild,
+            DepthOfField::Mild => DepthOfField::TiltShift,
+            DepthOfField::TiltShift => DepthOfField::Off,
+        }
+    }
+}
+
+/// Which passes are on (the `F` and `O` keys, `--dof`, `--ao`, `world {"dof", "ao"}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Passes {
+    pub dof: DepthOfField,
+    pub occlusion: bool,
+}
+
+fn smooth_step(from: f64, to: f64, value: f64) -> f64 {
+    let along = ((value - from) / (to - from)).clamp(0.0, 1.0);
+    along * along * (3.0 - 2.0 * along)
+}
+
+/// How much of a mode's widest blur there is for a camera `tilt_degrees` from straight down with
+/// `metres_across` of the map area in view: 0 to 1. See the rule at the top of the file.
+pub fn dof_strength(tilt_degrees: f64, metres_across: f64) -> f64 {
+    let tilt = smooth_step(TILT_NONE_BELOW, TILT_FULL_FROM, tilt_degrees);
+    let zoom = 1.0 - smooth_step(ZOOM_FULL_BELOW, ZOOM_NONE_ABOVE, metres_across);
+    tilt * zoom
+}
+
+/// What `passes.wgsl`'s uniform holds before the look's numbers: written once a frame.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct PassUniform {
+    /// Width, height, and their inverses.
+    pub size: [f32; 4],
+    /// The map area in pixels: left, top, right, bottom.
+    pub area: [f32; 4],
+    /// The camera's place, and the near distance the depth buffer is made with.
+    pub position: [f32; 4],
+    pub forward: [f32; 4],
+    /// Per pixel at a depth of one metre.
+    pub right: [f32; 4],
+    pub up: [f32; 4],
+    /// The middle of the area in pixels.
+    pub centre: [f32; 4],
+    /// Depth of field: the distance to the focus in metres, the widest blur in pixels of this screen (the mode's,
+    /// with the rule's strength), the sharp share and the share of full blur; 0 as the radius is no pass.
+    pub dof: [f32; 4],
+    /// Ambient occlusion: 1 if it is applied, the debug view the pass shows (0 none, 1 circle, 2 occlusion), and the
+    /// mode's widest blur in pixels of this screen without the rule's strength (what the circle view is a share of).
+    pub ao: [f32; 4],
+}
+
+/// What a pass over the frame is given, decided before the GPU: the camera's terms and the numbers of the
+/// modes. `None` from `plan` is no pass, and the frame is drawn straight to the target as it always was.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PassPlan {
+    /// The numbers as the shader reads them, for a target of the size `plan` was given.
+    pub uniform: PassUniform,
+    pub depth_of_field: bool,
+    pub occlusion: bool,
+    /// `frame.look`.
+    pub look: Arc<Look>,
+}
+
+impl PassPlan {
+    /// Whether the passes are on for any reason (a debug view of them counts).
+    pub fn any(&self) -> bool {
+        self.depth_of_field || self.occlusion
+    }
+}
+
+/// The plan for a frame of `size` pixels seen from `view`, or `None` if nothing is to be done: both passes off
+/// and no debug view of one. A debug view turns its pass on whatever the setting (`circle` shows the mild mode's
+/// circle when the mode is off).
+pub fn plan(
+    passes: Passes,
+    debug: DebugView,
+    frame_look: &Arc<Look>,
+    view: &PassView,
+    size: (u32, u32),
+) -> Option<PassPlan> {
+    let circle = debug == DebugView::Circle;
+    let occlusion_view = debug == DebugView::Occlusion;
+    let mode = match (passes.dof, circle) {
+        (DepthOfField::Off, true) => DepthOfField::Mild,
+        (mode, _) => mode,
+    };
+    let depth_of_field = mode != DepthOfField::Off;
+    let occlusion = passes.occlusion || occlusion_view;
+    if !depth_of_field && !occlusion {
+        return None;
+    }
+    let (width, height) = (size.0 as f32, size.1 as f32);
+    let (blur, band, full_at) = match mode {
+        DepthOfField::Off => (0.0, 0.0, 1.0),
+        DepthOfField::Mild => (
+            frame_look.scalar("dof_mild_blur"),
+            frame_look.scalar("dof_mild_band"),
+            frame_look.scalar("dof_mild_full_at"),
+        ),
+        DepthOfField::TiltShift => (
+            frame_look.scalar("dof_strong_blur"),
+            frame_look.scalar("dof_strong_band"),
+            frame_look.scalar("dof_strong_full_at"),
+        ),
+    };
+    let strength = dof_strength(view.view.tilt_degrees, view.view.metres_across) as f32;
+    let radius = blur * strength * height / 900.0;
+    let narrow = |vector: [f64; 3], last: f64| {
+        [
+            vector[0] as f32,
+            vector[1] as f32,
+            vector[2] as f32,
+            last as f32,
+        ]
+    };
+    let uniform = PassUniform {
+        size: [width, height, 1.0 / width, 1.0 / height],
+        area: [
+            view.area.left as f32,
+            view.area.top as f32,
+            (view.area.left + view.area.width) as f32,
+            (view.area.top + view.area.height) as f32,
+        ],
+        position: narrow(view.position, view.near),
+        forward: narrow(view.forward, 0.0),
+        right: narrow(view.right_per_pixel, 0.0),
+        up: narrow(view.up_per_pixel, 0.0),
+        centre: [view.centre.0 as f32, view.centre.1 as f32, 0.0, 0.0],
+        dof: [view.focus_distance as f32, radius, band, full_at],
+        ao: [
+            if passes.occlusion { 1.0 } else { 0.0 },
+            match debug {
+                DebugView::Circle => 1.0,
+                DebugView::Occlusion => 2.0,
+                _ => 0.0,
+            },
+            blur * height / 900.0,
+            0.0,
+        ],
+    };
+    Some(PassPlan {
+        uniform,
+        depth_of_field: depth_of_field && (radius > 0.0 || circle),
+        occlusion,
+        look: frame_look.clone(),
+    })
+}
+
+/// The shader's text: the constants and the look's functions in front of `passes.wgsl`.
+pub fn shader_text() -> String {
+    let mut text = String::new();
+    text.push_str(&look::FRAME.wgsl());
+    text.push_str(include_str!("passes.wgsl"));
+    text
+}
+
+/// The `vec4`s of the look in the uniform after the `PassUniform`.
+pub fn look_vecs() -> usize {
+    look::FRAME.schema().len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::Camera;
+    use crate::geometry::{MetreRect, PixelRect};
+
+    fn view(tilt_degrees: f64, metres_across: f64) -> PassView {
+        let page = MetreRect {
+            west: -500.0,
+            south: -500.0,
+            east: 500.0,
+            north: 500.0,
+        };
+        let area = PixelRect {
+            left: 220.0,
+            top: 0.0,
+            width: 1220.0,
+            height: 900.0,
+        };
+        Camera::centred(page, area, (0.0, 0.0), metres_across, tilt_degrees, 0.0).pass_view()
+    }
+
+    #[test]
+    fn the_shader_is_valid_wgsl_and_has_the_entry_points_the_gpu_side_asks_for() {
+        let module = crate::shaders::check(&[crate::shaders::Part {
+            name: "passes.wgsl".into(),
+            text: shader_text(),
+        }])
+        .unwrap_or_else(|why| panic!("{why}"));
+        let names: Vec<&str> = module
+            .entry_points
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        for wanted in [
+            "vs_full",
+            "fs_linear",
+            "fs_occlusion",
+            "fs_compose",
+            "fs_blur",
+        ] {
+            assert!(names.contains(&wanted), "{wanted} in {names:?}");
+        }
+        // the look's numbers in the uniform are the schema's, one vec4 each
+        assert_eq!(look_vecs(), look::FRAME.schema().len());
+        assert!(shader_text().contains("FRAME_LOOK_VECS"));
+    }
+
+    #[test]
+    fn straight_above_there_is_no_depth_of_field_whatever_the_zoom() {
+        for metres_across in [20.0, 100.0, 180.0, 400.0, 1000.0] {
+            assert_eq!(dof_strength(0.0, metres_across), 0.0);
+            assert_eq!(dof_strength(8.0, metres_across), 0.0);
+        }
+    }
+
+    #[test]
+    fn zoomed_out_past_700_metres_there_is_none_whatever_the_tilt() {
+        for tilt in [0.0, 20.0, 45.0, 60.0, 80.0] {
+            assert_eq!(dof_strength(tilt, 700.0), 0.0);
+            assert_eq!(dof_strength(tilt, 1000.0), 0.0);
+        }
+    }
+
+    #[test]
+    fn close_and_tilted_it_is_whole_and_between_it_rises_smoothly() {
+        assert_eq!(dof_strength(45.0, 180.0), 1.0);
+        assert_eq!(dof_strength(60.0, 100.0), 1.0);
+        // in the tilt: no step, never down as the camera tilts more, 0 to 1
+        let mut last = 0.0;
+        for step in 0..=90 {
+            let strength = dof_strength(f64::from(step), 150.0);
+            assert!((0.0..=1.0).contains(&strength));
+            assert!(strength >= last, "{step} degrees: {strength} after {last}");
+            assert!(strength - last < 0.06, "a jump at {step} degrees");
+            last = strength;
+        }
+        // in the zoom: never more as the camera goes out
+        let mut last = 1.0;
+        for across in (100..=900).step_by(10) {
+            let strength = dof_strength(50.0, f64::from(across));
+            assert!(strength <= last, "{across} m: {strength} after {last}");
+            assert!(last - strength < 0.06, "a jump at {across} m");
+            last = strength;
+        }
+        // half way is half: the smooth step's middle is a half of each
+        let middle = dof_strength(26.5, 440.0);
+        assert!((middle - 0.25).abs() < 0.02, "{middle}");
+    }
+
+    #[test]
+    fn the_modes_are_named_and_the_key_goes_round() {
+        for mode in DepthOfField::ALL {
+            assert_eq!(DepthOfField::from_name(mode.name()), Some(mode));
+        }
+        assert_eq!(DepthOfField::from_name("strong"), None);
+        let mut mode = DepthOfField::Off;
+        let mut seen = vec![];
+        for _ in 0..3 {
+            mode = mode.next();
+            seen.push(mode);
+        }
+        assert_eq!(
+            seen,
+            [
+                DepthOfField::Mild,
+                DepthOfField::TiltShift,
+                DepthOfField::Off
+            ]
+        );
+    }
+
+    #[test]
+    fn with_both_passes_off_there_is_no_plan_and_a_debug_view_of_a_pass_makes_one() {
+        let look = look::FRAME.defaults();
+        let view = view(50.0, 150.0);
+        let off = Passes::default();
+        assert!(plan(off, DebugView::Off, &look, &view, (1440, 900)).is_none());
+        // a water debug view is not a pass
+        assert!(plan(off, DebugView::Depth, &look, &view, (1440, 900)).is_none());
+        let circle = plan(off, DebugView::Circle, &look, &view, (1440, 900)).unwrap();
+        assert!(circle.depth_of_field && !circle.occlusion);
+        assert_eq!(circle.uniform.ao[1], 1.0);
+        let occlusion = plan(off, DebugView::Occlusion, &look, &view, (1440, 900)).unwrap();
+        assert!(occlusion.occlusion && !occlusion.depth_of_field);
+        assert_eq!(occlusion.uniform.ao[1], 2.0);
+    }
+
+    #[test]
+    fn the_blur_is_the_modes_width_by_the_rule_and_by_the_screens_height() {
+        let look = look::FRAME.defaults();
+        let close = view(50.0, 150.0);
+        let mild = Passes {
+            dof: DepthOfField::Mild,
+            occlusion: false,
+        };
+        let strong = Passes {
+            dof: DepthOfField::TiltShift,
+            occlusion: false,
+        };
+        let at = |passes, view: &PassView, height| {
+            plan(passes, DebugView::Off, &look, view, (1440, height))
+        };
+        let mild_900 = at(mild, &close, 900).unwrap();
+        assert!((mild_900.uniform.dof[1] - look.scalar("dof_mild_blur")).abs() < 1e-5);
+        let strong_900 = at(strong, &close, 900).unwrap();
+        assert!(strong_900.uniform.dof[1] > mild_900.uniform.dof[1]);
+        assert!(
+            (at(mild, &close, 1800).unwrap().uniform.dof[1] / mild_900.uniform.dof[1] - 2.0).abs()
+                < 1e-4
+        );
+        // from straight above, or the whole map in view, the mode asks for no blur: nothing to draw
+        assert!(!at(mild, &view(0.0, 150.0), 900).unwrap().depth_of_field);
+        assert!(!at(strong, &view(50.0, 1000.0), 900).unwrap().depth_of_field);
+        // the focus is the distance to the point the camera looks at
+        assert!((mild_900.uniform.dof[0] - close.focus_distance as f32).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_pixel_at_the_middle_is_the_ground_point_looked_at() {
+        let view = view(50.0, 150.0);
+        // the middle of the area, at the focus distance along the way the camera looks, is the target
+        let z = view.focus_distance;
+        let point: Vec<f64> = (0..3)
+            .map(|axis| view.position[axis] + z * view.forward[axis])
+            .collect();
+        assert!(point[0].abs() < 1e-6 && point[1].abs() < 1e-6 && point[2].abs() < 1e-6);
+    }
+}

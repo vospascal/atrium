@@ -13,6 +13,7 @@ use crate::gpu::Gpu;
 use crate::ground::Ground;
 use crate::image::Image;
 use crate::look::Look;
+use crate::passes_gpu::PassGpu;
 use crate::scene::{Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
 use crate::terrain::{complete_indices, GroundMesh, WorldVertex};
@@ -211,6 +212,8 @@ pub struct Renderer {
     /// What the frame is drawn into before it is resolved into the target: the
     /// colour samples, the depth samples and their size.
     samples: Option<Samples>,
+    /// The passes over the finished frame, made when the first is asked for (`passes_gpu.rs`).
+    passes: Option<PassGpu>,
     target_format: wgpu::TextureFormat,
 }
 
@@ -701,6 +704,7 @@ impl Renderer {
             view_buffer,
             water_world_buffer,
             water_world_wind: None,
+            passes: None,
             water_look: None,
             view_group,
             images: [None, None],
@@ -1143,7 +1147,7 @@ impl Renderer {
             .as_ref()
             .is_none_or(|held| (held.width, held.height) != (width, height))
         {
-            let texture = |format: wgpu::TextureFormat| {
+            let texture = |format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
                 self.gpu
                     .device
                     .create_texture(&wgpu::TextureDescriptor {
@@ -1157,23 +1161,42 @@ impl Renderer {
                         sample_count: SAMPLES,
                         dimension: wgpu::TextureDimension::D2,
                         format,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        usage,
                         view_formats: &[],
                         texture_binding_view_dimension: None,
                     })
                     .create_view(&wgpu::TextureViewDescriptor::default())
             };
             self.samples = Some(Samples {
-                colour: texture(self.target_format),
-                depth: texture(DEPTH_FORMAT),
+                colour: texture(self.target_format, wgpu::TextureUsages::RENDER_ATTACHMENT),
+                // the depth can be read by a pass over the frame (`passes_gpu.rs`)
+                depth: texture(
+                    DEPTH_FORMAT,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                ),
                 width,
                 height,
             });
+        }
+        // a pass over the frame, if one is on: the colour is resolved into a texture of its own and the depth is kept
+        let plan = draws.iter().find_map(|draw| match draw {
+            Draw::Passes(plan) if plan.any() => Some(plan),
+            _ => None,
+        });
+        if plan.is_some() {
+            let passes = self
+                .passes
+                .get_or_insert_with(|| PassGpu::new(&self.gpu.device, self.target_format));
+            passes.scene(&self.gpu.device, (width, height));
         }
         let samples = self
             .samples
             .as_ref()
             .unwrap_or_else(|| unreachable!("made just above"));
+        let resolved = match (plan, &self.passes) {
+            (Some(_), Some(passes)) => passes.scene_target(),
+            _ => target,
+        };
         let mut encoder = self
             .gpu
             .device
@@ -1187,7 +1210,7 @@ impl Renderer {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &samples.colour,
                     depth_slice: None,
-                    resolve_target: Some(target),
+                    resolve_target: Some(resolved),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: red,
@@ -1204,7 +1227,12 @@ impl Renderer {
                     depth_ops: Some(wgpu::Operations {
                         // nothing is nearer than the near distance, where the depth is 1; 0 is infinitely far
                         load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
+                        // kept only for a pass over the frame to read
+                        store: if plan.is_some() {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -1313,6 +1341,16 @@ impl Renderer {
                 }
             }
         }
+        if let (Some(plan), Some(passes)) = (plan, &mut self.passes) {
+            passes.record(
+                &self.gpu.device,
+                &self.gpu.queue,
+                &mut encoder,
+                &samples.depth,
+                target,
+                plan,
+            );
+        }
         self.gpu.queue.submit([encoder.finish()]);
     }
 
@@ -1392,6 +1430,7 @@ impl Renderer {
                         vertices: first..screen.len() as u32,
                     });
                 }
+                Draw::Passes(_) => {}
                 Draw::Water { seconds, debug, .. } => {
                     living = true;
                     if let Some(view) = &mut view {

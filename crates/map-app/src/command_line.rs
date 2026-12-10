@@ -47,7 +47,12 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
   --no-water   start with the drawing's own water, without the living water painted over it (the
                W key turns it on and off; it moves for as long as some is in sight)
   --debug      with --picture: what the water shows in place of the look, in false colour: depth, flow,
-               kind, sea, wetness, filled, shoreward, slope, phase or near (the D key steps through them in the window and the bench)
+               kind, sea, wetness, filled, shoreward, slope, phase or near, or of a pass over the frame: circle
+               (the depth of field's circle of confusion) or occlusion (the ambient occlusion alone) (the D key steps
+               through them in the window and the bench)
+  --dof        with --picture: the depth of field, off, mild or tilt (a strong tilt-shift): it is none from
+               straight above or with the whole map in view (the F key steps through them in the window and the bench)
+  --ao         with --picture: the mild ambient occlusion, on or off (the O key in the window and the bench)
   --time       with --picture: the living water's time in seconds (default 0)
   --picture    draw one frame offscreen to a PNG instead of opening a window
   --size       the picture's size in pixels, the palette included (default 1440x900)
@@ -147,6 +152,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut living_water = true;
     let mut wind = Wind::default();
     let mut debug = DebugView::Off;
+    let mut passes = crate::passes::Passes::default();
     let mut threads = parallel::default_threads();
     let mut picture_option_seen = None;
     let mut control = ControlOptions::default();
@@ -290,6 +296,24 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                     format!("--debug is one of {}, not `{text}`", DebugView::names())
                 })?;
             }
+            "--dof" => {
+                picture_option_seen = Some("--dof");
+                let text = value("--dof")?;
+                passes.dof = crate::passes::DepthOfField::from_name(&text).ok_or_else(|| {
+                    format!(
+                        "--dof is one of {}, not `{text}`",
+                        crate::passes::DepthOfField::names()
+                    )
+                })?;
+            }
+            "--ao" => {
+                picture_option_seen = Some("--ao");
+                passes.occlusion = match value("--ao")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    text => return Err(format!("--ao is on or off, not `{text}`")),
+                };
+            }
             "--time" => {
                 picture_option_seen = Some("--time");
                 let text = value("--time")?;
@@ -347,6 +371,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 living_water,
                 wind,
                 debug,
+                passes,
             },
             timings,
             threads,

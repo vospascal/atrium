@@ -1,0 +1,503 @@
+//! The passes over the finished frame on the GPU (`passes.rs` decides, `passes.wgsl` is the shader).
+//!
+//! The renderer draws the frame with 4x MSAA as before; when a pass is on it resolves the colour into a texture of
+//! its own (`PassGpu::scene`) instead of the target and keeps the depth (store, not discard), and then this
+//! records the passes after it, each a full-screen triangle:
+//!
+//! 1. the MSAA depth to a distance in metres (R32Float, the nearest of the samples);
+//! 2. if occlusion is on: the horizon-based occlusion at half resolution (R8Unorm), then its depth-aware blur laid over
+//!    the colour, into a second colour texture, or into the target if depth of field is off;
+//! 3. if depth of field is on: the blur, into the target.
+//!
+//! With both off none of this exists in the frame: the renderer resolves to the target as it always did, and the
+//! textures here are not made until a pass is first asked for.
+
+use crate::passes::{self, PassPlan, PassUniform};
+
+/// The textures that depend on the target's size.
+struct Textures {
+    size: (u32, u32),
+    /// The frame's colour, resolved from the samples.
+    scene_view: wgpu::TextureView,
+    /// The colour after occlusion, when depth of field follows it.
+    shaded_view: wgpu::TextureView,
+    view_depth: wgpu::TextureView,
+    occlusion: wgpu::TextureView,
+}
+
+pub struct PassGpu {
+    format: wgpu::TextureFormat,
+    uniform: wgpu::Buffer,
+    depth_layout: wgpu::BindGroupLayout,
+    occlusion_layout: wgpu::BindGroupLayout,
+    compose_layout: wgpu::BindGroupLayout,
+    blur_layout: wgpu::BindGroupLayout,
+    depth_pipeline: wgpu::RenderPipeline,
+    occlusion_pipeline: wgpu::RenderPipeline,
+    compose_pipeline: wgpu::RenderPipeline,
+    blur_pipeline: wgpu::RenderPipeline,
+    textures: Option<Textures>,
+    /// The look the buffer holds after the uniform.
+    look_written: Option<std::sync::Arc<crate::look::Look>>,
+}
+
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+
+fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn texture_entry(binding: u32, depth_samples: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: if depth_samples {
+                wgpu::TextureSampleType::Depth
+            } else {
+                wgpu::TextureSampleType::Float { filterable: false }
+            },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: depth_samples,
+        },
+        count: None,
+    }
+}
+
+impl PassGpu {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> PassGpu {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("passes"),
+            source: wgpu::ShaderSource::Wgsl(passes::shader_text().into()),
+        });
+        let layout = |label: &str, entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries,
+            })
+        };
+        let depth_layout = layout("pass depth", &[uniform_entry(0), texture_entry(2, true)]);
+        let occlusion_layout = layout(
+            "pass occlusion",
+            &[uniform_entry(0), texture_entry(3, false)],
+        );
+        let compose_layout = layout(
+            "pass compose",
+            &[
+                uniform_entry(0),
+                texture_entry(1, false),
+                texture_entry(3, false),
+                texture_entry(4, false),
+            ],
+        );
+        let blur_layout = layout(
+            "pass blur",
+            &[
+                uniform_entry(0),
+                texture_entry(1, false),
+                texture_entry(3, false),
+            ],
+        );
+        let pipeline = |label: &str,
+                        layout: &wgpu::BindGroupLayout,
+                        fragment: &str,
+                        target: wgpu::TextureFormat| {
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_full"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fragment),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: target,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        PassGpu {
+            format,
+            uniform: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("pass uniform"),
+                size: (std::mem::size_of::<PassUniform>() + passes::look_vecs() * 16) as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            depth_pipeline: pipeline("pass depth", &depth_layout, "fs_linear", DEPTH_FORMAT),
+            occlusion_pipeline: pipeline(
+                "pass occlusion",
+                &occlusion_layout,
+                "fs_occlusion",
+                OCCLUSION_FORMAT,
+            ),
+            compose_pipeline: pipeline("pass compose", &compose_layout, "fs_compose", format),
+            blur_pipeline: pipeline("pass blur", &blur_layout, "fs_blur", format),
+            depth_layout,
+            occlusion_layout,
+            compose_layout,
+            blur_layout,
+            textures: None,
+            look_written: None,
+        }
+    }
+
+    fn texture(
+        device: &wgpu::Device,
+        label: &str,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    }
+
+    /// The texture the frame's colour is resolved into for a pass to read, made (or made again) for `size`.
+    pub fn scene(&mut self, device: &wgpu::Device, size: (u32, u32)) -> &wgpu::TextureView {
+        if self.textures.as_ref().is_none_or(|held| held.size != size) {
+            let scene = Self::texture(device, "pass scene", size, self.format);
+            let shaded = Self::texture(device, "pass shaded", size, self.format);
+            let view = |texture: &wgpu::Texture| {
+                texture.create_view(&wgpu::TextureViewDescriptor::default())
+            };
+            let view_depth = view(&Self::texture(device, "pass depth", size, DEPTH_FORMAT));
+            let half = (size.0.div_ceil(2), size.1.div_ceil(2));
+            let occlusion = view(&Self::texture(
+                device,
+                "pass occlusion",
+                half,
+                OCCLUSION_FORMAT,
+            ));
+            self.textures = Some(Textures {
+                size,
+                scene_view: view(&scene),
+                shaded_view: view(&shaded),
+                view_depth,
+                occlusion,
+            });
+        }
+        &self
+            .textures
+            .as_ref()
+            .unwrap_or_else(|| unreachable!("made just above"))
+            .scene_view
+    }
+
+    /// The texture the frame's colour goes into: the one `scene` made.
+    pub fn scene_target(&self) -> &wgpu::TextureView {
+        &self
+            .textures
+            .as_ref()
+            .expect("`scene` was asked for before the frame was drawn")
+            .scene_view
+    }
+
+    /// Records the passes of `plan` after the frame's own, reading the colour in `scene` and the samples'
+    /// `depth`, ending in `target`.
+    pub fn record(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        depth: &wgpu::TextureView,
+        target: &wgpu::TextureView,
+        plan: &PassPlan,
+    ) {
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&plan.uniform));
+        if self.look_written.as_ref() != Some(&plan.look) {
+            queue.write_buffer(
+                &self.uniform,
+                std::mem::size_of::<PassUniform>() as u64,
+                bytemuck::cast_slice(&plan.look.words()),
+            );
+            self.look_written = Some(plan.look.clone());
+        }
+        let Some(textures) = &self.textures else {
+            return;
+        };
+        let group = |layout: &wgpu::BindGroupLayout, entries: &[(u32, &wgpu::TextureView)]| {
+            let mut all = vec![wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.uniform.as_entire_binding(),
+            }];
+            all.extend(entries.iter().map(|(binding, view)| wgpu::BindGroupEntry {
+                binding: *binding,
+                resource: wgpu::BindingResource::TextureView(view),
+            }));
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("pass"),
+                layout,
+                entries: &all,
+            })
+        };
+        let mut run = |label: &str,
+                       pipeline: &wgpu::RenderPipeline,
+                       bind: &wgpu::BindGroup,
+                       into: &wgpu::TextureView| {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(label),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: into,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..wgpu::RenderPassDescriptor::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, bind, &[]);
+            pass.draw(0..3, 0..1);
+        };
+        run(
+            "pass depth",
+            &self.depth_pipeline,
+            &group(&self.depth_layout, &[(2, depth)]),
+            &textures.view_depth,
+        );
+        // what the depth of field reads: the colour as the frame has it, or shaded if occlusion is on
+        let mut colour = &textures.scene_view;
+        if plan.occlusion {
+            run(
+                "pass occlusion",
+                &self.occlusion_pipeline,
+                &group(&self.occlusion_layout, &[(3, &textures.view_depth)]),
+                &textures.occlusion,
+            );
+            let into = if plan.depth_of_field {
+                &textures.shaded_view
+            } else {
+                target
+            };
+            run(
+                "pass compose",
+                &self.compose_pipeline,
+                &group(
+                    &self.compose_layout,
+                    &[
+                        (1, &textures.scene_view),
+                        (3, &textures.view_depth),
+                        (4, &textures.occlusion),
+                    ],
+                ),
+                into,
+            );
+            colour = &textures.shaded_view;
+        }
+        if plan.depth_of_field {
+            run(
+                "pass blur",
+                &self.blur_pipeline,
+                &group(&self.blur_layout, &[(1, colour), (3, &textures.view_depth)]),
+                target,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The tests that draw with a GPU: `cargo test -p atrium-map -- --ignored gpu::` runs only these.
+    mod gpu {
+        use crate::bench::show::Show;
+        use crate::bench::{headless_or_loud_skip, scenario, scenarios_directory};
+        use crate::debug_view::DebugView;
+        use crate::image::Image;
+        use crate::passes::{DepthOfField, Passes};
+
+        const SIZE: (u32, u32) = (1000, 640);
+
+        fn shown(name: &str) -> Option<(Show, scenario::Scenario)> {
+            let mut show = headless_or_loud_skip(SIZE)?;
+            let scenario = scenario::load_all(&scenarios_directory())
+                .unwrap()
+                .into_iter()
+                .find(|scenario| scenario.name == name)
+                .unwrap_or_else(|| panic!("no scenario {name}"));
+            show.load(&scenario).unwrap();
+            Some((show, scenario))
+        }
+
+        fn draw(
+            show: &mut Show,
+            scenario: &scenario::Scenario,
+            passes: Passes,
+            debug: DebugView,
+        ) -> Image {
+            show.set_passes(passes);
+            show.set_debug(debug);
+            show.picture(scenario.times[0], scenario.wind).unwrap()
+        }
+
+        fn grey(image: &Image, x: u32, y: u32) -> f32 {
+            let at = ((y * image.width + x) * 4) as usize;
+            let [red, green, blue] = [0, 1, 2].map(|channel| f32::from(image.pixels[at + channel]));
+            0.299 * red + 0.587 * green + 0.114 * blue
+        }
+
+        /// The mean of the grey steps between neighbours in a rectangle: what is sharp has more.
+        fn contrast(image: &Image, left: u32, top: u32, right: u32, bottom: u32) -> f32 {
+            let mut total = 0.0;
+            let mut count = 0.0;
+            for y in top..bottom {
+                for x in left..right {
+                    total += (grey(image, x + 1, y) - grey(image, x, y)).abs()
+                        + (grey(image, x, y + 1) - grey(image, x, y)).abs();
+                    count += 1.0;
+                }
+            }
+            total / count
+        }
+
+        fn darkest(image: &Image, left: u32, top: u32, right: u32, bottom: u32) -> f32 {
+            (top..bottom)
+                .flat_map(|y| (left..right).map(move |x| (x, y)))
+                .map(|(x, y)| grey(image, x, y))
+                .fold(f32::MAX, f32::min)
+        }
+
+        const OFF: Passes = Passes {
+            dof: DepthOfField::Off,
+            occlusion: false,
+        };
+
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]
+        fn passes_off_draw_what_they_always_drew_and_a_pass_leaves_nothing_behind() {
+            let Some((mut show, scenario)) = shown("pond-tiles") else {
+                return;
+            };
+            let before = draw(&mut show, &scenario, OFF, DebugView::Off);
+            let tilted = Passes {
+                dof: DepthOfField::TiltShift,
+                occlusion: true,
+            };
+            let with = draw(&mut show, &scenario, tilted, DebugView::Off);
+            assert_ne!(before.pixels, with.pixels, "the passes do something");
+            let after = draw(&mut show, &scenario, OFF, DebugView::Off);
+            assert_eq!(
+                before.pixels, after.pixels,
+                "off is the same bytes after a pass was on"
+            );
+            // a scenario that has passes of its own does not leave them to the next one
+            let with_passes = scenario::load_all(&scenarios_directory())
+                .unwrap()
+                .into_iter()
+                .find(|scenario| scenario.name == "dof-close-and-tilted-tiles")
+                .unwrap();
+            show.load(&with_passes).unwrap();
+            show.load(&scenario).unwrap();
+            let next = show.picture(scenario.times[0], scenario.wind).unwrap();
+            assert_eq!(
+                before.pixels, next.pixels,
+                "the passes of the one before are not on"
+            );
+        }
+
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]
+        fn the_focus_stays_sharp_and_what_is_far_goes_soft() {
+            let Some((mut show, scenario)) = shown("dof-close-and-tilted-tiles") else {
+                return;
+            };
+            let off = draw(&mut show, &scenario, OFF, DebugView::Off);
+            let tilt = Passes {
+                dof: DepthOfField::TiltShift,
+                occlusion: false,
+            };
+            let on = draw(&mut show, &scenario, tilt, DebugView::Off);
+            // the middle rows are at the focus; the field far at the top left is the far; the tall crowns of the wood are about as near as the focus
+            let focus = (
+                contrast(&on, 300, 290, 700, 350),
+                contrast(&off, 300, 290, 700, 350),
+            );
+            let far = (
+                contrast(&on, 0, 60, 260, 200),
+                contrast(&off, 0, 60, 260, 200),
+            );
+            assert!(
+                focus.0 >= 0.95 * focus.1,
+                "the focus keeps its contrast: {focus:?}"
+            );
+            assert!(far.0 <= 0.75 * far.1, "the far loses its contrast: {far:?}");
+        }
+
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]
+        fn the_occlusion_darkens_the_feet_of_trees_and_leaves_an_open_field_alone() {
+            let Some((mut show, scenario)) = shown("ao-trees-on-a-dike-tiles") else {
+                return;
+            };
+            let ao = Passes {
+                dof: DepthOfField::Off,
+                occlusion: true,
+            };
+            let term = draw(&mut show, &scenario, OFF, DebugView::Occlusion);
+            let off = draw(&mut show, &scenario, OFF, DebugView::Off);
+            let on = draw(&mut show, &scenario, ao, DebugView::Off);
+            // the open pasture between the wood and the dike: the term is 1 and the picture the same within 2 steps
+            let field = (150, 170, 250, 260);
+            assert!(darkest(&term, field.0, field.1, field.2, field.3) >= 0.99 * 255.0);
+            for y in field.1..field.3 {
+                for x in field.0..field.2 {
+                    assert!(
+                        (grey(&on, x, y) - grey(&off, x, y)).abs() <= 2.0,
+                        "({x}, {y})"
+                    );
+                }
+            }
+            // the wood at the left edge is shaded at the feet of its trees, and the picture is darker there
+            assert!(darkest(&term, 0, 100, 120, 330) <= 0.85 * 255.0);
+            let darker = (0..330u32)
+                .flat_map(|y| (0..120u32).map(move |x| (x, y)))
+                .filter(|(x, y)| grey(&off, *x, *y) - grey(&on, *x, *y) >= 8.0)
+                .count();
+            assert!(
+                darker > 30,
+                "{darker} pixels of the wood are darker by 8 steps"
+            );
+        }
+    }
+}

@@ -13,7 +13,8 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    its label and its sketch, as one picture or a few
                                                    (out-1.png ...); prints what each took
   atrium-map --bench-picture <scenario> <out.png> [--time <s>] [--size <w>x<h>] [--wind <speed>,<from>]
-                                                   [--debug depth|flow|kind|sea|wetness|filled|shoreward|slope|phase|near]
+                                                   [--debug depth|flow|kind|sea|wetness|filled|shoreward|slope|phase|near|circle|occlusion]
+                                                   [--dof off|mild|tilt] [--ao on|off]
                                                    one scenario as a picture of any size
   atrium-map --bench-check [<scenario>...]         draws each scenario at each of its times and compares it
                                                    with its approved picture; fails if one differs
@@ -36,6 +37,8 @@ pub enum Command {
         size: (u32, u32),
         wind: Option<Wind>,
         debug: DebugView,
+        /// `None` keeps what the scenario says.
+        passes: Option<crate::passes::Passes>,
     },
     Check {
         only: Vec<String>,
@@ -99,6 +102,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 .ok_or_else(|| fail("--bench-picture needs a picture to write".into()))?;
             let (mut seconds, mut size, mut wind, mut debug) =
                 (None, (1440, 900), None, DebugView::Off);
+            let mut passes: Option<crate::passes::Passes> = None;
             while let Some(word) = words.next() {
                 let mut value = |name: &str| {
                     words
@@ -140,6 +144,25 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                             ))
                         })?;
                     }
+                    "--dof" => {
+                        let text = value("--dof")?;
+                        let mode =
+                            crate::passes::DepthOfField::from_name(&text).ok_or_else(|| {
+                                fail(format!(
+                                    "--dof is one of {}, not `{text}`",
+                                    crate::passes::DepthOfField::names()
+                                ))
+                            })?;
+                        passes.get_or_insert_with(Default::default).dof = mode;
+                    }
+                    "--ao" => {
+                        let on = match value("--ao")?.as_str() {
+                            "on" => true,
+                            "off" => false,
+                            text => return Err(fail(format!("--ao is on or off, not `{text}`"))),
+                        };
+                        passes.get_or_insert_with(Default::default).occlusion = on;
+                    }
                     other => return Err(fail(format!("unknown argument `{other}`"))),
                 }
             }
@@ -150,6 +173,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 size,
                 wind,
                 debug,
+                passes,
             })
         }
         "--bench-approve" => {
@@ -229,6 +253,7 @@ mod tests {
                 size: (800, 500),
                 wind: Some(Wind::new(8.0, 225.0).unwrap()),
                 debug: DebugView::Off,
+                passes: None,
             }
         );
         let Ok(Command::Picture { debug, .. }) =

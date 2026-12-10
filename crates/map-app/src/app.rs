@@ -25,6 +25,7 @@ use crate::gesture::{self, Gesture};
 use crate::gpu::Gpu;
 use crate::map_file;
 use crate::palette::{self, Choice};
+use crate::passes::DepthOfField;
 use crate::pipeline::{DrawTimes, LayoutTimes};
 use crate::renderer::Renderer;
 use crate::requests::MapSource;
@@ -355,6 +356,17 @@ impl ApplicationHandler<Event> for App {
                             println!("water debug view {}", view.legend());
                         }
                     }
+                    // `F`: the next depth of field mode, `O`: the ambient occlusion on and off
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("f") {
+                        if let Ok(mode) = keys::step_dof(self) {
+                            println!("depth of field {}", mode.name());
+                        }
+                    }
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("o") {
+                        if let Ok(on) = keys::toggle_occlusion(self) {
+                            println!("ambient occlusion {}", if on { "on" } else { "off" });
+                        }
+                    }
                     match shortcut(character, command, self.modifiers.shift_key()) {
                         Some(Shortcut::Undo) => self.session.undo(),
                         Some(Shortcut::Redo) => self.session.redo(),
@@ -584,6 +596,15 @@ impl App {
         let title = match self.screen.debug() {
             DebugView::Off => title,
             view => format!("{title} | debug view: {}", view.legend()),
+        };
+        let passes = self.screen.passes();
+        let title = match (passes.dof, passes.occlusion) {
+            (DepthOfField::Off, false) => title,
+            (dof, occlusion) => format!(
+                "{title} | depth of field {}{}",
+                dof.name(),
+                if occlusion { ", occlusion" } else { "" }
+            ),
         };
         if title != self.shown_title {
             if let Some(window) = &self.window {

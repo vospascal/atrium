@@ -56,7 +56,7 @@ pub fn constants() -> String {
     let _ = writeln!(text, "const DATA_ACROSS: i32 = {};", Heights::ACROSS);
     let _ = writeln!(text, "const DATA_CELLS: i32 = {};", Heights::ACROSS - 1);
     // the look: how many numbers, and a function for each (`look.rs`)
-    text.push_str(&crate::look::wgsl());
+    text.push_str(&crate::look::WATER.wgsl());
     text
 }
 
@@ -66,7 +66,7 @@ pub const WORLD_VECS: usize = 2 + 4 * TABLE_VECS;
 
 /// The `vec4`s of the whole uniform: the wind's numbers, then the look's (`look.rs`).
 pub fn uniform_vecs() -> usize {
-    WORLD_VECS + crate::look::schema().len()
+    WORLD_VECS + crate::look::WATER.schema().len()
 }
 
 /// The `vec4`s a table of 65 numbers takes.

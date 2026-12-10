@@ -38,6 +38,7 @@ pub fn run(
         .set_living(request.living_water && !request.seams);
     state.screen.set_seconds(request.seconds as f32);
     state.screen.set_debug(request.debug);
+    state.screen.set_passes(request.passes);
     state.screen.set_wind(request.wind);
     if timings {
         eprintln!("fonts read in {:?}", rasterise::load_fonts());
@@ -145,20 +146,27 @@ pub fn run(
     )?;
     if timings {
         eprintln!("frame, drawn and read back: {:?}", started.elapsed());
-        // the first frame has the GPU's pipelines to set up; a second is what each frame of the window costs
-        let again = Instant::now();
-        offscreen::draw_to_image(
-            state
-                .renderer
-                .as_mut()
-                .ok_or("the renderer is made first")?,
-            request.width,
-            request.height,
-            &state.screen.draws(&flat_hexes, &spot_hexes, &rim, None),
-        )?;
+        // the first frame has the GPU's pipelines to set up; the next ones are what each frame of the window costs
+        // (drawn, finished on the GPU and read back: the read back is the same whatever is on)
+        let mut each = Vec::new();
+        for _ in 0..30 {
+            let again = Instant::now();
+            offscreen::draw_to_image(
+                state
+                    .renderer
+                    .as_mut()
+                    .ok_or("the renderer is made first")?,
+                request.width,
+                request.height,
+                &state.screen.draws(&flat_hexes, &spot_hexes, &rim, None),
+            )?;
+            each.push(again.elapsed());
+        }
+        each.sort();
         eprintln!(
-            "the same frame again, drawn and read back: {:?}",
-            again.elapsed()
+            "the same frame again, 30 times, drawn and read back: median {:?}, fastest {:?}",
+            each[each.len() / 2],
+            each[0]
         );
     }
     if request.seams {

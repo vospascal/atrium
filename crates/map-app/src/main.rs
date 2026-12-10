@@ -29,6 +29,8 @@ mod page_frame;
 mod palette;
 mod palette_svg;
 mod parallel;
+mod passes;
+mod passes_gpu;
 mod picture;
 mod piece_draw;
 mod pipeline;

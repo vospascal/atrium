@@ -1,0 +1,314 @@
+// The passes over the finished frame: depth of field and ambient occlusion (see `passes.rs` and the README, "Passes over
+// the frame"). The frame is drawn with 4x MSAA to an intermediate colour texture and its depth is kept; these passes read
+// them and write the next texture, the last one the window's target. The `frame_*()` functions are the look
+// (`frame.look`), written in front of this file from its schema.
+//
+// Four entry points, each a full-screen triangle:
+//   fs_linear   the MSAA depth as a distance in metres along the way the camera looks (nearest sample), R32Float
+//   fs_occlusion  the horizon-based occlusion at half resolution, R8Unorm
+//   fs_compose  the occlusion blurred against the depth and laid over the colour (or shown alone)
+//   fs_blur     the depth of field (or its circle of confusion shown alone)
+//
+// Nothing outside the map area (the palette's strip) is changed or read: a pass copies it and its taps stay inside.
+
+struct Params {
+    // width, height, 1 / width, 1 / height
+    size: vec4<f32>,
+    // the map area in pixels: left, top, right, bottom
+    area: vec4<f32>,
+    // the camera's place and the near distance of the depth buffer
+    position: vec4<f32>,
+    forward: vec4<f32>,
+    // per pixel at a depth of one metre
+    right: vec4<f32>,
+    up: vec4<f32>,
+    // the middle of the area in pixels
+    centre: vec4<f32>,
+    // the distance to the focus in metres, the widest blur in pixels (with the rule's strength), the sharp share, the share of full blur
+    dof: vec4<f32>,
+    // ambient occlusion applied (1), the view shown (0 none, 1 circle, 2 occlusion), the mode's widest blur without the rule
+    ao: vec4<f32>,
+    look: array<vec4<f32>, FRAME_LOOK_VECS>,
+}
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var colour_map: texture_2d<f32>;
+@group(0) @binding(2) var depth_samples: texture_depth_multisampled_2d;
+@group(0) @binding(3) var view_depth: texture_2d<f32>;
+@group(0) @binding(4) var occlusion_map: texture_2d<f32>;
+
+const MSAA_SAMPLES: i32 = 4;
+// what the depth is where nothing was drawn: far beyond anything, and not to be reached
+const FAR: f32 = 1.0e6;
+const FAR_FROM: f32 = 1.0e5;
+const PI: f32 = 3.14159265;
+const GOLDEN_ANGLE: f32 = 2.39996323;
+const BLUR_TAPS: i32 = 32;
+const DIRECTIONS: i32 = 8;
+const STEPS: i32 = 6;
+const LARGEST_RADIUS_PIXELS: f32 = 96.0;
+
+@vertex
+fn vs_full(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let x = f32((index << 1u) & 2u);
+    let y = f32(index & 2u);
+    return vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+}
+
+fn inside_area(pixel: vec2<f32>) -> bool {
+    return pixel.x >= params.area.x && pixel.y >= params.area.y && pixel.x < params.area.z && pixel.y < params.area.w;
+}
+
+fn inside_area_i(pixel: vec2<i32>) -> bool {
+    return inside_area(vec2<f32>(pixel) + vec2<f32>(0.5));
+}
+
+fn depth_at(pixel: vec2<i32>) -> f32 {
+    return textureLoad(view_depth, pixel, 0).x;
+}
+
+// The point of the world a pixel shows when its depth along the way the camera looks is `z`.
+fn world_at(pixel: vec2<i32>, z: f32) -> vec3<f32> {
+    let at = vec2<f32>(pixel) + vec2<f32>(0.5) - params.centre.xy;
+    return params.position.xyz + z * (params.forward.xyz + params.right.xyz * at.x - params.up.xyz * at.y);
+}
+
+// ---- depth ----
+
+@fragment
+fn fs_linear(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(frag.xy);
+    // the depth is near / z, greater the nearer: the nearest of the samples is the greatest
+    var nearest = 0.0;
+    for (var sample_index = 0; sample_index < MSAA_SAMPLES; sample_index = sample_index + 1) {
+        nearest = max(nearest, textureLoad(depth_samples, at, sample_index));
+    }
+    var z = FAR;
+    if (nearest > 0.0) {
+        z = params.position.w / nearest;
+    }
+    return vec4<f32>(z, 0.0, 0.0, 1.0);
+}
+
+// ---- ambient occlusion ----
+
+fn noise(pixel: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// The way the surface faces at a pixel from the depths round it, taking on each axis the neighbour that is
+// the nearer in depth so that the edge of a thing is not read as a slope.
+fn normal_at(pixel: vec2<i32>, z: f32, point: vec3<f32>) -> vec3<f32> {
+    let left = depth_at(pixel + vec2<i32>(-1, 0));
+    let right = depth_at(pixel + vec2<i32>(1, 0));
+    let above = depth_at(pixel + vec2<i32>(0, -1));
+    let below = depth_at(pixel + vec2<i32>(0, 1));
+    var along_x = world_at(pixel + vec2<i32>(1, 0), right) - point;
+    if (abs(left - z) < abs(right - z)) {
+        along_x = point - world_at(pixel + vec2<i32>(-1, 0), left);
+    }
+    var along_y = world_at(pixel + vec2<i32>(0, 1), below) - point;
+    if (abs(above - z) < abs(below - z)) {
+        along_y = point - world_at(pixel + vec2<i32>(0, -1), above);
+    }
+    var normal = normalize(cross(along_x, along_y));
+    if (dot(normal, params.position.xyz - point) < 0.0) {
+        normal = -normal;
+    }
+    return normal;
+}
+
+// Horizon-based occlusion (Bavoil, Sainz and Dimitrov 2008) at the pixel of a half-resolution texel: in each of
+// `DIRECTIONS` directions on the screen, walk out as far as `frame_ao_radius()` metres of the world is in pixels
+// at this depth, and take the highest a sample stands above the surface's own plane (the sine of the angle over the
+// tangent plane, less `frame_ao_bias()`), weaker with its distance. The term is 1 for open and less for closed
+// in. In the original the angle is measured in the slice's own plane; here it is over the tangent plane of the
+// surface, which differs for a surface that is not flat and is cheaper: a mild darkening does not need the rest.
+// The pixel of a half-resolution texel's block of four that is the nearest to the camera: the texel stands for the
+// thing in front, so that the edge of a tree is the tree's and not the ground's beside it.
+fn nearest_of_block(texel: vec2<i32>) -> vec2<i32> {
+    let first = texel * 2;
+    var best = first;
+    var best_z = depth_at(first);
+    for (var index = 1; index < 4; index = index + 1) {
+        let candidate = first + vec2<i32>(index & 1, index >> 1);
+        let candidate_z = depth_at(candidate);
+        if (candidate_z < best_z) {
+            best_z = candidate_z;
+            best = candidate;
+        }
+    }
+    return best;
+}
+
+@fragment
+fn fs_occlusion(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = nearest_of_block(vec2<i32>(frag.xy));
+    let z = depth_at(at);
+    if (z > FAR_FROM || !inside_area_i(at)) {
+        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    }
+    // the rim of a thing in front of what is behind it is not shaded (its own surface is not closed in by what it hides):
+    // only the ground at its foot is, which is the neighbour that is nearer
+    let rim = frame_ao_rim();
+    if (depth_at(at + vec2<i32>(-1, 0)) > z * (1.0 + rim) || depth_at(at + vec2<i32>(1, 0)) > z * (1.0 + rim)
+        || depth_at(at + vec2<i32>(0, -1)) > z * (1.0 + rim) || depth_at(at + vec2<i32>(0, 1)) > z * (1.0 + rim)) {
+        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    }
+    let point = world_at(at, z);
+    let normal = normal_at(at, z, point);
+    let radius = frame_ao_radius();
+    let radius_pixels = min(radius / (z * length(params.right.xyz)), LARGEST_RADIUS_PIXELS);
+    if (radius_pixels < 2.0) {
+        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    }
+    let turn = noise(vec2<f32>(at));
+    let jitter = noise(vec2<f32>(at) + vec2<f32>(17.0, 43.0));
+    let bias = frame_ao_bias();
+    var total = 0.0;
+    for (var direction = 0; direction < DIRECTIONS; direction = direction + 1) {
+        let angle = (f32(direction) + turn) / f32(DIRECTIONS) * 2.0 * PI;
+        let way = vec2<f32>(cos(angle), sin(angle));
+        var highest = 0.0;
+        for (var march = 0; march < STEPS; march = march + 1) {
+            let along = (f32(march) + 0.5 + jitter) / f32(STEPS);
+            let sample_at = at + vec2<i32>(round(way * along * radius_pixels));
+            if (!inside_area_i(sample_at)) {
+                continue;
+            }
+            let sample_z = depth_at(sample_at);
+            if (sample_z > FAR_FROM) {
+                continue;
+            }
+            let offset = world_at(sample_at, sample_z) - point;
+            let separation = length(offset);
+            if (separation < 0.0001 || separation > radius) {
+                continue;
+            }
+            let share = separation / radius;
+            let rise = dot(normal, offset) / separation - bias;
+            highest = max(highest, max(rise, 0.0) * (1.0 - share * share));
+        }
+        total = total + highest;
+    }
+    let term = 1.0 - clamp(total / f32(DIRECTIONS) * frame_ao_gain(), 0.0, 1.0);
+    return vec4<f32>(term, 0.0, 0.0, 1.0);
+}
+
+// The occlusion at a full-resolution pixel: the half-resolution texels round it, each as much as it is of the
+// same surface (its depth against this pixel's, `frame_ao_edge()`) and as near as the blur reaches, so the
+// darkening stops at the edge of a thing and does not spill over it.
+fn blurred_occlusion(at: vec2<i32>, z: f32) -> f32 {
+    let half_at = at / 2;
+    let reach = i32(round(frame_ao_blur()));
+    let sigma = max(frame_ao_blur() * 0.6, 0.5);
+    let edge = frame_ao_edge();
+    let here = vec2<f32>(at) + vec2<f32>(0.5);
+    var sum = 0.0;
+    var weights = 0.0;
+    var nearest_term = 1.0;
+    var nearest_gap = 1.0e9;
+    for (var y = -reach; y <= reach; y = y + 1) {
+        for (var x = -reach; x <= reach; x = x + 1) {
+            let texel = half_at + vec2<i32>(x, y);
+            let full = nearest_of_block(texel);
+            if (!inside_area_i(full)) {
+                continue;
+            }
+            let texel_z = depth_at(full);
+            let term = textureLoad(occlusion_map, texel, 0).x;
+            let gap = abs(texel_z - z) / z;
+            let apart = (vec2<f32>(texel * 2) + vec2<f32>(1.0) - here) * 0.5;
+            let near_weight = exp(-dot(apart, apart) / (2.0 * sigma * sigma));
+            let same_surface = exp(-(gap * gap) / (edge * edge));
+            let weight = near_weight * same_surface;
+            sum = sum + term * weight;
+            weights = weights + weight;
+            if (gap < nearest_gap) {
+                nearest_gap = gap;
+                nearest_term = term;
+            }
+        }
+    }
+    if (weights < 0.0001) {
+        return nearest_term;
+    }
+    return sum / weights;
+}
+
+@fragment
+fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(frag.xy);
+    let base = textureLoad(colour_map, at, 0);
+    if (!inside_area_i(at)) {
+        return base;
+    }
+    let z = depth_at(at);
+    var term = 1.0;
+    if (z < FAR_FROM) {
+        term = blurred_occlusion(at, z);
+    }
+    if (params.ao.y > 1.5) {
+        return vec4<f32>(vec3<f32>(term), 1.0);
+    }
+    let darker = 1.0 - frame_ao_strength() * (1.0 - term);
+    return vec4<f32>(base.rgb * darker, base.a);
+}
+
+// ---- depth of field ----
+
+// The circle of confusion at a depth, in pixels, signed: negative in front of the focus, positive behind it. From the
+// thin lens, a blur grows with |z - focus| / z (bounded by 1 far away and growing close up), is nothing in a sharp zone
+// round the focus (`band`) and has its full width from `full_at` on, a smooth step between.
+fn circle_at(z: f32) -> f32 {
+    let focus = params.dof.x;
+    var gap = 1.0;
+    if (z < FAR_FROM) {
+        gap = min(abs(z - focus) / z, 1.0);
+    }
+    let amount = smoothstep(params.dof.z, max(params.dof.w, params.dof.z + 0.001), gap);
+    return sign(z - focus) * amount * params.dof.y;
+}
+
+@fragment
+fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(frag.xy);
+    let base = textureLoad(colour_map, at, 0);
+    if (!inside_area_i(at)) {
+        return base;
+    }
+    let z = depth_at(at);
+    let circle = circle_at(z);
+    if (params.ao.y > 0.5 && params.ao.y < 1.5) {
+        let full = max(params.ao.z, 0.001);
+        let amount = clamp(abs(circle) / full, 0.0, 1.0);
+        let in_front = vec3<f32>(1.0, 0.55, 0.1);
+        let behind = vec3<f32>(0.1, 0.5, 1.0);
+        return vec4<f32>(vec3<f32>(0.08) + amount * select(behind, in_front, circle < 0.0), 1.0);
+    }
+    let radius = abs(circle);
+    if (radius < 0.5) {
+        return base;
+    }
+    let keep = frame_dof_keep_edges();
+    var sum = base.rgb;
+    var weights = 1.0;
+    for (var tap = 0; tap < BLUR_TAPS; tap = tap + 1) {
+        let spread = radius * sqrt((f32(tap) + 0.5) / f32(BLUR_TAPS));
+        let angle = f32(tap) * GOLDEN_ANGLE;
+        let sample_at = at + vec2<i32>(round(vec2<f32>(cos(angle), sin(angle)) * spread));
+        if (!inside_area_i(sample_at)) {
+            continue;
+        }
+        let sample_z = depth_at(sample_at);
+        // what is nearer and sharper than this pixel must not spread into it: a sample in front of the pixel counts
+        // as much as it is itself blurred, in proportion to this pixel's blur
+        var weight = 1.0;
+        if (sample_z < z * 0.995) {
+            weight = mix(1.0, clamp(abs(circle_at(sample_z)) / radius, 0.0, 1.0), keep);
+        }
+        sum = sum + textureLoad(colour_map, sample_at, 0).rgb * weight;
+        weights = weights + weight;
+    }
+    return vec4<f32>(sum / weights, base.a);
+}

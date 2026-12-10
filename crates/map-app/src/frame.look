@@ -1,0 +1,67 @@
+# The look of the passes over the frame: depth of field and ambient occlusion. Plain `key = value` lines, read again
+# when the file is saved in the bench; a value out of its range or an unknown key is refused with its line and the last
+# good look stays. These are choices of the eye; when and how much the depth of field applies by zoom and tilt is a rule
+# in `passes.rs` (tested), not a taste.
+
+# The mild depth of field: the widest blur, in pixels of a screen 900 high (it scales with the height), reached far from the focus.
+# range: 0 to 24
+dof_mild_blur = 3.5
+
+# The mild depth of field: how far from the focus, as a share of the distance (|z - focus| / z), the picture is still
+# sharp. A bigger share is a deeper sharp zone.
+# range: 0 to 0.5
+dof_mild_band = 0.06
+
+# The mild depth of field: how far from the focus, in the same share, the blur has its full width.
+# range: 0.05 to 1
+dof_mild_full_at = 0.5
+
+# The strong, tilt-shift depth of field (the miniature): the widest blur, in pixels of a screen 900 high.
+# range: 0 to 40
+dof_strong_blur = 9
+
+# The strong depth of field: how far from the focus, as a share of the distance, the picture is still sharp.
+# range: 0 to 0.5
+dof_strong_band = 0.03
+
+# The strong depth of field: how far from the focus, in that share, the blur has its full width.
+# range: 0.05 to 1
+dof_strong_full_at = 0.35
+
+# How much a sharp thing in front of a blurred one is kept from bleeding into it: 1 takes only what is as blurred or
+# more of what is nearer, 0 takes every sample of the disc whatever it is.
+# range: 0 to 1
+dof_keep_edges = 1
+
+# The ambient occlusion's radius in metres of the world: how far from a point a thing still shades it.
+# range: 0.5 to 20
+ao_radius = 4
+
+# How dark the occlusion makes a point that is wholly closed in (1 would be black).
+# range: 0 to 1
+ao_strength = 0.6
+
+# The height, as a share of the distance to a sample, that a sample must stand above the ground's own plane to shade
+# (it keeps a flat field clean; more is cleaner and weaker in a shallow corner).
+# range: 0 to 0.5
+ao_bias = 0.1
+
+# How far the blur of the occlusion looks round a pixel, in half-resolution pixels, and no further than the depth allows.
+# range: 1 to 6
+ao_blur = 3
+
+# How sharply the occlusion's blur stops at an edge of depth: the share of the depth (a share of the distance) that
+# still counts as the same surface.
+# range: 0.001 to 0.2
+ao_edge = 0.02
+
+# A pixel with a neighbour this much farther (a share of its own distance) is the rim of something in front of what is
+# behind it, and is not shaded: it keeps the edge of a crown or a trunk clean of a dark outline. Smaller shades less at edges.
+# range: 0.005 to 0.5
+ao_rim = 0.04
+
+# How much the occlusion is made of the horizon the ground rises to: the gentle slopes of a dike or a bank rise only a few
+# degrees, and without a gain they would shade nothing; a thing that stands (a tree's trunk) saturates, which is the
+# strength above.
+# range: 1 to 8
+ao_gain = 3

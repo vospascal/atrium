@@ -11,6 +11,7 @@
 //! camera: view=-60,0,160 tilt=60 turn=0
 //! wind:   8,225
 //! times:  0, 1.5
+//! passes: dof=tilt ao=on
 //! sketch: docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png crop=0.52,0.53,0.95,0.66
 //! ```
 //!
@@ -21,6 +22,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::bench::shape::Shape;
+use crate::passes::{DepthOfField, Passes};
 use crate::wind::Wind;
 
 /// Where the bench looks from, as `--view`, `--tilt` and `--turn` say it.
@@ -61,6 +63,8 @@ pub struct Scenario {
     /// The times it is drawn at, in seconds: the first is the one on the sheet.
     pub times: Vec<f32>,
     pub sketch: Option<Sketch>,
+    /// The passes over the frame the scenario is judged with (`passes:`), off unless it says.
+    pub passes: Passes,
 }
 
 /// The extension of a scenario file.
@@ -79,6 +83,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut wind = None;
     let mut times = None;
     let mut sketch = None;
+    let mut passes = None;
     let mut in_map = false;
     for (index, raw) in text.lines().enumerate() {
         let line_number = index + 1;
@@ -160,6 +165,10 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                 }
                 times = Some(list);
             }
+            "passes" => {
+                once(passes.is_some())?;
+                passes = Some(parse_passes(value).map_err(|why| fail(line_number, why))?);
+            }
             "sketch" => {
                 once(sketch.is_some())?;
                 sketch = Some(parse_sketch(value).map_err(|why| fail(line_number, why))?);
@@ -167,7 +176,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, camera, wind, times, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, camera, wind, times, passes, sketch)"),
                 ))
             }
         }
@@ -219,7 +228,26 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         wind: wind.unwrap_or_default(),
         times,
         sketch,
+        passes: passes.unwrap_or_default(),
     })
+}
+
+/// `dof=tilt ao=on`: the passes a scenario is judged with, each optional.
+fn parse_passes(text: &str) -> Result<Passes, String> {
+    let mut passes = Passes::default();
+    for word in text.split_whitespace() {
+        match word.split_once('=') {
+            Some(("dof", name)) => {
+                passes.dof = DepthOfField::from_name(name).ok_or_else(|| {
+                    format!("dof is one of {}, not `{name}`", DepthOfField::names())
+                })?;
+            }
+            Some(("ao", "on")) => passes.occlusion = true,
+            Some(("ao", "off")) => passes.occlusion = false,
+            _ => return Err(format!("passes is `dof=<mode> ao=<on|off>`, not `{word}`")),
+        }
+    }
+    Ok(passes)
 }
 
 fn numbers<const N: usize>(text: &str) -> Result<[f64; N], String> {

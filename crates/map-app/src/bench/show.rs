@@ -11,6 +11,7 @@ use crate::bench::scenario::{Scenario, Scene};
 use crate::bench::{faked, tiles};
 use crate::debug_view::DebugView;
 use crate::gpu::Gpu;
+use crate::passes::{DepthOfField, Passes};
 use crate::renderer::{Renderer, PICTURE_FORMAT};
 use crate::scene::Draw;
 use crate::screen::{Opening, Screen};
@@ -32,6 +33,9 @@ pub struct Show {
     shown: BTreeSet<Piece>,
     size: (u32, u32),
     scale_factor: f64,
+    /// The passes the person set (keys, `--dof`, `--ao`): they stay across scenarios, while a scenario that has passes of
+    /// its own shows them for as long as it is the one shown, and does not leave them to the next.
+    passes: Passes,
 }
 
 impl Show {
@@ -54,6 +58,7 @@ impl Show {
             shown: BTreeSet::new(),
             size: (width, height),
             scale_factor,
+            passes: Passes::default(),
         };
         show.screen.without_palette();
         show
@@ -76,11 +81,12 @@ impl Show {
         let made = started.elapsed();
         let started = Instant::now();
         // what the person set on the screen stays across a scenario: the water, the wind, the debug view, the look
-        let (living, wind, debug, look) = (
+        let (living, wind, debug, look, frame_look) = (
             self.screen.living(),
             self.screen.wind(),
             self.screen.debug(),
             self.screen.look().clone(),
+            self.screen.frame_look().clone(),
         );
         self.screen = Screen::new(
             f64::from(self.size.0),
@@ -92,6 +98,14 @@ impl Show {
         self.screen.set_wind(wind);
         self.screen.set_debug(debug);
         self.screen.set_look(look);
+        self.screen.set_frame_look(frame_look);
+        // a scenario that has passes of its own is judged with them; one that has none keeps the person's
+        self.screen
+            .set_passes(if scenario.passes == Passes::default() {
+                self.passes
+            } else {
+                scenario.passes
+            });
         let camera = scenario.camera;
         self.screen.open_with(Opening {
             tilt_degrees: camera.tilt_degrees,
@@ -150,6 +164,39 @@ impl Show {
     /// Uses `look` for the water from the next frame: no pipeline and no shader changes with it.
     pub fn set_look(&mut self, look: std::sync::Arc<crate::look::Look>) {
         self.screen.set_look(look);
+    }
+
+    /// The next depth of field mode (`passes.rs`); the one now shown.
+    pub fn dof_stepped(&mut self) -> DepthOfField {
+        let passes = self.screen.passes();
+        let dof = passes.dof.next();
+        self.set_passes(Passes { dof, ..passes });
+        dof
+    }
+
+    /// The ambient occlusion on and off; whether it is on now.
+    pub fn occlusion_toggled(&mut self) -> bool {
+        let passes = self.screen.passes();
+        let occlusion = !passes.occlusion;
+        self.set_passes(Passes {
+            occlusion,
+            ..passes
+        });
+        occlusion
+    }
+
+    pub fn set_passes(&mut self, passes: Passes) {
+        self.passes = passes;
+        self.screen.set_passes(passes);
+    }
+
+    pub fn passes(&self) -> Passes {
+        self.screen.passes()
+    }
+
+    /// Uses `look` for the passes over the frame from the next frame (`frame.look`).
+    pub fn set_frame_look(&mut self, look: std::sync::Arc<crate::look::Look>) {
+        self.screen.set_frame_look(look);
     }
 
     pub fn debug(&self) -> DebugView {
