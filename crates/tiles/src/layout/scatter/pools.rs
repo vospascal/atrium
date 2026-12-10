@@ -25,10 +25,10 @@
 use crate::kinds::{rules, Role, TileKind};
 use crate::layout::height::Surface;
 use crate::layout::ponds::{circle, long, Pool};
-use crate::layout::regions::Region;
 use crate::point::{smoothstep, Point};
 
 use super::grid::{candidate, cells, roll, size, width};
+use super::nearby::Nearby;
 use super::World;
 
 /// How far a pool keeps from the path, beyond its own radius, in metres.
@@ -48,7 +48,7 @@ const LONGEST_RATIO: f64 = 4.5;
 /// that bends more than this where the pool would lie (across a bay, round a spit) has no pool.
 const MOST_TURN: f64 = 15.0;
 
-pub(super) fn build(world: &World) -> Vec<Pool> {
+pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Pool> {
     let mut pools: Vec<Pool> = Vec::new();
     for kind in TileKind::ALL {
         let Some(pool_rules) = rules(kind).pools else {
@@ -66,7 +66,7 @@ pub(super) fn build(world: &World) -> Vec<Pool> {
             let point = candidate(world.seed, across, up, pool_rules.cell, 1.0);
             if let Some((_, swales)) = troughs {
                 if world.surface.has_swales_near(point, swales) {
-                    if is_in_patch(point, kind, world.regions) {
+                    if is_in_patch(point, kind, nearby) {
                         by_a_trough.push((roll, across, up));
                     }
                     continue;
@@ -77,7 +77,7 @@ pub(super) fn build(world: &World) -> Vec<Pool> {
             }
             let radius = size(world.seed, across, up, pool_rules.radius);
             let pool = circle(kind, point, radius, world.warp);
-            if !is_placeable(&pool, kind, world) {
+            if !is_placeable(&pool, kind, nearby) {
                 continue;
             }
             if let Some(middle) = pool_rules.middle {
@@ -111,8 +111,8 @@ pub(super) fn build(world: &World) -> Vec<Pool> {
                             >= other.radius + pool.radius + troughs.gap
                 });
                 if clear_of_pools
-                    && is_placeable(&pool, kind, world)
-                    && is_inside_patch(&pool, kind, world.regions)
+                    && is_placeable(&pool, kind, nearby)
+                    && is_inside_patch(&pool, kind, nearby)
                     && is_level(&pool, world.surface)
                 {
                     pools.push(pool);
@@ -124,19 +124,21 @@ pub(super) fn build(world: &World) -> Vec<Pool> {
 }
 
 /// Whether `point` is in a region of `kind`.
-fn is_in_patch(point: Point, kind: TileKind, regions: &[Region]) -> bool {
-    regions
-        .iter()
-        .any(|region| region.ground == kind && point.inside(&region.rings))
+fn is_in_patch(point: Point, kind: TileKind, nearby: &Nearby) -> bool {
+    nearby
+        .patches
+        .holding(point)
+        .any(|held| held.region.ground == kind)
 }
 
 /// Whether every point of the outline of `pool` is in the one region of `kind`
 /// that its middle is in: wholly inside its patch.
-fn is_inside_patch(pool: &Pool, kind: TileKind, regions: &[Region]) -> bool {
-    regions
-        .iter()
-        .find(|region| region.ground == kind && pool.centre.inside(&region.rings))
-        .is_some_and(|region| pool.outline.iter().all(|point| point.inside(&region.rings)))
+fn is_inside_patch(pool: &Pool, kind: TileKind, nearby: &Nearby) -> bool {
+    nearby
+        .patches
+        .holding(pool.centre)
+        .find(|held| held.region.ground == kind)
+        .is_some_and(|held| pool.outline.iter().all(|point| held.holds(*point)))
 }
 
 /// Whether the ground under `pool` is level: no point of its outline is more
@@ -149,26 +151,20 @@ fn is_level(pool: &Pool, surface: &Surface) -> bool {
 }
 
 /// Whether `pool` lies inside a region of `kind`, clear of the path, the lines and the ponds.
-fn is_placeable(pool: &Pool, kind: TileKind, world: &World) -> bool {
-    if !is_in_patch(pool.centre, kind, world.regions) {
+fn is_placeable(pool: &Pool, kind: TileKind, nearby: &Nearby) -> bool {
+    if !is_in_patch(pool.centre, kind, nearby)
+        || !nearby.path_clear_by(pool.centre, PATH_CLEARANCE + pool.radius)
+    {
         return false;
     }
-    let clear_of = |distance: f64, wanted: f64| distance >= wanted;
-    let path_clear = world.path.is_none_or(|path| {
-        clear_of(
-            pool.centre.distance_to_line(&path.line, false),
-            PATH_CLEARANCE + pool.radius,
-        )
+    let mut clear = true;
+    nearby.lines_near(pool.centre, pool.radius, |line, distance| {
+        clear &= distance >= line.width / 2.0 + pool.radius;
     });
-    let lines_clear = world.lines.iter().all(|line| {
-        clear_of(
-            pool.centre.distance_to_line(&line.points, line.closed),
-            line.width / 2.0 + pool.radius,
-        )
-    });
-    let ponds_clear = world
+    nearby
         .ponds
-        .iter()
-        .all(|pond| clear_of(pool.centre.distance(pond.centre), pond.radius + pool.radius));
-    path_clear && lines_clear && ponds_clear
+        .near(pool.centre, pool.radius, |_, distance, radius| {
+            clear &= distance >= radius + pool.radius;
+        });
+    clear
 }

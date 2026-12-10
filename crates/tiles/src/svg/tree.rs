@@ -110,7 +110,7 @@ fn shadow(drawing: &Drawing, tree: &Tree) -> Option<Shape> {
     let middle = tree.point + Point::new(1.0, -1.0) * (SHADOW_OFFSET * radius);
     let clipped = match shadow_fate(
         drawing.layout.surface.ground(middle).is_some(),
-        drawing.outline.distance(middle),
+        drawing.outline.distance_up_to(middle, radius),
         radius,
     ) {
         Shadow::Left => return None,

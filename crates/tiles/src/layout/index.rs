@@ -9,28 +9,34 @@
 
 use crate::point::Point;
 
-/// The side of a bucket, in metres.
+/// The side of a bucket, in metres, unless another is asked for.
 const BUCKET: f64 = 8.0;
 /// How far past the corners of the map the grid reaches, in metres: lines that
 /// run on under water, and creeks, end a little way outside the hexes.
 const MARGIN: f64 = 24.0;
+/// How much wider than asked a question about "within a distance" looks, in metres: a distance is
+/// rounded when it is taken, so a segment that measures exactly the distance asked may have its
+/// nearest point a hair outside the square of that half-side.
+pub(crate) const SLACK: f64 = 1e-6;
 
 #[derive(Clone, Copy, Debug)]
-pub(in crate::layout) struct Segment {
-    pub(in crate::layout) start: Point,
-    pub(in crate::layout) end: Point,
+pub(crate) struct Segment {
+    pub(crate) start: Point,
+    pub(crate) end: Point,
     /// What the segment belongs to: the index of its chain or its line.
-    pub(in crate::layout) owner: usize,
+    pub(crate) owner: usize,
 }
 
 impl Segment {
-    pub(in crate::layout) fn distance(&self, point: Point) -> f64 {
+    pub(crate) fn distance(&self, point: Point) -> f64 {
         point.distance_to_segment(self.start, self.end)
     }
 }
 
 #[derive(Debug)]
-pub(in crate::layout) struct SegmentIndex {
+pub(crate) struct SegmentIndex {
+    /// The side of a bucket, in metres.
+    bucket: f64,
     origin: Point,
     columns: usize,
     rows: usize,
@@ -40,11 +46,23 @@ pub(in crate::layout) struct SegmentIndex {
 
 impl SegmentIndex {
     /// The index of `segments`, for a map inside `bounds`.
-    pub(in crate::layout) fn new(bounds: (Point, Point), segments: Vec<Segment>) -> SegmentIndex {
+    pub(crate) fn new(bounds: (Point, Point), segments: Vec<Segment>) -> SegmentIndex {
+        SegmentIndex::with_buckets(bounds, segments, BUCKET)
+    }
+
+    /// The same with buckets of `bucket` metres: wide ones for few segments that are asked about
+    /// from far away, where most of what a search with small buckets visits is empty. What a
+    /// question is answered does not depend on the size.
+    pub(crate) fn with_buckets(
+        bounds: (Point, Point),
+        segments: Vec<Segment>,
+        bucket: f64,
+    ) -> SegmentIndex {
         let origin = Point::new(bounds.0.x - MARGIN, bounds.0.y - MARGIN);
-        let columns = ((bounds.1.x + MARGIN - origin.x) / BUCKET).ceil() as usize + 1;
-        let rows = ((bounds.1.y + MARGIN - origin.y) / BUCKET).ceil() as usize + 1;
+        let columns = ((bounds.1.x + MARGIN - origin.x) / bucket).ceil() as usize + 1;
+        let rows = ((bounds.1.y + MARGIN - origin.y) / bucket).ceil() as usize + 1;
         let mut index = SegmentIndex {
+            bucket,
             origin,
             columns,
             rows,
@@ -74,20 +92,15 @@ impl SegmentIndex {
     fn cell_of(&self, point: Point) -> (usize, usize) {
         let clamp = |value: f64, count: usize| (value.floor().max(0.0) as usize).min(count - 1);
         (
-            clamp((point.x - self.origin.x) / BUCKET, self.columns),
-            clamp((point.y - self.origin.y) / BUCKET, self.rows),
+            clamp((point.x - self.origin.x) / self.bucket, self.columns),
+            clamp((point.y - self.origin.y) / self.bucket, self.rows),
         )
     }
 
     /// Calls `visit` with every segment in the buckets that cover the square of
     /// half-side `radius` round `point`, which includes every segment within
     /// `radius` of it.
-    pub(in crate::layout) fn near(
-        &self,
-        point: Point,
-        radius: f64,
-        mut visit: impl FnMut(&Segment),
-    ) {
+    pub(crate) fn near(&self, point: Point, radius: f64, mut visit: impl FnMut(&Segment)) {
         let (first_column, first_row) =
             self.cell_of(Point::new(point.x - radius, point.y - radius));
         let (last_column, last_row) = self.cell_of(Point::new(point.x + radius, point.y + radius));
@@ -100,21 +113,49 @@ impl SegmentIndex {
         }
     }
 
+    /// How many segments it holds.
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.segments.len()
+    }
+
+    /// Whether no segment is nearer to `point` than `reach`: what "the nearest of all of them is at
+    /// least `reach` away" says, asked of the segments near the point alone.
+    pub(crate) fn clear_by(&self, point: Point, reach: f64) -> bool {
+        let mut clear = true;
+        self.near(point, reach + SLACK, |segment| {
+            clear &= segment.distance(point) >= reach;
+        });
+        clear
+    }
+
+    /// Whether some segment is within `reach` of `point`, `reach` itself included: what "the nearest
+    /// of all of them is at most `reach` away" says, asked of the segments near the point alone.
+    pub(crate) fn reaches(&self, point: Point, reach: f64) -> bool {
+        let mut reached = false;
+        self.near(point, reach + SLACK, |segment| {
+            reached |= segment.distance(point) <= reach;
+        });
+        reached
+    }
+
+    /// Calls `visit` with every segment that may be within `reach` of `point`, `reach` itself
+    /// included, and with some that are farther: for a question whose distance depends on the
+    /// segment's owner, where `reach` is the most any owner asks.
+    pub(crate) fn within(&self, point: Point, reach: f64, visit: impl FnMut(&Segment)) {
+        self.near(point, reach + SLACK, visit);
+    }
+
     /// The distance from `point` to the nearest segment whose owner `keep`
     /// accepts, or `cap` if none is nearer. It looks in rings of buckets round
     /// the point and stops when the next ring cannot hold anything nearer.
-    pub(in crate::layout) fn nearest(
-        &self,
-        point: Point,
-        cap: f64,
-        keep: impl Fn(usize) -> bool,
-    ) -> f64 {
+    pub(crate) fn nearest(&self, point: Point, cap: f64, keep: impl Fn(usize) -> bool) -> f64 {
         let (column, row) = self.cell_of(point);
         let mut nearest = cap;
         let farthest_ring = self.columns.max(self.rows);
         for ring in 0..=farthest_ring {
             // Every bucket of this ring is at least this far from the point.
-            if (ring as f64 - 1.0) * BUCKET > nearest {
+            if (ring as f64 - 1.0) * self.bucket > nearest {
                 break;
             }
             let (low_row, high_row) = (row.saturating_sub(ring), (row + ring).min(self.rows - 1));
@@ -142,8 +183,80 @@ impl SegmentIndex {
     }
 }
 
+/// Middles with a radius each, in a grid of buckets.
+pub(crate) struct Discs {
+    middles: SegmentIndex,
+    radii: Vec<f64>,
+    widest: f64,
+}
+
+impl Discs {
+    pub(crate) fn new(bounds: (Point, Point), discs: impl Iterator<Item = (Point, f64)>) -> Discs {
+        let (middles, radii): (Vec<Point>, Vec<f64>) = discs.unzip();
+        Discs {
+            middles: SegmentIndex::new(
+                bounds,
+                middles
+                    .iter()
+                    .enumerate()
+                    .map(|(owner, middle)| spot(*middle, owner))
+                    .collect(),
+            ),
+            widest: radii.iter().copied().fold(0.0, f64::max),
+            radii,
+        }
+    }
+
+    /// Calls `visit` with the number of a disc, the distance from `point` to its middle and its
+    /// radius, for every disc whose middle is within its radius and `extra` of the point, and for
+    /// some that are farther.
+    pub(crate) fn near(&self, point: Point, extra: f64, mut visit: impl FnMut(usize, f64, f64)) {
+        self.middles.within(point, self.widest + extra, |middle| {
+            visit(
+                middle.owner,
+                middle.distance(point),
+                self.radii[middle.owner],
+            );
+        });
+    }
+}
+
+/// A point as a segment with no length: the distance to it is the distance to the point.
+pub(crate) fn spot(point: Point, owner: usize) -> Segment {
+    Segment {
+        start: point,
+        end: point,
+        owner,
+    }
+}
+
+/// The segments `Point::distance_to_line` measures to, so that the nearest of them is as far as
+/// that says: those of the polyline, a closed one's last point joined to its first, and a line of
+/// one point as that point.
+pub(crate) fn measured_segments(points: &[Point], closed: bool, owner: usize) -> Vec<Segment> {
+    let mut segments: Vec<Segment> = points
+        .windows(2)
+        .map(|pair| Segment {
+            start: pair[0],
+            end: pair[1],
+            owner,
+        })
+        .collect();
+    if closed && points.len() > 1 {
+        segments.push(Segment {
+            start: points[points.len() - 1],
+            end: points[0],
+            owner,
+        });
+    }
+    if let [alone] = points {
+        segments.push(spot(*alone, owner));
+    }
+    segments
+}
+
 /// The segments of a polyline, a ring's last point joined to its first.
-pub(in crate::layout) fn segments_of(points: &[Point], closed: bool, owner: usize) -> Vec<Segment> {
+pub(crate) fn segments_of(points: &[Point], closed: bool, owner: usize) -> Vec<Segment> {
     let mut segments: Vec<Segment> = points
         .windows(2)
         .map(|pair| Segment {
@@ -160,4 +273,38 @@ pub(in crate::layout) fn segments_of(points: &[Point], closed: bool, owner: usiz
         });
     }
     segments
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disc_is_met_from_as_far_as_its_radius_and_what_was_asked() {
+        let bounds = (Point::new(0.0, 0.0), Point::new(200.0, 200.0));
+        let discs = Discs::new(
+            bounds,
+            [
+                (Point::new(50.0, 50.0), 3.0),
+                (Point::new(150.0, 50.0), 20.0),
+            ]
+            .into_iter(),
+        );
+        let met = |point: Point, extra: f64| {
+            let mut met = Vec::new();
+            discs.near(point, extra, |number, distance, radius| {
+                if distance <= radius + extra {
+                    met.push(number);
+                }
+            });
+            met.sort_unstable();
+            met.dedup();
+            met
+        };
+        assert_eq!(met(Point::new(55.0, 50.0), 2.0), vec![0]);
+        assert_eq!(met(Point::new(55.0, 50.0), 1.99), Vec::<usize>::new());
+        // The wide disc is met from 22 m, past the buckets round the place.
+        assert_eq!(met(Point::new(128.0, 50.0), 2.0), vec![1]);
+        assert_eq!(met(Point::new(100.0, 50.0), 2.0), Vec::<usize>::new());
+    }
 }

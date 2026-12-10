@@ -13,12 +13,11 @@
 use crate::layout::Relief;
 use crate::point::Point;
 
-use super::contour_numbers::{is_free, stretches, RIM_MARGIN, TREE_CLEARANCE};
+use super::contour_numbers::{stretches, Taken, RIM_MARGIN};
 use super::drawing::Drawing;
 use super::format::number;
 use super::halfway::{self, Halfway, DASH};
 use super::labels::{readable_angle, text_width, Label, Rectangle, DOT_RADIUS};
-use super::line_walk::bounds;
 use super::palette::{
     CONTOUR_LAND, CONTOUR_WIDTH, HALFWAY_OPACITY, LABEL_FONT_SIZE, TICK_OPACITY, TICK_WIDTH,
 };
@@ -213,11 +212,15 @@ fn bounding_box(points: &[Point]) -> Rectangle {
 fn number_the_index_lines(drawing: &Drawing, relief: &Relief, labels: &mut Vec<Label>) {
     let layout = drawing.layout;
     let path: &[Point] = layout.path.as_ref().map_or(&[], |path| &path.line);
-    let trees: Vec<(Point, f64)> = layout
-        .trees
-        .iter()
-        .map(|tree| (tree.point, tree.radius))
-        .collect();
+    let taken = Taken::new(
+        layout.bounds,
+        path,
+        layout
+            .trees
+            .iter()
+            .map(|tree| (tree.point, tree.radius))
+            .collect(),
+    );
     for contour in relief
         .contours
         .iter()
@@ -225,21 +228,8 @@ fn number_the_index_lines(drawing: &Drawing, relief: &Relief, labels: &mut Vec<L
     {
         let text = format!("{}", contour.level);
         let window = text_width(&text, LABEL_FONT_SIZE) + WINDOW_EXTRA;
-        // Only the trees near enough to this line to matter are asked about each place.
-        let (low, high) = bounds(&contour.points);
-        let reach = |radius: f64| radius + TREE_CLEARANCE;
-        let near: Vec<(Point, f64)> = trees
-            .iter()
-            .copied()
-            .filter(|(middle, radius)| {
-                middle.x >= low.x - reach(*radius)
-                    && middle.x <= high.x + reach(*radius)
-                    && middle.y >= low.y - reach(*radius)
-                    && middle.y <= high.y + reach(*radius)
-            })
-            .collect();
         let sections = stretches(&contour.points, contour.closed, window, |point| {
-            drawing.outline.distance(point) >= RIM_MARGIN && is_free(point, path, &near)
+            drawing.outline.clear_by(point, RIM_MARGIN) && taken.is_free(point)
         });
         for section in sections {
             for stretch in section {

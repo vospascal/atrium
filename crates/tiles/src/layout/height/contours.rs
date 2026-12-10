@@ -29,6 +29,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use crate::parallel::in_parallel;
 use crate::point::Point;
 
 /// The side of a cell of the grid, in metres.
@@ -156,41 +157,52 @@ struct Crossing {
     row: usize,
 }
 
-/// The contours of `heights` (NaN outside the map), one for each level
-/// `0.25 + step * interval` between `lowest` and `highest`, and, where the
+/// The contours of `grown`, the heights `extended` past the rim (NaN outside that), one for
+/// each level `0.25 + step * interval` between `lowest` and `highest`, and, where the
 /// interval is more than 0.5 m, one for each half-way level above the water,
 /// in order of level, clipped to the points for which `inside` is true.
+///
+/// A level's lines depend on the heights and the level alone, so the levels are traced on every
+/// core and put together in their order. (One after the other, each reading the whole grid, they
+/// were a third of what the heights of a map of fifty thousand tiles took.)
 pub(super) fn trace(
     grid: &Grid,
-    heights: &[f64],
+    grown: &[f64],
     lowest: f64,
     highest: f64,
     interval: f64,
-    inside: impl Fn(Point) -> bool,
+    inside: impl Fn(Point) -> bool + Sync,
 ) -> Vec<Contour> {
     if !(lowest.is_finite() && highest.is_finite()) {
         return Vec::new();
     }
-    let heights = &extended(grid, heights);
     // Levels are counted in half intervals: even ones are the whole levels,
     // odd ones the half-way levels.
     let half = interval / 2.0;
     let first = ((lowest - FIRST_LEVEL) / half).ceil() as i64;
     let last = ((highest - FIRST_LEVEL) / half).floor() as i64;
-    let mut contours = Vec::new();
-    for halves in first..=last {
-        let halfway = halves.rem_euclid(2) == 1;
-        let level = FIRST_LEVEL + half * halves as f64;
-        if halfway && (interval <= HALFWAY_ABOVE || level < 0.0) {
-            continue;
-        }
-        for mut contour in at_level(grid, heights, level) {
+    let levels: Vec<(i64, bool, f64)> = (first..=last)
+        .map(|halves| {
+            (
+                halves,
+                halves.rem_euclid(2) == 1,
+                FIRST_LEVEL + half * halves as f64,
+            )
+        })
+        .filter(|(_, halfway, level)| !(*halfway && (interval <= HALFWAY_ABOVE || *level < 0.0)))
+        .collect();
+    in_parallel(&levels, |(halves, halfway, level)| {
+        let mut contours = Vec::new();
+        for mut contour in at_level(grid, grown, *level) {
             contour.step = halves.div_euclid(2);
-            contour.halfway = halfway;
+            contour.halfway = *halfway;
             contours.extend(clip(contour, &inside));
         }
-    }
-    contours
+        contours
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The heights with each point just outside the map (NaN) that touches a
@@ -449,7 +461,7 @@ mod tests {
         columns: usize,
         rows: usize,
         height: impl Fn(f64, f64) -> f64,
-        inside: impl Fn(f64, f64) -> bool,
+        inside: impl Fn(f64, f64) -> bool + Sync,
     ) -> Vec<Contour> {
         trace_inside_at(columns, rows, 0.5, height, inside)
     }
@@ -459,7 +471,7 @@ mod tests {
         rows: usize,
         interval: f64,
         height: impl Fn(f64, f64) -> f64,
-        inside: impl Fn(f64, f64) -> bool,
+        inside: impl Fn(f64, f64) -> bool + Sync,
     ) -> Vec<Contour> {
         let grid = Grid::new((
             Point::new(0.0, 0.0),
@@ -479,9 +491,14 @@ mod tests {
             .collect();
         let lowest = heights.iter().copied().fold(f64::INFINITY, f64::min);
         let highest = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        trace(&grid, &heights, lowest, highest, interval, |point| {
-            inside(point.x, point.y)
-        })
+        trace(
+            &grid,
+            &extended(&grid, &heights),
+            lowest,
+            highest,
+            interval,
+            |point| inside(point.x, point.y),
+        )
     }
 
     #[test]

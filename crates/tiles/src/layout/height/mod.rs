@@ -50,7 +50,7 @@ mod water;
 use crate::kinds::{rules, LineFamily, Role, Swales, TileKind};
 use crate::layout::bars::Bar;
 use crate::layout::chains::Chain;
-use crate::layout::index::{segments_of, SegmentIndex};
+use crate::layout::index::{segments_of, Segment, SegmentIndex};
 use crate::layout::lines::Line;
 use crate::layout::ponds::Pool;
 use crate::layout::regions::Region;
@@ -83,7 +83,8 @@ struct ChainField {
     /// Whether each chain has open water on both sides of it: where a lake meets the sea, a mouth.
     /// It is no shore: no land is across it.
     between_open_water: Vec<bool>,
-    /// The two beds a mouth joins, when the map has a mouth.
+    /// The two beds a mouth joins, when the map has a mouth, with where the land's shores are
+    /// and where the borders between the two waters are.
     mouth: Option<bed::Mouth>,
     /// The chains that border open water with the water that arrives taken out of them, when a
     /// line runs into open water: where the bed is as far from land as it is from the nearest of these.
@@ -255,6 +256,21 @@ impl Surface {
                     .collect();
                 SegmentIndex::new(bounds, segments)
             });
+        let mouth = between_open_water.contains(&true).then(|| {
+            let segments_where = |wanted: &dyn Fn(usize) -> bool| -> Vec<Segment> {
+                chains
+                    .iter()
+                    .enumerate()
+                    .filter(|(owner, _)| wanted(*owner))
+                    .flat_map(|(owner, chain)| segments_of(&chain.line, chain.closed, owner))
+                    .collect()
+            };
+            bed::Mouth::of_the_kinds(
+                bounds,
+                segments_where(&|chain| borders_water[chain] && !between_open_water[chain]),
+                segments_where(&|chain| between_open_water[chain]),
+            )
+        });
         let chain_field = ChainField {
             index: SegmentIndex::new(bounds, chain_segments),
             grounds: chains.iter().map(|chain| chain.grounds).collect(),
@@ -270,9 +286,7 @@ impl Surface {
                     sea(chain.grounds.0) || sea(chain.grounds.1)
                 })
                 .collect(),
-            mouth: between_open_water
-                .contains(&true)
-                .then(bed::Mouth::of_the_kinds),
+            mouth,
             between_open_water,
             shore_index,
         };

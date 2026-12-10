@@ -1,7 +1,7 @@
 //! A* over the path's states, to the cheapest way between two hexes.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::collections::BinaryHeap;
 
 use crate::hex::Hex;
 
@@ -34,39 +34,46 @@ impl Ord for Entry {
     }
 }
 
-/// The hexes of the cheapest way from `start` to `end`. The state is the hex
-/// and the door it was entered by, because what a water line allows depends on
-/// the door.
+/// A state nothing leads to yet.
+const NOT_REACHED: u32 = u32::MAX;
+
+/// The hexes of the cheapest way from `start` to `end`, two hexes of the map. The state is the
+/// hex and the door it was entered by, because what a water line allows depends on the door.
+/// What is known of a state is kept at its number in the terrain's table.
 pub(super) fn cheapest(terrain: &Terrain, start: Hex, end: Hex) -> Option<Vec<Hex>> {
     let per_hex = Terrain::cheapest_step();
     let estimate = |hex: Hex| per_hex * f64::from(hex.distance(end));
     let first: State = (start, None);
-    let mut cost: BTreeMap<State, f64> = BTreeMap::from([(first, 0.0)]);
-    let mut came_from: BTreeMap<State, State> = BTreeMap::new();
-    let mut done: BTreeSet<State> = BTreeSet::new();
+    let mut cost = vec![f64::INFINITY; terrain.state_count()];
+    cost[terrain.number_of(first)] = 0.0;
+    let mut came_from = vec![NOT_REACHED; terrain.state_count()];
+    let mut done = vec![false; terrain.state_count()];
     let mut queue = BinaryHeap::from([Entry {
         estimate: estimate(start),
         state: first,
     }]);
     while let Some(Entry { state, .. }) = queue.pop() {
+        let number = terrain.number_of(state);
         if state.0 == end {
             let mut hexes = vec![state.0];
-            let mut at = state;
-            while let Some(before) = came_from.get(&at) {
-                hexes.push(before.0);
-                at = *before;
+            let mut at = number;
+            while came_from[at] != NOT_REACHED {
+                at = came_from[at] as usize;
+                hexes.push(terrain.state_of(at).0);
             }
             hexes.reverse();
             return Some(hexes);
         }
-        if !done.insert(state) {
+        if done[number] {
             continue;
         }
-        for (_, next, step_cost) in terrain.steps(state) {
-            let through = cost[&state] + step_cost;
-            if cost.get(&next).is_none_or(|known| through < *known) {
-                cost.insert(next, through);
-                came_from.insert(next, state);
+        done[number] = true;
+        for (next, step_cost) in terrain.steps(state) {
+            let through = cost[number] + step_cost;
+            let next_number = terrain.number_of(next);
+            if through < cost[next_number] {
+                cost[next_number] = through;
+                came_from[next_number] = number as u32;
                 queue.push(Entry {
                     estimate: through + estimate(next.0),
                     state: next,

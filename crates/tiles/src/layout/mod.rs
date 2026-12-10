@@ -50,14 +50,16 @@ use crate::hex::Hex;
 use crate::kinds::TileKind;
 use crate::lift::Lift;
 use crate::point::Point;
+use crate::steps::{Clock, StepTimes};
 
 pub(crate) use chains::Chain;
 use height::Rises;
 pub(crate) use height::{Contour, Relief, Samples, Surface, DEPTH_CAP};
+pub(crate) use index::{measured_segments, spot, Segment, SegmentIndex, SLACK};
 pub(crate) use lakes::Lakes;
 pub(crate) use lines::{Flow, Line, Origin};
 pub(crate) use path::{CrossingKind, Path, PATH_WIDTH};
-pub(crate) use ponds::Pool;
+pub(crate) use ponds::{Pool, PoolIndex};
 pub(crate) use regions::Region;
 pub(crate) use scatter::{Tree, TreeClass, REED_HEIGHT};
 
@@ -94,14 +96,26 @@ impl Layout {
     /// The layout of `map` for `seed`. The same map and seed always give
     /// the same layout.
     pub fn new(map: &TileMap, seed: u64) -> Layout {
+        Layout::timed(map, seed).0
+    }
+
+    /// The layout of `map` for `seed`, as `new` makes it, and how long each of its steps took.
+    pub fn timed(map: &TileMap, seed: u64) -> (Layout, StepTimes) {
+        let mut clock = Clock::new();
         let links = links::Links::new(map, seed);
+        clock.step("links");
         let grounds = ground::Grounds::new(map, &links);
+        clock.step("ground");
         let plan = lines::Plan::new(&grounds, &links);
+        clock.step("line plan");
         let patches = patches::Patches::new(&grounds);
+        clock.step("patches");
         let borders = chains::Plan::new(&grounds, &patches, &links);
+        clock.step("border plan");
         let mut held = plan.held_segments();
         held.extend(borders.held_segments());
         let warp = warp::Warp::new(map, seed, &held);
+        clock.step("warp");
 
         let hexes: Vec<(Hex, TileKind)> = map.hexes().collect();
         let corners: Vec<Point> = hexes
@@ -131,21 +145,31 @@ impl Layout {
             ),
         );
 
+        clock.step("bounds");
         let mut lines = plan.into_lines(&warp);
+        clock.step("lines");
         let ponds = ponds::build(&grounds, &warp);
+        clock.step("ponds");
         lines.extend(creeks::build(&grounds, &warp, seed));
+        clock.step("creeks");
         let mut chains = borders.build(&lines, &ponds, bounds, &warp);
+        clock.step("chains");
         let mut regions = regions::build(&grounds, &patches, &chains);
+        clock.step("regions");
         let hex_list: Vec<Hex> = map.hexes().map(|(hex, _)| hex).collect();
         flow::decide(&mut lines, &regions, &chains, &ponds, &hex_list, seed);
+        clock.step("flow");
         let path = path::build(&grounds, &links, &lines, &chains, &warp, seed);
+        clock.step("path");
 
         // The sandbanks of a wide mouth come last: the flow of the lines and the path are decided
         // as if they were not there, as they are in the water where neither goes.
         let bars = bars::build(&regions, &chains, &lines, seed);
         bars::attach(&bars, &mut regions, &mut chains);
+        clock.step("bars");
 
         let hills = lifts::build(map, &grounds, seed);
+        clock.step("hills");
         let surface = Surface::new(
             &regions,
             &chains,
@@ -155,19 +179,24 @@ impl Layout {
             seed,
             Rises { hills, bars },
         );
+        clock.step("surface");
         let lakes = Lakes::new(&regions, &lines, &surface, &hex_list, seed);
-        let scattered = scatter::build(&scatter::World {
-            regions: &regions,
-            chains: &chains,
-            lines: &lines,
-            ponds: &ponds,
-            path: path.as_ref(),
-            warp: &warp,
-            surface: &surface,
-            seed,
-            bounds,
-        });
-        Layout {
+        clock.step("lakes");
+        let scattered = scatter::build(
+            &scatter::World {
+                regions: &regions,
+                chains: &chains,
+                lines: &lines,
+                ponds: &ponds,
+                path: path.as_ref(),
+                warp: &warp,
+                surface: &surface,
+                seed,
+                bounds,
+            },
+            &mut clock,
+        );
+        let layout = Layout {
             hexes,
             bounds,
             regions,
@@ -189,7 +218,8 @@ impl Layout {
                 .filter(|(_, lift)| *lift == Lift::Lowered)
                 .count(),
             relief: OnceLock::new(),
-        }
+        };
+        (layout, clock.done())
     }
 
     /// What sampling the height on a 1 m grid shows. It is taken when first

@@ -34,6 +34,7 @@ mod random;
 mod share;
 mod standing;
 mod start;
+mod steps;
 mod svg;
 mod water;
 
@@ -46,6 +47,7 @@ pub use piece::Piece;
 pub use place::Place;
 pub use standing::StandingTree;
 pub use start::Start;
+pub use steps::StepTimes;
 pub use svg::{Pieces, View};
 pub use water::{Water, WaterKind};
 

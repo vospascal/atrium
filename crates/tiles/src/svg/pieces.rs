@@ -23,15 +23,17 @@ use crate::parallel::in_parallel;
 use crate::piece::Piece;
 use crate::point::Point;
 use crate::standing::StandingTree;
+use crate::steps::Clock;
 use crate::water::Water;
 
+use super::by_piece::ByPiece;
 use super::cut::{line_in, polygon_in, Window};
 use super::format::{number, path_data};
 use super::layers::defs;
 use super::outline::clip_definition;
 use super::palette::{rgb, TRUNK};
 use super::shading::definition_over;
-use super::sheet::{Group, Paint, PathShape, Shape, Sheet, Wrap};
+use super::sheet::{Group, Paint, Part, PathShape, Shape, Sheet, Wrap};
 use super::tree;
 use super::view::View;
 use super::whole::{closing, opening};
@@ -123,6 +125,7 @@ pub(super) fn cut(
     rings: &[Vec<Point>],
     margin: f64,
     layout: &Layout,
+    clock: &mut Clock,
 ) -> Pieces {
     let samples = &layout.relief().samples;
     let mut standing: BTreeMap<Piece, Vec<StandingTree>> = BTreeMap::new();
@@ -139,15 +142,20 @@ pub(super) fn cut(
             ));
     }
     let candidates = candidates(sheet, margin);
+    clock.step("trees per piece");
+    let reaching = Reaching::of(sheet, rings, &candidates, margin);
+    let water_reaching = Reaching::of(water_sheet, rings, &candidates, margin);
+    clock.step("what reaches each piece");
     // The water is made here too: reading its samples is the costly part of a piece's water.
     let written = in_parallel(&candidates, |piece| {
-        let water_cut = write(*piece, water_sheet, rings, margin, false);
-        let cut = write(*piece, sheet, rings, margin, water_cut.is_some())?;
+        let water_cut = write(*piece, water_sheet, &water_reaching, rings, margin, false);
+        let cut = write(*piece, sheet, &reaching, rings, margin, water_cut.is_some())?;
         let water = water_cut
             .zip(cut.over)
             .map(|(water_cut, over)| Water::over(*piece, water_cut.svg, over, layout));
         Some((cut.svg, water))
     });
+    clock.step("pieces written, with their water");
     let entries = candidates
         .iter()
         .zip(written)
@@ -174,7 +182,88 @@ pub(super) fn cut(
             })
         })
         .collect();
+    clock.step("heights and fingerprints");
     Pieces { entries }
+}
+
+/// A part of a sheet: the group it is in (the labels come after the groups of the map), its shape
+/// in the group and, of a path, which of its parts.
+#[derive(Clone, Copy)]
+struct PartOf {
+    group: u32,
+    shape: u32,
+    part: u32,
+}
+
+/// What of a sheet and of the map's outline reaches into each piece.
+struct Reaching {
+    /// The parts in the order of the sheet.
+    parts: ByPiece<PartOf>,
+    /// The numbers of the rings of the clip path.
+    rings: ByPiece<u32>,
+}
+
+impl Reaching {
+    fn of(sheet: &Sheet, rings: &[Vec<Point>], pieces: &[Piece], margin: f64) -> Reaching {
+        let mut parts = ByPiece::over(pieces);
+        let groups = sheet
+            .map
+            .iter()
+            .map(|group| (group, false))
+            .chain(sheet.labels.iter().map(|group| (group, true)));
+        for (group_number, (group, flipped)) in groups.enumerate() {
+            for (shape_number, shape) in group.shapes.iter().enumerate() {
+                let mut enter = |part: usize, (low, high): (Point, Point)| {
+                    // The labels are in the frame of the page, north down.
+                    let (low, high) = if flipped {
+                        (Point::new(low.x, -high.y), Point::new(high.x, -low.y))
+                    } else {
+                        (low, high)
+                    };
+                    let part = PartOf {
+                        group: group_number as u32,
+                        shape: shape_number as u32,
+                        part: part as u32,
+                    };
+                    parts.enter(low, high, margin, part);
+                };
+                match shape {
+                    Shape::Path(path) => {
+                        for (part_number, part) in path.parts.iter().enumerate() {
+                            enter(part_number, (part.low, part.high));
+                        }
+                    }
+                    Shape::Circle(circle) => enter(0, reach_of(circle.centre, circle.radius)),
+                    Shape::Placed(placed) => enter(0, reach_of(placed.at, placed.reach)),
+                }
+            }
+        }
+        let mut near_rings = ByPiece::over(pieces);
+        for (number, ring) in rings.iter().enumerate() {
+            let (low, high) = box_round(ring);
+            near_rings.enter(low, high, margin, number as u32);
+        }
+        Reaching {
+            parts,
+            rings: near_rings,
+        }
+    }
+}
+
+/// The lowest and the highest corner of the box round `points`.
+fn box_round(points: &[Point]) -> (Point, Point) {
+    points.iter().fold(
+        (
+            Point::new(f64::INFINITY, f64::INFINITY),
+            Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        ),
+        |(low, high), point| {
+            (
+                Point::new(low.x.min(point.x), low.y.min(point.y)),
+                Point::new(high.x.max(point.x), high.y.max(point.y)),
+            )
+        },
+    )
 }
 
 /// The pieces whose grown square the sheet's shapes reach into, in order, or
@@ -256,12 +345,14 @@ struct Cut {
 }
 
 /// The SVG of `piece`, or `None` when no shape reaches into its grown square.
+/// `reaching` is what of `sheet` and of `rings` reaches into each piece.
 /// With `with_over` the groups the sheet marks as standing over the water are
 /// also made into a document of their own, from the text already written for
 /// the piece, so that nothing is cut twice.
 fn write(
     piece: Piece,
     sheet: &Sheet,
+    reaching: &Reaching,
     rings: &[Vec<Point>],
     margin: f64,
     with_over: bool,
@@ -275,29 +366,41 @@ fn write(
     let grown = square.grown(margin);
     let (mut written, mut over_written) = (Written::default(), Written::default());
     let (mut map, mut over_map) = (String::new(), String::new());
-    for (index, group) in sheet.map.iter().enumerate() {
+    let mut labels = String::new();
+    // The piece's parts group by group, in the order of the sheet; a group with no part here
+    // writes nothing.
+    for parts in reaching
+        .parts
+        .of(piece)
+        .chunk_by(|one, next| one.group == next.group)
+    {
+        let index = parts[0].group as usize;
         let mut own = Written::default();
-        let text = group_in(group, &grown, &mut own);
-        written.merge(&own);
-        if with_over && sheet.over.contains(&index) {
-            over_map.push_str(&text);
+        if let Some(group) = sheet.map.get(index) {
+            let text = group_in(group, parts, &grown, &mut own);
+            written.merge(&own);
+            if with_over && sheet.over.contains(&index) {
+                over_map.push_str(&text);
+                over_written.merge(&own);
+            }
+            map.push_str(&text);
+        } else if let Some(group) = &sheet.labels {
+            labels = group_in(group, parts, &grown.flipped(), &mut own);
+            written.merge(&own);
             over_written.merge(&own);
         }
-        map.push_str(&text);
     }
-    let mut own = Written::default();
-    let labels = sheet
-        .labels
-        .as_ref()
-        .map(|group| group_in(group, &grown.flipped(), &mut own))
-        .unwrap_or_default();
-    written.merge(&own);
-    over_written.merge(&own);
     if map.is_empty() && labels.is_empty() {
         return None;
     }
+    let near_rings: Vec<&Vec<Point>> = reaching
+        .rings
+        .of(piece)
+        .iter()
+        .map(|number| &rings[*number as usize])
+        .collect();
     let document =
-        |written: &Written, map: &str| document(piece, &grown, rings, written, map, &labels);
+        |written: &Written, map: &str| document(piece, &grown, &near_rings, written, map, &labels);
     Some(Cut {
         svg: document(&written, &map),
         over: with_over.then(|| document(&over_written, &over_map)),
@@ -308,7 +411,7 @@ fn write(
 fn document(
     piece: Piece,
     grown: &Window,
-    rings: &[Vec<Point>],
+    rings: &[&Vec<Point>],
     written: &Written,
     map: &str,
     labels: &str,
@@ -366,14 +469,16 @@ impl Written {
 }
 
 /// The group's shapes that reach into `grown`, in a group of their own, or
-/// nothing when none does. `grown` is in the frame of the group.
-fn group_in(group: &Group, grown: &Window, written: &mut Written) -> String {
+/// nothing when none does. `grown` is in the frame of the group, and `parts`
+/// are the parts of the group that may reach into it, in order.
+fn group_in(group: &Group, parts: &[PartOf], grown: &Window, written: &mut Written) -> String {
     let mut shapes = String::new();
     let mut clipped = matches!(group.wrap, Wrap::Clipped | Wrap::Softened);
-    for shape in &group.shapes {
-        match shape {
+    for parts in parts.chunk_by(|one, next| one.shape == next.shape) {
+        match &group.shapes[parts[0].shape as usize] {
             Shape::Path(path) => {
-                if let Some(text) = path_in(path, grown) {
+                let near = parts.iter().map(|part| &path.parts[part.part as usize]);
+                if let Some(text) = path_in(path, near, grown) {
                     if let Some(kind) = path.pattern {
                         written.patterns.insert(kind);
                     }
@@ -403,11 +508,15 @@ fn group_in(group: &Group, grown: &Window, written: &mut Written) -> String {
     format!("{}{shapes}{}", opening(group), closing(group))
 }
 
-/// The path with the parts that reach into `grown`, cut to it where they
-/// cross it, or nothing when no part does.
-fn path_in(path: &PathShape, grown: &Window) -> Option<String> {
+/// The path with those of `parts`, which are parts of it in order, that reach into `grown`, cut
+/// to it where they cross it, or nothing when none does.
+fn path_in<'a>(
+    path: &PathShape,
+    parts: impl Iterator<Item = &'a Part>,
+    grown: &Window,
+) -> Option<String> {
     let mut data: Vec<String> = Vec::new();
-    for part in &path.parts {
+    for part in parts {
         if !grown.touches(part.low, part.high) {
             continue;
         }
@@ -433,28 +542,17 @@ fn path_in(path: &PathShape, grown: &Window) -> Option<String> {
     (!data.is_empty()).then(|| path.written(&data))
 }
 
-/// The rings of the clip path that reach into `grown`, cut to it.
-fn rings_in(rings: &[Vec<Point>], grown: &Window) -> Vec<Vec<Point>> {
+/// Those of `rings`, rings of the clip path in order, that reach into `grown`, cut to it.
+fn rings_in(rings: &[&Vec<Point>], grown: &Window) -> Vec<Vec<Point>> {
     rings
         .iter()
         .filter_map(|ring| {
-            let (low, high) = ring.iter().fold(
-                (
-                    Point::new(f64::INFINITY, f64::INFINITY),
-                    Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-                ),
-                |(low, high), point| {
-                    (
-                        Point::new(low.x.min(point.x), low.y.min(point.y)),
-                        Point::new(high.x.max(point.x), high.y.max(point.y)),
-                    )
-                },
-            );
+            let (low, high) = box_round(ring);
             if !grown.touches(low, high) {
                 return None;
             }
             let cut = if grown.holds(low, high) {
-                ring.clone()
+                (*ring).clone()
             } else {
                 polygon_in(ring, grown)
             };
@@ -760,7 +858,14 @@ mod tests {
         let (_, layout) = start();
         let (sheet, rings) = sheet_of(layout);
         let margin = margin();
-        let pieces = cut(&sheet, &Sheet::default(), &rings, margin, layout);
+        let pieces = cut(
+            &sheet,
+            &Sheet::default(),
+            &rings,
+            margin,
+            layout,
+            &mut Clock::new(),
+        );
         let (mut circles, mut placed, mut parts, mut vertices) = (0, 0, 0, 0);
         for piece in candidates(&sheet, margin) {
             let (east, north) = piece.corner();
@@ -992,18 +1097,15 @@ mod tests {
             ],
         );
         assert_eq!(
-            path_in(&lines, &window).unwrap(),
+            path_in(&lines, lines.parts.iter(), &window).unwrap(),
             "<path d=\"M0.00,5.00 L10.00,5.00 M1.00,1.00 L3.00,1.00 M2.00,2.00 L4.00,2.00\" fill=\"none\"/>\n"
         );
-        assert!(path_in(
-            &square_path(Paint::Line, vec![line((20.0, 0.0), (30.0, 0.0))]),
-            &window
-        )
-        .is_none());
+        let outside = square_path(Paint::Line, vec![line((20.0, 0.0), (30.0, 0.0))]);
+        assert!(path_in(&outside, outside.parts.iter(), &window).is_none());
         // A dashed line is whole, even where it leaves the window.
         let dashed = square_path(Paint::Dashed, vec![line((-5.0, 5.0), (15.0, 5.0))]);
         assert_eq!(
-            path_in(&dashed, &window).unwrap(),
+            path_in(&dashed, dashed.parts.iter(), &window).unwrap(),
             "<path d=\"M-5.00,5.00 L15.00,5.00\" fill=\"none\"/>\n"
         );
         // A filled part that crosses is a polygon cut to the window, closed.
@@ -1020,7 +1122,7 @@ mod tests {
             )],
         );
         assert_eq!(
-            path_in(&filled, &window).unwrap(),
+            path_in(&filled, filled.parts.iter(), &window).unwrap(),
             "<path d=\"M5.00,5.00 L10.00,5.00 L10.00,8.00 L5.00,8.00 Z\" fill=\"none\"/>\n"
         );
         // A part with a ring of relative data is cut to relative data.
@@ -1034,7 +1136,7 @@ mod tests {
             ])],
         );
         assert_eq!(
-            path_in(&shaded, &window).unwrap(),
+            path_in(&shaded, shaded.parts.iter(), &window).unwrap(),
             "<path d=\"M5.00,5.00h5.00v3.00h-5.00z\" fill=\"none\"/>\n"
         );
         // A ring of line (an unfilled closed part) is cut like a polygon, its cut sides in the margin.
@@ -1049,6 +1151,8 @@ mod tests {
                 true,
             )],
         );
-        assert!(path_in(&ring, &window).unwrap().contains(" Z\""));
+        assert!(path_in(&ring, ring.parts.iter(), &window)
+            .unwrap()
+            .contains(" Z\""));
     }
 }

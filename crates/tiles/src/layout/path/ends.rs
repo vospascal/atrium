@@ -1,12 +1,12 @@
 //! The two rim hexes the path joins.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::hex::Hex;
 use crate::layout::ground::Grounds;
 use crate::random::Random;
 
-use super::terrain::Terrain;
+use super::terrain::{Reached, Terrain};
 
 /// Of the hexes on the rim that the path can start from, the pair that can
 /// reach each other and are farthest apart in hexes; the seed chooses between
@@ -39,14 +39,14 @@ pub(super) fn choose(terrain: &Terrain, grounds: &Grounds, seed: u64) -> Option<
                 .push((first, second));
         }
     }
-    let mut reaches: Vec<Option<BTreeSet<Hex>>> = vec![None; on_rim.len()];
+    let mut reaches: Vec<Option<Reached>> = (0..on_rim.len()).map(|_| None).collect();
     for pairs in by_distance.values().rev() {
         let reachable: Vec<(Hex, Hex)> = pairs
             .iter()
             .filter(|(first, second)| {
                 reaches[*first]
                     .get_or_insert_with(|| terrain.reachable(on_rim[*first]))
-                    .contains(&on_rim[*second])
+                    .contains(on_rim[*second])
             })
             .map(|(first, second)| (on_rim[*first], on_rim[*second]))
             .collect();
@@ -82,7 +82,7 @@ mod tests {
         for (index, first) in on_rim.iter().enumerate() {
             let reachable = terrain.reachable(*first);
             for second in &on_rim[index + 1..] {
-                if !reachable.contains(second) {
+                if !reachable.contains(*second) {
                     continue;
                 }
                 let distance = first.distance(*second);

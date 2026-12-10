@@ -9,9 +9,10 @@
 //! the page.
 //!
 //! A number is not written over the path or under the crown of a tree
-//! (`is_free`): a stretch that is not free is not one, and the next
+//! (`Taken::is_free`): a stretch that is not free is not one, and the next
 //! straightest in the section is taken. A line with no free place has no number.
 
+use crate::layout::{measured_segments, spot, SegmentIndex};
 use crate::point::Point;
 
 use super::line_walk::{length, resample};
@@ -42,14 +43,49 @@ pub(super) fn how_many(length: f64) -> usize {
     }
 }
 
-/// Whether a number may stand at `point`: at least `PATH_CLEARANCE` from the
-/// `path` (a line, empty for a map with none) and at least `TREE_CLEARANCE`
-/// beyond the crown of each of the `trees`, given as a middle and a radius.
-pub(super) fn is_free(point: Point, path: &[Point], trees: &[(Point, f64)]) -> bool {
-    point.distance_to_line(path, false) >= PATH_CLEARANCE
-        && trees
+/// What a number keeps clear of: the path and the crowns of the trees, each in a grid of buckets,
+/// so that a place is asked about what is near it and not about every tree of the map. (Asking
+/// every place of every line about all of them made the numbers of a map of a hundred thousand
+/// tiles take 78 s.)
+pub(super) struct Taken {
+    path: SegmentIndex,
+    /// A tree is a segment with no length, and its owner is its place in `crowns`.
+    trees: SegmentIndex,
+    crowns: Vec<(Point, f64)>,
+    widest_crown: f64,
+}
+
+impl Taken {
+    /// The `path` (a line, empty for a map with none) and the `trees`, given as a middle and a
+    /// radius, of a map inside `bounds`.
+    pub(super) fn new(bounds: (Point, Point), path: &[Point], trees: Vec<(Point, f64)>) -> Taken {
+        let standing = trees
             .iter()
-            .all(|(middle, radius)| point.distance(*middle) >= radius + TREE_CLEARANCE)
+            .enumerate()
+            .map(|(owner, (middle, _))| spot(*middle, owner))
+            .collect();
+        Taken {
+            path: SegmentIndex::new(bounds, measured_segments(path, false, 0)),
+            trees: SegmentIndex::new(bounds, standing),
+            widest_crown: trees.iter().map(|(_, radius)| *radius).fold(0.0, f64::max),
+            crowns: trees,
+        }
+    }
+
+    /// Whether a number may stand at `point`: at least `PATH_CLEARANCE` from the path and at
+    /// least `TREE_CLEARANCE` beyond the crown of each tree.
+    pub(super) fn is_free(&self, point: Point) -> bool {
+        if !self.path.clear_by(point, PATH_CLEARANCE) {
+            return false;
+        }
+        let mut free = true;
+        self.trees
+            .within(point, self.widest_crown + TREE_CLEARANCE, |tree| {
+                let (middle, radius) = self.crowns[tree.owner];
+                free &= point.distance(middle) >= radius + TREE_CLEARANCE;
+            });
+        free
+    }
 }
 
 /// A stretch of a line a number can sit on.
@@ -252,20 +288,54 @@ mod tests {
 
     #[test]
     fn a_place_is_free_2_m_from_the_path_and_a_metre_past_a_crown() {
+        let bounds = (Point::new(-50.0, -50.0), Point::new(50.0, 50.0));
         let path = [Point::new(0.0, 0.0), Point::new(10.0, 0.0)];
-        let trees = [(Point::new(20.0, 0.0), 3.0)];
+        let trees = vec![(Point::new(20.0, 0.0), 3.0)];
         // 2 m from the path is free, a little less is not; beyond its end it is
         // the end that counts.
-        assert!(is_free(Point::new(5.0, 2.0), &path, &[]));
-        assert!(!is_free(Point::new(5.0, 1.99), &path, &[]));
-        assert!(!is_free(Point::new(5.0, -1.0), &path, &[]));
-        assert!(is_free(Point::new(12.0, 0.0), &path, &[]));
-        assert!(!is_free(Point::new(11.9, 0.0), &path, &[]));
+        let by_the_path = Taken::new(bounds, &path, Vec::new());
+        assert!(by_the_path.is_free(Point::new(5.0, 2.0)));
+        assert!(!by_the_path.is_free(Point::new(5.0, 1.99)));
+        assert!(!by_the_path.is_free(Point::new(5.0, -1.0)));
+        assert!(by_the_path.is_free(Point::new(12.0, 0.0)));
+        assert!(!by_the_path.is_free(Point::new(11.9, 0.0)));
         // A crown of 3 m: free at 4 m from the tree's middle, not at 3.99.
-        assert!(is_free(Point::new(20.0, 4.0), &[], &trees));
-        assert!(!is_free(Point::new(20.0, 3.99), &[], &trees));
-        assert!(!is_free(Point::new(20.0, 0.0), &[], &trees));
+        let by_a_tree = Taken::new(bounds, &[], trees);
+        assert!(by_a_tree.is_free(Point::new(20.0, 4.0)));
+        assert!(!by_a_tree.is_free(Point::new(20.0, 3.99)));
+        assert!(!by_a_tree.is_free(Point::new(20.0, 0.0)));
         // No path and no trees: free everywhere.
-        assert!(is_free(Point::new(0.0, 0.0), &[], &[]));
+        assert!(Taken::new(bounds, &[], Vec::new()).is_free(Point::new(0.0, 0.0)));
+    }
+
+    #[test]
+    fn what_is_near_a_place_is_all_that_decides_whether_it_is_free() {
+        // Trees and a path over 400 m, and every metre of a line through them: the buckets say what
+        // asking every tree and every stretch of the path says.
+        let bounds = (Point::new(0.0, 0.0), Point::new(400.0, 400.0));
+        let path: Vec<Point> = (0..=40)
+            .map(|step| Point::new(f64::from(step) * 10.0, 200.0 + f64::from(step % 3) * 7.0))
+            .collect();
+        let trees: Vec<(Point, f64)> = (0..300)
+            .map(|tree| {
+                let along = f64::from(tree);
+                (
+                    Point::new((along * 37.3) % 400.0, (along * 91.7) % 400.0),
+                    1.0 + (along % 5.0),
+                )
+            })
+            .collect();
+        let taken = Taken::new(bounds, &path, trees.clone());
+        let mut free_places = 0;
+        for step in 0..=1600 {
+            let point = Point::new(f64::from(step) * 0.25, 190.0 + f64::from(step % 80) * 0.5);
+            let asked_of_all = point.distance_to_line(&path, false) >= PATH_CLEARANCE
+                && trees
+                    .iter()
+                    .all(|(middle, radius)| point.distance(*middle) >= radius + TREE_CLEARANCE);
+            assert_eq!(taken.is_free(point), asked_of_all, "{point:?}");
+            free_places += usize::from(asked_of_all);
+        }
+        assert!((100..1500).contains(&free_places), "{free_places}");
     }
 }

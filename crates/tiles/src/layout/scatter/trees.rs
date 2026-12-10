@@ -9,10 +9,12 @@
 //! round its edge).
 
 use crate::kinds::{rules, TileKind, TreeRules};
+use crate::layout::index::Discs;
 use crate::layout::ponds::Pool;
 use crate::point::Point;
 
 use super::grid::{candidate, cells, present, size};
+use super::nearby::Nearby;
 use super::water::Water;
 use super::World;
 
@@ -50,7 +52,15 @@ pub(crate) struct Tree {
     pub(crate) class: TreeClass,
 }
 
-pub(super) fn build(world: &World, pools: &[Pool], water: &Water) -> Vec<Tree> {
+pub(super) fn build(world: &World, nearby: &Nearby, pools: &[Pool], water: &Water) -> Vec<Tree> {
+    let wet = Discs::new(
+        world.bounds,
+        world
+            .ponds
+            .iter()
+            .chain(pools)
+            .map(|pool| (pool.centre, pool.radius)),
+    );
     let mut trees = Vec::new();
     for kind in TileKind::ALL {
         let Some(tree_rules) = rules(kind).trees else {
@@ -59,7 +69,7 @@ pub(super) fn build(world: &World, pools: &[Pool], water: &Water) -> Vec<Tree> {
         if !world.regions.iter().any(|region| region.ground == kind) {
             continue;
         }
-        trees.extend(grow(world, pools, water, kind, tree_rules));
+        trees.extend(grow(world, nearby, &wet, water, kind, tree_rules));
     }
     trees
 }
@@ -67,7 +77,8 @@ pub(super) fn build(world: &World, pools: &[Pool], water: &Water) -> Vec<Tree> {
 /// The trees of one kind in its regions.
 fn grow(
     world: &World,
-    pools: &[Pool],
+    nearby: &Nearby,
+    wet: &Discs,
     water: &Water,
     kind: TileKind,
     tree_rules: TreeRules,
@@ -81,7 +92,7 @@ fn grow(
         // The height comes from the same cell value as the crown: big is tall.
         let crown = size(world.seed, across, up, tree_rules.radius);
         let tall = size(world.seed, across, up, tree_rules.height);
-        if world.surface.ground(point) != Some(kind) || is_cleared(point, world, pools) {
+        if world.surface.ground(point) != Some(kind) || is_cleared(point, nearby, wet) {
             continue;
         }
         let depth = world.surface.depth(point, kind);
@@ -108,26 +119,31 @@ fn grow(
     trees
 }
 
-/// Whether `point` is on something a tree may not grow on or beside.
-fn is_cleared(point: Point, world: &World, pools: &[Pool]) -> bool {
-    if world
-        .path
-        .is_some_and(|path| point.distance_to_line(&path.line, false) <= CLEARANCE)
-    {
+/// Whether `point` is on something a tree may not grow on or beside: the path, a line, or one of
+/// the `wet` discs of the ponds and the pools.
+fn is_cleared(point: Point, nearby: &Nearby, wet: &Discs) -> bool {
+    if nearby.path_within(point, CLEARANCE) {
         return true;
     }
-    let near_line = world.lines.iter().any(|line| {
-        let clearance = if line.family.is_walkable() {
-            WALKABLE_CLEARANCE
-        } else {
-            CLEARANCE
-        };
-        point.distance_to_line(&line.points, line.closed) <= line.width / 2.0 + clearance
+    let mut near_line = false;
+    nearby.lines_near(
+        point,
+        CLEARANCE.max(WALKABLE_CLEARANCE),
+        |line, distance| {
+            let clearance = if line.family.is_walkable() {
+                WALKABLE_CLEARANCE
+            } else {
+                CLEARANCE
+            };
+            near_line |= distance <= line.width / 2.0 + clearance;
+        },
+    );
+    if near_line {
+        return true;
+    }
+    let mut near_pool = false;
+    wet.near(point, CLEARANCE, |_, distance, radius| {
+        near_pool |= distance <= radius + CLEARANCE;
     });
-    near_line
-        || world
-            .ponds
-            .iter()
-            .chain(pools)
-            .any(|pool| point.distance(pool.centre) <= pool.radius + CLEARANCE)
+    near_pool
 }

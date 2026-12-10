@@ -7,6 +7,7 @@
 //! first and trees keep clear of them, and of every other water. Reeds follow the water.
 
 mod grid;
+mod nearby;
 mod pools;
 mod reeds;
 mod row;
@@ -21,6 +22,7 @@ use crate::layout::ponds::Pool;
 use crate::layout::regions::Region;
 use crate::layout::warp::Warp;
 use crate::point::Point;
+use crate::steps::Clock;
 
 pub(crate) use reeds::REED_HEIGHT;
 pub(crate) use trees::{Tree, TreeClass};
@@ -47,12 +49,17 @@ pub(crate) struct Scatter {
     pub(crate) reeds: Vec<Point>,
 }
 
-pub(crate) fn build(world: &World) -> Scatter {
-    let pools = pools::build(world);
+pub(crate) fn build(world: &World, clock: &mut Clock) -> Scatter {
+    let nearby = nearby::Nearby::new(world);
+    let pools = pools::build(world, &nearby);
+    clock.step("pools");
     let water = water::Water::new(world, &pools);
-    let mut trees = trees::build(world, &pools, &water);
+    let mut trees = trees::build(world, &nearby, &pools, &water);
+    clock.step("trees");
     trees.extend(row::build(world, &water));
-    let reeds = reeds::build(world);
+    clock.step("rows of trees");
+    let reeds = reeds::build(world, &nearby);
+    clock.step("reeds");
     Scatter {
         pools,
         trees,

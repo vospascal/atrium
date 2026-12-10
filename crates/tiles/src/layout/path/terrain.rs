@@ -11,8 +11,12 @@
 //! two arcs; the path may enter and leave only through doors that are not line
 //! directions, and through doors in different arcs. A line the path may walk
 //! along (a dike, a lane) has no such rule: the path may run along it or across it.
-
-use std::collections::BTreeSet;
+//!
+//! The rules are read from the grounds and the links once, into a table with a place for every hex
+//! of the box the map fits in, and a search asks the table. (A search asks about every door of
+//! every hex, and each answer used to be looked up in the maps of the grounds and the links, and
+//! what was seen was kept in a sorted set: finding the path's ends on a map of a hundred thousand
+//! tiles took half a minute.)
 
 use crate::hex::{opposite, Hex};
 use crate::kinds::{rules, Role, TileKind};
@@ -25,18 +29,209 @@ const BRIDGE_COST: f64 = 2.0;
 /// Where the path is: a hex, and the door it came in by (`None` at the start).
 pub(super) type State = (Hex, Option<usize>);
 
-pub(super) struct Terrain<'a> {
+/// How many states a hex has: one for each door it can be entered by, and the start's.
+const STATES: usize = 7;
+
+/// What the path may do in one hex.
+#[derive(Clone, Copy)]
+struct Rules {
+    /// Whether the path ever enters the hex.
+    enterable: bool,
+    water_line: bool,
+    /// What coming in by each door costs; `None` where the path may not.
+    entering: [Option<f64>; 6],
+    leaving: Leaving,
+}
+
+/// How the path may leave a hex.
+#[derive(Clone, Copy)]
+enum Leaving {
+    /// By any door: the hex is no water line.
+    Free,
+    /// Across the water line whose two directions these are: by a door that is not one of them,
+    /// in the other arc than the door it came in by.
+    Across(usize, usize),
+    /// Not at all: a water line that does not have two directions.
+    Never,
+}
+
+/// A hex the map does not have.
+const NO_HEX: Rules = Rules {
+    enterable: false,
+    water_line: false,
+    entering: [None; 6],
+    leaving: Leaving::Free,
+};
+
+/// Reads the rules of a hex from the grounds and the links.
+struct Reading<'a> {
     grounds: &'a Grounds,
     links: &'a Links,
 }
 
-impl<'a> Terrain<'a> {
-    pub(super) fn new(grounds: &'a Grounds, links: &'a Links) -> Terrain<'a> {
-        Terrain { grounds, links }
+pub(super) struct Terrain {
+    /// The lowest `q` and `r` of the map, and how many of each the box it fits in has.
+    low: (i32, i32),
+    columns: usize,
+    rows: usize,
+    /// The rules of every hex of the box, row by row.
+    rules: Vec<Rules>,
+}
+
+/// The hexes a flood reached.
+pub(super) struct Reached<'a> {
+    terrain: &'a Terrain,
+    hexes: Vec<bool>,
+}
+
+impl Reached<'_> {
+    pub(super) fn contains(&self, hex: Hex) -> bool {
+        self.terrain
+            .place(hex)
+            .is_some_and(|place| self.hexes[place])
+    }
+}
+
+impl Terrain {
+    pub(super) fn new(grounds: &Grounds, links: &Links) -> Terrain {
+        let reading = Reading { grounds, links };
+        let (mut low, mut high) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+        for (hex, _) in grounds.kinds() {
+            low = (low.0.min(hex.q), low.1.min(hex.r));
+            high = (high.0.max(hex.q), high.1.max(hex.r));
+        }
+        let size = |low: i32, high: i32| usize::try_from(high - low + 1).unwrap_or(0);
+        let mut terrain = Terrain {
+            low,
+            columns: size(low.0, high.0),
+            rows: size(low.1, high.1),
+            rules: Vec::new(),
+        };
+        terrain.rules = vec![NO_HEX; terrain.columns * terrain.rows];
+        for (hex, _) in grounds.kinds() {
+            let place = terrain.place(hex).expect("the box holds every hex");
+            terrain.rules[place] = reading.rules(hex);
+        }
+        terrain
+    }
+
+    /// Where `hex` is in the table; `None` outside the box the map fits in.
+    fn place(&self, hex: Hex) -> Option<usize> {
+        let column = usize::try_from(hex.q - self.low.0).ok()?;
+        let row = usize::try_from(hex.r - self.low.1).ok()?;
+        (column < self.columns && row < self.rows).then(|| row * self.columns + column)
+    }
+
+    fn rules(&self, hex: Hex) -> &Rules {
+        self.place(hex).map_or(&NO_HEX, |place| &self.rules[place])
+    }
+
+    /// How many states the table has: a search keeps what it knows of a state at `number_of` it.
+    pub(super) fn state_count(&self) -> usize {
+        self.rules.len() * STATES
+    }
+
+    /// The number of a state of a hex of the map.
+    pub(super) fn number_of(&self, state: State) -> usize {
+        let place = self.place(state.0).expect("a state is of a hex of the map");
+        place * STATES + state.1.unwrap_or(STATES - 1)
+    }
+
+    /// The state with `number`.
+    pub(super) fn state_of(&self, number: usize) -> State {
+        let (place, door) = (number / STATES, number % STATES);
+        let hex = Hex::new(
+            self.low.0 + (place % self.columns) as i32,
+            self.low.1 + (place / self.columns) as i32,
+        );
+        (hex, (door < STATES - 1).then_some(door))
     }
 
     /// Whether the hex is a water line (a stream, a ditch, a canal).
     pub(super) fn is_water_line(&self, hex: Hex) -> bool {
+        self.rules(hex).water_line
+    }
+
+    /// Whether the path ever enters `hex`: a water-line hex that is not a
+    /// junction counts, though it can be entered only through some doors.
+    pub(super) fn is_enterable(&self, hex: Hex) -> bool {
+        self.rules(hex).enterable
+    }
+
+    /// The least a step can cost, which A* needs to stay exact.
+    pub(super) fn cheapest_step() -> f64 {
+        TileKind::ALL
+            .into_iter()
+            .filter_map(|kind| rules(kind).walk_cost)
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// The steps from `state`: the state each leads to and what it costs.
+    pub(super) fn steps(&self, state: State) -> impl Iterator<Item = (State, f64)> + '_ {
+        let (hex, entry) = state;
+        let leaving = self.rules(hex).leaving;
+        (0..6).filter_map(move |direction| {
+            let may_leave = match leaving {
+                Leaving::Free => true,
+                Leaving::Never => false,
+                Leaving::Across(lower, upper) => entry.is_some_and(|entry| {
+                    let on_the_line = |door: usize| door == lower || door == upper;
+                    let arc = |door: usize| door > lower && door < upper;
+                    !on_the_line(entry) && !on_the_line(direction) && arc(entry) != arc(direction)
+                }),
+            };
+            if !may_leave {
+                return None;
+            }
+            let next = hex.neighbour(direction);
+            let back = opposite(direction);
+            let cost = self.rules(next).entering[back]?;
+            Some(((next, Some(back)), cost))
+        })
+    }
+
+    /// Every hex the path can reach from `start`, which is a hex of the map.
+    pub(super) fn reachable(&self, start: Hex) -> Reached<'_> {
+        let mut seen = vec![false; self.state_count()];
+        seen[self.number_of((start, None))] = true;
+        let mut frontier = vec![(start, None)];
+        while let Some(state) = frontier.pop() {
+            for (next, _) in self.steps(state) {
+                let number = self.number_of(next);
+                if !seen[number] {
+                    seen[number] = true;
+                    frontier.push(next);
+                }
+            }
+        }
+        Reached {
+            terrain: self,
+            hexes: seen
+                .chunks(STATES)
+                .map(|states| states.contains(&true))
+                .collect(),
+        }
+    }
+}
+
+impl Reading<'_> {
+    fn rules(&self, hex: Hex) -> Rules {
+        let mut entering = [None; 6];
+        for (door, cost) in entering.iter_mut().enumerate() {
+            if self.may_enter(hex, door) {
+                *cost = self.entering_cost(hex, door);
+            }
+        }
+        Rules {
+            enterable: self.cost_by_kind(hex).is_some(),
+            water_line: self.is_water_line(hex),
+            entering,
+            leaving: self.leaving(hex),
+        }
+    }
+
+    /// Whether the hex is a water line (a stream, a ditch, a canal).
+    fn is_water_line(&self, hex: Hex) -> bool {
         self.links
             .get(hex)
             .is_some_and(|line_hex| line_hex.rules.family.is_water())
@@ -65,12 +260,6 @@ impl<'a> Terrain<'a> {
         }
     }
 
-    /// Whether the path ever enters `hex`: a water-line hex that is not a
-    /// junction counts, though it can be entered only through some doors.
-    pub(super) fn is_enterable(&self, hex: Hex) -> bool {
-        self.cost_by_kind(hex).is_some()
-    }
-
     /// The walk cost of the ground at the door of `hex` in `direction`.
     fn cost_at_door(&self, hex: Hex, direction: usize) -> Option<f64> {
         let ground = self.grounds.at_door(hex, direction)?;
@@ -89,32 +278,18 @@ impl<'a> Terrain<'a> {
         }
     }
 
-    /// The least a step can cost, which A* needs to stay exact.
-    pub(super) fn cheapest_step() -> f64 {
-        TileKind::ALL
-            .into_iter()
-            .filter_map(|kind| rules(kind).walk_cost)
-            .fold(f64::INFINITY, f64::min)
-    }
-
-    /// Whether the path, having come into `hex` by door `entry`, may leave it
-    /// by door `exit`. Only a water-line hex restricts it.
-    fn may_leave(&self, hex: Hex, entry: Option<usize>, exit: usize) -> bool {
+    /// How the path, having come into `hex`, may leave it. Only a water-line hex restricts it.
+    fn leaving(&self, hex: Hex) -> Leaving {
         if !self.is_water_line(hex) {
-            return true;
+            return Leaving::Free;
         }
-        let (Some(entry), Some(line_hex)) = (entry, self.links.get(hex)) else {
-            return false;
-        };
-        let directions = line_hex.directions();
-        let &[lower, upper] = directions.as_slice() else {
-            return false;
-        };
-        if directions.contains(&entry) || directions.contains(&exit) {
-            return false;
+        match self.links.get(hex).map(|line_hex| line_hex.directions()) {
+            Some(directions) => match directions.as_slice() {
+                &[lower, upper] => Leaving::Across(lower, upper),
+                _ => Leaving::Never,
+            },
+            None => Leaving::Never,
         }
-        let arc = |direction: usize| direction > lower && direction < upper;
-        arc(entry) != arc(exit)
     }
 
     /// Whether the path may come into `hex` by door `entry`.
@@ -125,35 +300,5 @@ impl<'a> Terrain<'a> {
             }
             Some(_) | None => true,
         }
-    }
-
-    /// The steps from `state`: the direction, the state it leads to, what it costs.
-    pub(super) fn steps(&self, state: State) -> Vec<(usize, State, f64)> {
-        let (hex, entry) = state;
-        (0..6)
-            .filter_map(|direction| {
-                let next = hex.neighbour(direction);
-                let back = opposite(direction);
-                if !(self.may_leave(hex, entry, direction) && self.may_enter(next, back)) {
-                    return None;
-                }
-                let cost = self.entering_cost(next, back)?;
-                Some((direction, (next, Some(back)), cost))
-            })
-            .collect()
-    }
-
-    /// Every hex the path can reach from `start`.
-    pub(super) fn reachable(&self, start: Hex) -> BTreeSet<Hex> {
-        let mut seen: BTreeSet<State> = BTreeSet::from([(start, None)]);
-        let mut frontier = vec![(start, None)];
-        while let Some(state) = frontier.pop() {
-            for (_, next, _) in self.steps(state) {
-                if seen.insert(next) {
-                    frontier.push(next);
-                }
-            }
-        }
-        seen.into_iter().map(|(hex, _)| hex).collect()
     }
 }

@@ -15,6 +15,7 @@
 //! always was, to the last bit.
 
 use crate::kinds::{rules, Bed, Role, TileKind};
+use crate::layout::index::{Segment, SegmentIndex};
 use crate::point::{smoothstep, Point};
 
 use super::Surface;
@@ -22,18 +23,33 @@ use super::Surface;
 /// How far from the border of a mouth the two beds are mixed, in metres, on each side.
 const JOIN: f64 = 30.0;
 
+/// The side of a bucket of the land's shores, in metres: they are asked about from as far as a
+/// bed's reach, 175 m for the sea's.
+const SHORE_BUCKET: f64 = 32.0;
+
 /// The two beds a mouth joins.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(super) struct Mouth {
     lake: Bed,
     sea: Bed,
     /// How far from land the deeper of the two beds is as deep as it gets, in metres.
     reach: f64,
+    /// The shores land lies across, and the borders between a lake and the sea: every sample
+    /// of open water asks how far each is. (Asked of the index of every chain, with its small
+    /// buckets, a sample in the open sea looked through nearly two thousand buckets to learn
+    /// that no land is within reach; it was half of what the heights of a big map took.)
+    land_shores: SegmentIndex,
+    borders: SegmentIndex,
 }
 
 impl Mouth {
-    /// The beds of the one lake and the one sea there are.
-    pub(super) fn of_the_kinds() -> Mouth {
+    /// The beds of the one lake and the one sea there are, on a map inside `bounds` whose
+    /// shores of land are `land_shores` and whose chains between two waters are `borders`.
+    pub(super) fn of_the_kinds(
+        bounds: (Point, Point),
+        land_shores: Vec<Segment>,
+        borders: Vec<Segment>,
+    ) -> Mouth {
         let beds: Vec<Bed> = TileKind::ALL
             .into_iter()
             .filter_map(|kind| match rules(kind).role {
@@ -44,11 +60,17 @@ impl Mouth {
         let lake = *beds.iter().find(|bed| !bed.sea).expect("a lake");
         let sea = *beds.iter().find(|bed| bed.sea).expect("a sea");
         let reach = lake.reach().max(sea.reach());
-        Mouth { lake, sea, reach }
+        Mouth {
+            lake,
+            sea,
+            reach,
+            land_shores: SegmentIndex::with_buckets(bounds, land_shores, SHORE_BUCKET),
+            borders: SegmentIndex::new(bounds, borders),
+        }
     }
 
     /// The bed of the other kind of water than `bed`.
-    fn partner(self, bed: Bed) -> Bed {
+    fn partner(&self, bed: Bed) -> Bed {
         if bed.sea {
             self.lake
         } else {
@@ -57,10 +79,8 @@ impl Mouth {
     }
 
     /// How much of the other bed there is at `point`: 0 from `JOIN` metres of the border on, 1/2 on it.
-    fn share_of_partner(self, surface: &Surface, point: Point) -> f64 {
-        let from_border = surface.chains.index.nearest(point, JOIN, |chain| {
-            surface.chains.between_open_water[chain]
-        });
+    fn share_of_partner(&self, point: Point) -> f64 {
+        let from_border = self.borders.nearest(point, JOIN, |_| true);
         if from_border >= JOIN {
             return 0.0;
         }
@@ -75,15 +95,13 @@ fn profile(bed: Bed, from_shore: f64) -> f64 {
 
 /// How deep the water is at `point`, in metres, where the ground is open water with the bed `bed`.
 fn depth_of(surface: &Surface, point: Point, ground: TileKind, bed: Bed) -> f64 {
-    let Some(mouth) = surface.chains.mouth else {
+    let Some(mouth) = &surface.chains.mouth else {
         let from_shore = surface.distance_to_shore_of(point, ground, bed.reach());
         return profile(bed, from_shore);
     };
     // The shores of land, whichever kind of water they are the shores of.
-    let from_land = surface.chains.index.nearest(point, mouth.reach, |chain| {
-        surface.chains.is_land_shore(chain)
-    });
-    let share = mouth.share_of_partner(surface, point);
+    let from_land = mouth.land_shores.nearest(point, mouth.reach, |_| true);
+    let share = mouth.share_of_partner(point);
     let own = profile(bed, from_land);
     if share == 0.0 {
         return own;
@@ -97,10 +115,10 @@ pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, bed: Bed
 
 /// The depth of the deepest bed at `point`: `bed.deepest`, mixed with the other bed's across a mouth.
 pub(super) fn deepest(surface: &Surface, point: Point, bed: Bed) -> f64 {
-    let Some(mouth) = surface.chains.mouth else {
+    let Some(mouth) = &surface.chains.mouth else {
         return bed.deepest;
     };
-    let share = mouth.share_of_partner(surface, point);
+    let share = mouth.share_of_partner(point);
     (1.0 - share) * bed.deepest + share * mouth.partner(bed).deepest
 }
 
@@ -110,7 +128,8 @@ mod tests {
 
     #[test]
     fn the_two_beds_are_the_lakes_and_the_seas_and_each_is_the_others_partner() {
-        let mouth = Mouth::of_the_kinds();
+        let bounds = (Point::new(0.0, 0.0), Point::new(100.0, 100.0));
+        let mouth = Mouth::of_the_kinds(bounds, Vec::new(), Vec::new());
         assert!(mouth.sea.sea && !mouth.lake.sea);
         assert_eq!(mouth.partner(mouth.lake).deepest, mouth.sea.deepest);
         assert_eq!(mouth.partner(mouth.sea).deepest, mouth.lake.deepest);
@@ -119,7 +138,8 @@ mod tests {
 
     #[test]
     fn the_lakes_bed_has_one_slope_to_its_deepest_and_the_seas_has_two() {
-        let mouth = Mouth::of_the_kinds();
+        let bounds = (Point::new(0.0, 0.0), Point::new(100.0, 100.0));
+        let mouth = Mouth::of_the_kinds(bounds, Vec::new(), Vec::new());
         let (lake, sea) = (mouth.lake, mouth.sea);
         assert_eq!(lake.depth_at(0.0), 0.0);
         assert!((lake.depth_at(5.0) - 5.0 * lake.slope).abs() < 1e-12);

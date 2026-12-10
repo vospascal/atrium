@@ -9,6 +9,7 @@
 use crate::kinds::{rules, Role, TileKind};
 use crate::layout::curve;
 use crate::layout::ground::Grounds;
+use crate::layout::index::Discs;
 use crate::layout::warp::Warp;
 use crate::point::Point;
 
@@ -43,6 +44,32 @@ impl Pool {
     pub(crate) fn contains(&self, point: Point) -> bool {
         point.distance(self.centre) <= self.reach()
             && point.inside(std::slice::from_ref(&self.outline))
+    }
+}
+
+/// Where the pools of a list are, in a grid of buckets, so that a point is asked about the pools
+/// near it and not about every pool of the map.
+pub(crate) struct PoolIndex {
+    reaches: Discs,
+}
+
+impl PoolIndex {
+    /// The index of `pools`, on a map inside `bounds`.
+    pub(crate) fn new(bounds: (Point, Point), pools: &[Pool]) -> PoolIndex {
+        PoolIndex {
+            reaches: Discs::new(bounds, pools.iter().map(|pool| (pool.centre, pool.reach()))),
+        }
+    }
+
+    /// The first of `pools`, the list the index was made of, that `point` is inside.
+    pub(crate) fn holding<'a>(&self, pools: &'a [Pool], point: Point) -> Option<&'a Pool> {
+        let mut first: Option<usize> = None;
+        self.reaches.near(point, 0.0, |number, _, _| {
+            if first.is_none_or(|first| number < first) && pools[number].contains(point) {
+                first = Some(number);
+            }
+        });
+        first.map(|number| &pools[number])
     }
 }
 

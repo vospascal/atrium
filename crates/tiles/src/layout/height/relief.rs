@@ -166,10 +166,10 @@ impl Relief {
             })
             .collect();
         let interval = contours::interval_for(highest.max(0.0));
-        let contours = contours::trace(&grid, &heights, lowest, highest, interval, |point| {
+        let grown = extended(&grid, &heights);
+        let contours = contours::trace(&grid, &grown, lowest, highest, interval, |point| {
             surface.ground(point).is_some()
         });
-        let grown = extended(&grid, &heights);
         Relief {
             samples: Samples {
                 grid,

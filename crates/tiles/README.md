@@ -471,7 +471,7 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   (weighted the same), otherwise a new start, so hills land mostly on heath, sand and wood and make
   ridges. More marks than there are land tiles is an error that says how many there are.
 
-Steps, in the order `Layout::new` runs them, one concern per file in `src/layout/`: `links` (which
+Steps, in the order `Layout::new` runs them unless a step says otherwise, one concern per file in `src/layout/`: `links` (which
 way a line goes through a hex) and `ground` (the ground map per sixth; `sixths` is the combinatorics
 of sixths and the segments between them), `lines` (a plan of the raw straight polylines first, then
 the lines), `curve` and `warp`, `chains` (border chains: `chains.rs` finds them and decides which are grown and which
@@ -480,7 +480,7 @@ grid of segments that the warp, the height and the chains' clearance checks all 
 `creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lakes` (how the water of the lakes moves: after the surface, from the directions `flow` gave; `basin`, `stretches`, `rim`, `solve`, `field`, `build`), `lifts` (the raised and lowered tiles as plain data for the height:
 a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, `arrivals` (where a line runs into water), line
 cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
-crossings), `scatter` (pools, trees, the rows of trees along planted lanes, reeds). `src/meet.rs` says what stands where two grounds meet
+crossings; it is found right after `flow`, before the height, and does not read the surface), `scatter` (pools, trees, the rows of trees along planted lanes, reeds). `src/meet.rs` says what stands where two grounds meet
 and what a path needs to cross it. `src/svg/` draws. The relief (the 1 m samples and what they show)
 is taken the first time the drawing or the summary asks, not when the layout is made. `src/model/` makes a layout
 into geometry and `src/glb/` writes that as glTF; both are private, `Layout::glb` is the one method they add.
@@ -1949,6 +1949,77 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 - **The plan is kept for the tests only.** `Plan` and `Built` in `dispatch.rs` exist in test builds, so the tests ask
   "what did the seed decide" (the canal, the streams, the dikes, the decoys) instead of guessing it back from tiles;
   a normal build discards it.
+
+## How long it takes as the map grows (2026-12-10)
+
+`Layout::timed` and `Layout::pieces_timed` make what `Layout::new` and `Layout::pieces` make and also say how
+long each step took (`StepTimes`); the two plain functions are the timed ones with the times dropped, so there is
+one path and the times are of what really runs. The map app prints them with `--timings`. The measurement is a
+test that is not run with the others, and it goes past the most hexes a start map may have
+(`Start::past_the_most`, for tests only):
+
+```text
+cargo test --release -p atrium-tiles -- --ignored --nocapture the_steps_of_a_start_map_as_it_grows
+ATRIUM_TILES_SIZES=224x224,316x316 cargo test --release ...       those sizes instead
+```
+
+A start map from nothing, seed 1, release, 14 cores. The most memory held is `/usr/bin/time -l` of the test's
+program, one size a run. "Before" is the first measurement, with nothing made faster:
+
+| start map | tiles | pieces | layout | cutting | in all | before | most memory | before |
+|---|---|---|---|---|---|---|---|---|
+| 30x26 | 780 | 56 | 0.09 s | 0.22 s | 0.3 s | 0.5 s | 0.12 GB | 0.11 GB |
+| 70x70 | 4 900 | 270 | 0.40 s | 1.35 s | 1.8 s | 4.2 s | 0.53 GB | 0.48 GB |
+| 100x100 | 10 000 | 524 | 0.80 s | 2.5 s | 3.3 s | 9.9 s | 1.0 GB | 0.92 GB |
+| 158x158 | 24 964 | 1 254 | 2.0 s | 6.7 s | 8.7 s | 40 s | 2.4 GB | 2.2 GB |
+| 224x224 | 50 176 | 2 438 | 4.3 s | 12.5 s | 16.8 s | 90 s | 4.5 GB | 4.0 GB |
+| 316x316 | 99 856 | 4 736 | 10.2 s | 31.6 s | 41.8 s | 295 s | 8.9 GB | 8.0 GB |
+
+Nothing breaks at a hundred thousand tiles, and the start rules themselves cost nothing (50 ms). The test prints
+`made`, one number from the fingerprints of every piece: it is the same before and after everything below at
+the four sizes it was taken at before any change (30x26 `56a91c39f4d3b9af`, 70x70 `b90a5b806b2ed3da`, 100x100
+`13bb448dd6f0afae`, 158x158 `26f1606133f49cae`). The two largest have no number from before the first fixes:
+316x316 (`082c01517db42cbb`) is unchanged since before the path's, 224x224 (`bceea269de796207`) since before the
+last three (the regions' rows, the land's shores, the levels on every core). A change that is meant to make the
+generator faster and nothing else must leave them as they are; they are of this code on this machine.
+
+### What was slow, and what was done (2026-12-10)
+
+Every step but two grew faster than the map, and each for the same reason: a question about one place was put
+to everything of its kind on the whole map. None of the fixes changes an answer; each asks only what is near,
+with the same arithmetic, and has a test that puts the question both ways.
+
+| step | 780 tiles | 10 000 | 99 856 | before, at 99 856 | what it was |
+|---|---|---|---|---|---|
+| `notes` | 12 ms | 0.34 s | 7.9 s | 78 s | every metre of every index line measured its distance to the whole rim, the whole path and every tree in the line's box. Now the rim, the path and the trees are in buckets (`svg::contour_numbers::Taken`, `Outline`). |
+| trees, pools, reeds (was `scatter`) | 24 ms | 0.34 s | 5.8 s | 74 s | every candidate measured every line and every pool, and asked every region whether it was inside it. Now `scatter::nearby::Nearby`: lines and ponds in buckets, and each region's edges in rows 4 m high, so the sea (one region whose ring has every shore) is not asked edge by edge. |
+| `shading` | 17 ms | 0.16 s | 1.5 s | 49 s | each of the 1 m cells asked every pond and every pool whether it was in it. Now `layout::PoolIndex`. |
+| `path` | 1 ms | 27 ms | 0.7 s | 33 s | the flood that says which rim hexes can reach each other, and the search, kept what they knew in sorted maps of (hex, door) and looked the rules of every door up in the maps of the grounds and the links. Now the rules are read once into a table with a place per hex, and a search keeps flat arrays (`path::terrain`). |
+| `relief` | 73 ms | 0.87 s | 9.7 s | 30 s | three things: the ground under a point looked at every edge of its 1 m row (now cells 32 m wide, `height::locate`); a sample of open water looked through nearly two thousand 8 m buckets for land within 175 m (now the land's shores have their own index with 32 m buckets, `bed::Mouth`); and the levels of the height lines were traced one after the other (now on every core). The heights were also grown past the rim twice; once now. |
+| the pieces written, with their water | 13 ms | 0.10 s | 1.9 s | 17 s | each piece went through every shape of the sheet and every ring of the outline. Now what reaches a piece is listed once (`svg::by_piece`). |
+| `sheet` | 95 ms | 0.92 s | 9.3 s | 9.3 s | untouched: it keeps pace with the map. |
+| `chains` | 43 ms | 0.24 s | 1.6 s | 1.6 s | untouched. |
+
+What is still slower than it need be, measured but not yet looked into: `notes` still grows faster than the
+map (a number is checked against every label placed so far, and whether a ring of ticks is the innermost is
+asked of every other ring whose box holds it); `pools` is 4.0 s of the 5.8 s at 99 856 tiles; `sheet` and the
+sampling in `relief` are the two largest steps and both are plain work per square metre. Memory went up a
+little (the indexes, and the levels traced at once): it is about 90 KB a tile and has not been worked on.
+
+Things that look wrong and are right:
+
+- **A bucket search may be handed a segment that is too far, never miss one that is near.** A distance that
+  comes out exactly at the limit can belong to a segment whose box is a hair outside the square asked about,
+  so every "within" question looks `SLACK` (a thousandth of a millimetre) wider than asked and then applies
+  the real limit to each segment. Without it the answer at an exact limit could differ from asking everything.
+- **`<=` and `>=` are two questions.** "Is anything within 2.5 m" and "is everything at least 2.5 m away" differ
+  at exactly 2.5 m, so `SegmentIndex` has `reaches` and `clear_by` and each caller uses the one its old loop used.
+- **The ground finder breaks a tie by the number of the edge.** Where two edges cross a ray at one place, the
+  old row scan kept the first it met; the cells meet edges in another order, so the first is said outright.
+- **A region is asked through its own rows, not through the ground finder.** They agree except for a point
+  exactly on a boundary, and "the same bytes" has no "except".
+- **The most hexes of a start map stays 5000.** The generator is no longer what stops a bigger map, but every
+  edit still lays the whole map out and cuts it again (2.6 s at 70x70 in the app), and the app holds every chunk.
 
 ## Known gaps
 

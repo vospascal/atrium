@@ -30,6 +30,7 @@
 mod annotations;
 mod assemble;
 mod border;
+mod by_piece;
 mod contour_numbers;
 mod cut;
 mod drawing;
@@ -70,6 +71,7 @@ use std::collections::BTreeSet;
 use crate::kinds::TileKind;
 use crate::layout::Layout;
 use crate::meet::Border;
+use crate::steps::{Clock, StepTimes};
 
 use annotations::Annotations;
 use assemble::{assemble, Trees};
@@ -117,18 +119,33 @@ impl Layout {
     /// rises (`Pieces::heights`). Its water is also given alone, with its depth
     /// and flow, to paint over the drawing (`Pieces::water`).
     pub fn pieces(&self) -> Pieces {
+        self.pieces_timed().0
+    }
+
+    /// The pieces, as `pieces` makes them, and how long each step of making them took.
+    pub fn pieces_timed(&self) -> (Pieces, StepTimes) {
+        let mut clock = Clock::new();
+        self.relief();
+        clock.step("relief");
         let drawing = Drawing::new(self, View::Top);
+        clock.step("drawing");
         let notes = Annotations::new(&drawing);
+        clock.step("notes");
         let shading = Shading::new(self);
+        clock.step("shading");
         let assembled = assemble(&drawing, &notes, &shading, Trees::LeftOut);
+        clock.step("sheet");
         let rings = outline::clip_rings(&drawing);
-        pieces::cut(
+        clock.step("clip rings");
+        let pieces = pieces::cut(
             &assembled.sheet,
             &assembled.water,
             &rings,
             margin::margin(),
             self,
-        )
+            &mut clock,
+        );
+        (pieces, clock.done())
     }
 
     fn drawn(&self, view: View, with_legend: bool) -> String {

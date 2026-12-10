@@ -57,6 +57,16 @@ impl Start {
     pub(crate) fn rows(&self) -> usize {
         self.rows as usize
     }
+
+    /// A start map of a size `new` refuses for being too big: for measuring how the generator
+    /// grows with the map, which is how the most that `new` allows is decided.
+    #[cfg(test)]
+    pub(crate) fn past_the_most(columns: usize, rows: usize) -> Start {
+        Start {
+            columns: columns as i32,
+            rows: rows as i32,
+        }
+    }
 }
 
 impl TileMap {

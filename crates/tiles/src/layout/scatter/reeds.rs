@@ -6,12 +6,14 @@
 //! in, so what grows does not depend on where the walk started.
 
 use crate::kinds::{rules, Role};
+use crate::layout::index::Discs;
 use crate::layout::lines::Origin;
 use crate::layout::path::CrossingKind;
 use crate::meet::Border;
 use crate::point::Point;
 use crate::random::cell_unit;
 
+use super::nearby::Nearby;
 use super::World;
 
 /// How tall a clump of reeds stands, in metres.
@@ -31,7 +33,7 @@ const FROM_PATH: f64 = 2.0;
 
 const SALT_REEDS: u64 = 0x7265_6564_0001;
 
-pub(super) fn build(world: &World) -> Vec<Point> {
+pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Point> {
     // Each candidate with the width of the line it is beside (none for a pond or a shore).
     let mut candidates: Vec<(Point, f64, Option<f64>)> = Vec::new();
     for line in world.lines.iter().filter(|line| line.family.is_water()) {
@@ -67,16 +69,15 @@ pub(super) fn build(world: &World) -> Vec<Point> {
         }
     }
 
-    let bridges: Vec<Point> = world
-        .path
-        .map(|path| {
-            path.crossings
-                .iter()
-                .filter(|crossing| matches!(crossing.kind, CrossingKind::Bridge { .. }))
-                .map(|crossing| crossing.point)
-                .collect()
-        })
-        .unwrap_or_default();
+    let bridges = Discs::new(
+        world.bounds,
+        world
+            .path
+            .iter()
+            .flat_map(|path| &path.crossings)
+            .filter(|crossing| matches!(crossing.kind, CrossingKind::Bridge { .. }))
+            .map(|crossing| (crossing.point, 0.0)),
+    );
     candidates
         .into_iter()
         .filter(|(point, chance, _)| {
@@ -86,13 +87,13 @@ pub(super) fn build(world: &World) -> Vec<Point> {
         .filter(|(point, _, beside)| {
             // A narrow line runs into a wider one: no reeds in the wider one's water.
             beside.is_none_or(|width| {
-                world
-                    .lines
-                    .iter()
-                    .filter(|other| other.family.is_water() && other.width > width)
-                    .all(|other| {
-                        point.distance_to_line(&other.points, other.closed) >= other.width / 2.0
-                    })
+                let mut on_the_bank = true;
+                nearby.lines_near(*point, 0.0, |other, distance| {
+                    if other.family.is_water() && other.width > width {
+                        on_the_bank &= distance >= other.width / 2.0;
+                    }
+                });
+                on_the_bank
             })
         })
         .filter(|(point, _, beside)| {
@@ -102,22 +103,23 @@ pub(super) fn build(world: &World) -> Vec<Point> {
         })
         .map(|(point, _, _)| point)
         .filter(|point| {
-            bridges
-                .iter()
-                .all(|bridge| point.distance(*bridge) >= FROM_BRIDGE)
-                && world
-                    .path
-                    .is_none_or(|path| point.distance_to_line(&path.line, false) >= FROM_PATH)
-                && !in_open_water(*point, world)
+            let mut clear_of_bridges = true;
+            bridges.near(*point, FROM_BRIDGE, |_, distance, _| {
+                clear_of_bridges &= distance >= FROM_BRIDGE;
+            });
+            clear_of_bridges
+                && nearby.path_clear_by(*point, FROM_PATH)
+                && !in_open_water(*point, nearby)
         })
         .collect()
 }
 
 /// Whether `point` is inside a region of open water: reeds do not grow in a lake.
-fn in_open_water(point: Point, world: &World) -> bool {
-    world.regions.iter().any(|region| {
-        matches!(rules(region.ground).role, Role::OpenWater(_)) && point.inside(&region.rings)
-    })
+fn in_open_water(point: Point, nearby: &Nearby) -> bool {
+    nearby
+        .patches
+        .holding(point)
+        .any(|held| matches!(rules(held.region.ground).role, Role::OpenWater(_)))
 }
 
 /// Points `STEP` apart along a line, each with the unit normal to the line there.

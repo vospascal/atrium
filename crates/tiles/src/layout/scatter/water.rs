@@ -8,7 +8,7 @@
 //! trees, so a test can ask it what the trees were asked.
 
 use crate::kinds::{rules, Role};
-use crate::layout::index::{segments_of, SegmentIndex};
+use crate::layout::index::{segments_of, Discs, SegmentIndex};
 use crate::layout::ponds::Pool;
 use crate::point::Point;
 
@@ -19,8 +19,9 @@ pub(super) struct Water<'a> {
     index: SegmentIndex,
     half_widths: Vec<f64>,
     widest_half: f64,
-    /// Every pond and pool, with how far its outline gets from its centre.
-    pools: Vec<(&'a Pool, f64)>,
+    /// Every pond and pool, and each as a disc as wide as its outline gets from its centre.
+    pools: Vec<&'a Pool>,
+    reaches: Discs,
 }
 
 impl<'a> Water<'a> {
@@ -64,7 +65,11 @@ impl<'a> Water<'a> {
             index: SegmentIndex::new(world.bounds, segments),
             half_widths,
             widest_half,
-            pools,
+            reaches: Discs::new(
+                world.bounds,
+                pools.iter().map(|(pool, reach)| (pool.centre, *reach)),
+            ),
+            pools: pools.into_iter().map(|(pool, _)| pool).collect(),
         }
     }
 
@@ -76,9 +81,15 @@ impl<'a> Water<'a> {
                 let edge = segment.distance(point) - self.half_widths[segment.owner];
                 near |= edge <= clearance;
             });
-        near || self.pools.iter().any(|(pool, reach)| {
-            point.distance(pool.centre) <= *reach
-                && point.inside(std::slice::from_ref(&pool.outline))
-        })
+        if near {
+            return true;
+        }
+        let mut in_a_pool = false;
+        self.reaches.near(point, 0.0, |pool, distance, reach| {
+            in_a_pool = in_a_pool
+                || (distance <= reach
+                    && point.inside(std::slice::from_ref(&self.pools[pool].outline)));
+        });
+        in_a_pool
     }
 }

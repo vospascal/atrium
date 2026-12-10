@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use crate::hex::Hex;
-use crate::layout::Layout;
+use crate::layout::{Layout, Segment, SegmentIndex};
 use crate::point::Point;
 
 use super::drawing::Drawing;
@@ -17,10 +17,11 @@ use super::format::path_data;
 /// The identity of the clip path in the document.
 pub(super) const CLIP_ID: &str = "map-outline";
 
-/// The rim edges of a layout, each a pair of corners.
+/// The rim edges of a layout, each a pair of corners, in a grid of buckets: a point is asked
+/// about the edges near it.
 #[derive(Debug)]
 pub(super) struct Outline {
-    edges: Vec<(Point, Point)>,
+    edges: SegmentIndex,
 }
 
 impl Outline {
@@ -31,19 +32,34 @@ impl Outline {
             let corners = hex.corner_points();
             for direction in 0..6 {
                 if !present.contains(&hex.neighbour(direction)) {
-                    edges.push((corners[direction], corners[(direction + 1) % 6]));
+                    edges.push(Segment {
+                        start: corners[direction],
+                        end: corners[(direction + 1) % 6],
+                        owner: 0,
+                    });
                 }
             }
         }
-        Outline { edges }
+        Outline {
+            edges: SegmentIndex::new(layout.bounds, edges),
+        }
+    }
+
+    /// Whether `point` is at least `margin` metres from the rim.
+    pub(super) fn clear_by(&self, point: Point, margin: f64) -> bool {
+        self.edges.clear_by(point, margin)
+    }
+
+    /// How far `point` is from the rim, in metres, or `most` if it is farther than that: the
+    /// edges within `most` of the point are all that is looked at.
+    pub(super) fn distance_up_to(&self, point: Point, most: f64) -> f64 {
+        self.edges.nearest(point, most, |_| true)
     }
 
     /// How far `point` is from the rim, in metres; infinite when the map has none.
+    #[cfg(test)]
     pub(super) fn distance(&self, point: Point) -> f64 {
-        self.edges
-            .iter()
-            .map(|(from, to)| point.distance_to_segment(*from, *to))
-            .fold(f64::INFINITY, f64::min)
+        self.distance_up_to(point, f64::INFINITY)
     }
 }
 
@@ -97,7 +113,7 @@ mod tests {
         let outline = Outline::new(&layout);
         let (hex, _) = layout.hexes[0];
         let corners = hex.corner_points();
-        assert_eq!(outline.edges.len(), 6);
+        assert_eq!(outline.edges.count(), 6);
         assert!(outline.distance(corners[0]) < 1e-9);
         assert!(outline.distance((corners[0] + corners[1]) * 0.5) < 1e-9);
         // From the middle of a hex to the middle of an edge is 14.72 m.
@@ -105,7 +121,7 @@ mod tests {
         // Two hexes side by side have no rim between them: ten edges, not twelve.
         let two = Layout::new(&TileMap::parse("pa pa\n").unwrap(), 1);
         let outline = Outline::new(&two);
-        assert_eq!(outline.edges.len(), 10);
+        assert_eq!(outline.edges.count(), 10);
         let shared = (two.hexes[0].0.centre() + two.hexes[1].0.centre()) * 0.5;
         // The middle of the shared edge is half an edge from the rim corners at its ends.
         assert!((outline.distance(shared) - crate::hex::RADIUS / 2.0).abs() < 1e-9);

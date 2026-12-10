@@ -38,7 +38,7 @@ use std::collections::BTreeSet;
 
 use crate::hex::Hex;
 use crate::kinds::{rules, Role};
-use crate::layout::{Layout, Samples};
+use crate::layout::{Layout, PoolIndex, Samples};
 use crate::parallel::{in_parallel, runs};
 use crate::point::Point;
 
@@ -143,6 +143,23 @@ pub(super) struct Shading {
     ponds: Vec<Strip>,
 }
 
+/// Where the ponds and the pools of a layout are: a cell in one is shaded as water, or not at all.
+/// (Asking every pond and every pool for each of the 75 million cells of a map of a hundred
+/// thousand tiles was most of the 52 s its shading took.)
+struct Wet {
+    ponds: PoolIndex,
+    pools: PoolIndex,
+}
+
+impl Wet {
+    fn of(layout: &Layout) -> Wet {
+        Wet {
+            ponds: PoolIndex::new(layout.bounds, &layout.ponds),
+            pools: PoolIndex::new(layout.bounds, &layout.pools),
+        }
+    }
+}
+
 /// What reading one cell says.
 struct Shaded {
     domain: Domain,
@@ -162,6 +179,7 @@ struct Run {
 impl Shading {
     pub(super) fn new(layout: &Layout) -> Shading {
         let samples = &layout.relief().samples;
+        let wet = &Wet::of(layout);
         let mut shading = Shading::default();
         // What each cell is shaded as is worked out on every core, a run of rows per job; the
         // runs and the cut cells are then put together row by row, in order, as before.
@@ -171,7 +189,7 @@ impl Shading {
             |rows| {
                 rows.clone()
                     .flat_map(|row| {
-                        (0..cells).map(move |column| shade_cell(layout, samples, column, row))
+                        (0..cells).map(move |column| shade_cell(layout, wet, samples, column, row))
                     })
                     .collect::<Vec<Option<Shaded>>>()
             },
@@ -303,7 +321,7 @@ impl Shading {
         column: usize,
         row: usize,
     ) -> i32 {
-        match shade_cell(layout, samples, column, row) {
+        match shade_cell(layout, &Wet::of(layout), samples, column, row) {
             Some(Shaded {
                 domain: Domain::Land,
                 overlay,
@@ -395,7 +413,13 @@ fn level(domain: Domain, ground: f64) -> f64 {
 
 /// What the cell with its lower-left corner at (`column`, `row`) is shaded
 /// with, or `None` when it is outside the map or has nothing to show.
-fn shade_cell(layout: &Layout, samples: &Samples, column: usize, row: usize) -> Option<Shaded> {
+fn shade_cell(
+    layout: &Layout,
+    wet: &Wet,
+    samples: &Samples,
+    column: usize,
+    row: usize,
+) -> Option<Shaded> {
     let heights = [
         samples.grown(column, row),
         samples.grown(column + 1, row),
@@ -427,7 +451,7 @@ fn shade_cell(layout: &Layout, samples: &Samples, column: usize, row: usize) -> 
         )
         .find_map(|point| layout.surface.ground(point).map(|ground| (point, ground)))?;
 
-    let pond = layout.ponds.iter().find(|pond| pond.contains(anchor));
+    let pond = wet.ponds.holding(&layout.ponds, anchor);
     let (domain, overlay) = if let Some(pond) = pond {
         let Role::Pool(basin) = rules(pond.source).role else {
             return None;
@@ -439,7 +463,7 @@ fn shade_cell(layout: &Layout, samples: &Samples, column: usize, row: usize) -> 
     } else {
         match rules(ground).role {
             Role::Ground(_) => {
-                if layout.pools.iter().any(|pool| pool.contains(anchor)) {
+                if wet.pools.holding(&layout.pools, anchor).is_some() {
                     return None;
                 }
                 (
