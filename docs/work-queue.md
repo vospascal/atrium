@@ -46,6 +46,29 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
 After 12, not started without a word from Pascal: the next shaders (ground, trees).
 
+## After the twelve (2026-12-10, evening): the surf at the river mouth
+
+Pascal ran the app and showed four screenshots: at more wind part of the surf was missing at the
+river mouth (blocks, rows that stopped dead in mid-channel, foam along the map's edge), and the
+slope view had lines every 128 m. Fixed and committed on his word the same evening (see `git log`, "the surf at a river mouth"), not pushed. Three causes, each with its check:
+
+- The water's field ended at the chunk's side, so the bed's slope was cut there. It now holds 16 m
+  of its neighbours (`water_field::MARGIN_METRES`); a test compares every sample two chunks both hold.
+- The surf's height came from the direction to the nearest shore, which is none on a bank facing
+  away from the wind and jumps on a mouth's centre line. It now comes from a shelter map of the
+  whole map (`shelter.rs`, debug view `shelter`, which replaces `shoreward`).
+- The map's rim was a shore (foam along it). Water that reaches the rim is now carried past it.
+
+Tools from his remark that the round took too long: `probe` takes a line in one call (`to_east`,
+`to_north`, `step`), and the bench has the case on a few tiles (`river-mouth-headland-tiles-8ms`).
+Ten bench pictures approved again (the sea ones) and the new one (reasons in `bench/approved/LOG.md`).
+
+For him to judge: the mouth at 4 and 8 m/s (`--view 150,-430,420 --tilt 50 --turn 90 --wind 8,225`).
+Where two coasts' rows meet on the mouth's centre line they make chevrons; `surf_smooth` in
+`water.look` may now go up to 16 to round them (the rim no longer foams when it does). His word on the
+passes: "depth of field mild is nice occlusion also nice". To show me his own window, start it with
+`--control 0`.
+
 ## Parked
 
 - Raising land more than once (a cap of three levels was proposed).
@@ -84,8 +107,8 @@ Filled in as steps finish: what to look at, where, and what I was unsure about.
   --turn 90 --wind 8,225` for the start map's west coast. Several thin foam lines follow the shore round the
   corner and are continuous across chunk edges; at 12 m/s the whole 2.5 m shelf breaks and still reads as rows.
   Not like the sketch: its lines are slantwise with more lace, ours are parallel to the shore; the rows have a
-  sharp corner where two coasts meet, and the map's own edge still has a thin foam line. Only stills were judged.
-  The debug views `shoreward`, `slope`, `phase` and `near` (key `D`) show what the surf is made from.
+  sharp corner where two coasts meet. Only stills were judged.
+  The debug views `shelter`, `slope`, `phase` and `near` (key `D`) show what the surf is made from.
 - **The sandbanks (step 10).** Bench `sandbanks-tiles`, and the start map's mouth:
   `--view 300,-400,330 --tilt 50`. Two bars, the water runs round them (`D` to the flow view).
   Chosen, not measured: the sand's grain (0.25 mm), the river's roughness and a bed slope of 1 in
