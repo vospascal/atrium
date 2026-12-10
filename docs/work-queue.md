@@ -41,8 +41,8 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 | 8 | The surf look: wavy lines and lace instead of straight bars | done, 7637e5e (two rounds of taste in `water.look`): thin lines with gaps and a lace edge; see "The surf on the real beach" below |
 | 9 | A real beach in the generator (gentler and deeper than 1:13 to 2.5 m) | done, 37dbb88 (generator: 1 in 50 to 1.5 m, then 1 in 100 to 2.5 m) and 7637e5e (app: the surf's phase from the depth alone) |
 | 10 | Sandbanks in a wide river mouth | done, 4cc80bc (generator: bars by the Crosato and Mosselman 2009 predictor, two on the 30x26 start maps) and ee91686 (bench scenario `sandbanks-tiles`) |
-| 11 | Depth of field: modes to switch, depending on zoom, a soft fade | running |
-| 12 | HBAO, mild, with its own key | running |
+| 11 | Depth of field: modes to switch, depending on zoom, a soft fade | done, to judge by eye: `F`, `--dof off\|mild\|tilt`, `world {"dof"}`; strength = tilt share (8 to 45 degrees) times zoom share (180 to 700 m across); numbers in `crates/map-app/src/frame.look`; scenario `dof-close-and-tilted-tiles`; see "Passes over the frame" in the README |
+| 12 | HBAO, mild, with its own key | done, to judge by eye: `O`, `--ao on\|off`, `world {"ao"}`; numbers in `frame.look` (strength 0.6, radius 4 m, gain 3); scenario `ao-trees-on-a-dike-tiles`; debug views `circle` and `occlusion` |
 
 After 12, not started without a word from Pascal: the next shaders (ground, trees).
 
@@ -92,3 +92,12 @@ Filled in as steps finish: what to look at, where, and what I was unsure about.
   10,000 in the predictor; a bar 7 times as long as wide (from a modelling paper). The fastest
   water between the bars is 1.8 m/s on some seeds, which is high. In a small scenario the bars
   run the whole length of the river.
+- **Depth of field and occlusion (steps 11 and 12).** `F` steps off, mild, tilt; `O` turns the
+  occlusion on and off; both are off by default. Close and tilted is where they show:
+  `--view 334,-345,130 --tilt 55 --dof tilt --ao on`. Known: a tall tree's crown stays sharp while
+  the ground behind it blurs; the occlusion is plain at the feet of trees and faint at dikes and
+  banks (the relief is low); it costs about 2.2 ms a frame at 1440x900, the depth of field 0.4 ms.
+  The numbers are in `crates/map-app/src/frame.look`. The keys were never pressed by hand.
+
+All twelve steps are done. From here the standing rule holds again: nothing is committed unless
+Pascal says so in that message.
