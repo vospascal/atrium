@@ -1,5 +1,7 @@
 //! The layers put together: every layer in order, bottom to top, on one sheet.
 
+use std::sync::Arc;
+
 use super::annotations::Annotations;
 use super::drawing::Drawing;
 use super::layers::Seen;
@@ -34,14 +36,15 @@ pub(super) enum Trees {
 pub(super) fn assemble(
     drawing: &Drawing,
     notes: &Annotations,
-    shading: &Shading,
+    shading: Shading,
     trees: Trees,
 ) -> Assembled {
     let mut sheet = Sheet::default();
     let mut water = Sheet::default();
     sheet.add(soil::soil_sides(drawing));
     sheet.add(layers::regions(drawing, false, Seen::Whole));
-    sheet.add(shading.land(drawing));
+    let [land, open_water, ponds] = shading.layers(drawing);
+    sheet.add(land);
     sheet.add(layers::contours(drawing, false));
     sheet.add(notes.halfway_lines(drawing));
     sheet.add(notes.ticks(drawing));
@@ -52,18 +55,18 @@ pub(super) fn assemble(
     sheet.add(layers::regions(drawing, true, Seen::Whole));
     water.add(layers::regions(drawing, true, Seen::WaterOnly));
     // The tints are the costly layers to write, and are the same in both.
-    let open_water = shading.open_water(drawing);
-    water.add(open_water.clone());
-    sheet.add(open_water);
+    let open_water = open_water.map(Arc::new);
+    water.add_shared(open_water.as_ref());
+    sheet.add_shared(open_water.as_ref());
     sheet.add(layers::contours(drawing, true));
     sheet.add(layers::hex_grid(drawing));
     sheet.add_over(layers::rim(drawing));
     sheet.add_over(layers::borders(drawing));
     sheet.add(layers::pools(drawing, Seen::Whole));
     water.add(layers::pools(drawing, Seen::WaterOnly));
-    let ponds = shading.ponds(drawing);
-    water.add(ponds.clone());
-    sheet.add(ponds);
+    let ponds = ponds.map(Arc::new);
+    water.add_shared(ponds.as_ref());
+    sheet.add_shared(ponds.as_ref());
     let flowing = flow_arrows::arrows(drawing);
     let has_flow = flowing.is_some();
     sheet.add(flowing);

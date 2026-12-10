@@ -138,9 +138,11 @@ impl Layout {
         clock.step("drawing");
         let notes = Annotations::new(&drawing);
         clock.step("notes");
-        let shading = Shading::new(self);
+        let shading = Shading::new(&drawing);
         clock.step("shading");
-        let assembled = assemble(&drawing, &notes, &shading, Trees::LeftOut);
+        let assembled = assemble(&drawing, &notes, shading, Trees::LeftOut);
+        // The sheet has its own parts of the notes, and the pieces are cut without them.
+        drop(notes);
         clock.step("sheet");
         let rings = outline::clip_rings(&drawing);
         clock.step("clip rings");
@@ -171,8 +173,9 @@ impl Layout {
             ticks: notes.has_ticks(),
         });
 
-        let shading = Shading::new(self);
-        let assembled = assemble(&drawing, &notes, &shading, Trees::Drawn);
+        let shading = Shading::new(&drawing);
+        let blur = shading.definitions();
+        let assembled = assemble(&drawing, &notes, shading, Trees::Drawn);
         let map = whole::map_text(&assembled.sheet);
         let flowing = assembled.flowing;
 
@@ -187,7 +190,7 @@ impl Layout {
             + 2.0 * MARGIN;
         // What the document defines for the clip and the blur: asked for while
         // the map was drawn, and projected before the page is measured.
-        let mut others = shading.definitions();
+        let mut others = blur;
         if assembled.sheet.uses_clip() {
             others.push_str(&outline::clip_definition(&outline::clip_rings(&drawing)));
         }

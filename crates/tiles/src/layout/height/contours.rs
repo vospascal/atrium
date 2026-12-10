@@ -26,7 +26,6 @@
 //! where it leaves it, at the rim to a millionth of a metre. What the lines do
 //! in the strip outside, which is thrown away, is of no matter.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::parallel::in_parallel;
@@ -149,12 +148,13 @@ impl Contour {
 }
 
 /// Which side of a cell a crossing is on: a side is a horizontal or a vertical
-/// step between two grid points, named by its lower-left grid point.
+/// step between two grid points, named by its lower-left grid point. (Twelve bytes: a level
+/// of a large map has a million of them.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Crossing {
     vertical: bool,
-    column: usize,
-    row: usize,
+    column: u32,
+    row: u32,
 }
 
 /// The contours of `grown`, the heights `extended` past the rim (NaN outside that), one for
@@ -205,31 +205,58 @@ pub(super) fn trace(
     .collect()
 }
 
+/// Which points of a grid are inside the map, a bit a point: an eighth of a byte where a
+/// second copy of the heights, NaN outside, was eight.
+#[derive(Debug)]
+pub(crate) struct Inside {
+    bits: Vec<u64>,
+}
+
+impl Inside {
+    /// The points of `heights` that have a height.
+    fn of(heights: &[f64]) -> Inside {
+        let mut bits = vec![0u64; heights.len().div_ceil(64)];
+        for (place, height) in heights.iter().enumerate() {
+            if !height.is_nan() {
+                bits[place / 64] |= 1 << (place % 64);
+            }
+        }
+        Inside { bits }
+    }
+
+    /// Whether the point at `place` of the grid, row after row, is inside the map.
+    pub(crate) fn holds(&self, place: usize) -> bool {
+        self.bits[place / 64] >> (place % 64) & 1 == 1
+    }
+}
+
 /// The heights with each point just outside the map (NaN) that touches a
-/// sample inside it, even at a corner, given the mean of the samples it touches.
-/// A cell with one corner inside then has all four.
-pub(super) fn extended(grid: &Grid, heights: &[f64]) -> Vec<f64> {
-    let mut grown = heights.to_vec();
+/// sample inside it, even at a corner, given the mean of the samples it touches,
+/// and which points were inside. A cell with one corner inside then has all four.
+pub(super) fn extended(grid: &Grid, mut heights: Vec<f64>) -> (Vec<f64>, Inside) {
+    let inside = Inside::of(&heights);
     for row in 0..grid.rows {
         for column in 0..grid.columns {
-            if !heights[row * grid.columns + column].is_nan() {
+            if inside.holds(row * grid.columns + column) {
                 continue;
             }
-            let mut known: Vec<f64> = Vec::new();
+            // Only a point inside is read, and only a point outside is written. The sum starts
+            // where the sum of an iterator of numbers does, which is at minus nothing.
+            let (mut sum, mut known) = (-0.0, 0usize);
             for up in row.saturating_sub(1)..=(row + 1).min(grid.rows - 1) {
                 for across in column.saturating_sub(1)..=(column + 1).min(grid.columns - 1) {
-                    let height = heights[up * grid.columns + across];
-                    if !height.is_nan() {
-                        known.push(height);
+                    if inside.holds(up * grid.columns + across) {
+                        sum += heights[up * grid.columns + across];
+                        known += 1;
                     }
                 }
             }
-            if !known.is_empty() {
-                grown[row * grid.columns + column] = known.iter().sum::<f64>() / known.len() as f64;
+            if known > 0 {
+                heights[row * grid.columns + column] = sum / known as f64;
             }
         }
     }
-    grown
+    (heights, inside)
 }
 
 /// The part of `contour` inside the map: the whole of it if it all is, otherwise
@@ -301,15 +328,16 @@ fn at_level(grid: &Grid, heights: &[f64], level: f64) -> Vec<Contour> {
     let height = |column: usize, row: usize| heights[row * grid.columns + column];
     // Where the line crosses a side, by linear interpolation along it.
     let crossing_point = |side: Crossing| {
-        let start = height(side.column, side.row);
+        let (column, row) = (side.column as usize, side.row as usize);
+        let start = height(column, row);
         let (end_column, end_row) = if side.vertical {
-            (side.column, side.row + 1)
+            (column, row + 1)
         } else {
-            (side.column + 1, side.row)
+            (column + 1, row)
         };
         let end = height(end_column, end_row);
         let along = ((level - start) / (end - start)).clamp(0.0, 1.0);
-        let from = grid.point(side.column, side.row);
+        let from = grid.point(column, row);
         let to = grid.point(end_column, end_row);
         from + (to - from) * along
     };
@@ -331,26 +359,15 @@ fn at_level(grid: &Grid, heights: &[f64], level: f64) -> Vec<Contour> {
                 .enumerate()
                 .map(|(bit, value)| usize::from(*value >= level) << bit)
                 .sum::<usize>();
-            let bottom = Crossing {
-                vertical: false,
-                column,
-                row,
+            let side = |vertical: bool, column: usize, row: usize| Crossing {
+                vertical,
+                column: column as u32,
+                row: row as u32,
             };
-            let right = Crossing {
-                vertical: true,
-                column: column + 1,
-                row,
-            };
-            let top = Crossing {
-                vertical: false,
-                column,
-                row: row + 1,
-            };
-            let left = Crossing {
-                vertical: true,
-                column,
-                row,
-            };
+            let bottom = side(false, column, row);
+            let right = side(true, column + 1, row);
+            let top = side(false, column, row + 1);
+            let left = side(true, column, row);
             let middle_up = corners.iter().sum::<f64>() / 4.0 >= level;
             match case {
                 1 | 14 => pieces.push((left, bottom)),
@@ -383,18 +400,29 @@ fn join(
     level: f64,
     crossing_point: impl Fn(Crossing) -> Point,
 ) -> Vec<Contour> {
-    let mut at: BTreeMap<Crossing, Vec<usize>> = BTreeMap::new();
+    // Every crossing with each piece that ends on it, in the order of the crossings and, at
+    // one crossing, of the pieces: one list, sorted. (A table of a list per crossing was ten
+    // times the pieces themselves, and what the tracing of a level held.)
+    let mut at: Vec<(Crossing, u32)> = Vec::with_capacity(pieces.len() * 2);
     for (number, (first, second)) in pieces.iter().enumerate() {
-        at.entry(*first).or_default().push(number);
-        at.entry(*second).or_default().push(number);
+        at.push((*first, number as u32));
+        at.push((*second, number as u32));
     }
+    at.sort_unstable();
+    let pieces_at = |crossing: Crossing| {
+        let from = at.partition_point(|(other, _)| *other < crossing);
+        at[from..]
+            .iter()
+            .take_while(move |(other, _)| *other == crossing)
+            .map(|(_, number)| *number as usize)
+    };
     let mut used = vec![false; pieces.len()];
     let mut contours = Vec::new();
     // Open lines start at a crossing with one piece; whatever is left is a ring.
     let open_starts = at
-        .iter()
-        .filter(|(_, found)| found.len() == 1)
-        .map(|(crossing, found)| (*crossing, found[0]));
+        .chunk_by(|one, next| one.0 == next.0)
+        .filter(|found| found.len() == 1)
+        .map(|found| (found[0].0, found[0].1 as usize));
     let ring_starts = (0..pieces.len()).map(|number| (pieces[number].0, number));
     for (is_open, starts) in [
         (true, open_starts.collect::<Vec<_>>()),
@@ -411,10 +439,10 @@ fn join(
                 let (first, second) = pieces[piece];
                 here = if first == here { second } else { first };
                 crossings.push(here);
-                let Some(next) = at[&here].iter().find(|number| !used[**number]) else {
+                let Some(next) = pieces_at(here).find(|number| !used[*number]) else {
                     break;
                 };
-                piece = *next;
+                piece = next;
             }
             let closed = !is_open && crossings.first() == crossings.last();
             if closed {
@@ -493,7 +521,7 @@ mod tests {
         let highest = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         trace(
             &grid,
-            &extended(&grid, &heights),
+            &extended(&grid, heights.clone()).0,
             lowest,
             highest,
             interval,

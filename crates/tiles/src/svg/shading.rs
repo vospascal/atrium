@@ -47,6 +47,7 @@ use super::drawing::Drawing;
 use super::format::number;
 use super::palette::{SHADE_DARK, SHADE_LIGHT, WATER_TINT};
 use super::sheet::{Group, Paint, Part, PathShape, Shape};
+use super::view::View;
 
 /// How many rows of cells one job shades (see `parallel::runs`).
 const ROWS_PER_JOB: usize = 8;
@@ -121,18 +122,15 @@ enum Domain {
     Pond,
 }
 
-/// A corner of a piece and how high the ground is there, or the water over it.
-#[derive(Clone, Copy, Debug)]
-struct Corner {
-    point: Point,
-    height: f64,
-}
-
-/// A strip of cells, or a cell cut to the map: a polygon with an overlay.
+/// A strip of cells, or a cell cut to the map: a polygon with an overlay. Its corners are where
+/// the view puts them on the page, each at the height of the ground there, or of the water over
+/// it: the sheet takes them as they are and they are held once. (As points of the map with a
+/// height each, placed again for the sheet, the shading was held twice, and it is most of what
+/// a drawing is made of.)
 #[derive(Debug)]
 struct Strip {
     overlay: Overlay,
-    outline: Vec<Corner>,
+    outline: Vec<Point>,
 }
 
 /// The shading of a layout, in its three layers.
@@ -177,7 +175,9 @@ struct Run {
 }
 
 impl Shading {
-    pub(super) fn new(layout: &Layout) -> Shading {
+    /// The shading of the layout of `drawing`, placed as its view sees it.
+    pub(super) fn new(drawing: &Drawing) -> Shading {
+        let (layout, view) = (drawing.layout, drawing.view);
         let samples = &layout.relief().samples;
         let wet = &Wet::of(layout);
         let mut shading = Shading::default();
@@ -200,12 +200,12 @@ impl Shading {
             for column in 0..cells {
                 let shaded = shaded_cells.next().expect("a cell per column of every row");
                 let Some(shaded) = shaded else {
-                    shading.finish(run.take(), samples, row);
+                    shading.finish(run.take(), samples, row, view);
                     continue;
                 };
                 if !shaded.whole {
-                    shading.finish(run.take(), samples, row);
-                    shading.cut(layout, samples, column, row, &shaded);
+                    shading.finish(run.take(), samples, row, view);
+                    shading.cut(layout, samples, column, row, &shaded, view);
                     continue;
                 }
                 match &mut run {
@@ -217,7 +217,7 @@ impl Shading {
                         open.last = column;
                     }
                     _ => {
-                        shading.finish(run.take(), samples, row);
+                        shading.finish(run.take(), samples, row, view);
                         run = Some(Run {
                             domain: shaded.domain,
                             overlay: shaded.overlay,
@@ -227,7 +227,7 @@ impl Shading {
                     }
                 }
             }
-            shading.finish(run.take(), samples, row);
+            shading.finish(run.take(), samples, row, view);
         }
         shading
     }
@@ -243,11 +243,13 @@ impl Shading {
     /// Ends a run: its cells are one strip. Its corners follow the ground along
     /// both long sides, so that it lies on a slope in a view that shows height;
     /// water is tinted at the water level.
-    fn finish(&mut self, run: Option<Run>, samples: &Samples, row: usize) {
+    fn finish(&mut self, run: Option<Run>, samples: &Samples, row: usize, view: View) {
         let Some(run) = run else { return };
-        let corner = |column: usize, row: usize| Corner {
-            point: samples.point(column, row),
-            height: level(run.domain, samples.grown(column, row)),
+        let corner = |column: usize, row: usize| {
+            view.project(
+                samples.point(column, row),
+                level(run.domain, samples.grown(column, row)),
+            )
         };
         let across = run.first..=run.last + 1;
         let outline = across
@@ -269,6 +271,7 @@ impl Shading {
         column: usize,
         row: usize,
         shaded: &Shaded,
+        view: View,
     ) {
         let low = samples.point(column, row);
         let high = samples.point(column + 1, row + 1);
@@ -301,10 +304,7 @@ impl Shading {
                     overlay: shaded.overlay,
                     outline: outline
                         .into_iter()
-                        .map(|point| Corner {
-                            point,
-                            height: height_at(point),
-                        })
+                        .map(|point| view.project(point, height_at(point)))
                         .collect(),
                 });
             }
@@ -334,19 +334,11 @@ impl Shading {
         }
     }
 
-    /// The shading of the land, to lie over the land regions.
-    pub(super) fn land(&self, drawing: &Drawing) -> Option<Group> {
-        softened(&self.land, drawing)
-    }
-
-    /// The tint of the open water, to lie over its regions.
-    pub(super) fn open_water(&self, drawing: &Drawing) -> Option<Group> {
-        softened(&self.open_water, drawing)
-    }
-
-    /// The tint of the ponds, to lie over their fills.
-    pub(super) fn ponds(&self, drawing: &Drawing) -> Option<Group> {
-        softened(&self.ponds, drawing)
+    /// The three layers, which take the strips: the shading of the land, to lie over the land
+    /// regions, the tint of the open water, to lie over its regions, and the tint of the ponds,
+    /// to lie over their fills.
+    pub(super) fn layers(self, drawing: &Drawing) -> [Option<Group>; 3] {
+        [self.land, self.open_water, self.ponds].map(|strips| softened(strips, drawing))
     }
 
     /// The definition of the blur the layers use, or nothing when there is
@@ -398,7 +390,7 @@ fn hexes_near<'a>(layout: &'a Layout, square: &[Point]) -> impl Iterator<Item = 
 /// The pieces of a layer as paths, in a group that is blurred by `SOFTEN` and
 /// then clipped to the map, so that the 1 m cells do not show as steps and
 /// nothing of the layer reaches over the rim. Nothing for no pieces.
-fn softened(strips: &[Strip], drawing: &Drawing) -> Option<Group> {
+fn softened(strips: Vec<Strip>, drawing: &Drawing) -> Option<Group> {
     Group::softened(paths(strips, drawing))
 }
 
@@ -641,26 +633,23 @@ fn clip_to_convex(subject: &[Point], clip: &[Point]) -> Vec<Point> {
     outline
 }
 
-/// One path for each overlay in use, weakest first. The strips are placed and written on every
-/// core, which is most of the work of the sheet: a map of 5000 tiles has hundreds of thousands.
-fn paths(strips: &[Strip], drawing: &Drawing) -> Vec<Shape> {
+/// One path for each overlay in use, weakest first. A strip's corners become the part's points
+/// as they are, and what the parts reach up the page is noted from their boxes, which is what
+/// placing their corners one by one through `Drawing::at` would note.
+fn paths(strips: Vec<Strip>, drawing: &Drawing) -> Vec<Shape> {
     let mut overlays: Vec<Overlay> = strips.iter().map(|strip| strip.overlay).collect();
     overlays.sort();
     overlays.dedup();
     let mut parts_of: Vec<Vec<Part>> = overlays.iter().map(|_| Vec::new()).collect();
-    let placed = drawing.parts_of(strips, |strip, view| {
-        Part::relative(
-            strip
-                .outline
-                .iter()
-                .map(|corner| view.project(corner.point, corner.height))
-                .collect(),
-        )
-    });
-    for (strip, part) in strips.iter().zip(placed) {
+    for strip in strips {
         let overlay = overlays
             .binary_search(&strip.overlay)
             .expect("the overlay of a strip is one of the overlays in use");
+        let part = Part::relative(strip.outline);
+        if !part.points.is_empty() {
+            drawing.reach_to(part.low.y);
+            drawing.reach_to(part.high.y);
+        }
         parts_of[overlay].push(part);
     }
     overlays
@@ -686,14 +675,19 @@ mod tests {
     use crate::kinds::TileKind;
     use crate::{Layout, TileMap};
 
+    /// The shading as the top view has it: a corner is where it is on the map.
+    fn shading_of(layout: &Layout) -> Shading {
+        Shading::new(&Drawing::new(layout, View::Top))
+    }
+
     /// The overlay of the piece that holds `point`, if one does. A piece is a
     /// rectangle unless the rim cut it, and the tests ask about points well inside.
     fn overlay_at(pieces: &[Strip], point: Point) -> Option<Overlay> {
         pieces
             .iter()
             .find(|piece| {
-                let xs = piece.outline.iter().map(|corner| corner.point.x);
-                let ys = piece.outline.iter().map(|corner| corner.point.y);
+                let xs = piece.outline.iter().map(|corner| corner.x);
+                let ys = piece.outline.iter().map(|corner| corner.y);
                 let (low_x, high_x) = (
                     xs.clone().fold(f64::INFINITY, f64::min),
                     xs.fold(f64::NEG_INFINITY, f64::max),
@@ -709,8 +703,8 @@ mod tests {
 
     /// The middle of the box round a piece.
     fn middle_of(piece: &Strip) -> Point {
-        let xs = piece.outline.iter().map(|corner| corner.point.x);
-        let ys = piece.outline.iter().map(|corner| corner.point.y);
+        let xs = piece.outline.iter().map(|corner| corner.x);
+        let ys = piece.outline.iter().map(|corner| corner.y);
         Point::new(
             (xs.clone().fold(f64::INFINITY, f64::min) + xs.fold(f64::NEG_INFINITY, f64::max)) / 2.0,
             (ys.clone().fold(f64::INFINITY, f64::min) + ys.fold(f64::NEG_INFINITY, f64::max)) / 2.0,
@@ -878,7 +872,7 @@ mod tests {
     fn a_map_of_only_pasture_has_no_shading_at_all() {
         let map = TileMap::parse("pa pa pa pa\n pa pa pa pa\npa pa pa pa\n pa pa pa pa\n").unwrap();
         for seed in 1..=5 {
-            let shading = Shading::new(&Layout::new(&map, seed));
+            let shading = shading_of(&Layout::new(&map, seed));
             assert!(shading.land.is_empty() && shading.open_water.is_empty());
             assert!(shading.ponds.is_empty());
         }
@@ -904,7 +898,7 @@ mod tests {
                 crest.reverse();
             }
             let (first, last) = (crest[0], crest[crest.len() - 1]);
-            let shading = Shading::new(&layout);
+            let shading = shading_of(&layout);
             let (mut light, mut dark, mut wrong) = (0, 0, 0);
             for piece in &shading.land {
                 let centre = middle_of(piece);
@@ -948,7 +942,7 @@ mod tests {
     #[test]
     fn the_tint_of_a_lake_is_stronger_12_m_from_the_shore_than_2_m_from_it_and_absent_on_land() {
         let layout = lake_in_pasture();
-        let shading = Shading::new(&layout);
+        let shading = shading_of(&layout);
         let samples = &layout.relief().samples;
         let lake = TileKind::Lake;
         let (mut near, mut far) = (Vec::new(), Vec::new());
@@ -990,7 +984,7 @@ mod tests {
     fn a_pond_is_tinted_in_its_middle_and_not_at_its_edge() {
         let map = TileMap::parse("pa pa pa\n pa po pa\npa pa pa\n").unwrap();
         let layout = Layout::new(&map, 2);
-        let shading = Shading::new(&layout);
+        let shading = shading_of(&layout);
         let pond = &layout.ponds[0];
         let step_at =
             |point: Point| overlay_at(&shading.ponds, point).map_or(0, |overlay| overlay.step);
@@ -1008,7 +1002,7 @@ mod tests {
     fn a_cell_that_the_rim_cuts_is_cut_to_the_map() {
         let map = TileMap::parse("pa dk dk pa\n pa pa pa pa\n").unwrap();
         let layout = Layout::new(&map, 4);
-        let shading = Shading::new(&layout);
+        let shading = shading_of(&layout);
         let inside = |point: Point| {
             layout.hexes.iter().any(|(hex, _)| {
                 let corners = hex.corner_points();
@@ -1021,7 +1015,7 @@ mod tests {
         };
         let mut cut = 0;
         for piece in shading.land.iter().chain(&shading.open_water) {
-            assert!(piece.outline.iter().all(|corner| inside(corner.point)));
+            assert!(piece.outline.iter().all(|corner| inside(*corner)));
             cut += usize::from(piece.outline.len() != 4);
         }
         assert!(!shading.land.is_empty());

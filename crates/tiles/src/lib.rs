@@ -14,6 +14,8 @@
 
 mod api;
 mod arrange;
+#[cfg(test)]
+mod counted;
 mod edit;
 #[cfg(test)]
 mod fixtures;
@@ -37,6 +39,11 @@ mod start;
 mod steps;
 mod svg;
 mod water;
+
+/// The tests' program counts the bytes it holds when a measurement asks (`counted`).
+#[cfg(test)]
+#[global_allocator]
+static COUNTED: counted::Counted = counted::Counted;
 
 pub use api::{PatchSize, Picks, TileMap};
 pub use heights::Heights;

@@ -11,20 +11,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use crate::layout::Layout;
-use crate::parallel::{in_parallel, runs};
 use crate::point::Point;
 
 use super::outline::Outline;
-use super::sheet::Part;
 use super::view::View;
 
 /// How far apart a line that follows the ground is sampled for its height, in
 /// metres: a long straight stretch of a rim or a ditch would otherwise be a
 /// straight line through the air over a hill.
 const SAMPLE_SPACING: f64 = 2.0;
-
-/// How many parts a job of `Drawing::parts_of` makes: a part is small, so a thread takes many.
-const PARTS_PER_JOB: usize = 512;
 
 pub(super) struct Drawing<'a> {
     pub(super) layout: &'a Layout,
@@ -77,31 +72,6 @@ impl<'a> Drawing<'a> {
     /// Where `point` is on the page when it stands on the ground.
     pub(super) fn on_ground(&self, point: Point) -> Point {
         self.at(point, self.ground_height(point))
-    }
-
-    /// A part for each of `things`, in their order, made on every core: `part` is given the
-    /// thing and the view to project its points through. What the parts reach up the page is
-    /// noted from their boxes, which is what projecting their points one by one through `at`
-    /// notes. For a layer of very many small parts (the strips of the shading), where writing
-    /// each part's numbers is the work.
-    pub(super) fn parts_of<T: Sync>(
-        &self,
-        things: &[T],
-        part: impl Fn(&T, View) -> Part + Sync,
-    ) -> Vec<Part> {
-        let view = self.view;
-        let made = in_parallel(&runs(things.len(), PARTS_PER_JOB), |run| {
-            things[run.clone()]
-                .iter()
-                .map(|thing| part(thing, view))
-                .collect::<Vec<Part>>()
-        });
-        let parts: Vec<Part> = made.into_iter().flatten().collect();
-        for part in parts.iter().filter(|part| !part.points.is_empty()) {
-            self.reach_to(part.low.y);
-            self.reach_to(part.high.y);
-        }
-        parts
     }
 
     /// Notes that something reaches as far up the page as `up`, which the

@@ -11,7 +11,7 @@ use crate::kinds::TileKind;
 use crate::parallel::in_parallel;
 use crate::point::Point;
 
-use super::contours::{self, extended, Contour, Grid};
+use super::contours::{self, extended, Contour, Grid, Inside};
 use super::prints::{Prints, CELL};
 use super::{Surface, DEPTH_CAP};
 
@@ -55,12 +55,12 @@ pub(crate) struct Earlier {
 #[derive(Debug)]
 pub(crate) struct Samples {
     grid: Grid,
-    /// NaN where the point is outside the map.
-    heights: Vec<f64>,
-    /// The same, with each point just outside the map that touches one inside
-    /// it given the mean of those (see `contours`), so that a cell with one
-    /// corner inside has all four.
+    /// The height at each point inside the map; a point just outside it that touches one
+    /// inside has the mean of those (see `contours`), so that a cell with one corner inside
+    /// has all four, and any other point outside is NaN.
     grown: Vec<f64>,
+    /// Which points are inside the map.
+    inside: Inside,
 }
 
 impl Samples {
@@ -108,7 +108,7 @@ impl Samples {
 
     /// Whether the grid point is inside the map.
     pub(crate) fn is_inside(&self, column: usize, row: usize) -> bool {
-        !self.heights[row * self.grid.columns + column].is_nan()
+        self.inside.holds(row * self.grid.columns + column)
     }
 }
 
@@ -228,15 +228,15 @@ impl Relief {
             })
             .collect();
         let interval = contours::interval_for(highest.max(0.0));
-        let grown = extended(&grid, &heights);
+        let (grown, inside) = extended(&grid, heights);
         let contours = contours::trace(&grid, &grown, lowest, highest, interval, |point| {
             surface.ground(point).is_some()
         });
         Relief {
             samples: Samples {
                 grid,
-                heights,
                 grown,
+                inside,
             },
             contours,
             interval,
@@ -252,11 +252,22 @@ impl Relief {
     /// The samples, kept for the relief of a later layout, with the `prints` of the surface they
     /// were taken of.
     pub(crate) fn kept(self, prints: Prints) -> Earlier {
+        // The heights as they were sampled: nothing outside the map.
+        let Samples {
+            grid,
+            grown: mut heights,
+            inside,
+        } = self.samples;
+        for (place, height) in heights.iter_mut().enumerate() {
+            if !inside.holds(place) {
+                *height = f64::NAN;
+            }
+        }
         Earlier {
             prints,
-            columns: self.samples.grid.columns,
-            rows: self.samples.grid.rows,
-            heights: self.samples.heights,
+            columns: grid.columns,
+            rows: grid.rows,
+            heights,
             summaries: self.summaries,
         }
     }

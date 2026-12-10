@@ -169,11 +169,11 @@ mod tests {
     fn shapes_of(layout: &Layout) -> Vec<String> {
         let drawing = super::super::drawing::Drawing::new(layout, View::Top);
         let notes = super::super::annotations::Annotations::new(&drawing);
-        let shading = super::super::shading::Shading::new(layout);
+        let shading = super::super::shading::Shading::new(&drawing);
         let assembled = super::super::assemble::assemble(
             &drawing,
             &notes,
-            &shading,
+            shading,
             super::super::assemble::Trees::Drawn,
         );
         assembled

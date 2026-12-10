@@ -209,7 +209,7 @@ impl Reaching {
         let groups = sheet
             .map
             .iter()
-            .map(|group| (group, false))
+            .map(|group| (group.as_ref(), false))
             .chain(sheet.labels.iter().map(|group| (group, true)));
         for (group_number, (group, flipped)) in groups.enumerate() {
             for (shape_number, shape) in group.shapes.iter().enumerate() {
@@ -295,7 +295,7 @@ fn extent(sheet: &Sheet) -> Option<Window> {
     for (group, flipped) in sheet
         .map
         .iter()
-        .map(|group| (group, false))
+        .map(|group| (group.as_ref(), false))
         .chain(sheet.labels.iter().map(|group| (group, true)))
     {
         for shape in &group.shapes {
@@ -521,7 +521,7 @@ fn path_in<'a>(
             continue;
         }
         if grown.holds(part.low, part.high) || path.paint == Paint::Dashed {
-            data.push(part.data.clone());
+            data.push(part.data());
         } else if part.closed || path.paint == Paint::Filled {
             let polygon = polygon_in(&part.points, grown);
             if polygon.len() >= 3 {
@@ -620,8 +620,8 @@ mod tests {
     fn sheet_of(layout: &Layout) -> (Sheet, Vec<Vec<Point>>) {
         let drawing = Drawing::new(layout, View::Top);
         let notes = Annotations::new(&drawing);
-        let shading = Shading::new(layout);
-        let assembled = assemble(&drawing, &notes, &shading, Trees::LeftOut);
+        let shading = Shading::new(&drawing);
+        let assembled = assemble(&drawing, &notes, shading, Trees::LeftOut);
         (assembled.sheet, clip_rings(&drawing))
     }
 
@@ -890,7 +890,7 @@ mod tests {
             for (group, flipped) in sheet
                 .map
                 .iter()
-                .map(|group| (group, false))
+                .map(|group| (group.as_ref(), false))
                 .chain(sheet.labels.iter().map(|group| (group, true)))
             {
                 let window = if flipped { grown.flipped() } else { grown };
@@ -927,11 +927,15 @@ mod tests {
                                     // A dashed line that crosses the piece is kept whole, and may
                                     // have a part of itself, a stretch, that is outside.
                                     if path.paint != Paint::Dashed {
-                                        assert!(!undashed.contains(&part.data), "{piece:?}");
+                                        assert!(!undashed.contains(&part.data()), "{piece:?}");
                                         parts += 1;
                                     }
                                 } else if window.holds(part.low, part.high) {
-                                    assert!(text.contains(&part.data), "{piece:?} {}", part.data);
+                                    assert!(
+                                        text.contains(&part.data()),
+                                        "{piece:?} {}",
+                                        part.data()
+                                    );
                                     parts += 1;
                                 } else if part.style == crate::svg::sheet::DataStyle::Absolute
                                     && path.paint != Paint::Dashed

@@ -4,11 +4,11 @@
 use super::labels::group_attributes;
 use super::outline::clip_attribute;
 use super::shading::SOFTEN_ID;
-use super::sheet::{Group, Shape, Sheet, Wrap};
+use super::sheet::{Group, Part, Shape, Sheet, Wrap};
 
 /// The groups of the map, in the flipped group of the document.
 pub(super) fn map_text(sheet: &Sheet) -> String {
-    sheet.map.iter().map(group_text).collect()
+    sheet.map.iter().map(|group| group_text(group)).collect()
 }
 
 /// The labels, which go after the flipped group, or nothing for no labels.
@@ -30,7 +30,7 @@ pub(super) fn group_text(group: &Group) -> String {
 fn shape_text(shape: &Shape) -> String {
     match shape {
         Shape::Path(path) => {
-            let data: Vec<&str> = path.parts.iter().map(|part| part.data.as_str()).collect();
+            let data: Vec<String> = path.parts.iter().map(Part::data).collect();
             path.written(&data)
         }
         Shape::Circle(circle) => circle.written(),

@@ -1964,16 +1964,17 @@ ATRIUM_TILES_SIZES=224x224,316x316 cargo test --release ...       those sizes in
 ```
 
 A start map from nothing, seed 1, release, 14 cores. The most memory held is `/usr/bin/time -l` of the test's
-program, one size a run. "Before" is the first measurement, with nothing made faster:
+program, one size a run. "Before" is the first measurement of the time, with nothing made faster, and for the
+memory the most it was, before it was worked on ("Where the memory goes", below):
 
 | start map | tiles | pieces | layout | cutting | in all | before | most memory | before |
 |---|---|---|---|---|---|---|---|---|
-| 30x26 | 780 | 56 | 0.09 s | 0.13 s | 0.2 s | 0.5 s | 0.13 GB | 0.11 GB |
-| 70x70 | 4 900 | 270 | 0.39 s | 0.78 s | 1.2 s | 4.2 s | 0.55 GB | 0.48 GB |
-| 100x100 | 10 000 | 524 | 0.76 s | 1.6 s | 2.4 s | 9.9 s | 1.05 GB | 0.92 GB |
-| 158x158 | 24 964 | 1 254 | 1.9 s | 4.5 s | 6.4 s | 40 s | 2.5 GB | 2.2 GB |
-| 224x224 | 50 176 | 2 438 | 4.1 s | 8.6 s | 12.7 s | 90 s | 4.6 GB | 4.0 GB |
-| 316x316 | 99 856 | 4 736 | 9.0 s | 23.1 s | 32.0 s | 295 s | 9.4 GB | 8.0 GB |
+| 30x26 | 780 | 56 | 0.09 s | 0.13 s | 0.2 s | 0.5 s | 0.08 GB | 0.13 GB |
+| 70x70 | 4 900 | 270 | 0.42 s | 0.73 s | 1.15 s | 4.2 s | 0.34 GB | 0.55 GB |
+| 100x100 | 10 000 | 524 | 0.76 s | 1.5 s | 2.3 s | 9.9 s | 0.67 GB | 1.05 GB |
+| 158x158 | 24 964 | 1 254 | 2.0 s | 4.1 s | 6.1 s | 40 s | 1.5 GB | 2.5 GB |
+| 224x224 | 50 176 | 2 438 | 4.3 s | 7.7 s | 12.0 s | 90 s | 2.8 GB | 4.6 GB |
+| 316x316 | 99 856 | 4 736 | 9.8 s | 21.1 s | 30.9 s | 295 s | 5.6 GB | 9.4 GB |
 
 Nothing breaks at a hundred thousand tiles, and the start rules themselves cost nothing (50 ms). The test prints
 `made`, one number from the fingerprints of every piece: it is the same before and after everything below at
@@ -1996,8 +1997,8 @@ with the same arithmetic, and has a test that puts the question both ways.
 | `shading` | 17 ms | 0.16 s | 1.5 s | 49 s | each of the 1 m cells asked every pond and every pool whether it was in it. Now `layout::PoolIndex`. |
 | `path` | 1 ms | 27 ms | 0.7 s | 33 s | the flood that says which rim hexes can reach each other, and the search, kept what they knew in sorted maps of (hex, door) and looked the rules of every door up in the maps of the grounds and the links. Now the rules are read once into a table with a place per hex, and a search keeps flat arrays (`path::terrain`). |
 | `relief` | 68 ms | 0.73 s | 8.2 s | 30 s | four things: each point asked a hash table about the hill of its tile and of the six round it (now a table with a place per tile, `hills::ByHex`); and three more: the ground under a point looked at every edge of its 1 m row (now cells 32 m wide, `height::locate`); a sample of open water looked through nearly two thousand 8 m buckets for land within 175 m (now the land's shores have their own index with 32 m buckets, `bed::Mouth`); and the levels of the height lines were traced one after the other (now on every core). The heights were also grown past the rim twice; once now. |
-| the pieces written, with their water | 13 ms | 0.10 s | 1.9 s | 17 s | each piece went through every shape of the sheet and every ring of the outline. Now what reaches a piece is listed once (`svg::by_piece`). |
-| `sheet` | 22 ms | 0.23 s | 3.4 s | 9.3 s | it kept pace with the map, on one core: the land's shading (hundreds of thousands of strips, each placed and written as text) was 270 of its 470 ms at 4900 tiles and the height lines 88. Now the strips are made on every core (`Drawing::parts_of`), a line's numbers are written straight into its text, and the height lines are written in stretches of 4096 points on every core (`Part::lines`): the foot line of the land is one line round the whole map, so a job per line would leave it on one core. |
+| the pieces written, with their water | 20 ms | 0.16 s | 2.0 s | 17 s | each piece went through every shape of the sheet and every ring of the outline. Now what reaches a piece is listed once (`svg::by_piece`). (It also writes the text of the parts now, which the sheet did.) |
+| `sheet` | 5 ms | 0.09 s | 2.3 s | 9.3 s | it kept pace with the map, on one core: the land's shading (hundreds of thousands of strips, each placed and written as text) was 270 of its 470 ms at 4900 tiles and the height lines 88. Now nothing is written there at all: a part keeps its points and is written when a piece takes it whole, on the core that writes the piece, and a part a piece cuts (the foot line of the land is one line round the whole map) is written from what is left of it, so its whole text is never made. A line's numbers are written straight into its text. |
 | `chains` | 43 ms | 0.24 s | 1.6 s | 1.6 s | untouched. |
 
 What is still slower than it need be, measured but not yet looked into: `notes` still grows faster than the
@@ -2006,9 +2007,50 @@ asked of every other ring whose box holds it) and is as long as the relief at 99
 of the 5.8 s there. The sampling in `relief` is the largest step at every size, on every core already: a
 profile of it at 25 thousand tiles has two thirds of a land point's time in the borders near it, the foredune
 (the nearest sea shore within 75 m is searched for under every point of sand, also where there is none) and the
-hills, and a list is allocated for every point. Memory went up a little twice (the indexes and the levels
-traced at once, then a layer's text held twice for a moment while it is put together): it is about 94 KB a
-tile and has not been worked on.
+hills, and a list is allocated for every point.
+
+### Where the memory goes (2026-12-10)
+
+The same measurement with `ATRIUM_TILES_MEMORY=1` before it says, for every step, what it left held, the most
+that was held while it ran, and what the system had for the program after it; and at the end what the layout,
+the pieces and what is kept for the next layout hold. The tests' program counts every allocation for it
+(`counted.rs`; the count is off unless asked, and the times of such a run are not the times).
+
+It was 94 KB a tile, and most of it was the drawing held more than once. At 70x70, in MB:
+
+| | held at most | the system has, at the end | what was done |
+|---|---|---|---|
+| before | 462 | | |
+| the shading's strips let go when the sheet has them | 379 | | they were kept until the pieces were cut |
+| a part keeps no text | 341 | | every part of the sheet had its points and its text, and the text of a part that a piece cuts was never read |
+| the heights held once | 312 | 510 | they were held as sampled and again grown past the rim; now grown, with a bit a point for what is inside the map (`contours::Inside`) |
+| the height lines joined from one sorted list | 307 | 446 | a table with a small list per crossing was ten times the pieces of line themselves: 85 MB for a moment |
+| a strip is made where the view puts it | 307 | 363 | the sheet takes its corners as they are; before, a strip was points with a height each and the sheet's part a second copy |
+| the tints of the water on two sheets, held once | 288 | 346 | the drawing's sheet and the water's own each had a copy |
+
+(What the system has was first read after the third; in a run that does not count, `/usr/bin/time -l` says
+0.55 GB before all of it and 0.34 GB after.)
+
+So 462 to 288 MB held at most and 0.55 to 0.34 GB for the system, about 59 KB a tile, with the same pieces
+(`made` at all six sizes) and a little less time. The two numbers differ because memory that is given back is
+kept by the allocator: what the system has is what was ever held at one time of each size, which is why a
+step that holds much for a moment (the tracing) costs as much as one that keeps it.
+
+What holds the rest at 70x70: the pieces themselves 130 MB (their text about 75, the water's samples about
+35, the heights 18), the sheet 85 (the shading's strips 58), the layout 62 (the samples 16, the height lines,
+the surface 13). The pieces are what the generator hands over, so the next step is not in the generator alone:
+a piece whose text nobody reads (the app reads only the pieces that changed) need not be written.
+
+Things that look wrong and are right:
+
+- **A part has no text.** It was written once and copied into each piece that took it whole, which looks
+  cheaper than writing it for each. A part is taken whole by one piece, or by the few whose margins it lies
+  in, and the pieces are written on every core, so the writing costs less there than it did on the sheet; and
+  the text was half of what a sheet held.
+- **The shading knows the view.** `Shading::new` takes the drawing, not the layout, and its strips are on the
+  page already. From above that is where they are on the map, so the tests read them as before.
+- **The sum that grows the heights past the rim starts at minus nothing**, as the sum of an iterator of
+  numbers does: the same bits where every neighbour is minus nothing.
 
 Things that look wrong and are right:
 
@@ -2023,8 +2065,8 @@ Things that look wrong and are right:
 - **A region is asked through its own rows, not through the ground finder.** They agree except for a point
   exactly on a boundary, and "the same bytes" has no "except".
 - **The most hexes of a start map stays 5000.** The generator is no longer what stops a bigger map, but every
-  edit still lays the whole map out and cuts it again (1.2 s of the 1.2 to 2.1 s an edit takes at 70x70 in the
-  app), and the app holds every chunk.
+  edit still lays the whole map out and cuts it again (0.9 s of the 0.9 to 1.8 s an edit takes at 70x70 in the
+  app), and the app holds every chunk: 2.5 GB at 70x70, of which the generator's part is a tenth.
 
 ### What one painted tile changes (2026-12-10)
 

@@ -10,16 +10,12 @@
 //! is `(east, north)`) except the labels, which are written after it in the
 //! page's own frame (`(east, -north)`); `Sheet` keeps the two apart.
 
-use std::ops::Range;
+use std::sync::Arc;
 
 use crate::kinds::TileKind;
-use crate::parallel::{in_parallel, runs};
 use crate::point::Point;
 
-use super::format::{end_path, number, path_data, polygon_data, push_points};
-
-/// How many points of a line one job of `Part::lines` writes.
-const STRETCH: usize = 4096;
+use super::format::{number, path_data, polygon_data};
 
 /// What wraps a group of shapes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +69,9 @@ impl Group {
 /// All the groups of a drawing: those of the map, bottom to top, and the labels over them.
 #[derive(Debug, Default)]
 pub(super) struct Sheet {
-    pub(super) map: Vec<Group>,
+    /// A group may be on two sheets (the tints of the water are on the drawing's and on the
+    /// water's own), and is held once.
+    pub(super) map: Vec<Arc<Group>>,
     /// Which of the groups of the map are things that stand over the water, in order: the
     /// layers a consumer that paints its own water over the drawing draws again on top
     /// (`Pieces::water`). The labels are over everything and are not listed.
@@ -84,7 +82,12 @@ pub(super) struct Sheet {
 impl Sheet {
     /// Puts a layer on top of those so far; a layer with nothing to draw is not put on.
     pub(super) fn add(&mut self, layer: Option<Group>) {
-        self.map.extend(layer);
+        self.map.extend(layer.map(Arc::new));
+    }
+
+    /// Puts a layer that another sheet has too on top of those so far.
+    pub(super) fn add_shared(&mut self, layer: Option<&Arc<Group>>) {
+        self.map.extend(layer.cloned());
     }
 
     /// The same, for a layer that is a thing standing over the water.
@@ -97,7 +100,7 @@ impl Sheet {
 
     /// Whether anything is clipped to the map, so that the document defines the clip.
     pub(super) fn uses_clip(&self) -> bool {
-        self.map.iter().any(Group::uses_clip)
+        self.map.iter().any(|group| group.uses_clip())
     }
 }
 
@@ -178,16 +181,18 @@ impl DataStyle {
     }
 }
 
-/// One subpath: its points, whether it is closed, and its data as the document
-/// writes it, which is not always the same for the same points (the shading
-/// writes relative moves).
+/// One subpath: its points, whether it is closed and how its data is written. The data is not
+/// kept: a part is written when a document takes it whole (`data`), and a part that a piece cuts
+/// is written from what is left of its points, so the text of a coast or of the foot line of
+/// a map's land, which no piece takes whole, is never made. (Kept, the text was as large as
+/// the points, and half of what a sheet held.)
 #[derive(Clone, Debug)]
 pub(super) struct Part {
     pub(super) points: Vec<Point>,
     pub(super) closed: bool,
-    /// How its data is written, which a stretch cut from it is written in too.
+    /// How its data is written, which a stretch cut from it is written in too: not always
+    /// the same for the same points (the shading writes relative moves).
     pub(super) style: DataStyle,
-    pub(super) data: String,
     /// The box round the points: the lowest and the highest.
     pub(super) low: Point,
     pub(super) high: Point,
@@ -196,53 +201,20 @@ pub(super) struct Part {
 impl Part {
     /// A line or a ring in absolute data (`M x,y L x,y`).
     pub(super) fn line(points: Vec<Point>, closed: bool) -> Part {
-        let data = path_data(&points, closed);
-        Part::with_data(points, closed, DataStyle::Absolute, data)
-    }
-
-    /// A part for each line or ring, as `line` makes it, written on every core, a long one in
-    /// stretches of `STRETCH` points: the foot line of a map's land is one line of hundreds of
-    /// thousands of points, and most of the work of the height lines.
-    pub(super) fn lines(lines: Vec<(Vec<Point>, bool)>) -> Vec<Part> {
-        let stretches: Vec<(usize, Range<usize>)> = lines
-            .iter()
-            .enumerate()
-            .flat_map(|(line, (points, _))| {
-                runs(points.len(), STRETCH)
-                    .into_iter()
-                    .map(move |stretch| (line, stretch))
-            })
-            .collect();
-        let written = in_parallel(&stretches, |(line, stretch)| {
-            let mut data = String::new();
-            push_points(
-                &mut data,
-                &lines[*line].0[stretch.clone()],
-                stretch.start == 0,
-            );
-            data
-        });
-        let mut data: Vec<String> = lines.iter().map(|_| String::new()).collect();
-        for ((line, _), stretch) in stretches.iter().zip(written) {
-            data[*line].push_str(&stretch);
-        }
-        lines
-            .into_iter()
-            .zip(data)
-            .map(|((points, closed), mut data)| {
-                end_path(&mut data, closed);
-                Part::with_data(points, closed, DataStyle::Absolute, data)
-            })
-            .collect()
+        Part::styled(points, closed, DataStyle::Absolute)
     }
 
     /// A ring in the shortest relative data (`h`, `v`, `l`).
     pub(super) fn relative(points: Vec<Point>) -> Part {
-        let data = polygon_data(&points);
-        Part::with_data(points, true, DataStyle::Relative, data)
+        Part::styled(points, true, DataStyle::Relative)
     }
 
-    fn with_data(points: Vec<Point>, closed: bool, style: DataStyle, data: String) -> Part {
+    /// The part's data as a document writes it.
+    pub(super) fn data(&self) -> String {
+        self.style.written(&self.points, self.closed)
+    }
+
+    fn styled(points: Vec<Point>, closed: bool, style: DataStyle) -> Part {
         let (mut low, mut high) = (
             Point::new(f64::INFINITY, f64::INFINITY),
             Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
@@ -255,7 +227,6 @@ impl Part {
             points,
             closed,
             style,
-            data,
             low,
             high,
         }
@@ -326,43 +297,6 @@ impl Placed {
 mod tests {
     use super::*;
 
-    /// A line of `count` points that wanders, some of them just under zero.
-    fn wandering(count: usize, closed: bool) -> (Vec<Point>, bool) {
-        let points = (0..count)
-            .map(|index| {
-                let along = index as f64;
-                Point::new(along * 0.37 - 3.0, (along * 0.11).sin() * 40.0 - 0.004)
-            })
-            .collect();
-        (points, closed)
-    }
-
-    #[test]
-    fn lines_written_together_in_stretches_are_each_the_part_written_alone() {
-        // Shorter than a stretch, exactly one, one point more, several, a ring, one point, none.
-        let lines = vec![
-            wandering(17, false),
-            wandering(STRETCH, false),
-            wandering(STRETCH + 1, true),
-            wandering(3 * STRETCH + 5, false),
-            wandering(2 * STRETCH, true),
-            wandering(1, false),
-            wandering(0, false),
-            wandering(0, true),
-        ];
-        let together = Part::lines(lines.clone());
-        assert_eq!(together.len(), lines.len());
-        for ((points, closed), part) in lines.into_iter().zip(together) {
-            let alone = Part::line(points, closed);
-            assert_eq!(part.data, alone.data);
-            assert_eq!(part.points, alone.points);
-            assert_eq!(part.closed, alone.closed);
-            assert_eq!(part.style, alone.style);
-            // An empty part's box is the same nothing in both.
-            assert_eq!((part.low, part.high), (alone.low, alone.high));
-        }
-    }
-
     #[test]
     fn an_empty_group_is_nothing_and_a_part_knows_its_box() {
         assert!(Group::clipped(Vec::new()).is_none());
@@ -378,7 +312,7 @@ mod tests {
             (part.low, part.high),
             (Point::new(1.0, -2.0), Point::new(4.0, 5.0))
         );
-        assert_eq!(part.data, "M1.00,5.00 L4.00,-2.00 L2.00,3.00");
+        assert_eq!(part.data(), "M1.00,5.00 L4.00,-2.00 L2.00,3.00");
         let mut sheet = Sheet::default();
         sheet.add(None);
         assert!(sheet.map.is_empty() && !sheet.uses_clip());
@@ -403,7 +337,7 @@ mod tests {
         let Shape::Path(path) = shape else {
             unreachable!()
         };
-        let data: Vec<&str> = path.parts.iter().map(|part| part.data.as_str()).collect();
+        let data: Vec<String> = path.parts.iter().map(Part::data).collect();
         assert_eq!(
             path.written(&data),
             "<path d=\"M0.00,0.00 L1.00,0.00 M2.00,0.00 L3.00,0.00\" fill=\"none\"/>\n"

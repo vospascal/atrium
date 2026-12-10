@@ -23,31 +23,19 @@ fn push_number(text: &mut String, value: f64) {
 /// Path data for a line of points, closed with `Z` when it is a ring.
 pub(super) fn path_data(points: &[Point], closed: bool) -> String {
     let mut data = String::new();
-    push_points(&mut data, points, true);
-    end_path(&mut data, closed);
-    data
-}
-
-/// A stretch of a line's points as path data at the end of `data`, a space after each: the
-/// stretch that is `first` starts the line. A line's stretches one after the other, and then
-/// `end_path`, are the line's `path_data`.
-pub(super) fn push_points(data: &mut String, points: &[Point], first: bool) {
     for (index, point) in points.iter().enumerate() {
-        data.push(if first && index == 0 { 'M' } else { 'L' });
-        push_number(data, point.x);
+        data.push(if index == 0 { 'M' } else { 'L' });
+        push_number(&mut data, point.x);
         data.push(',');
-        push_number(data, point.y);
+        push_number(&mut data, point.y);
         data.push(' ');
     }
-}
-
-/// Ends the path data of a line whose points `push_points` wrote: `Z` for a ring.
-pub(super) fn end_path(data: &mut String, closed: bool) {
     if closed {
         data.push('Z');
     } else {
         data.pop();
     }
+    data
 }
 
 /// Path data for a closed polygon in relative moves, `h` and `v` along an axis,
