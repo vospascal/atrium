@@ -754,6 +754,102 @@ mod tests {
             assert_eq!(still, after, "nothing was changed, the clock included");
         }
 
+        /// **The wave's phase has no jump anywhere on the start map's west coast** (the check of the class: the
+        /// surf's rows were cut at the edges of a chunk and at the creases of the coast). In the phase view each grey
+        /// pixel is the fraction of the wave's cycle; between two neighbouring pixels it changes by the number of cycles
+        /// in a pixel (`0.4 m` of a wave `3` m long or longer is at most a fifth of a cycle, 0.35 for the worst), counted round the whole
+        /// cycle, so a crest's fall from white to black is no jump but a step to another place in the cycle is (the pairs on the fall
+        /// itself are left out: the picture is the water's, resampled, and a pixel on the fall is a mix of its two sides). Every
+        /// pixel pair of two windows is walked, along the shore, across it and over the headland's crease.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn the_phase_of_the_surf_has_no_jump_along_the_shore_across_it_or_over_a_crease() {
+            if !crate::gpu::adapter_or_loud_skip() {
+                return;
+            }
+            const MOST_CYCLES_A_PIXEL: f64 = 0.2;
+            // a seam is a line of them (a chunk's edge across a window is hundreds of pixels). What is measured on the start
+            // map is 24 pixels of 0.2 to 0.31 in a patch 11 m by 3 m at the mouth of the creek (172 to 183 east, 322 south),
+            // where the creek's cut in the beach has a steep rim whose depth the rows follow: no seam, and left to be
+            // seen with the phase view
+            const MOST_PIXELS_OVER: usize = 40;
+            const NO_STEP_OVER: f64 = 0.35;
+            let mut world = world();
+            let mut walked = 0usize;
+            let mut jumps = 0usize;
+            let mut worst = (0.0f64, (0.0f64, 0.0f64, 0.0f64));
+            // two windows of 360 m, the straight coast and the creek's mouth with the headland
+            for north in [-150.0, -330.0] {
+                world
+                    .set_camera(CameraView {
+                        east: 130.0,
+                        north,
+                        metres_across: 360.0,
+                        tilt_degrees: 0.0,
+                        turn_degrees: 0.0,
+                    })
+                    .unwrap();
+                let phase = seen(&mut world, DebugView::Phase);
+                let (width, height) = (phase.image.width, phase.image.height);
+                let grey = |x: u32, y: u32| -> Option<f64> {
+                    let first = ((y * width + x) * 4) as usize;
+                    let [red, green, blue] = [
+                        phase.image.pixels[first],
+                        phase.image.pixels[first + 1],
+                        phase.image.pixels[first + 2],
+                    ];
+                    (red.abs_diff(green) <= 2 && green.abs_diff(blue) <= 2)
+                        .then(|| f64::from(green) / 255.0)
+                };
+                // a pixel that is phase and has phase all round it: the edge of the sea (the shore, a join with a
+                // lake, the floor where the rows give way) is not the phase's to judge, and an edge pixel is a mix
+                let inside = |x: u32, y: u32| -> Option<f64> {
+                    for around_y in y - 1..=y + 1 {
+                        for around_x in x - 1..=x + 1 {
+                            grey(around_x, around_y)?;
+                        }
+                    }
+                    grey(x, y)
+                };
+                // not the last 40 m before the map's edge, where the water ends at the hexagons' notches
+                // (west of 40 m east, north of 60 m south of the map's north end)
+                let left = (phase.camera.project(40.0, north).unwrap().x as u32).max(1);
+                let top = (phase.camera.project(130.0, -60.0).unwrap().y.max(0.0) as u32).max(1);
+                for y in top..height - 2 {
+                    for x in left..width - 2 {
+                        let Some(here) = inside(x, y) else { continue };
+                        for (next_x, next_y) in [(x + 1, y), (x, y + 1)] {
+                            let Some(there) = inside(next_x, next_y) else {
+                                continue;
+                            };
+                            // a crest's fall is drawn from the water's picture resampled, so a pixel on it is a mix of the
+                            // two sides: leave the pairs that have one near the fall
+                            let near_fall = |phase: f64| !(0.15..=0.85).contains(&phase);
+                            if near_fall(here) || near_fall(there) {
+                                continue;
+                            }
+                            let change = there - here;
+                            let step = (change - change.round()).abs();
+                            walked += 1;
+                            if step > MOST_CYCLES_A_PIXEL {
+                                jumps += 1;
+                            }
+                            if step > worst.0 {
+                                worst = (step, (north, f64::from(x), f64::from(y)));
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(walked > 100_000, "only {walked} pixel pairs are phase");
+            assert!(
+                jumps <= MOST_PIXELS_OVER && worst.0 < NO_STEP_OVER,
+                "{jumps} jumps of more than {MOST_CYCLES_A_PIXEL} of a cycle between pixels, the worst {:.2} at (window north, x, y) {:?}",
+                worst.0,
+                worst.1
+            );
+        }
+
         /// The look with nothing laid over the water's colour: no marks, no gusts, no foam, no swell tones and no
         /// shading by depth (a bed that is shallower at a mouth is the generator's and shows as shallows, which is
         /// the depth's), so that what is left along a line is the base colour, the thing the blend of a join is for.

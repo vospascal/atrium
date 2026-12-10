@@ -6,6 +6,7 @@
 use atrium_tiles::WaterKind;
 
 use crate::water_field::GridWater;
+use crate::waves::{Beach, GENERATORS_BEACH};
 
 /// How steep the banks of a channel, a pond or a canal go down: a metre of depth in this many
 /// metres of ground. The generator's rivers go from the shore to their full depth in about five metres.
@@ -15,13 +16,9 @@ const BANK_RUN_PER_METRE_OF_DEPTH: f64 = 5.0;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
     /// A beach facing west: sea to the west of `shore` (metres east), deepening from 0 at the
-    /// shore at 1 in `slope` until `floor` metres deep; the land to the east rises 1 in `land`.
-    Beach {
-        slope: f64,
-        floor: f64,
-        shore: f64,
-        land: f64,
-    },
+    /// shore along `bed` (by default the generator's: 1 in 50 to 1.5 m, 1 in 100 to 2.5 m); the land to
+    /// the east rises 1 in `land`.
+    Beach { bed: Beach, shore: f64, land: f64 },
     /// A straight channel along east-west with its middle line at `centre` metres north, `width` across,
     /// `depth` in the middle, and a current of `speed` m/s (east is positive).
     Channel {
@@ -47,8 +44,7 @@ pub enum Shape {
         depth: f64,
         speed: f64,
         centre: f64,
-        slope: f64,
-        floor: f64,
+        bed: Beach,
         shore: f64,
         land: f64,
     },
@@ -75,6 +71,21 @@ fn numbers(words: &[&str], allowed: &[&str]) -> Result<Vec<(String, String)>, St
 struct Numbers(Vec<(String, String)>);
 
 impl Numbers {
+    /// The bed these words say: `slope` and `outer` as 1 in that many, `knee` and `floor` in metres of
+    /// depth, each the generator's where it is not said. A knee at or past the floor makes one slope.
+    fn bed(&self) -> Result<Beach, String> {
+        let floor = self.positive("floor", Some(GENERATORS_BEACH.floor))?;
+        let knee = self.positive("knee", Some(GENERATORS_BEACH.knee.min(floor)))?;
+        let slope = self.positive("slope", Some(1.0 / GENERATORS_BEACH.slope))?;
+        let outer = self.positive("outer", Some(1.0 / GENERATORS_BEACH.outer_slope))?;
+        Ok(Beach {
+            slope: 1.0 / slope,
+            knee: knee.min(floor),
+            outer_slope: 1.0 / outer,
+            floor,
+        })
+    }
+
     fn number(&self, key: &str, default: Option<f64>) -> Result<f64, String> {
         match self.0.iter().find(|(name, _)| name == key) {
             Some((_, value)) => value
@@ -113,16 +124,19 @@ impl Numbers {
 }
 
 impl Shape {
-    /// A shape from the words of its line: `beach slope=50 floor=6`.
+    /// A shape from the words of its line: `beach shore=0 land=20`, or `beach slope=50 knee=6 floor=6` for a
+    /// bed of one slope.
     pub fn parse(line: &str) -> Result<Shape, String> {
         let words: Vec<&str> = line.split_whitespace().collect();
         let (name, rest) = words.split_first().ok_or("a shape has a name")?;
         match *name {
             "beach" => {
-                let n = Numbers(numbers(rest, &["slope", "floor", "shore", "land"])?);
+                let n = Numbers(numbers(
+                    rest,
+                    &["slope", "knee", "outer", "floor", "shore", "land"],
+                )?);
                 Ok(Shape::Beach {
-                    slope: n.positive("slope", None)?,
-                    floor: n.positive("floor", None)?,
+                    bed: n.bed()?,
                     shore: n.number("shore", Some(0.0))?,
                     land: n.positive("land", Some(20.0))?,
                 })
@@ -157,7 +171,8 @@ impl Shape {
                 let n = Numbers(numbers(
                     rest,
                     &[
-                        "width", "depth", "speed", "centre", "slope", "floor", "shore", "land",
+                        "width", "depth", "speed", "centre", "slope", "knee", "outer", "floor",
+                        "shore", "land",
                     ],
                 )?);
                 Ok(Shape::Mouth {
@@ -165,8 +180,7 @@ impl Shape {
                     depth: n.positive("depth", None)?,
                     speed: n.number("speed", None)?,
                     centre: n.number("centre", Some(0.0))?,
-                    slope: n.positive("slope", None)?,
-                    floor: n.positive("floor", None)?,
+                    bed: n.bed()?,
                     shore: n.number("shore", Some(0.0))?,
                     land: n.positive("land", Some(20.0))?,
                 })
@@ -180,16 +194,13 @@ impl Shape {
     /// The water at a point of the world, `east` and `north` in metres, or `None` where there is none.
     pub fn water(&self, east: f64, north: f64) -> Option<GridWater> {
         match *self {
-            Shape::Beach {
-                slope,
-                floor,
-                shore,
-                ..
-            } => beach_depth(east, slope, floor, shore).map(|depth| GridWater {
-                kind: WaterKind::Sea,
-                depth: depth as f32,
-                flow: [0.0; 2],
-            }),
+            Shape::Beach { bed, shore, .. } => {
+                beach_depth(east, bed, shore).map(|depth| GridWater {
+                    kind: WaterKind::Sea,
+                    depth: depth as f32,
+                    flow: [0.0; 2],
+                })
+            }
             Shape::Channel {
                 width,
                 depth,
@@ -220,8 +231,7 @@ impl Shape {
                 depth,
                 speed,
                 centre,
-                slope,
-                floor,
+                bed,
                 shore,
                 ..
             } => {
@@ -234,8 +244,8 @@ impl Shape {
                     })
                 } else {
                     // the sea: the beach, with the river's cut in it as deep as the river
-                    let beach = beach_depth(east, slope, floor, shore);
-                    let cut = river.map(|river| river.min(floor));
+                    let beach = beach_depth(east, bed, shore);
+                    let cut = river.map(|river| river.min(bed.floor));
                     match (beach, cut) {
                         (None, None) => None,
                         (beach, cut) => Some(GridWater {
@@ -266,9 +276,9 @@ impl Shape {
     }
 }
 
-/// The depth of a plane beach at `east`, or `None` on the land: 0 at the shore.
-fn beach_depth(east: f64, slope: f64, floor: f64, shore: f64) -> Option<f64> {
-    (east < shore).then(|| ((shore - east) / slope).min(floor))
+/// The depth of a beach at `east`, or `None` on the land: 0 at the shore.
+fn beach_depth(east: f64, bed: Beach, shore: f64) -> Option<f64> {
+    (east < shore).then(|| bed.depth(shore - east))
 }
 
 /// The depth over a bank that is `inside` metres from the edge of the water (negative: on the
@@ -286,13 +296,13 @@ fn channel_depth(north: f64, width: f64, depth: f64, centre: f64) -> Option<f64>
 mod tests {
     use super::*;
 
-    fn beach(slope: f64, floor: f64) -> Shape {
-        Shape::parse(&format!("beach slope={slope} floor={floor}")).unwrap()
+    fn one_slope_beach(slope: f64, floor: f64) -> Shape {
+        Shape::parse(&format!("beach slope={slope} knee={floor} floor={floor}")).unwrap()
     }
 
     #[test]
     fn a_beach_deepens_one_metre_in_slope_metres_to_its_floor_and_rises_behind_the_shore() {
-        let shape = beach(50.0, 6.0);
+        let shape = one_slope_beach(50.0, 6.0);
         let depth = |east: f64| shape.water(east, 0.0).map(|water| water.depth);
         assert_eq!(depth(0.0), None, "the shore is where the water is not");
         assert!((depth(-0.5).unwrap() - 0.01).abs() < 1e-6);
@@ -304,6 +314,26 @@ mod tests {
         assert_eq!(shape.water(10.0, 0.0), None);
         assert_eq!(shape.ground(-10.0, 0.0), 0.0);
         assert!((shape.ground(40.0, 0.0) - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_beach_with_no_numbers_is_the_generators_bed_with_its_two_slopes() {
+        let shape = Shape::parse("beach").unwrap();
+        let depth = |east: f64| shape.water(east, 0.0).map(|water| water.depth);
+        assert!(
+            (depth(-50.0).unwrap() - 1.0).abs() < 1e-6,
+            "1 in 50 on the face"
+        );
+        assert!(
+            (depth(-75.0).unwrap() - 1.5).abs() < 1e-6,
+            "the knee, 75 m out"
+        );
+        assert!(
+            (depth(-125.0).unwrap() - 2.0).abs() < 1e-6,
+            "1 in 100 beyond it"
+        );
+        assert_eq!(depth(-175.0), Some(2.5));
+        assert_eq!(depth(-1000.0), Some(2.5), "and the floor from there");
     }
 
     #[test]
@@ -340,7 +370,8 @@ mod tests {
     #[test]
     fn a_mouth_is_a_lake_with_a_current_in_the_east_and_the_sea_with_the_rivers_cut_in_the_west() {
         let shape =
-            Shape::parse("mouth width=60 depth=1.5 speed=-0.5 slope=50 floor=6 shore=0").unwrap();
+            Shape::parse("mouth width=60 depth=1.5 speed=-0.5 slope=50 knee=6 floor=6 shore=0")
+                .unwrap();
         let river = shape.water(40.0, 0.0).unwrap();
         assert_eq!(river.kind, WaterKind::Lake);
         assert_eq!(river.flow, [-0.5, 0.0]);
@@ -359,7 +390,6 @@ mod tests {
 
     #[test]
     fn a_shape_says_what_is_wrong_with_its_line() {
-        assert!(Shape::parse("beach floor=6").unwrap_err().contains("slope"));
         assert!(Shape::parse("beach slope=50 floor=6 depth=3")
             .unwrap_err()
             .contains("not a number of this shape"));
@@ -382,7 +412,7 @@ mod tests {
 
     #[test]
     fn only_a_beach_and_a_mouth_are_sandy() {
-        assert!(beach(50.0, 6.0).sandy());
+        assert!(one_slope_beach(50.0, 6.0).sandy());
         assert!(!Shape::parse("pond radius=3 depth=1").unwrap().sandy());
     }
 }

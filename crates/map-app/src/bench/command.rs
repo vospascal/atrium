@@ -13,7 +13,7 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    its label and its sketch, as one picture or a few
                                                    (out-1.png ...); prints what each took
   atrium-map --bench-picture <scenario> <out.png> [--time <s>] [--size <w>x<h>] [--wind <speed>,<from>]
-                                                   [--debug depth|flow|kind|sea|wetness|filled]
+                                                   [--debug depth|flow|kind|sea|wetness|filled|shoreward|slope|phase|near]
                                                    one scenario as a picture of any size
   atrium-map --bench-check [<scenario>...]         draws each scenario at each of its times and compares it
                                                    with its approved picture; fails if one differs

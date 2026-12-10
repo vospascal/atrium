@@ -38,8 +38,6 @@ pub fn constants() -> String {
     constant("WAVES_IN_A_STORM", waves::WAVES_IN_A_STORM);
     // how far into each water the mouth's blend of the two reaches (the sea share's width is twice this)
     constant("MOUTH_BLEND", crate::water_field::MOUTH_BLEND_METRES as f64);
-    // the steepest beach the app makes: the generator's
-    constant("STEEPEST_BEACH", waves::BED_SLOPE);
     constant("BREAKER_INDEX", waves::BREAKER_INDEX);
     constant("FOAM_LIFETIME", waves::FOAM_LIFETIME_SECONDS);
     constant("RIPPLE_REACH", waves::RIPPLE_REACH_METRES);
@@ -193,7 +191,7 @@ mod tests {
         let last = TABLE_STEPS;
         assert_eq!(
             words[2 + last / 4][last % 4],
-            waves::travel_time_per_slope(waves::TABLE_DEPTH_METRES, sea.period) as f32
+            waves::GENERATORS_BEACH.travel_time(waves::TABLE_DEPTH_METRES, sea.period) as f32
         );
         // the ripple table's first entry is a metre's fetch and its last the reach's
         let ripples = 2 + 3 * TABLE_VECS;

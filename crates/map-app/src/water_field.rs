@@ -703,12 +703,13 @@ mod tests {
     }
 
     /// The numbers the swell's physics is made from are the generator's: its sea is 2.5 m
-    /// deep at the most, and rises to the shore at one slope everywhere (`waves.rs`).
+    /// deep at the most, and rises to the shore at 1 in 50 down to 1.5 m and 1 in 100 from there (`waves.rs`).
     #[test]
     fn the_seas_floor_and_slope_are_what_the_waves_are_made_from() {
         let pieces = large_pieces();
         let mut deepest = 0.0f32;
-        let mut slopes = Vec::new();
+        let mut face_slopes = Vec::new();
+        let mut outer_slopes = Vec::new();
         for (piece, _) in pieces.fingerprints() {
             let Some(water) = pieces.water(piece) else {
                 continue;
@@ -722,10 +723,14 @@ mod tests {
                     }
                     let depth = water.depth(column, row);
                     deepest = deepest.max(depth);
-                    // a step on the slope: between the floor and the shore, and not the last metre
+                    // a step on the face (not the last metres, not the knee) or on the outer slope (not the floor)
                     if let Some(before) = previous {
-                        if before > 0.2 && before < 2.4 && depth > 0.2 && depth < 2.4 {
-                            slopes.push((before - depth).abs());
+                        let step = (before - depth).abs();
+                        if before > 0.2 && before < 1.4 && depth > 0.2 && depth < 1.4 {
+                            face_slopes.push(step);
+                        }
+                        if before > 1.6 && before < 2.4 && depth > 1.6 && depth < 2.4 {
+                            outer_slopes.push(step);
                         }
                     }
                     previous = Some(depth);
@@ -736,16 +741,21 @@ mod tests {
             (f64::from(deepest) - waves::SEA_FLOOR_METRES).abs() < 1e-3,
             "{deepest}"
         );
-        assert!(slopes.len() > 200, "{}", slopes.len());
+        assert!(face_slopes.len() > 200 && outer_slopes.len() > 100);
         // along a row the depth changes by the slope a metre, but a beach that runs diagonally
         // changes by less in a column: the largest steps are the straight beaches
-        slopes.sort_by(f32::total_cmp);
-        let steepest = f64::from(slopes[slopes.len() * 9 / 10]);
-        assert!(
-            (steepest - waves::BED_SLOPE).abs() < 0.004,
-            "{steepest} against {}",
-            waves::BED_SLOPE
-        );
+        for (name, mut slopes, expected) in [
+            ("the face", face_slopes, waves::BED_SLOPE),
+            ("the outer slope", outer_slopes, waves::OUTER_BED_SLOPE),
+        ] {
+            slopes.sort_by(f32::total_cmp);
+            let steepest = f64::from(slopes[slopes.len() * 9 / 10]);
+            assert!(
+                (steepest - expected).abs() < 0.003,
+                "{name}: {steepest} against {expected}"
+            );
+        }
+        assert_eq!(waves::BED_KNEE_METRES, 1.5);
     }
 
     #[test]

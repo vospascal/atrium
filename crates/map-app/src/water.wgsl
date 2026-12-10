@@ -48,16 +48,13 @@ const TAU: f32 = 6.28318530718;
 // uniform read through `look_<key>()`, whose functions are written in front of this file. What stays a constant
 // below is physics, a size of the data, or a geometry of the shader that is not a taste.
 
-// the slope of a bed from which it is a beach: 1 in 125 (a flatter one is a floor), the least slope a wave's
-// phase is made with, and the full beach from twice that
-const BEACH_FROM: f32 = 0.008;
-// how far towards the shore the bed's slope is taken over for a wave's phase, and the least of that there has to be
-const BED_REACH: f32 = 120.0;
-const BED_REACH_LEAST: f32 = 6.0;
-// a bar between waters is as deep as this to the waves that reach it, and the share of what
-// would break on it that does not
-const MOUTH_DEPTH: f32 = 0.5;
-const MOUTH_BREAKING_LOST: f32 = 0.8;
+// the slope of a bed from which it is a beach: 1 in 330 (a flatter one is a floor), and the full beach from twice
+// that. The generator's outer stretch is 1 in 100, so it is a beach; the depth says where the floor begins
+const BEACH_FROM: f32 = 0.003;
+// the slope from which a bed is a bank (the cut of a creek in the sea, 1 in 5), not a beach: the phase is made from
+// the depth with a beach's slope, and over a bank ten times as steep it would crowd its rows ten times as close.
+// The generator's beach is at most 1 in 50 (0.02); this is from 1 in 20 and a bank in full from 1 in 10
+const BANK_FROM: f32 = 0.05;
 
 struct GroundFragment {
     @builtin(position) clip: vec4<f32>,
@@ -262,9 +259,10 @@ fn data_uv(uv: vec2<f32>) -> vec2<f32> {
 // How the depth changes to the east and to the north, per metre, over a few metres: where the
 // shore is, from the water's own depth. At the chunk's edge the two samples are moved inwards, so that
 // the slope is one-sided there and not halved by the field's last texel going on: a wave's phase
-// is made from the slope, and a seam of it every 128 m would show.
+// is made from the slope, and a seam of it every 128 m would show. It gives the shoreward direction and whether the
+// bed slopes at all; the phase is made from the depth.
 fn depth_slope(uv_data: vec2<f32>) -> vec2<f32> {
-    let metres = 3.0;
+    let metres = 6.0;
     let step_uv = metres / f32(DATA_ACROSS);
     let lowest = 0.5 / f32(DATA_ACROSS);
     let highest = 1.0 - lowest;
@@ -274,6 +272,29 @@ fn depth_slope(uv_data: vec2<f32>) -> vec2<f32> {
     let east = field_at(vec2<f32>(high.x, uv_data.y)).x - field_at(vec2<f32>(low.x, uv_data.y)).x;
     let south = field_at(vec2<f32>(uv_data.x, high.y)).x - field_at(vec2<f32>(uv_data.x, low.y)).x;
     return vec2<f32>(east / apart.x, -south / apart.y);
+}
+
+// The depth with the creases rounded: the mean over a ring a few metres round the point (`look_surf_smooth`). Where two
+// coasts meet the depth has a crease (the nearest shore changes), which in the depth of a wave's phase would be a sharp
+// chevron in every row of the surf; over a few metres it is a rounded corner. A straight slope is the same
+// mean as the depth itself, and it is the same for every chunk: it reads the field only.
+fn smoothed_depth(uv_data: vec2<f32>) -> f32 {
+    let lowest = vec2<f32>(0.5 / f32(DATA_ACROSS));
+    let highest = vec2<f32>(1.0 - 0.5 / f32(DATA_ACROSS));
+    // the ring shrinks to nothing at the chunk's edge: past it the field is the next chunk's, and a ring cut off by
+    // the edge on one side and whole on the other would be a different mean on the two sides of the border, a seam
+    let inside = min(min(uv_data - lowest, highest - uv_data).x, min(uv_data - lowest, highest - uv_data).y);
+    let reach = min(look_surf_smooth() / f32(DATA_ACROSS), inside);
+    let centre = field_at(uv_data).x;
+    var sum = centre * 2.0;
+    for (var tap = 0; tap < 8; tap = tap + 1) {
+        let angle = f32(tap) * TAU / 8.0;
+        let there = field_at(uv_data + vec2<f32>(cos(angle), sin(angle)) * reach);
+        // no water at all where the centre is deep is the edge of the map (a shore is never that steep: 1 in 16 over
+        // these metres), not a shallow: it counts as the centre's depth, or the rows would break along the map's edge
+        sum = sum + select(there.x, centre, there.w < 0.5 && centre > 0.5);
+    }
+    return sum / 10.0;
 }
 
 // How far the water goes from here towards where the wind comes from, in metres, before a bank:
@@ -322,50 +343,81 @@ fn relative_height(uniform: f32) -> f32 {
 
 // How high this crest is here relative to the significant height. A crest is a few directions' waves
 // added, so its height is alike over a stretch of it (`world.sea.z` metres, `waves::crest_stretch`)
-// and then another: a draw for each stretch of each crest, the stretches placed differently for each
-// crest, and the heights blended over the stretches' edges so that a crest does not step. It is a
-// function of the crest's number and of where along the crest the point is, which is the world's
-// metres: it repeats, and nothing pops as a crest goes in.
-fn crest_height(crest_number: i32, along: f32) -> f32 {
+// and then another: a draw for each patch of each crest, the patches placed differently for each
+// crest, and the heights blended over the patches' edges so that a crest does not step. It is a function of the
+// crest's number and of the point (the world's metres) and of nothing found on the way (not the way to the shore,
+// which jumps where two coasts meet): the patches are a lattice of the world's, so a crest that bends keeps its
+// heights, and nothing pops as a crest goes in.
+fn crest_height(crest_number: i32, point: vec2<f32>) -> f32 {
     let stretch = max(world.sea.z, 1.0);
-    let shift = hash4(vec2<i32>(crest_number, 7), 301u).x;
-    let place = along / stretch + shift;
+    let shift = hash4(vec2<i32>(crest_number, 7), 301u).xy * 64.0;
+    let place = point / stretch + shift;
     let cell = floor(place);
-    let first = relative_height(hash4(vec2<i32>(i32(cell), crest_number), 311u).x);
-    let second = relative_height(hash4(vec2<i32>(i32(cell) + 1, crest_number), 311u).x);
-    return mix(first, second, smoothstep(0.3, 0.7, place - cell));
+    let blend = smoothstep(vec2<f32>(0.3), vec2<f32>(0.7), place - cell);
+    let corner = vec2<i32>(cell);
+    let salt = 311u + pcg(bitcast<u32>(crest_number));
+    let first = relative_height(hash4(corner, salt).x);
+    let second = relative_height(hash4(corner + vec2<i32>(1, 0), salt).x);
+    let third = relative_height(hash4(corner + vec2<i32>(0, 1), salt).x);
+    let fourth = relative_height(hash4(corner + vec2<i32>(1, 1), salt).x);
+    return mix(mix(first, second, blend.x), mix(third, fourth, blend.x), blend.y);
 }
 
 // The heights of the crest this point is behind (the first) and of the wave there, which goes from
 // that crest's to the next one's as the phase goes from one whole number to the next, so that a tone made
 // of it has no step at a crest or a trough (the second). The foam is the first's: a bore's front is sharp.
-fn heights_at(phase: f32, along: f32) -> vec2<f32> {
+fn heights_at(phase: f32, point: vec2<f32>) -> vec2<f32> {
     let number = i32(floor(phase));
-    let this_crest = crest_height(number, along);
-    let next_crest = crest_height(number + 1, along);
+    let this_crest = crest_height(number, point);
+    let next_crest = crest_height(number + 1, point);
     return vec2<f32>(this_crest, mix(this_crest, next_crest, smoothstep(0.0, 1.0, fract(phase))));
 }
 
+// How much of the sea here is a beach (rows of waves made from the bed's depth) and how much a floor (a plane
+// wave). A beach is where the bed slopes, and slopes down to the floor of the sea and no deeper: **it is the
+// depth and the local slope that say so (a bed too steep for a beach is a bank, `BANK_FROM`) and nothing found by marching**, so that it cannot differ between
+// the two sides of a chunk's edge or of a crease.
+fn near_share(steepness: f32, depth: f32) -> f32 {
+    return smoothstep(BEACH_FROM, 2.0 * BEACH_FROM, steepness)
+        * (1.0 - smoothstep(BANK_FROM, 2.0 * BANK_FROM, steepness))
+        * (1.0 - smoothstep(SEA_FLOOR - look_surf_floor_blend(), SEA_FLOOR, depth));
+}
+
+// A crest is not a ruler line: where in its cycle the wave is, moved a little by a smooth noise of the world's metres,
+// a different one for each crest, so that a row of the surf is slightly wavy. The noise is of the point alone, so it
+// is as continuous as the phase is; `look_surf_wobble` is the most it moves a crest, in cycles.
+fn wobbled(phase: f32, point: vec2<f32>) -> f32 {
+    let crest = f32(i32(floor(phase)) % 97) * 0.618;
+    let noise = value_noise3(vec3<f32>(point / look_surf_wobble_size(), crest), 401u);
+    return phase + look_surf_wobble() * (noise - 0.5) * 2.0;
+}
+
+// Where in its cycle a wave of the surf is at `time`: the time it takes to get from the depth here to the shore
+// over the generator's bed (`Beach::travel_time`, a table of the depth alone), added to the time. It is a function
+// of the depth only, so it is as continuous as the depth is: the crests are the lines of equal depth, they follow
+// the shore's curve and go round a corner of the coast, and the rows are as close as the wave is slow.
+fn surf_phase(depth: f32, time: f32) -> f32 {
+    return (time + travel_time(min(depth, SEA_FLOOR))) / world.sea.y;
+}
+
 // The swell: its tone and its foam at a point of the sea `depth` metres deep. Where the bed slopes, a
-// wave's place in its cycle is where in the beach's travel time it is (the time to the shore up a
-// beach of slope 1 over the slope here): the crests lie along the lines of equal depth, closer together
+// wave's place in its cycle is `surf_phase`: the crests lie along the lines of equal depth, closer together
 // as the water shallows, and go shoreward. Each crest has its own height (`crest_height`) from the
 // sea's, the wave's way in from the wind and the shoaling; it breaks where that is as much as 78 per
 // cent of the depth under it, and **a broken wave stays broken to the shore**: a bore of foam whose height
 // is held at that 78 per cent of the depth, so every crest inside the surf zone carries foam, and
-// the number of lines is the zone's width over the wavelength there. Where the bed is flat, a plane
+// the number of lines is the zone's width over the wavelength there. Where the bed is flat (the floor), a plane
 // wave goes the wind's way over the depth it really has, and breaks too if it is too high for that
-// depth. No depth of the sea is a constant here but the tables' end.
+// depth. Between the two (the last `look_surf_floor_blend` metres of depth before the floor) the two are
+// laid over each other, each as much as it holds: the waves turn from the wind's way to the shore's through
+// that stretch by one train giving way to the other, which is an approximation of refraction (the rows of the
+// beach are the shore's way at once, there is no crest that bends smoothly from one to the other).
 fn swell(
     point: vec2<f32>,
-    depth_here: f32,
+    depth: f32,
     raw_depth: f32,
     shoreward: vec2<f32>,
     steepness: f32,
-    bed_slope: f32,
-    beach_share: f32,
-    has_shore: f32,
-    open: f32,
     time: f32,
     footprint: f32,
 ) -> vec2<f32> {
@@ -377,27 +429,19 @@ fn swell(
         return vec2<f32>(0.0);
     }
     let toward = world.wind.yz;
-    // a bar that has water behind it is not a beach: the waves reach it over a depth of no less than
-    // the bar's, and what breaks on it breaks little, and there is no beach for the last wave to run up
-    let depth = mix(depth_here, max(depth_here, MOUTH_DEPTH), open);
-    // a sloping bed is a beach to the depth the tables go to; a flat one is a floor
-    // a bar with water behind it is no beach, and its depth contours are no rows of waves
-    let near = smoothstep(BEACH_FROM, 2.0 * BEACH_FROM, steepness)
-        * (1.0 - smoothstep(TABLE_DEPTH - 1.5, TABLE_DEPTH, depth))
-        * beach_share
-        * (1.0 - open);
+    let has_shore = smoothstep(BEACH_FROM, 2.0 * BEACH_FROM, steepness);
+    let near = near_share(steepness, depth);
     let far = 1.0 - near;
     // the floor: a plane wave, as long and as high as it is over the depth the bed has
     if (far > 0.0) {
         // one wavelength for the plane wave whatever the depth under it (a phase made as x over a length that
         // changes with x would crowd the crests into swirls where the bed is uneven); the wave's height is the depth's
         let floor_length = wavelength_at(TABLE_DEPTH);
-        let far_phase = time / period - dot(point, toward) / floor_length;
-        let relative = heights_at(far_phase, dot(point, vec2<f32>(-toward.y, toward.x)));
+        let far_phase = wobbled(time / period - dot(point, toward) / floor_length, point);
+        let relative = heights_at(far_phase, point);
         let floor_height = height_deep * shoaling_at(depth) * relative.y;
         tone = tone + far * look_far_tone() * saturate(floor_height / look_full_tone_height()) * cos(TAU * far_phase);
-        let floor_broken = (1.0 - MOUTH_BREAKING_LOST * open)
-            * smoothstep(0.9, 1.05, height_deep * shoaling_at(depth) * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
+        let floor_broken = smoothstep(0.8, 1.2, height_deep * shoaling_at(depth) * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
         if (floor_broken > 0.0) {
             foam = far * floor_broken * crest_foam(point, far_phase, floor_length, footprint);
         }
@@ -405,26 +449,39 @@ fn swell(
     if (near > 0.0) {
         // how much of the wave's height gets in from the way it comes: sqrt(cos) of its angle to the shore's normal
         let incidence = mix(1.0, sqrt(saturate(dot(toward, shoreward))), has_shore);
-        let phase = (time + travel_time(depth) / max(bed_slope, BEACH_FROM)) / period;
-        let relative = heights_at(phase, dot(point, vec2<f32>(-shoreward.y, shoreward.x)));
+        let phase = wobbled(surf_phase(depth, time), point);
+        let relative = heights_at(phase, point);
         let grown = height_deep * incidence * shoaling_at(depth);
         let height = grown * relative.y;
         // the bore: a wave that has broken is held at the breaker index of the depth
         let held = min(height, BREAKER_INDEX * depth);
         let crest = 0.5 + 0.5 * cos(TAU * phase);
         tone = tone + near * look_near_tone() * saturate(held / look_full_tone_height()) * (smoothstep(0.45, 0.9, crest) - 0.35);
-        let broken = (1.0 - MOUTH_BREAKING_LOST * open)
-            * smoothstep(0.9, 1.05, grown * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
+        let broken = smoothstep(0.8, 1.2, grown * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
         let wave_length = wavelength_at(depth);
         foam = max(foam, near * broken * crest_foam(point, phase, wave_length, footprint));
         // the last metres, where the last wave runs up the beach, as high as the wave is
-        let swash = (1.0 - open) * (1.0 - smoothstep(0.03, 0.22, raw_depth)) * smoothstep(0.03, 0.2, height);
+        let swash = (1.0 - smoothstep(0.03, 0.22, raw_depth)) * smoothstep(0.03, 0.2, height);
         let behind = fract(phase) * wave_length;
         let lace_seen = 1.0 - smoothstep(0.4, 1.2, footprint);
         let wash = mix(0.5, value_noise3(vec3<f32>(point / 1.8, behind / 1.4), bitcast<u32>(i32(floor(phase))) + 17u), lace_seen);
         foam = max(foam, near * swash * smoothstep(0.35, 0.6, wash + 0.2 * swash) * 0.85);
     }
     return vec2<f32>(tone, foam);
+}
+
+// What the surf of a point is made from, found from the field: where the shore is (`shoreward`, a unit vector
+// east and north, from the bed's slope over a few metres) and how steep the bed is going there. The debug views
+// show each of them (`debug_colour`).
+struct Surf {
+    shoreward: vec2<f32>,
+    steepness: f32,
+}
+
+fn surf_inputs(uv_data: vec2<f32>) -> Surf {
+    let slope = depth_slope(uv_data);
+    let steepness = length(slope);
+    return Surf(-slope / max(steepness, 0.0001), steepness);
 }
 
 // The water: `water` is its colour from the picture, with the generator's tint.
@@ -469,43 +526,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
 
     var foam = 0.0;
     if (sea_share > 0.01) {
-        let slope = depth_slope(uv_data);
-        let steepness = length(slope);
-        let shoreward = -slope / max(steepness, 0.0001);
-        let has_shore = smoothstep(BEACH_FROM, 2.0 * BEACH_FROM, steepness);
-        // is the shore this slope goes to a beach or a bar with water behind it? Where the depth
-        // would be nothing, a few metres on, is there water or land?
-        let to_shore = raw_depth / max(steepness, 0.0001);
-        let beyond = uv_data + vec2<f32>(shoreward.x, -shoreward.y) * (min(to_shore, 120.0) + 3.0) / f32(DATA_ACROSS);
-        // the field only says what is past the shore where it reaches that far: a slope that takes the water
-        // out of the chunk before the shore is a beach as far as is known (the generator's 1 in 13 beach takes
-        // 33 m to the shore, a 1 in 50 one 120 m)
-        let known = f32(all(beyond >= vec2<f32>(0.5 / f32(DATA_ACROSS))) && all(beyond <= vec2<f32>(1.0 - 0.5 / f32(DATA_ACROSS))));
-        let open = known * has_shore * smoothstep(0.4, 0.9, min(field_at(beyond).w, 1.0));
-        // the slope the waves' phase is made with, and whether this is a beach at all: the mean slope between
-        // here and a point shoreward of it, most of the way to the shore (at most BED_REACH metres, and as far
-        // as the chunk goes). It is the mean and not the local slope because the depth is stored in half floats
-        // (4 mm at 6 m) and over a few metres its slope would jitter by a few per cent, which a dozen periods of
-        // phase would show as streaks; shoreward and not seaward, so that the corner where a beach meets a flat
-        // floor does not change it (a phase made with a slope that changes would crowd crests together there).
-        // The reach is a share of the way to the shore of the steepest beach there is (the shore is at least as far
-        // as that on any gentler one), and not of the local slope, which falls to nothing where a beach meets its floor.
-        // A bed that does not keep its slope up to the shore (a ramp between two deeps, a join of waters) is
-        // no beach, and its depth contours are no rows of waves. Short of the chunk's edge it is the local slope.
-        var bed_slope = steepness;
-        var beach_share = 1.0;
-        let reach_to = clamp(
-            uv_data + vec2<f32>(shoreward.x, -shoreward.y) * min(BED_REACH, 0.8 * raw_depth / STEEPEST_BEACH) / f32(DATA_ACROSS),
-            vec2<f32>(0.5 / f32(DATA_ACROSS)),
-            vec2<f32>(1.0 - 0.5 / f32(DATA_ACROSS)),
-        );
-        let reached = length((reach_to - uv_data) * f32(DATA_ACROSS));
-        if (reached >= BED_REACH_LEAST) {
-            let mean_slope = (raw_depth - field_at(reach_to).x) / reached;
-            bed_slope = max(mean_slope, BEACH_FROM);
-            beach_share = smoothstep(0.6, 0.85, mean_slope / max(steepness, 0.0001));
-        }
-        let moving = swell(point, depth, raw_depth, shoreward, steepness, bed_slope, beach_share, has_shore, open, time, footprint);
+        let surf = surf_inputs(uv_data);
+        let moving = swell(point, max(smoothed_depth(uv_data), look_depth_floor()), raw_depth, surf.shoreward, surf.steepness, time, footprint);
         colour = colour * (1.0 + sea_share * moving.x);
         foam = sea_share * moving.y;
     }
@@ -618,6 +640,39 @@ fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, cover: vec4<
                 colour = vec3<f32>(1.0, 0.5, 0.0);
             } else if (wet || painted) {
                 colour = vec3<f32>(0.7, 0.85, 1.0);
+            }
+        }
+        // 7, shoreward: the way to the shore as a hue (red east, green-yellow north, cyan west, violet south), full
+        // where the bed has a slope to say it, grey where it has none
+        case 7u: {
+            if (wet && field.w > 1.0) {
+                let surf = surf_inputs(data_uv(uv));
+                colour = mix(vec3<f32>(0.6), hue_colour(atan2(surf.shoreward.y, surf.shoreward.x)), smoothstep(BEACH_FROM, 2.0 * BEACH_FROM, surf.steepness));
+            }
+        }
+        // 8, slope: the local slope of the bed over a few metres, black for none to white at 1 in 20
+        case 8u: {
+            if (wet && field.w > 1.0) {
+                colour = vec3<f32>(saturate(surf_inputs(data_uv(uv)).steepness / 0.05));
+            }
+        }
+        // 9, phase: where in its cycle the wave is at time 0, as a ramp from black to white; the crest is where it falls
+        // back to black. Blue where the sea is a floor (the plane wave is not drawn here)
+        case 9u: {
+            if (wet && field.w > 1.0) {
+                let surf = surf_inputs(data_uv(uv));
+                let depth = max(smoothed_depth(data_uv(uv)), look_depth_floor());
+                // the floor (where the rows give way to the plane wave, over half), a bed steeper than 1 in 33 (a creek's cut, whose
+                // phase is crowded by the depth's steepness and is not a jump) and water that is mostly fresh are blue, so that every
+                // grey pixel is a phase that is mostly the sea's
+                colour = select(vec3<f32>(0.35, 0.45, 0.7), vec3<f32>(fract(surf_phase(depth, 0.0))), near_share(surf.steepness, depth) > 0.5 && field.w > 1.5 && surf.steepness < 0.03);
+            }
+        }
+        // 10, near: how much of the sea is a beach (white) and how much a floor (black)
+        case 10u: {
+            if (wet && field.w > 1.0) {
+                let surf = surf_inputs(data_uv(uv));
+                colour = vec3<f32>(near_share(surf.steepness, max(smoothed_depth(data_uv(uv)), look_depth_floor())));
             }
         }
         default: {}

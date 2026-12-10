@@ -31,33 +31,76 @@ pub const GRAVITY: f64 = 9.81;
 const SURFACE_TENSION: f64 = 0.0728;
 const WATER_DENSITY: f64 = 998.0;
 
-/// How deep the generator's sea is at its deepest, in metres: its bed is flat there. Measured on
-/// the start map of 30x26 at seed 1 (every sea sample of its 56 pieces, a test holds it): 2.50 m.
+/// How deep the generator's sea is at its deepest, in metres: its bed is flat there, 175 m from the
+/// shore (`atrium-tiles`, `kinds/sea.rs`). A test reads it back from the start map of 30x26 at seed 1.
 pub const SEA_FLOOR_METRES: f64 = 2.5;
 
-/// How steeply the generator's sea bed rises to the shore, in metres of depth per metre of
-/// ground. Measured on the start map of 30x26 at seed 1 along a row across the beach: the
-/// depth goes from 2.47 m to 0.02 m over 32 m, which is 0.0766, a slope of about 1 in 13. It is
-/// the same all along the beach (a test holds it).
-pub const BED_SLOPE: f64 = 0.0766;
+/// How steeply the generator's sea bed rises to the shore where it is steepest, in metres of depth
+/// per metre of ground: the beach face, 1 in 50 from the shore down to `BED_KNEE_METRES`. A test reads
+/// it back from the start map of 30x26 at seed 1.
+pub const BED_SLOPE: f64 = 0.02;
+
+/// Where the generator's bed turns gentler, in metres of depth (75 m from the shore), and how steep it
+/// is from there down to the floor: 1 in 100 (`atrium-tiles`, `kinds/sea.rs`). A test reads both back.
+pub const BED_KNEE_METRES: f64 = 1.5;
+pub const OUTER_BED_SLOPE: f64 = 0.01;
 
 /// How deep the tables of a wave go, in metres. Deeper than this a wave is in deep water for every
 /// sea the app makes but the fully developed gale (whose waves are higher than the depth they
 /// would break in anyway), and the tables' last entry is read.
 pub const TABLE_DEPTH_METRES: f64 = 12.0;
 
-/// A beach: how steeply its bed falls away from the shore (metres of depth per metre of ground)
-/// and how deep the water gets where the slope ends, in metres. The waves shoal and break on the
-/// slope and go on as a plane wave over a flat bed below it.
+/// A beach: how steeply its bed falls away from the shore (metres of depth per metre of ground) down
+/// to the depth `knee`, how steeply from there to the floor, and how deep the water gets where that
+/// slope ends, in metres. The waves shoal and break on the slopes and go on as a plane wave over a
+/// flat bed below them. A beach of one slope has its knee at its floor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Beach {
     pub slope: f64,
+    pub knee: f64,
+    pub outer_slope: f64,
     pub floor: f64,
 }
 
-/// The beach the generator makes: 1 in 13 to 2.5 m (`BED_SLOPE`, `SEA_FLOOR_METRES`).
+impl Beach {
+    /// How far from the shore the water is `depth` metres deep, in metres, along the beach.
+    pub fn distance(self, depth: f64) -> f64 {
+        let depth = depth.clamp(0.0, self.floor);
+        let face = depth.min(self.knee);
+        face / self.slope + (depth - face) / self.outer_slope
+    }
+
+    /// How deep the water is `distance` metres from the shore along the beach: the inverse of `distance`.
+    pub fn depth(self, distance: f64) -> f64 {
+        let distance = distance.max(0.0);
+        let on_face = distance * self.slope;
+        if on_face <= self.knee {
+            on_face
+        } else {
+            let past = distance - self.knee / self.slope;
+            (self.knee + past * self.outer_slope).min(self.floor)
+        }
+    }
+
+    /// How long a wave of `period` seconds takes to get from where the water is `depth` metres deep to the
+    /// shore, in seconds: the integral of dd over the speed and the slope. Water deeper than the floor is as
+    /// far as the floor (a flat bed has no way to the shore in it). The shader reads this as a table and
+    /// the phase of a wave of the beach is made from it, so it is **a function of the depth alone**: it
+    /// is continuous wherever the depth is, which a phase made from a slope found on the way is not.
+    pub fn travel_time(self, depth: f64, period: f64) -> f64 {
+        let depth = depth.clamp(0.0, self.floor);
+        let face = depth.min(self.knee);
+        let on_face = travel_time_per_slope(face, period);
+        on_face / self.slope + (travel_time_per_slope(depth, period) - on_face) / self.outer_slope
+    }
+}
+
+/// The beach the generator makes: 1 in 50 down to 1.5 m, 1 in 100 from there to the floor of 2.5 m, 175 m from
+/// the shore (`BED_SLOPE`, `BED_KNEE_METRES`, `OUTER_BED_SLOPE`, `SEA_FLOOR_METRES`).
 pub const GENERATORS_BEACH: Beach = Beach {
     slope: BED_SLOPE,
+    knee: BED_KNEE_METRES,
+    outer_slope: OUTER_BED_SLOPE,
     floor: SEA_FLOOR_METRES,
 };
 
@@ -253,7 +296,7 @@ pub fn breaking_depth(deep_height: f64, period: f64, incidence: f64, bed_floor: 
 /// How long a wave of `period` seconds takes to get from where the water is `depth` metres deep
 /// to the shore, in seconds, up a beach that rises with a slope of 1 (a metre of depth in a metre
 /// of ground): the integral of dd over the speed. On a beach of slope `m` it is this over `m`
-/// (`travel_time`), which is what turns a depth into where in its cycle a wave is.
+/// (`Beach::travel_time`), which is what turns a depth into where in its cycle a wave is.
 ///
 /// It is made by Simpson's rule in the variable u = sqrt(d / depth), in which the speed's own
 /// square root goes away: the integrand is smooth to the shore.
@@ -278,11 +321,6 @@ pub fn travel_time_per_slope(depth: f64, period: f64) -> f64 {
     sum * width / 3.0
 }
 
-/// The travel time to the shore up a beach of slope `slope`, in seconds.
-pub fn travel_time(depth: f64, period: f64, slope: f64) -> f64 {
-    travel_time_per_slope(depth, period) / slope
-}
-
 /// A table of something of a wave at `steps + 1` depths from the shore to `TABLE_DEPTH_METRES`,
 /// evenly spaced in sqrt(depth), for a shader to read by interpolation.
 fn depth_table(steps: usize, value: impl Fn(f64) -> f64) -> Vec<f64> {
@@ -294,10 +332,10 @@ fn depth_table(steps: usize, value: impl Fn(f64) -> f64) -> Vec<f64> {
         .collect()
 }
 
-/// The travel time of waves of `period` at the depths of the table, up a beach of slope 1: the
-/// shader divides by the slope it finds, so that any beach has its own crests' spacing.
+/// The travel time of waves of `period` at the depths of the table, up the generator's beach: the phase of a
+/// wave of the surf is made from it and the depth alone.
 pub fn travel_time_table(steps: usize, period: f64) -> Vec<f64> {
-    depth_table(steps, |depth| travel_time_per_slope(depth, period))
+    depth_table(steps, |depth| GENERATORS_BEACH.travel_time(depth, period))
 }
 
 /// The wavelength at the same depths.
@@ -320,13 +358,13 @@ pub fn shoaling_table(steps: usize, period: f64) -> Vec<f64> {
 /// crests break earlier and some later than that.
 pub fn surf_crests(deep_height: f64, period: f64, incidence: f64, beach: Beach) -> f64 {
     let depth = breaking_depth(deep_height, period, incidence, beach.floor);
-    travel_time(depth, period, beach.slope) / period
+    beach.travel_time(depth, period) / period
 }
 
 /// How far from the shore a wave breaks, in metres along the beach; a wave that breaks at the
 /// floor breaks at the floor's foot, and the flat bed beyond it is surf as well.
 pub fn breaking_distance(deep_height: f64, period: f64, incidence: f64, beach: Beach) -> f64 {
-    breaking_depth(deep_height, period, incidence, beach.floor) / beach.slope
+    beach.distance(breaking_depth(deep_height, period, incidence, beach.floor))
 }
 
 // --- a wind sea is not a regular train ---
@@ -765,28 +803,60 @@ mod tests {
         );
     }
 
+    /// A beach of one slope: its knee is its floor.
+    fn one_slope(slope: f64, floor: f64) -> Beach {
+        Beach {
+            slope,
+            knee: floor,
+            outer_slope: slope,
+            floor,
+        }
+    }
+
     #[test]
-    fn the_travel_time_to_the_shore_is_the_integral_of_one_over_the_speed() {
+    fn the_travel_time_to_the_shore_is_the_integral_of_one_over_the_speed_and_the_slope() {
         // in water so shallow that its speed is sqrt(g d), the time up a slope m is 2 sqrt(d / g) / m
         let depth = 0.04;
         let shallow = 2.0 * (depth / GRAVITY).sqrt() / BED_SLOPE;
+        let time = GENERATORS_BEACH.travel_time(depth, 5.0);
         assert!(
-            (travel_time(depth, 5.0, BED_SLOPE) / shallow - 1.0).abs() < 0.03,
-            "{} against {shallow}",
-            travel_time(depth, 5.0, BED_SLOPE)
+            (time / shallow - 1.0).abs() < 0.03,
+            "{time} against {shallow}"
         );
-        assert_eq!(travel_time(0.0, 5.0, BED_SLOPE), 0.0);
-        // it grows with the depth, and from the floor it is some 13 seconds for a 5 s wave
+        assert_eq!(GENERATORS_BEACH.travel_time(0.0, 5.0), 0.0);
+        // it grows with the depth up to the floor and no more: a flat bed has no way to the shore in it
         let mut last = 0.0;
         for step in 1..=25 {
-            let time = travel_time(f64::from(step) * 0.1, 5.0, BED_SLOPE);
+            let time = GENERATORS_BEACH.travel_time(f64::from(step) * 0.1, 5.0);
             assert!(time > last);
             last = time;
         }
-        assert!(last > 11.0 && last < 15.0, "{last}");
-        // a gentler beach takes the wave longer, in proportion: 1 in 50 is 3.8 times 1 in 13
-        let ratio = travel_time(2.0, 5.0, 0.02) / travel_time(2.0, 5.0, BED_SLOPE);
-        assert!((ratio - BED_SLOPE / 0.02).abs() < 1e-9, "{ratio}");
+        assert_eq!(GENERATORS_BEACH.travel_time(9.0, 5.0), last);
+        // from the generator's floor a 5 s wave takes about 62 s to the shore, in shallow water (c = sqrt(g d)):
+        // 2 sqrt(1.5 / g) / 0.02 = 39 s up the 75 m of the face and (2 sqrt(2.5 / g) - 2 sqrt(1.5 / g)) / 0.01 = 23 s
+        // up the 100 m beyond it
+        assert!(last > 58.0 && last < 66.0, "{last}");
+        // it is the sum of the two stretches: the face's own time and the outer stretch's, each by its slope
+        let at_knee = travel_time_per_slope(BED_KNEE_METRES, 5.0) / BED_SLOPE;
+        assert!((GENERATORS_BEACH.travel_time(BED_KNEE_METRES, 5.0) - at_knee).abs() < 1e-9);
+        let outer = (travel_time_per_slope(SEA_FLOOR_METRES, 5.0)
+            - travel_time_per_slope(BED_KNEE_METRES, 5.0))
+            / OUTER_BED_SLOPE;
+        assert!((last - at_knee - outer).abs() < 1e-9);
+        // a gentler beach takes the wave longer, in proportion: one slope of 1 in 100 takes twice 1 in 50
+        let ratio =
+            one_slope(0.01, 2.0).travel_time(2.0, 5.0) / one_slope(0.02, 2.0).travel_time(2.0, 5.0);
+        assert!((ratio - 2.0).abs() < 1e-9, "{ratio}");
+        // the distance to the shore is the profile's own: 75 m to 1.5 m, 175 m to 2.5 m, no farther below that
+        assert!((GENERATORS_BEACH.distance(1.5) - 75.0).abs() < 1e-9);
+        for metres in [0.0, 10.0, 75.0, 120.0, 175.0] {
+            assert!(
+                (GENERATORS_BEACH.distance(GENERATORS_BEACH.depth(metres)) - metres).abs() < 1e-9
+            );
+        }
+        assert_eq!(GENERATORS_BEACH.depth(1000.0), SEA_FLOOR_METRES);
+        assert!((GENERATORS_BEACH.distance(2.5) - 175.0).abs() < 1e-9);
+        assert_eq!(GENERATORS_BEACH.distance(7.0), 175.0);
     }
 
     #[test]
@@ -798,7 +868,8 @@ mod tests {
         for step in [1usize, 16, 33, 64] {
             let u = step as f64 / 64.0;
             assert!(
-                (table[step] - travel_time_per_slope(TABLE_DEPTH_METRES * u * u, period)).abs()
+                (table[step] - GENERATORS_BEACH.travel_time(TABLE_DEPTH_METRES * u * u, period))
+                    .abs()
                     < 1e-9
             );
         }
@@ -813,9 +884,12 @@ mod tests {
         assert_eq!(heights[0], heights[1]);
     }
 
-    /// The beach of the faked scenes: 1 in 50, to 6 m.
+    /// The textbook case the hand figures below are for: one slope of 1 in 50, to 6 m. (It is not the generator's
+    /// bed any more: that has two slopes, `GENERATORS_BEACH`.)
     const BEACH_1_IN_50: Beach = Beach {
         slope: 0.02,
+        knee: 6.0,
+        outer_slope: 0.02,
         floor: 6.0,
     };
 
@@ -829,27 +903,21 @@ mod tests {
     #[test]
     fn the_foam_lines_of_a_beach_for_each_wind_from_the_south_west() {
         let mut lines = vec![];
-        for speed in [0.0, 4.0, 6.0, 8.0, 12.0] {
-            let (sea, depth, crests) = crests_from_the_south_west(speed, BEACH_1_IN_50);
-            lines.push(format!(
-                "1 in 50 at {speed:>4} m/s: H {:.2} m, T {:.1} s, breaks in {:.2} m, {:.0} m out, {:.1} lines",
-                sea.height,
-                sea.period,
-                depth,
-                depth / 0.02,
-                crests
-            ));
-        }
-        for speed in [0.0, 4.0, 8.0] {
-            let (sea, depth, crests) = crests_from_the_south_west(speed, GENERATORS_BEACH);
-            lines.push(format!(
-                "1 in 13 at {speed:>4} m/s: H {:.2} m, T {:.1} s, breaks in {:.2} m, {:.1} m out, {:.1} lines",
-                sea.height,
-                sea.period,
-                depth,
-                depth / BED_SLOPE,
-                crests
-            ));
+        for (name, beach) in [
+            ("1 in 50 to 6 m", BEACH_1_IN_50),
+            ("the generator's", GENERATORS_BEACH),
+        ] {
+            for speed in [0.0, 4.0, 6.0, 8.0, 12.0] {
+                let (sea, depth, crests) = crests_from_the_south_west(speed, beach);
+                lines.push(format!(
+                    "{name} at {speed:>4} m/s: H {:.2} m, T {:.1} s, breaks in {:.2} m, {:.0} m out, {:.1} lines",
+                    sea.height,
+                    sea.period,
+                    depth,
+                    beach.distance(depth),
+                    crests
+                ));
+            }
         }
         println!("{}", lines.join("\n"));
 
@@ -871,7 +939,7 @@ mod tests {
         // 4 m/s: 0.38 m and 3.2 s break in 0.46 m, 23 m out; 2 sqrt(0.46 / g) / 0.02 = 22 s is 6.9 periods of 3.2 s.
         // The count hardly changes with the wind: the depth it breaks in grows as the height and the
         // height as the period squared, so the root of the depth grows as the period and the period cancels.
-        // The number of lines is a property of the beach's slope: about 0.35 / slope, 7 on 1 in 50 and 2 on 1 in 13.
+        // The number of lines is a property of the beach's slope: about 0.35 / slope, 7 on 1 in 50.
         let (sea, depth, crests) = crests_from_the_south_west(4.0, BEACH_1_IN_50);
         assert!((sea.height - 0.38).abs() < 0.02 && (sea.period - 3.2).abs() < 0.1);
         assert!(depth > 0.4 && depth < 0.7, "{depth}");
@@ -887,26 +955,48 @@ mod tests {
         assert!(sea.height > 2.5);
         // **nothing breaks in 6 m of water**: the wave of 12 m/s is a metre short of it
         assert!(depth > 3.0 && depth < 6.0, "{depth}");
-        // the generator's beach at 4 m/s: one or two crests, as the picture has had
-        let (_, _, crests) = crests_from_the_south_west(4.0, GENERATORS_BEACH);
-        assert!(crests > 1.0 && crests < 3.0, "{crests}");
-        // and the same sea on 1 in 50 has 1 in 13's crests times the ratio of the slopes
-        let steep = crests_from_the_south_west(4.0, GENERATORS_BEACH).2;
-        let gentle = crests_from_the_south_west(
-            4.0,
-            Beach {
-                slope: 0.02,
-                floor: SEA_FLOOR_METRES,
-            },
-        )
-        .2;
-        assert!((gentle / steep - BED_SLOPE / 0.02).abs() < 1e-9);
+
+        // THE GENERATOR'S BED has two slopes, so its number of lines is not 0.35 / slope for one slope. At 4 m/s
+        // the wave (0.38 m, 3.2 s) breaks in 0.46 m, on the face, 23 m out, and the face is all of its surf zone: the
+        // count is that of 1 in 50, 6.9 lines. The face is 1.5 m deep and 75 m wide.
+        let (_, depth, crests) = crests_from_the_south_west(4.0, GENERATORS_BEACH);
+        assert!(depth < BED_KNEE_METRES, "{depth}");
+        let one_slope = crests_from_the_south_west(4.0, BEACH_1_IN_50).2;
+        assert!(
+            (crests - one_slope).abs() < 1e-9,
+            "{crests} against {one_slope}"
+        );
+        // 8 m/s (1.81 m, 6.9 s) breaks in 2.18 m, beyond the knee, out on the 1 in 100 stretch: 75 + 68 = 143 m from the
+        // shore, and the surf zone is the face's 6.7 lines and what the 1 in 100 stretch adds: 8.0 lines (the one slope
+        // of 1 in 50 has 6.8). Its waves there are long, so the stretch adds only about one line for its 68 m.
+        let (_, depth, crests) = crests_from_the_south_west(8.0, GENERATORS_BEACH);
+        assert!(
+            depth > BED_KNEE_METRES && depth < SEA_FLOOR_METRES,
+            "{depth}"
+        );
+        assert!(
+            crests > one_slope_crests(8.0) + 0.5 && crests < 9.0,
+            "{crests}"
+        );
+        assert!((GENERATORS_BEACH.distance(depth) - 143.0).abs() < 2.0);
+        // 12 m/s (3.0 m, 8.2 s): the wave is higher than the floor allows and **the whole shelf breaks**, from the
+        // floor's foot 175 m out, and the count is 7.6 lines: no more than at 8 m/s, because the waves are 8 s ones
+        // and the outer stretch is the long part of them
+        let (sea, depth, crests) = crests_from_the_south_west(12.0, GENERATORS_BEACH);
+        assert!(sea.height > 2.5);
+        assert_eq!(depth, SEA_FLOOR_METRES);
+        assert!(crests > 7.0 && crests < 8.5, "{crests}");
         // a wind from the land has no waves to break at the shore at all
         let off = sea_state(8.0, sea_fetch(90.0));
         let away = towards(90.0);
         let none = refraction_factor(away[0] + away[1] * 0.0);
         assert_eq!(none, 0.0);
         assert!(off.height < 0.1, "{}", off.height);
+    }
+
+    /// The lines the one-slope beach of 1 in 50 has at `speed`, to compare with the generator's two slopes.
+    fn one_slope_crests(speed: f64) -> f64 {
+        crests_from_the_south_west(speed, BEACH_1_IN_50).2
     }
 
     #[test]

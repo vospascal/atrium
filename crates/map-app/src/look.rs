@@ -425,10 +425,14 @@ mod tests {
         assert!(Look::parse(&widened)
             .unwrap_err()
             .contains("out of its range 0 to 1"));
-        let crossed = with("foam_gone_by = 0.6", "foam_gone_by = 0.2");
+        let crossed = with("foam_gone_by = 0.24", "foam_gone_by = 0.1").replacen(
+            "foam_full_by = 0.07",
+            "foam_full_by = 0.3",
+            1,
+        );
         assert!(Look::parse(&crossed)
             .unwrap_err()
-            .contains("`foam_full_by` (0.3) has to be less than `foam_gone_by` (0.2)"));
+            .contains("`foam_full_by` (0.3) has to be less than `foam_gone_by` (0.1)"));
     }
 
     #[test]

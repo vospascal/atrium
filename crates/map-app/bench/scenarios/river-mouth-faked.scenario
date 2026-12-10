@@ -1,7 +1,7 @@
-shows:  A faked river mouth: a channel 40 m wide running east to west into a 1:50 beach to 6 m, wind against the current
+shows:  A faked river mouth: a channel 40 m wide running east to west into the generator's beach, wind against the current
 scene:  faked
 area:   -384,-128,128,128
-shape:  mouth width=40 depth=3 speed=-0.5 slope=50 floor=6
+shape:  mouth width=40 depth=3 speed=-0.5 shore=0
 camera: view=-30,0,260 tilt=50 turn=90
 wind:   4,225
 times:  0

@@ -31,3 +31,11 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-10 `canal-into-lake-tiles@0.png`: first picture: a canal runs into a lake and their tints pass into each other over a few metres, no line where they meet (the walk across the join steps by 5 levels a metre, it was 22)
 - 2026-12-10 `stream-into-pond-tiles@0.png`: first picture: a stream runs into a pond and their tints pass into each other, no line at the mouth
 - 2026-12-10 `ditch-into-canal-tiles@0.png`: first picture: a ditch runs into a canal (the smallest water into a line of another kind); no line of tint where they meet
+- 2026-12-10 `sea-generator-beach-4ms@0.png`: the surf's phase is a function of the depth alone (the generator's two-slope bed): rows follow the shore without blocks or chunk edges, a thin foam line at the break, 4 m/s
+- 2026-12-10 `lake-meets-sea-tiles@0.png`: same phase from the depth alone: the rows of the sea carry on without the old marching's bar logic; the join of lake and sea is unchanged
+- 2026-12-10 `river-mouth-faked@0.png`: the faked mouth now has the generator's bed (1 in 50 to 1.5 m, 1 in 100 to 2.5 m), and the rows follow the shore and bend round the river's cut
+- 2026-12-10 `sea-faked-dutch-beach-4ms@0.png`: the faked beach with the generator's two-slope bed, wind 4 m/s (replaces sea-faked-1-50-beach-4ms, a one-slope 1 in 50 bed to 6 m the generator does not make): rows continuous, foam in thin lines
+- 2026-12-10 `sea-faked-dutch-beach-8ms@0.png`: the faked beach with the generator's two-slope bed, wind 8 m/s (replaces sea-faked-1-50-beach-8ms, a one-slope 1 in 50 bed to 6 m the generator does not make): rows continuous, foam in thin lines
+- 2026-12-10 `sea-faked-dutch-beach-12ms@0.png`: the faked beach with the generator's two-slope bed, wind 12 m/s (replaces sea-faked-1-50-beach-12ms, a one-slope 1 in 50 bed to 6 m the generator does not make): rows continuous, foam in thin lines
+- 2026-12-10 `sea-bay-tiles-4ms@0.png`: new: real tiles wide enough for the whole bed (175 m), a curved shore and a corner between two coasts at 4 m/s: the rows follow the shore round the corner, phase continuous
+- 2026-12-10 `sea-bay-tiles-8ms@0.png`: new: real tiles wide enough for the whole bed (175 m), a curved shore and a corner between two coasts at 8 m/s: the rows follow the shore round the corner, phase continuous

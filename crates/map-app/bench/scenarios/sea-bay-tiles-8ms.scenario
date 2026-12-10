@@ -1,0 +1,16 @@
+shows:  A bay of the generator's real sea, wide enough for the whole bed (shore to the 2.5 m floor, 175 m): the north coast and the east coast meet in a corner, a headland points into it from the east; a strong breeze from the south west
+scene:  tiles
+map:
+  pa pa pa pa pa pa pa pa pa pa
+   sa sa sa sa sa sa sa sa pa pa
+  se se se se se se se se sa pa
+   se se se se se se se se sa pa
+  se se se se se se sa sa sa pa
+   se se se se se se se sa pa pa
+  se se se se se se se se sa pa
+   se se se se se se se se sa pa
+  se se se se se se se se sa pa
+   se se se se se se se se sa pa
+camera: view=130,-135,330 tilt=50 turn=0
+wind:   8,225
+times:  0

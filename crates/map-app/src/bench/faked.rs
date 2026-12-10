@@ -220,7 +220,7 @@ mod tests {
     use crate::bench::shape::Shape;
 
     fn beach() -> Vec<Shape> {
-        vec![Shape::parse("beach slope=50 floor=6").unwrap()]
+        vec![Shape::parse("beach").unwrap()]
     }
 
     #[test]

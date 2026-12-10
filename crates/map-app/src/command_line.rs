@@ -47,7 +47,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
   --no-water   start with the drawing's own water, without the living water painted over it (the
                W key turns it on and off; it moves for as long as some is in sight)
   --debug      with --picture: what the water shows in place of the look, in false colour: depth, flow,
-               kind, sea, wetness or filled (the D key steps through them in the window and the bench)
+               kind, sea, wetness, filled, shoreward, slope, phase or near (the D key steps through them in the window and the bench)
   --time       with --picture: the living water's time in seconds (default 0)
   --picture    draw one frame offscreen to a PNG instead of opening a window
   --size       the picture's size in pixels, the palette included (default 1440x900)

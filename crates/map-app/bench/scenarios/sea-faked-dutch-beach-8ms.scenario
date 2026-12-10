@@ -1,7 +1,7 @@
-shows:  The sea on a faked beach of 1 in 50 to 6 m deep (the generator's is 1 in 13 to 2.5 m), wind 8 m/s from the south west
+shows:  The sea on a faked beach with the generator's bed (1 in 50 to 1.5 m, 1 in 100 to 2.5 m), wind 8 m/s from the south west
 scene:  faked
 area:   -384,-128,128,128
-shape:  beach slope=50 floor=6 shore=0 land=20
+shape:  beach shore=0 land=20
 camera: view=-50,0,110 tilt=58 turn=90
 wind:   8,225
 times:  0

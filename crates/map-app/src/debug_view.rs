@@ -18,11 +18,15 @@ pub enum DebugView {
     Sea,
     Wetness,
     Filled,
+    Shoreward,
+    Slope,
+    Phase,
+    Near,
 }
 
 impl DebugView {
     /// Every view, in the order the key goes through them.
-    pub const ALL: [DebugView; 7] = [
+    pub const ALL: [DebugView; 11] = [
         DebugView::Off,
         DebugView::Depth,
         DebugView::Flow,
@@ -30,6 +34,10 @@ impl DebugView {
         DebugView::Sea,
         DebugView::Wetness,
         DebugView::Filled,
+        DebugView::Shoreward,
+        DebugView::Slope,
+        DebugView::Phase,
+        DebugView::Near,
     ];
 
     pub fn name(self) -> &'static str {
@@ -41,6 +49,10 @@ impl DebugView {
             DebugView::Sea => "sea",
             DebugView::Wetness => "wetness",
             DebugView::Filled => "filled",
+            DebugView::Shoreward => "shoreward",
+            DebugView::Slope => "slope",
+            DebugView::Phase => "phase",
+            DebugView::Near => "near",
         }
     }
 
@@ -86,6 +98,18 @@ impl DebugView {
             DebugView::Filled => {
                 "filled: orange = the field has water where the drawing has none (the gap fill and the shore's margin), pale blue = water in both"
             }
+            DebugView::Shoreward => {
+                "shoreward: the way to the shore the surf is made with, as a hue (red east, green-yellow north, cyan west, violet south), grey where the bed has no slope to say it; sea only"
+            }
+            DebugView::Slope => {
+                "slope: the local slope of the bed over a few metres, black = flat to white = 1 in 20; sea only"
+            }
+            DebugView::Phase => {
+                "phase: where in its cycle the wave is at time 0, black to white, the crest where white falls to black; blue = not a beach proper (the plane wave, a bed steeper than 1 in 33, or mostly fresh water); sea only"
+            }
+            DebugView::Near => {
+                "near: white = a beach (rows of waves made from the depth), black = a floor (a plane wave); sea only"
+            }
         }
     }
 }
@@ -108,7 +132,7 @@ mod tests {
         assert_eq!(DebugView::default(), DebugView::Off);
         assert_eq!(DebugView::Off.index(), 0);
         let indices: Vec<u32> = DebugView::ALL.map(DebugView::index).to_vec();
-        assert_eq!(indices, [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(indices, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     }
 
     #[test]

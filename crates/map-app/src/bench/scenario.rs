@@ -7,7 +7,7 @@
 //! shows:  Sea on a faked 1:50 beach to 6 m, a fresh breeze
 //! scene:  faked
 //! area:   -384,-128,128,128
-//! shape:  beach slope=50 floor=6
+//! shape:  beach shore=0 land=20
 //! camera: view=-60,0,160 tilt=60 turn=0
 //! wind:   8,225
 //! times:  0, 1.5
@@ -338,7 +338,7 @@ mod tests {
 shows: A beach
 scene: faked
 area: -420,-130,130,130
-shape: beach slope=50 floor=6
+shape: beach shore=0 land=20
 shape: pond radius=5 depth=1
 camera: view=-60,0,160 tilt=55 turn=10
 wind: 8,225
