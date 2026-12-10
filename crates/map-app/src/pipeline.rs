@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atrium_tiles::{Layout, Piece, Pieces, StepTimes, TileMap};
+use atrium_tiles::{Kept, Layout, Piece, Pieces, StepTimes, TileMap};
 
 use crate::extent::page_of;
 use crate::geometry::MetreRect;
@@ -110,6 +110,9 @@ pub struct Pipeline {
     threads: usize,
     /// The pieces of the newest map laid out.
     newest: Option<Newest>,
+    /// What is kept of the newest layout for the next one: after an edit the generator makes
+    /// again only what the edit reaches (the heights, sampled every metre).
+    kept: Option<Kept>,
     /// The fingerprint of the piece each chunk handed over was drawn from.
     produced: Fingerprints,
 }
@@ -120,6 +123,7 @@ impl Pipeline {
             seed,
             threads,
             newest: None,
+            kept: None,
             produced: Fingerprints::new(),
         }
     }
@@ -141,7 +145,8 @@ impl Pipeline {
         mut deliver: impl FnMut(Piece, Drawn),
     ) -> Result<DrawTimes, String> {
         let (layout, layout_steps) = Layout::timed(map, self.seed);
-        let (pieces, piece_steps) = layout.pieces_timed();
+        let (pieces, piece_steps) = layout.pieces_timed_after(self.kept.as_ref());
+        self.kept = Some(layout.kept());
         let pieces = Arc::new(pieces);
         let fingerprints: Fingerprints = pieces.fingerprints().collect();
         let extent = page_of(map);

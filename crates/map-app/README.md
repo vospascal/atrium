@@ -106,7 +106,8 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 - **A chunk is a `Piece`, one to one, and the generator says which ones changed.** The page is the
   generator's 128 m squares fixed to the world, each drawn at a fixed 4 px/m (512 px); `chunks::ground`
   is tested against `Piece::corner`. After an edit the map is laid out, cut into pieces
-  (`Layout::pieces()`), and the fingerprint of every piece is compared with the fingerprint of the chunk
+  (`Layout::pieces_timed_after`, with what the pipeline kept of the layout before, so the heights are
+  sampled only where the edit reaches), and the fingerprint of every piece is compared with the fingerprint of the chunk
   already shown (`plan.rs`): pieces that are new or differ are drawn, on-screen ones first, on all cores,
   and each goes to the window as it lands; chunks whose piece is no longer in the drawing are dropped; the
   rest are left alone, and that is exact by construction, not by a tolerance: `--patched` draws every
