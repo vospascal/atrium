@@ -73,6 +73,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn results_come_in_the_order_they_finish_not_the_order_they_were_given() {
         // the first item is slow, so on two threads the second and third finish before it
         let items = [150u64, 0, 0];

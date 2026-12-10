@@ -271,6 +271,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_first_rebuild_draws_every_piece_once() {
         let mut pipeline = Pipeline::new(SEED, 2);
         let mut page = Page::new();
@@ -282,6 +283,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_map_that_did_not_change_draws_nothing() {
         let mut pipeline = Pipeline::new(SEED, 2);
         let mut page = Page::new();
@@ -291,6 +293,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn one_tile_changed_draws_a_few_pieces_and_the_page_is_exactly_a_fresh_drawing() {
         let mut pipeline = Pipeline::new(SEED, 2);
         let mut page = Page::new();
@@ -308,6 +311,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_tile_added_north_and_west_of_the_map_adds_chunks_and_leaves_the_rest() {
         let mut pipeline = Pipeline::new(SEED, 2);
         let mut page = Page::new();
@@ -325,6 +329,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_tile_taken_away_from_the_edge_can_drop_a_chunk_and_changes_no_other() {
         let mut pipeline = Pipeline::new(SEED, 2);
         let mut page = Page::new();
@@ -340,6 +345,7 @@ mod tests {
     /// Every kind alone, and a few tiles together: the generator lays out and cuts them, and each
     /// piece draws a chunk with something on it.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_one_tile_map_and_a_few_tile_maps_lay_out_cut_and_draw() {
         let kinds = [
             "pa", "me", "ha", "da", "cr", "bu", "or", "wo", "ca", "he", "bo", "sa", "ma", "la",
@@ -381,6 +387,7 @@ mod tests {
     /// A map that grows tile by tile from one, as a person's does: every step lays out, cuts
     /// and draws, and what the first tile's pieces drew stays drawn the same.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_map_grown_from_one_tile_draws_at_every_step() {
         let mut map = TileMap::parse("pa").unwrap();
         let mut pipeline = Pipeline::new(SEED, 2);

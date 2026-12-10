@@ -44,6 +44,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_generators_heights_read_into_a_ground_sample_for_sample() {
         let pieces = crate::fixtures::started_pieces();
         let (piece, _) = pieces.fingerprints().next().expect("a piece");

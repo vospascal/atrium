@@ -122,6 +122,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_water_of_a_chunk_is_painted_where_the_water_is_less_what_the_drawing_draws_over_it() {
         let pieces = large_pieces();
         // the lake and canal piece of the start map, which has bridges

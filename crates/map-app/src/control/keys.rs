@@ -2,6 +2,7 @@
 //! tool are one implementation: the key asks `World::change_state` for what the tool asks it for.
 
 use crate::control::world::{StateChange, World};
+use crate::debug_view::DebugView;
 use crate::wind::{Wind, WindStep};
 
 /// `W`: the living water on and off.
@@ -21,4 +22,14 @@ pub fn step_wind(world: &mut dyn World, step: WindStep) -> Result<(), String> {
         wind: Some(wind),
         ..StateChange::default()
     })
+}
+
+/// `D`: the next debug view of the water; the last goes back to the look. Returns the view now shown.
+pub fn step_debug(world: &mut dyn World) -> Result<DebugView, String> {
+    let next = world.state().debug.next();
+    world.change_state(&StateChange {
+        debug: Some(next),
+        ..StateChange::default()
+    })?;
+    Ok(next)
 }

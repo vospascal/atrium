@@ -19,6 +19,7 @@ use crate::bench::reload::{Reloaded, Watch};
 use crate::bench::scenario::Scenario;
 use crate::bench::show::Show;
 use crate::bench::{scenarios_directory, shaders_directory};
+use crate::debug_view::DebugView;
 use crate::shaders::ShaderId;
 use crate::shortcut::wind_key;
 
@@ -218,7 +219,10 @@ impl Bench {
             self.index,
             self.scenarios.len(),
             &self.scenarios[self.index],
-            &show.wind().to_string(),
+            &match show.debug() {
+                DebugView::Off => show.wind().to_string(),
+                view => format!("{} | debug: {}", show.wind(), view.name()),
+            },
             self.clock,
             &self.shader_status,
         );
@@ -293,6 +297,11 @@ impl Bench {
                 } else if text.eq_ignore_ascii_case("w") {
                     if let Some(show) = &mut self.show {
                         show.water_toggled();
+                    }
+                } else if text.eq_ignore_ascii_case("d") {
+                    // what the shader is given, in false colour; the legend is printed once as it is chosen
+                    if let Some(show) = &mut self.show {
+                        eprintln!("water debug view {}", show.debug_stepped().legend());
                     }
                 } else if text.eq_ignore_ascii_case("r") {
                     // a reload of the shader's files on request

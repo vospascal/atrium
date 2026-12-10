@@ -50,7 +50,7 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   The decision is `gesture::Gesture`, pure.
 - A wheel (`LineDelta`) zooms. A trackpad's two-finger scroll (`PixelDelta`) moves along the ground; with
   Option it turns and tilts; a rotate gesture turns; a pinch zooms. `T` goes between the top view and 50
-  degrees looking at the same point. `W` turns the living water (below) on and off. The wind
+  degrees looking at the same point. `W` turns the living water (below) on and off, and `D` goes to the next debug view of the water ("Debug views", below). The wind
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
@@ -639,15 +639,15 @@ for the approved pictures and for the sheet.
 ```sh
 atrium-map --bench [scenario]                      # a window; ] and [ change scenario; saving a .wgsl reloads it
 atrium-map --bench-sheet out.png [scenario...]     # every scenario at its first time, one picture (or out-1.png ...) + timings
-atrium-map --bench-picture scenario out.png [--time s] [--size WxH] [--wind speed,from]
+atrium-map --bench-picture scenario out.png [--time s] [--size WxH] [--wind speed,from] [--debug view]
 atrium-map --bench-check [scenario...]             # draw each scenario at each of its times, compare with bench/approved
 atrium-map --bench-approve <scenario|all> --reason "why it is right"
-cargo test -p atrium-map bench                     # the same check inside the tests, and the shader list's naga test
+cargo test -p atrium-map -- --ignored gpu::        # the same check inside the tests (the GPU tests; the shader list's naga test is in the everyday run)
 ```
 
 Window keys: `]` next scenario, `[` previous, space pause, left/right step the water's clock a quarter of a
 second (and pause), up/down halve/double its speed (an eighth to four times), `+ - , .` the wind (as in the
-app), `W` the living water, `0` the scenario's camera again, `R` read the shader again, Esc quits; the drag
+app), `W` the living water, `D` the next debug view (below), `0` the scenario's camera again, `R` read the shader again, Esc quits; the drag
 turns and tilts and the wheel zooms. The title says: the scenario, the wind, the clock and what the last
 reload said. A shader naga refuses does not stop anything: the last good one stays on the screen and the
 error (`water.wgsl:464: expected identifier ...`) is in the title and on stderr.
@@ -998,6 +998,75 @@ resvg is optimised and the crate's own loops are not; the picture is drawn on a 
 4096 is 0.5 s of one thread when nothing else is going on in the window.
 
 - One edit including the share code: under 1 ms.
+
+## Debug views of the water: what the shader is given (2026-12-10)
+
+Twice a generator bug looked like a shader bug because nothing showed that the depth was zero across a river
+mouth. A debug view replaces the water's look with one of the things the shader is given, in false colour. `D`
+steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, off), the
+legend is printed once as a view is chosen and is in the title; `world {"debug": "flow"}` over MCP and `call`
+sets one (the answer carries the legend); `--debug <view>` is for `--picture` and `--bench-picture`, and the `bench`
+tool's `draw` takes `debug`. It is one number in the view's uniform (`view.water.y`, `debug_view.rs`), so a
+change rebuilds nothing; a debug view is drawn whether the living water is on or not.
+
+| view | colours |
+|---|---|
+| `depth` | yellow (shallow) through teal to dark blue (the wave tables' deepest, 12 m, square-root scale); **magenta = painted water with no depth, the bug this view is for**; the drawing dimmed where there is no water |
+| `flow` | the way it goes is the hue (red east, yellow-green north, cyan west, violet south), the speed is how far from grey (full at the river's 0.4 m/s), grey = still |
+| `kind` | the tint the drawing gives the water, its differences stretched 8 times |
+| `sea` | orange = fresh (river, lake), blue = the sea, the mouth's blend between |
+| `wetness` | yellow = the field has water and the shader paints it, green = the field has water and nothing is painted (the bank, the reeds), red = painted where the field has none |
+| `filled` | orange = the field has water where the drawing has none, pale blue = water in both |
+
+On the river mouth of the start map (`--picture p.png --size 900x600 --view 213,-421,330 --tilt 0 --debug <view>`)
+the views showed, for the first time at a glance: the depth continuous from the river into the sea (no step to
+dry), the flow of the river setting west (cyan) and stopping dead at the mouth (the sea is grey: the generator's
+flow is zero in the sea), and the sea share going from 0 to 1 over the mouth's blend.
+
+### Decisions that look wrong and are right: the debug views
+
+- **`kind` and `filled` are not read from a channel, because there is none.** The water field has four
+  channels (depth, flow east, flow north, wetness) and the shader is given no kind and no mark of which
+  samples the gap fill supplied. `kind` shows the tint the drawing gives each kind (a lake and the sea differ,
+  a canal and a lake hardly do), and `filled` is where the field has water and the drawing has none, which is
+  the gap fill and the margin past the shore together (the probe says exactly which, per sample:
+  `filled_from_neighbours`). An exact kind and an exact fill would need a fifth channel or a second texture; not
+  built, because the views answered what was asked without.
+- **Magenta only where the shader paints.** The field's margin past the drawn shore has no depth either, and is
+  no bug; it is shown as the shallowest yellow.
+- **No arrows or streaks on `flow`.** Hue and strength read at a glance; arrows would have been a second
+  pattern to get right at every zoom.
+- Tests: the view reaches the uniform (`renderer.rs`), the world, the `world` tool, `--debug` and the redraw command
+  of `P` all carry it, and two GPU pictures of the start map (`headless.rs`): in `flow` the river at (300, -400) is
+  cyan and the closed lake at (383, -51) is the grey of a still water; in `depth` the points from 120 to 300 m east
+  along the mouth (north -421) are all water depth colours, none magenta and none the dimmed drawing, and the colour
+  does not step across the border.
+
+## Tests: three commands (2026-12-10)
+
+```sh
+cargo test -p atrium-map                          # everyday: 353 pure tests, about 1.5 s run (2.4 s with the start)
+cargo test -p atrium-map -- --ignored gpu::       # only the 5 that draw with a GPU adapter, about 12 s
+cargo test -p atrium-map -- --include-ignored     # all 424; run this before a commit, about 14 s
+```
+
+(`-- --ignored --skip gpu::` is the 66 that lay a map out, about 11 s.) The split is by what a test needs, in one
+build (`#[ignore]`, so the pure tests' build is the same as ever and the slow ones show as "ignored" in every run
+and are not silently absent; a feature gate would rebuild the crate each time the command changed):
+
+- **A GPU adapter**: the test sits in a `mod gpu` of its test module (that is what `gpu::` selects) and says
+  `#[ignore = "needs a GPU adapter ..."]`. With no adapter it fails loudly, or skips knowingly with
+  `ATRIUM_BENCH_NO_GPU=skip` (`gpu::adapter_or_loud_skip`).
+- **The generator's layout of a map**, which costs seconds in a debug build and is not the GPU: the test says
+  `#[ignore = "lays a map out with the generator ..."]`. Measured on 2026-12-10, **this, not the GPU, was most of the
+  19.8 s** (the GPU tests were a small part of it): 24 tests took 50 of the 53 serial seconds, each laying out the start
+  map or a few (`fixtures.rs` lays each out once per run, so the first test to ask pays and the rest are fast,
+  and a test that touches a fixture is slow in the run that has no other). A new test that uses `fixtures::`,
+  `Headless::lay_out`, `Pipeline` or a probe of ground or water takes the second mark; if the everyday run
+  grows past a few seconds, `cargo test -p atrium-map -- -Zunstable-options --report-time --test-threads=1`
+  (with `RUSTC_BOOTSTRAP=1`) lists what to mark.
+- `control::survey::Survey` keeps the land of a piece and the terrain made of it after the first question, so
+  the tools' probes of one piece cost the layout once (before, each probe made the piece's land and water field again).
 
 ## The control surface: seeing and driving the map from outside (2026-12-10)
 

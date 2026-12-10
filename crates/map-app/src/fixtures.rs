@@ -1,10 +1,11 @@
 //! Maps and their pieces laid out once per test run: laying a map out costs
 //! more than the test that wants it, and a lot of tests want the same one.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use atrium_tiles::{Heights, Layout, Piece, Pieces, Start, TileMap};
 
+use crate::control::survey::Survey;
 use crate::land::Land;
 use crate::terrain::Terrain;
 
@@ -27,10 +28,21 @@ pub fn started_pieces() -> &'static Pieces {
 /// The pieces of the 30x26 start map at seed 1, the one the pictures are made of, which has
 /// scrub and willow lanes the small one lacks.
 pub fn large_pieces() -> &'static Pieces {
-    static PIECES: OnceLock<Pieces> = OnceLock::new();
-    PIECES.get_or_init(|| {
+    large_survey().pieces()
+}
+
+/// The same, with what the tools' questions cost kept (`control/survey.rs`).
+pub fn large_survey() -> &'static Survey {
+    large_shared_survey()
+}
+
+/// The same, shared: a world that is to be asked about the 30x26 start map at seed 1 is given this one
+/// (`Headless::with_survey`) instead of laying the map out again.
+pub fn large_shared_survey() -> &'static Arc<Survey> {
+    static SURVEY: OnceLock<Arc<Survey>> = OnceLock::new();
+    SURVEY.get_or_init(|| {
         let map = TileMap::started(&Start::new(30, 26).expect("a size the start allows"), 1);
-        Layout::new(&map, 1).pieces()
+        Arc::new(Survey::new(Arc::new(Layout::new(&map, 1).pieces())))
     })
 }
 

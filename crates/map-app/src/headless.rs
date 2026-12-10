@@ -9,10 +9,11 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atrium_tiles::{Layout, Piece, Pieces, Place, TileMap};
+use atrium_tiles::{Layout, Piece, Place, TileMap};
 
 use crate::camera::CameraView;
 use crate::clock::Clock;
+use crate::control::survey::Survey;
 use crate::control::world::{
     EditOutcome, PointerInfo, Shot, ShotRequest, StateChange, TimeState, WindState, World,
     WorldState,
@@ -21,7 +22,6 @@ use crate::detail::{Next, REST};
 use crate::extent;
 use crate::gpu::Gpu;
 use crate::image::Image;
-use crate::land::Land;
 use crate::map_file;
 use crate::offscreen;
 use crate::palette::Choice;
@@ -55,7 +55,7 @@ pub struct Headless {
     size: (u32, u32),
     clock: Clock,
     /// The pieces of the map as of the session revision, made when something asks for them.
-    survey: Option<(u64, Arc<Pieces>)>,
+    survey: Option<(u64, Arc<Survey>)>,
     /// The palette strip is drawn for this choice and scale.
     palette: Option<(Choice, f64)>,
 }
@@ -96,6 +96,14 @@ impl Headless {
         })
     }
 
+    /// Starts with a survey that was made for this map already, so that a test that asks about the same map
+    /// as another does not lay it out again.
+    #[cfg(test)]
+    pub fn with_survey(mut self, survey: Arc<Survey>) -> Headless {
+        self.survey = Some((self.session.revision(), survey));
+        self
+    }
+
     /// Makes the offscreen renderer if it is not made: the one thing here that needs a GPU.
     pub fn ensure_gpu(&mut self) -> Result<(), String> {
         if self.renderer.is_none() {
@@ -109,14 +117,16 @@ impl Headless {
     }
 
     /// The generator's layout of the map as it is now, made once for each revision.
-    fn survey(&mut self) -> Arc<Pieces> {
+    fn survey(&mut self) -> Arc<Survey> {
         let revision = self.session.revision();
         match &self.survey {
             Some((held, pieces)) if *held == revision => pieces.clone(),
             _ => {
-                let pieces = Arc::new(Layout::new(self.session.map(), self.seed).pieces());
-                self.survey = Some((revision, pieces.clone()));
-                pieces
+                let survey = Arc::new(Survey::new(Arc::new(
+                    Layout::new(self.session.map(), self.seed).pieces(),
+                )));
+                self.survey = Some((revision, survey.clone()));
+                survey
             }
         }
     }
@@ -134,8 +144,12 @@ impl Headless {
         {
             return;
         }
-        let pieces = self.survey();
-        let on_page: BTreeSet<Piece> = pieces.fingerprints().map(|(piece, _)| piece).collect();
+        let survey = self.survey();
+        let on_page: BTreeSet<Piece> = survey
+            .pieces()
+            .fingerprints()
+            .map(|(piece, _)| piece)
+            .collect();
         let _ = self.screen.page_arrived(
             revision,
             extent::page_of(self.session.map()),
@@ -143,7 +157,7 @@ impl Headless {
             &[],
         );
         for piece in on_page {
-            if let Some(land) = Land::of(&pieces, piece) {
+            if let Some(land) = survey.land(piece) {
                 self.screen.chunk_arrived(piece, &land);
             }
         }
@@ -207,7 +221,7 @@ impl World for Headless {
         self.session.revision()
     }
 
-    fn pieces(&mut self) -> Result<Arc<Pieces>, String> {
+    fn pieces(&mut self) -> Result<Arc<Survey>, String> {
         Ok(self.survey())
     }
 
@@ -247,6 +261,7 @@ impl World for Headless {
                 rate: self.clock.rate(),
             },
             living_water: self.screen.living(),
+            debug: self.screen.debug(),
         }
     }
 
@@ -258,6 +273,9 @@ impl World for Headless {
         }
         if let Some(living) = change.living_water {
             self.screen.set_living(living);
+        }
+        if let Some(debug) = change.debug {
+            self.screen.set_debug(debug);
         }
         self.screen.set_seconds(self.clock.seconds(0.0) as f32);
         Ok(())
@@ -542,4 +560,178 @@ pub fn settle_detail(state: &mut Headless, timings: bool) -> Result<(), String> 
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::debug_view::DebugView;
+
+    /// A headless world on the start map of seed 1, drawn 900 by 600 and looking at the whole of it from above.
+    fn world() -> Headless {
+        let source = MapSource {
+            start: atrium_tiles::Start::new(30, 26).unwrap(),
+            start_size: (30, 26),
+            seed: 1,
+            file: None,
+            blank: None,
+        };
+        let mut world = Headless::new(
+            &source,
+            (900, 600),
+            1.0,
+            Choice::Kind(atrium_tiles::TileKind::Pasture),
+            false,
+            2,
+        )
+        .unwrap()
+        .with_survey(crate::fixtures::large_shared_survey().clone());
+        world
+            .set_camera(CameraView {
+                east: 440.0,
+                north: -330.0,
+                metres_across: 1000.0,
+                tilt_degrees: 0.0,
+                turn_degrees: 0.0,
+            })
+            .unwrap();
+        world
+    }
+
+    /// The picture of the world with `debug` showing, and the pixel (red, green, blue) that a point of the
+    /// ground is drawn at in it.
+    struct Seen {
+        image: Image,
+        camera: crate::camera::Camera,
+    }
+
+    fn seen(world: &mut Headless, debug: DebugView) -> Seen {
+        world
+            .change_state(&StateChange {
+                debug: Some(debug),
+                ..StateChange::default()
+            })
+            .unwrap();
+        let shot = world.screenshot(&ShotRequest::default()).unwrap();
+        Seen {
+            image: shot.image,
+            camera: world.screen.camera().unwrap(),
+        }
+    }
+
+    impl Seen {
+        fn at(&self, east: f64, north: f64) -> [u8; 3] {
+            let at = self
+                .camera
+                .project(east, north)
+                .expect("the point is in front of the camera");
+            let (x, y) = (at.x as u32, at.y as u32);
+            assert!(
+                x < self.image.width && y < self.image.height,
+                "({east}, {north}) is off the picture"
+            );
+            let first = ((y * self.image.width + x) * 4) as usize;
+            [
+                self.image.pixels[first],
+                self.image.pixels[first + 1],
+                self.image.pixels[first + 2],
+            ]
+        }
+    }
+
+    const MAGENTA: [u8; 3] = [255, 0, 204];
+
+    #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn the_view_is_in_the_world_state_and_a_change_of_it_is_kept() {
+        let mut world = world();
+        assert_eq!(world.state().debug, DebugView::Off);
+        world
+            .change_state(&StateChange {
+                debug: Some(DebugView::Flow),
+                ..StateChange::default()
+            })
+            .unwrap();
+        assert_eq!(world.state().debug, DebugView::Flow);
+        assert_eq!(world.screen.debug(), DebugView::Flow);
+        world.change_state(&StateChange::default()).unwrap();
+        assert_eq!(
+            world.state().debug,
+            DebugView::Flow,
+            "a change that names no view leaves it"
+        );
+    }
+    /// The tests that draw with a GPU: `cargo test -p atrium-map -- --ignored gpu::` runs only these.
+    mod gpu {
+        use super::*;
+
+        /// The flow view: the river sets west, which is the hue of cyan (red low, green and blue high), the closed
+        /// lake has no current and is grey (equal channels), and nothing but the water is in false colour.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn the_flow_view_is_cyan_over_the_river_and_grey_on_the_closed_lake() {
+            if !crate::gpu::adapter_or_loud_skip() {
+                return;
+            }
+            let mut world = world();
+            let flow = seen(&mut world, DebugView::Flow);
+            let [red, green, blue] = flow.at(300.0, -400.0);
+            assert!(
+                green > red + 80 && blue > red + 80,
+                "the river at (300, -400) flows west, so cyan: red {red}, green {green}, blue {blue}"
+            );
+            let [red, green, blue] = flow.at(383.0, -51.0);
+            let spread = red.max(green).max(blue) - red.min(green).min(blue);
+            assert!(
+                spread <= 4,
+                "the closed lake has no current, so grey: {red}, {green}, {blue}"
+            );
+            assert!(
+                (140..=165).contains(&green),
+                "the grey of a still water is 0.6: {green}"
+            );
+            // the sea is still too
+            let [red, green, blue] = flow.at(60.0, -421.0);
+            assert!(
+                red.max(green).max(blue) - red.min(green).min(blue) <= 4,
+                "the sea: {red}, {green}, {blue}"
+            );
+        }
+        /// The depth view across the river mouth, from the river into the sea: every point of the water has a depth
+        /// (none is the magenta of painted water with no depth, and none is the dimmed drawing of dry land). This is
+        /// the view that showed a mouth with no depth for a shader's fault.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn the_depth_view_across_the_mouth_has_a_depth_everywhere_and_is_not_dry() {
+            if !crate::gpu::adapter_or_loud_skip() {
+                return;
+            }
+            let mut world = world();
+            let depth = seen(&mut world, DebugView::Depth);
+            let mut east = 120.0;
+            while east <= 300.0 {
+                let [red, green, blue] = depth.at(east, -421.0);
+                assert_ne!([red, green, blue], MAGENTA, "no depth at ({east}, -421)");
+                // the ramp is teal here (green over red); the dimmed drawing of dry land is pale (about 0.8)
+                assert!(
+                    green >= red,
+                    "({east}, -421) is not a water depth colour: {red}, {green}, {blue}"
+                );
+                assert!(
+                    blue < 215 || red > 150,
+                    "({east}, -421) is the pale dimmed drawing: {red}, {green}, {blue}"
+                );
+                east += 10.0;
+            }
+            // across the border between the river and the sea the colour is continuous: no step to "dry"
+            let before = depth.at(205.0, -421.0);
+            let after = depth.at(221.0, -421.0);
+            for channel in 0..3 {
+                assert!(
+                    before[channel].abs_diff(after[channel]) < 40,
+                    "the depth steps across the mouth: {before:?} to {after:?}"
+                );
+            }
+        }
+    }
 }

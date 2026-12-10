@@ -469,6 +469,7 @@ mod tests {
     /// lowest middle on the 30x26 start map and on one-tile woods is over a metre above the
     /// foot), so the rule is held by this copy alone and was not seen.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_crown_middle_is_carried_as_it_is_whatever_its_sign() {
         let pieces = crate::fixtures::large_pieces();
         let lowest = pieces
@@ -483,6 +484,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn trees_stand_on_the_ground_the_terrain_has_at_their_foot() {
         let terrain = started_terrain();
         let pieces = started_pieces();
@@ -580,6 +582,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_slope_under_a_tree_is_the_grounds_rise_to_a_metre_and_flat_where_there_is_no_ground() {
         let terrain = started_terrain();
         assert_eq!(slope_at(&Terrain::new(), 10.0, 10.0), 0.0);

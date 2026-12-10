@@ -7,6 +7,7 @@ use super::{bench, map, paint, pointer, probe, screenshot, view, world_state};
 use super::{Tool, ToolError};
 use crate::control::roots::Roots;
 use crate::control::world::World;
+use crate::debug_view::DebugView;
 
 pub(super) fn call(
     tool: Tool,
@@ -77,7 +78,9 @@ pub fn description(tool: Tool) -> &'static str {
         Tool::Pointer => "What is under the person's mouse pointer now (the same answer as probe), and the last place \
             they clicked, so they can point and say \"here\". A headless world has no pointer.",
         Tool::World => "Get, and set, the wind (wind_speed in m/s at 10 m, wind_from in compass degrees), the time of \
-            the living water (time in seconds, paused, rate) and whether the living water is on (living_water).",
+            the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `debug` replaces the water's look with what the shader is \
+            given, in false colour (depth, flow, kind, sea, wetness, filled; off for the look), to tell a generator bug \
+            from a shader bug; the answer says what the colours mean.",
         Tool::Map => "The map: size, seed, file, the number of tiles of each kind, and a list of water features with \
             their positions (each mouth, each place a line meets open water, a pond or another line, each closed lake, \
             each pond), and what the generator's public surface did not let it find.",
@@ -144,6 +147,7 @@ pub fn schema(tool: Tool) -> Value {
                 "paused": {"type": "boolean"},
                 "rate": {"type": "number", "minimum": 0, "maximum": 100},
                 "living_water": {"type": "boolean"},
+                "debug": {"type": "string", "enum": DebugView::ALL.map(DebugView::name)},
             },
             "additionalProperties": false,
         }),
@@ -177,6 +181,7 @@ pub fn schema(tool: Tool) -> Value {
                 "height": {"type": "integer", "minimum": 16, "maximum": 4096},
                 "wind_speed": {"type": "number", "minimum": 0, "maximum": 30},
                 "wind_from": {"type": "number"},
+                "debug": {"type": "string", "enum": DebugView::ALL.map(DebugView::name), "description": "draw: what the water shows in place of the look"},
             },
             "required": ["action"],
             "additionalProperties": false,
@@ -191,7 +196,9 @@ pub fn example(tool: Tool) -> Value {
         Tool::Screenshot => json!({"width": 960, "height": 600}),
         Tool::Probe => json!({"east": 334, "north": -345}),
         Tool::Pointer | Tool::Undo => json!({}),
-        Tool::World => json!({"wind_speed": 8, "wind_from": 225, "time": 12.5, "paused": true}),
+        Tool::World => {
+            json!({"wind_speed": 8, "wind_from": 225, "time": 12.5, "paused": true, "debug": "flow"})
+        }
         Tool::Map => json!({"water_features": true}),
         Tool::Paint => json!({"tool": "wood", "row": 3, "column": 4}),
         Tool::Bench => json!({"action": "draw", "scenario": "pond-tiles", "time": 0}),

@@ -1,0 +1,133 @@
+//! The debug views of the water: the shader's drawing replaced by what it is given, in false colour,
+//! so that a generator bug is not taken for a shader bug (twice it was: a river mouth with no depth looked
+//! like a shader that could not draw one). One view at a time; it is a number in the view's uniform
+//! (`water.wgsl`, `debug_colour`), so a change of view rebuilds nothing.
+//!
+//! This is the list of the views, their names and their legends, which the key, the `world` tool and
+//! `--debug` all read; the colours are in the shader, where they are made from the same numbers as the
+//! look is (the legend here says what they mean).
+
+/// What the water's drawing shows. `Off` is the look itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DebugView {
+    #[default]
+    Off,
+    Depth,
+    Flow,
+    Kind,
+    Sea,
+    Wetness,
+    Filled,
+}
+
+impl DebugView {
+    /// Every view, in the order the key goes through them.
+    pub const ALL: [DebugView; 7] = [
+        DebugView::Off,
+        DebugView::Depth,
+        DebugView::Flow,
+        DebugView::Kind,
+        DebugView::Sea,
+        DebugView::Wetness,
+        DebugView::Filled,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            DebugView::Off => "off",
+            DebugView::Depth => "depth",
+            DebugView::Flow => "flow",
+            DebugView::Kind => "kind",
+            DebugView::Sea => "sea",
+            DebugView::Wetness => "wetness",
+            DebugView::Filled => "filled",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<DebugView> {
+        DebugView::ALL.into_iter().find(|view| view.name() == name)
+    }
+
+    /// The names, for a message that says what is allowed.
+    pub fn names() -> String {
+        DebugView::ALL.map(DebugView::name).join(", ")
+    }
+
+    /// The number the shader switches on (`water.wgsl` reads it as `view.water.y`).
+    pub fn index(self) -> u32 {
+        DebugView::ALL
+            .iter()
+            .position(|view| *view == self)
+            .expect("every view is in the list") as u32
+    }
+
+    /// The view after this one; the last goes back to `Off`.
+    pub fn next(self) -> DebugView {
+        DebugView::ALL[(self.index() as usize + 1) % DebugView::ALL.len()]
+    }
+
+    /// What the colours mean, in one line, for the title and for what is printed once when the view changes.
+    pub fn legend(self) -> &'static str {
+        match self {
+            DebugView::Off => "the look",
+            DebugView::Depth => {
+                "depth: magenta = painted water with no depth (a bug), then yellow shallow to dark blue deep (the tables' deepest); grey = the drawing, no water"
+            }
+            DebugView::Flow => {
+                "flow: hue is the way it goes (red east, green-yellow north, cyan west, violet south), strength is the speed (full at the river's), grey = still"
+            }
+            DebugView::Kind => {
+                "kind: the tint the drawing gives the water, its differences stretched (the field has no kind channel: sea, lake and the small waters differ only by tint)"
+            }
+            DebugView::Sea => "sea: orange = fresh (a river, a lake), blue = the sea, between = a mouth",
+            DebugView::Wetness => {
+                "wetness: yellow = the field has water and the shader paints it, green = the field has water and nothing is painted, red = painted where the field has none"
+            }
+            DebugView::Filled => {
+                "filled: orange = the field has water where the drawing has none (the gap fill and the shore's margin), pale blue = water in both"
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_reads_back_as_its_view_and_a_wrong_one_is_none() {
+        for view in DebugView::ALL {
+            assert_eq!(DebugView::from_name(view.name()), Some(view));
+        }
+        assert_eq!(DebugView::from_name("Depth"), None);
+        assert_eq!(DebugView::from_name("nonsense"), None);
+    }
+
+    #[test]
+    fn the_indices_are_the_list_positions_with_off_the_zero_the_shader_tests_for() {
+        assert_eq!(DebugView::default(), DebugView::Off);
+        assert_eq!(DebugView::Off.index(), 0);
+        let indices: Vec<u32> = DebugView::ALL.map(DebugView::index).to_vec();
+        assert_eq!(indices, [0, 1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn the_key_goes_through_every_view_and_back_to_off() {
+        let mut view = DebugView::Off;
+        let mut seen = Vec::new();
+        for _ in 0..DebugView::ALL.len() {
+            view = view.next();
+            seen.push(view);
+        }
+        assert_eq!(seen.last(), Some(&DebugView::Off));
+        assert_eq!(seen.len(), DebugView::ALL.len());
+        assert_eq!(seen[0], DebugView::Depth);
+    }
+
+    #[test]
+    fn every_view_has_a_legend() {
+        for view in DebugView::ALL {
+            assert!(!view.legend().is_empty());
+        }
+    }
+}

@@ -5,10 +5,12 @@
 
 use std::sync::Arc;
 
-use atrium_tiles::{Pieces, Place, TileMap};
+use atrium_tiles::{Place, TileMap};
 use serde::Serialize;
 
 use crate::camera::CameraView;
+use crate::control::survey::Survey;
+use crate::debug_view::DebugView;
 use crate::image::Image;
 use crate::palette::Choice;
 use crate::requests::MapSource;
@@ -37,6 +39,13 @@ pub struct WorldState {
     pub wind: WindState,
     pub time: TimeState,
     pub living_water: bool,
+    /// What the water's drawing shows in place of the look (`debug_view.rs`), by name.
+    #[serde(serialize_with = "debug_name")]
+    pub debug: DebugView,
+}
+
+fn debug_name<S: serde::Serializer>(view: &DebugView, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(view.name())
 }
 
 /// What a `world` call changes; what is `None` stays.
@@ -47,6 +56,7 @@ pub struct StateChange {
     pub paused: Option<bool>,
     pub rate: Option<f64>,
     pub living_water: Option<bool>,
+    pub debug: Option<DebugView>,
 }
 
 /// A picture asked for: another size, and/or another camera than the world's own.
@@ -103,7 +113,7 @@ pub trait World {
     /// How many edits the map has had.
     fn revision(&self) -> u64;
     /// The generator's layout of the map as it is now.
-    fn pieces(&mut self) -> Result<Arc<Pieces>, String>;
+    fn pieces(&mut self) -> Result<Arc<Survey>, String>;
     /// The size of the picture the world draws, in pixels.
     fn size(&self) -> (u32, u32);
     /// Where the camera is, once the map is laid out and fitted.

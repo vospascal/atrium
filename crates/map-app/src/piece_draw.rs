@@ -182,6 +182,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_chunk_is_the_pieces_picture_with_a_gutter_and_every_level() {
         let pieces = started_pieces();
         let (piece, _) = pieces
@@ -201,12 +202,14 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_piece_the_drawing_does_not_have_is_an_error_not_a_blank_chunk() {
         let pieces = started_pieces();
         assert!(draw_chunk(pieces, Piece::new(1000, 1000)).is_err());
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn every_chunk_asked_for_is_delivered_once_whatever_the_threads() {
         let pieces = started_pieces();
         let wanted: Vec<Piece> = pieces

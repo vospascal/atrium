@@ -4,10 +4,11 @@
 
 use std::sync::Arc;
 
-use atrium_tiles::{Layout, Pieces, Place, TileMap};
+use atrium_tiles::{Layout, Place, TileMap};
 
 use super::App;
 use crate::camera::CameraView;
+use crate::control::survey::Survey;
 use crate::control::world::{
     EditOutcome, PointerInfo, Shot, ShotRequest, StateChange, TimeState, WindState, World,
     WorldState,
@@ -34,23 +35,22 @@ impl World for App {
         self.session.revision()
     }
 
-    fn pieces(&mut self) -> Result<Arc<Pieces>, String> {
+    fn pieces(&mut self) -> Result<Arc<Survey>, String> {
         let revision = self.session.revision();
-        if let Some((held, pieces)) = &self.pieces {
+        if let Some((held, survey)) = &self.survey {
             if *held == revision {
-                return Ok(pieces.clone());
+                return Ok(survey.clone());
             }
         }
-        // the window's own layout is of an older map, or not here yet: this one is made on this thread,
-        // which takes about as long as a refresh does
-        if let Some((held, pieces)) = &self.survey {
-            if *held == revision {
-                return Ok(pieces.clone());
-            }
-        }
-        let pieces = Arc::new(Layout::new(self.session.map(), self.source.seed).pieces());
-        self.survey = Some((revision, pieces.clone()));
-        Ok(pieces)
+        // the window's own layout, when it is of this revision, is the one asked about; else one is made
+        // on this thread, which takes about as long as a refresh does
+        let pieces = match &self.pieces {
+            Some((held, pieces)) if *held == revision => pieces.clone(),
+            _ => Arc::new(Layout::new(self.session.map(), self.source.seed).pieces()),
+        };
+        let survey = Arc::new(Survey::new(pieces));
+        self.survey = Some((revision, survey.clone()));
+        Ok(survey)
     }
 
     fn size(&self) -> (u32, u32) {
@@ -89,6 +89,7 @@ impl World for App {
                 rate: self.clock.rate(),
             },
             living_water: self.screen.living(),
+            debug: self.screen.debug(),
         }
     }
 
@@ -101,6 +102,9 @@ impl World for App {
         }
         if let Some(living) = change.living_water {
             self.screen.set_living(living);
+        }
+        if let Some(debug) = change.debug {
+            self.screen.set_debug(debug);
         }
         self.screen.set_seconds(self.clock.seconds(now) as f32);
         self.needs_redraw = true;

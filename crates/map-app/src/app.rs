@@ -19,6 +19,7 @@ use crate::control::commands::{self, Tool};
 use crate::control::keys;
 use crate::control::roots::Roots;
 use crate::control::snapshot;
+use crate::debug_view::DebugView;
 use crate::detail::Next;
 use crate::gesture::{self, Gesture};
 use crate::gpu::Gpu;
@@ -142,7 +143,7 @@ struct App {
     /// Whether the pointer has been over the window.
     pointer_known: bool,
     /// The generator's layout of the map as of a revision, made for a tool when the window's own is older.
-    survey: Option<(u64, Arc<Pieces>)>,
+    survey: Option<(u64, Arc<crate::control::survey::Survey>)>,
     source: MapSource,
     timings: bool,
     started: Instant,
@@ -346,6 +347,13 @@ impl ApplicationHandler<Event> for App {
                     }
                     if !command && !event.repeat && character.eq_ignore_ascii_case("p") {
                         self.snapshot();
+                    }
+                    // `D`: the next view of what the water's shader is given; what its colours mean is
+                    // printed once as it is chosen
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("d") {
+                        if let Ok(view) = keys::step_debug(self) {
+                            println!("water debug view {}", view.legend());
+                        }
                     }
                     match shortcut(character, command, self.modifiers.shift_key()) {
                         Some(Shortcut::Undo) => self.session.undo(),
@@ -572,6 +580,10 @@ impl App {
             format!("{title} | {}", self.screen.wind())
         } else {
             title
+        };
+        let title = match self.screen.debug() {
+            DebugView::Off => title,
+            view => format!("{title} | debug view: {}", view.legend()),
         };
         if title != self.shown_title {
             if let Some(window) = &self.window {

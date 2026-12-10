@@ -9,6 +9,7 @@ mod chunks;
 mod clock;
 mod command_line;
 mod control;
+mod debug_view;
 mod detail;
 mod extent;
 #[cfg(test)]

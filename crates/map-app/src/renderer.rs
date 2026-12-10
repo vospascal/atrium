@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::debug_view::DebugView;
 use crate::geometry::PixelRect;
 use crate::gpu::Gpu;
 use crate::ground::Ground;
@@ -61,7 +62,7 @@ struct ViewUniform {
     light: [f32; 4],
     /// The tones of a crown and the width of its line; see `trees.rs`.
     tones: [f32; 4],
-    /// For the living water: the time in seconds (`water.wgsl`).
+    /// For the living water: the time in seconds and the debug view's number (`water.wgsl`, `debug_view.rs`).
     water: [f32; 4],
 }
 
@@ -95,6 +96,11 @@ struct GpuImage {
     bind_group: wgpu::BindGroup,
     /// Kept so the bind group's view stays valid.
     _texture: wgpu::Texture,
+}
+
+/// The view uniform's `water` words: the time in seconds and the number of the debug view (`water.wgsl`).
+fn water_words(seconds: f32, debug: DebugView) -> [f32; 4] {
+    [seconds, debug.index() as f32, 0.0, 0.0]
 }
 
 /// A picture of a chunk's water with what the shader reads it together with: the bind group has
@@ -1369,10 +1375,10 @@ impl Renderer {
                         vertices: first..screen.len() as u32,
                     });
                 }
-                Draw::Water { seconds, .. } => {
+                Draw::Water { seconds, debug, .. } => {
                     living = true;
                     if let Some(view) = &mut view {
-                        view.water[0] = *seconds;
+                        view.water = water_words(*seconds, *debug);
                     }
                 }
                 Draw::Mesh { surface } => runs.push(Run::Mesh {
@@ -1496,4 +1502,23 @@ fn quad(rect: PixelRect, uv: [f32; 4], width: u32, height: u32) -> [ScreenVertex
         corner(right, bottom, uv_right, uv_bottom),
         corner(left, bottom, uv_left, uv_bottom),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_debug_view_reaches_the_view_uniform_next_to_the_time() {
+        for view in DebugView::ALL {
+            let words = water_words(2.5, view);
+            assert_eq!(words[0], 2.5);
+            assert_eq!(words[1], view.index() as f32);
+        }
+        assert_eq!(
+            water_words(0.0, DebugView::Off)[1],
+            0.0,
+            "off is the zero the shader tests for"
+        );
+    }
 }

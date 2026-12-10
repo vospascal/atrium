@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::camera::CameraView;
 use crate::control::roots::Roots;
 use crate::control::world::{ShotRequest, World, WorldState};
+use crate::debug_view::DebugView;
 use crate::requests::MapSource;
 
 pub struct Snapshot {
@@ -69,6 +70,9 @@ pub fn redraw_command(
     }
     if !state.living_water {
         command.push_str(" --no-water");
+    }
+    if state.debug != DebugView::Off {
+        command.push_str(&format!(" --debug {}", state.debug.name()));
     }
     command.push(' ');
     command.push_str(&map.options);
@@ -150,6 +154,7 @@ mod tests {
                 rate: 1.0,
             },
             living_water: true,
+            debug: DebugView::Flow,
         };
         let camera = CameraView {
             east: 334.0,
@@ -192,6 +197,11 @@ mod tests {
         assert_eq!(
             (view.east, view.north, view.metres_across),
             (334.0, -345.0, 120.0)
+        );
+        assert_eq!(
+            picture.debug,
+            DebugView::Flow,
+            "the view that was on is on again"
         );
         assert_eq!(
             (picture.tilt, picture.turn, picture.seconds),

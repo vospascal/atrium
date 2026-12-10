@@ -41,6 +41,8 @@ fn scratch(name: &str) -> std::path::PathBuf {
     folder.canonicalize().unwrap()
 }
 
+/// A headless world on the start map that has not been laid out: a tool that needs no ground (the protocol,
+/// `world`, a tile's kind) is answered without the generator's layout, which takes seconds.
 fn context(name: &str) -> (Context, std::path::PathBuf) {
     let write_root = scratch(name);
     let roots = Roots::new(None, Some(&write_root)).unwrap();
@@ -56,28 +58,29 @@ fn context(name: &str) -> (Context, std::path::PathBuf) {
     (Context::headless(roots, Box::new(world)), write_root)
 }
 
+/// The same with the start map laid out, once for all the tests that ask about ground, water or the camera
+/// (`fixtures.rs`). These tests are `#[ignore]`d from the everyday run for the layout's sake.
+fn laid_out_context(name: &str) -> (Context, std::path::PathBuf) {
+    let write_root = scratch(name);
+    let roots = Roots::new(None, Some(&write_root)).unwrap();
+    let world = Headless::new(
+        &start_map(),
+        (640, 400),
+        1.0,
+        Choice::Kind(TileKind::Pasture),
+        false,
+        2,
+    )
+    .unwrap()
+    .with_survey(crate::fixtures::large_shared_survey().clone());
+    (Context::headless(roots, Box::new(world)), write_root)
+}
+
 /// The answer of `tool` on the headless start map, which must have succeeded.
 fn ask(context: &mut Context, tool: Tool, arguments: Value) -> Value {
     context
         .call(tool, arguments)
         .unwrap_or_else(|why| panic!("{}: {}", tool.name(), why.message()))
-}
-
-/// Whether the machine has a GPU; with none the drawing tests fail loudly unless told to skip.
-fn gpu_or_loud_skip() -> bool {
-    match crate::gpu::Gpu::new(&wgpu::Instance::default(), None) {
-        Ok(_) => true,
-        Err(why) => {
-            if std::env::var("ATRIUM_BENCH_NO_GPU").is_ok_and(|value| value == "skip") {
-                eprintln!(
-                    "\n!!!! NO GPU: the control tests' pictures were NOT drawn ({why}) !!!!\n"
-                );
-                false
-            } else {
-                panic!("no GPU adapter, so a screenshot cannot be drawn ({why}). Set ATRIUM_BENCH_NO_GPU=skip to skip knowingly.");
-            }
-        }
-    }
 }
 
 mod protocol {
@@ -153,6 +156,7 @@ mod protocol {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_call_returns_the_answer_as_text_and_a_failed_tool_is_a_result_not_an_error() {
         let replies = talk(&[
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"probe","arguments":{"east":250,"north":-421}}}"#,
@@ -202,6 +206,7 @@ mod protocol {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_line_over_the_limit_is_refused_without_being_kept_and_the_next_is_answered() {
         let (context, _) = context("oversized");
         let mut input = vec![b'a'; mcp::MAX_LINE_BYTES + 10];
@@ -242,8 +247,9 @@ mod tools {
     use super::*;
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn probe_the_river_says_lake_the_current_sets_west_and_the_depth() {
-        let (mut context, _) = context("probe-river");
+        let (mut context, _) = laid_out_context("probe-river");
         let answer = ask(
             &mut context,
             Tool::Probe,
@@ -270,8 +276,9 @@ mod tools {
     }
 
     #[test]
-    fn probe_the_canal_where_it_meets_the_river_and_the_first_pastures_have_no_water() {
-        let (mut context, _) = context("probe-canal");
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn probe_the_canal_where_it_meets_the_river_and_every_pasture_has_no_water() {
+        let (mut context, _) = laid_out_context("probe-canal");
         let canal = ask(
             &mut context,
             Tool::Probe,
@@ -283,13 +290,9 @@ mod tools {
         let map = ask(&mut context, Tool::Map, json!({}));
         let pastures = map["counts"]["pasture"].as_u64().unwrap();
         assert_eq!(pastures, 75);
-        // a probe lays out the tile's piece, which is slow in a debug build, so the first dozen pastures
         let mut checked = 0;
-        'scan: for row in 0..26 {
+        for row in 0..26 {
             for column in 0..30 {
-                if checked == 12 {
-                    break 'scan;
-                }
                 let place = atrium_tiles::Place::new(row, column);
                 let (east, north) = place.centre();
                 let answer = ask(
@@ -307,12 +310,13 @@ mod tools {
                 }
             }
         }
-        assert_eq!(checked, 12);
+        assert_eq!(checked, pastures, "every pasture tile was probed");
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn probe_outside_the_map_and_with_half_a_point_is_said_not_guessed() {
-        let (mut context, _) = context("probe-outside");
+        let (mut context, _) = laid_out_context("probe-outside");
         let outside = ask(
             &mut context,
             Tool::Probe,
@@ -329,8 +333,9 @@ mod tools {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_pixel_is_the_ground_under_it() {
-        let (mut context, _) = context("probe-pixel");
+        let (mut context, _) = laid_out_context("probe-pixel");
         // the window's middle row looks at the camera's own north, and moving the camera east by 100 metres
         // moves what a pixel shows east by 100 metres (the map's area is not the whole window: the
         // palette takes a strip, so the middle column is not the camera's east)
@@ -356,8 +361,9 @@ mod tools {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn view_sets_the_camera_and_reads_it_back() {
-        let (mut context, _) = context("view");
+        let (mut context, _) = laid_out_context("view");
         let set = ask(
             &mut context,
             Tool::View,
@@ -418,8 +424,37 @@ mod tools {
     }
 
     #[test]
+    fn world_sets_the_debug_view_by_name_and_says_what_its_colours_mean() {
+        let (mut context, _) = context("world-debug");
+        assert_eq!(
+            ask(&mut context, Tool::World, json!({}))["state"]["debug"],
+            "off"
+        );
+        let answer = ask(&mut context, Tool::World, json!({"debug": "flow"}));
+        assert_eq!(answer["state"]["debug"], "flow");
+        assert!(
+            answer["legend"].as_str().unwrap().contains("hue"),
+            "{answer}"
+        );
+        // the other settings are left as they were, and off is the look again
+        assert_eq!(answer["state"]["living_water"], true);
+        let off = ask(&mut context, Tool::World, json!({"debug": "off"}));
+        assert_eq!(off["state"]["debug"], "off");
+        assert!(off.get("legend").is_none());
+        let why = context
+            .call(Tool::World, json!({"debug": "fog"}))
+            .unwrap_err();
+        assert!(
+            why.message().contains("depth, flow, kind"),
+            "{}",
+            why.message()
+        );
+    }
+
+    #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_map_lists_the_mouth_and_the_canal_join() {
-        let (mut context, _) = context("map");
+        let (mut context, _) = laid_out_context("map");
         let map = ask(&mut context, Tool::Map, json!({}));
         assert_eq!(map["seed"], 1);
         assert_eq!(map["size"]["tiles"], 780);
@@ -509,47 +544,6 @@ mod tools {
     }
 
     #[test]
-    fn a_screenshot_is_a_png_under_the_write_root_with_its_numbers() {
-        if !gpu_or_loud_skip() {
-            return;
-        }
-        let (mut context, write_root) = context("screenshot");
-        ask(
-            &mut context,
-            Tool::World,
-            json!({"time": 4.0, "paused": true}),
-        );
-        let answer = ask(
-            &mut context,
-            Tool::Screenshot,
-            json!({"width": 320, "height": 200}),
-        );
-        let path = std::path::PathBuf::from(answer["path"].as_str().unwrap());
-        assert!(path.starts_with(&write_root), "{path:?}");
-        assert_eq!(
-            (answer["width"].as_u64(), answer["height"].as_u64()),
-            (Some(320), Some(200))
-        );
-        assert_eq!(answer["state"]["time"]["value"], 4.0);
-        let bytes = std::fs::read(&path).unwrap();
-        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
-        // a picture at another size does not move the world's own view
-        let view = ask(&mut context, Tool::View, json!({}));
-        assert_eq!(view["size"]["width"], 640);
-        // and through MCP the picture arrives as an image block
-        let mut server = Server::new(context);
-        let mut output = Vec::new();
-        server
-            .serve(
-                Cursor::new(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"screenshot","arguments":{"width":64,"height":40}}}"#.to_vec()),
-                &mut output,
-            )
-            .unwrap();
-        let reply: Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(reply["result"]["content"][1]["type"], "image");
-    }
-
-    #[test]
     fn a_path_outside_the_write_root_is_refused_before_a_picture_is_drawn() {
         let (mut context, _) = context("roots");
         for path in ["../escape.png", "/etc/escape.png"] {
@@ -592,8 +586,9 @@ mod tools {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_examples_that_need_no_picture_run() {
-        let (mut context, _) = context("examples");
+        let (mut context, _) = laid_out_context("examples");
         for tool in [
             Tool::View,
             Tool::Probe,
@@ -669,6 +664,7 @@ mod channel {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_port_of_zero_is_a_free_loopback_port_and_a_request_is_answered() {
         let (server, _) = server();
         assert_ne!(server.port(), 0);
@@ -693,6 +689,7 @@ mod channel {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_request_that_takes_too_long_is_answered_timeout_and_the_next_is_served() {
         let (server, _) = server();
         let mut connection = Connection::open(server.port()).unwrap();
@@ -704,6 +701,7 @@ mod channel {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn garbage_is_answered_until_the_limit_and_then_the_connection_is_closed() {
         let (server, handler) = server();
         let mut stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
@@ -734,6 +732,7 @@ mod channel {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_line_over_the_limit_is_answered_and_the_connection_closed() {
         let (server, _) = server();
         let mut stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
@@ -750,6 +749,7 @@ mod channel {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_connection_over_the_limit_is_refused_and_a_closed_one_makes_room() {
         let (server, _) = server();
         let mut first = Connection::open(server.port()).unwrap();
@@ -778,6 +778,7 @@ mod channel {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_request_without_a_method_is_answered_with_what_a_request_is() {
         let (server, _) = server();
         let mut stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
@@ -803,6 +804,7 @@ mod channel {
     /// The window's own handler, with a fake screen: the same tools, run through the channel on a world
     /// that is held by the test's thread and answers on it, as the window's event loop does.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_tools_run_through_the_channel_on_a_world_held_by_another_thread() {
         type Request = (
             String,
@@ -840,7 +842,7 @@ mod channel {
             (probe, refused)
         });
         // the "window": this thread owns the world and answers each request in turn
-        let (mut owner, _) = context("channel-window");
+        let (mut owner, _) = laid_out_context("channel-window");
         for _ in 0..2 {
             let (method, params, reply) = incoming.recv_timeout(Duration::from_secs(30)).unwrap();
             let answer = match Tool::from_name(&method) {
@@ -856,6 +858,52 @@ mod channel {
         let (probe, refused) = client.join().unwrap();
         assert_eq!(probe["tile"]["kind"], "lake");
         assert!(refused.contains("runs in the process that is asked"));
+    }
+    /// The tests that draw with a GPU: `cargo test -p atrium-map -- --ignored gpu::` runs only these.
+    mod gpu {
+        use super::*;
+
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn a_screenshot_is_a_png_under_the_write_root_with_its_numbers() {
+            if !crate::gpu::adapter_or_loud_skip() {
+                return;
+            }
+            let (mut context, write_root) = laid_out_context("screenshot");
+            ask(
+                &mut context,
+                Tool::World,
+                json!({"time": 4.0, "paused": true}),
+            );
+            let answer = ask(
+                &mut context,
+                Tool::Screenshot,
+                json!({"width": 320, "height": 200}),
+            );
+            let path = std::path::PathBuf::from(answer["path"].as_str().unwrap());
+            assert!(path.starts_with(&write_root), "{path:?}");
+            assert_eq!(
+                (answer["width"].as_u64(), answer["height"].as_u64()),
+                (Some(320), Some(200))
+            );
+            assert_eq!(answer["state"]["time"]["value"], 4.0);
+            let bytes = std::fs::read(&path).unwrap();
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+            // a picture at another size does not move the world's own view
+            let view = ask(&mut context, Tool::View, json!({}));
+            assert_eq!(view["size"]["width"], 640);
+            // and through MCP the picture arrives as an image block
+            let mut server = Server::new(context);
+            let mut output = Vec::new();
+            server
+                .serve(
+                    Cursor::new(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"screenshot","arguments":{"width":64,"height":40}}}"#.to_vec()),
+                    &mut output,
+                )
+                .unwrap();
+            let reply: Value = serde_json::from_slice(&output).unwrap();
+            assert_eq!(reply["result"]["content"][1]["type"], "image");
+        }
     }
 }
 

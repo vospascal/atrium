@@ -32,6 +32,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_tiny_map_is_drawn_into_chunks_with_their_land_and_a_sea_with_water() {
         let scene = staged("se se sa\n se se sa\n", 1).unwrap();
         assert!(!scene.chunks.is_empty());

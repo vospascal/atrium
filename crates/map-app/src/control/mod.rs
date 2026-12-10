@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod probe;
 pub mod roots;
 pub mod snapshot;
+pub mod survey;
 pub mod world;
 
 #[cfg(test)]

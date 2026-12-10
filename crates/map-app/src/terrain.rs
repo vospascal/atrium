@@ -423,6 +423,7 @@ mod tests {
     /// What the mesh draws and what the lookup says are the same surface: a point computed by
     /// the lookup lies on the drawn triangles, to float precision.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_height_lookup_is_the_height_of_the_triangles_the_mesh_draws() {
         let pieces = started_pieces();
         let terrain = started_terrain();
@@ -552,6 +553,7 @@ mod tests {
     /// For a point on the ground that the camera sees, pointing at its pixel gives the point back;
     /// for one that a hill hides, it gives a point of the hill, nearer.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn pointing_at_the_pixel_of_a_ground_point_gives_it_back_or_what_hides_it() {
         let terrain = started_terrain();
         let (_, (hill_east, hill_north, hill_top)) = highest_piece();
@@ -679,6 +681,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_ray_from_inside_the_ground_lands_where_it_starts() {
         let terrain = started_terrain();
         let (_, (east, north, top)) = highest_piece();

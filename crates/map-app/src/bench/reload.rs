@@ -121,6 +121,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_file_that_changes_is_seen_once_and_a_file_that_does_not_is_not_seen() {
         let directory = copy_of_the_files("changed");
         let mut watch = Watch::new(ShaderId::Water.shader(), &directory);
@@ -151,70 +152,76 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
-    /// The whole path of a live reload with a GPU: draw, change a copy of the shader's file, poll,
-    /// draw again and see the change; then break the file, poll, and see that the picture is the
-    /// last good one and the error is the file and line.
-    #[test]
-    fn a_changed_file_changes_the_picture_and_a_broken_one_keeps_the_last_good_shader() {
-        let Some(mut show) = crate::bench::headless_or_loud_skip(approved::SIZE) else {
-            return;
-        };
-        let scenario = scenario::load_all(&crate::bench::scenarios_directory())
-            .unwrap()
-            .into_iter()
-            .find(|scenario| scenario.name.starts_with("sea-faked"))
-            .expect("a faked sea scenario");
-        show.load(&scenario).unwrap();
-        let before = show.picture(0.0, scenario.wind).unwrap();
+    /// The tests that draw with a GPU: `cargo test -p atrium-map -- --ignored gpu::` runs only these.
+    mod gpu {
+        use super::*;
 
-        let directory = copy_of_the_files("live");
-        let mut watch = Watch::new(ShaderId::Water.shader(), &directory);
-        assert!(
-            watch.poll(&mut show.renderer).is_none(),
-            "nothing changed yet"
-        );
+        /// The whole path of a live reload with a GPU: draw, change a copy of the shader's file, poll,
+        /// draw again and see the change; then break the file, poll, and see that the picture is the
+        /// last good one and the error is the file and line.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn a_changed_file_changes_the_picture_and_a_broken_one_keeps_the_last_good_shader() {
+            let Some(mut show) = crate::bench::headless_or_loud_skip(approved::SIZE) else {
+                return;
+            };
+            let scenario = scenario::load_all(&crate::bench::scenarios_directory())
+                .unwrap()
+                .into_iter()
+                .find(|scenario| scenario.name.starts_with("sea-faked"))
+                .expect("a faked sea scenario");
+            show.load(&scenario).unwrap();
+            let before = show.picture(0.0, scenario.wind).unwrap();
 
-        // 1. a change that is valid: the deep water goes dark
-        rewrite(&directory.join("water.wgsl"), |text| {
-            assert!(text.contains("const DEEP_DARKEN: f32 = 0.1;"));
-            text.replace(
-                "const DEEP_DARKEN: f32 = 0.1;",
-                "const DEEP_DARKEN: f32 = 0.9;",
-            )
-        });
-        let started = Instant::now();
-        let outcome = watch.poll(&mut show.renderer).expect("it changed");
-        assert!(matches!(outcome, Reloaded::Used { .. }), "{outcome:?}");
-        let darker = show.picture(0.0, scenario.wind).unwrap();
-        println!(
-            "from the file saved to a new frame: {:.0} ms",
-            started.elapsed().as_secs_f64() * 1000.0
-        );
-        let change = approved::compare(&before, &darker).unwrap();
-        assert!(change.share > 0.2, "the picture changed: {change:?}");
+            let directory = copy_of_the_files("live");
+            let mut watch = Watch::new(ShaderId::Water.shader(), &directory);
+            assert!(
+                watch.poll(&mut show.renderer).is_none(),
+                "nothing changed yet"
+            );
 
-        // 2. a change that is not WGSL: refused, and the picture is the last good one
-        rewrite(&directory.join("water.wgsl"), |text| {
-            text.replace("fn marks(", "fn marks_((((")
-        });
-        let outcome = watch.poll(&mut show.renderer).expect("it changed");
-        let Reloaded::Refused(why) = outcome else {
-            panic!("a broken file is refused")
-        };
-        assert!(why.starts_with("water.wgsl:"), "{why}");
-        let still = show.picture(0.0, scenario.wind).unwrap();
-        assert_eq!(still, darker, "the last good shader is still in use");
+            // 1. a change that is valid: the deep water goes dark
+            rewrite(&directory.join("water.wgsl"), |text| {
+                assert!(text.contains("const DEEP_DARKEN: f32 = 0.1;"));
+                text.replace(
+                    "const DEEP_DARKEN: f32 = 0.1;",
+                    "const DEEP_DARKEN: f32 = 0.9;",
+                )
+            });
+            let started = Instant::now();
+            let outcome = watch.poll(&mut show.renderer).expect("it changed");
+            assert!(matches!(outcome, Reloaded::Used { .. }), "{outcome:?}");
+            let darker = show.picture(0.0, scenario.wind).unwrap();
+            println!(
+                "from the file saved to a new frame: {:.0} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            let change = approved::compare(&before, &darker).unwrap();
+            assert!(change.share > 0.2, "the picture changed: {change:?}");
 
-        // 3. and a fixed file is used again
-        rewrite(&directory.join("water.wgsl"), |text| {
-            text.replace("fn marks_((((", "fn marks(").replace(
-                "const DEEP_DARKEN: f32 = 0.9;",
-                "const DEEP_DARKEN: f32 = 0.1;",
-            )
-        });
-        let outcome = watch.poll(&mut show.renderer).expect("it changed");
-        assert!(matches!(outcome, Reloaded::Used { .. }), "{outcome:?}");
-        assert_eq!(show.picture(0.0, scenario.wind).unwrap(), before);
-        std::fs::remove_dir_all(directory).unwrap();
+            // 2. a change that is not WGSL: refused, and the picture is the last good one
+            rewrite(&directory.join("water.wgsl"), |text| {
+                text.replace("fn marks(", "fn marks_((((")
+            });
+            let outcome = watch.poll(&mut show.renderer).expect("it changed");
+            let Reloaded::Refused(why) = outcome else {
+                panic!("a broken file is refused")
+            };
+            assert!(why.starts_with("water.wgsl:"), "{why}");
+            let still = show.picture(0.0, scenario.wind).unwrap();
+            assert_eq!(still, darker, "the last good shader is still in use");
+
+            // 3. and a fixed file is used again
+            rewrite(&directory.join("water.wgsl"), |text| {
+                text.replace("fn marks_((((", "fn marks(").replace(
+                    "const DEEP_DARKEN: f32 = 0.9;",
+                    "const DEEP_DARKEN: f32 = 0.1;",
+                )
+            });
+            let outcome = watch.poll(&mut show.renderer).expect("it changed");
+            assert!(matches!(outcome, Reloaded::Used { .. }), "{outcome:?}");
+            assert_eq!(show.picture(0.0, scenario.wind).unwrap(), before);
+            std::fs::remove_dir_all(directory).unwrap();
+        }
     }
 }

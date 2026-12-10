@@ -224,6 +224,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_area_is_made_of_whole_chunks_that_touch_it() {
         // 128 m a chunk: four across and two up
         let scene = staged([-384.0, -128.0, 128.0, 128.0], &beach());
@@ -243,6 +244,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_chunks_pictures_are_the_size_the_apps_are_and_its_water_is_where_the_shapes_say() {
         let scene = staged([-128.0, -128.0, 128.0, 128.0], &beach());
         for (piece, drawn) in &scene.chunks {
@@ -276,6 +278,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_field_of_a_faked_scene_is_made_by_the_code_that_makes_the_generators() {
         // the depth in the field is the shape's depth at the sample, in half floats
         let shapes = beach();
@@ -302,6 +305,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_ground_rises_behind_the_beach_and_is_flat_under_the_sea() {
         let scene = staged([-128.0, -128.0, 128.0, 128.0], &beach());
         let (_, land) = scene

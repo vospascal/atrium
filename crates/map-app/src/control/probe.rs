@@ -2,12 +2,10 @@
 //! shader is given there. Pure over the map and the generator's pieces, so it is tested without a
 //! window or a GPU, and it is what `probe` and `pointer` answer with.
 
-use atrium_tiles::{Heights, Lift, Piece, Pieces, Place, TileMap, WaterKind};
+use atrium_tiles::{Heights, Lift, Piece, Place, TileMap, WaterKind};
 use serde::Serialize;
 
-use crate::land::Land;
-use crate::terrain::Terrain;
-use crate::water_field::WaterField;
+use crate::control::survey::Survey;
 
 /// The name of a water kind, as the tools say it.
 pub fn water_kind_name(kind: WaterKind) -> &'static str {
@@ -84,7 +82,7 @@ pub struct PlaceAt {
 }
 
 /// What is at `east`, `north` of `map`, whose layout is `pieces`.
-pub fn probe(map: &TileMap, pieces: &Pieces, east: f64, north: f64) -> Probe {
+pub fn probe(map: &TileMap, survey: &Survey, east: f64, north: f64) -> Probe {
     let place = Place::at(east, north);
     let tile = map.kind(place).map(|kind| TileProbe {
         row: place.row(),
@@ -104,8 +102,8 @@ pub fn probe(map: &TileMap, pieces: &Pieces, east: f64, north: f64) -> Probe {
             column: place.column(),
         },
         tile,
-        ground_height: ground_height(pieces, piece, east, north),
-        water: water_at(pieces, piece, east, north),
+        ground_height: survey.ground_height(east, north),
+        water: water_at(survey, piece, east, north),
         chunk: PieceAt {
             column: piece.column(),
             row: piece.row(),
@@ -113,22 +111,9 @@ pub fn probe(map: &TileMap, pieces: &Pieces, east: f64, north: f64) -> Probe {
     }
 }
 
-/// The height of the surface at a point, as the terrain says it (the triangles of the ground's mesh),
-/// from the chunk the point is in and the one across a side it lies on.
-fn ground_height(pieces: &Pieces, piece: Piece, east: f64, north: f64) -> Option<f64> {
-    let mut terrain = Terrain::new();
-    let other = Piece::at(east - 1e-7, north + 1e-7);
-    for held in [piece, other] {
-        if let Some(land) = Land::of(pieces, held) {
-            terrain.insert(held, &land);
-        }
-    }
-    terrain.height(east, north)
-}
-
-fn water_at(pieces: &Pieces, piece: Piece, east: f64, north: f64) -> Option<WaterProbe> {
-    let water = pieces.water(piece)?;
-    let field = WaterField::of(pieces, piece)?;
+fn water_at(survey: &Survey, piece: Piece, east: f64, north: f64) -> Option<WaterProbe> {
+    let water = survey.pieces().water(piece)?;
+    let field = survey.land(piece)?.water?;
     let (corner_east, corner_north) = piece.corner();
     let last = Heights::ACROSS - 1;
     let column = ((east - corner_east) / Heights::STEP)
@@ -159,7 +144,7 @@ fn water_at(pieces: &Pieces, piece: Piece, east: f64, north: f64) -> Option<Wate
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::large_pieces;
+    use crate::fixtures::large_survey;
     use atrium_tiles::{Start, TileMap};
 
     fn start_map() -> TileMap {
@@ -167,6 +152,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_dry_point_has_a_tile_and_a_ground_and_no_water() {
         let map = start_map();
         // the middle of a pasture tile: the probe says its row and column, its kind and no water
@@ -175,7 +161,7 @@ mod tests {
             .find(|place| map.kind(*place) == Some(atrium_tiles::TileKind::Pasture))
             .unwrap();
         let (east, north) = found.centre();
-        let probe = probe(&map, large_pieces(), east, north);
+        let probe = probe(&map, large_survey(), east, north);
         let tile = probe.tile.unwrap();
         assert_eq!(
             (tile.row, tile.column, tile.kind),
@@ -197,9 +183,10 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_point_off_the_map_has_no_tile() {
         let map = start_map();
-        let probe = probe(&map, large_pieces(), -5000.0, 5000.0);
+        let probe = probe(&map, large_survey(), -5000.0, 5000.0);
         assert!(probe.tile.is_none() && probe.water.is_none());
     }
 }

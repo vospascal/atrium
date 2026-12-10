@@ -10,6 +10,7 @@ use crate::bench::{
     approved, approved_directory, repository_directory, scenario, scenarios_directory, sheet, show,
 };
 use crate::control::roots::Roots;
+use crate::debug_view::DebugView;
 use crate::wind::Wind;
 
 #[derive(Deserialize, Debug, PartialEq)]
@@ -32,6 +33,7 @@ pub(super) struct Arguments {
     height: Option<u32>,
     wind_speed: Option<f64>,
     wind_from: Option<f64>,
+    debug: Option<String>,
 }
 
 /// The scenarios named, or all of them.
@@ -99,13 +101,23 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
             };
             let seconds = arguments.time.unwrap_or(scenario.times[0]);
             let path = roots.named_file("bench", &scenario.name, "png")?;
+            let debug = match arguments.debug.as_deref() {
+                None => DebugView::Off,
+                Some(name) => DebugView::from_name(name).ok_or_else(|| {
+                    ToolError::InvalidParams(format!(
+                        "`debug` is one of {}, not `{name}`",
+                        DebugView::names()
+                    ))
+                })?,
+            };
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
+            show.set_debug(debug);
             show.picture(seconds, wind)?.write_png(&path)?;
             Ok(json!({
                 "path": path, "scenario": scenario.name, "time": seconds,
                 "wind": {"speed": wind.speed(), "from": wind.bearing_degrees()},
-                "width": size.0, "height": size.1,
+                "width": size.0, "height": size.1, "debug": debug.name(),
             }))
         }
         Action::Check => {

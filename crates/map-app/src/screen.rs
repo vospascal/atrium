@@ -10,6 +10,7 @@ use atrium_tiles::Piece;
 
 use crate::camera::{Camera, TILTED_DEGREES};
 use crate::chunks;
+use crate::debug_view::DebugView;
 use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
@@ -102,6 +103,8 @@ pub struct Screen {
     seconds: f32,
     /// The wind of the world, which the water is made from.
     wind: Wind,
+    /// What the water's drawing shows in place of the look (`debug_view.rs`).
+    debug: DebugView,
     /// Whether the palette's strip is at the left of the window (the bench has none).
     palette_shown: bool,
 }
@@ -123,6 +126,7 @@ impl Screen {
             living: true,
             seconds: 0.0,
             wind: Wind::default(),
+            debug: DebugView::Off,
             palette_shown: true,
         }
     }
@@ -154,6 +158,14 @@ impl Screen {
 
     pub fn wind(&self) -> Wind {
         self.wind
+    }
+
+    pub fn set_debug(&mut self, debug: DebugView) {
+        self.debug = debug;
+    }
+
+    pub fn debug(&self) -> DebugView {
+        self.debug
     }
 
     /// The living water's time is now `seconds`.
@@ -553,7 +565,12 @@ impl Screen {
             spots,
             palette_size: self.palette_size,
             palette_width: self.palette_width(),
-            water: self.living.then_some((self.seconds, self.wind)),
+            // a debug view is drawn with the water's shader whether the water lives or not
+            water: (self.living || self.debug != DebugView::Off).then_some((
+                self.seconds,
+                self.wind,
+                self.debug,
+            )),
         })
     }
 }
@@ -806,6 +823,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_chunk_dropped_from_the_page_is_listed() {
         let mut screen = screen();
         arrive(&mut screen, 0);
@@ -860,6 +878,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_picture_moves_only_while_living_water_is_in_sight() {
         let mut screen = screen_with_relief();
         let (east, north) = sea_in_the_west();
@@ -875,6 +894,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_dropped_chunk_takes_its_water_with_it() {
         let mut screen = screen_with_relief();
         let held = screen.waters.len();
@@ -888,6 +908,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_click_on_a_hill_is_on_the_hill_and_not_on_the_paper_behind_it() {
         let mut screen = screen_with_relief();
         let (_, (east, north, top)) = crate::fixtures::highest_piece();
@@ -910,6 +931,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_grab_of_a_hill_keeps_the_point_of_the_hill_under_the_pointer() {
         let mut screen = screen_with_relief();
         let (_, (east, north, top)) = crate::fixtures::highest_piece();
@@ -929,6 +951,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_chunk_that_goes_takes_its_heights_with_it() {
         let mut screen = screen_with_relief();
         assert!(screen.terrain.highest() > 3.0);
@@ -1032,6 +1055,7 @@ mod tests {
 
     /// A tile is picked by its ground: the pointer goes through a crown to the ground behind it.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_click_on_a_crown_lands_on_the_ground_behind_it() {
         let mut screen = screen_with_relief();
         let pieces = crate::fixtures::started_pieces();

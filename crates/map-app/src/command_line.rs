@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use atrium_tiles::{Place, Start, TileKind};
 
 use crate::camera;
+use crate::debug_view::DebugView;
 use crate::palette::Choice;
 use crate::parallel;
 use crate::requests::{pair, MapSource, Paint, PictureRequest, ViewRequest};
@@ -45,6 +46,8 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                and target/map-app/mcp under it)
   --no-water   start with the drawing's own water, without the living water painted over it (the
                W key turns it on and off; it moves for as long as some is in sight)
+  --debug      with --picture: what the water shows in place of the look, in false colour: depth, flow,
+               kind, sea, wetness or filled (the D key steps through them in the window and the bench)
   --time       with --picture: the living water's time in seconds (default 0)
   --picture    draw one frame offscreen to a PNG instead of opening a window
   --size       the picture's size in pixels, the palette included (default 1440x900)
@@ -143,6 +146,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut seconds = 0.0;
     let mut living_water = true;
     let mut wind = Wind::default();
+    let mut debug = DebugView::Off;
     let mut threads = parallel::default_threads();
     let mut picture_option_seen = None;
     let mut control = ControlOptions::default();
@@ -279,6 +283,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             }
             "--no-water" => living_water = false,
             "--wind" => wind = Wind::parse(&value("--wind")?)?,
+            "--debug" => {
+                picture_option_seen = Some("--debug");
+                let text = value("--debug")?;
+                debug = DebugView::from_name(&text).ok_or_else(|| {
+                    format!("--debug is one of {}, not `{text}`", DebugView::names())
+                })?;
+            }
             "--time" => {
                 picture_option_seen = Some("--time");
                 let text = value("--time")?;
@@ -335,6 +346,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 seconds,
                 living_water,
                 wind,
+                debug,
             },
             timings,
             threads,
@@ -415,6 +427,26 @@ mod tests {
         );
         assert!(parse_words(&["--picture", "a.png", "--time", "-1"]).is_err());
         assert!(parse_words(&["--picture", "a.png", "--time", "soon"]).is_err());
+    }
+
+    #[test]
+    fn a_debug_view_is_for_a_picture_and_is_one_of_the_views() {
+        let Ok(Command::Picture { picture, .. }) =
+            parse_words(&["--picture", "a.png", "--debug", "depth"])
+        else {
+            panic!("a picture");
+        };
+        assert_eq!(picture.debug, DebugView::Depth);
+        let Ok(Command::Picture { picture, .. }) = parse_words(&["--picture", "a.png"]) else {
+            panic!("a picture");
+        };
+        assert_eq!(picture.debug, DebugView::Off);
+        assert!(
+            parse_words(&["--debug", "depth"]).is_err(),
+            "it goes with --picture"
+        );
+        let why = parse_words(&["--picture", "a.png", "--debug", "fog"]).unwrap_err();
+        assert!(why.contains("depth, flow, kind"), "{why}");
     }
 
     #[test]

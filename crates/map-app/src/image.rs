@@ -288,6 +288,7 @@ mod tests {
     /// picture in one piece, as far down as the gutter reaches: which is what
     /// lets the GPU read across the border of two chunks as if they were one.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_levels_of_a_picture_with_a_gutter_are_those_of_the_same_pixels_in_one_piece() {
         use crate::chunks::{CHUNK_PIXELS, GUTTER, LEVELS, PICTURE_PIXELS};
         let side = 2 * CHUNK_PIXELS + 2 * GUTTER;

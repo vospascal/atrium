@@ -9,6 +9,7 @@ use atrium_tiles::Piece;
 
 use crate::bench::scenario::{Scenario, Scene};
 use crate::bench::{faked, tiles};
+use crate::debug_view::DebugView;
 use crate::gpu::Gpu;
 use crate::renderer::{Renderer, PICTURE_FORMAT};
 use crate::scene::Draw;
@@ -125,6 +126,21 @@ impl Show {
 
     pub fn water_toggled(&mut self) {
         self.screen.water_toggled();
+    }
+
+    /// The next debug view of the water (`debug_view.rs`); the one now shown.
+    pub fn debug_stepped(&mut self) -> DebugView {
+        let next = self.screen.debug().next();
+        self.screen.set_debug(next);
+        next
+    }
+
+    pub fn set_debug(&mut self, debug: DebugView) {
+        self.screen.set_debug(debug);
+    }
+
+    pub fn debug(&self) -> DebugView {
+        self.screen.debug()
     }
 
     pub fn wind(&self) -> Wind {

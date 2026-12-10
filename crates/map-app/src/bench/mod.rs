@@ -77,10 +77,12 @@ pub fn run(command: command::Command) -> Result<(), String> {
             seconds,
             size,
             wind,
+            debug,
         } => {
             let scenario = chosen(&[scenario])?.remove(0);
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
+            show.set_debug(debug);
             show.picture(
                 seconds.unwrap_or(scenario.times[0]),
                 wind.unwrap_or(scenario.wind),
@@ -165,27 +167,6 @@ pub fn headless_or_loud_skip(size: (u32, u32)) -> Option<show::Show> {
 mod tests {
     use super::*;
 
-    /// **Every scenario is drawn at each of its times and compared with its approved picture.**
-    /// With no GPU this fails loudly (see `headless_or_loud_skip`). A failure writes the new
-    /// picture and a picture of the difference beside the approved one, and says how to approve.
-    #[test]
-    fn every_scenario_is_drawn_as_its_approved_picture() {
-        let Some(mut show) = headless_or_loud_skip(approved::SIZE) else {
-            return;
-        };
-        let scenarios = scenario::load_all(&scenarios_directory()).unwrap();
-        assert!(!scenarios.is_empty());
-        let mut failures = Vec::new();
-        for scenario in &scenarios {
-            for checked in approved::check(&mut show, scenario, &approved_directory()).unwrap() {
-                if !checked.passes() {
-                    failures.push(checked.says());
-                }
-            }
-        }
-        assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
-    }
-
     /// Every approved picture belongs to a scenario and time that exist, so that a renamed scenario
     /// does not leave its picture behind unchecked.
     #[test]
@@ -208,6 +189,33 @@ mod tests {
                     "{name} is approved but no scenario draws it (renamed? delete it)"
                 );
             }
+        }
+    }
+    /// The tests that draw with a GPU: `cargo test -p atrium-map -- --ignored gpu::` runs only these.
+    mod gpu {
+        use super::*;
+
+        /// **Every scenario is drawn at each of its times and compared with its approved picture.**
+        /// With no GPU this fails loudly (see `headless_or_loud_skip`). A failure writes the new
+        /// picture and a picture of the difference beside the approved one, and says how to approve.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn every_scenario_is_drawn_as_its_approved_picture() {
+            let Some(mut show) = headless_or_loud_skip(approved::SIZE) else {
+                return;
+            };
+            let scenarios = scenario::load_all(&scenarios_directory()).unwrap();
+            assert!(!scenarios.is_empty());
+            let mut failures = Vec::new();
+            for scenario in &scenarios {
+                for checked in approved::check(&mut show, scenario, &approved_directory()).unwrap()
+                {
+                    if !checked.passes() {
+                        failures.push(checked.says());
+                    }
+                }
+            }
+            assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
         }
     }
 }

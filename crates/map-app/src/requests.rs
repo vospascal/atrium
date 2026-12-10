@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use atrium_tiles::{Place, Start, TileKind};
 
+use crate::debug_view::DebugView;
 use crate::palette::Choice;
 use crate::wind::Wind;
 
@@ -54,6 +55,8 @@ pub struct PictureRequest {
     pub living_water: bool,
     /// The wind of the world.
     pub wind: Wind,
+    /// What the water shows in place of the look (`debug_view.rs`).
+    pub debug: DebugView,
 }
 
 pub fn pair<T: std::str::FromStr>(

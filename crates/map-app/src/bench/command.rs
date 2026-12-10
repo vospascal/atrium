@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::debug_view::DebugView;
 use crate::wind::Wind;
 
 pub const USAGE: &str = "\
@@ -12,6 +13,7 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    its label and its sketch, as one picture or a few
                                                    (out-1.png ...); prints what each took
   atrium-map --bench-picture <scenario> <out.png> [--time <s>] [--size <w>x<h>] [--wind <speed>,<from>]
+                                                   [--debug depth|flow|kind|sea|wetness|filled]
                                                    one scenario as a picture of any size
   atrium-map --bench-check [<scenario>...]         draws each scenario at each of its times and compares it
                                                    with its approved picture; fails if one differs
@@ -33,6 +35,7 @@ pub enum Command {
         seconds: Option<f32>,
         size: (u32, u32),
         wind: Option<Wind>,
+        debug: DebugView,
     },
     Check {
         only: Vec<String>,
@@ -94,7 +97,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 .next()
                 .filter(|word| !word.starts_with("--"))
                 .ok_or_else(|| fail("--bench-picture needs a picture to write".into()))?;
-            let (mut seconds, mut size, mut wind) = (None, (1440, 900), None);
+            let (mut seconds, mut size, mut wind, mut debug) =
+                (None, (1440, 900), None, DebugView::Off);
             while let Some(word) = words.next() {
                 let mut value = |name: &str| {
                     words
@@ -127,6 +131,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                         size = (width, height);
                     }
                     "--wind" => wind = Some(Wind::parse(&value("--wind")?).map_err(fail)?),
+                    "--debug" => {
+                        let text = value("--debug")?;
+                        debug = DebugView::from_name(&text).ok_or_else(|| {
+                            fail(format!(
+                                "--debug is one of {}, not `{text}`",
+                                DebugView::names()
+                            ))
+                        })?;
+                    }
                     other => return Err(fail(format!("unknown argument `{other}`"))),
                 }
             }
@@ -136,6 +149,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 seconds,
                 size,
                 wind,
+                debug,
             })
         }
         "--bench-approve" => {
@@ -213,9 +227,17 @@ mod tests {
                 output: "o.png".into(),
                 seconds: Some(1.5),
                 size: (800, 500),
-                wind: Some(Wind::new(8.0, 225.0).unwrap())
+                wind: Some(Wind::new(8.0, 225.0).unwrap()),
+                debug: DebugView::Off,
             }
         );
+        let Ok(Command::Picture { debug, .. }) =
+            parse(words("--bench-picture sea o.png --debug flow"))
+        else {
+            panic!("a picture");
+        };
+        assert_eq!(debug, DebugView::Flow);
+        assert!(parse(words("--bench-picture sea o.png --debug fog")).is_err());
     }
 
     #[test]

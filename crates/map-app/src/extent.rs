@@ -89,6 +89,7 @@ mod tests {
 
     /// The generator draws the page as the tiles and a margin; this is that, to the centimetre.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_page_is_the_generators_own_frame() {
         let map = started();
         let drawn = PageFrame::from_svg(&Layout::new(&map, 3).map_svg(View::Top))

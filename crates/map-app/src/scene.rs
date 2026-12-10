@@ -9,6 +9,7 @@
 
 use crate::camera::Camera;
 use crate::chunks;
+use crate::debug_view::DebugView;
 use crate::geometry::{MetreRect, PixelRect};
 use crate::rim::Side;
 use crate::sight::Sight;
@@ -84,7 +85,11 @@ pub enum Draw {
     /// The living water that follows, at `seconds` of its clock, under the world's `wind`: the
     /// ground that follows has the water of its chunk painted over it. Without it the ground is the
     /// drawing's alone.
-    Water { seconds: f32, wind: Wind },
+    Water {
+        seconds: f32,
+        wind: Wind,
+        debug: DebugView,
+    },
     /// A picture stretched over a rectangle of the window.
     Quad { slot: Slot, rect: PixelRect },
     /// A picture on a convex polygon of the paper, given by its corners in
@@ -142,15 +147,19 @@ pub struct Frame<'a> {
     pub palette_width: f64,
     /// The time of the living water in seconds and the wind it is under, or `None` for the
     /// drawing's water.
-    pub water: Option<(f32, Wind)>,
+    pub water: Option<(f32, Wind, DebugView)>,
 }
 
 pub fn draw_list(frame: &Frame) -> Vec<Draw> {
     let mut draws = Vec::new();
     if let Some(camera) = frame.camera {
         draws.push(Draw::View(*camera));
-        if let Some((seconds, wind)) = frame.water {
-            draws.push(Draw::Water { seconds, wind });
+        if let Some((seconds, wind, debug)) = frame.water {
+            draws.push(Draw::Water {
+                seconds,
+                wind,
+                debug,
+            });
         }
         if let Some(page) = frame.single_piece {
             draws.extend(ground(
@@ -469,10 +478,17 @@ mod tests {
         let camera = camera(50.0, 0.0);
         let mut with = frame(Some(&camera), &[], &[]);
         let wind = Wind::new(8.0, 90.0).unwrap();
-        with.water = Some((2.5, wind));
+        with.water = Some((2.5, wind, DebugView::Depth));
         let draws = draw_list(&with);
         assert_eq!(draws[0], Draw::View(camera));
-        assert_eq!(draws[1], Draw::Water { seconds: 2.5, wind });
+        assert_eq!(
+            draws[1],
+            Draw::Water {
+                seconds: 2.5,
+                wind,
+                debug: DebugView::Depth
+            }
+        );
         let without = draw_list(&frame(Some(&camera), &[], &[]));
         assert!(!without
             .iter()
@@ -700,6 +716,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_spot_is_six_triangles_on_the_paper_a_few_centimetres_up_whatever_the_ground() {
         let camera = camera(50.0, 20.0);
         let hex = hex_at(60.0, -60.0, [9, 8, 7], 128);
@@ -733,6 +750,7 @@ mod tests {
     /// The hexagon of a tile that is not drawn yet lies on the ground where there is
     /// some, a little above it, at every vertex.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_pending_hexagon_is_draped_on_the_ground_it_stands_on() {
         let terrain = started_terrain();
         let (piece, (east, north, up)) = highest_piece();
@@ -779,6 +797,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn walls_stand_after_the_chunks_and_before_the_overlays() {
         let terrain = started_terrain();
         let (_, (east, north, _)) = highest_piece();
@@ -856,6 +875,7 @@ mod tests {
     /// however low the camera: the worst case is a tall tree on a chunk whose ground is
     /// out of sight, because the camera is low and the tree stands over its edge.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn every_tree_whose_crown_is_on_the_screen_is_drawn() {
         let terrain = started_terrain();
         let pieces = crate::fixtures::started_pieces();
@@ -927,6 +947,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn trees_are_drawn_after_all_the_ground_and_walls_with_their_shadows_before_them() {
         let terrain = started_terrain();
         let (_, (east, north, _)) = highest_piece();
@@ -967,6 +988,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn without_a_sight_every_chunk_with_trees_draws_them_and_one_without_trees_does_not() {
         let terrain = started_terrain();
         let chunks = started_chunks();

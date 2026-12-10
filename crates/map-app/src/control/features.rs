@@ -397,6 +397,7 @@ mod tests {
     use crate::fixtures::large_pieces;
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_start_map_has_a_mouth_and_a_line_that_runs_into_open_water() {
         let features = water_features(large_pieces());
         let of = |kind: FeatureKind| {

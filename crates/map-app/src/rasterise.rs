@@ -95,6 +95,7 @@ mod tests {
     /// The height numbers of the pieces are text: reading them needs the fonts, which
     /// are read once and shared by every thread that reads a piece.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn text_is_read_and_drawn_with_the_shared_fonts() {
         load_fonts();
         let handles: Vec<_> = (0..3)

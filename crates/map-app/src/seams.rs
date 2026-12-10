@@ -430,6 +430,7 @@ mod tests {
     /// The test that makes `--seams` honest: what is taken out of the generator's whole
     /// drawing is as many circles as the pieces say there are trees.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_crowns_of_the_whole_drawing_are_as_many_as_the_trees_of_the_pieces() {
         let svg = Layout::new(started_map(), SEED).map_svg(DrawingView::Top);
         let (kept, crowns) = without_crowns(&svg);

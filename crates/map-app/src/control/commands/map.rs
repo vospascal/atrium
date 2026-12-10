@@ -59,7 +59,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     });
     if arguments.water_features {
         let pieces = world.pieces()?;
-        let features = water_features(&pieces);
+        let features = water_features(pieces.pieces());
         let mut by_kind: BTreeMap<String, usize> = BTreeMap::new();
         for feature in &features {
             let name = serde_json::to_value(feature.feature).unwrap_or(Value::Null);

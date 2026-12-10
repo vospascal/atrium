@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use super::{read, ToolError};
 use crate::control::world::{StateChange, World};
+use crate::debug_view::DebugView;
 use crate::wind::Wind;
 
 #[derive(Deserialize, Default)]
@@ -16,10 +17,19 @@ pub(super) struct Arguments {
     paused: Option<bool>,
     rate: Option<f64>,
     living_water: Option<bool>,
+    debug: Option<String>,
 }
 
 /// The change `arguments` ask for, on top of the wind the world has.
 pub(super) fn change_of(arguments: &Arguments, current: Wind) -> Result<StateChange, String> {
+    let debug = arguments
+        .debug
+        .as_deref()
+        .map(|name| {
+            DebugView::from_name(name)
+                .ok_or_else(|| format!("`debug` is one of {}, not `{name}`", DebugView::names()))
+        })
+        .transpose()?;
     let wind = if arguments.wind_speed.is_some() || arguments.wind_from.is_some() {
         Some(Wind::new(
             arguments.wind_speed.unwrap_or_else(|| current.speed()),
@@ -36,6 +46,7 @@ pub(super) fn change_of(arguments: &Arguments, current: Wind) -> Result<StateCha
         paused: arguments.paused,
         rate: arguments.rate,
         living_water: arguments.living_water,
+        debug,
     })
 }
 
@@ -47,7 +58,12 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     if change != StateChange::default() {
         world.change_state(&change)?;
     }
-    Ok(json!({"world": world.kind(), "state": world.state()}))
+    let state = world.state();
+    let mut answer = json!({"world": world.kind(), "state": state});
+    if state.debug != DebugView::Off {
+        answer["legend"] = json!(state.debug.legend());
+    }
+    Ok(answer)
 }
 
 #[cfg(test)]

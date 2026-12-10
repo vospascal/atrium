@@ -37,6 +37,7 @@ pub fn run(
         .screen
         .set_living(request.living_water && !request.seams);
     state.screen.set_seconds(request.seconds as f32);
+    state.screen.set_debug(request.debug);
     state.screen.set_wind(request.wind);
     if timings {
         eprintln!("fonts read in {:?}", rasterise::load_fonts());

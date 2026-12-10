@@ -572,6 +572,81 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     return colour;
 }
 
+// A colour from an angle: red at east, going through green-yellow at north and cyan at west to violet at south.
+fn hue_colour(angle: f32) -> vec3<f32> {
+    let turn = angle / TAU;
+    return clamp(abs(fract(turn + vec3<f32>(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn ramp3(amount: f32, low: vec3<f32>, middle: vec3<f32>, high: vec3<f32>) -> vec3<f32> {
+    return mix(mix(low, middle, saturate(amount * 2.0)), high, saturate(amount * 2.0 - 1.0));
+}
+
+// The debug views (`debug_view.rs`): what the shader is given in false colour, in place of the look. `drawing`
+// is the picture's own colour, shown dimmed where there is no water, so that the water is seen where it lies.
+// Where the shader paints at all is `cover.a`, and where the field says there is water is its wetness, a half or more.
+fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, cover: vec4<f32>) -> vec3<f32> {
+    let field = field_at(data_uv(uv));
+    let wet = field.w >= 0.5;
+    let painted = cover.a > 0.004;
+    let dimmed = mix(drawing, vec3<f32>(0.8), 0.6);
+    let tint = cover.rgb / max(cover.a, 0.004);
+    var colour = dimmed;
+    switch view_index {
+        // 1, depth: no depth in water is magenta, then shallow yellow to the tables' deepest, dark blue
+        case 1u: {
+            if (wet || painted) {
+                // water the drawing has and the shader paints, with no depth: the bug this view is for (the field's
+                // margin past the drawn shore has none either, and is no bug)
+                if (field.x < 0.005 && cover.a > 0.5) {
+                    colour = vec3<f32>(1.0, 0.0, 0.8);
+                } else {
+                    colour = ramp3(sqrt(saturate(field.x / TABLE_DEPTH)), vec3<f32>(1.0, 0.95, 0.55), vec3<f32>(0.1, 0.65, 0.6), vec3<f32>(0.1, 0.1, 0.45));
+                }
+            }
+        }
+        // 2, flow: the way it goes is the hue and the speed the strength, from grey
+        case 2u: {
+            if (wet || painted) {
+                let speed = length(field.yz);
+                colour = vec3<f32>(0.6);
+                if (speed > 0.01) {
+                    colour = mix(colour, hue_colour(atan2(field.z, field.y)), smoothstep(0.0, RIVER_FULL, speed));
+                }
+            }
+        }
+        // 3, kind: the tint of the drawing's water, its differences stretched
+        case 3u: {
+            if (painted) {
+                let lum = dot(tint, vec3<f32>(0.3, 0.59, 0.11));
+                colour = saturate(vec3<f32>(lum) + 8.0 * (tint - vec3<f32>(lum)));
+            }
+        }
+        // 4, sea: fresh orange to the sea's blue
+        case 4u: {
+            if (wet || painted) {
+                colour = mix(vec3<f32>(1.0, 0.6, 0.1), vec3<f32>(0.1, 0.3, 0.9), saturate(field.w - 1.0));
+            }
+        }
+        // 5, wetness: the weight the shader paints with in red and whether the field has water in green
+        case 5u: {
+            if (wet || painted) {
+                colour = vec3<f32>(cover.a, select(0.0, 1.0, wet), 0.0);
+            }
+        }
+        // 6, filled: water in the field where the drawing has none
+        case 6u: {
+            if (wet && cover.a < 0.5) {
+                colour = vec3<f32>(1.0, 0.5, 0.0);
+            } else if (wet || painted) {
+                colour = vec3<f32>(0.7, 0.85, 1.0);
+            }
+        }
+        default: {}
+    }
+    return colour;
+}
+
 // The ground with the water of its chunk painted over the picture.
 @fragment
 fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
@@ -584,6 +659,10 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
         discard;
     }
     var colour = texel.rgb / texel.a;
+    let view_index = u32(view.water.y + 0.5);
+    if (view_index != 0u) {
+        return vec4<f32>(debug_colour(view_index, colour, fragment.uv, cover), texel.a);
+    }
     if (cover.a > 0.004) {
         let living = living_water(fragment.world, fragment.uv, cover.rgb / cover.a, footprint);
         colour = mix(colour, living, cover.a);

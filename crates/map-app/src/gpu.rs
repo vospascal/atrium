@@ -29,3 +29,26 @@ impl Gpu {
         })
     }
 }
+
+/// Whether this machine has a GPU adapter, for the tests that draw. With none they fail loudly, because a
+/// picture that could not be drawn has checked nothing: `ATRIUM_BENCH_NO_GPU=skip` skips them knowingly, and
+/// they then say so on standard error. Those tests are `#[ignore]`d, so the everyday `cargo test` does not run
+/// them (see the README, "Tests").
+#[cfg(test)]
+pub fn adapter_or_loud_skip() -> bool {
+    match Gpu::new(&wgpu::Instance::default(), None) {
+        Ok(_) => true,
+        Err(why) => {
+            if std::env::var("ATRIUM_BENCH_NO_GPU").is_ok_and(|value| value == "skip") {
+                eprintln!(
+                    "\n!!!! NO GPU: the pictures were NOT drawn and NOT checked ({why}) !!!!\n"
+                );
+                false
+            } else {
+                panic!(
+                    "no GPU adapter, so a picture cannot be drawn ({why}). Set ATRIUM_BENCH_NO_GPU=skip to skip knowingly."
+                );
+            }
+        }
+    }
+}

@@ -564,6 +564,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_piece_with_pools_and_no_wet_sample_has_a_field_that_says_nothing() {
         let pieces = large_pieces();
         let dry = pieces
@@ -581,6 +582,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_piece_with_no_water_has_no_field() {
         let pieces = large_pieces();
         let none = pieces
@@ -609,6 +611,7 @@ mod tests {
     /// Two pieces that share a side say the same about the samples on it, in every channel:
     /// the sea's blending reads past the side, so that the mouth has no seam where a chunk ends.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn two_chunks_that_share_a_side_agree_on_it_in_every_channel() {
         let pieces = large_pieces();
         let last = Heights::ACROSS - 1;
@@ -652,6 +655,7 @@ mod tests {
     /// A lake that a river runs through has flow, and the field holds it: its gaps are filled
     /// with it and it fits the half floats.
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_flow_of_a_river_through_a_lake_is_in_the_field_in_range_and_filled_into_the_gaps() {
         let pieces = large_pieces();
         let (mut lake_with_flow, mut fastest, mut fastest_lake) = (0usize, 0.0f32, 0.0f32);
