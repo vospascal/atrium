@@ -685,10 +685,11 @@ mod tests {
             }
             let mut world = world();
             let flow = seen(&mut world, DebugView::Flow);
-            let [red, green, blue] = flow.at(300.0, -400.0);
+            // in the channel north of the sandbanks of the mouth
+            let [red, green, blue] = flow.at(300.0, -380.0);
             assert!(
                 green > red + 80 && blue > red + 80,
-                "the river at (300, -400) flows west, so cyan: red {red}, green {green}, blue {blue}"
+                "the river at (300, -380) flows west, so cyan: red {red}, green {green}, blue {blue}"
             );
             let [red, green, blue] = flow.at(383.0, -51.0);
             let spread = red.max(green).max(blue) - red.min(green).min(blue);
@@ -1053,23 +1054,24 @@ mod tests {
             let mut world = world();
             let depth = seen(&mut world, DebugView::Depth);
             let mut east = 120.0;
-            while east <= 300.0 {
-                let [red, green, blue] = depth.at(east, -421.0);
-                assert_ne!([red, green, blue], MAGENTA, "no depth at ({east}, -421)");
+            // the line runs north of the sandbanks of the mouth, which are dry
+            while east <= 290.0 {
+                let [red, green, blue] = depth.at(east, -385.0);
+                assert_ne!([red, green, blue], MAGENTA, "no depth at ({east}, -385)");
                 // the ramp is teal here (green over red); the dimmed drawing of dry land is pale (about 0.8)
                 assert!(
                     green >= red,
-                    "({east}, -421) is not a water depth colour: {red}, {green}, {blue}"
+                    "({east}, -385) is not a water depth colour: {red}, {green}, {blue}"
                 );
                 assert!(
                     blue < 215 || red > 150,
-                    "({east}, -421) is the pale dimmed drawing: {red}, {green}, {blue}"
+                    "({east}, -385) is the pale dimmed drawing: {red}, {green}, {blue}"
                 );
                 east += 10.0;
             }
             // across the border between the river and the sea the colour is continuous: no step to "dry"
-            let before = depth.at(205.0, -421.0);
-            let after = depth.at(221.0, -421.0);
+            let before = depth.at(205.0, -385.0);
+            let after = depth.at(221.0, -385.0);
             for channel in 0..3 {
                 assert!(
                     before[channel].abs_diff(after[channel]) < 40,

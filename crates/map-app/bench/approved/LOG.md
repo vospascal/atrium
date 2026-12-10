@@ -39,3 +39,4 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-10 `sea-faked-dutch-beach-12ms@0.png`: the faked beach with the generator's two-slope bed, wind 12 m/s (replaces sea-faked-1-50-beach-12ms, a one-slope 1 in 50 bed to 6 m the generator does not make): rows continuous, foam in thin lines
 - 2026-12-10 `sea-bay-tiles-4ms@0.png`: new: real tiles wide enough for the whole bed (175 m), a curved shore and a corner between two coasts at 4 m/s: the rows follow the shore round the corner, phase continuous
 - 2026-12-10 `sea-bay-tiles-8ms@0.png`: new: real tiles wide enough for the whole bed (175 m), a curved shore and a corner between two coasts at 8 m/s: the rows follow the shore round the corner, phase continuous
+- 2026-12-10 `sandbanks-tiles@0.png`: new scenario: the generator's sandbanks in a wide river mouth, two bars with shallows round them and the surf of the sea beside

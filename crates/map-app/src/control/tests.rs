@@ -159,7 +159,7 @@ mod protocol {
     #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_call_returns_the_answer_as_text_and_a_failed_tool_is_a_result_not_an_error() {
         let replies = talk(&[
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"probe","arguments":{"east":250,"north":-421}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"probe","arguments":{"east":250,"north":-400}}}"#,
             r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"paint","arguments":{"tool":"nonsense","row":1,"column":1}}}"#,
         ]);
         assert_eq!(replies[0]["result"]["isError"], false);
@@ -253,7 +253,7 @@ mod tools {
         let answer = ask(
             &mut context,
             Tool::Probe,
-            json!({"east": 250, "north": -421}),
+            json!({"east": 250, "north": -400}),
         );
         assert_eq!(answer["tile"]["kind"], "lake");
         assert_eq!(
@@ -261,7 +261,7 @@ mod tools {
                 answer["tile"]["row"].as_i64(),
                 answer["tile"]["column"].as_i64()
             ),
-            (Some(17), Some(8))
+            (Some(16), Some(8))
         );
         let water = &answer["water"];
         assert_eq!(water["kind"], "lake");
@@ -874,7 +874,7 @@ mod channel {
         let client = std::thread::spawn(move || {
             let mut connection = Connection::open(port).unwrap();
             let probe = connection
-                .ask("probe", json!({"east": 250, "north": -421}))
+                .ask("probe", json!({"east": 250, "north": -400}))
                 .unwrap();
             let refused = connection
                 .ask("bench", json!({"action": "list"}))

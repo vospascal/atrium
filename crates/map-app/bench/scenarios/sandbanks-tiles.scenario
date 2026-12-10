@@ -1,0 +1,16 @@
+shows:  A river of real tiles wide enough for sandbanks where it meets the sea: the generator lays the bars, the water runs round them and pales into shallows at their edges
+scene:  tiles
+map:
+  se se se pa pa pa pa pa pa pa pa pa
+   se se se pa pa pa pa pa pa pa pa pa
+  se se se la la la la la la la la la
+   se se se la la la la la la la la la
+  se se se la la la la la la la la la
+   se se se la la la la la la la la la
+  se se se la la la la la la la la la
+   se se se la la la la la la la la la
+  se se se pa pa pa pa pa pa pa pa pa
+   se se se pa pa pa pa pa pa pa pa pa
+camera: view=170,-110,330 tilt=50
+wind:   4,225
+times:  0
