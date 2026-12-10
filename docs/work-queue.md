@@ -110,7 +110,7 @@ shows:
   trees of 892 triangles each, 23 million triangles; whether the trees are the cost is not measured.
 - **Everything is held for every chunk**: about 1.2 MB a chunk in meshes, water and trees, next to its picture.
 
-**Round 1, done (not committed): every step has a clock, and the generator was tried at 50 and 100 thousand
+**Round 1, done: every step has a clock, and the generator was tried at 50 and 100 thousand
 tiles** (his word: "try to see how far we can push that cap ... 50.000? Or 100.000"). `Layout::timed` and
 `Layout::pieces_timed` say how long each step took, `--timings` prints them, and an ignored test measures start
 maps past the cap. The tables are in `crates/tiles/README.md`, "How long it takes as the map grows". In short:
@@ -123,7 +123,7 @@ is bearable. Not measured: the app at these sizes (it would hold every chunk).
 His word after it: "We should also optimize for memory bit soon as well". Memory has a number now (about
 90 KB a tile in the generator; about 1.2 MB a chunk in the app, for every chunk) and is in the order below.
 
-**Round 2, done (not committed): the generator is 3 to 7 times as fast, with exactly the same output** (his
+**Round 2, done: the generator is 3 to 7 times as fast, with exactly the same output** (his
 words: "thats not acceptable 4.9 min", "try to see if we can speed up cpu first ... parralel and using better
 algorithms"). A hundred thousand tiles: 295 s to 42 s. Fifty thousand: 90 s to 17 s. Ten thousand: 9.9 s to
 3.3 s. The largest start map there is (70x70): 4.2 s to 1.8 s. One number made from every piece's fingerprint
@@ -155,11 +155,69 @@ number against every label so far; the innermost ring of ticks against every rin
 thousand tiles, and `sheet` (9 s) and the sampling of `relief` (10 s) are plain work per square metre. Memory
 went from 8.0 to 8.9 GB at a hundred thousand tiles (the indexes, and the levels traced at once).
 
-The order from here, each a small round with its number before and after: (3) find which step carries one
-tile's change over half the map, and bound it; (4) lay out and cut again only what is within reach of the
-edit; (5) memory: what the generator holds per tile (the 1 m samples first), and in the app hold and draw by
-distance: chunks near the camera, trees with a level of detail, the far view from one texel per tile; (6) lift
-the 5000 hexes and make the shelter map in tiles.
+**Round 3, done (not committed): what one tile changes is measured, and an edit's whole-map work is a
+quarter less.** The question was which step carries one tile's change over half the map. The answer changed
+the plan: it does not, usually. A new measurement (`what_one_painted_tile_changes`, in
+`crates/tiles/README.md`, "What one painted tile changes") paints seventeen tiles spread over a map: the
+middle one of them changes 7 pieces of 270 at 70x70 and 9 of 108 at 44x36. The tile in the middle of the
+map, which the tables above use, is the worst there is (114 and 51).
+
+Four things carry a change far, each found by measuring how far the layout's parts differ: the path gets
+other ends (one tile in seventeen, the whole path moves); a border is cut into even steps over its whole
+length, so a coast or a shore shifts by under a step along all of it (the common one, to 830 m); the reeds
+are walked from the start of their line; and a lake's flow is one solve, which changes in the last bit all
+over the lake. None is bounded: bounding the borders and the reeds moves every border and clump of every map
+a little (all goldens), and the wait was not there. Layout and cutting of the whole map were 1.6 s of every
+edit at 70x70, and the changed chunks 0.06 s (the usual tile) to 0.9 s (the worst).
+
+So the whole-map work was made faster instead, with the same output (`made` is the same at all six sizes):
+the sheet's shading and height lines are written on every core, and the hills are asked through a table per
+tile. The generator: 70x70 1.8 s to 1.2 s, a hundred thousand tiles 42 s to 32 s; the sheet alone 470 to
+120 ms at 70x70 and 9.3 to 3.4 s at a hundred thousand. Memory is 5 % up at the largest (9.4 GB). The app,
+the same middle tile and command as above:
+
+| start map | the edit, in all | round 2 | layout | pieces | read and draw | first load | round 2 |
+|---|---|---|---|---|---|---|---|
+| 20x16 | 0.21 s | 0.24 s | 44 ms | 64 ms | 101 ms | 0.42 s | 0.44 s |
+| 30x26 | 0.34 s | 0.44 s | 81 ms | 133 ms | 128 ms | 0.72 s | 0.85 s |
+| 44x36 | 0.88 s | 1.05 s | 137 ms | 263 ms | 476 ms | 1.25 s | 1.4 s |
+| 60x50 | 0.92 s | 1.20 s | 249 ms | 456 ms | 213 ms | 2.05 s | 2.4 s |
+| 70x70 | 2.12 s | 2.56 s | 376 ms | 822 ms | 925 ms | 3.06 s | 3.6 s |
+
+A usual tile at 70x70 (row 26, column 26, 4 chunks) is 1.23 s: layout 396 ms, pieces 772 ms, read and draw
+62 ms. Every picture is exactly the same as drawn afresh.
+
+What an edit at 70x70 is made of now, the largest first: the heights sampled every metre (370 ms, on every
+core, per-point work), borders (`chains`, 135 ms), pools (125 ms), the sheet (115 ms), notes (105 ms),
+shading (80 ms), each piece's heights (65 ms).
+
+**Round 4, first step, done (not committed): after an edit the heights are sampled only where the surface
+differs.** The generator keeps the samples of a layout and one number per 64 m cell for what the surface
+held near it (`Layout::kept`, `Layout::pieces_timed_after`, `layout/height/prints.rs`); the next layout
+samples a cell again only when its number or one within 192 m differs. The app's pipeline keeps it between
+edits. The output is the same to the bit: `made` at four sizes, 178 edits of every kind each held against a
+whole relief (`layout::tests::kept`), and `--patched` differs in 0 pixels. In `crates/tiles/README.md`,
+"After an edit the heights are sampled only where the surface differs". The app, the same command:
+
+| start map, tile | the edit, in all | round 3 | relief | round 3 | pieces | read and draw |
+|---|---|---|---|---|---|---|
+| 20x16, middle | 0.21 s | 0.21 s | 34 ms | 37 ms | 69 ms | 100 ms |
+| 30x26, middle | 0.34 s | 0.34 s | 56 ms | 66 ms | 126 ms | 128 ms |
+| 44x36, middle | 0.81 s | 0.88 s | 66 ms | 123 ms | 209 ms | 455 ms |
+| 60x50, middle | 0.77 s | 0.92 s | 55 ms | 220 ms | 295 ms | 228 ms |
+| 70x70, middle | 1.78 s | 2.12 s | 109 ms | 350 ms | 516 ms | 899 ms |
+| 70x70, a usual tile (26,26) | 0.92 s | 1.23 s | 74 ms | 370 ms | 460 ms | 59 ms |
+
+What a usual edit at 70x70 is made of now (0.92 s): the layout 400 ms (borders 135, pools 125), then the
+sheet 110, notes 115, shading 80, the heights 74 (of which the height lines traced whole 48), each piece's
+heights 62, the pieces written 31, and the changed chunks 59. It keeps about 30 MB more at 70x70.
+
+The order from here, each a small round with its number before and after: (4, the rest) the same numbers
+per cell can say which pieces' shading, heights, notes and sheet text are unchanged, and the layout's own
+steps (borders, pools) are whole still; the four carriers are bounded when they are what is left. (5) memory: what the generator holds
+per tile (the 1 m samples first), and in the app hold and draw by distance: chunks near the camera, trees
+with a level of detail, the far view from one texel per tile; (6) lift the 5000 hexes and make the shelter
+map in tiles.
 
 ## Parked
 
