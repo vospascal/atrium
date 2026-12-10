@@ -58,7 +58,8 @@ impl Show {
             shown: BTreeSet::new(),
             size: (width, height),
             scale_factor,
-            passes: Passes::default(),
+            // a look is judged as the approved pictures are drawn, without a pass, until `F` or `O` is pressed
+            passes: Passes::NONE,
         };
         show.screen.without_palette();
         show
@@ -100,12 +101,11 @@ impl Show {
         self.screen.set_look(look);
         self.screen.set_frame_look(frame_look);
         // a scenario that has passes of its own is judged with them; one that has none keeps the person's
-        self.screen
-            .set_passes(if scenario.passes == Passes::default() {
-                self.passes
-            } else {
-                scenario.passes
-            });
+        self.screen.set_passes(if scenario.passes == Passes::NONE {
+            self.passes
+        } else {
+            scenario.passes
+        });
         let camera = scenario.camera;
         self.screen.open_with(Opening {
             tilt_degrees: camera.tilt_degrees,

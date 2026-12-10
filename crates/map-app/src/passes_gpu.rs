@@ -398,10 +398,7 @@ mod tests {
                 .fold(f32::MAX, f32::min)
         }
 
-        const OFF: Passes = Passes {
-            dof: DepthOfField::Off,
-            occlusion: false,
-        };
+        const OFF: Passes = Passes::NONE;
 
         #[test]
         #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]

@@ -228,13 +228,13 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         wind: wind.unwrap_or_default(),
         times,
         sketch,
-        passes: passes.unwrap_or_default(),
+        passes: passes.unwrap_or(Passes::NONE),
     })
 }
 
 /// `dof=tilt ao=on`: the passes a scenario is judged with, each optional.
 fn parse_passes(text: &str) -> Result<Passes, String> {
-    let mut passes = Passes::default();
+    let mut passes = Passes::NONE;
     for word in text.split_whitespace() {
         match word.split_once('=') {
             Some(("dof", name)) => {

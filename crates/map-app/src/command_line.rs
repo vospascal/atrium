@@ -50,9 +50,11 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                kind, sea, wetness, filled, shelter, slope, phase or near, or of a pass over the frame: circle
                (the depth of field's circle of confusion) or occlusion (the ambient occlusion alone) (the D key steps
                through them in the window and the bench)
-  --dof        with --picture: the depth of field, off, mild or tilt (a strong tilt-shift): it is none from
-               straight above or with the whole map in view (the F key steps through them in the window and the bench)
-  --ao         with --picture: the mild ambient occlusion, on or off (the O key in the window and the bench)
+  --dof        with --picture: the depth of field, off, mild (the default) or tilt (a strong tilt-shift): it is none
+               from straight above or with the whole map in view (the F key steps through them in the window and the
+               bench)
+  --ao         with --picture: the mild ambient occlusion, on (the default) or off (the O key in the window and the
+               bench)
   --time       with --picture: the living water's time in seconds (default 0)
   --picture    draw one frame offscreen to a PNG instead of opening a window
   --size       the picture's size in pixels, the palette included (default 1440x900)

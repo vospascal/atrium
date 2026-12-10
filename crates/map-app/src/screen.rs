@@ -773,8 +773,8 @@ mod tests {
         arrive(&mut screen, 0);
         assert_eq!(
             screen.draws(&[], &[], &[], None).len(),
-            4,
-            "a frame has the camera, the clock of the living water and no chunk drawn yet"
+            5,
+            "a frame has the camera, the passes, the clock of the living water and no chunk drawn yet"
         );
         let key = Piece::new(0, -1);
         assert!(screen.chunk_arrived(key, &some_land()));

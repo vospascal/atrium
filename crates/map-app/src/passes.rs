@@ -32,9 +32,8 @@ pub const ZOOM_FULL_BELOW: f64 = 180.0;
 pub const ZOOM_NONE_ABOVE: f64 = 700.0;
 
 /// The depth of field modes: none, a mild one, and a strong tilt-shift one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DepthOfField {
-    #[default]
     Off,
     Mild,
     TiltShift,
@@ -77,10 +76,29 @@ impl DepthOfField {
 }
 
 /// Which passes are on (the `F` and `O` keys, `--dof`, `--ao`, `world {"dof", "ao"}`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Passes {
     pub dof: DepthOfField,
     pub occlusion: bool,
+}
+
+impl Passes {
+    /// No pass at all: what a look is judged with in the bench, unless a scenario says otherwise.
+    pub const NONE: Passes = Passes {
+        dof: DepthOfField::Off,
+        occlusion: false,
+    };
+}
+
+/// What the app starts with, in a window, in a picture and for the tools: the mild depth of field and the
+/// ambient occlusion (Pascal, 2026-12-10: "depth of field mild should be default and ambient occlusion on").
+impl Default for Passes {
+    fn default() -> Passes {
+        Passes {
+            dof: DepthOfField::Mild,
+            occlusion: true,
+        }
+    }
 }
 
 fn smooth_step(from: f64, to: f64, value: f64) -> f64 {
@@ -140,8 +158,9 @@ impl PassPlan {
 }
 
 /// The plan for a frame of `size` pixels seen from `view`, or `None` if nothing is to be done: both passes off
-/// and no debug view of one. A debug view turns its pass on whatever the setting (`circle` shows the mild mode's
-/// circle when the mode is off).
+/// and no debug view of one, or a debug view of the water, which shows what the shader is given and is not
+/// blurred or shaded. A debug view of a pass turns its pass on whatever the setting (`circle` shows the mild
+/// mode's circle when the mode is off).
 pub fn plan(
     passes: Passes,
     debug: DebugView,
@@ -149,6 +168,9 @@ pub fn plan(
     view: &PassView,
     size: (u32, u32),
 ) -> Option<PassPlan> {
+    if debug.for_water() != DebugView::Off {
+        return None;
+    }
     let circle = debug == DebugView::Circle;
     let occlusion_view = debug == DebugView::Occlusion;
     let mode = match (passes.dof, circle) {
@@ -343,10 +365,27 @@ mod tests {
     }
 
     #[test]
+    fn the_app_starts_with_the_mild_depth_of_field_and_the_occlusion_and_a_water_debug_view_has_neither(
+    ) {
+        let look = look::FRAME.defaults();
+        let view = view(50.0, 150.0);
+        let start = Passes::default();
+        assert_eq!((start.dof, start.occlusion), (DepthOfField::Mild, true));
+        let planned = plan(start, DebugView::Off, &look, &view, (1440, 900)).unwrap();
+        assert!(planned.depth_of_field && planned.occlusion);
+        // what the shader is given is shown as it is, not blurred and not shaded
+        for water_view in [DebugView::Depth, DebugView::Shelter, DebugView::Slope] {
+            assert!(plan(start, water_view, &look, &view, (1440, 900)).is_none());
+        }
+        // a pass's own view is still drawn
+        assert!(plan(start, DebugView::Circle, &look, &view, (1440, 900)).is_some());
+    }
+
+    #[test]
     fn with_both_passes_off_there_is_no_plan_and_a_debug_view_of_a_pass_makes_one() {
         let look = look::FRAME.defaults();
         let view = view(50.0, 150.0);
-        let off = Passes::default();
+        let off = Passes::NONE;
         assert!(plan(off, DebugView::Off, &look, &view, (1440, 900)).is_none());
         // a water debug view is not a pass
         assert!(plan(off, DebugView::Depth, &look, &view, (1440, 900)).is_none());
