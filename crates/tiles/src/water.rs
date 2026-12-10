@@ -56,6 +56,8 @@ pub struct Water {
     /// Row by row from the north side, like `Heights`.
     depths: Vec<f32>,
     kinds: Vec<Option<WaterKind>>,
+    /// Which samples are outside the map.
+    outside: Vec<bool>,
     /// East and north, in metres per second.
     flows: Vec<[f32; 2]>,
 }
@@ -106,6 +108,14 @@ impl Water {
         Self::index(column, row).and_then(|index| self.kinds[index])
     }
 
+    /// Whether a sample is outside the map: past its rim, where there is neither land nor
+    /// water, and beyond the last column or row. A water that reaches the rim runs on past it,
+    /// so a sample with no water beside one with water is a bank only if it is inside the map.
+    /// A sample just outside the map can have a height (`Heights::at`) and is outside all the same.
+    pub fn is_outside(&self, column: usize, row: usize) -> bool {
+        Self::index(column, row).is_none_or(|index| self.outside[index])
+    }
+
     fn index(column: usize, row: usize) -> Option<usize> {
         (column < Heights::ACROSS && row < Heights::ACROSS).then(|| row * Heights::ACROSS + column)
     }
@@ -121,6 +131,7 @@ impl Water {
             over_svg,
             depths: vec![0.0; count],
             kinds: vec![None; count],
+            outside: vec![false; count],
             flows: vec![[0.0; 2]; count],
         };
         // Water is where the bed is under the surface, at 0. The samples outside the map are
@@ -128,12 +139,12 @@ impl Water {
         let mut wet: Vec<(usize, Point, f64)> = Vec::new();
         for row in 0..Heights::ACROSS {
             for column in 0..Heights::ACROSS {
-                let Some((across, up)) = grid(column, row) else {
+                let inside =
+                    grid(column, row).filter(|(across, up)| samples.is_inside(*across, *up));
+                let Some((across, up)) = inside else {
+                    water.outside[row * Heights::ACROSS + column] = true;
                     continue;
                 };
-                if !samples.is_inside(across, up) {
-                    continue;
-                }
                 let bed = samples.grown(across, up);
                 if bed < 0.0 {
                     wet.push((

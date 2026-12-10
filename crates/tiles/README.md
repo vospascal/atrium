@@ -598,7 +598,8 @@ grid of `Heights` (129 by 129, a sample every metre, the same samples) three thi
 - *Depth is minus the relief sample*, where the sample is under the water and inside the map: the same samples the
   contours below the water and the tint are made from, so the bed of a lake, a pond and a water line is as deep as the
   relief says. It is 0 on land, outside the map (a sample one step past the rim is outside here, unlike `Heights`, which
-  gives it a mean) and beyond the grid. The scattered pools of bogs and damp ground are perched on the ground and the
+  gives it a mean; `Water::is_outside` says which samples those are, for a consumer that carries the water on past the
+  rim so that the rim is no shore) and beyond the grid. The scattered pools of bogs and damp ground are perched on the ground and the
   relief does not know them (they are made after it), so a sample of a pool has no depth and no kind, though its shape is
   in the SVG.
 - *A sample has a kind exactly where its depth is above 0*: the sea or a lake (read from the kind's bed rules, `Bed::sea`),
