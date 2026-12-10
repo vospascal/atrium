@@ -1,0 +1,16 @@
+shows:  A river mouth of real tiles behind a headland, in a strong breeze from the south west: the rows of surf go round both banks of the mouth without a cut in mid-channel, the water in the headland's lee is calmer, and nothing is drawn along the map's rim or where two chunks meet
+scene:  tiles
+map:
+  se se se se sa pa pa pa pa pa pa pa
+   se se se se sa pa pa pa pa pa pa pa
+  se se se se sa pa pa pa pa pa pa pa
+   se se se se la la la la la la la la
+  se se se se la la la la la la la la
+   se se se se la la la la la la la la
+  se se sa sa sa pa pa pa pa pa pa pa
+   se sa sa sa pa pa pa pa pa pa pa pa
+  se se se se sa pa pa pa pa pa pa pa
+   se se se se sa pa pa pa pa pa pa pa
+camera: view=110,-120,330 tilt=50 turn=90
+wind:   8,225
+times:  0

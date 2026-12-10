@@ -1,4 +1,4 @@
-//! `probe`: what is at a point of the ground, or under a pixel.
+//! `probe`: what is at a point of the ground, or under a pixel, or at every step of a line over the ground.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -14,7 +14,14 @@ pub(super) struct Arguments {
     north: Option<f64>,
     x: Option<f64>,
     y: Option<f64>,
+    /// The other end of a line from `east`, `north`, and how far apart its points are (a metre if not said).
+    to_east: Option<f64>,
+    to_north: Option<f64>,
+    step: Option<f64>,
 }
+
+/// The most points of a line in one answer.
+const MOST_POINTS: usize = 2000;
 
 /// Where the arguments point: a point of the ground, or a pixel.
 #[derive(Debug, PartialEq)]
@@ -31,9 +38,87 @@ pub(super) fn target_of(arguments: &Arguments) -> Result<Target, String> {
     }
 }
 
+/// The points of a line from one point of the ground to another, `step` metres apart, both ends among them.
+pub(super) fn line_points(
+    from: (f64, f64),
+    to: (f64, f64),
+    step: f64,
+) -> Result<Vec<(f64, f64)>, String> {
+    if !(step.is_finite() && step > 0.0) {
+        return Err(format!("step must be more than 0 metres, not {step}"));
+    }
+    let length = (to.0 - from.0).hypot(to.1 - from.1);
+    let steps = (length / step).ceil() as usize;
+    if steps + 1 > MOST_POINTS {
+        return Err(format!(
+            "a line of {length:.0} m in steps of {step} m is {} points: at most {MOST_POINTS}",
+            steps + 1
+        ));
+    }
+    Ok((0..=steps)
+        .map(|index| {
+            let share = if steps == 0 {
+                0.0
+            } else {
+                index as f64 / steps as f64
+            };
+            (
+                from.0 + (to.0 - from.0) * share,
+                from.1 + (to.1 - from.1) * share,
+            )
+        })
+        .collect())
+}
+
+/// What is at every point of a line, a short row each: where, the tile's kind, the ground's height, and for
+/// water its kind, depth, share of the sea and speed. One call where a point at a time would be a hundred.
+fn line(
+    world: &mut dyn World,
+    from: (f64, f64),
+    to: (f64, f64),
+    step: f64,
+) -> Result<Value, ToolError> {
+    let points = line_points(from, to, step).map_err(ToolError::InvalidParams)?;
+    let pieces = world.pieces()?;
+    let rows: Vec<Value> = points
+        .into_iter()
+        .map(|(east, north)| {
+            let found = probe(world.map(), &pieces, east, north);
+            json!({
+                "east": east,
+                "north": north,
+                "tile": found.tile.map(|tile| tile.kind),
+                "ground_height": found.ground_height,
+                "water": found.water.as_ref().and_then(|water| water.kind),
+                "depth": found.water.as_ref().map(|water| water.depth),
+                "sea_share": found.water.as_ref().map(|water| water.sea_share),
+                "flow_speed": found.water.as_ref().map(|water| water.flow.speed),
+            })
+        })
+        .collect();
+    Ok(json!({"step": step, "points": rows}))
+}
+
 pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, ToolError> {
     let arguments: Arguments = read(arguments)?;
     let target = target_of(&arguments).map_err(ToolError::InvalidParams)?;
+    match (arguments.to_east, arguments.to_north, &target) {
+        (Some(to_east), Some(to_north), Target::Ground(east, north)) => {
+            return line(
+                world,
+                (*east, *north),
+                (to_east, to_north),
+                arguments.step.unwrap_or(1.0),
+            );
+        }
+        (None, None, _) if arguments.step.is_none() => {}
+        _ => {
+            return Err(ToolError::InvalidParams(
+                "a line is east, north, to_east and to_north (and a step), all of the ground"
+                    .into(),
+            ));
+        }
+    }
     let (east, north, pixel) = match target {
         Target::Ground(east, north) => (east, north, None),
         Target::Pixel(x, y) => {
@@ -77,6 +162,7 @@ mod tests {
             Ok(Target::Ground(1.0, 2.0))
         );
         assert_eq!(target(json!({"x": 3, "y": 4})), Ok(Target::Pixel(3.0, 4.0)));
+        assert!(target(json!({"east": 1, "north": 2, "to_east": 9, "to_north": 2})).is_ok());
         for wrong in [
             json!({}),
             json!({"east": 1}),
@@ -85,5 +171,23 @@ mod tests {
         ] {
             assert!(target(wrong).is_err());
         }
+    }
+
+    #[test]
+    fn a_line_has_both_its_ends_and_points_no_further_apart_than_the_step() {
+        let points = line_points((0.0, 0.0), (10.0, 0.0), 2.5).unwrap();
+        assert_eq!(points.len(), 5);
+        assert_eq!(points[0], (0.0, 0.0));
+        assert_eq!(points[4], (10.0, 0.0));
+        // a length that is not a whole number of steps is divided evenly, in steps a little shorter
+        let slant = line_points((0.0, 0.0), (3.0, -4.0), 2.0).unwrap();
+        assert_eq!(slant.len(), 4);
+        assert_eq!(slant[3], (3.0, -4.0));
+        assert_eq!(
+            line_points((5.0, 5.0), (5.0, 5.0), 1.0).unwrap(),
+            vec![(5.0, 5.0)]
+        );
+        assert!(line_points((0.0, 0.0), (1.0, 0.0), 0.0).is_err());
+        assert!(line_points((0.0, 0.0), (1.0e6, 0.0), 1.0).is_err());
     }
 }

@@ -22,7 +22,8 @@ use crate::palette;
 use crate::passes::{self, Passes};
 use crate::requests::MapSource;
 use crate::rim::Side;
-use crate::scene::{self, Draw, FlatHex, ShownChunk};
+use crate::scene::{self, Draw, FlatHex, LivingWater, ShownChunk};
+use crate::shelter::Sheltered;
 use crate::shown_page::ShownPage;
 use crate::sight::Sight;
 use crate::terrain::Terrain;
@@ -101,6 +102,8 @@ pub struct Screen {
     palette_size: Option<(f64, f64)>,
     /// The chunks that have water, each with the ground its moving water is on, if it has any.
     waters: BTreeMap<Piece, Option<MetreRect>>,
+    /// Where the sea's waves get to under the wind, from the chunks that have arrived (`shelter.rs`).
+    sheltered: Sheltered,
     /// Whether the water is painted over the drawing and moves (the `W` key).
     living: bool,
     /// The living water's time, in seconds.
@@ -132,6 +135,7 @@ impl Screen {
             detail: Detail::default(),
             palette_size: None,
             waters: BTreeMap::new(),
+            sheltered: Sheltered::default(),
             living: true,
             seconds: 0.0,
             wind: Wind::default(),
@@ -308,6 +312,7 @@ impl Screen {
         for piece in &dropped {
             self.terrain.remove(*piece);
             self.waters.remove(piece);
+            self.sheltered.remove(*piece);
         }
         let area = self.map_area();
         // Only the first page fits the camera. After it the camera is in metres
@@ -343,6 +348,7 @@ impl Screen {
         let counts = self.shown.chunk_arrived(piece);
         if counts {
             self.terrain.insert(piece, land);
+            self.sheltered.insert(piece, land);
             match &land.water {
                 Some(field) => {
                     self.waters.insert(piece, field.wet_bounds());
@@ -602,12 +608,13 @@ impl Screen {
             palette_size: self.palette_size,
             palette_width: self.palette_width(),
             // a debug view is drawn with the water's shader whether the water lives or not
-            water: (self.living || self.debug.for_water() != DebugView::Off).then_some((
-                self.seconds,
-                self.wind,
-                self.debug.for_water(),
-                self.look.clone(),
-            )),
+            water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
+                seconds: self.seconds,
+                wind: self.wind,
+                debug: self.debug.for_water(),
+                look: self.look.clone(),
+                shelter: self.sheltered.under(self.wind.towards()),
+            }),
             passes: self.camera.as_ref().and_then(|camera| {
                 passes::plan(
                     self.passes,

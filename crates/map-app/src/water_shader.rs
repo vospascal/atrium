@@ -6,6 +6,7 @@
 use std::fmt::Write;
 
 use crate::chunks::INNER_UV;
+use crate::water_field::{WaterField, MARGIN_METRES};
 use crate::waves;
 use crate::wind::Wind;
 use atrium_tiles::Heights;
@@ -53,8 +54,10 @@ pub fn constants() -> String {
     constant("INNER_SPAN", f64::from(INNER_UV[2] - INNER_UV[0]));
     let _ = writeln!(text, "const TABLE_STEPS: i32 = {TABLE_STEPS};");
     let _ = writeln!(text, "const RIPPLE_STEPS: i32 = {RIPPLE_STEPS};");
-    let _ = writeln!(text, "const DATA_ACROSS: i32 = {};", Heights::ACROSS);
+    // the field: its texels a side, the chunk's metres a side, and the margin of the neighbours' round them
+    let _ = writeln!(text, "const DATA_ACROSS: i32 = {};", WaterField::ACROSS);
     let _ = writeln!(text, "const DATA_CELLS: i32 = {};", Heights::ACROSS - 1);
+    let _ = writeln!(text, "const DATA_MARGIN: i32 = {MARGIN_METRES};");
     // the look: how many numbers, and a function for each (`look.rs`)
     text.push_str(&crate::look::WATER.wgsl());
     text
@@ -62,9 +65,13 @@ pub fn constants() -> String {
 
 /// How many `vec4`s of numbers the shader reads of the wind: the wind itself, the sea it
 /// raises, and the four tables (each `TABLE_STEPS + 1` numbers, so 17 `vec4`s with a spare slot).
-pub const WORLD_VECS: usize = 2 + 4 * TABLE_VECS;
+pub const WIND_VECS: usize = 2 + 4 * TABLE_VECS;
 
-/// The `vec4`s of the whole uniform: the wind's numbers, then the look's (`look.rs`).
+/// The `vec4`s of the world before the look: the wind's, then one that says where the grid of the
+/// shelter is (`Shelter::place`), which the renderer writes when it uploads a shelter.
+pub const WORLD_VECS: usize = WIND_VECS + 1;
+
+/// The `vec4`s of the whole uniform: the wind's numbers, the shelter's place, then the look's (`look.rs`).
 pub fn uniform_vecs() -> usize {
     WORLD_VECS + crate::look::WATER.schema().len()
 }
@@ -88,7 +95,7 @@ pub fn world(wind: Wind) -> Vec<[f32; 4]> {
     let [east, north] = wind.towards();
     let fetch = waves::sea_fetch(wind.bearing_degrees());
     let sea = waves::sea_state(speed, fetch);
-    let mut words = Vec::with_capacity(WORLD_VECS);
+    let mut words = Vec::with_capacity(WIND_VECS);
     words.push([
         speed as f32,
         east as f32,
@@ -121,7 +128,7 @@ pub fn world(wind: Wind) -> Vec<[f32; 4]> {
             ripples.cover as f32,
         ]);
     }
-    debug_assert_eq!(words.len(), WORLD_VECS);
+    debug_assert_eq!(words.len(), WIND_VECS);
     words
 }
 
@@ -164,7 +171,7 @@ mod tests {
             Wind::new(30.0, 270.0).unwrap(),
         ] {
             let words = world(wind);
-            assert_eq!(words.len(), WORLD_VECS);
+            assert_eq!(words.len(), WIND_VECS);
             assert!(
                 words.iter().flatten().all(|number| number.is_finite()),
                 "{wind}"

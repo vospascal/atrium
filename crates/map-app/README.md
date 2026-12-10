@@ -365,12 +365,18 @@ How it is made, in the order the data goes:
   It is a picture of its own at **half the pixels a metre** of the picture it goes with (256 px for the 512
   chunk, 512/1024/2048 for the details), so it costs a quarter of the memory (`detail::cost`). The shore
   line is the drawing's own, crisp; the weight under it is softer by 1 to 3 px, which reads as a wet edge.
-- **What the water is** (`water_field.rs`): a 129x129 `Rgba16Float` texture a chunk, one sample a metre,
-  channels depth, flow east, flow north and a *wetness* that is 0 on dry ground and 1 + the sea's share on
+- **What the water is** (`water_field.rs`): a 161x161 `Rgba16Float` texture a chunk, one sample a metre: the
+  chunk's own 129x129 and a margin of 16 m of its neighbours' water round it (`MARGIN_METRES`), so that what
+  the shader measures round a point (the bed's slope, the smoothed depth) is not cut short at the chunk's side.
+  The channels are depth, flow east, flow north and a *wetness* that is 0 on dry ground and 1 + the sea's share on
   water (see the mouth, below). The generator leaves gaps (ditches narrower than a sample, pools with
   no depth); a dry sample within 3 m of a wet one takes its flow and sea share, not its depth. The fill is
   made on the piece and the margin round it, so two chunks that share a side fill the same gap the same
-  way (tested in every channel). Nothing of the water's *kind* is in the field: what a water looks like
+  way: every sample two chunks both hold, the side and each one's margin in the other, is the same in every
+  channel (`two_chunks_that_share_a_side_agree_on_every_metre_both_hold`, 420 thousand samples of the start
+  map). **The map's rim is no shore**: where water reaches the rim of the map it is carried on past it for the
+  margin, with the depth going on at the bed's own slope (`carried_past_the_rim`; the generator says which
+  samples are off the map, `Water::is_outside`). Nothing of the water's *kind* is in the field: what a water looks like
   is made from its depth, its flow, its size and the wind, so the look changes smoothly from one to another.
 - **The patterns are in world metres**, never in a chunk's own, so they run on over a chunk border. Marks are
   on a lattice of cells carried by the water's velocity, two lattices half a life apart with fades that add
@@ -405,10 +411,9 @@ How it is made, in the order the data goes:
   the Channel to the south-west, land inland to the east), not a measured fetch from a chart or a source.
   Its effect is large: a wind from the east gives 0.08 m at 8 m/s, which is what a few hundred metres
   of fetch gives.
-- **The swell** goes the way the wind goes, and is refracted towards the shore by the depth: the factor on
-  its height is sqrt(cos) of the angle between the way it goes and the beach's normal, which the shader
-  takes from the depth gradient. A wind off the land has no cos and no swell at the beach: it is shown
-  flat, with ripples.
+- **The swell** goes the way the wind goes and turns to the shore as the depth takes over. How much of its
+  height gets to a place is the shelter map's (`shelter.rs`): all of it on a coast open to the wind, less
+  behind a headland, none where the wind comes off the land, which is shown flat, with ripples.
 - **The mouth.** Pascal's example is `docs/sketches/river-mouth-tiles.png` (left): no line where the river
   becomes the sea, a dark channel down the middle, surf only on the shores that face the open sea. Here the
   sea share of a sample (0 for a river, 1 for the sea) is the sea's tent-weighted share of the sea and lake
@@ -454,12 +459,13 @@ How it is made, in the order the data goes:
   wave breaks where its height is `BREAKER_INDEX` (0.78, McCowan) of the depth, and from there it is a bore:
   its height is held at that share of the local depth and every crest inside the surf zone carries foam. The
   number of lines is the time the wave needs from where it breaks to the shore over its period, which on a beach
-  of slope m is about 0.35 / m whatever the wind (`waves::surf_crests`). On 1 in 50: 6.7 lines at 4 m/s (breaks
-  at 0.46 m, 23 m out), 6.7 at 6 m/s (1.25 m, 62 m), 6.8 at 8 m/s (2.18 m, 109 m), 7.3 at 12 m/s (3.49 m, 174 m),
-  none at 0 m/s. On the generator's two-slope bed (below): 6.7 at 4 m/s and at 6 m/s (both break on the face, so
-  the count is the 1 in 50's), 8.0 at 8 m/s (breaks at 2.18 m, 143 m out, past the knee), 7.6 at 12 m/s (the whole
-  shelf breaks, from 175 m out). The 0.35 / m rule is for one slope: past the knee the 1 in 100 stretch adds about one
-  line at 8 m/s and nothing more at 12 m/s, because the long 8 s waves are slow to cross it. Each foam patch
+  of slope m is about 0.35 / m whatever the wind (`waves::surf_crests`). On a beach of 1 in 50 open to the sea: 7.2 lines at 4 m/s
+  (breaks at 0.53 m, 26 m out), 7.2 at 6 m/s (1.44 m, 72 m), 7.3 at 8 m/s (2.52 m, 126 m), 7.8 at 12 m/s (4.03 m,
+  201 m), none at 0 m/s. On the generator's two-slope bed (below): 7.2 at 4 m/s and at 6 m/s (both break on the face,
+  so the count is the 1 in 50's), 8.9 at 8 m/s and 7.6 at 12 m/s (at both the whole shelf breaks, from 175 m out:
+  the wave of 8 m/s would break in 2.52 m and the floor is 2.5 m). The 0.35 / m rule is for one slope: the 1 in 100
+  stretch adds a line or two, fewer for the long 8 s waves of 12 m/s. Behind a headland less of the height gets in
+  and the wave breaks nearer the shore (half the height at 8 m/s: 71 m out). Each foam patch
   lasts `foam_full_by` to `foam_gone_by` of a wavelength behind its crest (0.07 to 0.24 now: thin lines): longer and
   the rows merge into one white field. The old test broke the wave against the shader's `SEA_FLOOR` and not against the
   depth, so a deep sea drew bars of foam; the floor now enters only the tint.
@@ -479,9 +485,9 @@ How it is made, in the order the data goes:
   shoreward* in the field, up to 120 m and no further than the chunk (128 m) the shader can see, with a `has a shore
   that way` test of the same walk. The generator's bed is 175 m wide, so the walk ended in open water on one side of a
   chunk edge and on the beach on the other: slope, beach share and the "bar with water behind it" flag all changed
-  there, and the rows came out in blocks cut along chunk edges and creases. (The debug views `shoreward`, `slope`,
-  `phase` and `near` showed it: the shoreward hue was fine, the slope the phase was made with was not, and `near`
-  was red where the walk landed in water.) Now `Beach::travel_time` (`waves.rs`: the integral of dd over the speed
+  there, and the rows came out in blocks cut along chunk edges and creases. (The debug views of that day, a
+  shoreward hue, `slope`, `phase` and `near`, showed it: the shoreward hue was fine, the slope the phase was made
+  with was not, and `near` was red where the walk landed in water.) Now `Beach::travel_time` (`waves.rs`: the integral of dd over the speed
   and the slope, on the two slopes of the generator's bed) is a 65-entry table of depth and the phase is
   `(time + travel(depth)) / period`. The crests are the lines of equal depth, so they follow the shore round a
   corner and need no direction. Beyond the floor the table is flat (a flat bed has no way to the shore in it).
@@ -489,10 +495,22 @@ How it is made, in the order the data goes:
   on a face.
 - **The depth that makes the phase is the mean over a ring of `surf_smooth` metres (8)**, because the depth has a
   crease where two coasts meet (the nearest shore changes) and a phase made from it has a chevron in every row there.
-  The ring shrinks to nothing at a chunk's edge so the mean is the same on both sides of it, and taps where there is no
-  water at all next to deep water (the map's edge) count as the centre. The rows still bend sharply on the crease of a
-  corner: it is the depth's, and a bigger ring (14) made the map's edge foam. The shoreward direction (for the incidence)
-  is the depth's slope over 6 m.
+  The ring reads the field's margin at a chunk's side, so the mean is the same from both chunks, and it is never wider
+  than the margin (16 m). The rows still bend sharply on the crease of a corner: it is the depth's.
+- **How high the surf is comes from a shelter map of the whole map, not from the shore's direction**
+  (`shelter.rs`, 2026-12-10). Until then the height took `sqrt(cos)` of the angle between the wind and the way to
+  the nearest shore, read from the depth's slope at the pixel. That direction is none on a bank that faces away from
+  the wind (no surf at all on one bank of a river mouth), changes fastest where the wave runs along the shore (the
+  rows came out in blocks), and jumps where the nearest shore changes (the rows of one bank stopped dead on the
+  mouth's centre line). It cost a morning of Pascal's screenshots and three wrong suspects to see that the *question*
+  was wrong: what matters is not which way the shore faces but whether the open sea can get here. The shelter map
+  answers that: one grid of 256 by 256 cells over the whole map (8 m a cell on the start map), in which each
+  direction of the sea's spread round the wind (cos^2s with s = 10, a direction every 4 degrees to 78 either side)
+  is carried downwind from outside the map and stopped by land; the share of the height is the root of the energy
+  that arrives. It is smooth by its making (a shadow's edge is as soft as the spread), knows nothing of chunks, is
+  made again when the wind turns or a chunk changes and not when the wind's speed does (a fraction of a millisecond),
+  and is one `R8Unorm` texture of 64 kB. Fresh water passes waves on but takes none from outside the map: a river
+  that leaves the map is not an open sea. The debug view `shelter` shows it.
 - **A bed steeper than 1 in 20 is a bank, not a beach** (`BANK_FROM`): the cut of a creek in the sea is 1 in 5, and a
   phase made from its depth would crowd the rows ten times too close. `near_share` is a beach by slope (from 1 in 330:
   the generator's outer stretch is 1 in 100), a bank by steeper than 1 in 20, and a floor by depth.
@@ -500,7 +518,8 @@ How it is made, in the order the data goes:
   direction at the floor's wavelength; over the last `surf_floor_blend` metres of depth before the floor (0.4) the
   rows of the beach are laid over it, each as much as it holds. So the wave turns from the wind's way to the shore's
   over a few tens of metres by crossfade, and not by a crest that bends smoothly (Snell's law is not solved). The
-  height gets in by `sqrt(cos)` of the angle between the wind and the shore's normal.
+  height a wave loses by turning (`sqrt(cos)` of its angle to the shore, 16 per cent at 45 degrees) is not taken off:
+  it needs the shore's direction, which is what broke the surf at the mouth (the shelter map, above).
 - **Crest heights are noise of the world's metres, not of a distance along the crest.** `crest_height` takes the crest's
   number and the point, in patches `crest_stretch` metres across, blended over their edges: nothing depends on a
   direction found on the way, so nothing steps at a crease.
@@ -535,10 +554,9 @@ How it is made, in the order the data goes:
   group speed against a 0.2 m/s river is a real standstill, which reads as a bug. The two copies of the
   rule (Rust and WGSL) are kept equal by reading, not by a test.
 - **The swell comes from the wind's side, but is only defined by the depth near a beach.** On the far side
-  of a map the swell is a plane wave along the wind. The incidence takes the shore's normal from the depth
-  gradient at the pixel, so a sea on another side of a map has it by its own gradient.
-- **The ripple fetch is capped at the chunk's field** (128 m) and at its edge the field's last texel goes
-  on, so beyond it the water counts as open. A lake wider than a chunk is not any more exposed for it;
+  of a map the swell is a plane wave along the wind; how much of it gets to a place is the shelter map's.
+- **The ripple fetch is capped at the chunk's field** (128 m and the margin of 16 m) and at its edge the field's
+  last texel goes on, so beyond it the water counts as open. A lake wider than a chunk is not any more exposed for it;
   only a pond that touches a chunk edge is slightly too exposed.
 - **The river's shore corners** reach 1.33 m/s in the field (the ideal flow's artefact, not clamped); the
   marks there are carried that fast and show as some longer streaks at the corners. Not hidden.
@@ -592,9 +610,9 @@ The sea on the generator's beach (1 in 50 to 1.5 m, then 1 in 100 to 2.5 m) for 
 | wind | height | period | breaks in | from the shore | rows of surf |
 |---|---|---|---|---|---|
 | 0 m/s | 0 | - | - | - | 0 |
-| 4 m/s | 0.38 m | 3.2 s | 0.46 m | 23 m | 6.7 |
-| 6 m/s | 1.03 m | 5.3 s | 1.25 m | 62 m | 6.7 |
-| 8 m/s | 1.81 m | 6.9 s | 2.18 m | 143 m | 8.0 |
+| 4 m/s | 0.38 m | 3.2 s | 0.53 m | 26 m | 7.2 |
+| 6 m/s | 1.03 m | 5.3 s | 1.44 m | 72 m | 7.2 |
+| 8 m/s | 1.81 m | 6.9 s | 2.50 m (the floor) | 175 m (the whole shelf) | 8.9 |
 | 12 m/s | 2.99 m | 8.2 s | 2.50 m (the floor) | 175 m (the whole shelf) | 7.6 |
 
 (4 m/s matches the rough figures asked for, a few decimetres and about 3 s. The picture shows fewer rows than
@@ -957,7 +975,7 @@ generator's own bed (`waves::GENERATORS_BEACH`), so a scenario with no numbers i
 ### The approved pictures
 
 Each scenario is drawn headless at each of its times at **480 by 300** and kept in `bench/approved/<scenario>@<time>.png`
-with the reason in `bench/approved/LOG.md`. The nineteen scenarios have twenty-one pictures (the two rivers are drawn at 0 and 8 s), about 1.1 MB together (about 55 kB each).
+with the reason in `bench/approved/LOG.md`. The twenty-three scenarios have twenty-five pictures (the two rivers are drawn at 0 and 8 s), about 1.1 MB together (about 55 kB each).
 They are compared in the tests (`every_scenario_is_drawn_as_its_approved_picture`) and by `--bench-check`.
 
 - **Tolerance**: a pixel is the same if no channel is off by more than **6 of 255**, and the picture is the
@@ -1020,7 +1038,7 @@ is compiled in and does not reload live, its numbers are in `frame.look` and do.
 
 | | |
 |---|---|
-| all nineteen scenarios (twenty-one pictures), drawn and compared (`--bench-check`) | 1.3 s before the bay scenarios |
+| all nineteen scenarios (twenty-one pictures), drawn and compared (`--bench-check`) | 1.3 s before the bay scenarios (twenty-three scenarios now, not timed again) |
 | the same in `cargo test` (debug build, the generator is slow there) | 9.5 s |
 | the sheet (`--bench-sheet`, 14 scenarios, 4 pages) | 1.3 s |
 | the generator for a few tiles / the shapes for a faked area, to a staged scene | 20 to 46 ms / 42 to 51 ms |
@@ -1039,9 +1057,9 @@ arrive in a different order).
 | wind | breaks in | out | foam lines in the model | seen in the bench picture |
 |---|---|---|---|---|
 | 0 m/s | no waves | | 0 | none |
-| 4 m/s | 0.46 m | 23 m | 6.7 | 3 to 4 thin broken lines on the face (`sea-bay-tiles-4ms`) |
-| 6 m/s | 1.25 m | 62 m | 6.7 | not drawn |
-| 8 m/s | 2.18 m | 143 m | 8.0 | 5 to 6 thin lines with gaps, clear water between (`sea-bay-tiles-8ms`) |
+| 4 m/s | 0.53 m | 26 m | 7.2 | 3 to 4 thin broken lines on the face (`sea-bay-tiles-4ms`) |
+| 6 m/s | 1.44 m | 72 m | 7.2 | not drawn |
+| 8 m/s | 2.50 m (the floor) | 175 m | 8.9 | 5 to 6 thin lines with gaps, clear water between (`sea-bay-tiles-8ms`) |
 | 12 m/s | 2.50 m (the floor) | 175 m | 7.6 | lines on the whole shelf, still rows and not a sheet (looked at, not approved) |
 
 Frame time on the sea scenarios (sheet, next frame) was measured before the surf was rewritten on the depth alone
@@ -1198,7 +1216,7 @@ resvg is optimised and the crate's own loops are not; the picture is drawn on a 
 
 Twice a generator bug looked like a shader bug because nothing showed that the depth was zero across a river
 mouth. A debug view replaces the water's look with one of the things the shader is given, in false colour. `D`
-steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, shoreward, slope, phase, near, circle, occlusion, off), the
+steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, shelter, slope, phase, near, circle, occlusion, off), the
 legend is printed once as a view is chosen and is in the title; `world {"debug": "flow"}` over MCP and `call`
 sets one (the answer carries the legend); `--debug <view>` is for `--picture` and `--bench-picture`, and the `bench`
 tool's `draw` takes `debug`. It is one number in the view's uniform (`view.water.y`, `debug_view.rs`), so a
@@ -1212,7 +1230,7 @@ change rebuilds nothing; a debug view is drawn whether the living water is on or
 | `sea` | orange = fresh (river, lake), blue = the sea, the mouth's blend between |
 | `wetness` | yellow = the field has water and the shader paints it, green = the field has water and nothing is painted (the bank, the reeds), red = painted where the field has none |
 | `filled` | orange = the field has water where the drawing has none, pale blue = water in both |
-| `shoreward` | the way to the shore the surf is made with, as a hue (as `flow`), grey where the bed has no slope to say it; sea only |
+| `shelter` | how much of the open sea's wave height gets to each place past the land upwind, black for none through red and yellow to white for all of it; sea only |
 | `slope` | the local slope of the bed over 6 m, black = flat to white = 1 in 20; sea only |
 | `phase` | where in its cycle the wave is at time 0, black to white, the crest where it falls back; blue = not a beach proper (floor, bank, mostly fresh); sea only |
 | `near` | white = a beach (rows made from the depth), black = a floor (plane wave); sea only |
@@ -1344,6 +1362,8 @@ not one (this copy is a rewrite for the map's tools, so it has not been compared
   click after a real click, and `paint`/`undo` in a window were not tried by hand; `app/control.rs` and
   `app/world.rs` need a display and have no test.
 - A probe lays out the piece it asks about (a debug build: a tenth of a second); there is no cache across pieces.
+  For a profile, give `probe` the other end as well (`to_east`, `to_north`, `step`): one call answers for every point
+  of the line (60 m in metres in under a second), where a call a point lays the map out each time.
 - No `approve` over the tools, by design: a picture is approved by a person looking at it.
 
 ## Known gaps
@@ -1361,15 +1381,15 @@ not one (this copy is a rewrite for the map's tools, so it has not been compared
 
 - **The surf on the real beach (2026-12-10).** The rows are as continuous as the depth is, so wherever the generator's depth
   has a crease (where two coasts meet, a headland) they have a corner there, not a rounded bend: the ring of 8 m rounds
-  only the sharpest. The map's own edge (the hexagons' notches at the outer rim of the sea) still shows a thin foam line:
-  the field ends there and the depth, the slope and the shoreward direction are the end's. Where a creek or river cuts the
+  only the sharpest. The shelter map has no diffraction (a shadow's edge is only as soft as the sea's spread) and no
+  new waves grow in a lee however long it is, and a wave that comes in slantwise keeps its whole height. Where a creek or river cuts the
   beach (steeper than 1 in 20) the rows give way to a plane wave over the cut, so a creek mouth has a patch of unrest 10 m
   across. Foam is thin lines with gaps from the crest heights, a lace edge from `crest_foam` and a small wobble of the crest
   (`surf_wobble`); the sketch's lines are slantwise and trail more lace. Judged on stills only.
 - **Wind and water (2026-12-10).** The fetch per compass point has no source. The ripple fetch ends at the
   chunk (128 m). The river's mouth is a shallow bar because that is the generator's depth, so there is no dark
-  channel as in the sketch. The sea's swell is a plane wave along the wind away from a beach, so it has no
-  refraction round headlands. The wind is one value for the map: no gusts in time or place, and rain, thunder
+  channel as in the sketch. The sea's swell is a plane wave along the wind away from a beach, so it does not
+  bend round a headland; behind one it is lower (the shelter map). The wind is one value for the map: no gusts in time or place, and rain, thunder
   and the sound do not read it yet. Mark velocity is written twice (Rust, WGSL) and kept equal by reading.
 
 - **Input has only been tested as logic.** Nobody has watched the window since the camera: the left-drag

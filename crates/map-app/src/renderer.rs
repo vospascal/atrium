@@ -16,12 +16,13 @@ use crate::look::Look;
 use crate::passes_gpu::PassGpu;
 use crate::scene::{Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
+use crate::shelter::{self, Shelter};
 use crate::terrain::{complete_indices, GroundMesh, WorldVertex};
 use crate::trees::{self, Stand, TreeInstance};
 use crate::water_field::WaterField;
 use crate::water_shader;
 use crate::wind::Wind;
-use atrium_tiles::{Heights, Piece};
+use atrium_tiles::Piece;
 
 /// Colours are bytes in the sRGB encoding all the way to the screen, so the
 /// pictures and the target are not sRGB formats: nothing converts, and a
@@ -195,6 +196,10 @@ pub struct Renderer {
     water_world_wind: Option<Wind>,
     /// The look the buffer holds after the wind's numbers (`look.rs`).
     water_look: Option<Arc<Look>>,
+    /// Where the sea's waves get to (`shelter.rs`): one small texture for the whole map, and the
+    /// shelter it holds.
+    shelter_texture: wgpu::Texture,
+    shelter: Option<Arc<Shelter>>,
     view_group: wgpu::BindGroup,
     images: [Option<GpuImage>; 2],
     chunks: HashMap<Piece, GpuImage>,
@@ -391,6 +396,23 @@ impl Renderer {
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
+                    count: None,
+                },
+                // and where the sea's waves get to under it, over the whole map
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
             ],
@@ -659,6 +681,21 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let shelter_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shelter"),
+            size: wgpu::Extent3d {
+                width: shelter::ACROSS as u32,
+                height: shelter::ACROSS as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
         let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("view"),
             layout: &view_layout,
@@ -670,6 +707,16 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: water_world_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(
+                        &shelter_texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&field_sampler),
                 },
             ],
         });
@@ -706,6 +753,8 @@ impl Renderer {
             water_world_wind: None,
             passes: None,
             water_look: None,
+            shelter_texture,
+            shelter: None,
             view_group,
             images: [None, None],
             chunks: HashMap::new(),
@@ -919,7 +968,7 @@ impl Renderer {
             self.waters.remove(&key);
             return;
         };
-        let across = Heights::ACROSS as u32;
+        let across = WaterField::ACROSS as u32;
         let size = wgpu::Extent3d {
             width: across,
             height: across,
@@ -1015,7 +1064,7 @@ impl Renderer {
     /// The memory the chunks' water takes of the GPU's, in bytes: the chunks' own pictures and
     /// fields, and the sharper pictures of the detail.
     pub fn water_bytes(&self) -> (u64, u64) {
-        let field = (Heights::ACROSS * Heights::ACROSS * 8) as u64;
+        let field = (WaterField::ACROSS * WaterField::ACROSS * 8) as u64;
         (
             self.waters
                 .values()
@@ -1106,13 +1155,52 @@ impl Renderer {
                 .write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(&view));
         }
         // a new wind is a few hundred bytes written over the old: nothing else changes with it
-        let (wind, look) = match draws.iter().find_map(|draw| match draw {
-            Draw::Water { wind, look, .. } => Some((*wind, look)),
+        let (wind, look, shelter) = match draws.iter().find_map(|draw| match draw {
+            Draw::Water {
+                wind,
+                look,
+                shelter,
+                ..
+            } => Some((*wind, look, shelter)),
             _ => None,
         }) {
-            Some((wind, look)) => (Some(wind), Some(look)),
-            None => (None, None),
+            Some((wind, look, shelter)) => (Some(wind), Some(look), Some(shelter)),
+            None => (None, None, None),
         };
+        // a new shelter (the wind turned, or a chunk changed) is 64 kB written over the old
+        if let Some(shelter) = shelter.filter(|shelter| {
+            !self
+                .shelter
+                .as_ref()
+                .is_some_and(|held| Arc::ptr_eq(held, shelter))
+        }) {
+            let across = shelter::ACROSS as u32;
+            self.gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.shelter_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                shelter.bytes(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(across),
+                    rows_per_image: Some(across),
+                },
+                wgpu::Extent3d {
+                    width: across,
+                    height: across,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.gpu.queue.write_buffer(
+                &self.water_world_buffer,
+                (water_shader::WIND_VECS * 16) as u64,
+                bytemuck::cast_slice(&shelter.place()),
+            );
+            self.shelter = Some(Arc::clone(shelter));
+        }
         // a new look is as small a write, after the wind's numbers, and changes nothing else
         if let Some(look) = look.filter(|look| self.water_look.as_ref() != Some(*look)) {
             self.gpu.queue.write_buffer(

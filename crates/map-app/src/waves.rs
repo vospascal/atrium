@@ -10,7 +10,9 @@
 //!   plane whose crests have turned parallel to the shore, so the crests lie along lines of equal
 //!   depth and how far a wave is from breaking depends on the depth alone. A real sea is many
 //!   trains of many periods; the regular train is what makes the rows. How much of the wave's
-//!   height gets to the shore from the direction it came in is one factor (`refraction_factor`).
+//!   height gets to a place past the land upwind of it is one factor (`shelter.rs`); the height a
+//!   wave loses by coming in slantwise and turning (refraction) is not taken off: that needs the
+//!   direction to the shore, which jumps where two coasts meet.
 //!   The regular train is given the irregularity of a wind sea afterwards, crest by crest and stretch
 //!   by stretch (`relative_height`, `crest_stretch`), so the rows are not rulers.
 //! - The heights are the linear shoaling of the sea's wave from deep water; there is no bottom
@@ -210,15 +212,6 @@ pub fn towards(from_degrees: f64) -> [f64; 2] {
     [-radians.sin(), -radians.cos()]
 }
 
-/// How much of a wave's height gets to the shore from the direction it comes in, as a fraction:
-/// sqrt(cos a) for a wave whose direction in deep water is `a` from the shore's normal, which is
-/// Snell's law's refraction coefficient where the crests have turned parallel to the shore. A wave
-/// going straight in is 1, one at 45 degrees 0.84, one along the shore or away from it 0.
-/// `cosine` is the dot product of the wave's direction with the direction of the shore.
-pub fn refraction_factor(cosine: f64) -> f64 {
-    cosine.clamp(0.0, 1.0).sqrt()
-}
-
 // --- waves in water of a depth ---
 
 /// The wavelength of a wave of `period` seconds on deep water: g T² / 2π. About 1.56 T².
@@ -262,19 +255,20 @@ pub fn shoaling_coefficient(depth: f64, period: f64) -> f64 {
 }
 
 /// The height of a wave that was `deep_height` metres high in deep water, in water `depth` metres
-/// deep, after the refraction (`incidence`, from `refraction_factor`) and the shoaling: before it
-/// breaks. Not limited by the depth: that is `breaking_depth`.
-pub fn wave_height(depth: f64, deep_height: f64, period: f64, incidence: f64) -> f64 {
-    deep_height * incidence * shoaling_coefficient(depth, period)
+/// deep, after the shelter of the land upwind (`reached`: the share of the height that gets to the
+/// place, `shelter.rs`; 1 in the open) and the shoaling: before it breaks. Not limited by the
+/// depth: that is `breaking_depth`.
+pub fn wave_height(depth: f64, deep_height: f64, period: f64, reached: f64) -> f64 {
+    deep_height * reached * shoaling_coefficient(depth, period)
 }
 
 /// The depth at which such a wave breaks, in metres: where its height is `BREAKER_INDEX` of the
 /// depth, which is the floor of the bed when it is broken there already (`bed_floor`, the deepest
 /// water of the beach: **the real depth, never a constant of the sea**). Found by halving: the
 /// height over the depth only grows as the water gets shallower.
-pub fn breaking_depth(deep_height: f64, period: f64, incidence: f64, bed_floor: f64) -> f64 {
+pub fn breaking_depth(deep_height: f64, period: f64, reached: f64, bed_floor: f64) -> f64 {
     let broken =
-        |depth: f64| wave_height(depth, deep_height, period, incidence) >= BREAKER_INDEX * depth;
+        |depth: f64| wave_height(depth, deep_height, period, reached) >= BREAKER_INDEX * depth;
     if broken(bed_floor) {
         return bed_floor;
     }
@@ -356,15 +350,15 @@ pub fn shoaling_table(steps: usize, period: f64) -> Vec<f64> {
 /// (every crest inside the surf zone is broken, so this is the width of the zone over the local
 /// wavelength, integrated). For the wave of the significant height; `relative_height` makes some
 /// crests break earlier and some later than that.
-pub fn surf_crests(deep_height: f64, period: f64, incidence: f64, beach: Beach) -> f64 {
-    let depth = breaking_depth(deep_height, period, incidence, beach.floor);
+pub fn surf_crests(deep_height: f64, period: f64, reached: f64, beach: Beach) -> f64 {
+    let depth = breaking_depth(deep_height, period, reached, beach.floor);
     beach.travel_time(depth, period) / period
 }
 
 /// How far from the shore a wave breaks, in metres along the beach; a wave that breaks at the
 /// floor breaks at the floor's foot, and the flat bed beyond it is surf as well.
-pub fn breaking_distance(deep_height: f64, period: f64, incidence: f64, beach: Beach) -> f64 {
-    beach.distance(breaking_depth(deep_height, period, incidence, beach.floor))
+pub fn breaking_distance(deep_height: f64, period: f64, reached: f64, beach: Beach) -> f64 {
+    beach.distance(breaking_depth(deep_height, period, reached, beach.floor))
 }
 
 // --- a wind sea is not a regular train ---
@@ -414,8 +408,6 @@ pub fn crest_stretch(period: f64) -> f64 {
 pub struct Surf {
     /// The sea the wind raises on its coast fetch.
     pub sea: SeaState,
-    /// How much of its height gets in from the way it comes.
-    pub incidence: f64,
     /// The depth the wave breaks at, in metres, and how far from the shore that is along the beach.
     pub breaking_depth: f64,
     pub breaking_distance: f64,
@@ -423,18 +415,15 @@ pub struct Surf {
     pub crests: f64,
 }
 
-/// The surf of a beach whose shore is in the direction `shoreward` (a unit vector, east and
-/// north) under a wind of `speed` m/s from `from_degrees`.
-pub fn surf(speed: f64, from_degrees: f64, shoreward: [f64; 2], beach: Beach) -> Surf {
+/// The surf of a beach that is open to the sea (nothing upwind of it shelters it) under a wind of
+/// `speed` m/s from `from_degrees`.
+pub fn surf(speed: f64, from_degrees: f64, beach: Beach) -> Surf {
     let sea = sea_state(speed, sea_fetch(from_degrees));
-    let direction = towards(from_degrees);
-    let incidence = refraction_factor(direction[0] * shoreward[0] + direction[1] * shoreward[1]);
     Surf {
         sea,
-        incidence,
-        breaking_depth: breaking_depth(sea.height, sea.period, incidence, beach.floor),
-        breaking_distance: breaking_distance(sea.height, sea.period, incidence, beach),
-        crests: surf_crests(sea.height, sea.period, incidence, beach),
+        breaking_depth: breaking_depth(sea.height, sea.period, 1.0, beach.floor),
+        breaking_distance: breaking_distance(sea.height, sea.period, 1.0, beach),
+        crests: surf_crests(sea.height, sea.period, 1.0, beach),
     }
 }
 
@@ -682,16 +671,6 @@ mod tests {
     }
 
     #[test]
-    fn a_wave_going_straight_in_keeps_its_height_and_one_going_along_or_away_has_none_at_the_shore()
-    {
-        assert_eq!(refraction_factor(1.0), 1.0);
-        assert!((refraction_factor(45f64.to_radians().cos()) - 0.8409).abs() < 1e-3);
-        assert_eq!(refraction_factor(0.0), 0.0);
-        assert_eq!(refraction_factor(-1.0), 0.0);
-        assert_eq!(refraction_factor(1.2), 1.0);
-    }
-
-    #[test]
     fn the_deep_water_wavelength_of_a_five_second_wave_is_the_textbook_39_metres() {
         assert!((deep_wavelength(5.0) - 1.56 * 25.0).abs() < 0.2);
         assert!((deep_wavelength(5.0) - 39.03).abs() < 0.01);
@@ -756,7 +735,7 @@ mod tests {
         // in shallow water the height goes as the depth to the minus a quarter: Green's law
         let ratio = shoaling_coefficient(0.04, 5.0) / shoaling_coefficient(0.16, 5.0);
         assert!((ratio - 2.0f64.sqrt()).abs() < 0.08, "{ratio}");
-        // the height it comes to is the deep one times the refraction and the shoaling
+        // the height it comes to is the deep one times what the land upwind lets through and the shoaling
         let height = wave_height(1.0, 0.4, 5.0, 0.5);
         assert!((height - 0.4 * 0.5 * shoaling_coefficient(1.0, 5.0)).abs() < 1e-12);
     }
@@ -894,7 +873,7 @@ mod tests {
     };
 
     fn crests_from_the_south_west(speed: f64, beach: Beach) -> (SeaState, f64, f64) {
-        let surf = surf(speed, 225.0, [1.0, 0.0], beach);
+        let surf = surf(speed, 225.0, beach);
         (surf.sea, surf.breaking_depth, surf.crests)
     }
 
@@ -927,23 +906,25 @@ mod tests {
 
         // by hand, 8 m/s: U_A = 0.71 * 8^1.23 = 9.2 m/s; the fetch of the south west is 150 km, so
         // gF/U_A² = 17,400 and H = 0.0016 sqrt(17,400) U_A²/g = 1.82 m, T = 0.2857 (17,400)^(1/3) U_A/g = 6.9 s.
-        // That breaks where H K_s = 0.78 d: K_s is about 0.95 at 2.3 m, so d = 1.82 * 0.95 / 0.78 = 2.2 m
-        // (2.3 with K_s = 1), which on 1 in 50 is 110 to 115 m from the shore. In water that shallow
-        // c = sqrt(g d), so the time to the shore is 2 sqrt(d / g) / m = 2 * 0.48 / 0.02 = 48 s, which is
-        // 7 periods: 7 crests, and the wavelength falls from 33 m at the break to 10 m at the shore. (A rule of thumb
+        // That breaks where H K_s = 0.78 d: a wave that long has grown again in water that shallow, K_s is about
+        // 1.08 at 2.5 m, so d = 1.82 * 1.08 / 0.78 = 2.5 m (2.3 with K_s = 1), which on 1 in 50 is 126 m from
+        // the shore. In water that shallow c = sqrt(g d), so the time to the shore is 2 sqrt(d / g) / m =
+        // 2 * 0.507 / 0.02 = 51 s, which is 7.3 periods: 7 crests, and the wavelength falls from 34 m at the break
+        // to 10 m at the shore. This is a beach open to the sea, with nothing taken off for the land upwind
+        // (`shelter.rs`) or for the wave's turning as it comes in slantwise. (A rule of thumb
         // of "zone over 20 to 30 m" gives 4 to 5; the wavelength of the lines near the shore is the short one.)
         let (sea, depth, crests) = crests_from_the_south_west(8.0, BEACH_1_IN_50);
         assert!((sea.height - 1.82).abs() < 0.03 && (sea.period - 6.9).abs() < 0.2);
-        assert!(depth > 2.1 && depth < 2.4, "{depth}");
-        assert!(crests > 6.0 && crests < 8.0, "{crests}");
-        // 4 m/s: 0.38 m and 3.2 s break in 0.46 m, 23 m out; 2 sqrt(0.46 / g) / 0.02 = 22 s is 6.9 periods of 3.2 s.
+        assert!((depth - 2.52).abs() < 0.05, "{depth}");
+        assert!((crests - 7.3).abs() < 0.2, "{crests}");
+        // 4 m/s: 0.38 m and 3.2 s break in 0.53 m, 26 m out; 2 sqrt(0.53 / g) / 0.02 = 23 s is 7.2 periods of 3.2 s.
         // The count hardly changes with the wind: the depth it breaks in grows as the height and the
         // height as the period squared, so the root of the depth grows as the period and the period cancels.
         // The number of lines is a property of the beach's slope: about 0.35 / slope, 7 on 1 in 50.
         let (sea, depth, crests) = crests_from_the_south_west(4.0, BEACH_1_IN_50);
         assert!((sea.height - 0.38).abs() < 0.02 && (sea.period - 3.2).abs() < 0.1);
-        assert!(depth > 0.4 && depth < 0.7, "{depth}");
-        assert!(crests > 5.0 && crests < 9.0, "{crests}");
+        assert!((depth - 0.53).abs() < 0.03, "{depth}");
+        assert!((crests - 7.2).abs() < 0.2, "{crests}");
         // 12 m/s is higher, breaks farther out and has more lines still, and a bigger wind never fewer
         let mut last = 0.0;
         for speed in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0] {
@@ -953,12 +934,12 @@ mod tests {
         }
         let (sea, depth, _) = crests_from_the_south_west(12.0, BEACH_1_IN_50);
         assert!(sea.height > 2.5);
-        // **nothing breaks in 6 m of water**: the wave of 12 m/s is a metre short of it
-        assert!(depth > 3.0 && depth < 6.0, "{depth}");
+        // **nothing breaks in 6 m of water**: the wave of 12 m/s breaks in 4.0 m, two metres short of it
+        assert!((depth - 4.03).abs() < 0.1, "{depth}");
 
         // THE GENERATOR'S BED has two slopes, so its number of lines is not 0.35 / slope for one slope. At 4 m/s
-        // the wave (0.38 m, 3.2 s) breaks in 0.46 m, on the face, 23 m out, and the face is all of its surf zone: the
-        // count is that of 1 in 50, 6.9 lines. The face is 1.5 m deep and 75 m wide.
+        // the wave (0.38 m, 3.2 s) breaks in 0.53 m, on the face, 26 m out, and the face is all of its surf zone: the
+        // count is that of 1 in 50, 7.2 lines. The face is 1.5 m deep and 75 m wide.
         let (_, depth, crests) = crests_from_the_south_west(4.0, GENERATORS_BEACH);
         assert!(depth < BED_KNEE_METRES, "{depth}");
         let one_slope = crests_from_the_south_west(4.0, BEACH_1_IN_50).2;
@@ -966,37 +947,39 @@ mod tests {
             (crests - one_slope).abs() < 1e-9,
             "{crests} against {one_slope}"
         );
-        // 8 m/s (1.81 m, 6.9 s) breaks in 2.18 m, beyond the knee, out on the 1 in 100 stretch: 75 + 68 = 143 m from the
-        // shore, and the surf zone is the face's 6.7 lines and what the 1 in 100 stretch adds: 8.0 lines (the one slope
-        // of 1 in 50 has 6.8). Its waves there are long, so the stretch adds only about one line for its 68 m.
+        // 8 m/s (1.81 m, 6.9 s) would break in 2.52 m, a hair more than the floor's 2.5 m: on an open beach **the
+        // whole shelf breaks already**, from the floor's foot 175 m out, and the surf zone is the face's lines and
+        // what the 1 in 100 stretch adds: 8.9 lines (the one slope of 1 in 50 has 7.3). Behind a headland, where
+        // less of the height gets in, it breaks nearer the shore (`a_sheltered_beach_breaks_nearer_the_shore`).
         let (_, depth, crests) = crests_from_the_south_west(8.0, GENERATORS_BEACH);
-        assert!(
-            depth > BED_KNEE_METRES && depth < SEA_FLOOR_METRES,
-            "{depth}"
-        );
-        assert!(
-            crests > one_slope_crests(8.0) + 0.5 && crests < 9.0,
-            "{crests}"
-        );
-        assert!((GENERATORS_BEACH.distance(depth) - 143.0).abs() < 2.0);
+        assert_eq!(depth, SEA_FLOOR_METRES);
+        assert!((crests - 8.9).abs() < 0.2, "{crests}");
+        assert!((GENERATORS_BEACH.distance(depth) - 175.0).abs() < 1.0);
         // 12 m/s (3.0 m, 8.2 s): the wave is higher than the floor allows and **the whole shelf breaks**, from the
-        // floor's foot 175 m out, and the count is 7.6 lines: no more than at 8 m/s, because the waves are 8 s ones
-        // and the outer stretch is the long part of them
+        // floor's foot 175 m out as well, and the count is 7.6 lines: fewer than at 8 m/s over the same shelf,
+        // because the waves are 8 s ones and longer
         let (sea, depth, crests) = crests_from_the_south_west(12.0, GENERATORS_BEACH);
         assert!(sea.height > 2.5);
         assert_eq!(depth, SEA_FLOOR_METRES);
-        assert!(crests > 7.0 && crests < 8.5, "{crests}");
+        assert!((crests - 7.6).abs() < 0.2, "{crests}");
         // a wind from the land has no waves to break at the shore at all
         let off = sea_state(8.0, sea_fetch(90.0));
-        let away = towards(90.0);
-        let none = refraction_factor(away[0] + away[1] * 0.0);
-        assert_eq!(none, 0.0);
         assert!(off.height < 0.1, "{}", off.height);
     }
 
-    /// The lines the one-slope beach of 1 in 50 has at `speed`, to compare with the generator's two slopes.
-    fn one_slope_crests(speed: f64) -> f64 {
-        crests_from_the_south_west(speed, BEACH_1_IN_50).2
+    /// What the shelter map's share does at the shore: a beach that half of the sea's height gets to breaks in
+    /// shallower water and nearer the shore than an open one, and one that none gets to does not break at all.
+    #[test]
+    fn a_sheltered_beach_breaks_nearer_the_shore() {
+        let sea = sea_state(8.0, sea_fetch(225.0));
+        let open = breaking_distance(sea.height, sea.period, 1.0, GENERATORS_BEACH);
+        let half = breaking_distance(sea.height, sea.period, 0.5, GENERATORS_BEACH);
+        let none = breaking_distance(sea.height, sea.period, 0.0, GENERATORS_BEACH);
+        assert!((open - 175.0).abs() < 1.0, "{open}");
+        // half of 1.81 m is 0.9 m, which the shoaling of a 6.9 s wave makes 1.1 m in 1.4 m of water (K_s =
+        // sqrt(c_deep / 2 sqrt(g d)) = 1.2), where it breaks: on the face of 1 in 50, 71 m out
+        assert!((half - 71.0).abs() < 2.0, "{half}");
+        assert_eq!(none, 0.0);
     }
 
     #[test]

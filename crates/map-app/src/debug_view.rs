@@ -18,7 +18,7 @@ pub enum DebugView {
     Sea,
     Wetness,
     Filled,
-    Shoreward,
+    Shelter,
     Slope,
     Phase,
     Near,
@@ -38,7 +38,7 @@ impl DebugView {
         DebugView::Sea,
         DebugView::Wetness,
         DebugView::Filled,
-        DebugView::Shoreward,
+        DebugView::Shelter,
         DebugView::Slope,
         DebugView::Phase,
         DebugView::Near,
@@ -55,7 +55,7 @@ impl DebugView {
             DebugView::Sea => "sea",
             DebugView::Wetness => "wetness",
             DebugView::Filled => "filled",
-            DebugView::Shoreward => "shoreward",
+            DebugView::Shelter => "shelter",
             DebugView::Slope => "slope",
             DebugView::Phase => "phase",
             DebugView::Near => "near",
@@ -121,8 +121,8 @@ impl DebugView {
             DebugView::Filled => {
                 "filled: orange = the field has water where the drawing has none (the gap fill and the shore's margin), pale blue = water in both"
             }
-            DebugView::Shoreward => {
-                "shoreward: the way to the shore the surf is made with, as a hue (red east, green-yellow north, cyan west, violet south), grey where the bed has no slope to say it; sea only"
+            DebugView::Shelter => {
+                "shelter: how much of the open sea's wave height gets to each place past the land upwind, black for none through red and yellow to white for all of it; sea only"
             }
             DebugView::Slope => {
                 "slope: the local slope of the bed over a few metres, black = flat to white = 1 in 20; sea only"

@@ -86,6 +86,11 @@ impl WaterGrid for FakedWater<'_> {
     fn at(&self, column: i32, row: i32) -> Option<GridWater> {
         self.at_point(f64::from(column), -f64::from(row))
     }
+
+    /// A faked scene has no rim: its shapes go on for ever.
+    fn is_map(&self, _column: i32, _row: i32) -> bool {
+        true
+    }
 }
 
 /// The colour of a water of `kind` that is `depth` metres deep: paler where it is shallow.

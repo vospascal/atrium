@@ -42,20 +42,18 @@ pub fn run(
     state.screen.set_wind(request.wind);
     if timings {
         eprintln!("fonts read in {:?}", rasterise::load_fonts());
-        // what this wind does to a beach that faces west, as the start map's does
+        // what this wind does to a beach that is open to the sea
         let wind = request.wind;
         let surf = crate::waves::surf(
             wind.speed(),
             wind.bearing_degrees(),
-            [1.0, 0.0],
             crate::waves::GENERATORS_BEACH,
         );
         eprintln!(
-            "{wind}: the sea is {:.2} m high with a period of {:.1} s, of which {:.0} per cent gets in; \
+            "{wind}: the sea is {:.2} m high with a period of {:.1} s; on a beach open to it \
              it breaks in {:.2} m of water, {:.1} m from the shore, with {:.1} crests between",
             surf.sea.height,
             surf.sea.period,
-            surf.incidence * 100.0,
             surf.breaking_depth,
             surf.breaking_distance,
             surf.crests

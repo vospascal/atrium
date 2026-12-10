@@ -30,6 +30,18 @@ const WET_MARGIN_METRES: f64 = 2.0;
 /// mouth and not as a line. My choice.
 pub const MOUTH_BLEND_METRES: usize = 32;
 
+/// How many metres of the neighbouring chunks' water a field holds round its own chunk. The
+/// shader measures the bed over a few metres round a point (its slope, its smoothed depth): with
+/// only the chunk's own samples it had to cut those short at the chunk's sides, and every side
+/// showed as a line in the slope and in the surf made from it. With the margin a measurement
+/// reads the same metres from both chunks, so there is nothing at a side to see. It is the
+/// farthest the shader reaches for the bed (`DATA_MARGIN` in `water.wgsl`).
+pub const MARGIN_METRES: usize = 16;
+
+/// How far past the rim of the map the water that reaches it is carried on, in metres: one more
+/// than the margin, since a place the shader reads lies between two samples.
+const CARRIED_METRES: usize = MARGIN_METRES + 1;
+
 /// How much of a metre of a sample the field holds, in the four channels of a texel: depth in
 /// metres, flow east and flow north in metres a second, and `wetness`.
 pub const CHANNELS: usize = 4;
@@ -49,6 +61,8 @@ struct Sample {
     /// Whether there is water here, and how much of it the sea.
     wet: bool,
     sea_share: f32,
+    /// Whether the sample is past the rim of the map, where there is neither land nor water.
+    off_the_map: bool,
 }
 
 const DRY_SAMPLE: Sample = Sample {
@@ -56,6 +70,7 @@ const DRY_SAMPLE: Sample = Sample {
     flow: [0.0; 2],
     wet: false,
     sea_share: 0.0,
+    off_the_map: false,
 };
 
 /// What a sample of the generator's water is, for the blending of the sea and the rivers.
@@ -80,10 +95,10 @@ impl Body {
     }
 }
 
-/// The water of a chunk, a texel for each sample of its heights.
+/// The water of a chunk, a texel for each sample of its heights and of `MARGIN_METRES` round them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WaterField {
-    /// Row by row from the north side, `CHANNELS` half floats each.
+    /// Row by row from the north side, `WaterField::ACROSS` a row, `CHANNELS` half floats each.
     texels: Vec<[u16; CHANNELS]>,
     wet: Option<MetreRect>,
 }
@@ -108,13 +123,45 @@ pub trait WaterGrid {
     fn has_water(&self, piece: Piece) -> bool;
     /// The water at a metre, or `None` where there is none.
     fn at(&self, column: i32, row: i32) -> Option<GridWater>;
+    /// Whether a metre is of the map at all, land or water: past the map's rim there is neither,
+    /// and a water that reaches the rim runs on past it.
+    fn is_map(&self, column: i32, row: i32) -> bool;
 }
 
 /// The water of the generator's pieces.
 struct GeneratorWater<'a> {
     pieces: &'a Pieces,
-    /// The piece looked at last and its water: samples come in runs from one piece.
-    last: std::cell::Cell<Option<(Piece, Option<&'a Water>)>>,
+    /// The piece looked at last: samples come in runs from one piece.
+    last: std::cell::Cell<Option<(Piece, Owned<'a>)>>,
+}
+
+/// What a piece has of the generator's: its water and its heights.
+type Owned<'a> = (Option<&'a Water>, Option<&'a Heights>);
+
+impl<'a> GeneratorWater<'a> {
+    /// The piece a metre is in, its water and its heights, and the metre's place in it.
+    fn owner(
+        &self,
+        column: i32,
+        row: i32,
+    ) -> (Option<&'a Water>, Option<&'a Heights>, usize, usize) {
+        let side = Piece::SIDE as i32;
+        let owner = Piece::new(column.div_euclid(side), row.div_euclid(side));
+        let (water, heights) = match self.last.get() {
+            Some((cached, owned)) if cached == owner => owned,
+            _ => {
+                let found = (self.pieces.water(owner), self.pieces.heights(owner));
+                self.last.set(Some((owner, found)));
+                found
+            }
+        };
+        (
+            water,
+            heights,
+            column.rem_euclid(side) as usize,
+            row.rem_euclid(side) as usize,
+        )
+    }
 }
 
 impl WaterGrid for GeneratorWater<'_> {
@@ -123,21 +170,8 @@ impl WaterGrid for GeneratorWater<'_> {
     }
 
     fn at(&self, column: i32, row: i32) -> Option<GridWater> {
-        let side = Piece::SIDE as i32;
-        let owner = Piece::new(column.div_euclid(side), row.div_euclid(side));
-        let found = match self.last.get() {
-            Some((cached, found)) if cached == owner => found,
-            _ => {
-                let found = self.pieces.water(owner);
-                self.last.set(Some((owner, found)));
-                found
-            }
-        };
-        let water = found?;
-        let (own_column, own_row) = (
-            column.rem_euclid(side) as usize,
-            row.rem_euclid(side) as usize,
-        );
+        let (water, _, own_column, own_row) = self.owner(column, row);
+        let water = water?;
         let kind = water.kind(own_column, own_row)?;
         let (east, north) = water.flow(own_column, own_row);
         Some(GridWater {
@@ -146,9 +180,22 @@ impl WaterGrid for GeneratorWater<'_> {
             flow: [east, north],
         })
     }
+
+    fn is_map(&self, column: i32, row: i32) -> bool {
+        let (water, heights, own_column, own_row) = self.owner(column, row);
+        match water {
+            // a sample just outside the map has a height (the mean of those it touches) and is
+            // outside all the same: the water says which
+            Some(water) => !water.is_outside(own_column, own_row),
+            None => heights.is_some_and(|heights| heights.at(own_column, own_row).is_some()),
+        }
+    }
 }
 
 impl WaterField {
+    /// How many texels a side of the field is: the chunk's samples and the margin on both sides.
+    pub const ACROSS: usize = Heights::ACROSS + 2 * MARGIN_METRES;
+
     /// The field of the water over `piece`, or `None` if it has none, from the generator's pieces.
     pub fn of(pieces: &Pieces, piece: Piece) -> Option<WaterField> {
         WaterField::from_grid(
@@ -161,45 +208,57 @@ impl WaterField {
     }
 
     /// The field of the water over `piece` from any source of water, or `None` if it has none. The
-    /// neighbouring metres' water is read as far as the blending of the sea reaches, so that two
-    /// chunks that share a side agree on it.
+    /// neighbouring metres' water is read as far as the field's margin and, past it, as far as the
+    /// blending of the sea reaches, so that two chunks agree on every metre both hold.
     pub fn from_grid(grid: &dyn WaterGrid, piece: Piece) -> Option<WaterField> {
         if !grid.has_water(piece) {
             return None;
         }
         let across = Heights::ACROSS;
-        let reach = MOUTH_BLEND_METRES;
+        // how far past the chunk the water is read, so that every sample the field holds is made
+        // from all it is made from: the margin, then as far as a sample of the margin is carried
+        // from past the rim (and one more for the slope there), a bank's fill, and the sea's blend
+        let reach = MARGIN_METRES + CARRIED_METRES + 1 + FILL_METRES + MOUTH_BLEND_METRES;
         let side = across + 2 * reach;
         let side_metres = Piece::SIDE as i32;
         // the water of the samples of the piece and of the margin round it
         let mut waters = Vec::with_capacity(side * side);
+        let mut off_the_map = Vec::with_capacity(side * side);
         for row in 0..side {
             for column in 0..side {
-                waters.push(grid.at(
+                let (column, row) = (
                     piece.column() * side_metres + column as i32 - reach as i32,
                     piece.row() * side_metres + row as i32 - reach as i32,
-                ));
+                );
+                let water = grid.at(column, row);
+                off_the_map.push(water.is_none() && !grid.is_map(column, row));
+                waters.push(water);
             }
         }
         let bodies: Vec<Body> = waters
             .iter()
             .map(|water| Body::of(water.map(|water| water.kind)))
             .collect();
-        let shares = sea_shares(&bodies, side, reach);
+        let shares = sea_shares(&bodies, side, MOUTH_BLEND_METRES);
         // the samples of the piece and of the margin round it, and the gaps filled on all of
         // them, so that a gap on a side is filled from both sides' samples and two chunks that
         // share it fill it the same
         let padded: Vec<Sample> = waters
             .iter()
             .zip(&shares)
-            .map(|(water, share)| match water {
+            .zip(&off_the_map)
+            .map(|((water, share), off_the_map)| match water {
                 Some(water) => Sample {
                     depth: water.depth,
                     flow: water.flow,
                     wet: true,
                     sea_share: *share,
+                    off_the_map: false,
                 },
-                None => DRY_SAMPLE,
+                None => Sample {
+                    off_the_map: *off_the_map,
+                    ..DRY_SAMPLE
+                },
             })
             .collect();
         let mut samples = Vec::with_capacity(across * across);
@@ -209,11 +268,13 @@ impl WaterField {
             }
         }
         let wet = wet_bounds(piece, &samples, across);
-        let filled_padded = filled(&padded, side, FILL_METRES);
-        let mut texels = Vec::with_capacity(across * across);
-        for row in 0..across {
-            for column in 0..across {
-                let sample = filled_padded[(row + reach) * side + column + reach];
+        let mut filled_padded = filled(&padded, side, FILL_METRES);
+        carried_past_the_rim(&mut filled_padded, side, CARRIED_METRES);
+        let mut texels = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
+        let first = reach - MARGIN_METRES;
+        for row in 0..Self::ACROSS {
+            for column in 0..Self::ACROSS {
+                let sample = filled_padded[(row + first) * side + column + first];
                 texels.push([
                     half_bits(sample.depth),
                     half_bits(sample.flow[0]),
@@ -229,7 +290,7 @@ impl WaterField {
         Some(WaterField { texels, wet })
     }
 
-    /// The texels as bytes for a texture of `Heights::ACROSS` squared.
+    /// The texels as bytes for a texture of `WaterField::ACROSS` squared.
     pub fn bytes(&self) -> &[u8] {
         bytemuck::cast_slice(&self.texels)
     }
@@ -240,9 +301,19 @@ impl WaterField {
         self.wet
     }
 
-    /// The texel at `column` and `row` as numbers: depth, flow east, flow north and wetness.
+    /// The texel at `column` and `row` of the chunk's own samples as numbers: depth, flow east,
+    /// flow north and wetness.
     pub fn at(&self, column: usize, row: usize) -> [f32; CHANNELS] {
-        self.texels[row * Heights::ACROSS + column].map(f32_of_half)
+        self.texels[(row + MARGIN_METRES) * Self::ACROSS + column + MARGIN_METRES].map(f32_of_half)
+    }
+
+    /// The same for any texel the field holds: `column` and `row` from the chunk's north west
+    /// corner, from `-MARGIN_METRES` on.
+    #[cfg(test)]
+    fn held(&self, column: isize, row: isize) -> [f32; CHANNELS] {
+        let margin = MARGIN_METRES as isize;
+        self.texels[((row + margin) * Self::ACROSS as isize + column + margin) as usize]
+            .map(f32_of_half)
     }
 }
 
@@ -332,14 +403,15 @@ fn wet_bounds(piece: Piece, samples: &[Sample], across: usize) -> Option<MetreRe
     )
 }
 
-/// The samples with a dry sample within `radius` of a wet one taking its flow and its share of
-/// the sea, the nearest one's. The depth is not taken: a bank has none, and the shore is where
-/// the depth goes to nothing.
+/// The samples with a dry sample of the map within `radius` of a wet one taking its flow and its
+/// share of the sea, the nearest one's. The depth is not taken: a bank has none, and the shore is
+/// where the depth goes to nothing. A sample past the rim of the map is no bank and is left alone
+/// (`carried_past_the_rim` is for those).
 fn filled(samples: &[Sample], across: usize, radius: usize) -> Vec<Sample> {
     let radius = radius as isize;
     let mut result = samples.to_vec();
     for (index, sample) in samples.iter().enumerate() {
-        if sample.wet {
+        if sample.wet || sample.off_the_map {
             continue;
         }
         let (column, row) = ((index % across) as isize, (index / across) as isize);
@@ -367,10 +439,96 @@ fn filled(samples: &[Sample], across: usize, radius: usize) -> Vec<Sample> {
                 flow: samples[other].flow,
                 wet: true,
                 sea_share: samples[other].sea_share,
+                off_the_map: false,
             };
         }
     }
     result
+}
+
+/// The samples with the water that reaches the rim of the map carried on past it, `reach` samples
+/// far. The water runs on past the map, and the shader measures the bed over the metres round a
+/// point (`MARGIN_METRES`): with nothing past the rim, the map's own edge would be a shore to it,
+/// with surf along it. A sample past the rim takes the flow and the share of the sea of the
+/// nearest sample of water of the map, and its depth carried on at the slope the bed has there, so
+/// that a bed that slopes towards the rim goes on sloping and what the shader measures beside the
+/// rim is what it measures a little further in. The nearest sample is found a ring at a time, from
+/// the samples already carried, which is near enough for a few metres.
+fn carried_past_the_rim(samples: &mut [Sample], across: usize, reach: usize) {
+    let of_the_map = |sample: &Sample| sample.wet && !sample.off_the_map;
+    // how the depth changes per sample to the east and to the south at a sample of the map's water,
+    // from the map's water beside it: across it where both sides have some, else from one side
+    let slope = |samples: &[Sample], index: usize| -> [f32; 2] {
+        let (column, row) = (index % across, index / across);
+        let along = |before: Option<usize>, after: Option<usize>| -> f32 {
+            let depth = |at: Option<usize>| {
+                at.map(|at| samples[at])
+                    .filter(of_the_map)
+                    .map(|sample| sample.depth)
+            };
+            match (depth(before), depth(after)) {
+                (Some(before), Some(after)) => (after - before) / 2.0,
+                (Some(before), None) => samples[index].depth - before,
+                (None, Some(after)) => after - samples[index].depth,
+                (None, None) => 0.0,
+            }
+        };
+        [
+            along(
+                (column > 0).then(|| index - 1),
+                (column + 1 < across).then(|| index + 1),
+            ),
+            along(
+                (row > 0).then(|| index - across),
+                (row + 1 < across).then(|| index + across),
+            ),
+        ]
+    };
+    // for a sample carried past the rim, the sample of the map it was carried from
+    let mut source: Vec<Option<usize>> = vec![None; samples.len()];
+    for _ in 0..reach {
+        let mut carried = Vec::new();
+        for (index, sample) in samples.iter().enumerate() {
+            if sample.wet || !sample.off_the_map {
+                continue;
+            }
+            let (column, row) = (index % across, index / across);
+            let mut nearest: Option<(usize, usize)> = None;
+            for other_row in row.saturating_sub(1)..=(row + 1).min(across - 1) {
+                for other_column in column.saturating_sub(1)..=(column + 1).min(across - 1) {
+                    let other = other_row * across + other_column;
+                    if !samples[other].wet {
+                        continue;
+                    }
+                    let from = source[other].unwrap_or(other);
+                    let squared = (from % across).abs_diff(column).pow(2)
+                        + (from / across).abs_diff(row).pow(2);
+                    if nearest.is_none_or(|(best, _)| squared < best) {
+                        nearest = Some((squared, from));
+                    }
+                }
+            }
+            if let Some((_, from)) = nearest {
+                carried.push((index, from));
+            }
+        }
+        if carried.is_empty() {
+            return;
+        }
+        for (index, from) in carried {
+            let [east, south] = slope(samples, from);
+            let across_by = (index % across) as f32 - (from % across) as f32;
+            let down_by = (index / across) as f32 - (from / across) as f32;
+            samples[index] = Sample {
+                depth: (samples[from].depth + east * across_by + south * down_by).max(0.0),
+                flow: samples[from].flow,
+                wet: true,
+                sea_share: samples[from].sea_share,
+                off_the_map: true,
+            };
+            source[index] = Some(from);
+        }
+    }
 }
 
 /// The 16-bit float with the nearest value to `value`, rounding halves to even, which is the
@@ -441,6 +599,7 @@ mod tests {
             flow: [flow, 0.0],
             wet: true,
             sea_share,
+            off_the_map: false,
         }
     }
 
@@ -609,12 +768,14 @@ mod tests {
     }
 
     /// Two pieces that share a side say the same about the samples on it, in every channel:
-    /// the sea's blending reads past the side, so that the mouth has no seam where a chunk ends.
+    /// the sea's blending reads past the side, so that the mouth has no seam where a chunk ends; and each
+    /// holds a margin of the other, which the shader measures the bed in, so that is the same too.
     #[test]
     #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
-    fn two_chunks_that_share_a_side_agree_on_it_in_every_channel() {
+    fn two_chunks_that_share_a_side_agree_on_every_metre_both_hold() {
         let pieces = large_pieces();
-        let last = Heights::ACROSS - 1;
+        let side = Piece::SIDE as isize;
+        let margin = MARGIN_METRES as isize;
         let mut compared = 0;
         let mut blended = 0;
         for (piece, _) in pieces.fingerprints() {
@@ -623,33 +784,63 @@ mod tests {
             };
             let east = Piece::new(piece.column() + 1, piece.row());
             let south = Piece::new(piece.column(), piece.row() + 1);
+            // the strip both hold: the margin of each in the other, and the side itself
             if let Some(other) = WaterField::of(pieces, east) {
-                for row in 0..Heights::ACROSS {
-                    assert_eq!(
-                        field.at(last, row),
-                        other.at(0, row),
-                        "{piece:?} east, row {row}"
-                    );
-                    compared += 1;
-                    let code = field.at(last, row)[3];
-                    blended += usize::from(code > 1.05 && code < 1.95);
+                for row in -margin..=side + margin {
+                    for column in side - margin..=side + margin {
+                        assert_eq!(
+                            field.held(column, row),
+                            other.held(column - side, row),
+                            "{piece:?} east, column {column} row {row}"
+                        );
+                        compared += 1;
+                        let code = field.held(column, row)[3];
+                        blended += usize::from(code > 1.05 && code < 1.95);
+                    }
                 }
             }
             if let Some(other) = WaterField::of(pieces, south) {
-                for column in 0..Heights::ACROSS {
-                    assert_eq!(
-                        field.at(column, last),
-                        other.at(column, 0),
-                        "{piece:?} south"
-                    );
-                    compared += 1;
+                for row in side - margin..=side + margin {
+                    for column in -margin..=side + margin {
+                        assert_eq!(
+                            field.held(column, row),
+                            other.held(column, row - side),
+                            "{piece:?} south, column {column} row {row}"
+                        );
+                        compared += 1;
+                    }
                 }
             }
         }
-        assert!(compared > 1000, "{compared}");
+        assert!(compared > 30_000, "{compared}");
         println!(
-            "{compared} samples on shared sides compared, {blended} of them in the mouth's blend"
+            "{compared} samples that two chunks both hold compared, {blended} of them in the mouth's blend"
         );
+    }
+
+    /// The water that reaches the rim of the map runs on past it: the map's own edge is no shore.
+    #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn past_the_rim_of_the_map_the_sea_goes_on_as_deep_and_sloping_as_it_was() {
+        let pieces = large_pieces();
+        // the west rim of the start map is at about 14 m west of the origin at 450 m south of it
+        let piece = Piece::new(0, 3);
+        let field = WaterField::of(pieces, piece).expect("the sea");
+        let row = 450 - 3 * Piece::SIDE as isize;
+        let at = |east: isize| field.held(east, row);
+        let inside = at(-10);
+        assert!(inside[0] > 2.0 && inside[3] == 2.0, "{inside:?}");
+        // every metre from there to the end of the margin is the sea, and no step in the depth is more
+        // than the bed's slope there (1 in 100) and a half
+        for east in -(MARGIN_METRES as isize)..-10 {
+            let [depth, _, _, wetness] = at(east);
+            assert_eq!(wetness, 2.0, "{east}");
+            let step = depth - at(east + 1)[0];
+            assert!((-0.005..0.015).contains(&step), "{east}: {step}");
+        }
+        // and the same chunk west of it holds the same sea, though none of it is the map's
+        let west = WaterField::of(pieces, Piece::new(-1, 3)).expect("the rim's chunk");
+        assert_eq!(west.held(Piece::SIDE as isize - 16, row), at(-16));
     }
 
     /// A lake that a river runs through has flow, and the field holds it: its gaps are filled

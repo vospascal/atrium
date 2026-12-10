@@ -75,7 +75,9 @@ pub fn description(tool: Tool) -> &'static str {
             without moving the person's. width and height choose another size headless; a window draws at its own size.",
         Tool::Probe => "What is at a point of the ground, given as east and north (metres) or as a pixel x, y of the \
             current view: the tile (row, column, kind, lift), the ground height, for water its kind, depth, flow, \
-            wetness and sea share as the shader is given them, and the chunk it is in.",
+            wetness and sea share as the shader is given them, and the chunk it is in. With to_east and to_north as well \
+            it answers for every point of the line from east, north to there, step metres apart (1 if not said), a short \
+            row each: one call for a profile of the bed or the ground.",
         Tool::Pointer => "What is under the person's mouse pointer now (the same answer as probe), and the last place \
             they clicked, so they can point and say \"here\". A headless world has no pointer.",
         Tool::World => "Get, and set, the wind (wind_speed in m/s at 10 m, wind_from in compass degrees), the time of \
@@ -134,6 +136,9 @@ pub fn schema(tool: Tool) -> Value {
                 "north": {"type": "number"},
                 "x": {"type": "number", "description": "a pixel of the current view, from the left"},
                 "y": {"type": "number", "description": "a pixel of the current view, from the top"},
+                "to_east": {"type": "number", "description": "with to_north: the other end of a line from east, north"},
+                "to_north": {"type": "number"},
+                "step": {"type": "number", "description": "metres between the points of the line (default 1)"},
             },
             "additionalProperties": false,
         }),

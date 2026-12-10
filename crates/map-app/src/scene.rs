@@ -14,6 +14,7 @@ use crate::geometry::{MetreRect, PixelRect};
 use crate::look::Look;
 use crate::passes::PassPlan;
 use crate::rim::Side;
+use crate::shelter::Shelter;
 use crate::sight::Sight;
 use crate::terrain::{Terrain, WorldVertex};
 use crate::walls;
@@ -94,6 +95,8 @@ pub enum Draw {
         debug: DebugView,
         /// The look's numbers (`look.rs`).
         look: Arc<Look>,
+        /// Where the sea's waves get to under that wind (`shelter.rs`).
+        shelter: Arc<Shelter>,
     },
     /// The passes over the finished frame that are on (`passes.rs`); not in the list when none is.
     Passes(PassPlan),
@@ -152,11 +155,21 @@ pub struct Frame<'a> {
     pub palette_size: Option<(f64, f64)>,
     /// How wide the strip is in physical pixels.
     pub palette_width: f64,
-    /// The time of the living water in seconds and the wind it is under, or `None` for the
-    /// drawing's water.
-    pub water: Option<(f32, Wind, DebugView, Arc<Look>)>,
+    /// The living water, or `None` for the drawing's water.
+    pub water: Option<LivingWater>,
     /// The passes over the finished frame, if any is on (`passes.rs`).
     pub passes: Option<PassPlan>,
+}
+
+/// The living water of a frame: its time in seconds, the wind it is under, what is shown of it, its
+/// look's numbers (`look.rs`) and where the sea's waves get to under that wind (`shelter.rs`).
+#[derive(Debug, Clone)]
+pub struct LivingWater {
+    pub seconds: f32,
+    pub wind: Wind,
+    pub debug: DebugView,
+    pub look: Arc<Look>,
+    pub shelter: Arc<Shelter>,
 }
 
 pub fn draw_list(frame: &Frame) -> Vec<Draw> {
@@ -166,12 +179,13 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         if let Some(plan) = frame.passes.clone() {
             draws.push(Draw::Passes(plan));
         }
-        if let Some((seconds, wind, debug, look)) = frame.water.clone() {
+        if let Some(water) = frame.water.clone() {
             draws.push(Draw::Water {
-                seconds,
-                wind,
-                debug,
-                look,
+                seconds: water.seconds,
+                wind: water.wind,
+                debug: water.debug,
+                look: water.look,
+                shelter: water.shelter,
             });
         }
         if let Some(page) = frame.single_piece {
@@ -520,7 +534,14 @@ mod tests {
         let mut with = frame(Some(&camera), &[], &[]);
         let wind = Wind::new(8.0, 90.0).unwrap();
         let look = look::WATER.defaults();
-        with.water = Some((2.5, wind, DebugView::Depth, look.clone()));
+        let shelter = Arc::new(Shelter::open());
+        with.water = Some(LivingWater {
+            seconds: 2.5,
+            wind,
+            debug: DebugView::Depth,
+            look: look.clone(),
+            shelter: shelter.clone(),
+        });
         let draws = draw_list(&with);
         assert_eq!(draws[0], Draw::View(camera));
         assert_eq!(
@@ -530,6 +551,7 @@ mod tests {
                 wind,
                 debug: DebugView::Depth,
                 look,
+                shelter,
             }
         );
         let without = draw_list(&frame(Some(&camera), &[], &[]));

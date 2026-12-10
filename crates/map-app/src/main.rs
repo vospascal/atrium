@@ -44,6 +44,7 @@ mod screen;
 mod seams;
 mod session;
 mod shaders;
+mod shelter;
 mod shortcut;
 mod shown_page;
 mod sight;

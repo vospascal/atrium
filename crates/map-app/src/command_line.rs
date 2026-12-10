@@ -47,7 +47,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
   --no-water   start with the drawing's own water, without the living water painted over it (the
                W key turns it on and off; it moves for as long as some is in sight)
   --debug      with --picture: what the water shows in place of the look, in false colour: depth, flow,
-               kind, sea, wetness, filled, shoreward, slope, phase or near, or of a pass over the frame: circle
+               kind, sea, wetness, filled, shelter, slope, phase or near, or of a pass over the frame: circle
                (the depth of field's circle of confusion) or occlusion (the ambient occlusion alone) (the D key steps
                through them in the window and the bench)
   --dof        with --picture: the depth of field, off, mild or tilt (a strong tilt-shift): it is none from
