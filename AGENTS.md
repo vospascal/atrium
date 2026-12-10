@@ -90,6 +90,43 @@ remembering: strip comments and `#[cfg(test)]` before believing a dependency gra
 links and test-only imports inflated one crate from a single cycle to an apparent 32-module
 tangle — and a cycle is usually one type living in the wrong module, not a design problem.
 
+## Development loop: MCP first, fast iteration
+
+Decided by Pascal on 2026-12-10, after a day in which every change to the map app's water went
+through a build round of 17 to 45 minutes and each problem was found one at a time by eye. The
+rule: the loop from an idea to seeing it must be short, and an agent must be able to see and
+drive what the person sees. This holds for every app in this repository, by default.
+
+- **MCP first.** A new capability of an app is a command first, reachable three ways that share
+  one implementation: a key or control in the app, the command line, and the app's MCP server
+  (bridged to the running app over its control channel, and headless). The sound side is the
+  model (`docs/mcp.md`, `crates/session` control channel, `crates/cli/src/mcp`). If an agent
+  cannot take a picture of what the person is looking at, ask what is under a point, or set the
+  state it wants to test, build that before the feature that needs it.
+- **Show the problem, do not guess at it.** Before a round of tweak and look, build or use the
+  view that shows the cause: what a shader is given (depth, flow, kind), a probe, a measured
+  number. Two generator bugs looked like shader bugs for hours because nothing showed that the
+  depth was zero across a river mouth.
+- **Smallest scene first.** A look is built and judged in the bench on a scenario of a few tiles
+  or of faked surroundings, with live reload, and only then on a whole map
+  (`crates/map-app/README.md`, "Shaders and the bench"). A change that is only data or shader
+  text must not need a rebuild.
+- **Rebuild only what was touched.** In the program: a change redraws and recomputes what it
+  affects and nothing else (the pieces and their fingerprints are the model), and a new feature
+  says what it costs per change. In the build: `cargo build -p <crate>` and `cargo test -p
+  <crate>` of what changed, from the repository root, never the whole workspace as a habit.
+- **A check finds the class, not the case.** When a person finds one wrong place, add the test
+  or scenario that finds every place of that kind (every join of water with water, not the one
+  canal).
+- **Small rounds.** A fix of a few lines is made directly, not briefed to an agent. A brief has
+  one goal and asks for measurements only where they matter. Show the person something after
+  each round.
+- **Clean up after every task.** Before a task is called done: no stray or empty files, no
+  scratch builds, copies or baseline binaries left behind (in the repository, under `target`,
+  or in a scratch folder), no `.new`/`.diff` pictures, no dead code, stale comments or README
+  lines about what was removed, and the work queue (`docs/work-queue.md`) says what is now
+  true. An agent that made a scratch thing removes it or names it in its report.
+
 ### Sound goldens
 
 Before committing a change that can alter a sound (engine, preset, recipe, scene, analyser),

@@ -179,6 +179,34 @@ what is not.
    mask is. What it needs from the generator is pulled out by this step and no earlier: the mask
    and which way the water flows (direction and speed are already recorded). A key hides the
    shader to see the SVG under it.
+   **Built, 2026-12-10.** A piece says where its water is (`Pieces::water`: the water alone as a
+   drawing, what the drawing draws over it, and depth, flow and kind per metre), and the app
+   paints living water over the drawing with a look per kind: wind ripples on lakes, marks that
+   follow the flow in streams and canals, swell and a surf line on the sea, from real sizes
+   (`crates/map-app/src/waves.rs`). `W` hides it. Target: Pascal's sketch
+   `docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png`. Not as close as the sketch yet:
+   the sea has one surf line where the sketch has three or four (a real 0.25 m swell on the
+   generator's 1:13 beach breaks only in the last 6 m), and canals are smoother and sparser.
+   Next, wanted by Pascal the same day: depth of field that adapts to zoom (modes to judge by
+   eye) and HBAO, as passes over the finished frame.
+
+   **Flow, wind and the bench, 2026-12-10.** Pascal: "the water inland should flow towards sea
+   always", waves "should depend on the wind", and at a river mouth "it's not like a cut in the
+   water, it flows through continuously". Built: every line runs to the sea and the river (lake
+   tiles) has a flow field; the bed runs on through a mouth; the app has a wind (speed and
+   direction, keys `+ - , .`) that sets the sea's waves and the ripples, and marks carried by the
+   flow. And the way shaders are made from now on (his wish: standalone first, few tiles, faked
+   surroundings, tested, easy to change): the bench, `atrium-map --bench`, with scenario files,
+   live reload, approved pictures and a sheet; see "Shaders and the bench" in
+   `crates/map-app/README.md`. Open: the sea's surf is far from the sketch (in work in the bench);
+   the generator's sea bed (1:13, 2.5 m) is not a real beach and whether to change it is undecided.
+
+   **In the queue, noted 2026-12-10 (Pascal): sandbanks in a wide river mouth.** His words: "if its
+   wide might have sand bank if not just normal". Target picture: the right half of
+   `docs/sketches/river-mouth-tiles.png` ("Tidal sandbanks"): bars of sand that split the mouth
+   into curving channels, pale shallows round them. A generator matter (land in the water, by the
+   width of the mouth); nothing makes them today. Not started.
+
 5. **The next ones, one at a time.** Ground and its patterns, height and a tilted view, trees.
    Each is drawn over the SVG by its mask and can be hidden. Not ordered here; each gets its own
    plan when it is its turn.
