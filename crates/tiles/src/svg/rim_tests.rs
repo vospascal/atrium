@@ -7,6 +7,7 @@
 
 use super::annotations::Annotations;
 use super::drawing::Drawing;
+use super::layers::Seen;
 use super::outline::{Outline, CLIP_ID};
 use super::sheet::Group;
 use super::whole::group_text;
@@ -27,7 +28,10 @@ fn layers_of(layout: &Layout, view: View) -> Vec<(&'static str, String)> {
     let notes = Annotations::new(&drawing);
     let written = |layer: Option<Group>| layer.as_ref().map(group_text).unwrap_or_default();
     vec![
-        ("water lines", written(layers::water_lines(&drawing))),
+        (
+            "water lines",
+            written(layers::water_lines(&drawing, Seen::Whole)),
+        ),
         ("dikes", written(layers::dikes(&drawing))),
         ("lanes", written(layers::lanes(&drawing))),
         ("reeds", written(layers::reeds(&drawing))),

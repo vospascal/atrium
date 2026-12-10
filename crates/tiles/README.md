@@ -191,7 +191,7 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   The ground under the point decides what it is made of: a land ground has a level, its roughness
   made of world-fixed noise, and is drawn towards the height of every border within reach (0 at open
   water, the mean of the two levels between two lands), so that on a border both sides agree; open
-  water has a bed that falls away from its shore; then the sea dike, ponds, water lines and raised
+  water has a bed that falls away from its shore (from the nearest land: a mouth is no shore); then the sea dike, ponds, water lines and raised
   lines are laid on in that order, each as a cross-section across its line. It is sampled on a 1 m
   grid, fixed to the world, for the contour lines, the shading and the summary. Two kinds of ground have
   relief with a direction, both functions of the point alone: sand by the sea stands in a *foredune*
@@ -340,7 +340,7 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   of the nine cells round it (1 2 1 / 2 4 2 / 1 2 1), so one rough cell does not make a block. Light from the
   north-west, 45 degrees up; the brightness against flat ground grows from nothing at 0.02 to all of it at
   0.5, in twelve steps each way, at most 0.30 opaque, nothing on flat ground. Water gets a dark tint that grows
-  from the shore to about 0.25 at the deepest bed of its kind, in five steps. Cells in a row with the same step are
+  from the shore to about 0.25 at the deepest bed of its kind (across a mouth, the mix of the two), in five steps. Cells in a row with the same step are
   one strip and one `<path>` is written per overlay; each layer is a group blurred by half a metre and clipped to
   the map (see the decisions), and a big map has some six thousand strips in thirty elements.
 - **Tilted, the block has a cut face.** Under every south-facing rim edge the soil is drawn from the
@@ -352,6 +352,8 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
 - **Patch depth is how far a point is inside its patch**: the distance to the nearest chain of its
   region's ground, at most 40 m. The same distance is the bed's depth and what the trees read: scrub
   at the edge, a larger crown in a kind's core, and trees only round the edge for a heath or a bog.
+  For open water on a map where a lake meets the sea the distance is to *land*: the border between the
+  two is no edge of either (see "A river's bed runs on through its mouth").
 
 - **Water runs one way along each water line, and the whole network decides which.** `layout/flow` records a `Flow`
   (`Forward`, towards the line's last point, or `Backward`) on every water line (a ring of water has no ends and runs
@@ -361,12 +363,24 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   meet are made to meet at the very same point, so no hex links are needed): the two ends of a line within 0.05 m of
   each other are one node (the arms of a junction, a ditch that ends at a canal's door, a creek branch that ends at the
   fork point where another creek ends), and an end that lies on a vertex inside another line is also a node of that
-  line, which splits it there. *Outlets*, per connected network: every node at standing water (inside a region of open water, within 0.5 m of a shore
-  chain with open water on one side, in a pond or within 0.5 m of its outline), and the rim is then not an outlet at all.
-  A network that touches no standing water has exactly ONE outlet: a node on the rim (within 0.5 m of a hex edge with
+  line, which splits it there. *Bodies of standing water* are in the graph too (2026-12-10): every region of open water
+  and every pond. The nodes of the lines that lie in one lake or pond (inside it or within 0.5 m of its shore) are joined to
+  each other by *crossings*, as long as the straight distance between them (a crossing is a way water goes between two
+  places in a body no line runs along; it turns no line); in the sea there are none, as every node is an outlet. A lake
+  that shares a shore chain with the sea is joined to it by a node of its own in the middle of that chain, its *mouth*,
+  which is at the sea. Every node knows whether it is at the sea and how far it is from the sea as the crow flies
+  (infinity on a map with none). *Outlets*, per connected network (lines and crossings): if the network reaches the sea,
+  the sea is the only outlet, every node at it, and the lakes and ponds on the way are passed through and are not
+  ends; if not, every node at standing water (inside a region of open water, within 0.5 m of a shore chain with open water
+  on one side, in a pond or within 0.5 m of its outline) and the rim is then not an outlet at all. A network that touches
+  no standing water has exactly ONE outlet: a node on the rim (within 0.5 m of a hex edge with
   no hex beyond it) that is an end of a line of the widest width in the network, the next widest width if no line of
   the widest has a rim end, picked from the seed when there are several; if the network has no rim end at all, one free
-  end (a node only one segment reaches) picked from the seed. Each line then runs towards whichever of its two end nodes
+  end (a node only one segment reaches) picked from the seed. On a map with a sea, where the seed would pick among
+  candidates, the one nearest the sea as the crow flies is taken instead (the seed breaks an exact tie): water that has
+  no way to the sea along the water still leaves the map on the sea's side. A map with no sea has no sea node, no distance
+  and the rule it had before, and its drawing is byte for byte what it was (three demo maps are held by a hash, two of them
+  with no sea). Each line then runs towards whichever of its two end nodes
   is nearer to an outlet along the network, in metres; a tie is broken by the seed per line, and the same map and seed
   always break it the same way. So a stream runs into the lake it reaches, a ditch into the canal that leads to the lake,
   the creeks of a marsh, side branches included, to the sea, and a ditch across the whole map runs off one side, which
@@ -399,8 +413,9 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
     0.85, roughness 0.15). The renderer's depth test cuts the shoreline where the ground crosses the water, so lakes,
     the sea, ponds, streams, ditches, canals and creeks all come out of this one rule, with no outline to triangulate.
     A map with nothing under the water has no `water` part. Each vertex of the sheet also has a flow, `(east, north)` in
-    metres per second (`model/flow.rs`, pure): the nearest water line whose reach covers the point gives it, the reach
-    being half the line's width plus 1.5 m, and none gives exactly zero (every point of a lake or the sea). The
+    metres per second (`src/flow.rs`, pure; the water of a piece reads it too): a point in open water has the flow of its
+    lake (`layout/lakes`, below; exactly zero in the sea and in a lake that stands still), and any other point the nearest
+    water line whose reach covers it, the reach being half the line's width plus 1.5 m, and none gives exactly zero. The
     direction is the line's tangent at the nearest point turned the way the water runs; the size is the line's
     `speed` times `1 - 0.5 (across / half width)^2` inside the channel (fastest in the middle, half as fast at the bank)
     and falls smoothly (smoothstep) from half the speed at the bank to nothing 1.5 m past it. With two lines in reach
@@ -462,7 +477,7 @@ of sixths and the segments between them), `lines` (a plan of the raw straight po
 the lines), `curve` and `warp`, `chains` (border chains: `chains.rs` finds them and decides which are grown and which
 laid out; `smooth`, `straight`, `obstacles` and `settle` in `chains/` make their points), `index` (one bucket
 grid of segments that the warp, the height and the chains' clearance checks all ask), `patches` (the connected sixths of one ground, which the chains ask for a patch's size and the regions take their outlines round), `regions`, `ponds` (pools of pond hexes),
-`creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lifts` (the raised and lowered tiles as plain data for the height:
+`creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lakes` (how the water of the lakes moves: after the surface, from the directions `flow` gave; `basin`, `stretches`, `rim`, `solve`, `field`, `build`), `lifts` (the raised and lowered tiles as plain data for the height:
 a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, line
 cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
 crossings), `scatter` (pools, trees, the rows of trees along planted lanes, reeds). `src/meet.rs` says what stands where two grounds meet
@@ -527,6 +542,7 @@ SVG of its own, and says for each a fingerprint, so a consumer reads and draws o
 let pieces = layout.pieces();
 for (piece, fingerprint) in pieces.fingerprints() { /* in order: row, then column */ }
 let svg: Option<&str> = pieces.svg(Piece::new(column, row));
+let water: Option<&Water> = pieces.water(Piece::new(column, row));
 ```
 
 **A piece also says how high its ground is** (`src/heights.rs`, 2026-12-10): `pieces.heights(piece)` is a `Heights`,
@@ -561,6 +577,83 @@ a consumer that stands the trees on the ground. Deliberate:
 - *The colours travel with the tree* (crown, the line round it, trunk), as `TileKind::colour` does for a tile: the
   palette is the generator's.
 - *The fingerprint covers the trees.*
+
+**A piece also says where its water is** (`src/water.rs`, `src/flow.rs`, 2026-12-10): `pieces.water(piece)` is a
+`Water`, for a consumer that paints living water over the drawing. It has the piece's water alone as an SVG, and on the
+grid of `Heights` (129 by 129, a sample every metre, the same samples) three things for each sample: `depth`, `kind` (a
+`WaterKind`) and `flow`. `None` where no shape of water reaches into the piece. Deliberate:
+
+- *The drawing of the piece does not change*, byte for byte (a test holds the hash of the 56 texts of the start map, and
+  the CLI's drawing of the whole map is the same bytes as before). The water is given as well, not instead: under the
+  consumer's water the drawing keeps the bank, the shore, the pattern of the sea and the contours below the water.
+- *What is in the water's SVG*: the fill of the open water with its depth tint, the water of the water lines, the ponds
+  and the pools with the tint of the ponds, in the colours and the order of the drawing, cut by the same code with the
+  same margin and numbers (`write` in `pieces.rs` is run on a second sheet). *What is not*: the pattern of the sea, the
+  casing of a water line (a dark outline, `OUTLINE`; it is a bank, not water, so it stays in the drawing and shows round
+  the consumer's water), the outline of a pond or a pool, the contours, the chevrons, the shore lines, the reeds, the
+  bridges, the labels and the paper. The fill of a region has a stroke of its own colour (it fills the seam between
+  regions); that is water and stays. `layers::Seen` says which layers draw all of themselves and which the water alone.
+  The two tint layers are the costly ones to write, so the water's sheet holds clones of the groups the drawing has
+  (`assemble.rs`), and does not write them again.
+- *Depth is minus the relief sample*, where the sample is under the water and inside the map: the same samples the
+  contours below the water and the tint are made from, so the bed of a lake, a pond and a water line is as deep as the
+  relief says. It is 0 on land, outside the map (a sample one step past the rim is outside here, unlike `Heights`, which
+  gives it a mean) and beyond the grid. The scattered pools of bogs and damp ground are perched on the ground and the
+  relief does not know them (they are made after it), so a sample of a pool has no depth and no kind, though its shape is
+  in the SVG.
+- *A sample has a kind exactly where its depth is above 0*: the sea or a lake (read from the kind's bed rules, `Bed::sea`),
+  a pond, a stream, a ditch, a canal or a creek. Where two waters overlap the open water wins over a pond and a pond over
+  a water line, as a ditch that runs into a lake is the lake where it is under it (the line runs on under the shore, so
+  the bed of the lake is what the relief has there). Between water lines the nearest wins, the rule the flow uses. A
+  test checks on twelve start maps of 20x16 and a map with every water that no sample under the water is left without
+  a kind and a depth.
+- *The flow is the model's flow function* (`flow::flow_at`, moved from `model/` to the crate's top so that the pieces
+  and the model both read it). On a line it is given only the water lines that can reach the wet samples of the piece
+  (the box of the samples, grown by the half width and the fade of each line), and only the samples that are wet and
+  not in a pond are asked, which is what keeps the cost small. In open water it is the lake's field
+  (`Lakes::velocity`, one source for the model's vertices and the pieces' samples, a sum over the lakes whose box holds the
+  point): a lake sample keeps its kind, `Lake`, and has a flow where the lake carries a river; it is exactly 0 in the sea,
+  in ponds, in a lake that stands still and on land. The fade of 1.5 m past a bank of a line is not carried into open
+  water: open water is no line's.
+- *`over_svg()` is what the drawing draws over the water*, so a consumer that paints moving water over `svg()` can draw
+  the things back on top. Layer by layer, in the drawing's order (`assemble.rs`, `Sheet::add_over`): **in** are the rim
+  (a thing: the edge of the map), the borders (what stands where two kinds meet: hedges, fences, banks, beaches), the
+  reeds, the path, the crossings (bridges and gates) and the labels. **Left out** are the signs on the water, which the
+  moving water replaces: the contours below the water, the hex grid, the chevrons of the flow, the pattern of the sea.
+  Also left out, though they lie over the water in the drawing, are the casing of a water line and the outline of a pond
+  or a pool: they are the shore of the water itself, half of each lies outside the water's fill and stays visible
+  round the consumer's water, and the half inside would have to be drawn as a stroke over the water, which is a sign
+  that the consumer's own shore should make. The trees are left out of every piece. The labels are all of them (contour
+  numbers and spot heights) and are not told apart by whether their line lies under water.
+- *It is made from the text the piece's own writer already cut* (`write` in `pieces.rs`): the groups marked as over are
+  kept as the piece is written and put into a second document with the same header, the same clip and the same
+  numbers, so every line of it is a line of `svg` in the same order (a test holds that) and nothing is cut twice. A piece
+  with water but nothing over it has an empty, valid document.
+- *The fingerprint covers the water*, its text, what is over it and every sample.
+
+Known gaps of the water:
+
+- **A narrow line falls between samples.** A ditch is 1 m wide and a sample every metre, so part of a ditch has no sample
+  of its own, and its depth is 0 where the sample missed the trough. The SVG has the whole ditch.
+- **Along the rim the samples stop before the water does.** A sample outside the map has no depth, and the rim runs
+  through the grid in steps, so a notch of a sample or two is dry along the rim where the SVG's water goes to the rim
+  (seen on the sea at the west of the start map).
+- **A piece can have water and no wet sample**: the shape reaches into its grown square, but only the margin or a pool
+  or a ditch that missed the samples is in it (5 of the 48 pieces with water of the start map at seed 1).
+- **Where a line is held by one bed and reached by another** (two lines side by side), the kind and the flow are those of
+  the nearest, which may be the one whose bed does not hold the sample. Seen nowhere on the test maps; reasoned.
+- **The over drawing is whole, not cut to the water.** It holds every border, path and reed of the piece, also on
+  dry land, as the drawing has them; drawn over the consumer's water and everything else it covers the same pixels with
+  the same colours, so it costs bytes (a piece with water has about 20 kB of it) and no look. A consumer that wants only
+  what is near the water has to clip it itself.
+- **A bridge or a reed seen through moving water is the drawing's**: no shadow on the water, no reflection.
+- **No pools in `WaterKind`** until the relief carves them: a pool with a depth would be a change to the height, and so to
+  contours and shading.
+
+**Measured, water** (release build, 14 cores, the start map 30x26 seed 1, `Layout::pieces()`): 0.320 s the first time
+(relief made) and 0.175 s after, before; 0.32 to 0.35 s and 0.185 s after (steady about 5% more, the first about 2%, within
+the noise of the machine; the same with `over_svg`, which costs a second string per piece with water). A first version that wrote the tint layers again for the water's sheet was 10% slower; sharing
+them was the fix.
 
 Known gap: a corner of the rim that pokes into a square of samples none of which is inside the map has no heights
 round it (a sliver of at most a few decimetres).
@@ -1496,6 +1589,107 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   *into its own middle*; an outlet picked from the seed must be a free end (one segment reaches it), which makes a
   chain run one way. And an end that lands on the middle of another line (a creek's side branch) is made a node of
   that line, which splits it there, so the branch joins the network where it joins the creek.
+- **Inland water runs to the sea, and open water moves (2026-12-10).** The owner saw that a river of lake tiles ran from
+  the east rim into the sea with no current, and a ditch beside it ran away from the sea. Two changes, one for the lines and
+  one for the lakes. *The lines* (`layout/flow`, above): the sea is the only outlet of a network that reaches it, the
+  lakes and ponds on the way are passed through (a lake that shares a shore with the sea is joined to it at a mouth), and
+  where a network has no way to the sea but the map has a sea, the candidate rim end or free end nearest the sea as the
+  crow flies is the outlet, not one the seed liked. On the start map 30x26 at seed 1 one ditch turned round (the
+  rest already ran to the lake or the sea) and the whole drawing differs in its 22 chevrons and nowhere else. *The
+  lakes* (`layout/lakes`): a lake that carries water through has a velocity field, solved once in `Layout::new`
+  after the surface (the depth is the surface's) and read by `Water::flow`, `flow_at` and so the model, from one
+  source. The sea has none and a lake with no outlet stands still, exactly.
+  - *The physics, and its size.* Depth-averaged ideal flow: a velocity potential, `speed = -grad(phi)`, and what enters a
+    cell leaves it (`depth * grad(phi)` has no divergence), so water runs faster where the river narrows or is shallow and
+    slower where it widens, and a bank lets nothing through. 4 m cells on a grid fixed to the world (seven across the
+    narrowest river of tiles, 2 700 cells in the start map's river), velocities kept on the faces of the cells (staggered)
+    and interpolated linearly, so a 1 m sample shows no step at a cell edge (a test walks 1 cm at a time along 12 lines and
+    allows a jump of 0.012 m/s) and a wall face has exactly nothing through it. Conjugate gradients, diagonal as
+    preconditioner, to 1e-5. Open water is not turbulent, has no eddies and no separation: ideal flow squeezes through a
+    narrow place and speeds round a convex corner of the shore (peaks of 1.5 to 1.7 m/s against a mean of 0.7 on the start
+    map's river, and the same at the mouth's corners), which a real river does not do. *Not built*: any friction, a free
+    surface, tides, or anything that changes with the rain.
+  - *Where water comes in and goes out.* A river comes onto the map at the rim where a lake reaches it, at
+    `Bed::inflow_speed` (0.5 m/s, `kinds/lake.rs`), along the way the stretch of rim as a whole faces. It leaves by the sea
+    at a mouth (held at phi 0 there), or by the stretch of rim nearest the sea (the seed on a tie or with no sea) when a lake
+    with no mouth reaches the rim in two places or more: a river across the map; the other stretches are inlets. Lines that
+    end in the lake bring their own discharge, speed times width times depth. A lake with a mouth or a rim outlet is a river's
+    and a line that starts in it takes only its own discharge; a lake with neither (a stream in and a stream out,
+    on the way to the sea) moves only by what its lines bring and the outflow line takes whatever arrives. The speed of a
+    river: the IJssel carries about 300 to 340 m3/s on average (Wikipedia) through a main channel 80 to 120 m wide (Gensen et
+    al. 2020, table 1 in Schoonderwoerd 2024, University of Twente), which at an estimated 5 m depth is 0.5 to 0.7 m/s, and
+    the design flood runs at 1.4 m/s (the same thesis, 3.4.1); the Overijsselse Vecht, 30 to 50 m3/s on average, has side
+    channels designed for 0.5 to 1 m/s at its average winter discharge (memo on the Vechterweerd side channel). **No measured
+    mean velocity was found**, and the depth is my estimate; 0.5 m/s is the low end of what these give, one constant, and
+    the river of the start map ends up at 0.6 to 1.0 m/s in its narrows because the same discharge goes through less width.
+  - *What it cost to learn.* (1) A river crossing a rim edge by edge at 0.5 m/s funnels: a lake that reaches a pointed end of
+    the map (three edges facing three ways) took water in from each, 34 m3/s through a river 20 m wide (1.7 m/s). The
+    inflow is now along the mean normal of the stretch, a face taking the part of that speed that points through it, so
+    a slanted edge carries what its length would (a test sums a staircase over a hex edge). (2) Reading the field as zero
+    beyond the cells took the last half cell along every wall to nothing, 6% of the discharge of a river three cells
+    wide; along a wall the nearest faces stand for the half cell now. (3) The first rule made a river run through a lake into a
+    *stream* (a lake that reaches the rim once and drains by a stream): the stream took 30 m3/s through one cell at 1.5 m/s. A
+    stream carries a few tenths of a cubic metre a second, so a river runs only through a lake that can put it down: the
+    sea, or the rim. The brief said "inlet when the lake drains to the sea elsewhere"; I read it as by a mouth or the rim and
+    not by a line, and a lake that reaches the rim once and drains by a stream has a bank there. (4) 4 m cells leave the
+    water at 0.75 m from a slanting shore going partly across it: across the shore it is 22% of the speed there on the start
+    map's river (the flow through the whole shore sums to 0.2% of the discharge, as it goes in as much as out). 2 m cells
+    would halve it at four times the cost.
+  - *Cost* (release): the lakes of the start map 30x26 solve in 7.9 ms (2 700 cells, nearly all of it conjugate gradients
+    on a long thin basin: some 300 iterations), 17 ms at 44x36; the graph and the decision with bodies are 0.8 and 2 ms. The
+    whole `Layout::new` is 0.111-0.116 s before and 0.116-0.124 s after at 30x26 and 0.262-0.270 s and 0.283-0.286 s at 44x36.
+    It would be cheaper with an incomplete-Cholesky or multigrid preconditioner (the iterations go with the length of the
+    river in cells), with 8 m cells (about 8 times, a river 6 cells across), or with the lakes solved on several threads;
+    none is needed yet.
+  - *Known gaps.* Nothing in the drawing shows the direction of a river (the chevrons are on lines only); the wide mouth basin is
+    a lake of ideal flow and not an estuary (no tide, no salt); a line that takes water out of a lake takes it through a few
+    cells and runs quickly there; a lake joined to a river only by a ditch is not fed by it; and a lake in a
+    system with a sea that reaches it by a pond is crossed by the straight distance, not through water.
+- **A river's bed runs on through its mouth: the border between a lake and the sea is no shore (2026-12-10).** The app
+  showed a pale band straight across the mouth of the start map's river, and the owner's picture of what he wants
+  (`docs/sketches/river-mouth-tiles.png`) has the water flow through "continuously", not "like a cut". The bed was a
+  distance to the nearest chain of the water's own ground, and the chain where the lake meets the sea is a chain of both
+  grounds, so on each side of it the water was shallow towards a shore that is not one: 0 on the border, 0.35 m 5 m
+  towards the sea and 0.91 m 5 m towards the river (seed 1), in a mouth 140 m wide with a bed of 1.5 to 2.5 m on either
+  side. It was also what made the river speed up through the mouth, because the same water went through a shallow
+  place (0.75 m/s 2 m inside the border, against 0.2 m/s 10 m in).
+  - *The rule* (`layout/height/bed.rs`). On a map that has a mouth, the depth of open water is its distance to land: the
+    nearest chain with open water on one side only, for the lake and the sea alike. A mouth chain (open water on both
+    sides) is no shore, in the bed, in `Surface::depth` and so in everything that reads the depth. A map with no
+    mouth is read exactly as before, to the last bit (`NO_MOUTH` in `layout/tests/mouth.rs` holds the hash of the heights
+    of three such maps, taken before the change).
+  - *The join.* A lake bed (slope 0.2, deepest 1.5) and the sea's (0.08, 2.5) differ, and a step from one to the
+    other at the border would be the bar again as a cliff. So within 30 m (`JOIN`) of the border, on either side, the depth is
+    a mix of the two beds, each read at the same distance from land: `(1 - share) * own + share * other`, where `share =
+    0.5 * (1 - smoothstep(0, 30, distance to the border))`. On the border it is half of each, whichever side you are on, so
+    there is no step; the share has no slope at the border or at 30 m, so there is no corner at either; from 30 m out the
+    bed is its kind's own. Where the land is far (the middle of a mouth: 66 m from land on seed 1), the depth runs from the sea's
+    2.5 m, 30 m out, to 2.0 m on the border to the river's 1.5 m, 30 m in; near a bank it is shallow at either side of the
+    border and rises together. 30 m is a quarter of the mouth and a few tiles' worth of corner: wide enough
+    to read as one stretch of water, narrow enough that the sea and the river are their own beds at either end. It is a
+    choice, not a measurement.
+  - *What reads it.* The tint's scale is the kind's deepest bed, so across a mouth it is the same mix
+    (`Surface::deepest_at`), or the tint would step down where the lake's 1.5 m was read against the sea's 2.5 m and the pale
+    band would be back as a tone. The contours, the shading, `Water::depth`, the relief and the soil under the water read
+    the height, so they follow. The lakes' basin reads the height too: its depth at the mouth is 2 m and not
+    nothing, so the river passes through the mouth at 0.2 m/s and the corner jets are 0.57 m/s at the most 3 to 10 m inside
+    the border (1.00 before). The discharge is unchanged (the three sections still agree within 4%).
+  - *What still marks the border between the lake and the sea in the drawing, on purpose.* (1) The sea has its wave
+    pattern and the lake has none, and the pattern stops at the border; (2) the two kinds have their own base fill
+    (`#7fa6a8` and `#8fb0ad`), so the tone steps there; (3) the hex lines of the lattice cross it, as they cross
+    everything; (4) a depth contour crosses the join where the depth passes a contour's level (a contour is a line of equal
+    depth, not a border). There is no shore chain drawn on a mouth (a mouth chain's border is `Border::Fade`, which draws nothing:
+    `border_drawing` is `None` for it), and the sea has no edge line. Taking out the pattern's edge or blending the fills was asked for by no one and is not
+    done: it is a drawing choice, and the next thing to look at in the app.
+  - *What it cost to learn.* A lake bed and a sea bed cannot share one distance without a join: at 66 m from land they are
+    1.5 and 2.5, so taking the lake out of the sea's shore and the sea out of the lake's would have left a step of a metre
+    on the border, the bar as a cliff. The brute-force depth test (`the_nearest_chain_of_a_ground_...`) had to learn that the
+    distance of open water on a map with a mouth is to land. And the sea's height has a foredune's lift near its shore, so
+    a comparison of the bed before and after cannot be read off the height there: the test for maps with no mouth compares
+    hashes taken before the change.
+  - *Known gaps.* The join is 30 m and symmetric; a mouth narrower than 60 m has the beds mixed over the whole of it
+    and the depth there is the sea's and lake's mix at once; a river that joins the sea not at a straight border but round
+    a spit has several mouth chains, each joined the same way (no map has one yet).
 - **A creek has one mouth and one width per line, so the tree is cut where it forks.** The first version made every
   hex of the shore a mouth and walked the whole marsh by breadth-first search: a comb of parallel stubs, each a
   few tiles long, with no creek winding and none joining another. The rule now: 1 mouth per 4.5 shore tiles
@@ -1629,9 +1823,10 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 - Tides do not turn the creeks: a marsh's creeks always run to the sea, though a real tidal creek runs both ways in a
   day. Making them reverse needs a clock the layout does not have, and the direction would then not be one value on a
   line.
-- No flow inside a lake, a pond or the sea: the sheet over open water has exactly zero flow, so a stream's current stops
-  at the shore and a river through a lake has no current in it. The reach of a line (half its width plus 1.5 m)
-  is what a shader sees of a stream's mouth, and a straight line's 4.5 m under the shore is in it.
+- No flow inside a pond or the sea, and none in a lake that has no outlet: the sheet over them has exactly zero flow,
+  so a stream's current stops at a pond's shore. A lake that carries water through has the field of `layout/lakes`
+  (see "Open water moves" in the decisions). A line's reach (half its width plus 1.5 m) is what a shader sees of a
+  stream's mouth, and a straight line's 4.5 m under the shore is in it.
 - Arranged maps never put two lines of one family side by side, so `--pick` cannot make a ditch that
   runs up to a canal or a stream that joins a ditch; write those by hand. A walk that is stuck in
   the corner of the spiral becomes two chains.

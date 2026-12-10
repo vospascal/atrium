@@ -427,10 +427,19 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // nodes (the big pick's crop field had a west fence that was a spike
     // through the doors, 12 m off the line, and is the straight line now; the
     // picture was looked at before and after).
+    // Then inland water was made to flow to the sea (`layout/flow`): the big pick has a sea,
+    // and one of its lines now runs to the end nearer the sea, which turns its chevrons round
+    // (the same length, the same drawing but for the signs of that one line; the other two
+    // maps have no sea and did not move).
+    // Then the bed of a river was made to run on through its mouth (`layout/height/bed.rs`): the
+    // big pick has a lake that meets its sea, and the depth there no longer falls to nothing
+    // on the border between them, so the depth tint and a depth contour of the water changed
+    // (the picture was looked at before and after: the pale band across the mouth is gone). It
+    // is 9 bytes longer; the two other maps have no sea and did not move.
     let drawn = [
         (0xedd9_5fac_8f69_762a, 134_273),
         (0x6e61_af18_d422_b5af, 141_410),
-        (0x2e96_a1e8_f2e8_9d5a, 510_413),
+        (0xae32_3cd3_b6f9_b5f7, 510_422),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);

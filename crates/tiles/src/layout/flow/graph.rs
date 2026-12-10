@@ -16,6 +16,14 @@
 //! on its shore (within `TOUCH` of a chain with open water on one side), or in a
 //! pond or on its outline; it is on the rim when it is within `TOUCH` of a rim
 //! edge of the map. A ring of water has no ends and is left out.
+//!
+//! The bodies of standing water are part of the graph too: every region of open
+//! water (a lake, the sea) and every pond. The nodes that lie in one body are
+//! joined to each other by crossings as long as the straight distance between them,
+//! except in the sea, where every node is an outlet and no way is needed. A lake
+//! that shares a shore with the sea is joined to it by a node of its own, the mouth:
+//! in the middle of the shared chain, in the lake and in the sea. A node at the sea
+//! is marked, and so is every node's distance to the sea as the crow flies.
 
 use crate::hex::Hex;
 use crate::kinds::{rules, Role, TileKind};
@@ -74,6 +82,115 @@ impl Around<'_> {
     }
 }
 
+/// What a body of standing water is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BodyKind {
+    Sea,
+    Lake,
+    Pond,
+}
+
+/// A region of open water or a pond: its kind, its rings and the box round them.
+struct Body<'a> {
+    kind: BodyKind,
+    rings: &'a [Vec<Point>],
+    low: Point,
+    high: Point,
+}
+
+impl Body<'_> {
+    /// Whether `point` is in the body or within `TOUCH` of its edge.
+    fn holds(&self, point: Point) -> bool {
+        if point.x < self.low.x - TOUCH
+            || point.x > self.high.x + TOUCH
+            || point.y < self.low.y - TOUCH
+            || point.y > self.high.y + TOUCH
+        {
+            return false;
+        }
+        point.inside(self.rings)
+            || self
+                .rings
+                .iter()
+                .any(|ring| point.distance_to_line(ring, true) <= TOUCH)
+    }
+
+    /// How far `point` is from the body, 0 inside it.
+    fn distance(&self, point: Point) -> f64 {
+        if point.inside(self.rings) {
+            return 0.0;
+        }
+        self.rings
+            .iter()
+            .map(|ring| point.distance_to_line(ring, true))
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+fn is_sea(ground: TileKind) -> bool {
+    matches!(rules(ground).role, Role::OpenWater(bed) if bed.sea)
+}
+
+/// The box round the rings.
+fn box_round(rings: &[Vec<Point>]) -> (Point, Point) {
+    let points = rings.iter().flatten();
+    (
+        Point::new(
+            points
+                .clone()
+                .map(|point| point.x)
+                .fold(f64::INFINITY, f64::min),
+            points
+                .clone()
+                .map(|point| point.y)
+                .fold(f64::INFINITY, f64::min),
+        ),
+        Point::new(
+            points
+                .clone()
+                .map(|point| point.x)
+                .fold(f64::NEG_INFINITY, f64::max),
+            points
+                .map(|point| point.y)
+                .fold(f64::NEG_INFINITY, f64::max),
+        ),
+    )
+}
+
+impl<'a> Around<'a> {
+    /// Every body of standing water: the regions of open water and the ponds.
+    fn bodies(&self) -> Vec<Body<'a>> {
+        let regions = self
+            .regions
+            .iter()
+            .filter(|region| is_open_water(region.ground))
+            .map(|region| {
+                let (low, high) = box_round(&region.rings);
+                Body {
+                    kind: if is_sea(region.ground) {
+                        BodyKind::Sea
+                    } else {
+                        BodyKind::Lake
+                    },
+                    rings: &region.rings,
+                    low,
+                    high,
+                }
+            });
+        let ponds = self.ponds.iter().map(|pond| {
+            let rings = std::slice::from_ref(&pond.outline);
+            let (low, high) = box_round(rings);
+            Body {
+                kind: BodyKind::Pond,
+                rings,
+                low,
+                high,
+            }
+        });
+        regions.chain(ponds).collect()
+    }
+}
+
 /// The node at `point`, made when there is none within `JOIN`.
 fn node_at(nodes: &mut Vec<Point>, point: Point) -> usize {
     if let Some(found) = nodes.iter().position(|node| node.distance(point) <= JOIN) {
@@ -126,9 +243,68 @@ pub(super) fn build(lines: &[Line], around: &Around) -> Network {
         }
     }
 
+    // The mouths: where a lake shares a shore with the sea. A node of their own, in the middle of
+    // the shared chain, which belongs to both. Added after the lines are cut, so that none is
+    // cut by one.
+    let bodies = around.bodies();
+    for chain in around.chains {
+        let (left, right) = chain.grounds;
+        if !(is_open_water(left) && is_open_water(right) && is_sea(left) != is_sea(right)) {
+            continue;
+        }
+        if let Some(middle) = chain.line.get(chain.line.len() / 2) {
+            node_at(&mut nodes, *middle);
+        }
+    }
+    // Which bodies each node is in.
+    let in_body: Vec<Vec<usize>> = nodes
+        .iter()
+        .map(|node| {
+            (0..bodies.len())
+                .filter(|body| bodies[*body].holds(*node))
+                .collect()
+        })
+        .collect();
+    let at_sea: Vec<bool> = in_body
+        .iter()
+        .map(|here| here.iter().any(|body| bodies[*body].kind == BodyKind::Sea))
+        .collect();
+    let mut crossings = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        if body.kind == BodyKind::Sea {
+            continue;
+        }
+        let members: Vec<usize> = (0..nodes.len())
+            .filter(|node| in_body[*node].contains(&index))
+            .collect();
+        for (position, from) in members.iter().enumerate() {
+            for to in &members[position + 1..] {
+                crossings.push(Segment {
+                    from: *from,
+                    to: *to,
+                    length: nodes[*from].distance(nodes[*to]),
+                });
+            }
+        }
+    }
+    let seas: Vec<&Body> = bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Sea)
+        .collect();
+    let sea_distance = nodes
+        .iter()
+        .map(|node| {
+            seas.iter()
+                .map(|sea| sea.distance(*node))
+                .fold(f64::INFINITY, f64::min)
+        })
+        .collect();
+
     Network {
         node_count: nodes.len(),
         segments,
+        crossings,
+        sea_distance,
         widths: lines
             .iter()
             .zip(&ends)
@@ -137,8 +313,10 @@ pub(super) fn build(lines: &[Line], around: &Around) -> Network {
         ends,
         at_standing_water: nodes
             .iter()
-            .map(|node| around.at_standing_water(*node))
+            .zip(&at_sea)
+            .map(|(node, at_sea)| *at_sea || around.at_standing_water(*node))
             .collect(),
         on_rim: nodes.iter().map(|node| around.on_rim(*node)).collect(),
+        at_sea,
     }
 }

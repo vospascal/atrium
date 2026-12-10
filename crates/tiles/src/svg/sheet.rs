@@ -30,7 +30,7 @@ pub(super) enum Wrap {
 }
 
 /// Shapes in drawing order and what wraps them.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Group {
     pub(super) wrap: Wrap,
     pub(super) shapes: Vec<Shape>,
@@ -68,6 +68,10 @@ impl Group {
 #[derive(Debug, Default)]
 pub(super) struct Sheet {
     pub(super) map: Vec<Group>,
+    /// Which of the groups of the map are things that stand over the water, in order: the
+    /// layers a consumer that paints its own water over the drawing draws again on top
+    /// (`Pieces::water`). The labels are over everything and are not listed.
+    pub(super) over: Vec<usize>,
     pub(super) labels: Option<Group>,
 }
 
@@ -77,6 +81,14 @@ impl Sheet {
         self.map.extend(layer);
     }
 
+    /// The same, for a layer that is a thing standing over the water.
+    pub(super) fn add_over(&mut self, layer: Option<Group>) {
+        if layer.is_some() {
+            self.over.push(self.map.len());
+        }
+        self.add(layer);
+    }
+
     /// Whether anything is clipped to the map, so that the document defines the clip.
     pub(super) fn uses_clip(&self) -> bool {
         self.map.iter().any(Group::uses_clip)
@@ -84,7 +96,7 @@ impl Sheet {
 }
 
 /// A shape, and where it lies.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Shape {
     Path(PathShape),
     Circle(Circle),
@@ -103,7 +115,7 @@ pub(super) enum Paint {
 }
 
 /// One `<path>`: its attributes and the parts of its data.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct PathShape {
     /// Everything after the data, as written (`fill="none" stroke=...`).
     pub(super) attributes: String,
@@ -209,7 +221,7 @@ impl Part {
 }
 
 /// A circle: where it is, how far it reaches, and what else the document says of it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Circle {
     pub(super) centre: Point,
     pub(super) radius: f64,
@@ -238,7 +250,7 @@ impl Circle {
 
 /// A thing put at a point (a text, a bar with a `translate`, a shadow): where,
 /// how far it reaches from there, and its element as written.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Placed {
     pub(super) at: Point,
     pub(super) reach: f64,

@@ -18,11 +18,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::heights::Heights;
 use crate::kinds::TileKind;
-use crate::layout::{Samples, Tree};
+use crate::layout::Layout;
 use crate::parallel::in_parallel;
 use crate::piece::Piece;
 use crate::point::Point;
 use crate::standing::StandingTree;
+use crate::water::Water;
 
 use super::cut::{line_in, polygon_in, Window};
 use super::format::{number, path_data};
@@ -53,13 +54,15 @@ struct Entry {
     heights: Heights,
     /// The trees whose foot is on the piece, in the layout's order.
     trees: Vec<StandingTree>,
+    /// The piece's water, or `None` for a piece with no water in it.
+    water: Option<Water>,
     fingerprint: u64,
 }
 
 impl Pieces {
     /// Every piece the drawing reaches into, in order (row, then column), with its
     /// fingerprint: two pieces with the same fingerprint are the same drawing over the
-    /// same heights with the same trees on it.
+    /// same heights with the same trees and the same water on it.
     /// Fingerprints are comparable within one run of the program only.
     pub fn fingerprints(&self) -> impl Iterator<Item = (Piece, u64)> + '_ {
         self.entries
@@ -88,6 +91,17 @@ impl Pieces {
             .map(|index| &self.entries[index].heights)
     }
 
+    /// The water of a piece, which a consumer paints its own water over the
+    /// drawing with, or `None` where the piece has no water: no shape of water
+    /// reaches into it. The piece's drawing (`svg`) shows the water as well and
+    /// does not change for it.
+    pub fn water(&self, piece: Piece) -> Option<&Water> {
+        self.entries
+            .binary_search_by_key(&piece, |entry| entry.piece)
+            .ok()
+            .and_then(|index| self.entries[index].water.as_ref())
+    }
+
     /// The trees that stand on a piece: those whose foot is on it, so every tree
     /// of the map is in one piece. A crown may reach over the side. None where
     /// the drawing has nothing. The piece's drawing does not show them.
@@ -98,19 +112,21 @@ impl Pieces {
     }
 }
 
-/// The sheet cut to pieces on every core. `rings` are the rings of the clip
-/// path (the map's outline) and `margin` is how far a shape may lie from a
-/// piece's square and still go into it. `samples` are the heights the drawing was
-/// made from and `trees` the trees of the layout, which the sheet leaves out.
+/// The sheet cut to pieces on every core, and `water_sheet`, the water of the
+/// same drawing alone, cut the same way. `rings` are the rings of the clip path
+/// (the map's outline) and `margin` is how far a shape may lie from a piece's
+/// square and still go into it. `layout` is what the drawing was made from: its
+/// samples are the heights, and its trees are left out of the sheet.
 pub(super) fn cut(
     sheet: &Sheet,
+    water_sheet: &Sheet,
     rings: &[Vec<Point>],
     margin: f64,
-    samples: &Samples,
-    trees: &[Tree],
+    layout: &Layout,
 ) -> Pieces {
+    let samples = &layout.relief().samples;
     let mut standing: BTreeMap<Piece, Vec<StandingTree>> = BTreeMap::new();
-    for tree in trees {
+    for tree in &layout.trees {
         let (crown, outline) = tree::colours(tree.class);
         standing
             .entry(Piece::at(tree.point.x, tree.point.y))
@@ -123,25 +139,37 @@ pub(super) fn cut(
             ));
     }
     let candidates = candidates(sheet, margin);
-    let written = in_parallel(&candidates, |piece| write(*piece, sheet, rings, margin));
+    // The water is made here too: reading its samples is the costly part of a piece's water.
+    let written = in_parallel(&candidates, |piece| {
+        let water_cut = write(*piece, water_sheet, rings, margin, false);
+        let cut = write(*piece, sheet, rings, margin, water_cut.is_some())?;
+        let water = water_cut
+            .zip(cut.over)
+            .map(|(water_cut, over)| Water::over(*piece, water_cut.svg, over, layout));
+        Some((cut.svg, water))
+    });
     let entries = candidates
         .iter()
         .zip(written)
-        .filter_map(|(piece, svg)| {
-            svg.map(|svg| {
+        .filter_map(|(piece, written)| {
+            written.map(|(svg, water)| {
                 let heights = Heights::over(*piece, samples);
                 let trees = standing.remove(piece).unwrap_or_default();
-                let fingerprint = trees
+                let with_trees = trees
                     .iter()
                     .fold(heights.mixed_into(fingerprint(&svg)), |hash, tree| {
                         tree.mixed_into(hash)
                     });
+                let fingerprint = water
+                    .as_ref()
+                    .map_or(with_trees, |water| water.mixed_into(with_trees));
                 Entry {
                     piece: *piece,
                     fingerprint,
                     svg,
                     heights,
                     trees,
+                    water,
                 }
             })
         })
@@ -220,8 +248,24 @@ fn reach_of(at: Point, reach: f64) -> (Point, Point) {
     )
 }
 
+/// What was written of a piece: its SVG and, when asked for, the SVG of what the
+/// sheet draws over the water (`Sheet::over`, and the labels).
+struct Cut {
+    svg: String,
+    over: Option<String>,
+}
+
 /// The SVG of `piece`, or `None` when no shape reaches into its grown square.
-fn write(piece: Piece, sheet: &Sheet, rings: &[Vec<Point>], margin: f64) -> Option<String> {
+/// With `with_over` the groups the sheet marks as standing over the water are
+/// also made into a document of their own, from the text already written for
+/// the piece, so that nothing is cut twice.
+fn write(
+    piece: Piece,
+    sheet: &Sheet,
+    rings: &[Vec<Point>],
+    margin: f64,
+    with_over: bool,
+) -> Option<Cut> {
     let (east, north) = piece.corner();
     // The square and the square grown, in the frame of the map (north up).
     let square = Window::new(
@@ -229,30 +273,57 @@ fn write(piece: Piece, sheet: &Sheet, rings: &[Vec<Point>], margin: f64) -> Opti
         Point::new(east + Piece::SIDE, north),
     );
     let grown = square.grown(margin);
-    let mut written = Written::default();
-    let mut map = String::new();
-    for group in &sheet.map {
-        map.push_str(&group_in(group, &grown, &mut written));
+    let (mut written, mut over_written) = (Written::default(), Written::default());
+    let (mut map, mut over_map) = (String::new(), String::new());
+    for (index, group) in sheet.map.iter().enumerate() {
+        let mut own = Written::default();
+        let text = group_in(group, &grown, &mut own);
+        written.merge(&own);
+        if with_over && sheet.over.contains(&index) {
+            over_map.push_str(&text);
+            over_written.merge(&own);
+        }
+        map.push_str(&text);
     }
+    let mut own = Written::default();
     let labels = sheet
         .labels
         .as_ref()
-        .map(|group| group_in(group, &grown.flipped(), &mut written))
+        .map(|group| group_in(group, &grown.flipped(), &mut own))
         .unwrap_or_default();
+    written.merge(&own);
+    over_written.merge(&own);
     if map.is_empty() && labels.is_empty() {
         return None;
     }
+    let document =
+        |written: &Written, map: &str| document(piece, &grown, rings, written, map, &labels);
+    Some(Cut {
+        svg: document(&written, &map),
+        over: with_over.then(|| document(&over_written, &over_map)),
+    })
+}
 
+/// A piece's document: its definitions, the group of the map and the labels.
+fn document(
+    piece: Piece,
+    grown: &Window,
+    rings: &[Vec<Point>],
+    written: &Written,
+    map: &str,
+    labels: &str,
+) -> String {
+    let (east, north) = piece.corner();
     let kinds: Vec<TileKind> = TileKind::ALL
         .into_iter()
         .filter(|kind| written.patterns.contains(kind))
         .collect();
     let mut others = String::new();
     if written.softened {
-        others.push_str(&definition_over(&grown));
+        others.push_str(&definition_over(grown));
     }
     if written.clipped {
-        others.push_str(&clip_definition(&rings_in(rings, &grown)));
+        others.push_str(&clip_definition(&rings_in(rings, grown)));
     }
     let mut svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" width=\"{}\" height=\"{}\">\n",
@@ -266,12 +337,12 @@ fn write(piece: Piece, sheet: &Sheet, rings: &[Vec<Point>], margin: f64) -> Opti
     svg.push_str(&defs(&kinds, View::Top, &others));
     if !map.is_empty() {
         svg.push_str("<g transform=\"scale(1,-1)\">\n");
-        svg.push_str(&map);
+        svg.push_str(map);
         svg.push_str("</g>\n");
     }
-    svg.push_str(&labels);
+    svg.push_str(labels);
     svg.push_str("</svg>\n");
-    Some(svg)
+    svg
 }
 
 /// What a piece turned out to need besides its shapes.
@@ -283,6 +354,15 @@ struct Written {
     softened: bool,
     /// Whether anything is clipped to the map.
     clipped: bool,
+}
+
+impl Written {
+    /// Adds what `other` needed.
+    fn merge(&mut self, other: &Written) {
+        self.patterns.extend(&other.patterns);
+        self.softened |= other.softened;
+        self.clipped |= other.clipped;
+    }
 }
 
 /// The group's shapes that reach into `grown`, in a group of their own, or
@@ -470,7 +550,10 @@ mod tests {
                 .fold(heights.mixed_into(fingerprint(svg)), |hash, tree| {
                     tree.mixed_into(hash)
                 });
-            assert_eq!(*print, with_trees);
+            let with_water = pieces
+                .water(*piece)
+                .map_or(with_trees, |water| water.mixed_into(with_trees));
+            assert_eq!(*print, with_water);
             seen.insert(*print);
             let (east, north) = piece.corner();
             assert!(
@@ -674,13 +757,7 @@ mod tests {
         let (_, layout) = start();
         let (sheet, rings) = sheet_of(layout);
         let margin = margin();
-        let pieces = cut(
-            &sheet,
-            &rings,
-            margin,
-            &layout.relief().samples,
-            &layout.trees,
-        );
+        let pieces = cut(&sheet, &Sheet::default(), &rings, margin, layout);
         let (mut circles, mut placed, mut parts, mut vertices) = (0, 0, 0, 0);
         for piece in candidates(&sheet, margin) {
             let (east, north) = piece.corner();

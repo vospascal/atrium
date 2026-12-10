@@ -9,6 +9,7 @@ use super::lattice::{Lattice, DIVISIONS, TRIANGLES_PER_HEX};
 use super::*;
 use crate::api::TileMap;
 use crate::fixtures;
+use crate::flow;
 use crate::hex::{Hex, RADIUS};
 use crate::kinds::{rules, TileKind};
 use crate::layout::{CrossingKind, PATH_WIDTH};
@@ -716,6 +717,14 @@ fn stream_of(layout: &Layout) -> &crate::layout::Line {
         .expect("a stream")
 }
 
+/// How fast a river comes onto a map through a lake, in metres per second.
+fn lake_river_speed() -> f64 {
+    match rules(TileKind::Lake).role {
+        crate::kinds::Role::OpenWater(bed) => bed.inflow_speed,
+        _ => unreachable!("a lake is open water"),
+    }
+}
+
 fn flow_length(flow: [f64; 2]) -> f64 {
     flow[0].hypot(flow[1])
 }
@@ -731,7 +740,7 @@ fn a_vertex_on_the_middle_of_a_stream_has_the_streams_speed_and_points_downstrea
             crate::layout::Flow::Backward => stream.points[0] - *stream.points.last().unwrap(),
         };
         for point in &stream.points[..stream.points.len() - 1] {
-            let flow = flow::flow_at(&layout.lines, *point);
+            let flow = flow::flow_at(&layout.lines, &layout.surface, &layout.lakes, *point);
             assert!(
                 (flow_length(flow) - speed).abs() < 1e-6,
                 "seed {seed}: {flow:?}"
@@ -753,7 +762,14 @@ fn the_flow_across_a_channel_is_fastest_in_the_middle_half_as_fast_at_the_bank_a
     let along = (last - first) * (1.0 / first.distance(last));
     let aside = Point::new(-along.y, along.x);
     let middle = ditch.points[ditch.points.len() / 2];
-    let measured = |across: f64| flow_length(flow::flow_at(&layout.lines, middle + aside * across));
+    let measured = |across: f64| {
+        flow_length(flow::flow_at(
+            &layout.lines,
+            &layout.surface,
+            &layout.lakes,
+            middle + aside * across,
+        ))
+    };
     assert!((measured(0.0) - speed).abs() < 1e-9);
     assert!((measured(half) - speed * 0.5).abs() < 1e-9);
     assert!((measured(half * 0.5) - speed * (1.0 - 0.5 * 0.25)).abs() < 1e-9);
@@ -769,8 +785,8 @@ fn the_flow_across_a_channel_is_fastest_in_the_middle_half_as_fast_at_the_bank_a
 }
 
 #[test]
-fn the_middle_of_a_lake_has_exactly_no_flow_and_no_water_vertex_is_faster_than_the_fastest_channel()
-{
+fn the_middle_of_a_lake_that_stands_still_has_exactly_no_flow_and_no_vertex_is_faster_than_its_water_can_be(
+) {
     let fastest = [
         TileKind::Stream,
         TileKind::Ditch,
@@ -812,8 +828,12 @@ fn the_middle_of_a_lake_has_exactly_no_flow_and_no_water_vertex_is_faster_than_t
         .unwrap();
     assert_eq!(vertices.flows[middle], [0.0, 0.0]);
     assert!(vertices.flows.iter().any(|flow| flow_length(*flow) > 0.0));
+    // The water of a lake is squeezed by narrows: ideal flow through a place a third as wide
+    // runs three times as fast, and no more than that is let by here.
+    let fastest_lake = 3.0 * lake_river_speed();
     let (mut flowing, mut still) = (0, 0);
     for seed in 4..=4 {
+        let layout = fixtures::laid_out_by("every kind", seed, || every_kind(seed));
         let model = every_kind_model(seed);
         for set in &model.vertex_sets {
             // Only the water has flows.
@@ -822,11 +842,21 @@ fn the_middle_of_a_lake_has_exactly_no_flow_and_no_water_vertex_is_faster_than_t
         let Some(sheet) = part(model, "water") else {
             continue;
         };
-        for flow in &model.vertex_sets[sheet.vertices].flows {
+        let vertices = &model.vertex_sets[sheet.vertices];
+        for (position, flow) in vertices.positions.iter().zip(&vertices.flows) {
             assert!(flow[0].is_finite() && flow[1].is_finite(), "seed {seed}");
+            let point = Point::new(position[0], position[1]);
+            let in_open_water = matches!(
+                layout
+                    .surface
+                    .ground(point)
+                    .map(|ground| rules(ground).role),
+                Some(crate::kinds::Role::OpenWater(_))
+            );
+            let limit = if in_open_water { fastest_lake } else { fastest };
             assert!(
-                flow_length(*flow) <= fastest + 1e-12,
-                "seed {seed}: {flow:?}"
+                flow_length(*flow) <= limit + 1e-12,
+                "seed {seed}: {flow:?} at {point:?}"
             );
             if flow_length(*flow) > 0.0 {
                 flowing += 1;
@@ -836,6 +866,34 @@ fn the_middle_of_a_lake_has_exactly_no_flow_and_no_water_vertex_is_faster_than_t
         }
     }
     assert!(flowing > 0 && still > 0, "{flowing} flowing, {still} still");
+}
+
+/// A lake from rim to rim: a river across the map.
+const RIVER_ACROSS: &str =
+    "pa pa pa pa pa pa pa pa\n la la la la la la la la\npa pa pa pa pa pa pa pa\n";
+
+#[test]
+fn the_water_of_a_lake_that_carries_a_river_moves_in_the_model_as_the_lakes_field_says() {
+    let layout = layout_of(RIVER_ACROSS, 3);
+    let model = fixtures::modelled(RIVER_ACROSS, 3);
+    let sheet = part(model, "water").expect("water");
+    let vertices = &model.vertex_sets[sheet.vertices];
+    let (mut moving, mut in_the_lake) = (0, 0);
+    for (position, flow) in vertices.positions.iter().zip(&vertices.flows) {
+        let point = Point::new(position[0], position[1]);
+        if layout.surface.ground(point) != Some(TileKind::Lake) {
+            continue;
+        }
+        in_the_lake += 1;
+        // One source: the field the water of a piece is read from.
+        assert_eq!(*flow, layout.lakes.velocity(point), "{point:?}");
+        moving += usize::from(flow_length(*flow) > 0.0);
+    }
+    assert!(in_the_lake > 50, "{in_the_lake}");
+    assert!(
+        moving * 2 > in_the_lake,
+        "{moving} of {in_the_lake} vertices move"
+    );
 }
 
 #[test]
@@ -854,6 +912,17 @@ fn where_two_lines_are_in_reach_the_nearer_centre_line_gives_the_flow() {
     let mut checked = 0;
     for (position, flow) in vertices.positions.iter().zip(&vertices.flows) {
         let point = Point::new(position[0], position[1]);
+        if matches!(
+            layout
+                .surface
+                .ground(point)
+                .map(|ground| rules(ground).role),
+            Some(crate::kinds::Role::OpenWater(_))
+        ) {
+            // Open water is no line's: it has the flow of its lake, and no lake here runs.
+            assert_eq!(*flow, layout.lakes.velocity(point));
+            continue;
+        }
         let nearest = water
             .iter()
             .map(|line| (line, point.distance_to_line(&line.points, line.closed)))

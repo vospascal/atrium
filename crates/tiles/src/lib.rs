@@ -17,6 +17,7 @@ mod arrange;
 mod edit;
 #[cfg(test)]
 mod fixtures;
+mod flow;
 mod glb;
 mod heights;
 mod hex;
@@ -34,6 +35,7 @@ mod share;
 mod standing;
 mod start;
 mod svg;
+mod water;
 
 pub use api::{PatchSize, Picks, TileMap};
 pub use heights::Heights;
@@ -45,6 +47,7 @@ pub use place::Place;
 pub use standing::StandingTree;
 pub use start::Start;
 pub use svg::{Pieces, View};
+pub use water::{Water, WaterKind};
 
 use std::fmt;
 

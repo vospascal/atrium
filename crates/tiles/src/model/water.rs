@@ -7,10 +7,10 @@
 //! the sea, ponds, streams, ditches, canals and creeks all come out of this
 //! one rule with no outline to triangulate.
 
+use crate::flow::flow_at;
 use crate::kinds::{rules, TileKind};
-use crate::layout::Line;
+use crate::layout::Layout;
 
-use super::flow::flow_at;
 use super::lattice::Lattice;
 use super::materials::Materials;
 use super::parts::{Material, Part, Vertices};
@@ -42,12 +42,12 @@ fn sheet_triangles(lattice: &Lattice, below: &[bool]) -> Vec<[u32; 3]> {
 }
 
 /// The sheet, as a part over a vertex set of its own, or `None` when nothing
-/// is under the water. `ground` is the lattice's vertices on the surface and
-/// `lines` the layout's, which say which way the water runs.
+/// is under the water. `ground` is the lattice's vertices on the surface; `layout` says which
+/// way the water runs, by its lines and its lakes.
 pub(super) fn sheet(
     lattice: &Lattice,
     ground: &Vertices,
-    lines: &[Line],
+    layout: &Layout,
     materials: &mut Materials,
     set: usize,
 ) -> Option<(Part, Vertices)> {
@@ -74,7 +74,12 @@ pub(super) fn sheet(
         vertices.positions.push([point.x, point.y, SHEET]);
         vertices.normals.push([0.0, 0.0, 1.0]);
         vertices.uvs.push([point.x, point.y]);
-        vertices.flows.push(flow_at(lines, point));
+        vertices.flows.push(flow_at(
+            &layout.lines,
+            &layout.surface,
+            &layout.lakes,
+            point,
+        ));
     }
     let indices = triangles
         .iter()

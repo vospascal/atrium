@@ -4,20 +4,23 @@
 //!
 //! One rule for the whole network, not a list of cases (`direction`): the water
 //! lines are a graph (`graph`), and every line flows towards its end that is
-//! nearer to an outlet along the network, in metres. The outlets are where the
-//! network meets standing water (open water, a pond): every node at it. A network
-//! that touches none has exactly one outlet: a rim end of its widest kind of line
-//! (the next widest if no line of the widest kind ends on the rim), picked from
-//! the seed when there are several, and failing any rim end, one of its free ends
-//! picked from the seed. Standing water is where water really ends; the rim is only
-//! where the map stops, so only one rim end, the main channel's, may stand in for
-//! it. So a stream runs into the lake it reaches, a ditch into the canal that
-//! leads to the lake, the creeks of a marsh to the sea, a narrow line into the
-//! wide one it joins, and a channel across the whole map runs one way. A line's
-//! points are never reordered: the direction is a field of the line (`Flow`).
+//! nearer to an outlet along the network, in metres. The graph holds the bodies of
+//! standing water as well as the lines: a lake joined to the sea at a mouth is part of
+//! the sea's network, and the lakes and ponds a line runs into are passed through,
+//! crossing one costs the straight distance. Where the network reaches the sea the sea
+//! is the only outlet: inland water runs to it. Where it does not, the outlets are what they
+//! were: the network's standing water, else one rim end of its widest kind of line, else one
+//! free end, picked from the seed, except that on a map with a sea the candidate nearest it as
+//! the crow flies is taken. A map with no sea has the rule it always had. So a stream runs
+//! into the lake it reaches, and the lake's river on to the sea, a ditch into the canal that
+//! leads there, the creeks of a marsh to the sea, a narrow line into the wide one it joins, and
+//! a channel across the whole map runs one way. A line's points are never reordered: the
+//! direction is a field of the line (`Flow`).
 
 mod direction;
 mod graph;
+#[cfg(test)]
+mod sea_tests;
 #[cfg(test)]
 mod tests;
 

@@ -811,10 +811,24 @@ fn the_nearest_chain_of_a_ground_is_found_as_a_brute_force_search_finds_it() {
             let Some(ground) = layout.surface.ground(point) else {
                 continue;
             };
+            // Open water on a map with a mouth is as far from land as the bed is: the border
+            // between a lake and the sea is the edge of neither.
+            let open = |ground: TileKind| matches!(rules(ground).role, Role::OpenWater(_));
+            let has_mouth = layout
+                .chains
+                .iter()
+                .any(|chain| open(chain.grounds.0) && open(chain.grounds.1));
+            let from_land = has_mouth && open(ground);
             let brute = layout
                 .chains
                 .iter()
-                .filter(|chain| chain.grounds.0 == ground || chain.grounds.1 == ground)
+                .filter(|chain| {
+                    if from_land {
+                        open(chain.grounds.0) != open(chain.grounds.1)
+                    } else {
+                        chain.grounds.0 == ground || chain.grounds.1 == ground
+                    }
+                })
                 .map(|chain| point.distance_to_line(&chain.line, chain.closed))
                 .fold(crate::layout::DEPTH_CAP, f64::min);
             assert!(

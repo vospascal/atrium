@@ -2,13 +2,22 @@
 //! graph of nodes and segments and no geometry, so what it does is testable
 //! without a map.
 //!
-//! One rule for the whole network. The *outlets* of a connected network are all
-//! its nodes at standing water; if it touches none, exactly ONE node: a rim end
-//! of its widest kind of line (the next widest if no line of the widest kind
-//! ends on the rim), picked from the seed when there are several; and if it has
-//! no rim end at all, one of its free ends, picked from the seed. Every line
-//! flows towards the end of it that is nearer to an outlet, measured along the
-//! network in metres, and a tie is broken from the seed.
+//! One rule for the whole network. The *outlets* of a connected network:
+//!
+//! - if it reaches the sea, the sea and nothing else: every node at it. The lakes
+//!   and ponds on the way are passed through (a crossing costs the straight
+//!   distance between the two places in the body, `Network::crossings`) and are
+//!   not ends;
+//! - if not, every node at standing water (a lake, a pond), if it touches any;
+//! - if not, exactly ONE node: a rim end of its widest kind of line (the next
+//!   widest if no line of the widest kind ends on the rim), and if it has no rim
+//!   end at all, one of its free ends. The seed picks when there are several
+//!   candidates, except that on a map with a sea the candidate nearest the sea
+//!   as the crow flies is taken, so that the water at least runs the sea's way.
+//!
+//! Every line flows towards the end of it that is nearer to an outlet, measured
+//! along the network in metres, and a tie is broken from the seed. A map with no
+//! sea has no sea node and no distance to it, and gets the rule it always had.
 //!
 //! Why one rim end and the widest line's: standing water is where water really
 //! ends, so every node at it may stand in for it; the rim of the map is only
@@ -47,8 +56,31 @@ pub(super) struct Network {
     pub(super) widths: Vec<f64>,
     /// For each node: whether it is at standing water, a lake, the sea or a pond.
     pub(super) at_standing_water: Vec<bool>,
+    /// For each node: whether it is at the sea. Always a node at standing water as well.
+    pub(super) at_sea: Vec<bool>,
     /// For each node: whether it is on the rim of the map.
     pub(super) on_rim: Vec<bool>,
+    /// Ways through a body of standing water that no line runs along: between two
+    /// places in a lake or a pond, as long as the straight distance. Water is carried
+    /// along them but no line is turned by them.
+    pub(super) crossings: Vec<Segment>,
+    /// For each node: how far it is from the sea as the crow flies, in metres,
+    /// or infinity when the map has no sea.
+    pub(super) sea_distance: Vec<f64>,
+}
+
+impl Network {
+    /// Every way water can go between two nodes: the lines' segments and the crossings.
+    fn ways(&self) -> impl Iterator<Item = &Segment> {
+        self.segments.iter().chain(&self.crossings)
+    }
+
+    /// Whether the map has a sea.
+    fn has_sea(&self) -> bool {
+        self.sea_distance
+            .iter()
+            .any(|distance| distance.is_finite())
+    }
 }
 
 /// The way each line flows, `None` for the lines that are not in the graph.
@@ -84,7 +116,7 @@ fn outlets(network: &Network, seed: u64) -> Vec<bool> {
     let mut group: Vec<usize> = (0..network.node_count).collect();
     loop {
         let mut changed = false;
-        for segment in &network.segments {
+        for segment in network.ways() {
             let smaller = group[segment.from].min(group[segment.to]);
             for node in [segment.from, segment.to] {
                 if group[node] != smaller {
@@ -109,12 +141,17 @@ fn outlets(network: &Network, seed: u64) -> Vec<bool> {
         let members: Vec<usize> = (0..network.node_count)
             .filter(|node| group[*node] == root)
             .collect();
-        let standing: Vec<usize> = members
-            .iter()
-            .copied()
-            .filter(|node| network.at_standing_water[*node])
-            .collect();
-        let chosen: Vec<usize> = if !standing.is_empty() {
+        let at = |flags: &[bool]| -> Vec<usize> {
+            members
+                .iter()
+                .copied()
+                .filter(|node| flags[*node])
+                .collect()
+        };
+        let (sea, standing) = (at(&network.at_sea), at(&network.at_standing_water));
+        let chosen: Vec<usize> = if !sea.is_empty() {
+            sea
+        } else if !standing.is_empty() {
             standing
         } else if let Some(rim_end) = rim_end(network, &members, seed ^ root as u64) {
             vec![rim_end]
@@ -133,12 +170,9 @@ fn outlets(network: &Network, seed: u64) -> Vec<bool> {
                     .filter(|node| reached[*node] > 0)
                     .collect();
             }
-            if ends.is_empty() {
-                Vec::new()
-            } else {
-                let pick = cell_hash(seed, root as i64, 0, SALT_OUTLET) % ends.len() as u64;
-                vec![ends[pick as usize]]
-            }
+            pick(network, &ends, cell_hash(seed, root as i64, 0, SALT_OUTLET))
+                .into_iter()
+                .collect()
         };
         for node in chosen {
             outlet[node] = true;
@@ -180,11 +214,34 @@ fn rim_end(network: &Network, members: &[usize], seed: u64) -> Option<usize> {
     widths.sort_by(|one, other| other.total_cmp(one));
     widths.dedup();
     widths.into_iter().find_map(|width| {
-        let candidates = rim_ends(width);
-        (!candidates.is_empty()).then(|| {
-            candidates[(cell_hash(seed, 0, 0, SALT_OUTLET) % candidates.len() as u64) as usize]
-        })
+        pick(
+            network,
+            &rim_ends(width),
+            cell_hash(seed, 0, 0, SALT_OUTLET),
+        )
     })
+}
+
+/// The one of `candidates` that stands for the outlet: the nearest the sea as the
+/// crow flies when the map has a sea (the seed breaks a tie), and with none the
+/// one the hash `chosen` picks. `None` for no candidate.
+fn pick(network: &Network, candidates: &[usize], chosen: u64) -> Option<usize> {
+    if candidates.is_empty() {
+        return None;
+    }
+    if network.has_sea() {
+        let nearest = candidates
+            .iter()
+            .map(|node| network.sea_distance[*node])
+            .fold(f64::INFINITY, f64::min);
+        let nearest_ones: Vec<usize> = candidates
+            .iter()
+            .copied()
+            .filter(|node| network.sea_distance[*node] <= nearest + TIE)
+            .collect();
+        return Some(nearest_ones[(chosen % nearest_ones.len() as u64) as usize]);
+    }
+    Some(candidates[(chosen % candidates.len() as u64) as usize])
 }
 
 /// For each node its distance along the network to the nearest outlet, in metres.
@@ -196,7 +253,7 @@ fn distances(network: &Network, outlets: &[bool]) -> Vec<f64> {
     // Relaxed until nothing gets nearer: a network is a few hundred nodes at the most.
     loop {
         let mut changed = false;
-        for segment in &network.segments {
+        for segment in network.ways() {
             for (from, to) in [(segment.from, segment.to), (segment.to, segment.from)] {
                 let through = distance[from] + segment.length;
                 if through < distance[to] {
@@ -239,7 +296,10 @@ mod tests {
                 .collect(),
             widths: vec![1.0; lines.len()],
             at_standing_water: mark(standing),
+            at_sea: vec![false; node_count],
             on_rim: mark(rim),
+            crossings: Vec::new(),
+            sea_distance: vec![f64::INFINITY; node_count],
         }
     }
 
@@ -380,5 +440,201 @@ mod tests {
         graph.ends.insert(0, None);
 
         assert_eq!(decide(&graph, 1), [None, Some(Flow::Forward)]);
+    }
+
+    /// `graph` with the sea at `sea` (nodes that are at standing water too), a lake or a pond
+    /// body joined through `crossings` (from, to, metres), and how far every node is from the sea
+    /// as the crow flies.
+    fn with_sea(
+        mut graph: Network,
+        sea: &[usize],
+        crossings: &[(usize, usize, f64)],
+        crow: &[f64],
+    ) -> Network {
+        for node in sea {
+            graph.at_sea[*node] = true;
+            graph.at_standing_water[*node] = true;
+        }
+        graph.crossings = crossings
+            .iter()
+            .map(|(from, to, length)| Segment {
+                from: *from,
+                to: *to,
+                length: *length,
+            })
+            .collect();
+        graph.sea_distance = crow.to_vec();
+        graph
+    }
+
+    #[test]
+    fn a_ditch_between_a_pond_and_a_canal_that_goes_to_the_sea_flows_to_the_canal() {
+        // The canal 0(sea) -100- 1 -100- 2 (rim); the ditch 1 -40- 3(pond). Without the sea the pond is
+        // an outlet and the ditch runs into it; with it the sea is the only one.
+        let lines = [(1, 0, 100.0), (2, 1, 100.0), (1, 3, 40.0)];
+        let dry = network(&lines, &[3], &[2]);
+        for seed in 0..20 {
+            assert_eq!(decide(&dry, seed)[2], Some(Flow::Forward), "{seed}");
+            let wet = with_sea(
+                network(&lines, &[3], &[2]),
+                &[0],
+                &[],
+                &[0.0, 80.0, 180.0, 90.0],
+            );
+            assert_eq!(
+                decide(&wet, seed),
+                [
+                    Some(Flow::Forward),
+                    Some(Flow::Forward),
+                    Some(Flow::Backward)
+                ],
+                "{seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stream_between_a_closed_lake_and_the_sea_flows_to_the_sea_through_the_lake_on_the_way() {
+        // A creek 3 -20- 1 runs into a lake whose shore has the nodes 1 and 2, 30 m apart across the
+        // water; the stream 2 -60- 0 leaves it for the sea at 0. Both ends of the stream are at
+        // standing water, so with no sea it is a tie, and the seed picks.
+        let lines = [(3, 1, 20.0), (2, 0, 60.0)];
+        let dry = network(&lines, &[0, 1, 2], &[]);
+        let directions: Vec<Option<Flow>> = (0..40).map(|seed| decide(&dry, seed)[1]).collect();
+        assert!(
+            directions.contains(&Some(Flow::Forward)) && directions.contains(&Some(Flow::Backward))
+        );
+        for seed in 0..40 {
+            let wet = with_sea(
+                network(&lines, &[1, 2], &[]),
+                &[0],
+                &[(1, 2, 30.0)],
+                &[0.0, 90.0, 60.0, 120.0],
+            );
+            // The creek runs into the lake, and the stream out of it to the sea.
+            assert_eq!(
+                decide(&wet, seed),
+                [Some(Flow::Forward), Some(Flow::Forward)],
+                "{seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn crossing_a_lake_costs_the_straight_distance_so_a_long_way_round_is_not_taken_through_it() {
+        // Two ways from node 1 to the sea at 0: a canal 1 -500- 0, and across the lake 1 =40= 2 and
+        // down the stream 2 -100- 0, 140 m in all. The ditch 3 -10- 1 joins at 1 and runs into the
+        // lake's node, and the canal, with its end 1 at 140 m and its end 0 at the sea, runs to the sea.
+        let lines = [(1, 0, 500.0), (2, 0, 100.0), (3, 1, 10.0)];
+        let wet = with_sea(
+            network(&lines, &[1, 2], &[]),
+            &[0],
+            &[(1, 2, 40.0)],
+            &[0.0, 300.0, 100.0, 300.0],
+        );
+        let flows = decide(&wet, 3);
+        assert_eq!(flows[2], Some(Flow::Forward));
+        assert_eq!(flows[0], Some(Flow::Forward));
+        assert_eq!(flows[1], Some(Flow::Forward));
+    }
+
+    #[test]
+    fn a_network_with_no_sea_on_a_map_with_one_runs_to_the_rim_end_nearest_the_sea() {
+        // A canal 0 -100- 1 -100- 2 with both ends on the rim, in a network that reaches no sea; the sea
+        // is in another network (3 -50- 4, 4 at the sea). End 2 is the nearer to it as the crow flies.
+        let lines = [(0, 1, 100.0), (1, 2, 100.0), (3, 4, 50.0)];
+        let crow = [900.0, 500.0, 120.0, 40.0, 0.0];
+        for seed in 0..40 {
+            let graph = with_sea(network(&lines, &[], &[0, 2]), &[4], &[], &crow);
+            let flows = decide(&graph, seed);
+            assert_eq!(
+                flows[..2],
+                [Some(Flow::Forward), Some(Flow::Forward)],
+                "{seed}"
+            );
+            assert_eq!(flows[2], Some(Flow::Forward), "{seed}");
+        }
+        // With the crow's distances equal it is the seed's pick again, both ways occur.
+        let tied = [500.0, 500.0, 500.0, 40.0, 0.0];
+        let forward = (0..40)
+            .filter(|seed| {
+                decide(
+                    &with_sea(network(&lines, &[], &[0, 2]), &[4], &[], &tied),
+                    *seed,
+                )[0] == Some(Flow::Forward)
+            })
+            .count();
+        assert!(forward > 0 && forward < 40, "{forward}");
+    }
+
+    #[test]
+    fn with_no_rim_end_the_free_end_nearest_the_sea_is_the_outlet() {
+        // A ditch 0 -100- 1 -100- 2 touching no rim, standing water or sea, on a map with a sea.
+        let lines = [(0, 1, 100.0), (1, 2, 100.0), (3, 4, 50.0)];
+        let crow = [700.0, 400.0, 150.0, 40.0, 0.0];
+        for seed in 0..40 {
+            let graph = with_sea(network(&lines, &[], &[]), &[4], &[], &crow);
+            assert_eq!(
+                decide(&graph, seed)[..2],
+                [Some(Flow::Forward), Some(Flow::Forward)],
+                "{seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_network_with_no_sea_that_touches_a_pond_runs_into_it_whatever_the_sea_is_like() {
+        // The ditch 0 -100- 1 -100- 2 ends in a pond at 2; its end 0 is on the rim and is the nearer to
+        // the sea; the pond is its outlet all the same.
+        let lines = [(0, 1, 100.0), (1, 2, 100.0), (3, 4, 50.0)];
+        let crow = [10.0, 400.0, 900.0, 40.0, 0.0];
+        for seed in 0..20 {
+            let graph = with_sea(network(&lines, &[2], &[0]), &[4], &[], &crow);
+            assert_eq!(
+                decide(&graph, seed)[..2],
+                [Some(Flow::Forward), Some(Flow::Forward)],
+                "{seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_map_with_no_sea_gets_the_rule_it_always_had_with_or_without_the_lakes_crossings() {
+        // The same graph with lake crossings added and no sea: every answer the same.
+        let lines = [(0, 1, 100.0), (1, 2, 100.0), (1, 3, 40.0), (4, 3, 60.0)];
+        let plain = network(&lines, &[2, 4], &[0]);
+        let mut crossed = network(&lines, &[2, 4], &[0]);
+        crossed.crossings = vec![Segment {
+            from: 2,
+            to: 4,
+            length: 50.0,
+        }];
+        for seed in 0..20 {
+            assert_eq!(decide(&plain, seed), decide(&crossed, seed), "{seed}");
+        }
+    }
+
+    #[test]
+    fn the_sea_is_the_only_outlet_of_a_network_that_reaches_it_the_lakes_on_the_way_are_not() {
+        // Two lakes in a row, 1 and 2 in the first, 3 and 4 in the second, joined by a canal 2 -50- 3;
+        // the second lake has the sea at 5 by a canal 4 -30- 5; a ditch 0 -20- 1 feeds the first.
+        let lines = [(0, 1, 20.0), (2, 3, 50.0), (4, 5, 30.0)];
+        let graph = with_sea(
+            network(&lines, &[1, 2, 3, 4], &[]),
+            &[5],
+            &[(1, 2, 25.0), (3, 4, 25.0)],
+            &[200.0, 180.0, 150.0, 100.0, 60.0, 0.0],
+        );
+        for seed in 0..20 {
+            assert_eq!(
+                decide(&graph, seed),
+                [
+                    Some(Flow::Forward),
+                    Some(Flow::Forward),
+                    Some(Flow::Forward)
+                ],
+                "{seed}"
+            );
+        }
     }
 }

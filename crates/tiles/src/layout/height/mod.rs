@@ -78,6 +78,11 @@ struct ChainField {
     borders_water: Vec<bool>,
     /// Whether each chain has the sea on one side of it: a shore with dunes.
     borders_the_sea: Vec<bool>,
+    /// Whether each chain has open water on both sides of it: where a lake meets the sea, a mouth.
+    /// It is no shore: no land is across it.
+    between_open_water: Vec<bool>,
+    /// The two beds a mouth joins, when the map has a mouth.
+    mouth: Option<bed::Mouth>,
 }
 
 impl ChainField {
@@ -87,6 +92,12 @@ impl ChainField {
 
     fn borders_sea(&self, chain: usize) -> bool {
         self.borders_the_sea[chain]
+    }
+
+    /// Whether `chain` is a shore of open water that land lies across: it borders open water on one
+    /// side only.
+    fn is_land_shore(&self, chain: usize) -> bool {
+        self.borders_water[chain] && !self.between_open_water[chain]
     }
 
     fn separates(&self, chain: usize, ground: TileKind) -> bool {
@@ -160,6 +171,13 @@ impl Surface {
             .flatten()
             .map(|bank| bank.flat + bank.rise * bank.slope_run)
             .fold(0.0, f64::max);
+        let between_open_water: Vec<bool> = chains
+            .iter()
+            .map(|chain| {
+                let open = |ground: TileKind| matches!(rules(ground).role, Role::OpenWater(_));
+                open(chain.grounds.0) && open(chain.grounds.1)
+            })
+            .collect();
         let chain_field = ChainField {
             index: SegmentIndex::new(bounds, chain_segments),
             grounds: chains.iter().map(|chain| chain.grounds).collect(),
@@ -181,6 +199,10 @@ impl Surface {
                     sea(chain.grounds.0) || sea(chain.grounds.1)
                 })
                 .collect(),
+            mouth: between_open_water
+                .contains(&true)
+                .then(bed::Mouth::of_the_kinds),
+            between_open_water,
         };
 
         let mut water_segments = Vec::new();
@@ -303,8 +325,26 @@ impl Surface {
 
     /// How far `point` is inside its patch: the distance to the nearest chain
     /// that has `ground` on one side, at most `DEPTH_CAP`. The rim does not count.
+    /// For open water on a map with a mouth it is the distance to land, as the bed is:
+    /// the border between a lake and the sea is no edge of either.
     pub(crate) fn depth(&self, point: Point, ground: TileKind) -> f64 {
+        if self.chains.mouth.is_some() && matches!(rules(ground).role, Role::OpenWater(_)) {
+            return self
+                .chains
+                .index
+                .nearest(point, DEPTH_CAP, |chain| self.chains.is_land_shore(chain));
+        }
         self.distance_to_chain_of(point, ground, DEPTH_CAP)
+    }
+
+    /// The depth of the deepest bed at `point`: its kind's `deepest`, or across a mouth the mix of the two.
+    /// `None` where the point is not open water.
+    pub(crate) fn deepest_at(&self, point: Point) -> Option<f64> {
+        let ground = self.ground(point)?;
+        match rules(ground).role {
+            Role::OpenWater(bed) => Some(bed::deepest(self, point, bed)),
+            _ => None,
+        }
     }
 
     /// The distance from `point` to the nearest chain that has `ground` on one

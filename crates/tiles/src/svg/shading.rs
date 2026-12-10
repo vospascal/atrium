@@ -38,7 +38,7 @@ use std::collections::BTreeSet;
 
 use crate::hex::Hex;
 use crate::kinds::{rules, Role};
-use crate::layout::{Layout, Pool, Samples};
+use crate::layout::{Layout, Samples};
 use crate::parallel::{in_parallel, runs};
 use crate::point::Point;
 
@@ -79,9 +79,6 @@ const LIGHT: [f64; 3] = [-0.5, 0.5, std::f64::consts::FRAC_1_SQRT_2];
 pub(super) const SOFTEN: f64 = 0.5;
 /// The identity of that blur in the document.
 pub(super) const SOFTEN_ID: &str = "soften";
-/// How far from the middle of a pool a point may be and still be inside its
-/// outline: the warp moves the outline by at most 3.8 m.
-const POOL_SLACK: f64 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Tone {
@@ -430,7 +427,7 @@ fn shade_cell(layout: &Layout, samples: &Samples, column: usize, row: usize) -> 
         )
         .find_map(|point| layout.surface.ground(point).map(|ground| (point, ground)))?;
 
-    let pond = layout.ponds.iter().find(|pond| contains(pond, anchor));
+    let pond = layout.ponds.iter().find(|pond| pond.contains(anchor));
     let (domain, overlay) = if let Some(pond) = pond {
         let Role::Pool(basin) = rules(pond.source).role else {
             return None;
@@ -442,7 +439,7 @@ fn shade_cell(layout: &Layout, samples: &Samples, column: usize, row: usize) -> 
     } else {
         match rules(ground).role {
             Role::Ground(_) => {
-                if layout.pools.iter().any(|pool| contains(pool, anchor)) {
+                if layout.pools.iter().any(|pool| pool.contains(anchor)) {
                     return None;
                 }
                 (
@@ -452,7 +449,12 @@ fn shade_cell(layout: &Layout, samples: &Samples, column: usize, row: usize) -> 
             }
             Role::OpenWater(bed) => (
                 Domain::OpenWater,
-                water_overlay(depth_of(&heights), bed.deepest)?,
+                // Across a mouth the deepest bed is the mix of the lake's and the sea's,
+                // as the bed is, so the tint does not step at the border.
+                water_overlay(
+                    depth_of(&heights),
+                    layout.surface.deepest_at(anchor).unwrap_or(bed.deepest),
+                )?,
             ),
             // A region's ground is land or open water.
             Role::Pool(_) | Role::Line(_) => return None,
@@ -463,12 +465,6 @@ fn shade_cell(layout: &Layout, samples: &Samples, column: usize, row: usize) -> 
         overlay,
         whole: inside.iter().all(|inside| *inside),
     })
-}
-
-/// Whether `point` is inside the outline of `pool`.
-fn contains(pool: &Pool, point: Point) -> bool {
-    point.distance(pool.centre) <= pool.radius + POOL_SLACK
-        && point.inside(std::slice::from_ref(&pool.outline))
 }
 
 /// How far below the water the bed of a cell is, in metres: the mean of its

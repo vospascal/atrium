@@ -21,6 +21,18 @@ use super::palette::*;
 use super::sheet::{Circle, Group, Paint, Part, PathShape, Placed, Shape};
 use super::view::View;
 
+/// How much of a layer of water is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Seen {
+    /// All of it, as the drawing of the map has it.
+    Whole,
+    /// The water alone, for the sheet of a consumer that paints its own water
+    /// over the drawing (`Pieces::water`): no pattern, no casing and no
+    /// outline. Those stay in the drawing, under the consumer's water, as the
+    /// bank and the shore.
+    WaterOnly,
+}
+
 /// The patterns of the kinds that are on the map, defined once. A view that
 /// flattens the ground flattens them the same way, so that their rows still
 /// run on across tiles.
@@ -55,9 +67,9 @@ pub(super) fn defs(kinds: &[TileKind], view: View, others: &str) -> String {
     }
 }
 
-/// The regions of land, or of open water: fill, then the kind's pattern. Land
-/// lies on the ground, open water at the water level.
-pub(super) fn regions(drawing: &Drawing, open_water: bool) -> Option<Group> {
+/// The regions of land, or of open water: fill, then the kind's pattern (not
+/// for `Seen::WaterOnly`). Land lies on the ground, open water at the water level.
+pub(super) fn regions(drawing: &Drawing, open_water: bool, seen: Seen) -> Option<Group> {
     let mut shapes = Vec::new();
     for region in &drawing.layout.regions {
         if matches!(rules(region.ground).role, Role::OpenWater(_)) != open_water {
@@ -76,7 +88,7 @@ pub(super) fn regions(drawing: &Drawing, open_water: bool) -> Option<Group> {
             })
             .collect();
         let region_rules = rules(region.ground);
-        let patterned = region_rules.pattern.is_some();
+        let patterned = region_rules.pattern.is_some() && seen == Seen::Whole;
         let pattern_parts = if patterned { parts.clone() } else { Vec::new() };
         shapes.push(PathShape::shape(
             format!(
@@ -217,9 +229,9 @@ fn on_the_ground(drawing: &Drawing, line: &Line) -> Vec<Point> {
 }
 
 /// Water lines, the widest first so that a narrow one lies over it: every
-/// casing, then every fill. They lie at the water level, and one that runs off
-/// the map ends flat at the rim.
-pub(super) fn water_lines(drawing: &Drawing) -> Option<Group> {
+/// casing (not for `Seen::WaterOnly`), then every fill. They lie at the water
+/// level, and one that runs off the map ends flat at the rim.
+pub(super) fn water_lines(drawing: &Drawing, seen: Seen) -> Option<Group> {
     let mut water: Vec<&Line> = drawing
         .layout
         .lines
@@ -229,6 +241,9 @@ pub(super) fn water_lines(drawing: &Drawing) -> Option<Group> {
     water.sort_by(|first, second| second.width.total_cmp(&first.width));
     let mut shapes = Vec::new();
     for (colour, extra) in [(OUTLINE, 2.0 * OUTLINE_WIDTH), (WATER_FILL, 0.0)] {
+        if seen == Seen::WaterOnly && colour == OUTLINE {
+            continue;
+        }
         for line in &water {
             shapes.push(round_stroke(
                 colour,
@@ -372,12 +387,12 @@ fn border_shape(
 }
 
 /// Ponds, then the pools of bogs and the puddles of damp meadows, each with the
-/// thin outline. A pond lies at the water level. A pool is perched on the
+/// thin outline (not for `Seen::WaterOnly`). A pond lies at the water level. A pool is perched on the
 /// ground and follows it: each point of its outline is at the ground's height
 /// there, not at the height of the pool's middle, which on a slope floated the
 /// high side of the pool up to the 0.3 m the placement allows over the ground
 /// (a fifth of a metre on the page tilted) and sank the low side.
-pub(super) fn pools(drawing: &Drawing) -> Option<Group> {
+pub(super) fn pools(drawing: &Drawing, seen: Seen) -> Option<Group> {
     let layout = drawing.layout;
     let mut shapes = Vec::new();
     for (pool, perched) in layout
@@ -393,11 +408,15 @@ pub(super) fn pools(drawing: &Drawing) -> Option<Group> {
         } else {
             drawing.line_at(&pool.outline, 0.0)
         };
-        shapes.push(PathShape::shape(
-            format!(
+        let attributes = match seen {
+            Seen::Whole => format!(
                 "fill=\"{fill}\" stroke=\"{OUTLINE}\" stroke-width=\"{}\" stroke-linejoin=\"round\"",
                 number(OUTLINE_WIDTH)
             ),
+            Seen::WaterOnly => format!("fill=\"{fill}\""),
+        };
+        shapes.push(PathShape::shape(
+            attributes,
             Paint::Filled,
             vec![Part::line(outline, true)],
         ));

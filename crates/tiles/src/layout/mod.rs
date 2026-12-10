@@ -28,6 +28,7 @@ mod flow;
 mod ground;
 mod height;
 mod index;
+mod lakes;
 mod lifts;
 mod lines;
 mod links;
@@ -49,6 +50,7 @@ use crate::point::Point;
 
 pub(crate) use chains::Chain;
 pub(crate) use height::{Contour, Relief, Samples, Surface, DEPTH_CAP};
+pub(crate) use lakes::Lakes;
 pub(crate) use lines::{Flow, Line, Origin};
 pub(crate) use path::{CrossingKind, Path, PATH_WIDTH};
 pub(crate) use ponds::Pool;
@@ -76,6 +78,8 @@ pub struct Layout {
     pub(crate) reeds: Vec<Point>,
     /// The height of every point of the map.
     pub(crate) surface: Surface,
+    /// How the water of the lakes moves.
+    pub(crate) lakes: Lakes,
     /// How many tiles of the map are raised and how many are lowered.
     raised_tiles: usize,
     lowered_tiles: usize,
@@ -134,6 +138,7 @@ impl Layout {
 
         let hills = lifts::build(map, &grounds, seed);
         let surface = Surface::new(&regions, &chains, &lines, &ponds, bounds, seed, hills);
+        let lakes = Lakes::new(&regions, &lines, &surface, &hex_list, seed);
         let scattered = scatter::build(&scatter::World {
             regions: &regions,
             chains: &chains,
@@ -157,6 +162,7 @@ impl Layout {
             trees: scattered.trees,
             reeds: scattered.reeds,
             surface,
+            lakes,
             raised_tiles: map
                 .lifted()
                 .filter(|(_, lift)| *lift == Lift::Raised)

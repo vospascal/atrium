@@ -1,0 +1,311 @@
+//! The water of a piece of ground: what a consumer needs to paint living water
+//! over the piece's drawing (`Pieces::water`).
+//!
+//! The piece's drawing shows the water as a painter does, flat, with its bank
+//! and shore lines. A consumer that moves and shines its own water needs three
+//! more things: where the water is, how deep, and which way it moves. This holds
+//! them: the water alone as an SVG of the same square, what the drawing draws over
+//! the water (bridges, reeds, banks) to put back on top of it, and a grid of samples laid
+//! on the grid of `Heights`, each with the depth of the water there, which water
+//! it is, and its flow.
+//!
+//! Depth is read from the same samples the heights are, so it is the depth the
+//! contours below the water and the tint of the lake are made from. The flow is
+//! the one the 3D model gives the vertices of its water (`flow`). Both are known
+//! only where a sample is: a ditch narrower than a metre may fall between two.
+
+use crate::flow;
+use crate::heights::{grid_of, Heights};
+use crate::kinds::{rules, Role, TileKind};
+use crate::layout::{Layout, Line, Origin, Pool};
+use crate::piece::Piece;
+use crate::point::Point;
+
+/// A kind of water of the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WaterKind {
+    /// Open water of the sea kind.
+    Sea,
+    /// Open water of the lake kind.
+    Lake,
+    /// The pond of a pond tile.
+    Pond,
+    /// A water line of the stream kind.
+    Stream,
+    /// A water line of the ditch kind.
+    Ditch,
+    /// A water line of the canal kind.
+    Canal,
+    /// A tidal creek that a marsh grows.
+    Creek,
+}
+
+/// The water of a piece of ground: its drawing alone, and for each sample of the
+/// grid of `Heights` how deep the water is, which water it is and which way it
+/// moves.
+///
+/// A sample has water exactly where its depth is more than 0, and then it has a
+/// kind. Where two waters overlap, the open water wins over a pond and a pond
+/// over a water line: a ditch that runs into a lake is the lake where it is
+/// under it, as the bed of the lake is. Between water lines the nearest wins,
+/// as it does for the flow.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Water {
+    svg: String,
+    over_svg: String,
+    /// Row by row from the north side, like `Heights`.
+    depths: Vec<f32>,
+    kinds: Vec<Option<WaterKind>>,
+    /// East and north, in metres per second.
+    flows: Vec<[f32; 2]>,
+}
+
+impl Water {
+    /// The piece's water alone, as an SVG of the same square and `viewBox` as
+    /// `Pieces::svg`, and transparent where there is none. It has the open
+    /// water with its tint, the water of the lines and the ponds and pools with
+    /// their tint, in the colours and the order of the drawing; and nothing
+    /// else: not the pattern of the sea, the casing of a line, the outline of a
+    /// pond, the contours, the chevrons, the reeds, the bridges or the labels.
+    pub fn svg(&self) -> &str {
+        &self.svg
+    }
+
+    /// What the drawing draws over the water of this piece, as an SVG of the same square and
+    /// `viewBox`, transparent elsewhere: a consumer that paints its own water over `svg()`
+    /// draws this on top again. It has the rim, the borders (banks included), the reeds, the
+    /// path, the bridges and gates, and the labels, in the drawing's colours and order; and
+    /// not the signs on the water that the consumer's water replaces: the contours below the
+    /// water, the hex grid, the chevrons of the flow and the pattern of the sea.
+    pub fn over_svg(&self) -> &str {
+        &self.over_svg
+    }
+
+    /// How deep the water is at the sample `column` from the west side and
+    /// `row` from the north side, in metres below its surface: 0 on land, outside
+    /// the map and beyond the last column or row. It is minus the height the
+    /// relief has there, so for a water line it is only as deep as the samples
+    /// know it, and a scattered pool, which the relief does not know, has none.
+    pub fn depth(&self, column: usize, row: usize) -> f32 {
+        Self::index(column, row).map_or(0.0, |index| self.depths[index])
+    }
+
+    /// Which way the water moves at a sample, in metres per second east and
+    /// north; (0, 0) where it is still: on land, in a lake, a pond or the sea,
+    /// and beyond the last column or row.
+    pub fn flow(&self, column: usize, row: usize) -> (f32, f32) {
+        Self::index(column, row).map_or((0.0, 0.0), |index| {
+            let [east, north] = self.flows[index];
+            (east, north)
+        })
+    }
+
+    /// Which water is at a sample, or `None` where there is none: on land,
+    /// outside the map and beyond the last column or row.
+    pub fn kind(&self, column: usize, row: usize) -> Option<WaterKind> {
+        Self::index(column, row).and_then(|index| self.kinds[index])
+    }
+
+    fn index(column: usize, row: usize) -> Option<usize> {
+        (column < Heights::ACROSS && row < Heights::ACROSS).then(|| row * Heights::ACROSS + column)
+    }
+
+    /// The water over `piece`, with `svg` as its drawing and `over_svg` as what is drawn over it,
+    /// read from `layout`.
+    pub(crate) fn over(piece: Piece, svg: String, over_svg: String, layout: &Layout) -> Water {
+        let samples = &layout.relief().samples;
+        let grid = grid_of(piece, samples);
+        let count = Heights::ACROSS * Heights::ACROSS;
+        let mut water = Water {
+            svg,
+            over_svg,
+            depths: vec![0.0; count],
+            kinds: vec![None; count],
+            flows: vec![[0.0; 2]; count],
+        };
+        // Water is where the bed is under the surface, at 0. The samples outside the map are
+        // not water; asking is_inside first keeps the means given to those just past the rim out.
+        let mut wet: Vec<(usize, Point, f64)> = Vec::new();
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                let Some((across, up)) = grid(column, row) else {
+                    continue;
+                };
+                if !samples.is_inside(across, up) {
+                    continue;
+                }
+                let bed = samples.grown(across, up);
+                if bed < 0.0 {
+                    wet.push((
+                        row * Heights::ACROSS + column,
+                        samples.point(across, up),
+                        -bed,
+                    ));
+                }
+            }
+        }
+        if wet.is_empty() {
+            return water;
+        }
+        let near = Near::of(layout, wet.iter().map(|(_, point, _)| *point));
+        for (index, point, depth) in wet {
+            let Some((kind, flow)) = near.kind_at(layout, point) else {
+                continue;
+            };
+            water.depths[index] = depth as f32;
+            water.kinds[index] = Some(kind);
+            water.flows[index] = [flow[0] as f32, flow[1] as f32];
+        }
+        water
+    }
+
+    /// `hash` with this water mixed in, its drawing and its samples, for a
+    /// piece's fingerprint.
+    pub(crate) fn mixed_into(&self, hash: u64) -> u64 {
+        let mix = |hash: u64, bits: u64| (hash ^ bits).wrapping_mul(0x0000_0100_0000_01b3);
+        let hash = self
+            .svg
+            .bytes()
+            .chain(self.over_svg.bytes())
+            .fold(hash, |hash, byte| mix(hash, u64::from(byte)));
+        let hash = self
+            .depths
+            .iter()
+            .fold(hash, |hash, depth| mix(hash, u64::from(depth.to_bits())));
+        let hash = self.kinds.iter().fold(hash, |hash, kind| {
+            mix(hash, kind.map_or(0, |kind| kind as u64 + 1))
+        });
+        self.flows.iter().flatten().fold(hash, |hash, component| {
+            mix(hash, u64::from(component.to_bits()))
+        })
+    }
+}
+
+/// The ponds and the water lines that can reach the wet samples of one piece:
+/// the flow function looks at every segment of every line it is given, so it is
+/// given these and no others.
+struct Near<'a> {
+    ponds: Vec<&'a Pool>,
+    lines: Vec<&'a Line>,
+}
+
+impl<'a> Near<'a> {
+    /// What can reach any of `points`.
+    fn of(layout: &'a Layout, points: impl Iterator<Item = Point>) -> Near<'a> {
+        let (low, high) = bounds(points);
+        // Whether a box with `reach` metres round it touches the box of the points.
+        let reaches = |inner_low: Point, inner_high: Point, reach: f64| {
+            inner_low.x - reach <= high.x
+                && inner_high.x + reach >= low.x
+                && inner_low.y - reach <= high.y
+                && inner_high.y + reach >= low.y
+        };
+        let ponds = layout
+            .ponds
+            .iter()
+            .filter(|pond| reaches(pond.centre, pond.centre, pond.reach()))
+            .collect();
+        let lines = layout
+            .lines
+            .iter()
+            .filter(|line| line.family.is_water() && line.flow.is_some())
+            .filter(|line| {
+                let (inner_low, inner_high) = bounds(line.points.iter().copied());
+                reaches(inner_low, inner_high, line.width / 2.0 + flow::FADE)
+            })
+            .collect();
+        Near { ponds, lines }
+    }
+
+    /// Which water is at `point` and which way it moves, or `None` where nothing
+    /// names it.
+    fn kind_at(&self, layout: &Layout, point: Point) -> Option<(WaterKind, [f64; 2])> {
+        if let Some(Role::OpenWater(bed)) = layout
+            .surface
+            .ground(point)
+            .map(|ground| rules(ground).role)
+        {
+            // The sea has no flow; a lake has the one its field gives, nothing where it stands still.
+            return Some(if bed.sea {
+                (WaterKind::Sea, [0.0, 0.0])
+            } else {
+                (WaterKind::Lake, layout.lakes.velocity(point))
+            });
+        }
+        if self.ponds.iter().any(|pond| pond.contains(point)) {
+            return Some((WaterKind::Pond, [0.0, 0.0]));
+        }
+        let reach = flow::reaching(self.lines.iter().copied(), point)?;
+        let kind = match (reach.line.origin, reach.line.kind) {
+            (Origin::Creek, _) => WaterKind::Creek,
+            (Origin::Tiles, TileKind::Stream) => WaterKind::Stream,
+            (Origin::Tiles, TileKind::Ditch) => WaterKind::Ditch,
+            (Origin::Tiles, TileKind::Canal) => WaterKind::Canal,
+            (Origin::Tiles, other) => {
+                unreachable!("a water line is a stream, a ditch or a canal, not {other:?}")
+            }
+        };
+        Some((kind, reach.flow()))
+    }
+}
+
+/// The lowest and the highest corner of the box round `points`.
+fn bounds(points: impl Iterator<Item = Point>) -> (Point, Point) {
+    points.fold(
+        (
+            Point::new(f64::INFINITY, f64::INFINITY),
+            Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        ),
+        |(low, high), point| {
+            (
+                Point::new(low.x.min(point.x), low.y.min(point.y)),
+                Point::new(high.x.max(point.x), high.y.max(point.y)),
+            )
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::laid_out;
+
+    /// A piece of a map with a lake, a stream and a pond, and its water.
+    fn some_water() -> Water {
+        let layout = laid_out("la la st st po\n la la st st po\n", 3);
+        let pieces = layout.pieces();
+        let piece = pieces
+            .fingerprints()
+            .map(|(piece, _)| piece)
+            .find(|piece| pieces.water(*piece).is_some())
+            .expect("a piece with water");
+        pieces.water(piece).expect("water").clone()
+    }
+
+    #[test]
+    fn water_that_differs_in_its_drawing_depth_kind_or_flow_gives_another_fingerprint() {
+        let water = some_water();
+        assert_eq!(water.mixed_into(5), water.clone().mixed_into(5));
+        assert_ne!(water.mixed_into(5), water.mixed_into(6));
+        let wet = water
+            .kinds
+            .iter()
+            .position(Option::is_some)
+            .expect("a wet sample");
+        let mut other = water.clone();
+        other.svg.push(' ');
+        assert_ne!(water.mixed_into(5), other.mixed_into(5));
+        let mut other = water.clone();
+        other.over_svg.push(' ');
+        assert_ne!(water.mixed_into(5), other.mixed_into(5));
+        let mut other = water.clone();
+        other.depths[wet] += 0.5;
+        assert_ne!(water.mixed_into(5), other.mixed_into(5));
+        let mut other = water.clone();
+        other.kinds[wet] = Some(WaterKind::Creek);
+        assert_ne!(water.mixed_into(5), other.mixed_into(5));
+        let mut other = water.clone();
+        other.flows[wet][0] += 0.1;
+        assert_ne!(water.mixed_into(5), other.mixed_into(5));
+    }
+}

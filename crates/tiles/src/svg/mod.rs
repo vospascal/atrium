@@ -59,6 +59,8 @@ mod tests;
 mod ticks;
 mod tree;
 mod view;
+#[cfg(test)]
+mod water_tests;
 mod whole;
 
 use std::collections::BTreeSet;
@@ -110,7 +112,8 @@ impl Layout {
     /// a change to one tile changes only the pieces it reaches. Every piece is cut and
     /// written here, on every core. A piece has no paper and no legend, and its
     /// drawing has no trees: they stand on it (`Pieces::trees`), on ground that
-    /// rises (`Pieces::heights`).
+    /// rises (`Pieces::heights`). Its water is also given alone, with its depth
+    /// and flow, to paint over the drawing (`Pieces::water`).
     pub fn pieces(&self) -> Pieces {
         let drawing = Drawing::new(self, View::Top);
         let notes = Annotations::new(&drawing);
@@ -119,10 +122,10 @@ impl Layout {
         let rings = outline::clip_rings(&drawing);
         pieces::cut(
             &assembled.sheet,
+            &assembled.water,
             &rings,
             margin::margin(),
-            &self.relief().samples,
-            &self.trees,
+            self,
         )
     }
 

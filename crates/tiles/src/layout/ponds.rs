@@ -29,6 +29,23 @@ pub(crate) struct Pool {
     pub(crate) outline: Vec<Point>,
 }
 
+/// How far from the middle of a pool a point may be and still be inside its
+/// outline: the warp moves the outline by at most 3.8 m.
+const SLACK: f64 = 6.0;
+
+impl Pool {
+    /// How far from its centre the pool's outline may be.
+    pub(crate) fn reach(&self) -> f64 {
+        self.radius + SLACK
+    }
+
+    /// Whether `point` is inside the outline of the pool.
+    pub(crate) fn contains(&self, point: Point) -> bool {
+        point.distance(self.centre) <= self.reach()
+            && point.inside(std::slice::from_ref(&self.outline))
+    }
+}
+
 /// A pool of `radius` round `centre`, centre and outline warped.
 pub(crate) fn circle(source: TileKind, centre: Point, radius: f64, warp: &Warp) -> Pool {
     let count = ((std::f64::consts::TAU * radius / curve::SAMPLE_SPACING).ceil() as usize)

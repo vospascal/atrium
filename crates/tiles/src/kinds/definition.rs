@@ -62,6 +62,11 @@ pub(crate) struct Bed {
     pub(crate) deepest: f64,
     /// Whether it is the sea, which has dunes along it, and not a lake.
     pub(crate) sea: bool,
+    /// How fast a river comes onto the map where this open water reaches the rim,
+    /// in metres per second, in ordinary flow; 0 for water that no river feeds.
+    /// It is the speed of the water at the rim (`layout/lakes`), and from it the
+    /// discharge the lake carries.
+    pub(crate) inflow_speed: f64,
 }
 
 /// The bed of a pond: a parabola, deepest in the middle.

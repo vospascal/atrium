@@ -12,6 +12,8 @@ pub(super) const RULES: KindRules = KindRules {
         slope: 0.08,
         deepest: 2.5,
         sea: true,
+        // No river comes onto the map through the sea: its water is the waves.
+        inflow_speed: 0.0,
     }),
     pattern: Some(Pattern {
         width: 10.0,

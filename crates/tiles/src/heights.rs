@@ -47,23 +47,12 @@ impl Heights {
 
     /// The heights over `piece`, read from the samples of a layout.
     pub(crate) fn over(piece: Piece, samples: &Samples) -> Heights {
-        let (east, north) = piece.corner();
-        // The grid of the samples is whole metres of the world, like the corner.
-        let origin = samples.point(0, 0);
-        let (first_column, top_row) = (
-            (east - origin.x).round() as i64,
-            (north - origin.y).round() as i64,
-        );
-        let (columns, rows) = (samples.columns() as i64, samples.rows() as i64);
+        let grid = grid_of(piece, samples);
         let mut heights = Vec::with_capacity(Heights::ACROSS * Heights::ACROSS);
-        for row in 0..Heights::ACROSS as i64 {
-            for column in 0..Heights::ACROSS as i64 {
-                let (across, up) = (first_column + column, top_row - row);
-                let ground = if (0..columns).contains(&across) && (0..rows).contains(&up) {
-                    samples.grown(across as usize, up as usize)
-                } else {
-                    f64::NAN
-                };
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                let ground =
+                    grid(column, row).map_or(f64::NAN, |(across, up)| samples.grown(across, up));
                 // The bed of water is under the water, which is what is seen. `max` would
                 // make a height of no height, so that is asked first.
                 let height = if ground.is_nan() {
@@ -82,6 +71,30 @@ impl Heights {
         self.samples.iter().fold(hash, |hash, height| {
             (hash ^ u64::from(height.to_bits())).wrapping_mul(0x0000_0100_0000_01b3)
         })
+    }
+}
+
+/// Where the samples of a piece are in the grid of `samples`: the column and
+/// row of the grid of the sample `column` metres east and `row` metres south of
+/// the corner of `piece`, or `None` when the grid does not reach there. What
+/// every grid of a piece (heights, water) is read through, so that they all lie
+/// on the same samples.
+pub(crate) fn grid_of(
+    piece: Piece,
+    samples: &Samples,
+) -> impl Fn(usize, usize) -> Option<(usize, usize)> {
+    let (east, north) = piece.corner();
+    // The grid of the samples is whole metres of the world, like the corner.
+    let origin = samples.point(0, 0);
+    let (first_column, top_row) = (
+        (east - origin.x).round() as i64,
+        (north - origin.y).round() as i64,
+    );
+    let (columns, rows) = (samples.columns() as i64, samples.rows() as i64);
+    move |column, row| {
+        let (across, up) = (first_column + column as i64, top_row - row as i64);
+        ((0..columns).contains(&across) && (0..rows).contains(&up))
+            .then_some((across as usize, up as usize))
     }
 }
 

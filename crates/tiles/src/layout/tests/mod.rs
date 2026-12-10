@@ -14,6 +14,7 @@ mod hills;
 mod joins;
 mod laid_out;
 mod lines;
+mod mouth;
 mod path;
 mod regions;
 mod scatter;

@@ -9,8 +9,8 @@
 //! - `lattice`: the welded triangle lattice over every hex;
 //! - `ground` (with `slope`): the lattice lifted to the surface, one part per
 //!   kind of ground, all over the same vertices;
-//! - `water`: one flat sheet that reaches past every shore, and `flow`, which
-//!   says which way the water moves at each of its vertices;
+//! - `water`: one flat sheet that reaches past every shore, with the flow of
+//!   the water at each of its vertices (`crate::flow`);
 //! - `ribbon` (with `resample` and `bridge`): the path, following the ground
 //!   and holding its level across water;
 //! - `trees` (with `solids`): placed copies of a crown and a trunk;
@@ -23,7 +23,6 @@
 
 mod bridge;
 mod colour;
-mod flow;
 mod ground;
 mod lattice;
 mod materials;
@@ -75,7 +74,7 @@ impl Model {
         let sheet = water::sheet(
             &lattice,
             &vertex_sets[ground_set],
-            &layout.lines,
+            layout,
             &mut materials,
             vertex_sets.len(),
         );
