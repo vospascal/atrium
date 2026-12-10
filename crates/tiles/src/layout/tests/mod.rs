@@ -4,6 +4,7 @@
 
 mod awkward;
 mod axes;
+mod beach;
 mod borders;
 mod creeks;
 mod depth;

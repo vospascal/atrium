@@ -682,7 +682,7 @@ mod tests {
         let (map, layout) = start();
         let before = layout.pieces();
         let edits: Vec<(&str, TileMap, usize)> = vec![
-            // The experiment found 6, 1, 2, 10 and 12; the ceilings have room for the luck of a seed.
+            // The experiment found 6, 1, 10 (2 before the sea's bed), 10 and 12; the ceilings have room for the luck of a seed.
             (
                 "paint row 13, column 15 to wood",
                 map.painted(Place::new(13, 15), TileKind::Wood),
@@ -696,7 +696,10 @@ mod tests {
             (
                 "add a heath at row 8, column -1",
                 map.painted(Place::new(8, -1), TileKind::Heath),
-                4,
+                // It was 2 pieces, with a ceiling of 4, before the sea's bed was 175 m long: the west
+                // coast this heath moves a little is now read out to 175 m, and not 31, by the sea
+                // beside it, and all ten pieces that changed are sea along that coast.
+                12,
             ),
             (
                 "erase row 0, column 10",

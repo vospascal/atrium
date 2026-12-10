@@ -86,7 +86,7 @@ fn depth_before_mouths(layout: &Layout, point: Point, ground: TileKind) -> f64 {
         .filter(|chain| chain.grounds.0 == ground || chain.grounds.1 == ground)
         .map(|chain| point.distance_to_line(&chain.line, chain.closed))
         .fold(f64::INFINITY, f64::min);
-    (from_shore * bed.slope).min(bed.deepest)
+    bed.depth_at(from_shore)
 }
 
 #[test]
@@ -100,11 +100,9 @@ fn along_the_middle_of_a_mouth_the_depth_runs_on_from_the_river_to_the_sea_and_n
         // What each bed is where the channel is farthest from land: the least of the two is what
         // the depth along the middle must not drop below.
         let from_land = land_distance(layout, centre);
-        let floor = (from_land * lake.slope)
-            .min(lake.deepest)
-            .min((from_land * sea.slope).min(sea.deepest));
+        let floor = lake.depth_at(from_land).min(sea.depth_at(from_land));
         assert!(
-            floor > 1.4,
+            floor > 1.2,
             "seed {seed}: a mouth wide enough to be a river's: {floor}"
         );
         let mut before = f64::INFINITY;
@@ -118,29 +116,32 @@ fn along_the_middle_of_a_mouth_the_depth_runs_on_from_the_river_to_the_sea_and_n
                 here >= floor - 0.05,
                 "seed {seed}: {here} at {offset} m, the beds are {floor} at the middle"
             );
-            // It does not rise again towards the river: the sea is the deeper bed.
+            // No step either way: a metre on, the depth has moved by less than the beds' steepest
+            // slope allows (the sea is the shallower bed here, so it rises towards the river).
             if let Some(last) = previous {
                 assert!(
-                    here <= last + 0.01 && last - here < 0.1,
+                    (here - last).abs() < 0.1,
                     "seed {seed}: {last} then {here} at {offset} m"
                 );
             }
             previous = Some(here);
             before = before.min(here);
         }
-        // On the border itself: no dip between the two sides, 5 m either side of it.
+        // On the border itself: no dip between the two sides, 5 m either side of it (within 3 cm: the
+        // land is not as far at the two points, and the sea's bed falls 2 cm for each metre of it).
         let on_the_border = depth(layout, centre);
         let (sea_side, lake_side) = (
             depth(layout, centre - into * 5.0),
             depth(layout, centre + into * 5.0),
         );
         assert!(
-            on_the_border >= lake_side.min(sea_side) - 0.01
-                && on_the_border <= lake_side.max(sea_side) + 0.01,
+            on_the_border >= lake_side.min(sea_side) - 0.03
+                && on_the_border <= lake_side.max(sea_side) + 0.03,
             "seed {seed}: {sea_side} {on_the_border} {lake_side}"
         );
-        // Half of each bed, on the border where the land is farther than either bed reaches.
-        let half = 0.5 * (lake.deepest + sea.deepest);
+        // Half of each bed on the border, each read at the distance to land there.
+        let from_land = land_distance(layout, centre);
+        let half = 0.5 * (lake.depth_at(from_land) + sea.depth_at(from_land));
         assert!(
             (on_the_border - half).abs() < 0.02,
             "seed {seed}: {on_the_border} is not {half}"
@@ -175,7 +176,7 @@ fn across_the_border_of_a_mouth_the_water_is_shallow_at_both_banks_and_deep_in_t
             );
         }
         assert!(
-            depth(layout, centre) > 1.9,
+            depth(layout, centre) > 1.3,
             "seed {seed}: {}",
             depth(layout, centre)
         );
@@ -231,7 +232,9 @@ fn open_water_points(layout: &Layout, spacing: f64) -> Vec<(Point, TileKind)> {
 
 /// The maps with no mouth: a lake in pasture, a sea in pasture, and a coast with a lake that does not
 /// reach it. Each with the hash (FNV-1a, over the bits) of the height every 3 m over the whole map,
-/// taken before a mouth was a thing, with the number of samples that are open water.
+/// taken before a mouth was a thing, with the number of samples that are open water. The lake's is
+/// as it was then; the two with a sea were taken again when the sea got its profile of the Holland
+/// coast (1 in 50 to 1.5 m, then 1 in 100: `kinds/sea.rs`), with the same count of samples of water.
 const NO_MOUTH: [(&str, u64, u64, usize); 3] = [
     (
         "pa pa pa pa pa\n pa la la la pa\npa la la la pa\n pa la la la pa\npa pa pa pa pa\n",
@@ -242,13 +245,13 @@ const NO_MOUTH: [(&str, u64, u64, usize); 3] = [
     (
         "pa pa pa pa pa\n pa se se se pa\npa se se se pa\n pa se se se pa\npa pa pa pa pa\n",
         3,
-        17207687406282457046,
+        3509790998529989202,
         719,
     ),
     (
         "se se se pa pa\n se se se pa la\nse se pa pa la\n se se pa pa pa\nse pa pa pa pa\n",
         5,
-        1330765674815803272,
+        11388708869824869795,
         1045,
     ),
 ];
@@ -446,15 +449,23 @@ fn along_the_middle_of_a_line_that_runs_into_water_the_depth_runs_on_with_no_dip
                     assert!(*depth >= join.depth - 0.05, "{name}");
                 }
             }
-            // No dip: nowhere is it more than 10 cm shallower than the lower of the line's own depth
-            // and the bed at the far end of the walk (a canal is deeper than the lake it runs into).
+            // No dip: in the water it runs into, nowhere is it more than 10 cm shallower than the lower
+            // of the line's own depth and the bed there (a creek is deeper than the sea's bed at the
+            // shore, so the depth falls from the creek's to the bed's and then follows it down).
+            // Into a pond the bed is the pond's, and the far end of the walk stands for it.
             let last = depths[depths.len() - 1].1;
-            let floor = join.depth.min(last) - 0.1;
-            let least = depths
-                .iter()
-                .map(|(_, depth)| *depth)
-                .fold(f64::INFINITY, f64::min);
-            assert!(least >= floor, "{name}");
+            for ((offset, depth), (_, point)) in depths.iter().zip(&join.walk) {
+                if *offset <= 0.0 {
+                    continue;
+                }
+                let bed = match layout.surface.ground(*point) {
+                    Some(ground) if is_open(ground) && join.in_open_water => {
+                        bed_of(ground).depth_at(land_distance(layout, *point))
+                    }
+                    _ => last,
+                };
+                assert!(*depth >= join.depth.min(bed) - 0.1, "{name}: {offset} m");
+            }
             if join.in_open_water {
                 assert!(
                     depths[depths.len() - 1].0 >= 14.0,
@@ -480,7 +491,7 @@ fn lake_bed_before(layout: &Layout, point: Point) -> f64 {
         .filter(|chain| is_open(chain.grounds.0) != is_open(chain.grounds.1))
         .map(|chain| point.distance_to_line(&chain.line, chain.closed))
         .fold(f64::INFINITY, f64::min);
-    (from_shore * bed.slope).min(bed.deepest)
+    bed.depth_at(from_shore)
 }
 
 #[test]

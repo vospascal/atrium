@@ -370,7 +370,8 @@ fn ringed(inner: TileKind, outer: TileKind, inner_width: usize) -> TileMap {
 }
 
 #[test]
-fn far_from_the_shore_a_lake_is_1_5_m_deep_and_a_sea_falls_0_08_for_every_metre_to_2_5() {
+fn far_from_the_shore_a_lake_is_1_5_m_deep_and_a_sea_falls_1_in_50_to_1_5_m_and_then_1_in_100_to_2_5(
+) {
     let lake = Layout::new(&ringed(TileKind::Lake, TileKind::Pasture, 5), 3);
     let mut deep = 0;
     for point in grid(&lake) {
@@ -393,19 +394,27 @@ fn far_from_the_shore_a_lake_is_1_5_m_deep_and_a_sea_falls_0_08_for_every_metre_
         }
         let from_shore = sea.surface.depth(point, TileKind::Sea);
         if (20.0..40.0).contains(&from_shore) {
-            let wanted = -(from_shore * 0.08).min(2.5);
+            let wanted = -sea_bed().depth_at(from_shore);
             assert!(
                 (height_at(&sea, point) - wanted).abs() < 1e-9,
                 "{from_shore}"
             );
             if (from_shore - 20.0).abs() < 0.5 {
-                assert!((height_at(&sea, point) + 1.6).abs() < 0.05);
+                assert!((height_at(&sea, point) + 0.4).abs() < 0.05);
                 twenty += 1;
             }
             far += 1;
         }
     }
     assert!(twenty > 20 && far > 500, "{twenty} {far}");
+}
+
+/// The bed of the sea.
+fn sea_bed() -> crate::kinds::Bed {
+    match crate::kinds::rules(TileKind::Sea).role {
+        crate::kinds::Role::OpenWater(bed) => bed,
+        _ => unreachable!("the sea is open water"),
+    }
 }
 
 #[test]
@@ -504,7 +513,7 @@ fn a_sea_dike_is_flat_2_m_each_way_then_slopes_down_to_the_ground_on_both_sides(
     assert!((on_water - 3.0).abs() < 0.2, "{on_water}");
     // 9.5 m out the slope is over, and the water side is its bed again.
     let bed = height_at(&layout, point - toward_land * 9.6);
-    assert!((bed + 9.6 * 0.08).abs() < 0.2, "{bed}");
+    assert!((bed + sea_bed().depth_at(9.6)).abs() < 0.05, "{bed}");
     let ground = height_at(&layout, point + toward_land * 9.6);
     assert!((ground - 0.5).abs() < 0.1, "{ground}");
 }

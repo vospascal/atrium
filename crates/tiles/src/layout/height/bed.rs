@@ -43,7 +43,7 @@ impl Mouth {
             .collect();
         let lake = *beds.iter().find(|bed| !bed.sea).expect("a lake");
         let sea = *beds.iter().find(|bed| bed.sea).expect("a sea");
-        let reach = (lake.deepest / lake.slope).max(sea.deepest / sea.slope);
+        let reach = lake.reach().max(sea.reach());
         Mouth { lake, sea, reach }
     }
 
@@ -70,13 +70,13 @@ impl Mouth {
 
 /// How deep a bed `from_shore` metres from the shore is.
 fn profile(bed: Bed, from_shore: f64) -> f64 {
-    (from_shore * bed.slope).min(bed.deepest)
+    bed.depth_at(from_shore)
 }
 
 /// How deep the water is at `point`, in metres, where the ground is open water with the bed `bed`.
 fn depth_of(surface: &Surface, point: Point, ground: TileKind, bed: Bed) -> f64 {
     let Some(mouth) = surface.chains.mouth else {
-        let from_shore = surface.distance_to_shore_of(point, ground, bed.deepest / bed.slope);
+        let from_shore = surface.distance_to_shore_of(point, ground, bed.reach());
         return profile(bed, from_shore);
     };
     // The shores of land, whichever kind of water they are the shores of.
@@ -114,14 +114,24 @@ mod tests {
         assert!(mouth.sea.sea && !mouth.lake.sea);
         assert_eq!(mouth.partner(mouth.lake).deepest, mouth.sea.deepest);
         assert_eq!(mouth.partner(mouth.sea).deepest, mouth.lake.deepest);
-        assert_eq!(mouth.reach, mouth.sea.deepest / mouth.sea.slope);
+        assert_eq!(mouth.reach, mouth.sea.reach());
     }
 
     #[test]
-    fn the_depth_of_a_bed_is_its_slope_from_the_shore_to_its_deepest() {
+    fn the_lakes_bed_has_one_slope_to_its_deepest_and_the_seas_has_two() {
         let mouth = Mouth::of_the_kinds();
-        assert_eq!(profile(mouth.lake, 0.0), 0.0);
-        assert!((profile(mouth.lake, 5.0) - 5.0 * mouth.lake.slope).abs() < 1e-12);
-        assert_eq!(profile(mouth.lake, 1000.0), mouth.lake.deepest);
+        let (lake, sea) = (mouth.lake, mouth.sea);
+        assert_eq!(lake.depth_at(0.0), 0.0);
+        assert!((lake.depth_at(5.0) - 5.0 * lake.slope).abs() < 1e-12);
+        assert_eq!(lake.depth_at(1000.0), lake.deepest);
+        assert_eq!(lake.reach(), lake.deepest / lake.slope);
+        // 1 in 50 to 1.5 m, 75 m out, then 1 in 100 to 2.5 m, 175 m out.
+        assert!((sea.depth_at(10.0) - 0.2).abs() < 1e-12);
+        assert!((sea.depth_at(50.0) - 1.0).abs() < 1e-12);
+        assert!((sea.depth_at(75.0) - 1.5).abs() < 1e-12);
+        assert!((sea.depth_at(100.0) - 1.75).abs() < 1e-12);
+        assert!((sea.depth_at(150.0) - 2.25).abs() < 1e-12);
+        assert_eq!(sea.depth_at(200.0), 2.5);
+        assert!((sea.reach() - 175.0).abs() < 1e-12);
     }
 }

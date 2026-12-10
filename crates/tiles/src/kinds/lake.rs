@@ -10,6 +10,9 @@ pub(super) const RULES: KindRules = KindRules {
     role: Role::OpenWater(Bed {
         clump: 0.85,
         slope: 0.2,
+        // One slope all the way down: the knee is the deepest.
+        knee: 1.5,
+        outer_slope: 0.2,
         deepest: 1.5,
         sea: false,
         // A Dutch lowland river in ordinary flow, not in flood. The IJssel carries about 300 to 340

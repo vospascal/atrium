@@ -51,13 +51,19 @@ pub(crate) struct Swales {
     pub(crate) relief: f64,
 }
 
-/// The bed of open water: it falls away from the shore until it is as deep as it gets.
+/// The bed of open water: it falls away from the shore until it is as deep as it gets, at one
+/// slope down to `knee` and at a gentler one from there (a bed with one slope has its knee at
+/// its deepest).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Bed {
     /// How much it keeps to itself when a map is arranged, as for land.
     pub(crate) clump: f64,
-    /// Metres of depth for each metre from the shore.
+    /// Metres of depth for each metre from the shore, down to `knee`.
     pub(crate) slope: f64,
+    /// The depth at which the slope changes, in metres.
+    pub(crate) knee: f64,
+    /// Metres of depth for each metre from the shore, from `knee` down to `deepest`.
+    pub(crate) outer_slope: f64,
     /// The deepest it gets, in metres.
     pub(crate) deepest: f64,
     /// Whether it is the sea, which has dunes along it, and not a lake.
@@ -67,6 +73,24 @@ pub(crate) struct Bed {
     /// It is the speed of the water at the rim (`layout/lakes`), and from it the
     /// discharge the lake carries.
     pub(crate) inflow_speed: f64,
+}
+
+impl Bed {
+    /// How deep the bed is `from_shore` metres from the shore.
+    pub(crate) fn depth_at(&self, from_shore: f64) -> f64 {
+        let knee_distance = self.knee / self.slope;
+        let depth = if from_shore <= knee_distance {
+            from_shore * self.slope
+        } else {
+            self.knee + (from_shore - knee_distance) * self.outer_slope
+        };
+        depth.min(self.deepest)
+    }
+
+    /// How far from the shore the bed is as deep as it gets, in metres.
+    pub(crate) fn reach(&self) -> f64 {
+        self.knee / self.slope + (self.deepest - self.knee) / self.outer_slope
+    }
 }
 
 /// The bed of a pond: a parabola, deepest in the middle.

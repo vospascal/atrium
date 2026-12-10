@@ -1658,7 +1658,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     sides) is no shore, in the bed, in `Surface::depth` and so in everything that reads the depth. A map with no
     mouth is read exactly as before, to the last bit (`NO_MOUTH` in `layout/tests/mouth.rs` holds the hash of the heights
     of three such maps, taken before the change).
-  - *The join.* A lake bed (slope 0.2, deepest 1.5) and the sea's (0.08, 2.5) differ, and a step from one to the
+  - *The join.* A lake bed (slope 0.2, deepest 1.5) and the sea's (0.08, 2.5 at the time; now 0.02 then 0.01 to 2.5) differ, and a step from one to the
     other at the border would be the bar again as a cliff. So within 30 m (`JOIN`) of the border, on either side, the depth is
     a mix of the two beds, each read at the same distance from land: `(1 - share) * own + share * other`, where `share =
     0.5 * (1 - smoothstep(0, 30, distance to the border))`. On the border it is half of each, whichever side you are on, so
@@ -1690,6 +1690,61 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   - *Known gaps.* The join is 30 m and symmetric; a mouth narrower than 60 m has the beds mixed over the whole of it
     and the depth there is the sea's and lake's mix at once; a river that joins the sea not at a straight border but round
     a spit has several mouth chains, each joined the same way (no map has one yet).
+- **The sea's bed is a sandy coast's, not a ramp of 1 in 12.5 (2026-12-10).** The bed was 0.08 m of depth for each metre
+  from the shore down to 2.5 m: that is 31 m from the shore, and all the rest of a sea 180 m across was a flat floor.
+  The app's sea shader takes the wave from the wind and breaks it by depth, so on that bed a calm-day wave broke in the
+  last 6 m and a strong breeze broke over the whole shelf, and there was one row of surf, not the several a beach has.
+  The bed was not real, so it is the profile of the Holland coast now, simplified to two slopes (`Bed::depth_at`,
+  `kinds/sea.rs`): **1 in 50 (0.02) from the shore down to 1.5 m, 75 m out, and then 1 in 100 (0.01) down to 2.5 m,
+  175 m out.** The deepest is still 2.5 m, so the tint's five steps (a fifth of the way down each: `shading.rs`) and
+  the depth patches of the summary (`DEEP`, `DEPTH_CAP`) did not need touching: they read as "deeper out there" over
+  175 m and not over 31, a step about every 35 m. The lake's bed (0.2, 1.5 m) is as it was, to the last bit.
+  - *Depth by distance from the shore* (start maps of 30x26, seeds 1 to 6, away from the mouth and a creek's mouth;
+    `layout/tests/beach.rs`): 10 m 0.20 m (0.80 before), 50 m 1.00 (2.50), 100 m 1.75 (2.50), 150 m 2.25 (2.50), from
+    175 m on 2.50. The sea of a start map reaches 165 to 187 m from its shore at the farthest, so 200 m does not exist
+    on it, and the floor was chosen to be one it reaches.
+  - *Sources, and what is and is not confirmed.* Bosboom and Stive, *Coastal Dynamics* (TU Delft; section 1.4.2 on the
+    cross-shore profile of the Dutch coast): the beach slope falls from about 1 in 20 at the dune foot to about 1 in 50
+    near the waterline, and is about 1 in 125 at 10 m depth (MSL -10 m). The Kustgenese 2.0 atlas of the Dutch lower
+    shoreface (Deltares for Rijkswaterstaat, on `iplo.nl`) and its literature study: the lower shoreface lies between
+    about the -8 m and -20 m contours with bed slopes of about 1 in 200 to 1 in 1000, and the change from about 1 in
+    100 to about 1 in 1000 is what the seaward limit of the shoreface is read from. Breaker bars on the Holland coast lie
+    in less than about 10 m of water, to about 8 m at the farthest (the same literature). JARKUS is the yearly survey
+    of fixed cross-shore transects about 250 m apart, since 1963. *Not confirmed:* one search result said a Delfland and
+    Rijnland study has a beach slope of 1 in 35 going over gently to 1 in 150 to 1 in 200 in the surf zone (MSL to -8 m),
+    and 1 in 45 to 1 in 60 with a steeper subtidal 1 in 100 to 1 in 130 for North Holland; I could not open the study and
+    did not use the figures. 1 in 50 and 1 in 100 are round figures inside what was confirmed, not measurements
+    of one coast, and the knee at 1.5 m is a choice: it makes the first 75 m the beach face and the inner surf zone.
+  - *What reads it.* The tint, the depth contours, `Water::depth`, the relief and the lake's basin read the height,
+    so they follow, with no code of their own. A sea is far more tint steps and far more depth contours than before
+    on the start map (the whole drawing is 1,857 bytes longer); the sketch maps with a small sea (the kwelder's is one to two
+    hexes across, 30 to 50 m) only reach 0.6 to 1 m and read as a lighter sea with one or two contours, which is what
+    a sea that narrow has of a beach. The creeks that run into it (`Marsh` into the sea) are 0.4 m deep at their mouth against a
+    bed of 0.16 m 8 m out, so the creek's depth runs on for its stretch and then the bed takes over: it falls from 0.40
+    to the bed's and then follows it down, and does not dip under the bed (the test floor is the lower of the creek's
+    depth and the bed's).
+  - *At the river's mouth.* The sea is now the shallower bed where the river comes in: 66 m from land it is 1.3 m, and the lake's
+    1.5 m, so the depth along the middle of the mouth is 1.4 to 1.5 m the whole way (2.5, 2.0 on the border, 1.5 before:
+    the sea is shallower than the river now, as a beach is). Nothing steps (`Mouth`/`JOIN` are the same 30 m of a
+    smooth mix, and the mouth tests read the beds' own profiles), but the sea side of the mouth is lighter in the tint
+    than the river, which is the sea's tint scale against the lake's (a fifth of 2.5 m against a fifth of 1.5 m).
+    The river's speed through the mouth went from 0.14 to 0.21 m/s at the middle of the mouth, and the fastest corner
+    jet within 40 m of the border from 0.63 to 0.82 m/s (the same probe before and after, seed 1, flow at the lake's
+    field): faster through a shallower place, still under 1 m/s.
+  - *What it cost to learn.* A sea bed that reaches 175 m out is a function of the shore that far, so a change to a
+    shore moves the depth of every sea piece within 175 m of it (it was 31 m): the heath at the edge of the start map
+    that changed 2 pieces changes 10, all of them sea along that coast, and the ceiling of that edit in
+    `one_tile_changes_few_of_the_pieces` is 12. That is the cost of a gentle bed, not a bug, and the way out would be a
+    bed that is not read from the shore. The tests that assumed the old numbers (a mouth is 1.9 m deep and the depth
+    along it never rises towards the river) were about the old bed, and now say what the beds are.
+  - *Not done: breaker bars.* They are the part of a real profile the pictures want most (the sea picture of the
+    owner has several rows of surf), and what a bar is on a map is a term in the depth: a hump of 0.5 to 1 m over
+    about 40 m, at 2 to 5 m depth from the shore, one to three of them, irregular along the shore, that move with the
+    seed. It needs (1) a floor deeper than 2.5 m and a sea wider than 175 m, or only the first bar fits; (2) a noise
+    along the shore that is a function of the point alone, as the foredune's is (`height/foredune.rs`); (3) the depth
+    to be allowed to rise going out, which the tint's steps and the mouth's mix read as a depth that is not monotone;
+    and (4) a check of what the shader does with a bar. The shader may do rows of surf from the gentle bed alone;
+    it is the thing to look at before adding bars.
 - **Where water meets water there is no bank: a line that runs into open water or a pond (2026-12-10).** The app
   showed the big canal of the start map (seed 1, at 334,-345) run into the river with the river's dark bank stroke
   across its mouth like a dam, the river's pale shallow band across it, a dark tongue of depth in front of it and a

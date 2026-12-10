@@ -445,10 +445,16 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // the second 1 line (a bank stroke; the same length), and the big pick is 229
     // bytes longer. The pictures were looked at before and after: the dark bank no longer
     // crosses the mouth, nor the pale band of shallows.
+    // Then the sea got the bed of a sandy coast (`kinds/sea.rs`: 1 in 50 to 1.5 m, then 1 in 100 to
+    // 2.5 m, 175 m out, and not 1 in 12.5 to 2.5 m, 31 m out): the big pick, which alone has a sea,
+    // is 18,693 bytes shorter and has 809 lines, not 812: about 30 lines differ, the depth tint of
+    // the sea, its light and dark shading and its depth contours (two lines of brown stroke and two
+    // without a fill or a stroke of their own moved as well).
+    // The two other maps have no sea and did not move.
     let drawn = [
         (0x8676_2d0a_06b6_f6ea, 134_273),
         (0x0971_1adb_a59a_d46f, 141_410),
-        (0x47c7_e306_6570_735d, 510_651),
+        (0xae95_5ea5_35e4_e41f, 491_958),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);
