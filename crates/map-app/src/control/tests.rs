@@ -424,6 +424,46 @@ mod tools {
     }
 
     #[test]
+    fn world_returns_every_look_key_and_sets_some_all_or_nothing() {
+        let (mut context, _) = context("world-look");
+        let all = ask(&mut context, Tool::World, json!({}));
+        let look = &all["state"]["look"];
+        assert_eq!(look["shallow_amount"], 0.55);
+        assert_eq!(look["foam_colour"].as_array().unwrap().len(), 3);
+        assert!(look.as_object().unwrap().len() >= 35);
+        let set = ask(
+            &mut context,
+            Tool::World,
+            json!({"look": {"shallow_amount": 0.25, "mark_colour": [1, 1, 1]}}),
+        );
+        assert_eq!(set["state"]["look"]["shallow_amount"], 0.25);
+        assert_eq!(set["state"]["look"]["mark_colour"], json!([1.0, 1.0, 1.0]));
+        // one wrong key refuses the whole call, the clock included
+        let why = context
+            .call(
+                Tool::World,
+                json!({"time": 5, "look": {"shallow_amount": 0.9, "nonsense": 1}}),
+            )
+            .unwrap_err();
+        assert!(
+            why.message().contains("`nonsense` is not a key"),
+            "{}",
+            why.message()
+        );
+        let again = ask(&mut context, Tool::World, json!({}));
+        assert_eq!(again["state"]["look"]["shallow_amount"], 0.25);
+        assert_eq!(again["state"]["time"]["value"], 0.0);
+        let why = context
+            .call(Tool::World, json!({"look": {"shallow_amount": 9}}))
+            .unwrap_err();
+        assert!(
+            why.message().contains("out of its range 0 to 1"),
+            "{}",
+            why.message()
+        );
+    }
+
+    #[test]
     fn world_sets_the_debug_view_by_name_and_says_what_its_colours_mean() {
         let (mut context, _) = context("world-debug");
         assert_eq!(

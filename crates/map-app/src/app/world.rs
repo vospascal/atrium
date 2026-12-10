@@ -90,10 +90,17 @@ impl World for App {
             },
             living_water: self.screen.living(),
             debug: self.screen.debug(),
+            look: self.screen.look().to_json(),
         }
     }
 
     fn change_state(&mut self, change: &StateChange) -> Result<(), String> {
+        // everything that can be refused is checked before anything changes
+        let look = change
+            .look
+            .as_ref()
+            .map(|changes| self.screen.look().with_changes(changes))
+            .transpose()?;
         let now = self.now();
         self.clock
             .change(now, change.time, change.paused, change.rate)?;
@@ -105,6 +112,9 @@ impl World for App {
         }
         if let Some(debug) = change.debug {
             self.screen.set_debug(debug);
+        }
+        if let Some(look) = look {
+            self.screen.set_look(std::sync::Arc::new(look));
         }
         self.screen.set_seconds(self.clock.seconds(now) as f32);
         self.needs_redraw = true;

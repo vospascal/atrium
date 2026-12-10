@@ -1,0 +1,173 @@
+# The look of the living water: the numbers that are choices of the eye, not physics.
+#
+# The wave relation, the breaking index and the speeds are in Rust with tests (`waves.rs`) and are not
+# here. A number here is a taste, with a range it makes sense in. One line is `key = value`, or three
+# numbers for a colour (red green blue, 0 to 1). A value out of its range, a key that is not here, a
+# key twice or a key left out is refused with its line, and the last good settings stay in use.
+#
+# The compiled-in defaults ARE this file (`look.rs` includes it). The shader bench reads it from the
+# source folder and uses a saved change at once, with no rebuild; the window has the compiled-in values
+# and `world {"look": {"key": value}}` tries one in a running window or bench without touching this file.
+# Edit it by hand or by an agent; nothing writes it.
+
+# ---- colours: the tones the marks, the shallows, the foam and the swash are mixed towards
+
+# The colour the shallows pale towards at the bank.
+# range: 0 to 1
+shallow_colour = 0.70 0.80 0.74
+
+# The colour of the light marks (ripples, gusts, the marks a current carries).
+# range: 0 to 1
+mark_colour = 0.90 0.95 0.94
+
+# The colour of foam.
+# range: 0 to 1
+foam_colour = 0.97 0.98 0.96
+
+# The colour of the last wash up a beach.
+# range: 0 to 1
+swash_colour = 0.80 0.86 0.80
+
+# ---- depth
+
+# How much the shallows pale towards the bank colour, from none to all of it.
+# range: 0 to 1
+shallow_amount = 0.55
+
+# How deep, in metres, the shallows go: the band along the bank that is paler.
+# range: 0.05 to 3
+shallow_depth = 0.5
+
+# How much darker than the drawing's tint the deep is.
+# range: 0 to 0.5
+deep_darken = 0.1
+
+# From which depth, in metres, the water darkens (it is darkest at the sea floor).
+# range: 0 to 3
+deep_from = 0.6
+
+# A water the drawing has but the field gives no depth is as deep as this, in metres.
+# range: 0.01 to 0.5
+depth_floor = 0.08
+
+# ---- marks: how strongly they are laid over the water, and what the wind's ripples are like
+
+# How strongly the marks are laid over the water, from none to opaque.
+# range: 0 to 1
+mark_strength = 0.5
+
+# How strongly the long gust marks are laid over (the slow patches the wind makes).
+# range: 0 to 1
+gust_strength = 0.1
+
+# Of the cells of the ripples' lattice, the share that holds a mark when the ripples cover all the water.
+# range: 0 to 1
+ripple_density = 0.66
+
+# The side of a cell of the ripples' lattice, in wavelengths of the ripples.
+# range: 0.5 to 8
+ripple_cell = 2.6
+
+# The half length of a ripple mark, in wavelengths.
+# range: 0.1 to 2
+ripple_length = 0.65
+
+# The half width of a ripple mark, as a share of its half length.
+# range: 0.02 to 0.5
+ripple_width = 0.14
+
+# How long a ripple mark lasts, in seconds, from appearing to fading.
+# range: 0.5 to 20
+ripple_life = 3
+
+# How much of the ripples a river's current takes away (a fast river has marks along it instead).
+# range: 0 to 1
+ripple_river_calming = 0.7
+
+# Of the cells of the gusts' lattice, the share that holds a mark.
+# range: 0 to 1
+gust_density = 0.9
+
+# How long a gust patch lasts, in seconds.
+# range: 1 to 40
+gust_life = 9
+
+# ---- marks a current carries (rivers, canals, streams), along its flow
+
+# Of the cells, the share that holds a mark when the current is fast.
+# range: 0 to 1
+river_mark_density = 0.9
+
+# The side of a cell of the current's marks, in metres.
+# range: 0.2 to 5
+river_mark_cell = 0.9
+
+# The half length of a mark in a barely moving current, in metres.
+# range: 0.02 to 2
+river_mark_length = 0.12
+
+# How much longer, in metres, the half length is in a fast current (a fast one has all of this).
+# range: 0 to 2
+river_mark_length_growth = 0.3
+
+# The half width of a current's mark, in metres.
+# range: 0.005 to 0.3
+river_mark_width = 0.035
+
+# How long a current's mark lasts, in seconds.
+# range: 0.5 to 20
+river_mark_life = 4
+
+# The current, in m/s, from which a water reads as a river (its marks begin).
+# range: 0 to 0.5
+river_from = 0.02
+
+# The current, in m/s, at which a water has all its river marks.
+# range: 0.05 to 2
+river_full = 0.4
+
+# ---- foam and the swell of the sea
+
+# How strongly the foam is laid over the water.
+# range: 0 to 1
+foam_strength = 0.92
+
+# How far behind a crest, as a share of the wavelength, the foam is still whole.
+# range: 0.05 to 1
+foam_full_by = 0.3
+
+# How far behind a crest, as a share of the wavelength, the foam is gone (more than foam_full_by).
+# range: 0.1 to 1.5
+foam_gone_by = 0.6
+
+# How much the lace (the holes in the foam) matters: 0 is a smooth smear, more is a laced edge.
+# range: 0 to 2
+foam_lace_amount = 0.9
+
+# Where the foam's edge starts to show, as a share of full foam.
+# range: 0.1 to 0.9
+foam_edge_low = 0.46
+
+# How soft the foam's edge is: the share of full foam it takes to go from none to all.
+# range: 0.02 to 0.5
+foam_edge_softness = 0.14
+
+# The size of the lace's holes, in metres.
+# range: 0.3 to 6
+foam_lace_size = 1.3
+
+# How much the wash up a beach pales the water.
+# range: 0 to 1
+swash_mix = 0.5
+
+# How bright the rows of waves near the shore are, at their full height.
+# range: 0 to 0.5
+near_tone = 0.12
+
+# How bright the faint bands of swell far out are.
+# range: 0 to 0.5
+far_tone = 0.05
+
+# The wave height, in metres, from which the swell's tones are at their full (a lower wave has less).
+# range: 0.05 to 2
+full_tone_height = 0.3

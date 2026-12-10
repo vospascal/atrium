@@ -37,29 +37,17 @@ struct WaterWorld {
     // at fetches evenly spaced in their logarithm from a metre to the reach: the wind sea's
     // height, the ripples' wavelength and group speed, how much of the water they cover
     ripples: array<vec4<f32>, 17>,
+    // the look: a vec4 for each key of `water.look`, in the file's order
+    look: array<vec4<f32>, LOOK_VECS>,
 }
 @group(1) @binding(1) var<uniform> world: WaterWorld;
 
 const TAU: f32 = 6.28318530718;
 
-// the colours and tones of the look, in the colours of the picture (red, green, blue from 0 to 1)
-const SHALLOW_COLOUR: vec3<f32> = vec3<f32>(0.70, 0.80, 0.74);
-const MARK_COLOUR: vec3<f32> = vec3<f32>(0.90, 0.95, 0.94);
-const FOAM_COLOUR: vec3<f32> = vec3<f32>(0.97, 0.98, 0.96);
-const SWASH_COLOUR: vec3<f32> = vec3<f32>(0.80, 0.86, 0.80);
-// how much the shallows pale towards the bank, and how deep they go
-const SHALLOW_AMOUNT: f32 = 0.55;
-const SHALLOW_DEPTH: f32 = 0.5;
-// how much darker the deep is than the tint, from which depth
-const DEEP_DARKEN: f32 = 0.1;
-const DEEP_FROM: f32 = 0.6;
-// a water with no depth that the drawing has is as deep as this
-const DEPTH_FLOOR: f32 = 0.08;
-// the swell's tones: the rows near the shore and the faint bands far out, and the height of
-// wave from which they are at their full tone (a lower wave has less)
-const NEAR_TONE: f32 = 0.12;
-const FAR_TONE: f32 = 0.05;
-const FULL_TONE_HEIGHT: f32 = 0.3;
+// The numbers that are choices of the eye are not constants here: they are the look (`water.look`, `look.rs`), a
+// uniform read through `look_<key>()`, whose functions are written in front of this file. What stays a constant
+// below is physics, a size of the data, or a geometry of the shader that is not a taste.
+
 // the slope of a bed from which it is a beach: 1 in 125 (a flatter one is a floor), the least slope a wave's
 // phase is made with, and the full beach from twice that
 const BEACH_FROM: f32 = 0.008;
@@ -70,16 +58,6 @@ const BED_REACH_LEAST: f32 = 6.0;
 // would break on it that does not
 const MOUTH_DEPTH: f32 = 0.5;
 const MOUTH_BREAKING_LOST: f32 = 0.8;
-// how strongly the marks and the foam are laid over the water
-const MARK_STRENGTH: f32 = 0.5;
-const GUST_STRENGTH: f32 = 0.1;
-const FOAM_STRENGTH: f32 = 0.92;
-// how far behind a crest, as a share of the wavelength, the foam is still whole and where it is gone
-const FOAM_FULL_BY: f32 = 0.3;
-const FOAM_GONE_BY: f32 = 0.6;
-// the current from which a water reads as a river, and the one at which it has all its marks along it
-const RIVER_FROM: f32 = 0.02;
-const RIVER_FULL: f32 = 0.4;
 
 struct GroundFragment {
     @builtin(position) clip: vec4<f32>,
@@ -328,11 +306,11 @@ fn fetch_upwind(uv_data: vec2<f32>, upwind: vec2<f32>) -> f32 {
 fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) -> f32 {
     let behind = fract(phase) * wave_length;
     let trail = max(wave_length / world.sea.y * FOAM_LIFETIME, 0.05);
-    let thinning = exp(-behind / trail) * (1.0 - smoothstep(FOAM_FULL_BY * wave_length, FOAM_GONE_BY * wave_length, behind));
+    let thinning = exp(-behind / trail) * (1.0 - smoothstep(look_foam_full_by() * wave_length, look_foam_gone_by() * wave_length, behind));
     let crest_number = bitcast<u32>(i32(floor(phase)));
     let lace_seen = 1.0 - smoothstep(0.4, 1.2, footprint);
-    let lace = mix(0.5, value_noise3(vec3<f32>(point / 1.3, behind / 1.1), crest_number), lace_seen);
-    return smoothstep(0.46, 0.6, thinning + (lace - 0.5) * 0.9) * thinning;
+    let lace = mix(0.5, value_noise3(vec3<f32>(point, behind * 1.3 / 1.1) / look_foam_lace_size(), crest_number), lace_seen);
+    return smoothstep(look_foam_edge_low(), look_foam_edge_low() + look_foam_edge_softness(), thinning + (lace - 0.5) * look_foam_lace_amount()) * thinning;
 }
 
 // A number from 0 to 1 that belongs to a wave of the sea, as the wave's height relative to the
@@ -417,7 +395,7 @@ fn swell(
         let far_phase = time / period - dot(point, toward) / floor_length;
         let relative = heights_at(far_phase, dot(point, vec2<f32>(-toward.y, toward.x)));
         let floor_height = height_deep * shoaling_at(depth) * relative.y;
-        tone = tone + far * FAR_TONE * saturate(floor_height / FULL_TONE_HEIGHT) * cos(TAU * far_phase);
+        tone = tone + far * look_far_tone() * saturate(floor_height / look_full_tone_height()) * cos(TAU * far_phase);
         let floor_broken = (1.0 - MOUTH_BREAKING_LOST * open)
             * smoothstep(0.9, 1.05, height_deep * shoaling_at(depth) * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
         if (floor_broken > 0.0) {
@@ -434,7 +412,7 @@ fn swell(
         // the bore: a wave that has broken is held at the breaker index of the depth
         let held = min(height, BREAKER_INDEX * depth);
         let crest = 0.5 + 0.5 * cos(TAU * phase);
-        tone = tone + near * NEAR_TONE * saturate(held / FULL_TONE_HEIGHT) * (smoothstep(0.45, 0.9, crest) - 0.35);
+        tone = tone + near * look_near_tone() * saturate(held / look_full_tone_height()) * (smoothstep(0.45, 0.9, crest) - 0.35);
         let broken = (1.0 - MOUTH_BREAKING_LOST * open)
             * smoothstep(0.9, 1.05, grown * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
         let wave_length = wavelength_at(depth);
@@ -455,7 +433,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let uv_data = data_uv(uv);
     let field = field_at(uv_data);
     let raw_depth = field.x;
-    let depth = max(raw_depth, DEPTH_FLOOR);
+    let depth = max(raw_depth, look_depth_floor());
     let flow = field.yz;
     // how much of this water is the sea: a river is none and the sea all, and a mouth is between
     let sea_share = saturate(field.w - 1.0);
@@ -486,8 +464,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         }
     }
     // the shallows are paler towards the bank and the deep a little darker
-    colour = mix(colour, SHALLOW_COLOUR, SHALLOW_AMOUNT * (1.0 - smoothstep(0.0, SHALLOW_DEPTH, depth)));
-    colour = colour * (1.0 - DEEP_DARKEN * smoothstep(DEEP_FROM, SEA_FLOOR, depth));
+    colour = mix(colour, look_shallow_colour(), look_shallow_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
+    colour = colour * (1.0 - look_deep_darken() * smoothstep(look_deep_from(), SEA_FLOOR, depth));
 
     var foam = 0.0;
     if (sea_share > 0.01) {
@@ -534,7 +512,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
 
     // how much of a river it is: marks along the current, from none at a still water to all of them
     let flow_speed = length(flow);
-    let river = smoothstep(RIVER_FROM, RIVER_FULL, flow_speed);
+    let river = smoothstep(look_river_from(), look_river_full(), flow_speed);
     var light = 0.0;
     // ripples from the wind over the fetch this water has upwind; below the wind that raises
     // them the water is glassy and nothing is looked up
@@ -545,30 +523,30 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         if (ripples.w > 0.002) {
             let crest_way = vec2<f32>(-toward.y, toward.x);
             let velocity = mark_velocity(flow, toward * ripples.z, toward * world.wind.w);
-            let half_length = max(0.65 * wave_length, 0.02);
-            light = light + MARK_STRENGTH * marks(
+            let half_length = max(look_ripple_length() * wave_length, 0.02);
+            light = light + look_mark_strength() * marks(
                 point, time, velocity, crest_way,
-                clamp(2.6 * wave_length, 0.25, 4.0), half_length, max(0.14 * half_length, 0.004),
-                0.66 * ripples.w * (1.0 - 0.7 * river), 3.0, 11u, false, footprint,
+                clamp(look_ripple_cell() * wave_length, 0.25, 4.0), half_length, max(look_ripple_width() * half_length, 0.004),
+                look_ripple_density() * ripples.w * (1.0 - look_ripple_river_calming() * river), look_ripple_life(), 11u, false, footprint,
             );
-            light = light + GUST_STRENGTH * marks(
+            light = light + look_gust_strength() * marks(
                 point, time, velocity, crest_way,
                 12.0 * wave_length, 3.6 * wave_length, 1.2 * wave_length,
-                0.9 * ripples.w * (1.0 - river), 9.0, 23u, true, footprint,
+                look_gust_density() * ripples.w * (1.0 - river), look_gust_life(), 23u, true, footprint,
             );
         }
     }
     // marks carried by a current, along it, longer and denser the faster it is
     if (river > 0.001) {
         let velocity = mark_velocity(flow, vec2<f32>(0.0), toward * world.wind.w);
-        light = light + MARK_STRENGTH * marks(
+        light = light + look_mark_strength() * marks(
             point, time, velocity, flow / flow_speed,
-            0.9, 0.12 + 0.3 * river, 0.035, 0.9 * river, 4.0, 37u, false, footprint,
+            look_river_mark_cell(), look_river_mark_length() + look_river_mark_length_growth() * river, look_river_mark_width(), look_river_mark_density() * river, look_river_mark_life(), 37u, false, footprint,
         );
     }
-    colour = mix(colour, MARK_COLOUR, saturate(light));
-    colour = mix(colour, SWASH_COLOUR, 0.5 * sea_share * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
-    colour = mix(colour, FOAM_COLOUR, FOAM_STRENGTH * saturate(foam));
+    colour = mix(colour, look_mark_colour(), saturate(light));
+    colour = mix(colour, look_swash_colour(), look_swash_mix() * sea_share * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
+    colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(foam));
     return colour;
 }
 
@@ -611,7 +589,7 @@ fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, cover: vec4<
                 let speed = length(field.yz);
                 colour = vec3<f32>(0.6);
                 if (speed > 0.01) {
-                    colour = mix(colour, hue_colour(atan2(field.z, field.y)), smoothstep(0.0, RIVER_FULL, speed));
+                    colour = mix(colour, hue_colour(atan2(field.z, field.y)), smoothstep(0.0, look_river_full(), speed));
                 }
             }
         }

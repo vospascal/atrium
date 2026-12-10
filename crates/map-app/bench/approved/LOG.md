@@ -26,3 +26,8 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-10 `sea-generator-beach-4ms@0.png`: the generator's 1:13 bed: crests only where the slope is kept up to the shore (mean over the reach), no swirls where the bed meets its flat floor; short foam at the shore, one or two rows
 - 2026-12-10 `river-mouth-faked@0.png`: mouth: the base colour is averaged along the sea share gradient so river and sea tones pass into each other; no breaking rows where the bar is wide water behind
 - 2026-12-10 `lake-meets-sea-tiles@0.png`: mouth: the base colour passes gradually over the join (no tone edge); the bed ramp between two deeps is no beach, so no rows of waves swirl there
+- 2026-12-10 `pond-tiles@0.png`: the join blend: where the pond's tint stepped on its bed (a contour of the generator's depth tint, about 9 levels) it is now a ramp over a few metres; the bowl and the rest of the pond are as they were
+- 2026-12-10 `sea-generator-beach-4ms@0.png`: the join blend: a small stretch of the tint, where the sea's tint stepped on the beach's bed (8 levels at most), is a ramp now; everything else is as it was
+- 2026-12-10 `canal-into-lake-tiles@0.png`: first picture: a canal runs into a lake and their tints pass into each other over a few metres, no line where they meet (the walk across the join steps by 5 levels a metre, it was 22)
+- 2026-12-10 `stream-into-pond-tiles@0.png`: first picture: a stream runs into a pond and their tints pass into each other, no line at the mouth
+- 2026-12-10 `ditch-into-canal-tiles@0.png`: first picture: a ditch runs into a canal (the smallest water into a line of another kind); no line of tint where they meet

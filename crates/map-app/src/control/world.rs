@@ -34,7 +34,7 @@ pub struct TimeState {
 }
 
 /// The state of the world that the water is made from.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WorldState {
     pub wind: WindState,
     pub time: TimeState,
@@ -42,6 +42,8 @@ pub struct WorldState {
     /// What the water's drawing shows in place of the look (`debug_view.rs`), by name.
     #[serde(serialize_with = "debug_name")]
     pub debug: DebugView,
+    /// Every key of the water's look with its value.
+    pub look: serde_json::Value,
 }
 
 fn debug_name<S: serde::Serializer>(view: &DebugView, serializer: S) -> Result<S::Ok, S::Error> {
@@ -49,7 +51,7 @@ fn debug_name<S: serde::Serializer>(view: &DebugView, serializer: S) -> Result<S
 }
 
 /// What a `world` call changes; what is `None` stays.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct StateChange {
     pub wind: Option<Wind>,
     pub time: Option<f64>,
@@ -57,6 +59,8 @@ pub struct StateChange {
     pub rate: Option<f64>,
     pub living_water: Option<bool>,
     pub debug: Option<DebugView>,
+    /// Keys of the water's look to set (`look.rs`), as the tool was given them.
+    pub look: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// A picture asked for: another size, and/or another camera than the world's own.

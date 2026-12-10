@@ -57,12 +57,19 @@ pub fn constants() -> String {
     let _ = writeln!(text, "const RIPPLE_STEPS: i32 = {RIPPLE_STEPS};");
     let _ = writeln!(text, "const DATA_ACROSS: i32 = {};", Heights::ACROSS);
     let _ = writeln!(text, "const DATA_CELLS: i32 = {};", Heights::ACROSS - 1);
+    // the look: how many numbers, and a function for each (`look.rs`)
+    text.push_str(&crate::look::wgsl());
     text
 }
 
 /// How many `vec4`s of numbers the shader reads of the wind: the wind itself, the sea it
 /// raises, and the four tables (each `TABLE_STEPS + 1` numbers, so 17 `vec4`s with a spare slot).
 pub const WORLD_VECS: usize = 2 + 4 * TABLE_VECS;
+
+/// The `vec4`s of the whole uniform: the wind's numbers, then the look's (`look.rs`).
+pub fn uniform_vecs() -> usize {
+    WORLD_VECS + crate::look::schema().len()
+}
 
 /// The `vec4`s a table of 65 numbers takes.
 const TABLE_VECS: usize = (TABLE_STEPS + 1).div_ceil(4);

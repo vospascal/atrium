@@ -22,6 +22,7 @@ mod headless;
 mod history;
 mod image;
 mod land;
+mod look;
 mod map_file;
 mod offscreen;
 mod page_frame;

@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use atrium_tiles::Piece;
 
+use std::sync::Arc;
+
 use crate::camera::{Camera, TILTED_DEGREES};
 use crate::chunks;
 use crate::debug_view::DebugView;
@@ -15,6 +17,7 @@ use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
 use crate::land::Land;
+use crate::look::Look;
 use crate::palette;
 use crate::requests::MapSource;
 use crate::rim::Side;
@@ -105,6 +108,8 @@ pub struct Screen {
     wind: Wind,
     /// What the water's drawing shows in place of the look (`debug_view.rs`).
     debug: DebugView,
+    /// The numbers of the water's look (`look.rs`).
+    look: Arc<Look>,
     /// Whether the palette's strip is at the left of the window (the bench has none).
     palette_shown: bool,
 }
@@ -127,6 +132,7 @@ impl Screen {
             seconds: 0.0,
             wind: Wind::default(),
             debug: DebugView::Off,
+            look: Look::defaults(),
             palette_shown: true,
         }
     }
@@ -166,6 +172,14 @@ impl Screen {
 
     pub fn debug(&self) -> DebugView {
         self.debug
+    }
+
+    pub fn set_look(&mut self, look: Arc<Look>) {
+        self.look = look;
+    }
+
+    pub fn look(&self) -> &Arc<Look> {
+        &self.look
     }
 
     /// The living water's time is now `seconds`.
@@ -570,6 +584,7 @@ impl Screen {
                 self.seconds,
                 self.wind,
                 self.debug,
+                self.look.clone(),
             )),
         })
     }

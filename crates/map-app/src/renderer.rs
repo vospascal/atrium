@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 
@@ -11,6 +12,7 @@ use crate::geometry::PixelRect;
 use crate::gpu::Gpu;
 use crate::ground::Ground;
 use crate::image::Image;
+use crate::look::Look;
 use crate::scene::{Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
 use crate::terrain::{complete_indices, GroundMesh, WorldVertex};
@@ -190,6 +192,8 @@ pub struct Renderer {
     /// What the wind makes of the water (`water_shader::world`), and the wind it was made for.
     water_world_buffer: wgpu::Buffer,
     water_world_wind: Option<Wind>,
+    /// The look the buffer holds after the wind's numbers (`look.rs`).
+    water_look: Option<Arc<Look>>,
     view_group: wgpu::BindGroup,
     images: [Option<GpuImage>; 2],
     chunks: HashMap<Piece, GpuImage>,
@@ -648,7 +652,7 @@ impl Renderer {
         });
         let water_world_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("water world"),
-            size: (water_shader::WORLD_VECS * 16) as u64,
+            size: (water_shader::uniform_vecs() * 16) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -697,6 +701,7 @@ impl Renderer {
             view_buffer,
             water_world_buffer,
             water_world_wind: None,
+            water_look: None,
             view_group,
             images: [None, None],
             chunks: HashMap::new(),
@@ -1097,10 +1102,22 @@ impl Renderer {
                 .write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(&view));
         }
         // a new wind is a few hundred bytes written over the old: nothing else changes with it
-        let wind = draws.iter().find_map(|draw| match draw {
-            Draw::Water { wind, .. } => Some(*wind),
+        let (wind, look) = match draws.iter().find_map(|draw| match draw {
+            Draw::Water { wind, look, .. } => Some((*wind, look)),
             _ => None,
-        });
+        }) {
+            Some((wind, look)) => (Some(wind), Some(look)),
+            None => (None, None),
+        };
+        // a new look is as small a write, after the wind's numbers, and changes nothing else
+        if let Some(look) = look.filter(|look| self.water_look.as_ref() != Some(*look)) {
+            self.gpu.queue.write_buffer(
+                &self.water_world_buffer,
+                (water_shader::WORLD_VECS * 16) as u64,
+                bytemuck::cast_slice(&look.words()),
+            );
+            self.water_look = Some(look.clone());
+        }
         if let Some(wind) = wind.filter(|wind| self.water_world_wind != Some(*wind)) {
             self.gpu.queue.write_buffer(
                 &self.water_world_buffer,

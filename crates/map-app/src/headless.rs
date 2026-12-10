@@ -262,10 +262,17 @@ impl World for Headless {
             },
             living_water: self.screen.living(),
             debug: self.screen.debug(),
+            look: self.screen.look().to_json(),
         }
     }
 
     fn change_state(&mut self, change: &StateChange) -> Result<(), String> {
+        // everything that can be refused is checked before anything changes
+        let look = change
+            .look
+            .as_ref()
+            .map(|changes| self.screen.look().with_changes(changes))
+            .transpose()?;
         self.clock
             .change(0.0, change.time, change.paused, change.rate)?;
         if let Some(wind) = change.wind {
@@ -276,6 +283,9 @@ impl World for Headless {
         }
         if let Some(debug) = change.debug {
             self.screen.set_debug(debug);
+        }
+        if let Some(look) = look {
+            self.screen.set_look(std::sync::Arc::new(look));
         }
         self.screen.set_seconds(self.clock.seconds(0.0) as f32);
         Ok(())
@@ -697,6 +707,244 @@ mod tests {
                 "the sea: {red}, {green}, {blue}"
             );
         }
+        /// A look set by name (the `world` tool's `look`) reaches the picture, a refused one changes nothing.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn a_look_set_by_name_changes_the_picture_and_a_refused_one_changes_nothing() {
+            if !crate::gpu::adapter_or_loud_skip() {
+                return;
+            }
+            let mut world = world();
+            let before = seen(&mut world, DebugView::Off).image;
+            let change = |value: serde_json::Value| StateChange {
+                look: Some(value.as_object().unwrap().clone()),
+                ..StateChange::default()
+            };
+            world
+                .change_state(&change(serde_json::json!({
+                    "shallow_amount": 1.0, "shallow_depth": 3.0, "shallow_colour": [1.0, 0.0, 0.0]
+                })))
+                .unwrap();
+            let after = world.screenshot(&ShotRequest::default()).unwrap().image;
+            let red = |image: &Image| {
+                image
+                    .pixels
+                    .chunks_exact(4)
+                    .filter(|pixel| pixel[0] > 200 && pixel[1] < 120 && pixel[2] < 120)
+                    .count()
+            };
+            assert!(
+                red(&after) > red(&before) + 500,
+                "the shallows went red: {} against {}",
+                red(&after),
+                red(&before)
+            );
+            let refused = world.change_state(&StateChange {
+                time: Some(9.0),
+                look: Some(
+                    serde_json::json!({"shallow_amount": 7})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+                ..StateChange::default()
+            });
+            assert!(refused.unwrap_err().contains("out of its range"));
+            let still = world.screenshot(&ShotRequest::default()).unwrap().image;
+            assert_eq!(still, after, "nothing was changed, the clock included");
+        }
+
+        /// The look with nothing laid over the water's colour: no marks, no gusts, no foam, no swell tones and no
+        /// shading by depth (a bed that is shallower at a mouth is the generator's and shows as shallows, which is
+        /// the depth's), so that what is left along a line is the base colour, the thing the blend of a join is for.
+        fn bare_colour() -> StateChange {
+            StateChange {
+                look: Some(
+                    serde_json::json!({
+                        "mark_strength": 0.0, "gust_strength": 0.0, "foam_strength": 0.0,
+                        "near_tone": 0.0, "far_tone": 0.0, "swash_mix": 0.0,
+                        "shallow_amount": 0.0, "deep_darken": 0.0,
+                    })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                ),
+                ..StateChange::default()
+            }
+        }
+
+        /// Points every `STEP` metres of a straight line through (`east`, `north`) that stays in water the whole way
+        /// and has more than one kind of water on it: the middle line across a join. `None` if no direction (of
+        /// `DIRECTIONS`) has one.
+        const REACH_EACH_WAY: f64 = 10.0;
+        const STEP: f64 = 0.25;
+        const DIRECTIONS: usize = 48;
+        const BANK_METRES: f64 = 1.0;
+
+        fn middle_line(
+            world: &Headless,
+            survey: &Survey,
+            east: f64,
+            north: f64,
+        ) -> Option<Vec<(f64, f64)>> {
+            (0..DIRECTIONS)
+                .filter_map(|direction| {
+                    let angle = std::f64::consts::PI * direction as f64 / DIRECTIONS as f64;
+                    let (along_east, along_north) = (angle.cos(), angle.sin());
+                    let count = (2.0 * REACH_EACH_WAY / STEP) as usize;
+                    let mut kinds = BTreeSet::new();
+                    let mut points = Vec::new();
+                    for index in 0..=count {
+                        let distance = -REACH_EACH_WAY + STEP * index as f64;
+                        let (point_east, point_north) =
+                            (east + along_east * distance, north + along_north * distance);
+                        let kind_at = |at_east: f64, at_north: f64| {
+                            crate::control::probe::probe(world.map(), survey, at_east, at_north)
+                                .water
+                                .and_then(|water| water.kind)
+                        };
+                        // the bank's outline is the drawing's, not the water's: judge the line only where the water
+                        // goes on a metre each way (a bank sample painted without a kind of its own is no place either)
+                        kinds.insert(kind_at(point_east, point_north)?);
+                        for (near_east, near_north) in
+                            [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
+                        {
+                            kind_at(
+                                point_east + near_east * BANK_METRES,
+                                point_north + near_north * BANK_METRES,
+                            )?;
+                        }
+                        points.push((point_east, point_north));
+                    }
+                    (kinds.len() > 1).then_some((kinds.len(), points))
+                })
+                // the line with the most kinds on it, and of those the first
+                .max_by_key(|(kinds, _)| *kinds)
+                .map(|(_, points)| points)
+        }
+
+        /// The largest step in colour along a line, between the mean of a metre of it and the mean of the next metre
+        /// (the mean, so that one pixel of a drawn reed or a dither is not taken for a line), in levels of 255 of the
+        /// channel that changes most, and where it is.
+        fn worst_step(seen: &Seen, line: &[(f64, f64)]) -> (u8, (f64, f64)) {
+            let window = (1.0 / STEP) as usize;
+            // a pixel of the bank's outline or of a drawn asset is not water-coloured (not bluer than red), and a
+            // metre with one in it is not the water's to judge
+            let means: Vec<Option<[f64; 3]>> = line
+                .chunks_exact(window)
+                .map(|metre| {
+                    let colours: Vec<[u8; 3]> = metre
+                        .iter()
+                        .map(|(east, north)| seen.at(*east, *north))
+                        .collect();
+                    colours
+                        .iter()
+                        .all(|colour| colour[1] > colour[0].saturating_add(15))
+                        .then(|| {
+                            std::array::from_fn(|channel| {
+                                colours
+                                    .iter()
+                                    .map(|colour| f64::from(colour[channel]))
+                                    .sum::<f64>()
+                                    / colours.len() as f64
+                            })
+                        })
+                })
+                .collect();
+            let mut worst = (0, line[0]);
+            for (index, pair) in means.windows(2).enumerate() {
+                let (Some(first), Some(second)) = (pair[0], pair[1]) else {
+                    continue;
+                };
+                let step = (0..3)
+                    .map(|channel| (first[channel] - second[channel]).abs())
+                    .fold(0.0, f64::max)
+                    .round() as u8;
+                if step > worst.0 {
+                    worst = (step, line[(index + 1) * window]);
+                }
+            }
+            worst
+        }
+
+        /// What the largest step along the middle line of a join may be, in levels of 255 from one metre of it to the next.
+        /// A blend over a reach of a few metres changes the colour by a few levels a metre; a line is a step of
+        /// more.
+        const STEP_LIMIT: u8 = 6;
+
+        /// The joins of the start map, which the `map` tool finds: along the middle line across each (a straight line
+        /// of 20 m, through the join and in water all the way, with two kinds of water on it) the colour changes by no
+        /// more than `STEP_LIMIT` from one metre to the next. Without the blend (`water_picture::blend_joins`) the
+        /// worst of them, a canal into a lake, steps by 22 (measured once, by taking the blend out).
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn no_line_shows_across_any_join_of_waters_on_the_start_map() {
+            use crate::control::features::{water_features, FeatureKind};
+            if !crate::gpu::adapter_or_loud_skip() {
+                return;
+            }
+            let mut world = world();
+            let survey = crate::fixtures::large_shared_survey().clone();
+            let joins: Vec<_> = water_features(survey.pieces())
+                .into_iter()
+                .filter(|feature| {
+                    matches!(
+                        feature.feature,
+                        FeatureKind::Mouth
+                            | FeatureKind::LineMeetsOpenWater
+                            | FeatureKind::LineMeetsPond
+                            | FeatureKind::LineMeetsLine
+                    )
+                })
+                .collect();
+            assert!(joins.len() >= 3, "the start map has joins: {joins:?}");
+            world.change_state(&bare_colour()).unwrap();
+            let mut judged = 0;
+            let mut skipped = Vec::new();
+            let mut worst_overall: (u8, String) = (0, String::new());
+            for join in &joins {
+                let label = format!(
+                    "{:?} {} at ({:.0}, {:.0})",
+                    join.feature,
+                    join.kinds.join("/"),
+                    join.east,
+                    join.north
+                );
+                let Some(line) = middle_line(&world, &survey, join.east, join.north) else {
+                    skipped.push(label);
+                    continue;
+                };
+                world
+                    .set_camera(CameraView {
+                        east: join.east,
+                        north: join.north,
+                        metres_across: 2.4 * REACH_EACH_WAY,
+                        tilt_degrees: 0.0,
+                        turn_degrees: 0.0,
+                    })
+                    .unwrap();
+                let seen = seen(&mut world, DebugView::Off);
+                judged += 1;
+                let (step, at) = worst_step(&seen, &line);
+                let label = format!("{label}, step {step} at ({:.1}, {:.1})", at.0, at.1);
+                assert!(step <= STEP_LIMIT, "a line shows across a join: {label}");
+                if step >= worst_overall.0 {
+                    worst_overall = (step, label);
+                }
+            }
+            eprintln!(
+                "{judged} of {} joins judged; not judged (no straight line of 20 m in water a metre from any bank with two kinds): {}; worst {}",
+                joins.len(),
+                skipped.join("; "),
+                worst_overall.1
+            );
+            assert!(
+                judged >= 3,
+                "too few joins have a line to judge: {judged} of {}",
+                joins.len()
+            );
+        }
+
         /// The depth view across the river mouth, from the river into the sea: every point of the water has a depth
         /// (none is the magenta of painted water with no depth, and none is the dimmed drawing of dry land). This is
         /// the view that showed a mouth with no depth for a shader's fault.

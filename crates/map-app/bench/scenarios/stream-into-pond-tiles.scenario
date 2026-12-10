@@ -1,0 +1,10 @@
+shows:  A stream running into a pond: two small waters of different tint that meet with no line between them
+scene:  tiles
+map:
+  pa pa st pa pa
+   pa pa st pa pa
+  pa pa po pa pa
+   pa pa pa pa pa
+camera: view=64,-46,50 tilt=50 turn=0
+wind:   4,225
+times:  0

@@ -80,7 +80,8 @@ pub fn description(tool: Tool) -> &'static str {
         Tool::World => "Get, and set, the wind (wind_speed in m/s at 10 m, wind_from in compass degrees), the time of \
             the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `debug` replaces the water's look with what the shader is \
             given, in false colour (depth, flow, kind, sea, wetness, filled; off for the look), to tell a generator bug \
-            from a shader bug; the answer says what the colours mean.",
+            from a shader bug; the answer says what the colours mean. `look` sets numbers of the water's look (water.look) in the running world \
+            without touching the file; the answer has every key and its value, which `{}` returns too.",
         Tool::Map => "The map: size, seed, file, the number of tiles of each kind, and a list of water features with \
             their positions (each mouth, each place a line meets open water, a pond or another line, each closed lake, \
             each pond), and what the generator's public surface did not let it find.",
@@ -147,6 +148,7 @@ pub fn schema(tool: Tool) -> Value {
                 "paused": {"type": "boolean"},
                 "rate": {"type": "number", "minimum": 0, "maximum": 100},
                 "living_water": {"type": "boolean"},
+                "look": {"type": "object", "description": "keys of the water's look to set, to try one without touching water.look: {\"shallow_amount\": 0.3, \"foam_colour\": [1, 1, 1]}; the answer has every key with its value", "additionalProperties": {"anyOf": [{"type": "number"}, {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}]}},
                 "debug": {"type": "string", "enum": DebugView::ALL.map(DebugView::name)},
             },
             "additionalProperties": false,

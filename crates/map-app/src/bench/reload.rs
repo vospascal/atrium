@@ -5,8 +5,10 @@
 //! stays in use and the reason is what comes back, for the window's title and the terminal.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
+use crate::look::{self, Look};
 use crate::renderer::Renderer;
 use crate::shaders::{self, Shader};
 
@@ -88,6 +90,53 @@ impl Watch {
             },
             Err(why) => Reloaded::Refused(why),
         })
+    }
+}
+
+/// Live reload of the water's look: the file `water.look` in the source folder is polled like the shader's, and
+/// when it changes it is read and checked (`Look::parse`, which names the line of a mistake). **A text that is
+/// refused changes nothing**: the last good look stays in use and the reason is what comes back.
+pub struct LookWatch {
+    path: PathBuf,
+    seen: Option<(SystemTime, u64)>,
+}
+
+impl LookWatch {
+    /// Watches `water.look` in `directory`, as it is now.
+    pub fn new(directory: &Path) -> LookWatch {
+        let mut watch = LookWatch {
+            path: directory.join(look::FILE_NAME),
+            seen: None,
+        };
+        watch.seen = watch.stamp();
+        watch
+    }
+
+    fn stamp(&self) -> Option<(SystemTime, u64)> {
+        let metadata = std::fs::metadata(&self.path).ok()?;
+        Some((metadata.modified().ok()?, metadata.len()))
+    }
+
+    /// Forgets what was seen, so that the next poll reads the file again whether or not it changed.
+    pub fn forget(&mut self) {
+        self.seen = None;
+    }
+
+    /// The look as the file has it now, or the reason it is refused (with its line).
+    pub fn read(&self) -> Result<Look, String> {
+        let text = std::fs::read_to_string(&self.path)
+            .map_err(|why| format!("{} does not read: {why}", self.path.display()))?;
+        Look::parse(&text)
+    }
+
+    /// If the file changed: the look in it, or why not. `None` if nothing changed.
+    pub fn poll(&mut self) -> Option<Result<Arc<Look>, String>> {
+        let now = self.stamp();
+        if now == self.seen {
+            return None;
+        }
+        self.seen = now;
+        Some(self.read().map(Arc::new))
     }
 }
 
@@ -182,11 +231,8 @@ mod tests {
 
             // 1. a change that is valid: the deep water goes dark
             rewrite(&directory.join("water.wgsl"), |text| {
-                assert!(text.contains("const DEEP_DARKEN: f32 = 0.1;"));
-                text.replace(
-                    "const DEEP_DARKEN: f32 = 0.1;",
-                    "const DEEP_DARKEN: f32 = 0.9;",
-                )
+                assert!(text.contains("look_deep_darken() * smoothstep"));
+                text.replace("look_deep_darken() * smoothstep", "0.9 * smoothstep")
             });
             let started = Instant::now();
             let outcome = watch.poll(&mut show.renderer).expect("it changed");
@@ -213,14 +259,83 @@ mod tests {
 
             // 3. and a fixed file is used again
             rewrite(&directory.join("water.wgsl"), |text| {
-                text.replace("fn marks_((((", "fn marks(").replace(
-                    "const DEEP_DARKEN: f32 = 0.9;",
-                    "const DEEP_DARKEN: f32 = 0.1;",
-                )
+                text.replace("fn marks_((((", "fn marks(")
+                    .replace("0.9 * smoothstep", "look_deep_darken() * smoothstep")
             });
             let outcome = watch.poll(&mut show.renderer).expect("it changed");
             assert!(matches!(outcome, Reloaded::Used { .. }), "{outcome:?}");
             assert_eq!(show.picture(0.0, scenario.wind).unwrap(), before);
+            std::fs::remove_dir_all(directory).unwrap();
+        }
+
+        /// The same for the look file: saving a changed `water.look` changes the next picture with no new
+        /// pipeline, a refused file (out of range, with its line) changes nothing, and the next good one is used.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn a_changed_look_file_changes_the_picture_and_a_refused_one_keeps_the_last_good_look() {
+            let Some(mut show) = crate::bench::headless_or_loud_skip(approved::SIZE) else {
+                return;
+            };
+            let scenario = scenario::load_all(&crate::bench::scenarios_directory())
+                .unwrap()
+                .into_iter()
+                .find(|scenario| scenario.name.starts_with("sea-faked"))
+                .expect("a faked sea scenario");
+            show.load(&scenario).unwrap();
+            let before = show.picture(0.0, scenario.wind).unwrap();
+
+            let directory = scratch("look-live");
+            let file = directory.join(look::FILE_NAME);
+            std::fs::write(&file, look::COMPILED_IN).unwrap();
+            let mut watch = LookWatch::new(&directory);
+            assert!(watch.poll().is_none(), "nothing changed yet");
+
+            // 1. a valid change: the deep water goes dark and the foam goes red
+            rewrite(&file, |text| {
+                text.replace("deep_darken = 0.1", "deep_darken = 0.5")
+                    .replace("foam_colour = 0.97 0.98 0.96", "foam_colour = 1.0 0.1 0.1")
+            });
+            let Some(Ok(changed)) = watch.poll() else {
+                panic!("a valid file is used");
+            };
+            show.set_look(changed.clone());
+            let after = show.picture(0.0, scenario.wind).unwrap();
+            let change = approved::compare(&before, &after).unwrap();
+            assert!(change.share > 0.2, "the picture changed: {change:?}");
+            assert!(watch.poll().is_none(), "once");
+
+            // 2. a value out of range: refused with its line, and the picture is the last good one
+            rewrite(&file, |text| {
+                text.replace("deep_darken = 0.5", "deep_darken = 7")
+            });
+            let Some(Err(why)) = watch.poll() else {
+                panic!("a value out of range is refused");
+            };
+            assert!(
+                why.contains("water.look line") && why.contains("`deep_darken` is 7"),
+                "{why}"
+            );
+            let still = show.picture(0.0, scenario.wind).unwrap();
+            assert_eq!(
+                approved::compare(&after, &still).unwrap().share,
+                0.0,
+                "the last good look stays"
+            );
+
+            // 3. the file made right again is used
+            rewrite(&file, |text| {
+                text.replace("deep_darken = 7", "deep_darken = 0.1")
+            });
+            let Some(Ok(again)) = watch.poll() else {
+                panic!("a good file is used again");
+            };
+            show.set_look(again);
+            assert_ne!(
+                approved::compare(&before, &show.picture(0.0, scenario.wind).unwrap())
+                    .unwrap()
+                    .share,
+                0.0
+            );
             std::fs::remove_dir_all(directory).unwrap();
         }
     }

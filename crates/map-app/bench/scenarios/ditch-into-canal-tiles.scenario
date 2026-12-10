@@ -1,0 +1,10 @@
+shows:  A ditch running into a canal, the smallest of waters meeting a line of another kind: their tints pass into each other with no line
+scene:  tiles
+map:
+  pa pa pa cn pa
+   di di di cn pa
+  pa pa pa cn pa
+   pa pa pa cn pa
+camera: view=106,-26,50 tilt=50 turn=0
+wind:   4,225
+times:  0

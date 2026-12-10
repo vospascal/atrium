@@ -627,6 +627,80 @@ fetch per direction (no source); whether the sea at the dunes is close enough to
 satisfy Pascal's eye; `--seams` does not draw the living water (it compares the chunks with the drawing, whose
 water is its own). Pools with no wet bounds do not trigger the animation.
 
+## The look file: the numbers that are choices of the eye (2026-12-10)
+
+`src/water.look` is plain `key = value` lines, a comment above each saying what it does and a `# range: a to b`
+line for what it makes sense in (a colour is three numbers). **It is the only place these numbers are written**:
+the compiled-in defaults are the file itself (`include_str!` in `look.rs`), the keys, their widths and their ranges
+are read from it, and a text read later (the bench's saved file, a `world` call) is checked against the compiled-in
+schema, so an edit cannot widen a range or add a key. A line out of range, a key that is not there, a key twice or
+a key left out is refused with the line (`water.look line 24: ...`) and the last good look stays.
+
+- **How it reaches the shader**: a `look` array of `vec4`s at the end of the `WaterWorld` uniform, one for each key in the
+  file's order, and a WGSL function for each (`look_shallow_amount()`, `look_foam_colour()`), written in front of the
+  shader from the schema (`look::wgsl`, in `water_shader::constants`). A changed look is a write of a few hundred bytes
+  (`Renderer::draw` writes it after the wind's tables, when the look is another `Arc<Look>`): no pipeline and no shader
+  is made again.
+- **Who reads it**: the app and the headless world use the compiled-in file. The bench window polls `water.look` in the
+  source folder like the shader (`bench/reload.rs`, `LookWatch`) and uses a saved change in the next frame; a refused
+  one is in the title and on stderr and changes nothing. `world {"look": {"shallow_amount": 0.3}}` sets keys in a
+  running window, bench or headless world without touching the file (all or nothing, checked first; the clock and the
+  wind of the same call are not changed if a key is refused) and `world {}` answers every key with its value. **Nothing
+  writes the file back**, by design: a number found by eye is put in the file by a person or an agent who has seen it.
+  A scenario change keeps the look, the wind and the debug view the person set.
+- **What stayed a constant, and why**: the physics (`waves.rs`: the breaking index, the dispersion, the tables); the beach
+  and the bed (`BEACH_FROM`, `BED_REACH`, `BED_REACH_LEAST`, `MOUTH_DEPTH`, `MOUTH_BREAKING_LOST`, `MOUTH_BLEND`), which are
+  geometry of the data the shader reads, not tastes; the shapes of the smoothsteps that decide *where* a thing is
+  (where the mouth blend starts, `open`, `beach_share`, the swash's depths, the foam's front); the gusts' lattice
+  (12 and 3.6 wavelengths); and the `JOIN_*` numbers of the join blend, which are baked into the water pictures (below).
+  A number is in the file when a person could want it otherwise without a reason from physics.
+- Tests: `look::tests` (parse, refusal with the line, the file is the defaults, a range cannot be widened, order of
+  keys that must keep an order), `bench::reload::tests::gpu` (a changed file changes the picture, a refused one keeps the
+  last good look, the fixed file is used again, with no new pipeline), `headless::tests::gpu` (a look set by name changes
+  the picture, a refused one changes nothing), `control::tests` (the tool).
+
+## One water across a join (2026-12-10)
+
+The drawing gives each kind of water a tint, with the generator's depth tint in it, and a hard line where two kinds
+meet (a canal into a lake, a stream into a pond, a ditch into a canal). The living water paints in that tint, so the
+line showed in it: "it is not like a cut in the water, it flows through continuously". The sea share of a mouth was
+averaged along its own gradient; the general form is that **the base colour is a function of the water around it
+over a short reach**.
+
+- **Where it is done: on the CPU, in the chunk's water picture** (`water_picture::blend_joins`), not in the shader.
+  Finding a step in the tint needs the pixels next to each other, and a shader pixel sees only those it asks for. Three
+  attempts in the shader failed, and each is worth knowing: a blur of the tint everywhere flattened the generator's depth
+  tint (a pond is darker in its middle, 19 levels, and turned flat: five bench pictures changed by up to 19 levels);
+  a blur used only where 24 taps found a difference between the picture and its coarse level found the join by chance,
+  not reliably (the footprint of the coarse level is under a metre at this detail); a blur with 12 taps in two rings
+  gave a staircase of its own (5, 8, 6 levels for reaches of 10, 16, 24 m: not monotone).
+- **How**: a pixel is on a join where the tint of two pixels half a metre apart differs by 6 levels or more (the depth
+  tint changes by a level or two over that); the distance to the nearest such pixel is a chamfer transform; within the
+  reach the tint is the mean tint of the water of a window round the pixel (a summed-area table, so the cost does not
+  grow with the reach; the weight of the picture is untouched), fading over the last 40% of the reach. A step becomes a
+  ramp over twice the reach, and a pixel farther than the reach from any step is as it was, the pond's bowl with it.
+- **The reach is 3.5 m, a constant and not a key of `water.look`**: it has to be less than the gutter (4 m) so that a
+  pixel has its whole window in its own chunk's picture and the neighbour, which has the same ground in its gutter,
+  comes to the same colour (a longer reach would be cut short at the border and show the border as a line), and a change
+  of it is the water pictures made again, which a live key cannot do. It is also short for a reason of width: a canal is
+  4 m across and a reach of the sea's width would colour it with the lake.
+- **Checked**: `water_picture::tests` (a step between two tints is a ramp as wide as two reaches with no step of more than
+  two levels between pixels and the ends untouched; a smooth tint and a bank are not joins), three bench scenarios
+  with real tiles (`canal-into-lake-tiles`, `stream-into-pond-tiles`, `ditch-into-canal-tiles`), and
+  `headless::tests::gpu::no_line_shows_across_any_join_of_waters_on_the_start_map`: for every join the `map` tool finds
+  on the start map (mouth, line into open water, line into a pond, line into a line) it takes a straight line of 20 m
+  through the join, in water a metre from any bank and with two kinds on it, draws the map from above with the look
+  bare (no marks, foam, tones, or shading by depth: what is left is the base colour) and asserts that the mean colour of
+  a metre of the line differs from the next metre's by no more than **6 levels of 255**. Before the blend the worst, a
+  canal into a lake, stepped by 22; now the worst is 5. Seven of the ten joins have such a line; three (a creek into the
+  sea and two streams into ponds) are too shallow or too narrow to have 20 m of water a metre from a bank, and are
+  looked at in the bench instead. A bank's outline and a drawn asset are not water-coloured (not bluer than red) and a
+  metre with one in it is not judged.
+- **Not done, and why**: the dark patch at a mouth is the depth, not a colour line: the canal's bed (2.0 m) runs on
+  into the lake and the shader darkens by depth; the generator's, and real. A stream into a lake at (642, -267) has a
+  bar 0.19 m deep across its mouth between 0.4 m on each side (a depth contour of the generator's bed, found by the
+  walk with the depth shading on): it shows as a faint pale band and is a generator matter, not a colour step.
+
 ## Shaders and the bench (2026-12-10)
 
 A shader is built and judged on a small scene, not on the whole map: the whole-map round took 25 to 45
@@ -1045,12 +1119,12 @@ flow is zero in the sea), and the sea share going from 0 to 1 over the mouth's b
 ## Tests: three commands (2026-12-10)
 
 ```sh
-cargo test -p atrium-map                          # everyday: 353 pure tests, about 1.5 s run (2.4 s with the start)
-cargo test -p atrium-map -- --ignored gpu::       # only the 5 that draw with a GPU adapter, about 12 s
-cargo test -p atrium-map -- --include-ignored     # all 424; run this before a commit, about 14 s
+cargo test -p atrium-map                          # everyday: 363 pure tests, about 1.5 s run (2.4 s with the start)
+cargo test -p atrium-map -- --ignored gpu::       # only the 8 that draw with a GPU adapter, about 45 s
+cargo test -p atrium-map -- --include-ignored     # all 437; run this before a commit, about a minute
 ```
 
-(`-- --ignored --skip gpu::` is the 66 that lay a map out, about 11 s.) The split is by what a test needs, in one
+(`-- --ignored --skip gpu::` is the 66 that lay a map out, about 12 s.) The split is by what a test needs, in one
 build (`#[ignore]`, so the pure tests' build is the same as ever and the slow ones show as "ignored" in every run
 and are not silently absent; a feature gate would rebuild the crate each time the command changed):
 

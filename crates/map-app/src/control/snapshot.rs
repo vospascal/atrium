@@ -155,6 +155,7 @@ mod tests {
             },
             living_water: true,
             debug: DebugView::Flow,
+            look: serde_json::Value::Null,
         };
         let camera = CameraView {
             east: 334.0,

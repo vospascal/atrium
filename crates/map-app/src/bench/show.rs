@@ -75,7 +75,13 @@ impl Show {
         };
         let made = started.elapsed();
         let started = Instant::now();
-        let (living, wind) = (self.screen.living(), self.screen.wind());
+        // what the person set on the screen stays across a scenario: the water, the wind, the debug view, the look
+        let (living, wind, debug, look) = (
+            self.screen.living(),
+            self.screen.wind(),
+            self.screen.debug(),
+            self.screen.look().clone(),
+        );
         self.screen = Screen::new(
             f64::from(self.size.0),
             f64::from(self.size.1),
@@ -84,6 +90,8 @@ impl Show {
         self.screen.without_palette();
         self.screen.set_living(living);
         self.screen.set_wind(wind);
+        self.screen.set_debug(debug);
+        self.screen.set_look(look);
         let camera = scenario.camera;
         self.screen.open_with(Opening {
             tilt_degrees: camera.tilt_degrees,
@@ -137,6 +145,11 @@ impl Show {
 
     pub fn set_debug(&mut self, debug: DebugView) {
         self.screen.set_debug(debug);
+    }
+
+    /// Uses `look` for the water from the next frame: no pipeline and no shader changes with it.
+    pub fn set_look(&mut self, look: std::sync::Arc<crate::look::Look>) {
+        self.screen.set_look(look);
     }
 
     pub fn debug(&self) -> DebugView {

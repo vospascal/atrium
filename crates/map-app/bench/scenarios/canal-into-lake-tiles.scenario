@@ -1,0 +1,10 @@
+shows:  A canal across pasture running into a lake: the canal's pale tint and the lake's dark one pass into each other over a few metres, with no line where they meet
+scene:  tiles
+map:
+  pa pa cn pa pa
+   pa pa cn pa pa
+  la la la la la
+   la la la la la
+camera: view=54,-36,60 tilt=50 turn=0
+wind:   4,225
+times:  0

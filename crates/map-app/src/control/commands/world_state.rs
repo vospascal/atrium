@@ -18,6 +18,7 @@ pub(super) struct Arguments {
     rate: Option<f64>,
     living_water: Option<bool>,
     debug: Option<String>,
+    look: Option<serde_json::Map<String, Value>>,
 }
 
 /// The change `arguments` ask for, on top of the wind the world has.
@@ -47,6 +48,7 @@ pub(super) fn change_of(arguments: &Arguments, current: Wind) -> Result<StateCha
         rate: arguments.rate,
         living_water: arguments.living_water,
         debug,
+        look: arguments.look.clone(),
     })
 }
 

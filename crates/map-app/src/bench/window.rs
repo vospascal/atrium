@@ -15,7 +15,7 @@ use winit::keyboard::{Key, NamedKey};
 use winit::window::WindowId;
 
 use crate::app::{open_window, Window3d};
-use crate::bench::reload::{Reloaded, Watch};
+use crate::bench::reload::{LookWatch, Reloaded, Watch};
 use crate::bench::scenario::Scenario;
 use crate::bench::show::Show;
 use crate::bench::{scenarios_directory, shaders_directory};
@@ -135,6 +135,7 @@ pub fn run(first: Option<&str>) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|why| format!("no event loop: {why}"))?;
     let mut bench = Bench {
         watch: Watch::new(ShaderId::Water.shader(), &shaders_directory()),
+        look_watch: LookWatch::new(&shaders_directory()),
         scenarios,
         index,
         window: None,
@@ -168,6 +169,7 @@ struct Bench {
     window: Option<Surface>,
     show: Option<Show>,
     watch: Watch,
+    look_watch: LookWatch,
     clock: Clock,
     last_tick: Instant,
     last_poll: Instant,
@@ -249,6 +251,23 @@ impl Bench {
         }
     }
 
+    /// The look file, read again when it is saved: a change is in the next frame, a refused one changes nothing.
+    fn poll_look(&mut self) {
+        let Some(show) = &mut self.show else { return };
+        match self.look_watch.poll() {
+            None => {}
+            Some(Ok(look)) => {
+                show.set_look(look);
+                eprintln!("water.look read again");
+                self.shader_status = "water.look read again".into();
+            }
+            Some(Err(why)) => {
+                eprintln!("water.look REFUSED, the last good look stays: {why}");
+                self.shader_status = format!("LOOK ERROR (last good stays) {why}");
+            }
+        }
+    }
+
     fn redraw(&mut self) {
         let (Some(surface), Some(show)) = (&mut self.window, &mut self.show) else {
             return;
@@ -307,6 +326,7 @@ impl Bench {
                     // a reload of the shader's files on request
                     self.watch = Watch::new(ShaderId::Water.shader(), &shaders_directory());
                     self.watch.forget();
+                    self.look_watch.forget();
                 } else if text == "0" {
                     if let Some(show) = &mut self.show {
                         show.look_at_start(&self.scenarios[self.index]);
@@ -414,6 +434,7 @@ impl ApplicationHandler for Bench {
         if now - self.last_poll >= POLL {
             self.last_poll = now;
             self.poll_shader();
+            self.poll_look();
         }
         self.refresh_title();
         if let Some(surface) = &self.window {

@@ -11,12 +11,14 @@ use crate::camera::Camera;
 use crate::chunks;
 use crate::debug_view::DebugView;
 use crate::geometry::{MetreRect, PixelRect};
+use crate::look::Look;
 use crate::rim::Side;
 use crate::sight::Sight;
 use crate::terrain::{Terrain, WorldVertex};
 use crate::walls;
 use crate::wind::Wind;
 use atrium_tiles::Piece;
+use std::sync::Arc;
 
 /// The colour of the window and of a place with no tile.
 pub const BACKGROUND: [u8; 3] = [0xf4, 0xf1, 0xea];
@@ -89,6 +91,8 @@ pub enum Draw {
         seconds: f32,
         wind: Wind,
         debug: DebugView,
+        /// The look's numbers (`look.rs`).
+        look: Arc<Look>,
     },
     /// A picture stretched over a rectangle of the window.
     Quad { slot: Slot, rect: PixelRect },
@@ -147,18 +151,19 @@ pub struct Frame<'a> {
     pub palette_width: f64,
     /// The time of the living water in seconds and the wind it is under, or `None` for the
     /// drawing's water.
-    pub water: Option<(f32, Wind, DebugView)>,
+    pub water: Option<(f32, Wind, DebugView, Arc<Look>)>,
 }
 
 pub fn draw_list(frame: &Frame) -> Vec<Draw> {
     let mut draws = Vec::new();
     if let Some(camera) = frame.camera {
         draws.push(Draw::View(*camera));
-        if let Some((seconds, wind, debug)) = frame.water {
+        if let Some((seconds, wind, debug, look)) = frame.water.clone() {
             draws.push(Draw::Water {
                 seconds,
                 wind,
                 debug,
+                look,
             });
         }
         if let Some(page) = frame.single_piece {
@@ -478,7 +483,8 @@ mod tests {
         let camera = camera(50.0, 0.0);
         let mut with = frame(Some(&camera), &[], &[]);
         let wind = Wind::new(8.0, 90.0).unwrap();
-        with.water = Some((2.5, wind, DebugView::Depth));
+        let look = Look::defaults();
+        with.water = Some((2.5, wind, DebugView::Depth, look.clone()));
         let draws = draw_list(&with);
         assert_eq!(draws[0], Draw::View(camera));
         assert_eq!(
@@ -486,7 +492,8 @@ mod tests {
             Draw::Water {
                 seconds: 2.5,
                 wind,
-                debug: DebugView::Depth
+                debug: DebugView::Depth,
+                look,
             }
         );
         let without = draw_list(&frame(Some(&camera), &[], &[]));
