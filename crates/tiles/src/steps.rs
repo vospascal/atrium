@@ -146,4 +146,214 @@ mod tests {
         assert!(steps[1].1 >= Duration::from_millis(2));
         assert!(steps[0].1 < steps[1].1);
     }
+
+    /// A measurement, not a check: what painting one tile of a start map changes, for the tile in
+    /// the middle and sixteen spread over the map: how many pieces, how far from the tile, in
+    /// which of a piece's four parts, and how far from the tile each part of the layout differs,
+    /// which names what carried the change. Run it in release:
+    /// `cargo test --release -p atrium-tiles -- --ignored --nocapture what_one_painted_tile_changes`.
+    /// It measures 44 by 36 and 70 by 70 tiles (half a minute); `ATRIUM_TILES_SIZES` chooses the
+    /// sizes, as above.
+    #[test]
+    #[ignore = "a measurement: prints which pieces one painted tile changes, how far away and why"]
+    fn what_one_painted_tile_changes() {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        use crate::point::Point;
+        use crate::{Piece, Pieces, Place, TileKind};
+
+        /// Beyond this from the tile a piece that changed is far: a tile is 29 m wide and a
+        /// piece 128 m.
+        const FAR: f64 = 150.0;
+
+        /// The farthest from `tile` that a point is that only one of the two lists has, in
+        /// metres; 0 when the lists have the same points.
+        fn reach(tile: Point, old: Vec<Point>, new: Vec<Point>) -> f64 {
+            let bits = |points: Vec<Point>| -> BTreeSet<(u64, u64)> {
+                points
+                    .iter()
+                    .map(|point| (point.x.to_bits(), point.y.to_bits()))
+                    .collect()
+            };
+            let (old, new) = (bits(old), bits(new));
+            old.symmetric_difference(&new)
+                .map(|(x, y)| Point::new(f64::from_bits(*x), f64::from_bits(*y)).distance(tile))
+                .fold(0.0, f64::max)
+        }
+
+        /// The farthest from `tile` that a sample of the heights differs, in metres.
+        fn reach_of_heights(tile: Point, old: &Layout, new: &Layout) -> f64 {
+            let (old, new) = (&old.relief().samples, &new.relief().samples);
+            if (old.columns(), old.rows()) != (new.columns(), new.rows()) {
+                return f64::INFINITY;
+            }
+            let mut farthest = 0.0f64;
+            for row in 0..old.rows() {
+                for column in 0..old.columns() {
+                    if old.grown(column, row).to_bits() != new.grown(column, row).to_bits() {
+                        farthest = farthest.max(old.point(column, row).distance(tile));
+                    }
+                }
+            }
+            farthest
+        }
+
+        /// How a line of a piece's drawing is drawn: its attributes without its points.
+        fn look(line: &str) -> String {
+            match line.split_once("\" ") {
+                Some((head, look)) if head.starts_with("<path d=") => {
+                    look.chars().take(64).collect()
+                }
+                _ => line.chars().take(24).collect(),
+            }
+        }
+
+        /// The looks of the lines only one of the two drawings of `piece` has.
+        fn looks_that_differ(before: &Pieces, after: &Pieces, piece: Piece) -> BTreeSet<String> {
+            let lines = |pieces: &Pieces| -> BTreeSet<String> {
+                pieces
+                    .svg(piece)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::to_owned)
+                    .collect()
+            };
+            let (old, new) = (lines(before), lines(after));
+            old.symmetric_difference(&new)
+                .map(|line| look(line))
+                .collect()
+        }
+
+        let asked = std::env::var("ATRIUM_TILES_SIZES").unwrap_or_else(|_| "44x36,70x70".into());
+        for size in asked.split(',') {
+            let (columns, rows) = size.split_once('x').expect("a size is <columns>x<rows>");
+            let (columns, rows): (i32, i32) = (
+                columns.parse().expect("columns are a whole number"),
+                rows.parse().expect("rows are a whole number"),
+            );
+            let map = TileMap::started(&Start::past_the_most(columns as usize, rows as usize), 1);
+            let laid_before = Layout::new(&map, 1);
+            let before = laid_before.pieces();
+            let prints: BTreeMap<Piece, u64> = before.fingerprints().collect();
+            let mut far_looks: BTreeMap<String, usize> = BTreeMap::new();
+            let mut counts = Vec::new();
+            let places =
+                std::iter::once(Place::new(rows / 2, columns / 2)).chain((0..16).map(|step| {
+                    Place::new(
+                        rows * (2 * (step / 4) + 1) / 8,
+                        columns * (2 * (step % 4) + 1) / 8,
+                    )
+                }));
+            for place in places {
+                let was = map.kind(place).expect("a tile of the map");
+                let to = if was == TileKind::Wood {
+                    TileKind::Pasture
+                } else {
+                    TileKind::Wood
+                };
+                let (east, north) = place.centre();
+                let tile = Point::new(east, north);
+                let laid_after = Layout::new(&map.painted(place, to), 1);
+                let after = laid_after.pieces();
+                // How far a piece's square is from the tile's middle, in metres.
+                let away = |piece: Piece| {
+                    let (west, top) = piece.corner();
+                    let across = (west - east).max(east - (west + Piece::SIDE)).max(0.0);
+                    let up = (north - top).max((top - Piece::SIDE) - north).max(0.0);
+                    across.hypot(up)
+                };
+                let changed: Vec<Piece> = after
+                    .fingerprints()
+                    .filter(|(piece, print)| prints.get(piece) != Some(print))
+                    .map(|(piece, _)| piece)
+                    .collect();
+                let far: Vec<Piece> = changed
+                    .iter()
+                    .copied()
+                    .filter(|piece| away(*piece) > FAR)
+                    .collect();
+                let farthest = changed.iter().map(|piece| away(*piece)).fold(0.0, f64::max);
+                // Of the far pieces, how many have another drawing, and how many the same
+                // drawing, heights and trees with only other water under it.
+                let mut drawn_again = 0;
+                let mut only_water = 0;
+                for piece in &far {
+                    let looks = looks_that_differ(&before, &after, *piece);
+                    drawn_again += usize::from(!looks.is_empty());
+                    only_water += usize::from(
+                        looks.is_empty()
+                            && before.trees(*piece) == after.trees(*piece)
+                            && before.water(*piece) != after.water(*piece),
+                    );
+                    for look in looks {
+                        *far_looks.entry(look).or_default() += 1;
+                    }
+                }
+                let ends = |layout: &Layout| {
+                    layout
+                        .path
+                        .as_ref()
+                        .map(|path| (path.hexes[0], path.hexes[path.hexes.len() - 1]))
+                };
+                let hexes = |layout: &Layout| layout.path.as_ref().map(|path| path.hexes.clone());
+                let path = if ends(&laid_before) != ends(&laid_after) {
+                    "the path has other ends"
+                } else if hexes(&laid_before) != hexes(&laid_after) {
+                    "the path takes another way"
+                } else {
+                    "the path is the same"
+                };
+                println!(
+                    "{size} row {:2} column {:2}, {was:?} to {to:?}: {:3} of {} pieces change, {:3} more than {FAR} m away ({drawn_again} drawn again, {only_water} with only other water), the farthest {farthest:4.0} m; {path}",
+                    place.row(),
+                    place.column(),
+                    changed.len(),
+                    prints.len(),
+                    far.len(),
+                );
+                let both = |points: &dyn Fn(&Layout) -> Vec<Point>| {
+                    reach(tile, points(&laid_before), points(&laid_after))
+                };
+                println!(
+                    "    the layout differs to: borders {:.0} m, lines {:.0}, pools {:.0}, trees {:.0}, reeds {:.0}, path {:.0}, heights {:.0}, height lines {:.0}",
+                    both(&|layout| layout.chains.iter().flat_map(|chain| chain.line.clone()).collect()),
+                    both(&|layout| layout.lines.iter().flat_map(|line| line.points.clone()).collect()),
+                    both(&|layout| {
+                        layout
+                            .ponds
+                            .iter()
+                            .chain(&layout.pools)
+                            .flat_map(|pool| pool.outline.clone())
+                            .collect()
+                    }),
+                    both(&|layout| layout.trees.iter().map(|tree| tree.point).collect()),
+                    both(&|layout| layout.reeds.clone()),
+                    both(&|layout| layout.path.iter().flat_map(|path| path.line.clone()).collect()),
+                    reach_of_heights(tile, &laid_before, &laid_after),
+                    both(&|layout| {
+                        layout
+                            .relief()
+                            .contours
+                            .iter()
+                            .flat_map(|contour| contour.points.clone())
+                            .collect()
+                    }),
+                );
+                counts.push(changed.len());
+            }
+            counts.sort_unstable();
+            println!(
+                "{size}: of {} tiles, the fewest pieces changed {}, the middle one {}, the most {}",
+                counts.len(),
+                counts[0],
+                counts[counts.len() / 2],
+                counts[counts.len() - 1]
+            );
+            let mut far_looks: Vec<(String, usize)> = far_looks.into_iter().collect();
+            far_looks.sort_by(|one, other| other.1.cmp(&one.1));
+            for (look, pieces) in far_looks.iter().take(8) {
+                println!("  in {pieces:4} far pieces that were drawn again: {look}");
+            }
+        }
+    }
 }

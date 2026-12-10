@@ -8,25 +8,47 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::kinds::TileKind;
-use crate::parallel::{in_parallel, runs};
+use crate::parallel::in_parallel;
 use crate::point::Point;
 
 use super::contours::{self, extended, Contour, Grid};
+use super::prints::{Prints, CELL};
 use super::{Surface, DEPTH_CAP};
 
 /// A ground is worth saying the depth of when it goes this deep, in metres.
 pub(crate) const DEEP: f64 = 10.0;
 
-/// How many rows of the grid one job samples: enough that taking a job costs nothing beside doing
-/// it, few enough that a small map still has a job for every core.
-const ROWS_PER_JOB: usize = 8;
-
-/// What one job sampled: the heights of its rows and what was lowest, highest and deepest in them.
-struct Sampled {
-    heights: Vec<f64>,
-    deepest: BTreeMap<TileKind, f64>,
+/// What the samples of one cell of the grid say besides their heights: the lowest and the
+/// highest of them, and how deep into its patch each ground goes among them. Kept for each cell,
+/// so that what a whole relief says can be put together from cells sampled at different times.
+#[derive(Debug, Clone)]
+struct Summary {
     lowest: f64,
     highest: f64,
+    deepest: Vec<(TileKind, f64)>,
+}
+
+impl Summary {
+    /// The summary of no sample at all.
+    fn of_nothing() -> Summary {
+        Summary {
+            lowest: f64::INFINITY,
+            highest: f64::NEG_INFINITY,
+            deepest: Vec::new(),
+        }
+    }
+}
+
+/// The samples of a relief, kept for the relief of a later layout of nearly the same map: where
+/// that layout's surface is the same as this one's was, they are its samples too.
+#[derive(Debug)]
+pub(crate) struct Earlier {
+    /// What the surface the samples were taken of was, cell by cell.
+    prints: Prints,
+    columns: usize,
+    rows: usize,
+    heights: Vec<f64>,
+    summaries: Vec<Summary>,
 }
 
 /// The height at the points of the grid: whole metres of the world.
@@ -105,6 +127,12 @@ pub(crate) struct Relief {
     /// For each ground that has a point `DEEP` or more inside its patch, in the
     /// order of `TileKind::ALL`, its deepest sample, at most `DEPTH_CAP`.
     pub(crate) deepest: Vec<(TileKind, f64)>,
+    /// What each cell of the grid says, row after row.
+    summaries: Vec<Summary>,
+    /// How many of those cells were sampled for this relief, and not taken from an earlier one,
+    /// and how many there are: what the tests ask, to know that something was taken.
+    #[cfg(test)]
+    pub(crate) cells_sampled: (usize, usize),
 }
 
 impl Relief {
@@ -113,47 +141,81 @@ impl Relief {
         self.interval * contours::INDEX_EVERY as f64
     }
 
-    /// Samples `surface` over the map inside `bounds`.
-    pub(crate) fn take(surface: &Surface, bounds: (Point, Point)) -> Relief {
+    /// Samples `surface` over the map inside `bounds`. A cell of the grid (`prints::CELL`) whose
+    /// surface is what it was for `earlier`, as far as a height looks, is not sampled: its samples
+    /// are taken from there. The relief is the same either way, to the bit.
+    pub(crate) fn take(
+        surface: &Surface,
+        bounds: (Point, Point),
+        earlier: Option<&Earlier>,
+    ) -> Relief {
         let grid = Grid::new(bounds);
-        // The rows are sampled on every core, a run of rows per job, and put together in the
-        // order of the rows: a sample depends on its point alone, and the lowest, the highest and
-        // the deepest are the same in any order, so the relief is the same on any machine.
-        let sampled = in_parallel(&runs(grid.rows, ROWS_PER_JOB), |rows| {
-            let mut part = Sampled {
-                heights: vec![f64::NAN; grid.columns * rows.len()],
-                deepest: BTreeMap::new(),
-                lowest: f64::INFINITY,
-                highest: f64::NEG_INFINITY,
-            };
-            for (index, row) in rows.clone().enumerate() {
-                for column in 0..grid.columns {
+        let (across, up) = (grid.columns.div_ceil(CELL), grid.rows.div_ceil(CELL));
+        debug_assert_eq!(surface.prints().across(), (across, up));
+        let earlier =
+            earlier.filter(|earlier| (earlier.columns, earlier.rows) == (grid.columns, grid.rows));
+        let again = earlier.map_or_else(
+            || vec![true; across * up],
+            |earlier| surface.prints().sampled_again(&earlier.prints),
+        );
+        let cells: Vec<usize> = (0..across * up).filter(|cell| again[*cell]).collect();
+        // The cells are sampled on every core and put in their places: a sample depends on its
+        // point alone, and the lowest, the highest and the deepest are the same in any order, so
+        // the relief is the same on any machine.
+        let sampled = in_parallel(&cells, |cell| {
+            let columns = (cell % across) * CELL..((cell % across + 1) * CELL).min(grid.columns);
+            let rows = (cell / across) * CELL..((cell / across + 1) * CELL).min(grid.rows);
+            let mut heights = vec![f64::NAN; columns.len() * rows.len()];
+            let mut deepest: BTreeMap<TileKind, f64> = BTreeMap::new();
+            let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
+            for (up, row) in rows.clone().enumerate() {
+                for (along, column) in columns.clone().enumerate() {
                     let point = grid.point(column, row);
                     let (Some(ground), Some(height)) =
                         (surface.ground(point), surface.height(point))
                     else {
                         continue;
                     };
-                    part.heights[index * grid.columns + column] = height;
-                    part.lowest = part.lowest.min(height);
-                    part.highest = part.highest.max(height);
+                    heights[up * columns.len() + along] = height;
+                    lowest = lowest.min(height);
+                    highest = highest.max(height);
                     let depth = surface.depth(point, ground);
-                    let best = part.deepest.entry(ground).or_insert(0.0);
+                    let best = deepest.entry(ground).or_insert(0.0);
                     *best = best.max(depth);
                 }
             }
-            part
+            let summary = Summary {
+                lowest,
+                highest,
+                deepest: deepest.into_iter().collect(),
+            };
+            (columns, rows, heights, summary)
         });
-        let mut heights = Vec::with_capacity(grid.columns * grid.rows);
+        let (mut heights, mut summaries) = match earlier {
+            Some(earlier) if cells.len() < across * up => {
+                (earlier.heights.clone(), earlier.summaries.clone())
+            }
+            _ => (
+                vec![f64::NAN; grid.columns * grid.rows],
+                vec![Summary::of_nothing(); across * up],
+            ),
+        };
+        for (cell, (columns, rows, sampled, summary)) in cells.iter().zip(sampled) {
+            for (up, row) in rows.enumerate() {
+                let from = row * grid.columns + columns.start;
+                heights[from..from + columns.len()]
+                    .copy_from_slice(&sampled[up * columns.len()..(up + 1) * columns.len()]);
+            }
+            summaries[*cell] = summary;
+        }
         let mut deepest: BTreeMap<TileKind, f64> = BTreeMap::new();
         let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
-        for part in sampled {
-            heights.extend(part.heights);
-            lowest = lowest.min(part.lowest);
-            highest = highest.max(part.highest);
-            for (ground, depth) in part.deepest {
-                let best = deepest.entry(ground).or_insert(0.0);
-                *best = best.max(depth);
+        for summary in &summaries {
+            lowest = lowest.min(summary.lowest);
+            highest = highest.max(summary.highest);
+            for (ground, depth) in &summary.deepest {
+                let best = deepest.entry(*ground).or_insert(0.0);
+                *best = best.max(*depth);
             }
         }
         let deepest = TileKind::ALL
@@ -181,6 +243,21 @@ impl Relief {
             lowest,
             highest,
             deepest,
+            summaries,
+            #[cfg(test)]
+            cells_sampled: (cells.len(), across * up),
+        }
+    }
+
+    /// The samples, kept for the relief of a later layout, with the `prints` of the surface they
+    /// were taken of.
+    pub(crate) fn kept(self, prints: Prints) -> Earlier {
+        Earlier {
+            prints,
+            columns: self.samples.grid.columns,
+            rows: self.samples.grid.rows,
+            heights: self.samples.heights,
+            summaries: self.summaries,
         }
     }
 }

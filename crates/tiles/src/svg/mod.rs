@@ -69,7 +69,7 @@ mod whole;
 use std::collections::BTreeSet;
 
 use crate::kinds::TileKind;
-use crate::layout::Layout;
+use crate::layout::{Kept, Layout};
 use crate::meet::Border;
 use crate::steps::{Clock, StepTimes};
 
@@ -124,8 +124,15 @@ impl Layout {
 
     /// The pieces, as `pieces` makes them, and how long each step of making them took.
     pub fn pieces_timed(&self) -> (Pieces, StepTimes) {
+        self.pieces_timed_after(None)
+    }
+
+    /// The pieces, as `pieces_timed` makes them, with what was `kept` of the layout the map had
+    /// before an edit (`Layout::kept`): what the edit does not reach is taken from there and
+    /// not made again. The pieces are the same with it and without, to the bit.
+    pub fn pieces_timed_after(&self, kept: Option<&Kept>) -> (Pieces, StepTimes) {
         let mut clock = Clock::new();
-        self.relief();
+        self.relief_after(kept);
         clock.step("relief");
         let drawing = Drawing::new(self, View::Top);
         clock.step("drawing");

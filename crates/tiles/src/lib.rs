@@ -41,7 +41,7 @@ mod water;
 pub use api::{PatchSize, Picks, TileMap};
 pub use heights::Heights;
 pub use kinds::TileKind;
-pub use layout::Layout;
+pub use layout::{Kept, Layout};
 pub use lift::Lift;
 pub use piece::Piece;
 pub use place::Place;

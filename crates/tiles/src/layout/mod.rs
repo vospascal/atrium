@@ -54,7 +54,7 @@ use crate::steps::{Clock, StepTimes};
 
 pub(crate) use chains::Chain;
 use height::Rises;
-pub(crate) use height::{Contour, Relief, Samples, Surface, DEPTH_CAP};
+pub(crate) use height::{Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP};
 pub(crate) use index::{measured_segments, spot, Segment, SegmentIndex, SLACK};
 pub(crate) use lakes::Lakes;
 pub(crate) use lines::{Flow, Line, Origin};
@@ -90,6 +90,13 @@ pub struct Layout {
     raised_tiles: usize,
     lowered_tiles: usize,
     relief: OnceLock<Relief>,
+}
+
+/// What is kept of a layout for the next layout of nearly the same map (`Layout::kept`). It
+/// holds the heights sampled every metre, 8 bytes a square metre of the map's box.
+#[derive(Debug)]
+pub struct Kept {
+    relief: Option<Earlier>,
 }
 
 impl Layout {
@@ -226,8 +233,35 @@ impl Layout {
     /// asked for, by the drawing or the summary, and not when the layout is
     /// made: a layout nobody draws never pays for it.
     pub(crate) fn relief(&self) -> &Relief {
-        self.relief
-            .get_or_init(|| Relief::take(&self.surface, self.bounds))
+        self.relief_after(None)
+    }
+
+    /// The relief, as `relief` gives it, taken with what was `kept` of an earlier layout: where
+    /// the surface is what it was then, the heights are not sampled again. Only the first asking
+    /// takes it, so this is asked before anything else asks for the relief.
+    pub(crate) fn relief_after(&self, kept: Option<&Kept>) -> &Relief {
+        self.relief.get_or_init(|| {
+            Relief::take(
+                &self.surface,
+                self.bounds,
+                kept.and_then(|kept| kept.relief.as_ref()),
+            )
+        })
+    }
+
+    /// What is kept of this layout for the next one of nearly the same map, after an edit:
+    /// hand it to `pieces_timed_after` of that layout, which then makes again only what the
+    /// edit reaches (today: the heights sampled every metre; the rest is made whole). Nothing is
+    /// kept of a layout whose pieces were never cut.
+    pub fn kept(self) -> Kept {
+        let Layout {
+            relief, surface, ..
+        } = self;
+        Kept {
+            relief: relief
+                .into_inner()
+                .map(|relief| relief.kept(surface.into_prints())),
+        }
     }
 
     /// A line saying what the layout holds: hexes, how many are raised and

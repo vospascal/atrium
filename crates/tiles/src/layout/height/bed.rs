@@ -30,16 +30,16 @@ const SHORE_BUCKET: f64 = 32.0;
 /// The two beds a mouth joins.
 #[derive(Debug)]
 pub(super) struct Mouth {
-    lake: Bed,
-    sea: Bed,
+    pub(super) lake: Bed,
+    pub(super) sea: Bed,
     /// How far from land the deeper of the two beds is as deep as it gets, in metres.
-    reach: f64,
+    pub(super) reach: f64,
     /// The shores land lies across, and the borders between a lake and the sea: every sample
     /// of open water asks how far each is. (Asked of the index of every chain, with its small
     /// buckets, a sample in the open sea looked through nearly two thousand buckets to learn
     /// that no land is within reach; it was half of what the heights of a big map took.)
-    land_shores: SegmentIndex,
-    borders: SegmentIndex,
+    pub(super) land_shores: SegmentIndex,
+    pub(super) borders: SegmentIndex,
 }
 
 impl Mouth {

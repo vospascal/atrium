@@ -41,6 +41,7 @@ mod foredune;
 mod hills;
 mod land;
 mod locate;
+mod prints;
 mod relief;
 mod sections;
 mod shore;
@@ -61,7 +62,8 @@ use locate::Locator;
 
 pub(crate) use contours::Contour;
 pub(crate) use hills::{Hill, Hills};
-pub(crate) use relief::{Relief, Samples};
+pub(crate) use prints::Prints;
+pub(crate) use relief::{Earlier, Relief, Samples};
 pub(crate) use swales::Trough;
 
 /// How deep a patch is, at the most, in metres: the search for the nearest
@@ -134,6 +136,26 @@ struct LineField<Section> {
     sections: Vec<(f64, Section)>,
     /// The largest of those half widths, in metres.
     widest_half: f64,
+    /// Each half width and cross-section that some line has, once: a map has hundreds of lines
+    /// of a few makes, and how far the lines reach from a point is asked for every point.
+    distinct: Vec<(f64, Section)>,
+}
+
+impl<Section: Copy + std::fmt::Debug> LineField<Section> {
+    fn new(index: SegmentIndex, sections: Vec<(f64, Section)>) -> LineField<Section> {
+        let mut seen = std::collections::BTreeSet::new();
+        let distinct = sections
+            .iter()
+            .filter(|section| seen.insert(format!("{section:?}")))
+            .copied()
+            .collect();
+        LineField {
+            index,
+            widest_half: widest_half(&sections),
+            distinct,
+            sections,
+        }
+    }
 }
 
 /// A pond: the outline it has after the warp, and how deep its middle is.
@@ -168,6 +190,8 @@ pub(crate) struct Surface {
     /// The sandbanks of a mouth: sand above the water, which have their own height.
     bars: Vec<Bar>,
     seed: u64,
+    /// What all of the above is near each part of the map, as one number a cell.
+    prints: Prints,
 }
 
 impl Surface {
@@ -318,25 +342,33 @@ impl Surface {
             }
         }
 
-        Surface {
+        let mut surface = Surface {
             locator,
             chains: chain_field,
-            water_lines: LineField {
-                index: SegmentIndex::new(bounds, water_segments),
-                widest_half: widest_half(&water_sections),
-                sections: water_sections,
-            },
-            raised_lines: LineField {
-                index: SegmentIndex::new(bounds, raised_segments),
-                widest_half: widest_half(&raised_sections),
-                sections: raised_sections,
-            },
+            water_lines: LineField::new(SegmentIndex::new(bounds, water_segments), water_sections),
+            raised_lines: LineField::new(
+                SegmentIndex::new(bounds, raised_segments),
+                raised_sections,
+            ),
             ponds,
             arrivals,
             hills,
             bars,
             seed,
-        }
+            prints: Prints::none(),
+        };
+        surface.prints = Prints::of(&surface, bounds);
+        surface
+    }
+
+    /// What the surface is near each part of the map: what says where a later surface is the same.
+    pub(crate) fn prints(&self) -> &Prints {
+        &self.prints
+    }
+
+    /// The prints alone, when the surface is done with.
+    pub(crate) fn into_prints(self) -> Prints {
+        self.prints
     }
 
     /// The ground at `point`, or `None` outside the map.

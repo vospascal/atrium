@@ -121,6 +121,14 @@ impl Locator {
         locator
     }
 
+    /// Every edge, in the order they are held, as its low end, its high end, the ground of its
+    /// region and whether the region is to the west of it.
+    pub(super) fn each_edge(&self, mut visit: impl FnMut(Point, Point, TileKind, bool)) {
+        for edge in &self.edges {
+            visit(edge.low, edge.high, edge.ground, edge.north);
+        }
+    }
+
     /// The row a height is in, the nearest one if it is off the grid.
     fn row_of(&self, y: f64) -> usize {
         (((y - self.bottom) / ROW).floor().max(0.0) as usize).min(self.rows - 1)

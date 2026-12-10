@@ -641,26 +641,32 @@ fn clip_to_convex(subject: &[Point], clip: &[Point]) -> Vec<Point> {
     outline
 }
 
-/// One path for each overlay in use, weakest first.
+/// One path for each overlay in use, weakest first. The strips are placed and written on every
+/// core, which is most of the work of the sheet: a map of 5000 tiles has hundreds of thousands.
 fn paths(strips: &[Strip], drawing: &Drawing) -> Vec<Shape> {
     let mut overlays: Vec<Overlay> = strips.iter().map(|strip| strip.overlay).collect();
     overlays.sort();
     overlays.dedup();
+    let mut parts_of: Vec<Vec<Part>> = overlays.iter().map(|_| Vec::new()).collect();
+    let placed = drawing.parts_of(strips, |strip, view| {
+        Part::relative(
+            strip
+                .outline
+                .iter()
+                .map(|corner| view.project(corner.point, corner.height))
+                .collect(),
+        )
+    });
+    for (strip, part) in strips.iter().zip(placed) {
+        let overlay = overlays
+            .binary_search(&strip.overlay)
+            .expect("the overlay of a strip is one of the overlays in use");
+        parts_of[overlay].push(part);
+    }
     overlays
         .into_iter()
-        .map(|overlay| {
-            let parts: Vec<Part> = strips
-                .iter()
-                .filter(|strip| strip.overlay == overlay)
-                .map(|strip| {
-                    let placed: Vec<Point> = strip
-                        .outline
-                        .iter()
-                        .map(|corner| drawing.at(corner.point, corner.height))
-                        .collect();
-                    Part::relative(placed)
-                })
-                .collect();
+        .zip(parts_of)
+        .map(|(overlay, parts)| {
             PathShape::shape(
                 format!(
                     "fill=\"{}\" fill-opacity=\"{}\"",

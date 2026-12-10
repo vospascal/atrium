@@ -1,30 +1,53 @@
 //! Numbers and path data as the document writes them.
 
+use std::fmt::Write;
+
 use crate::point::Point;
 
 /// A number with two decimals, never `-0.00`.
 pub(super) fn number(value: f64) -> String {
-    let text = format!("{value:.2}");
-    if text == "-0.00" {
-        "0.00".to_owned()
-    } else {
-        text
+    let mut text = String::new();
+    push_number(&mut text, value);
+    text
+}
+
+/// `value` as `number` writes it, at the end of `text`.
+fn push_number(text: &mut String, value: f64) {
+    let start = text.len();
+    write!(text, "{value:.2}").expect("writing to a string does not fail");
+    if &text[start..] == "-0.00" {
+        text.replace_range(start.., "0.00");
     }
 }
 
 /// Path data for a line of points, closed with `Z` when it is a ring.
 pub(super) fn path_data(points: &[Point], closed: bool) -> String {
     let mut data = String::new();
+    push_points(&mut data, points, true);
+    end_path(&mut data, closed);
+    data
+}
+
+/// A stretch of a line's points as path data at the end of `data`, a space after each: the
+/// stretch that is `first` starts the line. A line's stretches one after the other, and then
+/// `end_path`, are the line's `path_data`.
+pub(super) fn push_points(data: &mut String, points: &[Point], first: bool) {
     for (index, point) in points.iter().enumerate() {
-        data.push(if index == 0 { 'M' } else { 'L' });
-        data.push_str(&format!("{},{} ", number(point.x), number(point.y)));
+        data.push(if first && index == 0 { 'M' } else { 'L' });
+        push_number(data, point.x);
+        data.push(',');
+        push_number(data, point.y);
+        data.push(' ');
     }
+}
+
+/// Ends the path data of a line whose points `push_points` wrote: `Z` for a ring.
+pub(super) fn end_path(data: &mut String, closed: bool) {
     if closed {
         data.push('Z');
     } else {
         data.pop();
     }
-    data
 }
 
 /// Path data for a closed polygon in relative moves, `h` and `v` along an axis,

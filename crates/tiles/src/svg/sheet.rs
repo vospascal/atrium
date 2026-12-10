@@ -10,10 +10,16 @@
 //! is `(east, north)`) except the labels, which are written after it in the
 //! page's own frame (`(east, -north)`); `Sheet` keeps the two apart.
 
+use std::ops::Range;
+
 use crate::kinds::TileKind;
+use crate::parallel::{in_parallel, runs};
 use crate::point::Point;
 
-use super::format::{number, path_data, polygon_data};
+use super::format::{end_path, number, path_data, polygon_data, push_points};
+
+/// How many points of a line one job of `Part::lines` writes.
+const STRETCH: usize = 4096;
 
 /// What wraps a group of shapes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +200,42 @@ impl Part {
         Part::with_data(points, closed, DataStyle::Absolute, data)
     }
 
+    /// A part for each line or ring, as `line` makes it, written on every core, a long one in
+    /// stretches of `STRETCH` points: the foot line of a map's land is one line of hundreds of
+    /// thousands of points, and most of the work of the height lines.
+    pub(super) fn lines(lines: Vec<(Vec<Point>, bool)>) -> Vec<Part> {
+        let stretches: Vec<(usize, Range<usize>)> = lines
+            .iter()
+            .enumerate()
+            .flat_map(|(line, (points, _))| {
+                runs(points.len(), STRETCH)
+                    .into_iter()
+                    .map(move |stretch| (line, stretch))
+            })
+            .collect();
+        let written = in_parallel(&stretches, |(line, stretch)| {
+            let mut data = String::new();
+            push_points(
+                &mut data,
+                &lines[*line].0[stretch.clone()],
+                stretch.start == 0,
+            );
+            data
+        });
+        let mut data: Vec<String> = lines.iter().map(|_| String::new()).collect();
+        for ((line, _), stretch) in stretches.iter().zip(written) {
+            data[*line].push_str(&stretch);
+        }
+        lines
+            .into_iter()
+            .zip(data)
+            .map(|((points, closed), mut data)| {
+                end_path(&mut data, closed);
+                Part::with_data(points, closed, DataStyle::Absolute, data)
+            })
+            .collect()
+    }
+
     /// A ring in the shortest relative data (`h`, `v`, `l`).
     pub(super) fn relative(points: Vec<Point>) -> Part {
         let data = polygon_data(&points);
@@ -283,6 +325,43 @@ impl Placed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line of `count` points that wanders, some of them just under zero.
+    fn wandering(count: usize, closed: bool) -> (Vec<Point>, bool) {
+        let points = (0..count)
+            .map(|index| {
+                let along = index as f64;
+                Point::new(along * 0.37 - 3.0, (along * 0.11).sin() * 40.0 - 0.004)
+            })
+            .collect();
+        (points, closed)
+    }
+
+    #[test]
+    fn lines_written_together_in_stretches_are_each_the_part_written_alone() {
+        // Shorter than a stretch, exactly one, one point more, several, a ring, one point, none.
+        let lines = vec![
+            wandering(17, false),
+            wandering(STRETCH, false),
+            wandering(STRETCH + 1, true),
+            wandering(3 * STRETCH + 5, false),
+            wandering(2 * STRETCH, true),
+            wandering(1, false),
+            wandering(0, false),
+            wandering(0, true),
+        ];
+        let together = Part::lines(lines.clone());
+        assert_eq!(together.len(), lines.len());
+        for ((points, closed), part) in lines.into_iter().zip(together) {
+            let alone = Part::line(points, closed);
+            assert_eq!(part.data, alone.data);
+            assert_eq!(part.points, alone.points);
+            assert_eq!(part.closed, alone.closed);
+            assert_eq!(part.style, alone.style);
+            // An empty part's box is the same nothing in both.
+            assert_eq!((part.low, part.high), (alone.low, alone.high));
+        }
+    }
 
     #[test]
     fn an_empty_group_is_nothing_and_a_part_knows_its_box() {

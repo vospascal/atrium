@@ -113,6 +113,11 @@ impl SegmentIndex {
         }
     }
 
+    /// Every segment it holds, in the order they were given: the order a bucket hands its own over in.
+    pub(crate) fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+
     /// How many segments it holds.
     #[cfg(test)]
     pub(crate) fn count(&self) -> usize {

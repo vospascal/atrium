@@ -61,8 +61,6 @@
 //! it: a point is at most `RADIUS` from its own centre, and the next ring of
 //! centres is more than `R + RADIUS` away.
 
-use std::collections::{HashMap, HashSet};
-
 use crate::hex::{Hex, SPACING};
 use crate::point::{smoothstep, Point};
 
@@ -84,22 +82,86 @@ pub(crate) struct Hill {
     pub(crate) amplitude: f64,
 }
 
+/// What some of the hexes of a map have, in a table with a place for every hex of the box they
+/// fit in: a point of the map asks about seven hexes, and a map has millions of points.
+#[derive(Debug)]
+struct ByHex<T> {
+    /// The lowest `q` and `r` that have something, and how many of each the box has.
+    low: (i32, i32),
+    columns: usize,
+    rows: usize,
+    held: Vec<Option<T>>,
+    is_empty: bool,
+}
+
+impl<T: Copy> ByHex<T> {
+    fn new(hexes: impl Iterator<Item = (Hex, T)> + Clone) -> ByHex<T> {
+        let (mut low, mut high) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+        for (hex, _) in hexes.clone() {
+            low = (low.0.min(hex.q), low.1.min(hex.r));
+            high = (high.0.max(hex.q), high.1.max(hex.r));
+        }
+        let size = |low: i32, high: i32| usize::try_from(high - low + 1).unwrap_or(0);
+        let (columns, rows) = (size(low.0, high.0), size(low.1, high.1));
+        let mut by_hex = ByHex {
+            low,
+            columns,
+            rows,
+            held: vec![None; columns * rows],
+            is_empty: true,
+        };
+        for (hex, value) in hexes {
+            let place = by_hex.place(hex).expect("the box holds every hex");
+            by_hex.held[place] = Some(value);
+            by_hex.is_empty = false;
+        }
+        by_hex
+    }
+
+    fn place(&self, hex: Hex) -> Option<usize> {
+        let column = usize::try_from(hex.q - self.low.0).ok()?;
+        let row = usize::try_from(hex.r - self.low.1).ok()?;
+        (column < self.columns && row < self.rows).then(|| row * self.columns + column)
+    }
+
+    fn get(&self, hex: Hex) -> Option<T> {
+        self.place(hex).and_then(|place| self.held[place])
+    }
+
+    /// Every hex that has something, row after row of the table, with what it has.
+    fn each(&self, mut visit: impl FnMut(Hex, T)) {
+        for (place, held) in self.held.iter().enumerate() {
+            if let Some(value) = held {
+                let (column, row) = (place % self.columns, place / self.columns);
+                visit(
+                    Hex::new(self.low.0 + column as i32, self.low.1 + row as i32),
+                    *value,
+                );
+            }
+        }
+    }
+}
+
 /// The raised and lowered tiles of a map, to be asked what they do at a point.
 #[derive(Debug)]
 pub(crate) struct Hills {
-    raised: HashMap<Hex, f64>,
-    lowered: HashSet<Hex>,
+    raised: ByHex<f64>,
+    lowered: ByHex<()>,
 }
 
 impl Hills {
     pub(crate) fn new(raised: &[Hill], lowered: &[Hex]) -> Hills {
         Hills {
-            raised: raised
-                .iter()
-                .map(|hill| (hill.hex, hill.amplitude))
-                .collect(),
-            lowered: lowered.iter().copied().collect(),
+            raised: ByHex::new(raised.iter().map(|hill| (hill.hex, hill.amplitude))),
+            lowered: ByHex::new(lowered.iter().map(|hex| (*hex, ()))),
         }
+    }
+
+    /// Every raised tile with how high its hill stands, then every lowered one with nothing.
+    pub(super) fn each(&self, mut visit: impl FnMut(Hex, Option<f64>)) {
+        self.raised
+            .each(|hex, amplitude| visit(hex, Some(amplitude)));
+        self.lowered.each(|hex, ()| visit(hex, None));
     }
 
     /// The sum of the kernels of the raised tiles at `point` and the sum of
@@ -107,7 +169,7 @@ impl Hills {
     fn raised_at(&self, point: Point) -> (f64, f64) {
         let (mut total, mut weighted) = (0.0, 0.0);
         for hex in near(point) {
-            if let Some(amplitude) = self.raised.get(&hex) {
+            if let Some(amplitude) = self.raised.get(hex) {
                 let kernel = kernel(point, hex);
                 total += kernel;
                 weighted += kernel * amplitude;
@@ -118,7 +180,7 @@ impl Hills {
 
     /// What the raised tiles add at `point`, before the water makes way, in metres.
     pub(super) fn rise(&self, point: Point) -> f64 {
-        if self.raised.is_empty() {
+        if self.raised.is_empty {
             return 0.0;
         }
         let (total, weighted) = self.raised_at(point);
@@ -144,12 +206,12 @@ impl Hills {
 
     /// How much of a hollow there is at `point`: 0 outside, 1 at its middle.
     pub(super) fn hollow(&self, point: Point) -> f64 {
-        if self.lowered.is_empty() {
+        if self.lowered.is_empty {
             return 0.0;
         }
         let total: f64 = near(point)
             .into_iter()
-            .filter(|hex| self.lowered.contains(hex))
+            .filter(|hex| self.lowered.get(*hex).is_some())
             .map(|hex| kernel(point, hex))
             .sum();
         saturate(total)

@@ -1,0 +1,189 @@
+//! What is kept of a layout for the next one: a relief taken with it is the relief taken whole.
+//!
+//! The heights are sampled again only where the surface differs from the one before
+//! (`height::prints`). That rests on two things no compiler checks: that everything a height is
+//! made of is noted, and that nothing reaches farther than the reach that is assumed. So every
+//! kind of edit there is is made here, one after the other on the same map, each laid out with
+//! what was kept of the one before, and each relief is held against the one taken of the whole
+//! map: every sample, every height line and every number, to the bit.
+
+use crate::fixtures::started_layouts;
+use crate::kinds::TileKind;
+use crate::layout::{Layout, Relief};
+use crate::lift::Lift;
+use crate::parallel::in_parallel;
+use crate::place::Place;
+use crate::TileMap;
+
+/// Everything a relief holds, as text that is the same only when the relief is, to the bit.
+fn all_of(relief: &Relief) -> (Vec<u64>, String) {
+    let samples = &relief.samples;
+    let mut heights = Vec::with_capacity(samples.columns() * samples.rows());
+    for row in 0..samples.rows() {
+        for column in 0..samples.columns() {
+            // What is outside the map and next to it has a height of its neighbours'.
+            heights.push(
+                samples.grown(column, row).to_bits() ^ u64::from(samples.is_inside(column, row)),
+            );
+        }
+    }
+    let rest = format!(
+        "{:?} {:?} {:?} {:?} {:?}",
+        relief.contours,
+        relief.interval.to_bits(),
+        relief.lowest.to_bits(),
+        relief.highest.to_bits(),
+        relief.deepest
+    );
+    (heights, rest)
+}
+
+/// Lays out each map of `maps` in turn with what was kept of the one before it (the first
+/// with nothing), and holds its relief against the one of a layout that kept nothing. Gives,
+/// for each map after the first, how many cells were sampled and how many there are.
+fn each_is_the_whole(seed: u64, name: &str, maps: &[TileMap]) -> Vec<(usize, usize)> {
+    let mut kept = None;
+    let mut sampled = Vec::new();
+    for (step, map) in maps.iter().enumerate() {
+        let after = Layout::new(map, seed);
+        let whole = Layout::new(map, seed);
+        let taken = after.relief_after(kept.as_ref());
+        assert!(
+            all_of(taken) == all_of(whole.relief()),
+            "{name}, seed {seed}, step {step}: the relief taken after the one before is not the whole one ({:?} cells sampled)",
+            taken.cells_sampled
+        );
+        if step > 0 {
+            sampled.push(taken.cells_sampled);
+        }
+        kept = Some(after.kept());
+    }
+    sampled
+}
+
+/// The start map of `columns` by `rows` at `seed`.
+fn start(columns: usize, rows: usize, seed: u64) -> &'static TileMap {
+    &started_layouts()
+        .iter()
+        .find(|started| (started.columns, started.rows, started.seed) == (columns, rows, seed))
+        .expect("a start map of the fixtures")
+        .map
+}
+
+#[test]
+fn the_same_map_again_samples_nothing_and_a_tile_inland_samples_a_part() {
+    let map = start(30, 26, 1);
+    let place = (0..26)
+        .flat_map(|row| (0..30).map(move |column| Place::new(row, column)))
+        .filter(|place| map.kind(*place) == Some(TileKind::Pasture))
+        .min_by_key(|place| (place.row() - 13).abs() + (place.column() - 15).abs())
+        .expect("a pasture");
+    let wood = map.painted(place, TileKind::Wood);
+    let sampled = each_is_the_whole(1, "again", &[map.clone(), map.clone(), wood, map.clone()]);
+    let (again, cells) = sampled[0];
+    assert_eq!(again, 0, "the same map samples nothing");
+    // 30 by 26 tiles are 15 by 11 cells or so; one tile is sampled again with what is within
+    // reach of it, which is not the whole map.
+    for (painted, _) in &sampled[1..] {
+        assert!(
+            *painted >= 1 && *painted * 10 <= cells * 7,
+            "{painted} of {cells}"
+        );
+    }
+}
+
+#[test]
+fn the_pieces_cut_after_an_earlier_layout_are_the_pieces_cut_whole() {
+    let map = start(30, 26, 1);
+    let before = Layout::new(map, 1);
+    before.pieces();
+    let kept = before.kept();
+    let lake = map.painted(Place::new(13, 15), TileKind::Lake);
+    let (after, _) = Layout::new(&lake, 1).pieces_timed_after(Some(&kept));
+    let whole = Layout::new(&lake, 1).pieces();
+    let prints = after.fingerprints().collect::<Vec<_>>();
+    assert!(!prints.is_empty());
+    assert_eq!(prints, whole.fingerprints().collect::<Vec<_>>());
+}
+
+#[test]
+fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief() {
+    // Each case is a run of maps, every one an edit of the one before it.
+    let mut cases: Vec<(u64, String, Vec<TileMap>)> = Vec::new();
+    for seed in [1, 2] {
+        let map = start(30, 26, seed);
+        // Every kind, one after the other on one tile in the middle of the land: the first line
+        // and the last, the first open water beside another and the last, a pond, a dike.
+        for (row, column) in [(13, 15), (6, 22)] {
+            let place = Place::new(row, column);
+            let mut maps = vec![map.clone()];
+            for kind in TileKind::ALL {
+                maps.push(maps[maps.len() - 1].painted(place, kind));
+            }
+            cases.push((
+                seed,
+                format!("every kind at row {row}, column {column}"),
+                maps,
+            ));
+        }
+        // Tiles spread over the map, the sea and its shore among them, each to wood and the
+        // next to sea, on the map the one before left.
+        let mut maps = vec![map.clone()];
+        for step in 0..16 {
+            let place = Place::new(26 * (2 * (step / 4) + 1) / 8, 30 * (2 * (step % 4) + 1) / 8);
+            let kind = if step % 2 == 0 {
+                TileKind::Wood
+            } else {
+                TileKind::Sea
+            };
+            maps.push(maps[maps.len() - 1].painted(place, kind));
+        }
+        cases.push((seed, "sixteen tiles spread over the map".to_owned(), maps));
+        // A line that grows a tile at a time and then changes make; a lake that grows beside it.
+        let mut maps = vec![map.clone()];
+        for column in 8..15 {
+            maps.push(maps[maps.len() - 1].painted(Place::new(10, column), TileKind::Ditch));
+        }
+        for column in 8..15 {
+            maps.push(maps[maps.len() - 1].painted(Place::new(10, column), TileKind::Stream));
+        }
+        for column in 15..18 {
+            maps.push(maps[maps.len() - 1].painted(Place::new(10, column), TileKind::Lake));
+        }
+        cases.push((seed, "a line that grows".to_owned(), maps));
+        // Raised and lowered tiles, where the map lets a tile be: a hill, a hollow, level again.
+        let mut maps = vec![map.clone()];
+        for (row, column) in [(13, 15), (12, 15), (7, 20), (18, 9)] {
+            for lift in [Some(Lift::Raised), Some(Lift::Lowered), None] {
+                if let Ok(marked) = maps[maps.len() - 1].marked(Place::new(row, column), lift) {
+                    maps.push(marked);
+                }
+            }
+        }
+        cases.push((seed, "raised and lowered".to_owned(), maps));
+        // The rim: a tile taken out of it and one inside, and tiles added past it on every side,
+        // which moves the bounds.
+        let mut maps = vec![map.clone()];
+        for (row, column) in [(0, 10), (13, 15), (25, 29)] {
+            if let Ok(erased) = maps[maps.len() - 1].erased(Place::new(row, column)) {
+                maps.push(erased);
+            }
+        }
+        for (row, column) in [(-1, 10), (8, -1), (26, 12), (9, 30), (13, 15)] {
+            maps.push(maps[maps.len() - 1].painted(Place::new(row, column), TileKind::Heath));
+        }
+        cases.push((seed, "the rim".to_owned(), maps));
+    }
+    let checked = in_parallel(&cases, |(seed, name, maps)| {
+        each_is_the_whole(*seed, name, maps)
+    });
+    // Not every step may have sampled everything: then nothing was kept and nothing was shown.
+    let (steps, partly) = checked
+        .iter()
+        .flatten()
+        .fold((0, 0), |(steps, partly), (sampled, cells)| {
+            (steps + 1, partly + usize::from(sampled < cells))
+        });
+    eprintln!("{partly} of {steps} edits sampled a part of the map and not all of it");
+    assert!(steps >= 150 && partly * 2 >= steps, "{partly} of {steps}");
+}

@@ -42,6 +42,11 @@ impl Bar {
         &self.ring
     }
 
+    /// The lowest and the highest corner of the box round the bar.
+    pub(crate) fn bounds(&self) -> (Point, Point) {
+        (self.low, self.high)
+    }
+
     /// The height of the sand at `point`, or `None` outside the bar: 0 at its shore, rising to the
     /// crest `RAMP` metres in.
     pub(crate) fn height(&self, point: Point) -> Option<f64> {

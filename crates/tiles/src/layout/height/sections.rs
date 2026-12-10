@@ -129,7 +129,7 @@ pub(super) fn water_lines(
 ) -> f64 {
     let lines = &surface.water_lines;
     let Some(reach) = lines
-        .sections
+        .distinct
         .iter()
         .map(|(half, channel)| half + (ground * channel.bank_run).max(SHORTEST_BANK))
         .reduce(f64::max)
@@ -205,7 +205,7 @@ fn crest(ridge: Ridge, half: f64, ground: f64, across: f64) -> f64 {
 pub(super) fn raised_lines(surface: &Surface, point: Point, ground: f64) -> f64 {
     let lines = &surface.raised_lines;
     let Some(reach) = lines
-        .sections
+        .distinct
         .iter()
         .map(|(half, ridge)| half + ridge.rise * ridge.slope_run)
         .reduce(f64::max)

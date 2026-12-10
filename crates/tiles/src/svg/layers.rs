@@ -136,23 +136,25 @@ pub(super) fn contours(drawing: &Drawing, below_water: bool) -> Option<Group> {
         (false, CONTOUR_WIDTH, light_opacity),
         (true, CONTOUR_INDEX_WIDTH, heavy_opacity),
     ] {
-        let parts: Vec<Part> = drawing
-            .layout
-            .relief()
-            .contours
-            .iter()
-            .filter(|contour| {
-                !contour.is_halfway()
-                    && contour.below_water() == below_water
-                    && contour.is_index() == index
-            })
-            .map(|contour| {
-                Part::line(
-                    drawing.line_at(&contour.points, contour.level),
-                    contour.closed,
-                )
-            })
-            .collect();
+        let parts = Part::lines(
+            drawing
+                .layout
+                .relief()
+                .contours
+                .iter()
+                .filter(|contour| {
+                    !contour.is_halfway()
+                        && contour.below_water() == below_water
+                        && contour.is_index() == index
+                })
+                .map(|contour| {
+                    (
+                        drawing.line_at(&contour.points, contour.level),
+                        contour.closed,
+                    )
+                })
+                .collect(),
+        );
         if parts.is_empty() {
             continue;
         }

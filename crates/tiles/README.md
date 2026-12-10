@@ -1968,12 +1968,12 @@ program, one size a run. "Before" is the first measurement, with nothing made fa
 
 | start map | tiles | pieces | layout | cutting | in all | before | most memory | before |
 |---|---|---|---|---|---|---|---|---|
-| 30x26 | 780 | 56 | 0.09 s | 0.22 s | 0.3 s | 0.5 s | 0.12 GB | 0.11 GB |
-| 70x70 | 4 900 | 270 | 0.40 s | 1.35 s | 1.8 s | 4.2 s | 0.53 GB | 0.48 GB |
-| 100x100 | 10 000 | 524 | 0.80 s | 2.5 s | 3.3 s | 9.9 s | 1.0 GB | 0.92 GB |
-| 158x158 | 24 964 | 1 254 | 2.0 s | 6.7 s | 8.7 s | 40 s | 2.4 GB | 2.2 GB |
-| 224x224 | 50 176 | 2 438 | 4.3 s | 12.5 s | 16.8 s | 90 s | 4.5 GB | 4.0 GB |
-| 316x316 | 99 856 | 4 736 | 10.2 s | 31.6 s | 41.8 s | 295 s | 8.9 GB | 8.0 GB |
+| 30x26 | 780 | 56 | 0.09 s | 0.13 s | 0.2 s | 0.5 s | 0.13 GB | 0.11 GB |
+| 70x70 | 4 900 | 270 | 0.39 s | 0.78 s | 1.2 s | 4.2 s | 0.55 GB | 0.48 GB |
+| 100x100 | 10 000 | 524 | 0.76 s | 1.6 s | 2.4 s | 9.9 s | 1.05 GB | 0.92 GB |
+| 158x158 | 24 964 | 1 254 | 1.9 s | 4.5 s | 6.4 s | 40 s | 2.5 GB | 2.2 GB |
+| 224x224 | 50 176 | 2 438 | 4.1 s | 8.6 s | 12.7 s | 90 s | 4.6 GB | 4.0 GB |
+| 316x316 | 99 856 | 4 736 | 9.0 s | 23.1 s | 32.0 s | 295 s | 9.4 GB | 8.0 GB |
 
 Nothing breaks at a hundred thousand tiles, and the start rules themselves cost nothing (50 ms). The test prints
 `made`, one number from the fingerprints of every piece: it is the same before and after everything below at
@@ -1991,20 +1991,24 @@ with the same arithmetic, and has a test that puts the question both ways.
 
 | step | 780 tiles | 10 000 | 99 856 | before, at 99 856 | what it was |
 |---|---|---|---|---|---|
-| `notes` | 12 ms | 0.34 s | 7.9 s | 78 s | every metre of every index line measured its distance to the whole rim, the whole path and every tree in the line's box. Now the rim, the path and the trees are in buckets (`svg::contour_numbers::Taken`, `Outline`). |
+| `notes` | 12 ms | 0.31 s | 7.6 s | 78 s | every metre of every index line measured its distance to the whole rim, the whole path and every tree in the line's box. Now the rim, the path and the trees are in buckets (`svg::contour_numbers::Taken`, `Outline`). |
 | trees, pools, reeds (was `scatter`) | 24 ms | 0.34 s | 5.8 s | 74 s | every candidate measured every line and every pool, and asked every region whether it was inside it. Now `scatter::nearby::Nearby`: lines and ponds in buckets, and each region's edges in rows 4 m high, so the sea (one region whose ring has every shore) is not asked edge by edge. |
 | `shading` | 17 ms | 0.16 s | 1.5 s | 49 s | each of the 1 m cells asked every pond and every pool whether it was in it. Now `layout::PoolIndex`. |
 | `path` | 1 ms | 27 ms | 0.7 s | 33 s | the flood that says which rim hexes can reach each other, and the search, kept what they knew in sorted maps of (hex, door) and looked the rules of every door up in the maps of the grounds and the links. Now the rules are read once into a table with a place per hex, and a search keeps flat arrays (`path::terrain`). |
-| `relief` | 73 ms | 0.87 s | 9.7 s | 30 s | three things: the ground under a point looked at every edge of its 1 m row (now cells 32 m wide, `height::locate`); a sample of open water looked through nearly two thousand 8 m buckets for land within 175 m (now the land's shores have their own index with 32 m buckets, `bed::Mouth`); and the levels of the height lines were traced one after the other (now on every core). The heights were also grown past the rim twice; once now. |
+| `relief` | 68 ms | 0.73 s | 8.2 s | 30 s | four things: each point asked a hash table about the hill of its tile and of the six round it (now a table with a place per tile, `hills::ByHex`); and three more: the ground under a point looked at every edge of its 1 m row (now cells 32 m wide, `height::locate`); a sample of open water looked through nearly two thousand 8 m buckets for land within 175 m (now the land's shores have their own index with 32 m buckets, `bed::Mouth`); and the levels of the height lines were traced one after the other (now on every core). The heights were also grown past the rim twice; once now. |
 | the pieces written, with their water | 13 ms | 0.10 s | 1.9 s | 17 s | each piece went through every shape of the sheet and every ring of the outline. Now what reaches a piece is listed once (`svg::by_piece`). |
-| `sheet` | 95 ms | 0.92 s | 9.3 s | 9.3 s | untouched: it keeps pace with the map. |
+| `sheet` | 22 ms | 0.23 s | 3.4 s | 9.3 s | it kept pace with the map, on one core: the land's shading (hundreds of thousands of strips, each placed and written as text) was 270 of its 470 ms at 4900 tiles and the height lines 88. Now the strips are made on every core (`Drawing::parts_of`), a line's numbers are written straight into its text, and the height lines are written in stretches of 4096 points on every core (`Part::lines`): the foot line of the land is one line round the whole map, so a job per line would leave it on one core. |
 | `chains` | 43 ms | 0.24 s | 1.6 s | 1.6 s | untouched. |
 
 What is still slower than it need be, measured but not yet looked into: `notes` still grows faster than the
 map (a number is checked against every label placed so far, and whether a ring of ticks is the innermost is
-asked of every other ring whose box holds it); `pools` is 4.0 s of the 5.8 s at 99 856 tiles; `sheet` and the
-sampling in `relief` are the two largest steps and both are plain work per square metre. Memory went up a
-little (the indexes, and the levels traced at once): it is about 90 KB a tile and has not been worked on.
+asked of every other ring whose box holds it) and is as long as the relief at 99 856 tiles; `pools` is 4.0 s
+of the 5.8 s there. The sampling in `relief` is the largest step at every size, on every core already: a
+profile of it at 25 thousand tiles has two thirds of a land point's time in the borders near it, the foredune
+(the nearest sea shore within 75 m is searched for under every point of sand, also where there is none) and the
+hills, and a list is allocated for every point. Memory went up a little twice (the indexes and the levels
+traced at once, then a layer's text held twice for a moment while it is put together): it is about 94 KB a
+tile and has not been worked on.
 
 Things that look wrong and are right:
 
@@ -2019,7 +2023,95 @@ Things that look wrong and are right:
 - **A region is asked through its own rows, not through the ground finder.** They agree except for a point
   exactly on a boundary, and "the same bytes" has no "except".
 - **The most hexes of a start map stays 5000.** The generator is no longer what stops a bigger map, but every
-  edit still lays the whole map out and cuts it again (2.6 s at 70x70 in the app), and the app holds every chunk.
+  edit still lays the whole map out and cuts it again (1.2 s of the 1.2 to 2.1 s an edit takes at 70x70 in the
+  app), and the app holds every chunk.
+
+### What one painted tile changes (2026-12-10)
+
+An edit lays the whole map out and cuts it again (the heights excepted, see the next section), and the app
+then draws the pieces whose fingerprint changed. How many those are, and why some are far from the tile, is a measurement of its own, also not run with the
+others:
+
+```text
+cargo test --release -p atrium-tiles -- --ignored --nocapture what_one_painted_tile_changes
+```
+
+It paints one tile to wood (a wood to pasture), for the tile in the middle of a start map and sixteen spread
+over it, and says for each how many pieces changed, how many of them more than 150 m from the tile, in which
+part (the drawing, or only the water under it), and how far from the tile each part of the layout differs to
+the bit. Seed 1:
+
+| start map | pieces | fewest changed | the middle of the seventeen | most | more than 150 m away, of all that changed |
+|---|---|---|---|---|---|
+| 44x36 | 108 | 1 | 9 | 51 | 113 of 207 |
+| 70x70 | 270 | 2 | 7 | 114 | 203 of 302 |
+
+So a tile usually changes the handful of pieces round it, and the "half the map" of the first measurement was
+the tile in the middle, which is the worst there is. Four things carry a change far, and each was found by the
+layout's parts differing farther than the tile reaches:
+
+- **The path gets other ends** (the middle tile of both maps, a lake tile: 51 of 108 and 114 of 270 pieces).
+  The path is one route across the whole map between two ends chosen for the whole map, so a tile can move
+  all of it. One tile in seventeen did; one more made it take another way near the tile, which is local.
+- **A border is cut into even steps over its whole length** (`chains::smooth::evenly`). A coast, a lake shore
+  or a wood's edge is one chain from junction to junction, up to the length of the map; a tile that moves a
+  junction or adds one changes the chain's length, so every one of its 3 m points lands somewhere else, by up
+  to 1.5 m along the line, and the Gaussian mean is taken of other points. The line is nearly where it was
+  and not one byte of it is the same: the heights beside it, the height lines, their numbers and the shading
+  follow. This is the common one: 39 and 38 pieces for a sand tile on the west coast, to 830 m.
+- **Reeds are walked at 2.5 m steps from the start of their line** (`scatter::reeds::walk`), so a shore that
+  changes near the tile moves every clump after it on that shore (to 750 m, a few pieces).
+- **The water of a lake moves as one solve over the lake** (`layout::lakes`). A change of its shore anywhere
+  changes the flow everywhere in it in the last bit (0.0000001 m/s where the water moves 0.5 to 0.9 m/s):
+  17 pieces to 1270 m with the same drawing, heights and trees, read again for their water.
+
+None of the four is bounded yet, and that is a choice: bounding the borders and the reeds changes where every
+border and clump of every map is (by less than a step, but all goldens), and an edit's wait is not there. At
+70x70 the layout and the cutting of the whole map were 1.6 s of every edit, whatever it changed, and reading
+and drawing the changed pieces 8 ms a piece: 0.06 s for the usual tile, 0.9 s for the worst. The whole-map
+work was therefore made faster first (the sheet and the hills, above: 1.6 s to 1.2 s). The carriers matter
+again when only what an edit reaches is laid out and cut: they are what makes that reach long.
+
+### After an edit the heights are sampled only where the surface differs (2026-12-10)
+
+The heights sampled every metre were the largest step of an edit (350 ms of 1.2 s at 70x70), and nearly all
+of them come out the same. So a layout can be handed what was kept of the one before:
+
+```rust
+let (pieces, times) = layout.pieces_timed_after(kept.as_ref()); // `None` the first time
+let kept = layout.kept();                                       // for the layout after the next edit
+```
+
+The pieces are the same with it and without, to the bit. What is kept is the samples (8 bytes a square metre
+of the map's box, about 30 MB at 70x70) and one number for every 64 m cell of the grid that says what the surface
+held near that cell (`layout/height/prints.rs`): the edges the ground is found from, the segments of the
+borders and of the lines with what they are, ponds, the ends of lines in open water, hills, sandbanks, all in
+the order the surface holds them. A cell is sampled again when its number or that of a cell within 192 m
+differs, which is farther than anything a height is made of looks (the bed of the sea, 175 m, is the
+farthest); when the seed, the bounds or the mouth differ, every cell is. The lowest, the highest and the
+deepest of a map are kept per cell and put together again, and the height lines are traced over the whole
+grid as before (48 ms at 70x70).
+
+| 70x70, seed 1 | relief before | after | pieces before | after | the edit, in all, before | after |
+|---|---|---|---|---|---|---|
+| a usual tile (row 26, column 26, 4 pieces) | 370 ms | 74 ms | 772 ms | 460 ms | 1.23 s | 0.92 s |
+| the middle tile (the path moves, 114 pieces) | 350 ms | 109 ms | 822 ms | 516 ms | 2.12 s | 1.78 s |
+
+On a small map there is little to win: at 30x26 most of the map is within reach of any tile, and the relief
+goes from 66 to 56 ms.
+
+It rests on two things no compiler checks: that everything a height is made of is noted, and that nothing
+looks farther than 192 m. The first is helped by the prints naming every field of the surface (a new field
+does not compile until it is noted or passed over on purpose). Both are checked by
+`layout::tests::kept`: 178 edits of every kind there is (every kind of tile on one place after the other, the
+sea and its shore, a line that grows a tile at a time, raised and lowered tiles, tiles taken out of the rim
+and added past it), each laid out after the one before, and each relief held against the one taken whole:
+every sample, height line and number to the bit. 159 of them sampled a part of the map and not all of it.
+The reasons for what a cell's number is made of (which chain a segment is of as its place among the cell's
+chains, the 32 m round a cell, the ground at its middle) are in the module's own text.
+
+The same numbers can serve the steps that are still whole (the shading, each piece's heights, the sheet, the
+pools); they do not yet.
 
 ## Known gaps
 
