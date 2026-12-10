@@ -279,6 +279,8 @@ dependencies = [
  "png",
  "pollster",
  "resvg",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]

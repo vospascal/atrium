@@ -45,6 +45,8 @@ struct View {
     // keeps, the height of the normal below which a crown's side is its underside, and the
     // width of the line round a crown in metres
     tones: vec4<f32>,
+    // for the living water: the time in seconds
+    water: vec4<f32>,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;

@@ -31,8 +31,9 @@ pub const LEVELS: [u32; 3] = [1024, 2048, 4096];
 /// How long the camera stays as it is before pictures are asked for.
 pub const REST: Duration = Duration::from_millis(250);
 
-/// The GPU memory the pictures may take together, mip levels counted: a gigabyte,
-/// which is ten chunks of the largest size or two hundred of the smallest.
+/// The GPU memory the pictures may take together, mip levels counted, the pictures of where
+/// the water is painted included: a gigabyte, which is eight chunks of the largest size with water or two
+/// hundred of the smallest without.
 pub const BUDGET_BYTES: u64 = 1 << 30;
 
 /// A picture a little softer than the screen is not worth drawing again: the one
@@ -77,6 +78,22 @@ pub fn bytes(level: u32) -> u64 {
         .sum()
 }
 
+/// How many times fewer pixels to the metre the picture of where a chunk's water is painted has
+/// than the chunk's picture it goes with (`water_picture.rs`): the shore is a line the chunk's
+/// picture draws, and a weight a little softer than that is under it, at a quarter of the memory.
+const WATER_COARSER: u32 = 2;
+
+/// The level of the picture of where the water is painted that goes with a picture of `level`: the
+/// chunk's own (512) has one of 256, the details of 1024, 2048 and 4096 have 512, 1024 and 2048.
+pub fn water_level(level: u32) -> u32 {
+    level / WATER_COARSER
+}
+
+/// What a chunk's picture of `level` takes with the picture of its water if it has water.
+pub fn cost(level: u32, watery: bool) -> u64 {
+    bytes(level) + if watery { bytes(water_level(level)) } else { 0 }
+}
+
 /// The level a screen that needs `pixels_per_metre` wants: the smallest that is
 /// not much softer than the screen, the largest there is if none is sharp
 /// enough, and none if the chunk of the page is enough.
@@ -116,6 +133,8 @@ pub fn wanted(camera: &Camera, shown: &[Piece]) -> Vec<Want> {
 #[derive(Debug, Clone, Copy)]
 struct Held {
     level: u32,
+    /// Whether the chunk has water, whose picture is held with it.
+    watery: bool,
     /// When it was last wanted or arrived: a count of wants and arrivals.
     used: u64,
 }
@@ -141,8 +160,15 @@ pub enum Next {
 }
 
 impl Detail {
-    /// What to do now that the camera is `camera` over the `shown` chunks and it is `now`.
-    pub fn poll(&mut self, camera: &Camera, shown: &[Piece], now: Duration) -> Next {
+    /// What to do now that the camera is `camera` over the `shown` chunks and it is `now`; `watery` says
+    /// which chunks have water, whose picture is drawn and held with theirs.
+    pub fn poll(
+        &mut self,
+        camera: &Camera,
+        shown: &[Piece],
+        now: Duration,
+        watery: impl Fn(Piece) -> bool,
+    ) -> Next {
         if self.watched != Some(*camera) {
             self.watched = Some(*camera);
             self.changed_at = now;
@@ -153,7 +179,7 @@ impl Detail {
         for want in &wants {
             let held = self.held.get(&want.piece).map(|held| held.level);
             let level = held.map_or(want.level, |held| held.max(want.level));
-            planned += bytes(level);
+            planned += cost(level, watery(want.piece));
             if planned > BUDGET_BYTES {
                 // the nearest chunks have the budget; the rest keep what they have
                 break;
@@ -188,7 +214,7 @@ impl Detail {
     /// A picture of `level` of `piece` is held now, in the renderer. This says
     /// which pictures the renderer is to let go of: the smaller one of the same
     /// chunk, and the ones wanted longest ago while the total is over the budget.
-    pub fn arrived(&mut self, piece: Piece, level: u32) -> Vec<Piece> {
+    pub fn arrived(&mut self, piece: Piece, level: u32, watery: bool) -> Vec<Piece> {
         if self.asked.get(&piece).is_some_and(|asked| *asked <= level) {
             self.asked.remove(&piece);
         }
@@ -197,10 +223,11 @@ impl Detail {
             piece,
             Held {
                 level,
+                watery,
                 used: self.clock,
             },
         );
-        let mut total: u64 = self.held.values().map(|held| bytes(held.level)).sum();
+        let mut total = self.total_bytes();
         let mut oldest_first: Vec<(u64, Piece)> = self
             .held
             .iter()
@@ -214,7 +241,7 @@ impl Detail {
                 break;
             }
             if let Some(held) = self.held.remove(&oldest) {
-                total -= bytes(held.level);
+                total -= cost(held.level, held.watery);
                 let_go.push(oldest);
             }
         }
@@ -238,7 +265,10 @@ impl Detail {
 
     /// The memory the pictures take, in bytes.
     pub fn total_bytes(&self) -> u64 {
-        self.held.values().map(|held| bytes(held.level)).sum()
+        self.held
+            .values()
+            .map(|held| cost(held.level, held.watery))
+            .sum()
     }
 }
 
@@ -274,8 +304,26 @@ mod tests {
         crate::chunks::touching(page()).into_iter().collect()
     }
 
+    /// No chunk has water in it.
+    fn dry(_: Piece) -> bool {
+        false
+    }
+
     fn at(milliseconds: u64) -> Duration {
         Duration::from_millis(milliseconds)
+    }
+
+    #[test]
+    fn a_watery_chunks_picture_costs_a_quarter_more_for_where_its_water_is_painted() {
+        for level in LEVELS {
+            assert_eq!(cost(level, false), bytes(level));
+            let extra = cost(level, true) - cost(level, false);
+            assert_eq!(extra, bytes(level / 2));
+            // a quarter of the pixels and the same mip chain: a quarter of the bytes, give or take
+            // the rounding of the chain's last levels
+            let quarter = bytes(level) as f64 / 4.0;
+            assert!((extra as f64 - quarter).abs() < quarter * 0.02, "{level}");
+        }
     }
 
     #[test]
@@ -356,18 +404,18 @@ mod tests {
         let camera = camera(100.0, 0.0);
         let chunks = shown();
         assert_eq!(
-            detail.poll(&camera, &chunks, at(1000)),
+            detail.poll(&camera, &chunks, at(1000), dry),
             Next::WakeAt(at(1250))
         );
         assert_eq!(
-            detail.poll(&camera, &chunks, at(1200)),
+            detail.poll(&camera, &chunks, at(1200), dry),
             Next::WakeAt(at(1250))
         );
-        let Next::Ask(asked) = detail.poll(&camera, &chunks, at(1250)) else {
+        let Next::Ask(asked) = detail.poll(&camera, &chunks, at(1250), dry) else {
             panic!("it has rested");
         };
         assert_eq!(asked, wanted(&camera, &chunks));
-        assert_eq!(detail.poll(&camera, &chunks, at(1300)), Next::Nothing);
+        assert_eq!(detail.poll(&camera, &chunks, at(1300), dry), Next::Nothing);
     }
 
     #[test]
@@ -375,10 +423,13 @@ mod tests {
         let mut detail = Detail::default();
         let chunks = shown();
         let first = camera(100.0, 0.0);
-        detail.poll(&first, &chunks, at(0));
+        detail.poll(&first, &chunks, at(0), dry);
         let mut moved = first;
         moved.pan_by_pixels(10.0, 0.0);
-        assert_eq!(detail.poll(&moved, &chunks, at(200)), Next::WakeAt(at(450)));
+        assert_eq!(
+            detail.poll(&moved, &chunks, at(200), dry),
+            Next::WakeAt(at(450))
+        );
     }
 
     #[test]
@@ -386,19 +437,19 @@ mod tests {
         let mut detail = Detail::default();
         let chunks = shown();
         let near = camera(100.0, 0.0);
-        detail.poll(&near, &chunks, at(0));
-        let Next::Ask(asked) = detail.poll(&near, &chunks, at(300)) else {
+        detail.poll(&near, &chunks, at(0), dry);
+        let Next::Ask(asked) = detail.poll(&near, &chunks, at(300), dry) else {
             panic!("asked");
         };
         for want in &asked {
-            assert!(detail.arrived(want.piece, want.level).is_empty());
+            assert!(detail.arrived(want.piece, want.level, false).is_empty());
         }
-        assert_eq!(detail.poll(&near, &chunks, at(400)), Next::Nothing);
+        assert_eq!(detail.poll(&near, &chunks, at(400), dry), Next::Nothing);
         assert_eq!(detail.level_of(asked[0].piece), Some(2048));
         // zooming out wants less than is held: nothing is asked, and nothing let go
         let out = camera(160.0, 0.0);
-        detail.poll(&out, &chunks, at(500));
-        if let Next::Ask(more) = detail.poll(&out, &chunks, at(800)) {
+        detail.poll(&out, &chunks, at(500), dry);
+        if let Next::Ask(more) = detail.poll(&out, &chunks, at(800), dry) {
             // chunks that came into view, and none of those that have a picture
             assert!(more
                 .iter()
@@ -407,8 +458,8 @@ mod tests {
         assert_eq!(detail.level_of(asked[0].piece), Some(2048));
         // zooming in wants more: only for the chunks that need it
         let closer = camera(40.0, 0.0);
-        detail.poll(&closer, &chunks, at(900));
-        let Next::Ask(sharper) = detail.poll(&closer, &chunks, at(1200)) else {
+        detail.poll(&closer, &chunks, at(900), dry);
+        let Next::Ask(sharper) = detail.poll(&closer, &chunks, at(1200), dry) else {
             panic!("sharper");
         };
         assert!(sharper.iter().all(|want| want.level == 4096));
@@ -419,17 +470,17 @@ mod tests {
         let mut detail = Detail::default();
         let chunks = shown();
         let near = camera(100.0, 0.0);
-        detail.poll(&near, &chunks, at(0));
-        let Next::Ask(asked) = detail.poll(&near, &chunks, at(300)) else {
+        detail.poll(&near, &chunks, at(0), dry);
+        let Next::Ask(asked) = detail.poll(&near, &chunks, at(300), dry) else {
             panic!("asked");
         };
         let first = asked[0];
-        detail.arrived(first.piece, first.level);
-        assert_eq!(detail.poll(&near, &chunks, at(400)), Next::Nothing);
+        detail.arrived(first.piece, first.level, false);
+        assert_eq!(detail.poll(&near, &chunks, at(400), dry), Next::Nothing);
         let gone = detail.changed([first.piece, Piece::new(9, 9)]);
         assert_eq!(gone, [first.piece]);
         assert_eq!(detail.level_of(first.piece), None);
-        let Next::Ask(again) = detail.poll(&near, &chunks, at(500)) else {
+        let Next::Ask(again) = detail.poll(&near, &chunks, at(500), dry) else {
             panic!("asked again");
         };
         assert_eq!(again.len(), asked.len());
@@ -442,10 +493,12 @@ mod tests {
         let fit = (BUDGET_BYTES / per_picture) as i32;
         // fill the budget with pictures of chunks along a row, the first the oldest
         for column in 0..fit {
-            assert!(detail.arrived(Piece::new(column, 0), 4096).is_empty());
+            assert!(detail
+                .arrived(Piece::new(column, 0), 4096, false)
+                .is_empty());
         }
         assert_eq!(detail.total_bytes(), per_picture * fit as u64);
-        let let_go = detail.arrived(Piece::new(100, 0), 4096);
+        let let_go = detail.arrived(Piece::new(100, 0), 4096, false);
         assert_eq!(let_go, [Piece::new(0, 0)]);
         assert!(detail.total_bytes() <= BUDGET_BYTES);
         assert_eq!(detail.level_of(Piece::new(0, 0)), None);
@@ -457,15 +510,15 @@ mod tests {
         let mut detail = Detail::default();
         let fit = (BUDGET_BYTES / bytes(4096)) as i32;
         for column in 0..fit {
-            detail.arrived(Piece::new(column, 0), 4096);
+            detail.arrived(Piece::new(column, 0), 4096, false);
         }
         // the oldest is wanted again by a camera that looks at it
         let chunk = Piece::new(0, 0);
         let (east, north) = ground(chunk).centre();
         let looking = Camera::centred(page(), area(), (east, north), 30.0, 0.0, 0.0);
         let chunks = [chunk];
-        detail.poll(&looking, &chunks, at(0));
-        let let_go = detail.arrived(Piece::new(100, 0), 4096);
+        detail.poll(&looking, &chunks, at(0), dry);
+        let let_go = detail.arrived(Piece::new(100, 0), 4096, false);
         assert_eq!(let_go, [Piece::new(1, 0)]);
         assert_eq!(detail.level_of(chunk), Some(4096));
     }
@@ -490,8 +543,8 @@ mod tests {
         let wants = wanted(&camera, &chunks);
         assert!(wants.len() as u64 * bytes(wants[0].level) > BUDGET_BYTES);
         let mut detail = Detail::default();
-        detail.poll(&camera, &chunks, at(0));
-        let Next::Ask(asked) = detail.poll(&camera, &chunks, at(300)) else {
+        detail.poll(&camera, &chunks, at(0), dry);
+        let Next::Ask(asked) = detail.poll(&camera, &chunks, at(300), dry) else {
             panic!("asked");
         };
         let total: u64 = asked.iter().map(|want| bytes(want.level)).sum();

@@ -1,0 +1,196 @@
+//! The window as a `World`: what the tools ask of the person's own view. A request arrives on the
+//! window's thread (`Event::Control`), so these methods read and change the very state the keys and the
+//! pointer do.
+
+use std::sync::Arc;
+
+use atrium_tiles::{Layout, Pieces, Place, TileMap};
+
+use super::App;
+use crate::camera::CameraView;
+use crate::control::world::{
+    EditOutcome, PointerInfo, Shot, ShotRequest, StateChange, TimeState, WindState, World,
+    WorldState,
+};
+use crate::offscreen;
+use crate::palette::Choice;
+use crate::requests::MapSource;
+use crate::screen::Region;
+
+impl World for App {
+    fn kind(&self) -> &'static str {
+        "window"
+    }
+
+    fn source(&self) -> &MapSource {
+        &self.source
+    }
+
+    fn map(&self) -> &TileMap {
+        self.session.map()
+    }
+
+    fn revision(&self) -> u64 {
+        self.session.revision()
+    }
+
+    fn pieces(&mut self) -> Result<Arc<Pieces>, String> {
+        let revision = self.session.revision();
+        if let Some((held, pieces)) = &self.pieces {
+            if *held == revision {
+                return Ok(pieces.clone());
+            }
+        }
+        // the window's own layout is of an older map, or not here yet: this one is made on this thread,
+        // which takes about as long as a refresh does
+        if let Some((held, pieces)) = &self.survey {
+            if *held == revision {
+                return Ok(pieces.clone());
+            }
+        }
+        let pieces = Arc::new(Layout::new(self.session.map(), self.source.seed).pieces());
+        self.survey = Some((revision, pieces.clone()));
+        Ok(pieces)
+    }
+
+    fn size(&self) -> (u32, u32) {
+        let (width, height, _) = self.screen.window();
+        (width as u32, height as u32)
+    }
+
+    fn camera(&mut self) -> Option<CameraView> {
+        self.screen.camera_view()
+    }
+
+    fn set_camera(&mut self, view: CameraView) -> Result<(), String> {
+        if self.screen.look_at(
+            view.east,
+            view.north,
+            view.metres_across,
+            view.tilt_degrees,
+            view.turn_degrees,
+        ) {
+            Ok(())
+        } else {
+            Err("the map is not laid out yet".into())
+        }
+    }
+
+    fn state(&self) -> WorldState {
+        let wind = self.screen.wind();
+        WorldState {
+            wind: WindState {
+                speed: wind.speed(),
+                from: wind.bearing_degrees(),
+            },
+            time: TimeState {
+                value: self.clock.seconds(self.now()),
+                paused: self.clock.paused(),
+                rate: self.clock.rate(),
+            },
+            living_water: self.screen.living(),
+        }
+    }
+
+    fn change_state(&mut self, change: &StateChange) -> Result<(), String> {
+        let now = self.now();
+        self.clock
+            .change(now, change.time, change.paused, change.rate)?;
+        if let Some(wind) = change.wind {
+            self.screen.set_wind(wind);
+        }
+        if let Some(living) = change.living_water {
+            self.screen.set_living(living);
+        }
+        self.screen.set_seconds(self.clock.seconds(now) as f32);
+        self.needs_redraw = true;
+        Ok(())
+    }
+
+    fn pixel_to_ground(&mut self, x: f64, y: f64) -> Option<(f64, f64)> {
+        match self.screen.region_at(x, y) {
+            Region::Map => self.screen.metres_at(x, y),
+            Region::Palette { .. } => None,
+        }
+    }
+
+    fn pointer(&mut self) -> PointerInfo {
+        let (x, y) = self.pointer;
+        let known = self.pointer_known;
+        PointerInfo {
+            pixel: known.then_some((x, y)),
+            ground: if known {
+                self.pixel_to_ground(x, y)
+            } else {
+                None
+            },
+            last_click: self.last_click,
+        }
+    }
+
+    fn paint(&mut self, place: Place, choice: Choice) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        let chosen = self.session.choice();
+        self.session.choose(choice);
+        self.session.press(place.centre(), false);
+        self.session.release();
+        self.session.choose(chosen);
+        Ok(EditOutcome {
+            revision: self.session.revision(),
+            changed: self.session.revision() != before,
+            note: self.session.note().map(str::to_owned),
+        })
+    }
+
+    fn undo(&mut self) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        self.session.undo();
+        Ok(EditOutcome {
+            revision: self.session.revision(),
+            changed: self.session.revision() != before,
+            note: self.session.note().map(str::to_owned),
+        })
+    }
+
+    fn screenshot(&mut self, request: &ShotRequest) -> Result<Shot, String> {
+        if let Some((width, height)) = request.size {
+            let (own_width, own_height, _) = self.screen.window();
+            if (f64::from(width), f64::from(height)) != (own_width, own_height) {
+                return Err(format!(
+                    "a window draws at its own size, {own_width}x{own_height}; leave width and height out, or ask a headless world"
+                ));
+            }
+        }
+        let own_camera = self.screen.camera();
+        if let Some(view) = request.camera {
+            self.screen.look_at(
+                view.east,
+                view.north,
+                view.metres_across,
+                view.tilt_degrees,
+                view.turn_degrees,
+            );
+        }
+        self.screen
+            .set_seconds(self.clock.seconds(self.now()) as f32);
+        let draws = self.frame_draws();
+        let camera = self.screen.camera_view();
+        let (width, height, scale_factor) = self.screen.window();
+        let state = self.state();
+        let drawn = match &mut self.window {
+            Some(window) => {
+                offscreen::draw_to_image(&mut window.renderer, width as u32, height as u32, &draws)
+            }
+            None => Err("the window is not open yet".into()),
+        };
+        if request.camera.is_some() {
+            self.screen.restore_camera(own_camera);
+        }
+        Ok(Shot {
+            image: drawn?,
+            camera,
+            state,
+            scale_factor,
+        })
+    }
+}

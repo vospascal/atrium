@@ -1,0 +1,10 @@
+shows:  A closed lake of real tiles (no current, no inflow) in a wind of 0 m/s from the south west
+scene:  tiles
+map:
+  pa pa pa pa
+   pa la la pa
+  pa la la la
+   pa pa pa pa
+camera: view=58,-26,90 tilt=50 turn=0
+wind:   0,225
+times:  0

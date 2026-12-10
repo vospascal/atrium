@@ -1,0 +1,223 @@
+//! The snapshot: a picture, the numbers it was drawn with and the one command that draws it again.
+//! This is what the `P` key does in the window. The command is built by a pure function and tested
+//! to read back as the same camera, wind and time.
+
+use std::path::{Path, PathBuf};
+
+use crate::camera::CameraView;
+use crate::control::roots::Roots;
+use crate::control::world::{ShotRequest, World, WorldState};
+use crate::requests::MapSource;
+
+pub struct Snapshot {
+    pub picture: PathBuf,
+    pub sidecar: PathBuf,
+    /// The command that draws the same picture again.
+    pub command: String,
+}
+
+/// Where the map the picture is of comes from, as options of the command line.
+pub struct MapOptions {
+    /// `--start 30x26 --seed 1`, `--blank wood --seed 1` or `--file path`.
+    pub options: String,
+}
+
+impl MapOptions {
+    /// A map read from a file, as it is; or, if it has been edited since it began, from `edited`, a file
+    /// of its text written for the purpose, since the edits are in no other place.
+    pub fn of(source: &MapSource, revision: u64, edited: Option<&Path>) -> MapOptions {
+        let options = match (edited, &source.file) {
+            (Some(file), _) if revision > 0 => format!("--file {}", file.display()),
+            (_, Some(file)) => format!("--file {}", file.display()),
+            _ => match source.blank {
+                Some(kind) => format!("--blank {} --seed {}", kind.name(), source.seed),
+                None => format!(
+                    "--start {}x{} --seed {}",
+                    source.start_size.0, source.start_size.1, source.seed
+                ),
+            },
+        };
+        MapOptions { options }
+    }
+}
+
+/// The command that draws the picture again: the same size, camera, wind and time.
+pub fn redraw_command(
+    map: &MapOptions,
+    output: &Path,
+    size: (u32, u32),
+    scale_factor: f64,
+    camera: CameraView,
+    state: &WorldState,
+) -> String {
+    let mut command = format!(
+        "atrium-map --picture {} --size {}x{} --view {},{},{} --tilt {} --turn {} --time {} --wind {},{}",
+        output.display(),
+        size.0,
+        size.1,
+        camera.east,
+        camera.north,
+        camera.metres_across,
+        camera.tilt_degrees,
+        camera.turn_degrees,
+        state.time.value,
+        state.wind.speed,
+        state.wind.from,
+    );
+    if scale_factor != 1.0 {
+        command.push_str(&format!(" --scale {scale_factor}"));
+    }
+    if !state.living_water {
+        command.push_str(" --no-water");
+    }
+    command.push(' ');
+    command.push_str(&map.options);
+    command
+}
+
+/// Takes the picture the world shows now and writes it, with its sidecar, under the write root.
+pub fn take(world: &mut dyn World, roots: &Roots) -> Result<Snapshot, String> {
+    let shot = world.screenshot(&ShotRequest::default())?;
+    let camera = shot
+        .camera
+        .ok_or("there is no camera yet: the map is not laid out")?;
+    let picture = roots.named_file("snapshots", "snapshot", "png")?;
+    shot.image.write_png(&picture)?;
+    let edited = if world.revision() > 0 {
+        let file = picture.with_extension("map");
+        std::fs::write(&file, world.map().to_string())
+            .map_err(|why| format!("{} does not write: {why}", file.display()))?;
+        Some(file)
+    } else {
+        None
+    };
+    let map = MapOptions::of(world.source(), world.revision(), edited.as_deref());
+    let redrawn = picture.with_file_name(format!(
+        "{}-redrawn.png",
+        picture
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("snapshot")
+    ));
+    let command = redraw_command(
+        &map,
+        &redrawn,
+        (shot.image.width, shot.image.height),
+        shot.scale_factor,
+        camera,
+        &shot.state,
+    );
+    let sidecar = picture.with_extension("txt");
+    let line = format!(
+        "camera east={} north={} metres={} tilt={} turn={} | wind {} m/s from {} | time {} s{} | {}x{}\n{command}\n",
+        camera.east,
+        camera.north,
+        camera.metres_across,
+        camera.tilt_degrees,
+        camera.turn_degrees,
+        shot.state.wind.speed,
+        shot.state.wind.from,
+        shot.state.time.value,
+        if shot.state.time.paused { " (paused)" } else { "" },
+        shot.image.width,
+        shot.image.height,
+    );
+    std::fs::write(&sidecar, line)
+        .map_err(|why| format!("{} does not write: {why}", sidecar.display()))?;
+    Ok(Snapshot {
+        picture,
+        sidecar,
+        command,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command_line::{self, Command};
+    use crate::control::world::{TimeState, WindState};
+
+    #[test]
+    fn the_command_reads_back_as_the_same_picture_request() {
+        let state = WorldState {
+            wind: WindState {
+                speed: 8.0,
+                from: 270.0,
+            },
+            time: TimeState {
+                value: 12.5,
+                paused: true,
+                rate: 1.0,
+            },
+            living_water: true,
+        };
+        let camera = CameraView {
+            east: 334.0,
+            north: -345.0,
+            metres_across: 120.0,
+            tilt_degrees: 55.0,
+            turn_degrees: 90.0,
+        };
+        let source = MapSource {
+            start: atrium_tiles::Start::new(30, 26).unwrap(),
+            start_size: (30, 26),
+            file: None,
+            blank: None,
+            seed: 1,
+        };
+        let map = MapOptions::of(&source, 0, None);
+        let command = redraw_command(
+            &map,
+            Path::new("again.png"),
+            (1440, 900),
+            2.0,
+            camera,
+            &state,
+        );
+        let words = command.split_whitespace().skip(1).map(str::to_owned);
+        let Ok(Command::Picture {
+            source: read,
+            picture,
+            ..
+        }) = command_line::parse(words)
+        else {
+            panic!("the command does not read: {command}");
+        };
+        assert_eq!((read.start_size, read.seed), ((30, 26), 1));
+        assert_eq!(
+            (picture.width, picture.height, picture.scale_factor),
+            (1440, 900, 2.0)
+        );
+        let view = picture.view.unwrap();
+        assert_eq!(
+            (view.east, view.north, view.metres_across),
+            (334.0, -345.0, 120.0)
+        );
+        assert_eq!(
+            (picture.tilt, picture.turn, picture.seconds),
+            (Some(55.0), Some(90.0), 12.5)
+        );
+        assert_eq!(
+            (picture.wind.speed(), picture.wind.bearing_degrees()),
+            (8.0, 270.0)
+        );
+        assert!(picture.living_water);
+    }
+
+    #[test]
+    fn an_edited_map_is_drawn_again_from_its_own_file() {
+        let source = MapSource {
+            start: atrium_tiles::Start::new(20, 16).unwrap(),
+            start_size: (20, 16),
+            file: None,
+            blank: None,
+            seed: 3,
+        };
+        let options = MapOptions::of(&source, 2, Some(Path::new("/x/edited.map"))).options;
+        assert_eq!(options, "--file /x/edited.map");
+        assert_eq!(
+            MapOptions::of(&source, 0, Some(Path::new("/x/edited.map"))).options,
+            "--start 20x16 --seed 3"
+        );
+    }
+}

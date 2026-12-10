@@ -1,0 +1,11 @@
+shows:  The sea on the generator's own beach (1:13, 2.5 m deep): a few real tiles, a fresh breeze from the south west
+scene:  tiles
+map:
+  se se sa pa pa
+   se se sa pa pa
+  se se sa pa pa
+   se se sa pa pa
+camera: view=12,-14,70 tilt=50 turn=90
+wind:   4,225
+times:  0
+sketch: docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png crop=0.52,0.53,0.95,0.66

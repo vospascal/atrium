@@ -1,0 +1,154 @@
+//! A scenario on a screen and a renderer: the scene staged, the camera put where the scenario says,
+//! the clock and the wind set. The window draws this to its surface and the checks and the sheet to
+//! a picture; both with the renderer's own `draw`, so what is judged is what the app draws.
+
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use atrium_tiles::Piece;
+
+use crate::bench::scenario::{Scenario, Scene};
+use crate::bench::{faked, tiles};
+use crate::gpu::Gpu;
+use crate::renderer::{Renderer, PICTURE_FORMAT};
+use crate::scene::Draw;
+use crate::screen::{Opening, Screen};
+use crate::wind::{Wind, WindStep};
+
+/// How long a scenario took to be put on the screen: made (by the generator or from shapes) and
+/// given to the renderer.
+#[derive(Debug, Clone, Copy)]
+pub struct Loaded {
+    pub made: Duration,
+    pub given: Duration,
+    pub chunks: usize,
+}
+
+pub struct Show {
+    pub renderer: Renderer,
+    screen: Screen,
+    /// The chunks of the scenario now shown, to be taken away when another comes.
+    shown: BTreeSet<Piece>,
+    size: (u32, u32),
+    scale_factor: f64,
+}
+
+impl Show {
+    /// A show on a renderer that draws to pictures (`PICTURE_FORMAT`), of `width` by `height` pixels.
+    pub fn headless(width: u32, height: u32) -> Result<Show, String> {
+        let gpu = Gpu::new(&wgpu::Instance::default(), None)?;
+        Ok(Show::on(
+            Renderer::new(gpu, PICTURE_FORMAT),
+            width,
+            height,
+            1.0,
+        ))
+    }
+
+    /// A show on a renderer made for a window.
+    pub fn on(renderer: Renderer, width: u32, height: u32, scale_factor: f64) -> Show {
+        let mut show = Show {
+            renderer,
+            screen: Screen::new(f64::from(width), f64::from(height), scale_factor),
+            shown: BTreeSet::new(),
+            size: (width, height),
+            scale_factor,
+        };
+        show.screen.without_palette();
+        show
+    }
+
+    pub fn resized(&mut self, width: u32, height: u32, scale_factor: f64) {
+        self.size = (width, height);
+        self.scale_factor = scale_factor;
+        self.screen
+            .resized(f64::from(width), f64::from(height), scale_factor);
+    }
+
+    /// Puts the scenario on the screen in place of the one before.
+    pub fn load(&mut self, scenario: &Scenario) -> Result<Loaded, String> {
+        let started = Instant::now();
+        let staged = match &scenario.scene {
+            Scene::Tiles { map, seed } => tiles::staged(map, *seed)?,
+            Scene::Faked { area, shapes } => faked::staged(*area, shapes),
+        };
+        let made = started.elapsed();
+        let started = Instant::now();
+        let (living, wind) = (self.screen.living(), self.screen.wind());
+        self.screen = Screen::new(
+            f64::from(self.size.0),
+            f64::from(self.size.1),
+            self.scale_factor,
+        );
+        self.screen.without_palette();
+        self.screen.set_living(living);
+        self.screen.set_wind(wind);
+        let camera = scenario.camera;
+        self.screen.open_with(Opening {
+            tilt_degrees: camera.tilt_degrees,
+            turn_degrees: camera.turn_degrees,
+            metres_across: Some(camera.metres_across),
+        });
+        let chunks = staged.chunks.len();
+        let pieces = staged.pieces.clone();
+        staged.show(&mut self.screen, &mut self.renderer, &self.shown);
+        self.shown = pieces;
+        self.look_at_start(scenario);
+        Ok(Loaded {
+            made,
+            given: started.elapsed(),
+            chunks,
+        })
+    }
+
+    /// Puts the camera where the scenario says.
+    pub fn look_at_start(&mut self, scenario: &Scenario) {
+        let camera = scenario.camera;
+        self.screen.look_at(
+            camera.east,
+            camera.north,
+            camera.metres_across,
+            camera.tilt_degrees,
+            camera.turn_degrees,
+        );
+    }
+
+    /// The living water at `seconds` of its clock under `wind`.
+    pub fn set_clock(&mut self, seconds: f32, wind: Wind) {
+        self.screen.set_seconds(seconds);
+        self.screen.set_wind(wind);
+    }
+
+    pub fn wind_stepped(&mut self, step: WindStep) {
+        self.screen.wind_stepped(step);
+    }
+
+    pub fn water_toggled(&mut self) {
+        self.screen.water_toggled();
+    }
+
+    pub fn wind(&self) -> Wind {
+        self.screen.wind()
+    }
+
+    pub fn orbited_by_pixels(&mut self, delta_x: f64, delta_y: f64) {
+        self.screen.orbited_by_pixels(delta_x, delta_y);
+    }
+
+    pub fn wheeled(&mut self, lines: f64) {
+        self.screen.wheeled(lines);
+    }
+
+    /// What to draw now.
+    pub fn draws(&self) -> Vec<Draw> {
+        self.screen.draws(&[], &[], &[], None)
+    }
+
+    /// The scenario at `seconds` as a picture of the size the show has.
+    pub fn picture(&mut self, seconds: f32, wind: Wind) -> Result<crate::image::Image, String> {
+        self.set_clock(seconds, wind);
+        let (width, height) = self.size;
+        let draws = self.draws();
+        crate::offscreen::draw_to_image(&mut self.renderer, width, height, &draws)
+    }
+}

@@ -2,7 +2,7 @@
 //! renderer: this is how the app is looked at without a screen.
 
 use crate::image::Image;
-use crate::renderer::{Renderer, PICTURE_FORMAT};
+use crate::renderer::Renderer;
 use crate::scene::Draw;
 
 pub fn draw_to_image(
@@ -12,6 +12,12 @@ pub fn draw_to_image(
     draws: &[Draw],
 ) -> Result<Image, String> {
     let device = renderer.device().clone();
+    // a window's surface may be blue-first; the picture is always red-first
+    let target_format = renderer.target_format();
+    let blue_first = matches!(
+        target_format,
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+    );
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("offscreen"),
         size: wgpu::Extent3d {
@@ -22,7 +28,7 @@ pub fn draw_to_image(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: PICTURE_FORMAT,
+        format: target_format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
         texture_binding_view_dimension: None,
@@ -90,6 +96,11 @@ pub fn draw_to_image(
     }
     drop(mapped);
     buffer.unmap();
+    if blue_first {
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+    }
     Ok(Image {
         width,
         height,

@@ -1,0 +1,10 @@
+shows:  Where a lake of real tiles meets the sea with no beach between: the generator gives no river mouth in a few tiles, only this open join (the faked mouth is river-mouth-faked)
+scene:  tiles
+map:
+  se se la la pa pa
+   se se la la pa pa
+  se se la la pa pa
+   se se la la pa pa
+camera: view=30,-14,110 tilt=50 turn=90
+wind:   4,225
+times:  0

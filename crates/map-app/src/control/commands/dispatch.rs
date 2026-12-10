@@ -1,0 +1,199 @@
+//! The one exhaustive `match` over the tools: name, title, description, schema, example and which
+//! function runs. A tool added without a line here does not compile.
+
+use serde_json::{json, Value};
+
+use super::{bench, map, paint, pointer, probe, screenshot, view, world_state};
+use super::{Tool, ToolError};
+use crate::control::roots::Roots;
+use crate::control::world::World;
+
+pub(super) fn call(
+    tool: Tool,
+    world: Option<&mut dyn World>,
+    roots: &Roots,
+    arguments: Value,
+) -> Result<Value, ToolError> {
+    if tool == Tool::Bench {
+        return bench::run(roots, arguments);
+    }
+    let world = world.ok_or_else(|| {
+        ToolError::failed(format!("`{}` needs a map and none is open", tool.name()))
+    })?;
+    match tool {
+        Tool::View => view::run(world, arguments),
+        Tool::Screenshot => screenshot::run(world, roots, arguments),
+        Tool::Probe => probe::run(world, arguments),
+        Tool::Pointer => pointer::run(world, arguments),
+        Tool::World => world_state::run(world, arguments),
+        Tool::Map => map::run(world, arguments),
+        Tool::Paint => paint::run(world, arguments),
+        Tool::Undo => paint::undo(world, arguments),
+        Tool::Bench => unreachable!("handled above"),
+    }
+}
+
+impl Tool {
+    pub fn name(self) -> &'static str {
+        match self {
+            Tool::View => "view",
+            Tool::Screenshot => "screenshot",
+            Tool::Probe => "probe",
+            Tool::Pointer => "pointer",
+            Tool::World => "world",
+            Tool::Map => "map",
+            Tool::Paint => "paint",
+            Tool::Undo => "undo",
+            Tool::Bench => "bench",
+        }
+    }
+}
+
+pub fn title(tool: Tool) -> &'static str {
+    match tool {
+        Tool::View => "Camera",
+        Tool::Screenshot => "Screenshot",
+        Tool::Probe => "Probe a point",
+        Tool::Pointer => "What the pointer is on",
+        Tool::World => "Wind, time and water",
+        Tool::Map => "The map and its water",
+        Tool::Paint => "Paint a tile",
+        Tool::Undo => "Undo",
+        Tool::Bench => "The shader bench",
+    }
+}
+
+pub fn description(tool: Tool) -> &'static str {
+    match tool {
+        Tool::View => "Get the camera, or set it (any of east, north, metres, tilt, turn; what is left out stays). \
+            east and north are the ground point looked at, in metres; metres is the ground across the map area there; \
+            tilt is 0 (straight down) to 70; turn is 0 looking north, 90 east. In a window this moves the person's own view.",
+        Tool::Screenshot => "A picture of the map as a PNG file under the write root, with the camera, wind, time and \
+            size it was drawn with. In a window it is what is on screen now; give a camera to draw that view offscreen \
+            without moving the person's. width and height choose another size headless; a window draws at its own size.",
+        Tool::Probe => "What is at a point of the ground, given as east and north (metres) or as a pixel x, y of the \
+            current view: the tile (row, column, kind, lift), the ground height, for water its kind, depth, flow, \
+            wetness and sea share as the shader is given them, and the chunk it is in.",
+        Tool::Pointer => "What is under the person's mouse pointer now (the same answer as probe), and the last place \
+            they clicked, so they can point and say \"here\". A headless world has no pointer.",
+        Tool::World => "Get, and set, the wind (wind_speed in m/s at 10 m, wind_from in compass degrees), the time of \
+            the living water (time in seconds, paused, rate) and whether the living water is on (living_water).",
+        Tool::Map => "The map: size, seed, file, the number of tiles of each kind, and a list of water features with \
+            their positions (each mouth, each place a line meets open water, a pond or another line, each closed lake, \
+            each pond), and what the generator's public surface did not let it find.",
+        Tool::Paint => "Apply a palette tool or a kind (raise, lower, level, erase, pasture, lake, ...) at a tile, as a \
+            click does, given as row and column or as east and north. In a window the person sees it happen.",
+        Tool::Undo => "Undo the last edit of the map.",
+        Tool::Bench => "The shader bench, in this process: action list (the scenarios), draw (one scenario as a picture \
+            under the write root), check (compare scenarios with their approved pictures; writes nothing) or sheet \
+            (the sheet of scenarios as pictures). Approving a picture is a deliberate command-line act with a reason, \
+            not a tool.",
+    }
+}
+
+fn camera_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "east": {"type": "number", "description": "metres east of the origin"},
+            "north": {"type": "number", "description": "metres north of the origin"},
+            "metres": {"type": "number", "exclusiveMinimum": 0, "description": "metres of ground across the map area at the point looked at"},
+            "tilt": {"type": "number", "minimum": 0, "maximum": 70, "description": "degrees: 0 looks straight down"},
+            "turn": {"type": "number", "description": "degrees round the vertical: 0 looks north, 90 east"},
+        },
+        "additionalProperties": false,
+    })
+}
+
+pub fn schema(tool: Tool) -> Value {
+    match tool {
+        Tool::View => camera_schema(),
+        Tool::Screenshot => {
+            let mut camera = camera_schema();
+            camera["required"] = json!(["east", "north", "metres", "tilt", "turn"]);
+            json!({
+                "type": "object",
+                "properties": {
+                    "width": {"type": "integer", "minimum": 16, "maximum": 4096},
+                    "height": {"type": "integer", "minimum": 16, "maximum": 4096},
+                    "camera": camera,
+                    "path": {"type": "string", "description": "a .png file inside the write root; by default one is named under screenshots/"},
+                },
+                "additionalProperties": false,
+            })
+        }
+        Tool::Probe => json!({
+            "type": "object",
+            "properties": {
+                "east": {"type": "number"},
+                "north": {"type": "number"},
+                "x": {"type": "number", "description": "a pixel of the current view, from the left"},
+                "y": {"type": "number", "description": "a pixel of the current view, from the top"},
+            },
+            "additionalProperties": false,
+        }),
+        Tool::Pointer | Tool::Undo => {
+            json!({"type": "object", "properties": {}, "additionalProperties": false})
+        }
+        Tool::World => json!({
+            "type": "object",
+            "properties": {
+                "wind_speed": {"type": "number", "minimum": 0, "maximum": 30},
+                "wind_from": {"type": "number", "description": "compass degrees the wind comes from: 270 is a west wind"},
+                "time": {"type": "number", "minimum": 0},
+                "paused": {"type": "boolean"},
+                "rate": {"type": "number", "minimum": 0, "maximum": 100},
+                "living_water": {"type": "boolean"},
+            },
+            "additionalProperties": false,
+        }),
+        Tool::Map => json!({
+            "type": "object",
+            "properties": {
+                "water_features": {"type": "boolean", "default": true},
+            },
+            "additionalProperties": false,
+        }),
+        Tool::Paint => json!({
+            "type": "object",
+            "properties": {
+                "tool": {"type": "string", "description": "raise, lower, level, erase, or a kind of tile: pasture, wood, lake, sea, canal, ..."},
+                "row": {"type": "integer"},
+                "column": {"type": "integer"},
+                "east": {"type": "number"},
+                "north": {"type": "number"},
+            },
+            "required": ["tool"],
+            "additionalProperties": false,
+        }),
+        Tool::Bench => json!({
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "draw", "check", "sheet"]},
+                "scenario": {"type": "string", "description": "draw: the scenario's name"},
+                "scenarios": {"type": "array", "items": {"type": "string"}, "description": "check and sheet: these scenarios; all if left out"},
+                "time": {"type": "number", "minimum": 0, "description": "draw: seconds of the living water's clock (the scenario's first by default)"},
+                "width": {"type": "integer", "minimum": 16, "maximum": 4096},
+                "height": {"type": "integer", "minimum": 16, "maximum": 4096},
+                "wind_speed": {"type": "number", "minimum": 0, "maximum": 30},
+                "wind_from": {"type": "number"},
+            },
+            "required": ["action"],
+            "additionalProperties": false,
+        }),
+    }
+}
+
+/// An example call's arguments, which the tests read with the tool's own arguments type.
+pub fn example(tool: Tool) -> Value {
+    match tool {
+        Tool::View => json!({"east": 334, "north": -345, "metres": 120, "tilt": 55, "turn": 0}),
+        Tool::Screenshot => json!({"width": 960, "height": 600}),
+        Tool::Probe => json!({"east": 334, "north": -345}),
+        Tool::Pointer | Tool::Undo => json!({}),
+        Tool::World => json!({"wind_speed": 8, "wind_from": 225, "time": 12.5, "paused": true}),
+        Tool::Map => json!({"water_features": true}),
+        Tool::Paint => json!({"tool": "wood", "row": 3, "column": 4}),
+        Tool::Bench => json!({"action": "draw", "scenario": "pond-tiles", "time": 0}),
+    }
+}

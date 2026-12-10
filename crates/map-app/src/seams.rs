@@ -9,7 +9,6 @@ use std::time::Instant;
 use atrium_tiles::{Layout, Piece, TileMap, View as DrawingView};
 
 use crate::chunks::{ground, ground_with, CHUNK_PIXELS, GUTTER, PICTURE_PIXELS, PIXELS_PER_METRE};
-use crate::command_line::PictureRequest;
 use crate::detail;
 use crate::geometry::MetreRect;
 use crate::image::Image;
@@ -17,6 +16,7 @@ use crate::offscreen;
 use crate::page_frame::PageFrame;
 use crate::rasterise::{self, Tree};
 use crate::renderer::Renderer;
+use crate::requests::PictureRequest;
 use crate::scene::{FlatHex, Slot, BACKGROUND};
 use crate::screen::Screen;
 

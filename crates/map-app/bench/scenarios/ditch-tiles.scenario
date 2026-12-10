@@ -1,0 +1,10 @@
+shows:  A ditch crossing pasture: a narrow line of water between fields
+scene:  tiles
+map:
+  pa pa di pa
+   pa pa di pa
+  pa pa di pa
+   pa pa di pa
+camera: view=54,-20,70 tilt=50 turn=0
+wind:   4,225
+times:  0

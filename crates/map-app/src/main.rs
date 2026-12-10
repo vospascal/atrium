@@ -3,9 +3,12 @@
 //! app can do; see `README.md` beside this crate.
 
 mod app;
+mod bench;
 mod camera;
 mod chunks;
+mod clock;
 mod command_line;
+mod control;
 mod detail;
 mod extent;
 #[cfg(test)]
@@ -13,6 +16,8 @@ mod fixtures;
 mod geometry;
 mod gesture;
 mod gpu;
+mod ground;
+mod headless;
 mod history;
 mod image;
 mod land;
@@ -28,11 +33,13 @@ mod pipeline;
 mod plan;
 mod rasterise;
 mod renderer;
+mod requests;
 mod rim;
 mod scene;
 mod screen;
 mod seams;
 mod session;
+mod shaders;
 mod shortcut;
 mod shown_page;
 mod sight;
@@ -42,6 +49,11 @@ mod terrain;
 mod tool;
 mod trees;
 mod walls;
+mod water_field;
+mod water_picture;
+mod water_shader;
+mod waves;
+mod wind;
 mod workers;
 
 use std::process::ExitCode;
@@ -54,13 +66,18 @@ fn main() -> ExitCode {
             source,
             timings,
             threads,
-        }) => app::run(source, timings, threads),
+            living_water,
+            wind,
+            control,
+        }) => app::run(source, timings, threads, living_water, wind, control),
+        Ok(Command::Remote(remote)) => control::command::run(remote),
         Ok(Command::Picture {
             source,
             picture,
             timings,
             threads,
         }) => picture::run(&source, &picture, timings, threads),
+        Ok(Command::Bench(command)) => bench::run(command),
         Err(message) => {
             eprintln!("{message}");
             return ExitCode::from(2);

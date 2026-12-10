@@ -1,0 +1,865 @@
+//! The control surface end to end: the MCP protocol in process, each tool on a headless world with
+//! answers checked by number, and the control channel on a loopback port. What is not covered is at the end.
+//!
+//! The numbers are the start map of seed 1 (30 by 26 tiles): the river (a lake with a current that sets
+//! west) and the canal that meets it near (331, -345) are the features the generator draws there.
+
+use std::io::{BufRead, BufReader, Cursor, Write};
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use atrium_tiles::{Start, TileKind};
+use serde_json::{json, Value};
+
+use super::channel::client::Connection;
+use super::channel::{port_file, ControlServer, Failure, Handler, Limits};
+use super::commands::{self, Tool};
+use super::context::Context;
+use super::mcp::{self, Server};
+use super::roots::Roots;
+use crate::headless::Headless;
+use crate::palette::Choice;
+use crate::requests::MapSource;
+
+fn start_map() -> MapSource {
+    MapSource {
+        start: Start::new(30, 26).unwrap(),
+        start_size: (30, 26),
+        seed: 1,
+        file: None,
+        blank: None,
+    }
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let folder =
+        std::env::temp_dir().join(format!("atrium-map-control-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder.canonicalize().unwrap()
+}
+
+fn context(name: &str) -> (Context, std::path::PathBuf) {
+    let write_root = scratch(name);
+    let roots = Roots::new(None, Some(&write_root)).unwrap();
+    let world = Headless::new(
+        &start_map(),
+        (640, 400),
+        1.0,
+        Choice::Kind(TileKind::Pasture),
+        false,
+        2,
+    )
+    .unwrap();
+    (Context::headless(roots, Box::new(world)), write_root)
+}
+
+/// The answer of `tool` on the headless start map, which must have succeeded.
+fn ask(context: &mut Context, tool: Tool, arguments: Value) -> Value {
+    context
+        .call(tool, arguments)
+        .unwrap_or_else(|why| panic!("{}: {}", tool.name(), why.message()))
+}
+
+/// Whether the machine has a GPU; with none the drawing tests fail loudly unless told to skip.
+fn gpu_or_loud_skip() -> bool {
+    match crate::gpu::Gpu::new(&wgpu::Instance::default(), None) {
+        Ok(_) => true,
+        Err(why) => {
+            if std::env::var("ATRIUM_BENCH_NO_GPU").is_ok_and(|value| value == "skip") {
+                eprintln!(
+                    "\n!!!! NO GPU: the control tests' pictures were NOT drawn ({why}) !!!!\n"
+                );
+                false
+            } else {
+                panic!("no GPU adapter, so a screenshot cannot be drawn ({why}). Set ATRIUM_BENCH_NO_GPU=skip to skip knowingly.");
+            }
+        }
+    }
+}
+
+mod protocol {
+    use super::*;
+
+    fn talk(lines: &[&str]) -> Vec<Value> {
+        let (context, _) = context("protocol");
+        let mut input = Vec::new();
+        for line in lines {
+            input.extend_from_slice(line.as_bytes());
+            input.push(b'\n');
+        }
+        talk_bytes(context, input)
+    }
+
+    fn talk_bytes(context: Context, input: Vec<u8>) -> Vec<Value> {
+        let mut output = Vec::new();
+        Server::new(context)
+            .serve(Cursor::new(input), &mut output)
+            .unwrap();
+        String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                serde_json::from_str(line).expect("standard output carries protocol messages only")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn initialize_names_the_server_and_says_how_it_drives() {
+        let replies = talk(&[
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#,
+        ]);
+        assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(replies[0]["result"]["serverInfo"]["name"], "atrium-map");
+        assert!(replies[0]["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("headless"));
+        let unknown = talk(&[
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#,
+        ]);
+        assert_eq!(unknown[0]["result"]["protocolVersion"], mcp::REVISIONS[0]);
+    }
+
+    #[test]
+    fn the_tool_list_is_the_nine_tools_each_with_a_schema() {
+        let replies = talk(&[r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#]);
+        let tools = replies[0]["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "view",
+                "screenshot",
+                "probe",
+                "pointer",
+                "world",
+                "map",
+                "paint",
+                "undo",
+                "bench"
+            ]
+        );
+        for tool in tools {
+            assert_eq!(tool["inputSchema"]["type"], "object", "{}", tool["name"]);
+            assert!(!tool["description"].as_str().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_call_returns_the_answer_as_text_and_a_failed_tool_is_a_result_not_an_error() {
+        let replies = talk(&[
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"probe","arguments":{"east":250,"north":-421}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"paint","arguments":{"tool":"nonsense","row":1,"column":1}}}"#,
+        ]);
+        assert_eq!(replies[0]["result"]["isError"], false);
+        let answer: Value =
+            serde_json::from_str(replies[0]["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(answer["tile"]["kind"], "lake");
+        // a tool that does not fit its arguments is the caller's error; a world that refuses is a result
+        assert!(replies[1].get("error").is_some() || replies[1]["result"]["isError"] == true);
+    }
+
+    #[test]
+    fn an_unknown_tool_a_bad_argument_and_an_unknown_method_are_errors_the_server_survives() {
+        let replies = talk(&[
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"teleport"}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"probe","arguments":{"east":"far"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"probe","arguments":{"east":1,"north":2,"extra":3}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"resources/list"}"#,
+            r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#,
+        ]);
+        assert_eq!(replies[0]["error"]["code"], -32602);
+        assert!(replies[0]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("the tools are view"));
+        assert_eq!(replies[1]["error"]["code"], -32602);
+        assert_eq!(
+            replies[2]["error"]["code"], -32602,
+            "a field the tool does not have is refused, not ignored"
+        );
+        assert_eq!(replies[3]["error"]["code"], -32601);
+        assert_eq!(replies[4]["result"], json!({}));
+    }
+
+    #[test]
+    fn a_line_that_is_not_json_is_a_parse_error_and_the_next_line_is_answered() {
+        let replies = talk(&[
+            "this is not json",
+            r#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#,
+        ]);
+        assert_eq!(replies[0]["error"]["code"], -32700);
+        assert_eq!(replies[0]["id"], Value::Null);
+        assert_eq!(replies[1]["id"], 9);
+    }
+
+    #[test]
+    fn a_line_over_the_limit_is_refused_without_being_kept_and_the_next_is_answered() {
+        let (context, _) = context("oversized");
+        let mut input = vec![b'a'; mcp::MAX_LINE_BYTES + 10];
+        input.push(b'\n');
+        input.extend_from_slice(br#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#);
+        input.push(b'\n');
+        let replies = talk_bytes(context, input);
+        assert_eq!(replies[0]["error"]["code"], -32600);
+        assert!(replies[0]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("too large"));
+        assert_eq!(replies[1]["id"], 7);
+    }
+
+    #[test]
+    fn a_batch_is_answered_and_one_over_the_limit_is_refused() {
+        let replies = talk(&[
+            r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":2,"method":"ping"}]"#,
+        ]);
+        assert_eq!(
+            replies[0].as_array().unwrap().len(),
+            2,
+            "a notification is not answered"
+        );
+        let many = format!(
+            "[{}]",
+            vec![r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#; mcp::MAX_BATCH_MESSAGES + 1]
+                .join(",")
+        );
+        let refused = talk(&[many.as_str(), "[]"]);
+        assert_eq!(refused[0]["error"]["code"], -32600);
+        assert_eq!(refused[1]["error"]["code"], -32600);
+    }
+}
+
+mod tools {
+    use super::*;
+
+    #[test]
+    fn probe_the_river_says_lake_the_current_sets_west_and_the_depth() {
+        let (mut context, _) = context("probe-river");
+        let answer = ask(
+            &mut context,
+            Tool::Probe,
+            json!({"east": 250, "north": -421}),
+        );
+        assert_eq!(answer["tile"]["kind"], "lake");
+        assert_eq!(
+            (
+                answer["tile"]["row"].as_i64(),
+                answer["tile"]["column"].as_i64()
+            ),
+            (Some(17), Some(8))
+        );
+        let water = &answer["water"];
+        assert_eq!(water["kind"], "lake");
+        assert_eq!(water["depth"], 1.5);
+        assert_eq!(water["sea_share"], 0.0);
+        assert!(
+            water["flow"]["east"].as_f64().unwrap() < -0.1,
+            "the river flows west: {water}"
+        );
+        assert!(water["flow"]["speed"].as_f64().unwrap() > 0.15);
+        assert_eq!(answer["chunk"], json!({"column": 1, "row": 3}));
+    }
+
+    #[test]
+    fn probe_the_canal_where_it_meets_the_river_and_the_first_pastures_have_no_water() {
+        let (mut context, _) = context("probe-canal");
+        let canal = ask(
+            &mut context,
+            Tool::Probe,
+            json!({"east": 334, "north": -345}),
+        );
+        assert_eq!(canal["tile"]["kind"], "canal");
+        assert_eq!(canal["water"]["kind"], "canal");
+        assert_eq!(canal["water"]["depth"], 1.0);
+        let map = ask(&mut context, Tool::Map, json!({}));
+        let pastures = map["counts"]["pasture"].as_u64().unwrap();
+        assert_eq!(pastures, 75);
+        // a probe lays out the tile's piece, which is slow in a debug build, so the first dozen pastures
+        let mut checked = 0;
+        'scan: for row in 0..26 {
+            for column in 0..30 {
+                if checked == 12 {
+                    break 'scan;
+                }
+                let place = atrium_tiles::Place::new(row, column);
+                let (east, north) = place.centre();
+                let answer = ask(
+                    &mut context,
+                    Tool::Probe,
+                    json!({"east": east, "north": north}),
+                );
+                if answer["tile"]["kind"] == "pasture" {
+                    assert!(
+                        answer["water"].is_null(),
+                        "pasture at {row},{column} has water: {answer}"
+                    );
+                    assert!(answer["ground_height"].as_f64().unwrap().is_finite());
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 12);
+    }
+
+    #[test]
+    fn probe_outside_the_map_and_with_half_a_point_is_said_not_guessed() {
+        let (mut context, _) = context("probe-outside");
+        let outside = ask(
+            &mut context,
+            Tool::Probe,
+            json!({"east": -5000, "north": 5000}),
+        );
+        assert!(
+            outside["tile"].is_null() && outside["water"].is_null(),
+            "{outside}"
+        );
+        assert!(context.call(Tool::Probe, json!({"east": 1})).is_err());
+        assert!(context
+            .call(Tool::Probe, json!({"x": 1, "east": 1, "north": 1}))
+            .is_err());
+    }
+
+    #[test]
+    fn a_pixel_is_the_ground_under_it() {
+        let (mut context, _) = context("probe-pixel");
+        // the window's middle row looks at the camera's own north, and moving the camera east by 100 metres
+        // moves what a pixel shows east by 100 metres (the map's area is not the whole window: the
+        // palette takes a strip, so the middle column is not the camera's east)
+        let first = ask(
+            &mut context,
+            Tool::View,
+            json!({"east": 300, "north": -300, "metres": 200, "tilt": 0, "turn": 0}),
+        );
+        let (x, y) = (
+            first["size"]["width"].as_f64().unwrap() * 0.75,
+            first["size"]["height"].as_f64().unwrap() / 2.0,
+        );
+        let before = ask(&mut context, Tool::Probe, json!({"x": x, "y": y}));
+        assert!(
+            (before["north"].as_f64().unwrap() + 300.0).abs() < 0.5,
+            "{before}"
+        );
+        ask(&mut context, Tool::View, json!({"east": 400}));
+        let after = ask(&mut context, Tool::Probe, json!({"x": x, "y": y}));
+        let moved = after["east"].as_f64().unwrap() - before["east"].as_f64().unwrap();
+        assert!((moved - 100.0).abs() < 0.5, "{before} then {after}");
+        assert_eq!(after["pixel"], json!({"x": x, "y": y}));
+    }
+
+    #[test]
+    fn view_sets_the_camera_and_reads_it_back() {
+        let (mut context, _) = context("view");
+        let set = ask(
+            &mut context,
+            Tool::View,
+            json!({"east": 334, "north": -345, "metres": 120, "tilt": 55, "turn": 30}),
+        );
+        let camera = &set["camera"];
+        assert_eq!(
+            (
+                camera["east"].as_f64(),
+                camera["north"].as_f64(),
+                camera["metres"].as_f64(),
+                camera["tilt"].as_f64(),
+                camera["turn"].as_f64()
+            ),
+            (
+                Some(334.0),
+                Some(-345.0),
+                Some(120.0),
+                Some(55.0),
+                Some(30.0)
+            )
+        );
+        let read = ask(&mut context, Tool::View, json!({}));
+        assert_eq!(read["camera"], *camera);
+        assert!(
+            context.call(Tool::View, json!({"tilt": 90})).is_err(),
+            "past the most tilt"
+        );
+        assert!(context.call(Tool::View, json!({"metres": -1})).is_err());
+    }
+
+    #[test]
+    fn world_sets_the_wind_the_clock_and_the_water() {
+        let (mut context, _) = context("world");
+        let answer = ask(
+            &mut context,
+            Tool::World,
+            json!({"wind_speed": 8, "wind_from": 225, "time": 12.5, "paused": true, "living_water": false}),
+        );
+        let state = &answer["state"];
+        assert_eq!(
+            (
+                state["wind"]["speed"].as_f64(),
+                state["wind"]["from"].as_f64()
+            ),
+            (Some(8.0), Some(225.0))
+        );
+        assert_eq!(state["time"]["value"], 12.5);
+        assert_eq!(state["time"]["paused"], true);
+        assert_eq!(state["living_water"], false);
+        // a paused clock stands, and half a wind keeps the other half
+        let again = ask(&mut context, Tool::World, json!({"wind_speed": 3}));
+        assert_eq!(again["state"]["time"]["value"], 12.5);
+        assert_eq!(again["state"]["wind"]["from"].as_f64(), Some(225.0));
+        assert!(context
+            .call(Tool::World, json!({"wind_speed": -1}))
+            .is_err());
+    }
+
+    #[test]
+    fn the_map_lists_the_mouth_and_the_canal_join() {
+        let (mut context, _) = context("map");
+        let map = ask(&mut context, Tool::Map, json!({}));
+        assert_eq!(map["seed"], 1);
+        assert_eq!(map["size"]["tiles"], 780);
+        assert_eq!(map["counts"]["sea"], 131);
+        let features = map["water_features"].as_array().unwrap();
+        let near = |kind: &str, east: f64, north: f64, within: f64| {
+            features.iter().any(|feature| {
+                feature["feature"] == kind
+                    && (feature["east"].as_f64().unwrap() - east).abs() <= within
+                    && (feature["north"].as_f64().unwrap() - north).abs() <= within
+            })
+        };
+        assert!(
+            near("mouth", 213.0, -421.0, 30.0),
+            "the mouth of the river: {features:?}"
+        );
+        assert!(
+            near("line_meets_open_water", 334.0, -345.0, 10.0),
+            "the canal joins the river: {features:?}"
+        );
+        assert_eq!(map["water_feature_counts"]["pond"], 3);
+        assert_eq!(map["water_feature_counts"]["closed_lake"], 1);
+        assert_eq!(
+            map["not_found"].as_array().unwrap().len(),
+            3,
+            "what could not be found is said"
+        );
+        let without = ask(&mut context, Tool::Map, json!({"water_features": false}));
+        assert!(without.get("water_features").is_none());
+    }
+
+    #[test]
+    fn paint_changes_the_map_and_undo_takes_it_back() {
+        let (mut context, _) = context("paint");
+        let before = ask(&mut context, Tool::Map, json!({"water_features": false}));
+        let painted = ask(
+            &mut context,
+            Tool::Paint,
+            json!({"tool": "wood", "row": 3, "column": 4}),
+        );
+        let was = painted["tile"]["kind"].clone();
+        assert_eq!(painted["changed"], true, "{painted}");
+        assert_eq!(was, "wood");
+        let after = ask(&mut context, Tool::Map, json!({"water_features": false}));
+        assert!(after["revision"].as_u64() > before["revision"].as_u64());
+        assert_eq!(
+            after["counts"]["wood"].as_u64(),
+            Some(before["counts"]["wood"].as_u64().unwrap() + 1)
+        );
+        let undone = ask(&mut context, Tool::Undo, json!({}));
+        assert_eq!(undone["changed"], true);
+        let back = ask(&mut context, Tool::Map, json!({"water_features": false}));
+        assert_eq!(back["counts"], before["counts"]);
+        assert!(
+            context
+                .call(Tool::Paint, json!({"tool": "wood", "row": 3}))
+                .is_err(),
+            "half a place"
+        );
+    }
+
+    #[test]
+    fn pointer_in_a_headless_world_says_there_is_none() {
+        let (mut context, _) = context("pointer");
+        let answer = ask(&mut context, Tool::Pointer, json!({}));
+        assert_eq!(answer["world"], "headless");
+        assert!(
+            answer["pixel"].is_null() && answer["last_click"].is_null(),
+            "{answer}"
+        );
+    }
+
+    #[test]
+    fn bench_lists_its_scenarios_without_a_world() {
+        let (mut context, _) = context("bench");
+        let answer = ask(&mut context, Tool::Bench, json!({"action": "list"}));
+        assert!(
+            answer["scenarios"].as_array().unwrap().len() >= 7,
+            "{answer}"
+        );
+        assert!(
+            context
+                .call(Tool::Bench, json!({"action": "approve"}))
+                .is_err(),
+            "there is no approve"
+        );
+    }
+
+    #[test]
+    fn a_screenshot_is_a_png_under_the_write_root_with_its_numbers() {
+        if !gpu_or_loud_skip() {
+            return;
+        }
+        let (mut context, write_root) = context("screenshot");
+        ask(
+            &mut context,
+            Tool::World,
+            json!({"time": 4.0, "paused": true}),
+        );
+        let answer = ask(
+            &mut context,
+            Tool::Screenshot,
+            json!({"width": 320, "height": 200}),
+        );
+        let path = std::path::PathBuf::from(answer["path"].as_str().unwrap());
+        assert!(path.starts_with(&write_root), "{path:?}");
+        assert_eq!(
+            (answer["width"].as_u64(), answer["height"].as_u64()),
+            (Some(320), Some(200))
+        );
+        assert_eq!(answer["state"]["time"]["value"], 4.0);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        // a picture at another size does not move the world's own view
+        let view = ask(&mut context, Tool::View, json!({}));
+        assert_eq!(view["size"]["width"], 640);
+        // and through MCP the picture arrives as an image block
+        let mut server = Server::new(context);
+        let mut output = Vec::new();
+        server
+            .serve(
+                Cursor::new(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"screenshot","arguments":{"width":64,"height":40}}}"#.to_vec()),
+                &mut output,
+            )
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(reply["result"]["content"][1]["type"], "image");
+    }
+
+    #[test]
+    fn a_path_outside_the_write_root_is_refused_before_a_picture_is_drawn() {
+        let (mut context, _) = context("roots");
+        for path in ["../escape.png", "/etc/escape.png"] {
+            let why = context
+                .call(Tool::Screenshot, json!({"path": path}))
+                .unwrap_err();
+            assert!(
+                why.message().contains("write root") || why.message().contains("outside"),
+                "{path}: {}",
+                why.message()
+            );
+        }
+        assert!(context
+            .call(Tool::Screenshot, json!({"path": "not-a-picture.txt"}))
+            .is_err());
+    }
+
+    #[test]
+    fn every_tool_has_an_example_that_its_schema_allows() {
+        for tool in Tool::ALL {
+            let schema = commands::schema(tool);
+            let example = commands::example(tool);
+            let properties = schema["properties"].as_object().unwrap();
+            for key in example.as_object().unwrap().keys() {
+                assert!(
+                    properties.contains_key(key),
+                    "{}: the example has `{key}`, the schema does not",
+                    tool.name()
+                );
+            }
+            for required in schema["required"].as_array().into_iter().flatten() {
+                assert!(
+                    example.get(required.as_str().unwrap()).is_some(),
+                    "{}: the example lacks `{required}`",
+                    tool.name()
+                );
+            }
+            assert!(!commands::title(tool).is_empty() && !commands::description(tool).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_examples_that_need_no_picture_run() {
+        let (mut context, _) = context("examples");
+        for tool in [
+            Tool::View,
+            Tool::Probe,
+            Tool::Pointer,
+            Tool::World,
+            Tool::Map,
+            Tool::Paint,
+            Tool::Undo,
+        ] {
+            context
+                .call(tool, commands::example(tool))
+                .unwrap_or_else(|why| panic!("{}: {}", tool.name(), why.message()));
+        }
+    }
+}
+
+mod channel {
+    use super::*;
+
+    /// A handler of its own, as the window's is: it echoes, fails, panics, or never answers.
+    struct Echo {
+        seen: AtomicUsize,
+    }
+
+    impl Handler for Echo {
+        fn handle(&self, method: &str, params: Value) -> Result<Value, Failure> {
+            self.seen.fetch_add(1, Ordering::Relaxed);
+            match method {
+                "echo" => Ok(params),
+                "fail" => Err(Failure::new("it failed")),
+                "panic" => panic!("a handler that panics"),
+                "stall" => {
+                    std::thread::sleep(Duration::from_secs(5));
+                    Ok(Value::Null)
+                }
+                other => Err(Failure::new(format!("unknown method `{other}`"))),
+            }
+        }
+    }
+
+    fn small_limits() -> Limits {
+        Limits {
+            line_bytes: 4096,
+            garbage_lines: 3,
+            connections: 2,
+            request: Duration::from_millis(300),
+            line: Duration::from_millis(500),
+            idle: Duration::from_secs(5),
+        }
+    }
+
+    fn server() -> (ControlServer, Arc<Echo>) {
+        let handler = Arc::new(Echo {
+            seen: AtomicUsize::new(0),
+        });
+        (
+            ControlServer::start(0, handler.clone(), small_limits()).unwrap(),
+            handler,
+        )
+    }
+
+    fn lines_of(stream: &TcpStream) -> BufReader<TcpStream> {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        BufReader::new(stream.try_clone().unwrap())
+    }
+
+    fn read_reply(reader: &mut BufReader<TcpStream>) -> Value {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap_or_else(|why| panic!("`{line}`: {why}"))
+    }
+
+    #[test]
+    fn a_port_of_zero_is_a_free_loopback_port_and_a_request_is_answered() {
+        let (server, _) = server();
+        assert_ne!(server.port(), 0);
+        let mut connection = Connection::open(server.port()).unwrap();
+        assert_eq!(
+            connection.ask("echo", json!({"a": 1})).unwrap(),
+            json!({"a": 1})
+        );
+        assert_eq!(connection.ask("fail", json!({})).unwrap_err(), "it failed");
+        assert!(connection
+            .ask("panic", json!({}))
+            .unwrap_err()
+            .contains("failed inside"));
+        assert_eq!(
+            connection.ask("echo", json!(2)).unwrap(),
+            json!(2),
+            "the connection goes on after a panic"
+        );
+        // loopback only: the listener's address is 127.0.0.1
+        let local = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        assert!(local.peer_addr().unwrap().ip().is_loopback());
+    }
+
+    #[test]
+    fn a_request_that_takes_too_long_is_answered_timeout_and_the_next_is_served() {
+        let (server, _) = server();
+        let mut connection = Connection::open(server.port()).unwrap();
+        assert_eq!(connection.ask("stall", json!({})).unwrap_err(), "timeout");
+        assert_eq!(
+            connection.ask("echo", json!("after")).unwrap(),
+            json!("after")
+        );
+    }
+
+    #[test]
+    fn garbage_is_answered_until_the_limit_and_then_the_connection_is_closed() {
+        let (server, handler) = server();
+        let mut stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        let mut reader = lines_of(&stream);
+        for _ in 0..2 {
+            writeln!(stream, "not json").unwrap();
+            assert!(read_reply(&mut reader)["error"]
+                .as_str()
+                .unwrap()
+                .contains("not JSON"));
+        }
+        writeln!(stream, "not json").unwrap();
+        assert!(read_reply(&mut reader)["error"]
+            .as_str()
+            .unwrap()
+            .contains("not JSON"));
+        let mut rest = String::new();
+        assert_eq!(
+            reader.read_line(&mut rest).unwrap(),
+            0,
+            "closed after the third garbage line"
+        );
+        assert_eq!(
+            handler.seen.load(Ordering::Relaxed),
+            0,
+            "garbage never reached the handler"
+        );
+    }
+
+    #[test]
+    fn a_line_over_the_limit_is_answered_and_the_connection_closed() {
+        let (server, _) = server();
+        let mut stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        let mut reader = lines_of(&stream);
+        let mut long = vec![b'a'; 10_000];
+        long.push(b'\n');
+        stream.write_all(&long).unwrap();
+        assert!(read_reply(&mut reader)["error"]
+            .as_str()
+            .unwrap()
+            .contains("longer than 4096"));
+        let mut rest = String::new();
+        assert_eq!(reader.read_line(&mut rest).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_connection_over_the_limit_is_refused_and_a_closed_one_makes_room() {
+        let (server, _) = server();
+        let mut first = Connection::open(server.port()).unwrap();
+        let mut second = Connection::open(server.port()).unwrap();
+        first.ask("echo", json!(1)).unwrap();
+        second.ask("echo", json!(1)).unwrap();
+        let third = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        let mut reader = lines_of(&third);
+        assert!(read_reply(&mut reader)["error"]
+            .as_str()
+            .unwrap()
+            .contains("too many connections"));
+        drop(second);
+        let mut made_room = false;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(50));
+            if Connection::open(server.port())
+                .and_then(|mut fourth| fourth.ask("echo", json!(1)))
+                .is_ok()
+            {
+                made_room = true;
+                break;
+            }
+        }
+        assert!(made_room, "a closed connection frees its place");
+    }
+
+    #[test]
+    fn a_request_without_a_method_is_answered_with_what_a_request_is() {
+        let (server, _) = server();
+        let mut stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        let mut reader = lines_of(&stream);
+        writeln!(stream, r#"{{"id": 5}}"#).unwrap();
+        let reply = read_reply(&mut reader);
+        assert_eq!(
+            (reply["id"].clone(), reply["ok"].clone()),
+            (json!(5), json!(false))
+        );
+    }
+
+    #[test]
+    fn the_port_goes_to_a_file_under_the_write_root_and_is_removed() {
+        let root = scratch("port-file");
+        assert_eq!(port_file::read(&root), None);
+        port_file::write(&root, 4242).unwrap();
+        assert_eq!(port_file::read(&root), Some(4242));
+        port_file::remove(&root);
+        assert_eq!(port_file::read(&root), None);
+    }
+
+    /// The window's own handler, with a fake screen: the same tools, run through the channel on a world
+    /// that is held by the test's thread and answers on it, as the window's event loop does.
+    #[test]
+    fn the_tools_run_through_the_channel_on_a_world_held_by_another_thread() {
+        type Request = (
+            String,
+            Value,
+            std::sync::mpsc::Sender<Result<Value, Failure>>,
+        );
+        struct Relay(std::sync::Mutex<std::sync::mpsc::Sender<Request>>);
+        impl Handler for Relay {
+            fn handle(&self, method: &str, params: Value) -> Result<Value, Failure> {
+                let (reply, answer) = std::sync::mpsc::channel();
+                self.0
+                    .lock()
+                    .unwrap()
+                    .send((method.to_owned(), params, reply))
+                    .map_err(|_| Failure::new("closed"))?;
+                answer.recv().unwrap()
+            }
+        }
+        let (requests, incoming) = std::sync::mpsc::channel();
+        let server = ControlServer::start(
+            0,
+            Arc::new(Relay(std::sync::Mutex::new(requests))),
+            Limits::STANDARD,
+        )
+        .unwrap();
+        let port = server.port();
+        let client = std::thread::spawn(move || {
+            let mut connection = Connection::open(port).unwrap();
+            let probe = connection
+                .ask("probe", json!({"east": 250, "north": -421}))
+                .unwrap();
+            let refused = connection
+                .ask("bench", json!({"action": "list"}))
+                .unwrap_err();
+            (probe, refused)
+        });
+        // the "window": this thread owns the world and answers each request in turn
+        let (mut owner, _) = context("channel-window");
+        for _ in 0..2 {
+            let (method, params, reply) = incoming.recv_timeout(Duration::from_secs(30)).unwrap();
+            let answer = match Tool::from_name(&method) {
+                Some(tool) if tool.needs_world() => owner
+                    .call(tool, params)
+                    .map_err(|why| Failure::new(why.message())),
+                _ => Err(Failure::new(format!(
+                    "`{method}` runs in the process that is asked"
+                ))),
+            };
+            reply.send(answer).unwrap();
+        }
+        let (probe, refused) = client.join().unwrap();
+        assert_eq!(probe["tile"]["kind"], "lake");
+        assert!(refused.contains("runs in the process that is asked"));
+    }
+}
+
+// What these tests do not cover: the window itself. `app/control.rs` (the handler that hands a request to
+// the event loop) and `app/world.rs` (the window as a `World`: the pointer, the clock, the screenshot of
+// the surface's own renderer with its blue-first swizzle) need a display, and nothing here opens one. The
+// bridged MCP server is covered only as far as the channel and a fake owner of the world above.

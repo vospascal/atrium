@@ -1,0 +1,9 @@
+shows:  A pond tile among pasture: the smallest water, in a light breeze
+scene:  tiles
+map:
+  pa pa pa
+   pa po pa
+  pa pa pa
+camera: view=48,-26,50 tilt=50 turn=0
+wind:   4,225
+times:  0

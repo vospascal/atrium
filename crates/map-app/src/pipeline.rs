@@ -28,13 +28,23 @@ pub struct LayoutTimes {
 
 /// How long drawing the chunks took: the time they were drawn in, and the time
 /// the threads spent reading the pieces and drawing them, added up (on several
-/// threads these are more than the time that passed).
+/// threads these are more than the time that passed). `water` is of the drawing the part
+/// that drew the pictures of where the water is painted.
 #[derive(Clone, Copy, Default)]
 pub struct DrawTimes {
     pub wall: Duration,
     pub reading: Duration,
     pub drawing: Duration,
+    pub water: Duration,
     pub chunks: usize,
+}
+
+/// A chunk as the pipeline hands it over: its picture and levels, the picture of where its water is
+/// painted if it has water, and the land it lies on.
+pub struct Drawn {
+    pub levels: Vec<Image>,
+    pub water: Option<Vec<Image>>,
+    pub land: Land,
 }
 
 fn milliseconds(time: Duration) -> f64 {
@@ -56,11 +66,12 @@ impl std::fmt::Display for DrawTimes {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "{} chunks read and drawn in {:.0} ms (thread time: reading {:.0} ms, drawing {:.0} ms)",
+            "{} chunks read and drawn in {:.0} ms (thread time: reading {:.0} ms, drawing {:.0} ms, of which the water's {:.0} ms)",
             self.chunks,
             milliseconds(self.wall),
             milliseconds(self.reading),
-            milliseconds(self.drawing)
+            milliseconds(self.drawing),
+            milliseconds(self.water)
         )
     }
 }
@@ -110,14 +121,14 @@ impl Pipeline {
 
     /// The map as of now. `visible` is the ground the window shows, whose
     /// pieces are drawn first. `laid_out` is called when the map is laid out and
-    /// cut, before any chunk is drawn, and `deliver` with each chunk's levels and
-    /// its land (the heights of its ground and its trees) as it is drawn.
+    /// cut, before any chunk is drawn, and `deliver` with each chunk's levels, the picture of its water
+    /// and its land (the heights of its ground, its trees and its water) as it is drawn.
     pub fn rebuild(
         &mut self,
         map: &TileMap,
         visible: Option<Sight>,
         laid_out: impl FnOnce(&Laid),
-        mut deliver: impl FnMut(Piece, Vec<Image>, Land),
+        mut deliver: impl FnMut(Piece, Drawn),
     ) -> Result<DrawTimes, String> {
         let started = Instant::now();
         let layout = Layout::new(map, self.seed);
@@ -171,8 +182,16 @@ impl Pipeline {
                     produced.insert(piece, fingerprints[&piece]);
                     times.reading += drawn.reading;
                     times.drawing += drawn.drawing;
+                    times.water += drawn.water_drawing;
                     times.chunks += 1;
-                    deliver(piece, drawn.levels, land);
+                    deliver(
+                        piece,
+                        Drawn {
+                            levels: drawn.levels,
+                            water: drawn.water,
+                            land,
+                        },
+                    );
                 }
                 Err(why) => {
                     failure.get_or_insert(why);
@@ -219,9 +238,9 @@ mod tests {
                         laid.draw.len()
                     );
                 },
-                |piece, levels, _| {
+                |piece, chunk| {
                     drawn.push(piece);
-                    page.insert(piece, levels);
+                    page.insert(piece, chunk.levels);
                 },
             )
             .unwrap();

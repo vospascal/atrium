@@ -9,35 +9,14 @@ use std::time::{Duration, Instant};
 
 use atrium_tiles::{Piece, Pieces};
 
-use crate::chunks::{ground, ground_with, GUTTER, LEVELS, PICTURE_PIXELS, PIXELS_PER_METRE};
+use crate::chunks::{
+    ground_with, transform, CHUNK_PIXELS, GUTTER, LEVELS, PICTURE_PIXELS, PIXELS_PER_METRE,
+};
 use crate::detail::{self, Want};
-use crate::geometry::MetreRect;
 use crate::image::Image;
 use crate::parallel::in_finishing_order;
 use crate::rasterise::{self, Tree};
-
-/// How many times larger than the piece's own drawing a picture at
-/// `pixels_per_metre` is, the drawing being `tree_pixels` wide for `Piece::SIDE` metres.
-pub fn scale(tree_pixels: f64, pixels_per_metre: f64) -> f64 {
-    pixels_per_metre / (tree_pixels / Piece::SIDE)
-}
-
-/// The transform that puts the piece's drawing, `tree_pixels` wide for its
-/// `Piece::SIDE` metres with its north west corner at the tree's origin, into a
-/// picture of `region` (metres) at `pixels_per_metre`: `[scale, shift_x, shift_y]`.
-pub fn transform(
-    tree_pixels: f64,
-    piece: Piece,
-    region: MetreRect,
-    pixels_per_metre: f64,
-) -> [f64; 3] {
-    let square = ground(piece);
-    [
-        scale(tree_pixels, pixels_per_metre),
-        (square.west - region.west) * pixels_per_metre,
-        (region.north - square.north) * pixels_per_metre,
-    ]
-}
+use crate::water_picture;
 
 /// The tree of a piece's drawing, and how long reading it took.
 pub fn read(pieces: &Pieces, piece: Piece) -> Result<(Tree, Duration), String> {
@@ -90,11 +69,29 @@ pub fn detail_picture(tree: &Tree, piece: Piece, level: u32) -> Result<Image, St
     )
 }
 
-/// A chunk's picture and its levels, and what they cost.
+/// A chunk's picture and its levels, the picture of where its water is painted if it has water
+/// (`water_picture.rs`), and what they cost.
 pub struct DrawnChunk {
     pub levels: Vec<Image>,
+    pub water: Option<Vec<Image>>,
     pub reading: Duration,
     pub drawing: Duration,
+    /// Of `drawing`, what the water's picture took: its two drawings are read and drawn.
+    pub water_drawing: Duration,
+}
+
+/// The picture of where the water of `piece` is painted for a chunk picture of `level`, and how long it took.
+fn draw_water(
+    pieces: &Pieces,
+    piece: Piece,
+    level: u32,
+) -> Result<(Option<Vec<Image>>, Duration), String> {
+    let started = Instant::now();
+    let cover = pieces
+        .water(piece)
+        .map(|water| water_picture::cover_levels(water, piece, level))
+        .transpose()?;
+    Ok((cover, started.elapsed()))
 }
 
 /// Reads the piece and draws its chunk with its levels.
@@ -102,10 +99,13 @@ pub fn draw_chunk(pieces: &Pieces, piece: Piece) -> Result<DrawnChunk, String> {
     let (tree, reading) = read(pieces, piece)?;
     let started = Instant::now();
     let levels = chunk_picture(&tree, piece)?.with_levels(LEVELS);
+    let (water, water_drawing) = draw_water(pieces, piece, CHUNK_PIXELS)?;
     Ok(DrawnChunk {
         levels,
+        water,
         reading,
         drawing: started.elapsed(),
+        water_drawing,
     })
 }
 
@@ -142,10 +142,13 @@ pub fn draw_details(
             let started = Instant::now();
             let levels = detail_picture(&tree, want.piece, want.level)?
                 .with_levels(detail::mip_levels(want.level));
+            let (water, water_drawing) = draw_water(pieces, want.piece, want.level)?;
             Ok(DrawnChunk {
                 levels,
+                water,
                 reading,
                 drawing: started.elapsed(),
+                water_drawing,
             })
         },
         |want, drawn| deliver(*want, drawn),
@@ -177,26 +180,6 @@ mod tests {
     use super::*;
     use crate::fixtures::started_pieces;
     use std::collections::BTreeSet;
-
-    #[test]
-    fn the_transform_puts_the_squares_corner_where_the_region_says() {
-        let piece = Piece::new(2, -1);
-        let square = ground(piece);
-        // a picture of the square with a 4 m gutter at 4 pixels to the metre: the corner is 16 px in
-        let t = transform(512.0, piece, ground_with(piece, GUTTER), 4.0);
-        assert_eq!(t, [1.0, 16.0, 16.0]);
-        // the same picture at 20 pixels to the metre of just the square: five times the tree, no shift
-        let t = transform(512.0, piece, square, 20.0);
-        assert_eq!(t, [5.0, 0.0, 0.0]);
-        // a region that starts east and south of the corner pulls the drawing up and left
-        let region = MetreRect {
-            west: square.west + 10.0,
-            south: square.south,
-            east: square.east,
-            north: square.north - 5.0,
-        };
-        assert_eq!(transform(512.0, piece, region, 2.0), [0.5, -20.0, -10.0]);
-    }
 
     #[test]
     fn a_chunk_is_the_pieces_picture_with_a_gutter_and_every_level() {

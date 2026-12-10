@@ -22,30 +22,38 @@ use std::time::Duration;
 
 use atrium_tiles::{Piece, Pieces, TileMap};
 
+use crate::control::channel::Failure;
 use crate::detail::Want;
 use crate::image::Image;
-use crate::land::Land;
 use crate::palette::Choice;
 use crate::palette_svg;
 use crate::piece_draw::draw_details;
-use crate::pipeline::{DrawTimes, Laid, Pipeline};
+use crate::pipeline::{DrawTimes, Drawn, Laid, Pipeline};
 use crate::rasterise;
 use crate::sight::Sight;
 
+/// A control request and where its answer goes.
+pub struct ControlRequest {
+    pub method: String,
+    pub params: serde_json::Value,
+    pub reply: Sender<Result<serde_json::Value, Failure>>,
+}
+
 /// What comes back to the app.
 pub enum Event {
+    /// A request from the control channel, to be answered on the thread that owns the window.
+    Control(ControlRequest),
     /// The map of `revision` is laid out and cut into pieces: this is its page,
     /// and the chunks of `laid.draw` follow.
     Page {
         revision: u64,
         laid: Laid,
     },
-    /// A chunk's picture, with its levels.
+    /// A chunk: its picture with its levels, the picture of where its water is painted, and
+    /// the ground it is drawn over with the trees that stand on it and the water in it.
     Chunk {
         piece: atrium_tiles::Piece,
-        levels: Vec<Image>,
-        /// The ground it is drawn over and the trees that stand on it.
-        land: Land,
+        drawn: Drawn,
     },
     /// Every chunk the edit of `revision` changed has been sent.
     Drawn {
@@ -59,6 +67,8 @@ pub enum Event {
         piece: Piece,
         level: u32,
         levels: Vec<Image>,
+        /// The sharper picture of where the chunk's water is painted, if it has water.
+        water: Option<Vec<Image>>,
         /// How long drawing it took, one thread's time.
         took: Duration,
     },
@@ -139,13 +149,7 @@ fn blueprint_loop(mut pipeline: Pipeline, inbox: Receiver<Rebuild>, deliver: imp
                     laid: laid.clone(),
                 });
             },
-            |piece, levels, land| {
-                deliver(Event::Chunk {
-                    piece,
-                    levels,
-                    land,
-                })
-            },
+            |piece, drawn| deliver(Event::Chunk { piece, drawn }),
         );
         match result {
             Ok(times) => deliver(Event::Drawn { revision, times }),
@@ -197,6 +201,7 @@ impl DetailWorker {
                                 piece: want.piece,
                                 level: want.level,
                                 levels: drawn.levels,
+                                water: drawn.water,
                                 took: drawn.reading + drawn.drawing,
                             }),
                             Err(why) => deliver(Event::Failed(why)),

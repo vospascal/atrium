@@ -1,0 +1,479 @@
+//! A scenario: one small file that says what the bench shows, with what scene, from where, in
+//! which wind, at which times, and the sketch it is judged against. Plain text, `key: value`
+//! a line (`#` begins a comment line), read here and nowhere else, so that adding a scenario is
+//! adding a file.
+//!
+//! ```text
+//! shows:  Sea on a faked 1:50 beach to 6 m, a fresh breeze
+//! scene:  faked
+//! area:   -384,-128,128,128
+//! shape:  beach slope=50 floor=6
+//! camera: view=-60,0,160 tilt=60 turn=0
+//! wind:   8,225
+//! times:  0, 1.5
+//! sketch: docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png crop=0.52,0.53,0.95,0.66
+//! ```
+//!
+//! A scene is `tiles` (a tiny map in the generator's own text, after `map:`, each line indented
+//! two spaces, run through the generator as the app does) or `faked` (shapes, `bench/shape.rs`, and
+//! no generator).
+
+use std::path::{Path, PathBuf};
+
+use crate::bench::shape::Shape;
+use crate::wind::Wind;
+
+/// Where the bench looks from, as `--view`, `--tilt` and `--turn` say it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub east: f64,
+    pub north: f64,
+    pub metres_across: f64,
+    pub tilt_degrees: f64,
+    pub turn_degrees: f64,
+}
+
+/// The part of a sketch a scenario is judged against: a picture under `docs/sketches` and the
+/// rectangle of it, as fractions of its width and height (left, top, right, bottom).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sketch {
+    pub path: PathBuf,
+    pub crop: [f64; 4],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Scene {
+    /// A tiny map in the generator's text, laid out and drawn by the generator.
+    Tiles { map: String, seed: u64 },
+    /// Shapes over an area of ground (west, south, east, north in metres), no generator.
+    Faked { area: [f64; 4], shapes: Vec<Shape> },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scenario {
+    /// The file's name without its extension.
+    pub name: String,
+    /// What it shows, one line.
+    pub shows: String,
+    pub scene: Scene,
+    pub camera: Camera,
+    pub wind: Wind,
+    /// The times it is drawn at, in seconds: the first is the one on the sheet.
+    pub times: Vec<f32>,
+    pub sketch: Option<Sketch>,
+}
+
+/// The extension of a scenario file.
+pub const EXTENSION: &str = "scenario";
+
+/// A scenario from its file's `name` and `text`. Every error says the line it is on.
+pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
+    let fail = |line: usize, why: String| format!("{name}.{EXTENSION}:{line}: {why}");
+    let mut shows = None;
+    let mut kind: Option<(usize, String)> = None;
+    let mut map: Option<String> = None;
+    let mut seed = 1u64;
+    let mut area = None;
+    let mut shapes = Vec::new();
+    let mut camera = None;
+    let mut wind = None;
+    let mut times = None;
+    let mut sketch = None;
+    let mut in_map = false;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        if in_map {
+            if let Some(row) = raw.strip_prefix("  ") {
+                map.get_or_insert_with(String::new).push_str(row);
+                map.get_or_insert_with(String::new).push('\n');
+                continue;
+            }
+            if raw.trim().is_empty() {
+                continue;
+            }
+            in_map = false;
+        }
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, value) = line
+            .split_once(':')
+            .map(|(key, value)| (key.trim(), value.trim()))
+            .ok_or_else(|| fail(line_number, format!("`{line}` is not `key: value`")))?;
+        let once = |present: bool| {
+            if present {
+                Err(fail(line_number, format!("`{key}` is given twice")))
+            } else {
+                Ok(())
+            }
+        };
+        match key {
+            "shows" => {
+                once(shows.is_some())?;
+                shows = Some(value.to_string());
+            }
+            "scene" => {
+                once(kind.is_some())?;
+                kind = Some((line_number, value.to_string()));
+            }
+            "map" => {
+                once(map.is_some())?;
+                in_map = true;
+                map = Some(String::new());
+            }
+            "seed" => {
+                seed = value
+                    .parse()
+                    .map_err(|_| fail(line_number, format!("seed wants a whole number, not `{value}`")))?;
+            }
+            "area" => {
+                once(area.is_some())?;
+                let numbers = numbers::<4>(value).map_err(|why| fail(line_number, format!("area: {why}")))?;
+                if numbers[0] >= numbers[2] || numbers[1] >= numbers[3] {
+                    return Err(fail(line_number, "area is west,south,east,north with west < east and south < north".into()));
+                }
+                area = Some(numbers);
+            }
+            "shape" => {
+                shapes.push(Shape::parse(value).map_err(|why| fail(line_number, why))?);
+            }
+            "camera" => {
+                once(camera.is_some())?;
+                camera = Some(parse_camera(value).map_err(|why| fail(line_number, why))?);
+            }
+            "wind" => {
+                once(wind.is_some())?;
+                wind = Some(Wind::parse(value).map_err(|why| fail(line_number, why))?);
+            }
+            "times" => {
+                once(times.is_some())?;
+                let mut list = Vec::new();
+                for word in value.split(',') {
+                    let time: f32 = word.trim().parse().map_err(|_| {
+                        fail(line_number, format!("times are seconds from 0, not `{}`", word.trim()))
+                    })?;
+                    if !time.is_finite() || time < 0.0 {
+                        return Err(fail(line_number, format!("times are seconds from 0, not `{time}`")));
+                    }
+                    list.push(time);
+                }
+                times = Some(list);
+            }
+            "sketch" => {
+                once(sketch.is_some())?;
+                sketch = Some(parse_sketch(value).map_err(|why| fail(line_number, why))?);
+            }
+            other => {
+                return Err(fail(
+                    line_number,
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, camera, wind, times, sketch)"),
+                ))
+            }
+        }
+    }
+    let missing = |key: &str| format!("{name}.{EXTENSION}: it has no `{key}:`");
+    let scene = match kind {
+        Some((_, kind)) if kind == "tiles" => {
+            if !shapes.is_empty() || area.is_some() {
+                return Err(format!(
+                    "{name}.{EXTENSION}: a `tiles` scene has a `map:` and no shapes or area"
+                ));
+            }
+            let map = map
+                .filter(|map| !map.trim().is_empty())
+                .ok_or_else(|| missing("map"))?;
+            Scene::Tiles { map, seed }
+        }
+        Some((_, kind)) if kind == "faked" => {
+            if map.is_some() {
+                return Err(format!(
+                    "{name}.{EXTENSION}: a `faked` scene has shapes and an area, not a map"
+                ));
+            }
+            if shapes.is_empty() {
+                return Err(missing("shape"));
+            }
+            Scene::Faked {
+                area: area.ok_or_else(|| missing("area"))?,
+                shapes,
+            }
+        }
+        Some((line, kind)) => {
+            return Err(fail(
+                line,
+                format!("a scene is `tiles` or `faked`, not `{kind}`"),
+            ))
+        }
+        None => return Err(missing("scene")),
+    };
+    let times = times.unwrap_or_else(|| vec![0.0]);
+    if times.is_empty() {
+        return Err(missing("times"));
+    }
+    Ok(Scenario {
+        name: name.to_string(),
+        shows: shows.ok_or_else(|| missing("shows"))?,
+        scene,
+        camera: camera.ok_or_else(|| missing("camera"))?,
+        wind: wind.unwrap_or_default(),
+        times,
+        sketch,
+    })
+}
+
+fn numbers<const N: usize>(text: &str) -> Result<[f64; N], String> {
+    let words: Vec<&str> = text.split(',').map(str::trim).collect();
+    if words.len() != N {
+        return Err(format!(
+            "wants {N} numbers with commas between, not `{text}`"
+        ));
+    }
+    let mut numbers = [0.0; N];
+    for (slot, word) in numbers.iter_mut().zip(words) {
+        *slot = word
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .ok_or_else(|| format!("`{word}` is not a number"))?;
+    }
+    Ok(numbers)
+}
+
+fn parse_camera(text: &str) -> Result<Camera, String> {
+    let mut view = None;
+    let (mut tilt, mut turn) = (crate::camera::TILTED_DEGREES, 0.0);
+    for word in text.split_whitespace() {
+        let (key, value) = word
+            .split_once('=')
+            .ok_or_else(|| format!("`{word}` is not `name=value`"))?;
+        match key {
+            "view" => view = Some(numbers::<3>(value).map_err(|why| format!("view: {why}"))?),
+            "tilt" => {
+                tilt = value
+                    .parse()
+                    .map_err(|_| format!("tilt is degrees, not `{value}`"))?
+            }
+            "turn" => {
+                turn = value
+                    .parse()
+                    .map_err(|_| format!("turn is degrees, not `{value}`"))?
+            }
+            other => return Err(format!("`{other}` is not view, tilt or turn")),
+        }
+    }
+    let [east, north, metres_across] = view.ok_or("the camera needs view=east,north,metres")?;
+    if metres_across <= 0.0 {
+        return Err("the view's metres across must be more than 0".into());
+    }
+    Ok(Camera {
+        east,
+        north,
+        metres_across,
+        tilt_degrees: tilt,
+        turn_degrees: turn,
+    })
+}
+
+fn parse_sketch(text: &str) -> Result<Sketch, String> {
+    let mut words = text.split_whitespace();
+    let path = words
+        .next()
+        .ok_or("a sketch has a path under docs/sketches")?;
+    if !path.starts_with("docs/sketches/") {
+        return Err(format!("a sketch is under docs/sketches, not `{path}`"));
+    }
+    let mut crop = [0.0, 0.0, 1.0, 1.0];
+    for word in words {
+        let value = word
+            .strip_prefix("crop=")
+            .ok_or_else(|| format!("`{word}` is not crop=left,top,right,bottom"))?;
+        crop = numbers::<4>(value).map_err(|why| format!("crop: {why}"))?;
+    }
+    let inside = crop.iter().all(|fraction| (0.0..=1.0).contains(fraction));
+    if !inside || crop[0] >= crop[2] || crop[1] >= crop[3] {
+        return Err(
+            "crop is fractions of the sketch, left < right and top < bottom, from 0 to 1".into(),
+        );
+    }
+    Ok(Sketch {
+        path: PathBuf::from(path),
+        crop,
+    })
+}
+
+/// The scenarios of a folder, by file name. A folder with a file that does not read is an error
+/// that names the file and the line: nothing is skipped quietly.
+pub fn load_all(directory: &Path) -> Result<Vec<Scenario>, String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(directory)
+        .map_err(|why| format!("{} does not read: {why}", directory.display()))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == EXTENSION)
+        })
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|path| {
+            let name = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("?");
+            let text = std::fs::read_to_string(path)
+                .map_err(|why| format!("{} does not read: {why}", path.display()))?;
+            parse(name, &text)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FAKED: &str = "\
+# a comment
+shows: A beach
+scene: faked
+area: -420,-130,130,130
+shape: beach slope=50 floor=6
+shape: pond radius=5 depth=1
+camera: view=-60,0,160 tilt=55 turn=10
+wind: 8,225
+times: 0, 1.5
+sketch: docs/sketches/a.png crop=0.1,0.2,0.5,0.6
+";
+
+    const TILES: &str = "\
+shows: Tiles
+scene: tiles
+seed: 3
+map:
+  se se sa
+   se se sa
+camera: view=0,0,100
+";
+
+    #[test]
+    fn a_faked_scenario_reads_with_every_part_of_it() {
+        let scenario = parse("beach", FAKED).unwrap();
+        assert_eq!(scenario.name, "beach");
+        assert_eq!(scenario.shows, "A beach");
+        let Scene::Faked { area, shapes } = &scenario.scene else {
+            panic!("faked")
+        };
+        assert_eq!(area, &[-420.0, -130.0, 130.0, 130.0]);
+        assert_eq!(shapes.len(), 2);
+        assert_eq!(
+            scenario.camera,
+            Camera {
+                east: -60.0,
+                north: 0.0,
+                metres_across: 160.0,
+                tilt_degrees: 55.0,
+                turn_degrees: 10.0
+            }
+        );
+        assert_eq!(scenario.wind, Wind::new(8.0, 225.0).unwrap());
+        assert_eq!(scenario.times, [0.0, 1.5]);
+        let sketch = scenario.sketch.unwrap();
+        assert_eq!(sketch.path, PathBuf::from("docs/sketches/a.png"));
+        assert_eq!(sketch.crop, [0.1, 0.2, 0.5, 0.6]);
+    }
+
+    #[test]
+    fn a_tiles_scenario_keeps_its_map_text_with_the_indent_of_its_rows() {
+        let scenario = parse("tiles", TILES).unwrap();
+        let Scene::Tiles { map, seed } = &scenario.scene else {
+            panic!("tiles")
+        };
+        // two spaces are the file's indent; the space before the second row is the map's own
+        assert_eq!(map, "se se sa\n se se sa\n");
+        assert_eq!(*seed, 3);
+        // no wind says the default wind, no times says time 0, no sketch says none
+        assert_eq!(scenario.wind, Wind::default());
+        assert_eq!(scenario.times, [0.0]);
+        assert_eq!(scenario.sketch, None);
+        assert!(atrium_tiles::TileMap::parse(map).is_ok());
+    }
+
+    #[test]
+    fn every_mistake_says_the_file_and_the_line() {
+        let cases = [
+            ("shows: x\nscene: faked\nbogus: 1\n", ":3:", "not a key"),
+            ("shows: x\nshows: y\n", ":2:", "given twice"),
+            ("shows: x\nscene: faked\narea: 0,0,1\n", ":3:", "4 numbers"),
+            (
+                "shows: x\nscene: faked\narea: 5,0,1,1\n",
+                ":3:",
+                "west < east",
+            ),
+            (
+                "shows: x\nscene: faked\nshape: sandbank\n",
+                ":3:",
+                "not a shape",
+            ),
+            ("shows: x\nscene: faked\ncamera: tilt=5\n", ":3:", "view="),
+            ("shows: x\nscene: faked\nwind: gale\n", ":3:", "wind"),
+            (
+                "shows: x\nscene: faked\ntimes: 0,-1\n",
+                ":3:",
+                "seconds from 0",
+            ),
+            (
+                "shows: x\nscene: faked\nsketch: elsewhere/a.png\n",
+                ":3:",
+                "docs/sketches",
+            ),
+            (
+                "shows: x\nscene: faked\nsketch: docs/sketches/a.png crop=0.5,0,0.2,1\n",
+                ":3:",
+                "left < right",
+            ),
+            ("shows: x\nscene: sea\n", ":2:", "tiles` or `faked"),
+            ("just words\n", ":1:", "key: value"),
+        ];
+        for (text, line, says) in cases {
+            let error = parse("case", text).unwrap_err();
+            assert!(error.starts_with("case.scenario"), "{error}");
+            assert!(
+                error.contains(line) && error.contains(says),
+                "{text:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_a_scenario_lacks_is_said() {
+        for (text, lacks) in [
+            (
+                "scene: faked\narea: 0,0,1,1\nshape: pond radius=1 depth=1\ncamera: view=0,0,10\n",
+                "shows",
+            ),
+            (
+                "shows: x\nscene: faked\nshape: pond radius=1 depth=1\ncamera: view=0,0,10\n",
+                "area",
+            ),
+            (
+                "shows: x\nscene: faked\narea: 0,0,1,1\ncamera: view=0,0,10\n",
+                "shape",
+            ),
+            (
+                "shows: x\nscene: faked\narea: 0,0,1,1\nshape: pond radius=1 depth=1\n",
+                "camera",
+            ),
+            ("shows: x\nscene: tiles\ncamera: view=0,0,10\n", "map"),
+            ("shows: x\ncamera: view=0,0,10\n", "scene"),
+        ] {
+            let error = parse("case", text).unwrap_err();
+            assert!(error.contains(&format!("`{lacks}:`")), "{text:?}: {error}");
+        }
+        assert!(
+            parse("case", &format!("{TILES}shape: pond radius=1 depth=1\n"))
+                .unwrap_err()
+                .contains("no shapes or area")
+        );
+    }
+}

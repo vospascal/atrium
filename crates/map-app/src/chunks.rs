@@ -12,7 +12,6 @@
 //! and the smaller levels (down to the fifth, where the gutter is one pixel) are
 //! of the same pixels a picture in one piece would have had.
 
-#[cfg(test)]
 use std::collections::BTreeSet;
 
 use atrium_tiles::Piece;
@@ -72,7 +71,6 @@ pub fn ground_with(piece: Piece, margin_pixels: u32) -> MetreRect {
 }
 
 /// The chunks that have some of the ground in them.
-#[cfg(test)]
 pub fn touching(ground: MetreRect) -> BTreeSet<Piece> {
     let first = |metres: f64| (metres / Piece::SIDE).floor() as i32;
     // a rectangle that ends on a chunk's edge has nothing in the next chunk
@@ -104,9 +102,52 @@ pub fn nearest_first(keys: impl IntoIterator<Item = Piece>, sight: &Sight) -> Ve
     keys.into_iter().map(|(_, _, key)| key).collect()
 }
 
+/// How many times larger than the piece's own drawing a picture at
+/// `pixels_per_metre` is, the drawing being `tree_pixels` wide for `Piece::SIDE` metres.
+pub fn scale(tree_pixels: f64, pixels_per_metre: f64) -> f64 {
+    pixels_per_metre / (tree_pixels / Piece::SIDE)
+}
+
+/// The transform that puts the piece's drawing, `tree_pixels` wide for its
+/// `Piece::SIDE` metres with its north west corner at the tree's origin, into a
+/// picture of `region` (metres) at `pixels_per_metre`: `[scale, shift_x, shift_y]`.
+pub fn transform(
+    tree_pixels: f64,
+    piece: Piece,
+    region: MetreRect,
+    pixels_per_metre: f64,
+) -> [f64; 3] {
+    let square = ground(piece);
+    [
+        scale(tree_pixels, pixels_per_metre),
+        (square.west - region.west) * pixels_per_metre,
+        (region.north - square.north) * pixels_per_metre,
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_transform_puts_the_squares_corner_where_the_region_says() {
+        let piece = Piece::new(2, -1);
+        let square = ground(piece);
+        // a picture of the square with a 4 m gutter at 4 pixels to the metre: the corner is 16 px in
+        let t = transform(512.0, piece, ground_with(piece, GUTTER), 4.0);
+        assert_eq!(t, [1.0, 16.0, 16.0]);
+        // the same picture at 20 pixels to the metre of just the square: five times the tree, no shift
+        let t = transform(512.0, piece, square, 20.0);
+        assert_eq!(t, [5.0, 0.0, 0.0]);
+        // a region that starts east and south of the corner pulls the drawing up and left
+        let region = MetreRect {
+            west: square.west + 10.0,
+            south: square.south,
+            east: square.east,
+            north: square.north - 5.0,
+        };
+        assert_eq!(transform(512.0, piece, region, 2.0), [0.5, -20.0, -10.0]);
+    }
 
     fn key(row: i32, column: i32) -> Piece {
         Piece::new(column, row)

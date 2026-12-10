@@ -1,0 +1,755 @@
+//! What the shader of living water knows of a chunk's water at each metre: how deep it
+//! is, which way it flows and how much of it is the sea. It is the generator's `Water` (a
+//! sample every metre, on the grid of the heights) made ready for the GPU: the gaps in it
+//! filled, the sea and the lakes that run into it blended over a stretch, and every number put
+//! in the half-size floats a filtered texture holds.
+//!
+//! It is made without a GPU and tested without one; uploading it is the renderer's.
+
+use atrium_tiles::{Heights, Piece, Pieces, Water, WaterKind};
+
+use crate::geometry::MetreRect;
+
+/// How far from a sample that has a water, in metres, a sample that has none takes its flow and
+/// its sea from it. A ditch is a metre wide and a sample is a metre, so a ditch can slip
+/// between the samples that are on it, and the drawing's water shows where they are not. Three
+/// metres is more than a ditch and a stream can fall between and less than a bank is wide.
+pub const FILL_METRES: usize = 3;
+
+/// How far past its last wet sample the water of a chunk may be, in metres, for the
+/// chunk to be drawn as moving: the bounds of the wet samples grown by this much.
+const WET_MARGIN_METRES: f64 = 2.0;
+
+/// Over how many metres a river turns into the sea. The generator's kind changes at a line, a
+/// sample to the next; a river that reaches the sea is one body of water that changes
+/// gradually (`docs/sketches/river-mouth-tiles.png`: no line where one becomes the other).
+/// Each wet sample of the sea or of a lake is given the share of the sea among the sea and lake
+/// samples within this many metres of it, weighted by nearness, so the sea goes into the river
+/// over about twice this: from `MOUTH_BLEND_METRES` into the river to as far into the sea.
+/// A third of the river's width at the mouth here (about 100 m): a stretch the eye reads as a
+/// mouth and not as a line. My choice.
+pub const MOUTH_BLEND_METRES: usize = 32;
+
+/// How much of a metre of a sample the field holds, in the four channels of a texel: depth in
+/// metres, flow east and flow north in metres a second, and `wetness`.
+pub const CHANNELS: usize = 4;
+
+/// The fourth channel of a texel: 0 where there is no water, and where there is, 1 and how much of
+/// it is the sea, from 0 to 1 (a lake is 1, the sea 2, the mouth between). A bank blends 0 into
+/// 1 or more over a metre, which is how the shader finds where the water stops: where this
+/// crosses a half.
+pub fn wetness(sea_share: f32) -> f32 {
+    1.0 + sea_share.clamp(0.0, 1.0)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Sample {
+    depth: f32,
+    flow: [f32; 2],
+    /// Whether there is water here, and how much of it the sea.
+    wet: bool,
+    sea_share: f32,
+}
+
+const DRY_SAMPLE: Sample = Sample {
+    depth: 0.0,
+    flow: [0.0; 2],
+    wet: false,
+    sea_share: 0.0,
+};
+
+/// What a sample of the generator's water is, for the blending of the sea and the rivers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Body {
+    Dry,
+    Sea,
+    /// A lake, which is a river where it flows: the water the sea runs into.
+    Lake,
+    /// Anything else with water: a pond, a canal, a ditch, a stream. They are not blended.
+    Small,
+}
+
+impl Body {
+    fn of(kind: Option<WaterKind>) -> Body {
+        match kind {
+            None => Body::Dry,
+            Some(WaterKind::Sea) => Body::Sea,
+            Some(WaterKind::Lake) => Body::Lake,
+            Some(_) => Body::Small,
+        }
+    }
+}
+
+/// The water of a chunk, a texel for each sample of its heights.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaterField {
+    /// Row by row from the north side, `CHANNELS` half floats each.
+    texels: Vec<[u16; CHANNELS]>,
+    wet: Option<MetreRect>,
+}
+
+/// What a water is at one metre of the ground: which kind, how deep and how fast it runs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridWater {
+    pub kind: WaterKind,
+    pub depth: f32,
+    /// Metres a second, east and north.
+    pub flow: [f32; 2],
+}
+
+/// Where the water of a field comes from: a sample for each whole metre of the world, indexed by
+/// metres east of the origin (`column`) and south of it (`row`), the grid the generator's pieces
+/// are on. This is the one seam between a source of water and the shader: the generator's pieces
+/// (`GeneratorWater`) and a scene written down by hand for the shader bench (`bench/faked.rs`) both
+/// come through it, so the field the shader reads is made by the same code (the fill, the blend of
+/// the sea into the rivers, the half floats) whichever it came from.
+pub trait WaterGrid {
+    /// Whether `piece` has any water: a piece that has none has no field.
+    fn has_water(&self, piece: Piece) -> bool;
+    /// The water at a metre, or `None` where there is none.
+    fn at(&self, column: i32, row: i32) -> Option<GridWater>;
+}
+
+/// The water of the generator's pieces.
+struct GeneratorWater<'a> {
+    pieces: &'a Pieces,
+    /// The piece looked at last and its water: samples come in runs from one piece.
+    last: std::cell::Cell<Option<(Piece, Option<&'a Water>)>>,
+}
+
+impl WaterGrid for GeneratorWater<'_> {
+    fn has_water(&self, piece: Piece) -> bool {
+        self.pieces.water(piece).is_some()
+    }
+
+    fn at(&self, column: i32, row: i32) -> Option<GridWater> {
+        let side = Piece::SIDE as i32;
+        let owner = Piece::new(column.div_euclid(side), row.div_euclid(side));
+        let found = match self.last.get() {
+            Some((cached, found)) if cached == owner => found,
+            _ => {
+                let found = self.pieces.water(owner);
+                self.last.set(Some((owner, found)));
+                found
+            }
+        };
+        let water = found?;
+        let (own_column, own_row) = (
+            column.rem_euclid(side) as usize,
+            row.rem_euclid(side) as usize,
+        );
+        let kind = water.kind(own_column, own_row)?;
+        let (east, north) = water.flow(own_column, own_row);
+        Some(GridWater {
+            kind,
+            depth: water.depth(own_column, own_row),
+            flow: [east, north],
+        })
+    }
+}
+
+impl WaterField {
+    /// The field of the water over `piece`, or `None` if it has none, from the generator's pieces.
+    pub fn of(pieces: &Pieces, piece: Piece) -> Option<WaterField> {
+        WaterField::from_grid(
+            &GeneratorWater {
+                pieces,
+                last: std::cell::Cell::new(None),
+            },
+            piece,
+        )
+    }
+
+    /// The field of the water over `piece` from any source of water, or `None` if it has none. The
+    /// neighbouring metres' water is read as far as the blending of the sea reaches, so that two
+    /// chunks that share a side agree on it.
+    pub fn from_grid(grid: &dyn WaterGrid, piece: Piece) -> Option<WaterField> {
+        if !grid.has_water(piece) {
+            return None;
+        }
+        let across = Heights::ACROSS;
+        let reach = MOUTH_BLEND_METRES;
+        let side = across + 2 * reach;
+        let side_metres = Piece::SIDE as i32;
+        // the water of the samples of the piece and of the margin round it
+        let mut waters = Vec::with_capacity(side * side);
+        for row in 0..side {
+            for column in 0..side {
+                waters.push(grid.at(
+                    piece.column() * side_metres + column as i32 - reach as i32,
+                    piece.row() * side_metres + row as i32 - reach as i32,
+                ));
+            }
+        }
+        let bodies: Vec<Body> = waters
+            .iter()
+            .map(|water| Body::of(water.map(|water| water.kind)))
+            .collect();
+        let shares = sea_shares(&bodies, side, reach);
+        // the samples of the piece and of the margin round it, and the gaps filled on all of
+        // them, so that a gap on a side is filled from both sides' samples and two chunks that
+        // share it fill it the same
+        let padded: Vec<Sample> = waters
+            .iter()
+            .zip(&shares)
+            .map(|(water, share)| match water {
+                Some(water) => Sample {
+                    depth: water.depth,
+                    flow: water.flow,
+                    wet: true,
+                    sea_share: *share,
+                },
+                None => DRY_SAMPLE,
+            })
+            .collect();
+        let mut samples = Vec::with_capacity(across * across);
+        for row in 0..across {
+            for column in 0..across {
+                samples.push(padded[(row + reach) * side + column + reach]);
+            }
+        }
+        let wet = wet_bounds(piece, &samples, across);
+        let filled_padded = filled(&padded, side, FILL_METRES);
+        let mut texels = Vec::with_capacity(across * across);
+        for row in 0..across {
+            for column in 0..across {
+                let sample = filled_padded[(row + reach) * side + column + reach];
+                texels.push([
+                    half_bits(sample.depth),
+                    half_bits(sample.flow[0]),
+                    half_bits(sample.flow[1]),
+                    half_bits(if sample.wet {
+                        wetness(sample.sea_share)
+                    } else {
+                        0.0
+                    }),
+                ]);
+            }
+        }
+        Some(WaterField { texels, wet })
+    }
+
+    /// The texels as bytes for a texture of `Heights::ACROSS` squared.
+    pub fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.texels)
+    }
+
+    /// The ground that has water in it that moves, or `None` if no sample has: the water
+    /// there is is a pool of the drawing's that the generator gives no depth or kind.
+    pub fn wet_bounds(&self) -> Option<MetreRect> {
+        self.wet
+    }
+
+    /// The texel at `column` and `row` as numbers: depth, flow east, flow north and wetness.
+    pub fn at(&self, column: usize, row: usize) -> [f32; CHANNELS] {
+        self.texels[row * Heights::ACROSS + column].map(f32_of_half)
+    }
+}
+
+/// For each sample of a square of `side` by `side` bodies, the share of the sea among the sea
+/// and the lakes within `reach` samples of it, from 0 to 1, weighted by how near each is (a
+/// tent: 1 at the sample, 0 a sample past `reach`) in each of the two directions; 0 for a sample
+/// that is neither a sea nor a lake (its share is not asked for). Done in the two directions one after the other,
+/// which is the same sum as the square's and is cheap, and over the sea and the lakes only, so
+/// that the bank does not dilute it: a river that meets the sea half way across its mouth is half
+/// sea there, and the beach beside it is not a river.
+fn sea_shares(bodies: &[Body], side: usize, reach: usize) -> Vec<f32> {
+    let weight = |distance: usize| 1.0 - distance as f32 / (reach as f32 + 1.0);
+    // along each row: the weight of the sea samples and of all the open ones
+    let mut sea_along = vec![0.0f32; side * side];
+    let mut open_along = vec![0.0f32; side * side];
+    for row in 0..side {
+        for column in 0..side {
+            let (mut sea, mut open) = (0.0, 0.0);
+            let first = column.saturating_sub(reach);
+            let last = (column + reach).min(side - 1);
+            for other in first..=last {
+                let distance = other.abs_diff(column);
+                match bodies[row * side + other] {
+                    Body::Sea => {
+                        sea += weight(distance);
+                        open += weight(distance);
+                    }
+                    Body::Lake => open += weight(distance),
+                    Body::Dry | Body::Small => {}
+                }
+            }
+            sea_along[row * side + column] = sea;
+            open_along[row * side + column] = open;
+        }
+    }
+    let mut shares = vec![0.0f32; side * side];
+    for row in 0..side {
+        for column in 0..side {
+            if !matches!(bodies[row * side + column], Body::Sea | Body::Lake) {
+                continue;
+            }
+            let (mut sea, mut open) = (0.0, 0.0);
+            let first = row.saturating_sub(reach);
+            let last = (row + reach).min(side - 1);
+            for other in first..=last {
+                let distance = other.abs_diff(row);
+                sea += weight(distance) * sea_along[other * side + column];
+                open += weight(distance) * open_along[other * side + column];
+            }
+            // the sample is itself sea or lake, so there is some weight
+            shares[row * side + column] = if open > 0.0 {
+                (sea / open).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+        }
+    }
+    shares
+}
+
+/// The ground that the samples with water cover, grown by `WET_MARGIN_METRES`.
+fn wet_bounds(piece: Piece, samples: &[Sample], across: usize) -> Option<MetreRect> {
+    let (corner_east, corner_north) = piece.corner();
+    let mut bounds: Option<(usize, usize, usize, usize)> = None;
+    for (index, sample) in samples.iter().enumerate() {
+        if !sample.wet {
+            continue;
+        }
+        let (column, row) = (index % across, index / across);
+        bounds = Some(match bounds {
+            None => (column, row, column, row),
+            Some((first_column, first_row, last_column, last_row)) => (
+                first_column.min(column),
+                first_row.min(row),
+                last_column.max(column),
+                last_row.max(row),
+            ),
+        });
+    }
+    bounds.map(
+        |(first_column, first_row, last_column, last_row)| MetreRect {
+            west: corner_east + first_column as f64 - WET_MARGIN_METRES,
+            east: corner_east + last_column as f64 + WET_MARGIN_METRES,
+            north: corner_north - first_row as f64 + WET_MARGIN_METRES,
+            south: corner_north - last_row as f64 - WET_MARGIN_METRES,
+        },
+    )
+}
+
+/// The samples with a dry sample within `radius` of a wet one taking its flow and its share of
+/// the sea, the nearest one's. The depth is not taken: a bank has none, and the shore is where
+/// the depth goes to nothing.
+fn filled(samples: &[Sample], across: usize, radius: usize) -> Vec<Sample> {
+    let radius = radius as isize;
+    let mut result = samples.to_vec();
+    for (index, sample) in samples.iter().enumerate() {
+        if sample.wet {
+            continue;
+        }
+        let (column, row) = ((index % across) as isize, (index / across) as isize);
+        let mut nearest: Option<(isize, usize)> = None;
+        for other_row in (row - radius).max(0)..=(row + radius).min(across as isize - 1) {
+            for other_column in
+                (column - radius).max(0)..=(column + radius).min(across as isize - 1)
+            {
+                let other = other_row as usize * across + other_column as usize;
+                if !samples[other].wet {
+                    continue;
+                }
+                let squared = (other_column - column).pow(2) + (other_row - row).pow(2);
+                if squared > radius * radius {
+                    continue;
+                }
+                if nearest.is_none_or(|(best, _)| squared < best) {
+                    nearest = Some((squared, other));
+                }
+            }
+        }
+        if let Some((_, other)) = nearest {
+            result[index] = Sample {
+                depth: 0.0,
+                flow: samples[other].flow,
+                wet: true,
+                sea_share: samples[other].sea_share,
+            };
+        }
+    }
+    result
+}
+
+/// The 16-bit float with the nearest value to `value`, rounding halves to even, which is the
+/// format a filtered texture of four channels holds. Values below the smallest normal one
+/// (0.00006) are 0, and those above the largest (65504) are that: the field holds depths and
+/// speeds of metres.
+fn half_bits(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+    let mantissa = bits & 0x007f_ffff;
+    if exponent <= 0 {
+        return sign;
+    }
+    if exponent >= 31 {
+        return sign | 0x7bff;
+    }
+    // the 13 bits that do not fit, rounded to the nearest even
+    let kept = (mantissa >> 13) as u16;
+    let rest = mantissa & 0x1fff;
+    let rounded = kept + u16::from(rest > 0x1000 || (rest == 0x1000 && kept & 1 == 1));
+    // a carry out of the mantissa is carried into the exponent by the addition
+    sign | (((exponent as u16) << 10) + rounded)
+}
+
+fn f32_of_half(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exponent = i32::from((bits >> 10) & 0x1f);
+    let mantissa = f32::from(bits & 0x3ff);
+    match exponent {
+        0 => sign * mantissa / 1024.0 * 2f32.powi(-14),
+        31 => sign * f32::INFINITY,
+        _ => sign * (1.0 + mantissa / 1024.0) * 2f32.powi(exponent - 15),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::large_pieces;
+    use crate::waves;
+
+    #[test]
+    fn half_floats_are_the_nearest_value_with_halves_to_even() {
+        assert_eq!(half_bits(0.0), 0);
+        assert_eq!(half_bits(1.0), 0x3c00);
+        assert_eq!(half_bits(2.5), 0x4100);
+        assert_eq!(half_bits(-2.0), 0xc000);
+        assert_eq!(half_bits(0.4), 0x3666);
+        assert_eq!(half_bits(65504.0), 0x7bff);
+        assert_eq!(half_bits(1.0e6), 0x7bff);
+        assert_eq!(half_bits(1.0e-9), 0);
+        // 1 + 2^-11 is half way between 1 and the next half float, and goes to the even one; one
+        // more step above it goes up
+        assert_eq!(half_bits(1.0 + 2f32.powi(-11)), 0x3c00);
+        assert_eq!(half_bits(1.0 + 3.0 * 2f32.powi(-11)), 0x3c02);
+        // a carry out of the mantissa goes into the exponent
+        assert_eq!(half_bits(1.9999), 0x4000);
+        for value in [0.003f32, 0.02, 0.3, 1.0, 1.5, 1.7, 2.5, 13.25] {
+            let back = f32_of_half(half_bits(value));
+            assert!((back / value - 1.0).abs() < 1.0 / 1024.0, "{value} {back}");
+        }
+    }
+
+    fn wet_sample(sea_share: f32, flow: f32) -> Sample {
+        Sample {
+            depth: 1.0,
+            flow: [flow, 0.0],
+            wet: true,
+            sea_share,
+        }
+    }
+
+    #[test]
+    fn a_dry_sample_takes_the_nearest_wet_ones_flow_and_sea_within_three_metres() {
+        // a row of 9: a ditch at 1 and a lake at 8, the rest dry
+        let across = 9;
+        let mut samples = vec![DRY_SAMPLE; across * across];
+        samples[4 * across + 1] = wet_sample(0.0, 0.01);
+        samples[4 * across + 8] = wet_sample(0.75, 0.0);
+        let done = filled(&samples, across, 3);
+        // two metres from the ditch: the ditch's, with no depth
+        assert!(done[4 * across + 3].wet);
+        assert_eq!(done[4 * across + 3].flow, [0.01, 0.0]);
+        assert_eq!(done[4 * across + 3].depth, 0.0);
+        // beyond three metres from either, nothing: (4, 0) is 3 across and 4 down from the ditch
+        assert!(!done[4].wet);
+        // and exactly three metres is still within
+        assert!(done[4 * across + 4].wet);
+        // half way between a ditch and a lake it is the nearer: 6 is two from 8 and five from 1
+        assert_eq!(done[4 * across + 6].sea_share, 0.75);
+        // a diagonal sample counts by its distance: (3, 3) from (1, 4) is a square root of 5
+        assert_eq!(done[3 * across + 3].sea_share, 0.0);
+        assert!(done[3 * across + 3].wet);
+        // and (4, 1) is 3 columns and 3 rows from it, which is farther than 3 metres
+        assert!(!done[across + 4].wet);
+        // samples that were wet are as they were
+        assert_eq!(done[4 * across + 1], samples[4 * across + 1]);
+    }
+
+    /// A strip of bodies, `side` wide and as many tall, each column the same: for the blending.
+    fn strip(bodies: &[Body], side: usize) -> Vec<Body> {
+        (0..side * side).map(|index| bodies[index % side]).collect()
+    }
+
+    #[test]
+    fn a_river_turns_into_the_sea_over_a_stretch_and_not_at_a_line() {
+        let reach = 8;
+        let side = 60;
+        // the sea in the first 30 metres, a lake after
+        let columns: Vec<Body> = (0..side)
+            .map(|column| if column < 30 { Body::Sea } else { Body::Lake })
+            .collect();
+        let shares = sea_shares(&strip(&columns, side), side, reach);
+        let row = side / 2;
+        let at = |column: usize| shares[row * side + column];
+        // far in the sea it is all sea, far up the river none
+        assert!((at(5) - 1.0).abs() < 1e-6 && at(55).abs() < 1e-6);
+        // at the border about half, and monotone through the stretch
+        assert!((at(29) - 0.5).abs() < 0.1 && (at(30) - 0.5).abs() < 0.1);
+        for column in 1..side {
+            assert!(at(column) <= at(column - 1) + 1e-6, "column {column}");
+        }
+        // gradual: no step of more than a fifth between neighbours, and it is between 0.05 and 0.95 over some 12 metres
+        let spread = (0..side)
+            .filter(|column| at(*column) > 0.05 && at(*column) < 0.95)
+            .count();
+        assert!(spread >= 10 && spread <= 2 * reach, "{spread}");
+        for column in 1..side {
+            assert!((at(column) - at(column - 1)).abs() < 0.2);
+        }
+    }
+
+    #[test]
+    fn the_banks_and_the_small_waters_do_not_dilute_the_sea_and_have_none() {
+        let reach = 6;
+        let side = 40;
+        // sea, a beach (dry) of 3, a ditch of 2, sea again
+        let mut columns = vec![Body::Sea; side];
+        columns[18..21].fill(Body::Dry);
+        columns[21..23].fill(Body::Small);
+        let shares = sea_shares(&strip(&columns, side), side, reach);
+        let row = side / 2;
+        // sea beside a beach is still all sea: the dry sample counts for nothing
+        assert!((shares[row * side + 17] - 1.0).abs() < 1e-6);
+        // the ditch's own share is not asked for
+        assert_eq!(shares[row * side + 21], 0.0);
+        // a lake far from any sea is none
+        let lakes = sea_shares(&vec![Body::Lake; side * side], side, reach);
+        assert!(lakes.iter().all(|share| *share == 0.0));
+        let seas = sea_shares(&vec![Body::Sea; side * side], side, reach);
+        assert!(seas.iter().all(|share| (*share - 1.0).abs() < 1e-6));
+    }
+
+    #[test]
+    fn the_field_of_a_piece_keeps_the_generators_depth_flow_and_kind_and_fills_the_gaps() {
+        let pieces = large_pieces();
+        let (piece, water) = pieces
+            .fingerprints()
+            .filter_map(|(piece, _)| pieces.water(piece).map(|water| (piece, water)))
+            .find(|(_, water)| {
+                (0..Heights::ACROSS).any(|row| {
+                    (0..Heights::ACROSS)
+                        .any(|column| water.kind(column, row) == Some(WaterKind::Stream))
+                })
+            })
+            .expect("a piece with a stream");
+        let field = WaterField::of(pieces, piece).unwrap();
+        let mut checked = 0;
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                if let Some(kind) = water.kind(column, row) {
+                    let [depth, east, north, code] = field.at(column, row);
+                    assert!((depth - water.depth(column, row)).abs() < 0.003);
+                    let (flow_east, flow_north) = water.flow(column, row);
+                    assert!((east - flow_east).abs() < 0.001 && (north - flow_north).abs() < 0.001);
+                    let sea = f32::from(kind == WaterKind::Sea);
+                    // a stream is no sea and is not blended; a sea or a lake may be, a little
+                    if !matches!(kind, WaterKind::Sea | WaterKind::Lake) {
+                        assert_eq!(code, 1.0, "{kind:?}");
+                    } else {
+                        assert!((1.0..=2.0).contains(&code), "{code} {sea}");
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 20);
+        let bounds = field.wet_bounds().expect("it is wet");
+        assert!(bounds.width() > 5.0 && bounds.width() <= Piece::SIDE + 2.0 * WET_MARGIN_METRES);
+    }
+
+    #[test]
+    fn a_piece_with_pools_and_no_wet_sample_has_a_field_that_says_nothing() {
+        let pieces = large_pieces();
+        let dry = pieces
+            .fingerprints()
+            .filter_map(|(piece, _)| pieces.water(piece).map(|water| (piece, water)))
+            .find(|(_, water)| {
+                (0..Heights::ACROSS)
+                    .all(|row| (0..Heights::ACROSS).all(|column| water.kind(column, row).is_none()))
+            });
+        // the start map has such a piece: its water is a margin or a pool the samples miss
+        let (piece, _) = dry.expect("a piece with water and no wet sample");
+        let field = WaterField::of(pieces, piece).unwrap();
+        assert_eq!(field.wet_bounds(), None);
+        assert!(field.bytes().iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn a_piece_with_no_water_has_no_field() {
+        let pieces = large_pieces();
+        let none = pieces
+            .fingerprints()
+            .map(|(piece, _)| piece)
+            .find(|piece| pieces.water(*piece).is_none());
+        if let Some(piece) = none {
+            assert!(WaterField::of(pieces, piece).is_none());
+        }
+    }
+
+    #[test]
+    fn the_bounds_of_the_wet_samples_are_grown_a_little_and_in_metres_of_the_world() {
+        let across = 5;
+        let mut samples = vec![DRY_SAMPLE; across * across];
+        samples[2 * across + 3] = wet_sample(0.0, 0.0);
+        let bounds = wet_bounds(Piece::new(2, 1), &samples, across).unwrap();
+        // the piece's corner is 256 east and 128 south of the origin; column 3 and row 2 are 3 m and 2 m in
+        assert_eq!(bounds.west, 256.0 + 3.0 - WET_MARGIN_METRES);
+        assert_eq!(bounds.east, 256.0 + 3.0 + WET_MARGIN_METRES);
+        assert_eq!(bounds.north, -128.0 - 2.0 + WET_MARGIN_METRES);
+        assert_eq!(bounds.south, -128.0 - 2.0 - WET_MARGIN_METRES);
+        assert_eq!(wet_bounds(Piece::new(0, 0), &vec![DRY_SAMPLE; 25], 5), None);
+    }
+
+    /// Two pieces that share a side say the same about the samples on it, in every channel:
+    /// the sea's blending reads past the side, so that the mouth has no seam where a chunk ends.
+    #[test]
+    fn two_chunks_that_share_a_side_agree_on_it_in_every_channel() {
+        let pieces = large_pieces();
+        let last = Heights::ACROSS - 1;
+        let mut compared = 0;
+        let mut blended = 0;
+        for (piece, _) in pieces.fingerprints() {
+            let Some(field) = WaterField::of(pieces, piece) else {
+                continue;
+            };
+            let east = Piece::new(piece.column() + 1, piece.row());
+            let south = Piece::new(piece.column(), piece.row() + 1);
+            if let Some(other) = WaterField::of(pieces, east) {
+                for row in 0..Heights::ACROSS {
+                    assert_eq!(
+                        field.at(last, row),
+                        other.at(0, row),
+                        "{piece:?} east, row {row}"
+                    );
+                    compared += 1;
+                    let code = field.at(last, row)[3];
+                    blended += usize::from(code > 1.05 && code < 1.95);
+                }
+            }
+            if let Some(other) = WaterField::of(pieces, south) {
+                for column in 0..Heights::ACROSS {
+                    assert_eq!(
+                        field.at(column, last),
+                        other.at(column, 0),
+                        "{piece:?} south"
+                    );
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared > 1000, "{compared}");
+        println!(
+            "{compared} samples on shared sides compared, {blended} of them in the mouth's blend"
+        );
+    }
+
+    /// A lake that a river runs through has flow, and the field holds it: its gaps are filled
+    /// with it and it fits the half floats.
+    #[test]
+    fn the_flow_of_a_river_through_a_lake_is_in_the_field_in_range_and_filled_into_the_gaps() {
+        let pieces = large_pieces();
+        let (mut lake_with_flow, mut fastest, mut fastest_lake) = (0usize, 0.0f32, 0.0f32);
+        let mut worst_error = 0.0f32;
+        let mut filled_with_flow = 0usize;
+        for (piece, _) in pieces.fingerprints() {
+            let (Some(water), Some(field)) = (pieces.water(piece), WaterField::of(pieces, piece))
+            else {
+                continue;
+            };
+            for row in 0..Heights::ACROSS {
+                for column in 0..Heights::ACROSS {
+                    let (east, north) = water.flow(column, row);
+                    let speed = east.hypot(north);
+                    let [_, held_east, held_north, code] = field.at(column, row);
+                    if water.kind(column, row).is_some() {
+                        worst_error = worst_error
+                            .max((held_east - east).abs())
+                            .max((held_north - north).abs());
+                    }
+                    fastest = fastest.max(speed);
+                    match water.kind(column, row) {
+                        Some(WaterKind::Lake) if speed > 0.0 => {
+                            lake_with_flow += 1;
+                            fastest_lake = fastest_lake.max(speed);
+                        }
+                        None if code > 0.0 && held_east.hypot(held_north) > 0.0 => {
+                            filled_with_flow += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        println!(
+            "flow: {lake_with_flow} lake samples move, fastest {fastest_lake:.2} m/s there, {fastest:.2} m/s anywhere; \
+             {filled_with_flow} filled gap samples carry a flow; the half floats are within {worst_error:.5} m/s"
+        );
+        assert!(lake_with_flow > 500, "{lake_with_flow}");
+        // the shore corners of the ideal flow reach about 1.7 m/s: known, kept, and inside what the
+        // field and the marks hold (a half float holds 65504)
+        assert!(fastest < 4.0, "{fastest}");
+        assert!(worst_error < 0.002, "{worst_error}");
+        assert!(filled_with_flow > 0);
+    }
+
+    /// The numbers the swell's physics is made from are the generator's: its sea is 2.5 m
+    /// deep at the most, and rises to the shore at one slope everywhere (`waves.rs`).
+    #[test]
+    fn the_seas_floor_and_slope_are_what_the_waves_are_made_from() {
+        let pieces = large_pieces();
+        let mut deepest = 0.0f32;
+        let mut slopes = Vec::new();
+        for (piece, _) in pieces.fingerprints() {
+            let Some(water) = pieces.water(piece) else {
+                continue;
+            };
+            for row in 0..Heights::ACROSS {
+                let mut previous: Option<f32> = None;
+                for column in 0..Heights::ACROSS {
+                    if water.kind(column, row) != Some(WaterKind::Sea) {
+                        previous = None;
+                        continue;
+                    }
+                    let depth = water.depth(column, row);
+                    deepest = deepest.max(depth);
+                    // a step on the slope: between the floor and the shore, and not the last metre
+                    if let Some(before) = previous {
+                        if before > 0.2 && before < 2.4 && depth > 0.2 && depth < 2.4 {
+                            slopes.push((before - depth).abs());
+                        }
+                    }
+                    previous = Some(depth);
+                }
+            }
+        }
+        assert!(
+            (f64::from(deepest) - waves::SEA_FLOOR_METRES).abs() < 1e-3,
+            "{deepest}"
+        );
+        assert!(slopes.len() > 200, "{}", slopes.len());
+        // along a row the depth changes by the slope a metre, but a beach that runs diagonally
+        // changes by less in a column: the largest steps are the straight beaches
+        slopes.sort_by(f32::total_cmp);
+        let steepest = f64::from(slopes[slopes.len() * 9 / 10]);
+        assert!(
+            (steepest - waves::BED_SLOPE).abs() < 0.004,
+            "{steepest} against {}",
+            waves::BED_SLOPE
+        );
+    }
+
+    #[test]
+    fn wetness_is_one_for_a_river_and_two_for_the_sea_and_nothing_for_a_bank() {
+        assert_eq!(wetness(0.0), 1.0);
+        assert_eq!(wetness(1.0), 2.0);
+        assert_eq!(wetness(0.5), 1.5);
+        assert_eq!(wetness(7.0), 2.0);
+        assert_eq!(wetness(-1.0), 1.0);
+    }
+}

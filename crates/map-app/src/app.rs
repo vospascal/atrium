@@ -12,7 +12,13 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, ModifiersState};
 use winit::window::{Window, WindowId};
 
-use crate::command_line::MapSource;
+use crate::clock::Clock;
+use crate::command_line::ControlOptions;
+use crate::control::channel::{port_file, ControlServer, Failure, Limits};
+use crate::control::commands::{self, Tool};
+use crate::control::keys;
+use crate::control::roots::Roots;
+use crate::control::snapshot;
 use crate::detail::Next;
 use crate::gesture::{self, Gesture};
 use crate::gpu::Gpu;
@@ -20,16 +26,29 @@ use crate::map_file;
 use crate::palette::{self, Choice};
 use crate::pipeline::{DrawTimes, LayoutTimes};
 use crate::renderer::Renderer;
+use crate::requests::MapSource;
 use crate::scene::Slot;
 use crate::screen::{Opening, Region, Screen};
 use crate::session::Session;
-use crate::shortcut::{shortcut, Shortcut};
-use crate::workers::{BlueprintWorker, DetailWorker, Event, PaletteWorker};
+use crate::shortcut::{shortcut, wind_key, Shortcut};
+use crate::wind::Wind;
+use crate::workers::{BlueprintWorker, ControlRequest, DetailWorker, Event, PaletteWorker};
+
+mod control;
+mod world;
 
 const WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 860.0);
 
-pub fn run(source: MapSource, timings: bool, threads: usize) -> Result<(), String> {
+pub fn run(
+    source: MapSource,
+    timings: bool,
+    threads: usize,
+    living_water: bool,
+    wind: Wind,
+    control: ControlOptions,
+) -> Result<(), String> {
     let map = map_file::load(&source)?;
+    let roots = Roots::new(control.read_root.as_deref(), control.write_root.as_deref())?;
     let event_loop = EventLoop::<Event>::with_user_event()
         .build()
         .map_err(|why| format!("no event loop: {why}"))?;
@@ -46,7 +65,28 @@ pub fn run(source: MapSource, timings: bool, threads: usize) -> Result<(), Strin
         map,
         Choice::Kind(atrium_tiles::TileKind::Pasture),
     );
+    // the control channel is off unless it was asked for; the port goes to the terminal and to a file under
+    // the write root, so that a client finds the window without being told
+    let server = match control.port {
+        Some(port) => {
+            let handler = Arc::new(control::WindowHandler::new(proxy.clone()));
+            let server = ControlServer::start(port, handler, Limits::STANDARD)?;
+            port_file::write(roots.write_root(), server.port())?;
+            println!(
+                "control channel on 127.0.0.1:{} (port also in {})",
+                server.port(),
+                roots.write_root().join(port_file::NAME).display()
+            );
+            Some(server)
+        }
+        None => None,
+    };
     let mut app = App {
+        roots,
+        clock: Clock::running(),
+        last_click: None,
+        pointer_known: false,
+        survey: None,
         timings,
         started: Instant::now(),
         blueprint_worker: BlueprintWorker::spawn(source.seed, threads, forward(&proxy)),
@@ -57,6 +97,8 @@ pub fn run(source: MapSource, timings: bool, threads: usize) -> Result<(), Strin
         screen: {
             let mut screen = Screen::new(WINDOW_SIZE.width, WINDOW_SIZE.height, 1.0);
             screen.open_with(Opening::for_source(&source, None, None));
+            screen.set_living(living_water);
+            screen.set_wind(wind);
             screen
         },
         window: None,
@@ -73,21 +115,34 @@ pub fn run(source: MapSource, timings: bool, threads: usize) -> Result<(), Strin
         upload: Duration::ZERO,
         source,
     };
-    event_loop
-        .run_app(&mut app)
-        .map_err(|why| format!("the window stopped: {why}"))?;
+    let ran = event_loop.run_app(&mut app);
+    if server.is_some() {
+        port_file::remove(app.roots.write_root());
+    }
+    drop(server);
+    ran.map_err(|why| format!("the window stopped: {why}"))?;
     app.failure.map_or(Ok(()), Err)
 }
 
 /// What exists once the window does.
-struct Window3d {
-    window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
-    renderer: Renderer,
+pub struct Window3d {
+    pub window: Arc<Window>,
+    pub surface: wgpu::Surface<'static>,
+    pub config: wgpu::SurfaceConfiguration,
+    pub renderer: Renderer,
 }
 
 struct App {
+    /// Where the tools may read and write.
+    roots: Roots,
+    /// The living water's clock: the tools set it, and a frame is drawn at its time.
+    clock: Clock,
+    /// Where the person last clicked on the map, in metres east and north.
+    last_click: Option<(f64, f64)>,
+    /// Whether the pointer has been over the window.
+    pointer_known: bool,
+    /// The generator's layout of the map as of a revision, made for a tool when the window's own is older.
+    survey: Option<(u64, Arc<Pieces>)>,
     source: MapSource,
     timings: bool,
     started: Instant,
@@ -126,7 +181,7 @@ impl ApplicationHandler<Event> for App {
         if self.window.is_some() {
             return;
         }
-        match open_window(event_loop) {
+        match open_window(event_loop, "Atrium map", WINDOW_SIZE) {
             Ok(window) => {
                 let size = window.window.inner_size();
                 self.screen.resized(
@@ -146,6 +201,7 @@ impl ApplicationHandler<Event> for App {
 
     fn user_event(&mut self, _: &ActiveEventLoop, event: Event) {
         match event {
+            Event::Control(request) => self.control(request),
             Event::Page { revision, laid } => {
                 if let Some(change) =
                     self.screen
@@ -164,16 +220,16 @@ impl ApplicationHandler<Event> for App {
                     self.upload = Duration::ZERO;
                 }
             }
-            Event::Chunk {
-                piece,
-                levels,
-                land,
-            } => {
-                if self.screen.chunk_arrived(piece, &land) {
+            Event::Chunk { piece, drawn } => {
+                let land = &drawn.land;
+                if self.screen.chunk_arrived(piece, land) {
                     if let Some(window) = &mut self.window {
                         let started = Instant::now();
-                        window.renderer.set_chunk(piece, &levels);
+                        window.renderer.set_chunk(piece, &drawn.levels);
                         window.renderer.set_ground(piece, &land.heights);
+                        window
+                            .renderer
+                            .set_water(piece, land.water.as_deref().zip(drawn.water.as_deref()));
                         if let Some(stand) = self.screen.stand(piece) {
                             window.renderer.set_trees(piece, &stand);
                         }
@@ -187,12 +243,16 @@ impl ApplicationHandler<Event> for App {
                 piece,
                 level,
                 levels,
+                water,
                 took,
             } => {
                 if let Some(let_go) = self.screen.detail_arrived(revision, piece, level) {
                     if let Some(window) = &mut self.window {
                         let started = Instant::now();
                         window.renderer.set_detail(piece, &levels);
+                        if let Some(cover) = &water {
+                            window.renderer.set_water_detail(piece, cover);
+                        }
                         for piece in let_go {
                             window.renderer.remove_detail(piece);
                         }
@@ -273,6 +333,20 @@ impl ApplicationHandler<Event> for App {
                         self.screen.tilt_toggled();
                         self.after_change();
                     }
+                    // the keys that change the world are the `world` tool's changes, asked for by key
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("w") {
+                        let _ = keys::toggle_living_water(self);
+                        self.after_change();
+                    }
+                    if !event.repeat {
+                        if let Some(step) = wind_key(character, command) {
+                            let _ = keys::step_wind(self, step);
+                            self.after_change();
+                        }
+                    }
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("p") {
+                        self.snapshot();
+                    }
                     match shortcut(character, command, self.modifiers.shift_key()) {
                         Some(Shortcut::Undo) => self.session.undo(),
                         Some(Shortcut::Redo) => self.session.redo(),
@@ -304,6 +378,11 @@ impl ApplicationHandler<Event> for App {
             Some(at) => ControlFlow::WaitUntil(self.started + at),
             None => ControlFlow::Wait,
         });
+        // living water in sight changes the picture with every moment: one frame follows the last,
+        // at the display's pace (presenting waits for it), until none is in sight or the key turns it off
+        if self.screen.animating() {
+            self.needs_redraw = true;
+        }
         if self.needs_redraw {
             self.needs_redraw = false;
             if let Some(window) = &self.window {
@@ -359,6 +438,7 @@ impl App {
 
     fn pointer_moved(&mut self, position: PhysicalPosition<f64>) {
         let previous = std::mem::replace(&mut self.pointer, (position.x, position.y));
+        self.pointer_known = true;
         // the spot under the pointer follows it
         self.needs_redraw = true;
         let slop = self.screen.click_slop();
@@ -447,6 +527,7 @@ impl App {
         match gesture.released() {
             gesture::Release::Click => {
                 if let Some(point) = self.screen.metres_at(self.pointer.0, self.pointer.1) {
+                    self.last_click = Some(point);
                     self.session.press(point, false);
                     self.session.release();
                 }
@@ -486,6 +567,12 @@ impl App {
             self.palette_worker.draw(wanted.0, wanted.1);
         }
         let title = self.session.title();
+        // the wind is said where it is of use: with the living water, which is made from it
+        let title = if self.screen.living() {
+            format!("{title} | {}", self.screen.wind())
+        } else {
+            title
+        };
         if title != self.shown_title {
             if let Some(window) = &self.window {
                 window.window.set_title(&title);
@@ -495,19 +582,71 @@ impl App {
         self.needs_redraw = true;
     }
 
-    fn redraw(&mut self) {
+    /// Real seconds since the window opened, which the clock is read against.
+    fn now(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    /// What the frame shows now: the page, the spot under the pointer, the rim.
+    fn frame_draws(&mut self) -> Vec<crate::scene::Draw> {
+        self.screen
+            .set_seconds(self.clock.seconds(self.now()) as f32);
         let pointer = match self.screen.region_at(self.pointer.0, self.pointer.1) {
             Region::Map if Gesture::shows_hover(self.gesture.as_ref()) => {
                 self.screen.metres_at(self.pointer.0, self.pointer.1)
             }
             _ => None,
         };
-        let draws = self.screen.draws(
+        self.screen.draws(
             &self.session.flat_hexes(),
             &self.session.spot_hexes(pointer),
             self.session.rim(),
             None,
-        );
+        )
+    }
+
+    /// A control request, answered on this thread: the same tools, run on the window's own state.
+    fn control(&mut self, request: ControlRequest) {
+        let ControlRequest {
+            method,
+            params,
+            reply,
+        } = request;
+        let answer = match Tool::from_name(&method) {
+            None => Err(Failure::new(format!("unknown method `{method}`; the methods are the tools'"))),
+            Some(tool) if !tool.needs_world() => Err(Failure::new(format!(
+                "`{method}` runs in the process that is asked: use `atrium-map call` or the MCP server without --connect"
+            ))),
+            Some(tool) => {
+                let roots = self.roots.clone();
+                commands::call(tool, self, &roots, params).map_err(|why| Failure::new(why.message()))
+            }
+        };
+        let _ = reply.send(answer);
+        // a moved camera, a changed wind or an edit is to be seen, and its work asked for
+        self.after_change();
+    }
+
+    /// `P`: a picture of what is on screen, the numbers it was drawn with, and the command that draws it again.
+    fn snapshot(&mut self) {
+        let roots = self.roots.clone();
+        let note = match snapshot::take(self, &roots) {
+            Ok(taken) => {
+                println!(
+                    "{} (numbers in {})\n{}",
+                    taken.picture.display(),
+                    taken.sidecar.display(),
+                    taken.command
+                );
+                format!("snapshot {}", taken.picture.display())
+            }
+            Err(why) => format!("no snapshot: {why}"),
+        };
+        self.session.say(note);
+    }
+
+    fn redraw(&mut self) {
+        let draws = self.frame_draws();
         let Some(window) = &mut self.window else {
             return;
         };
@@ -532,13 +671,18 @@ impl App {
     }
 }
 
-fn open_window(event_loop: &ActiveEventLoop) -> Result<Window3d, String> {
+/// Opens the window and the renderer that draws to it (also the shader bench's).
+pub fn open_window(
+    event_loop: &ActiveEventLoop,
+    title: &str,
+    size: LogicalSize<f64>,
+) -> Result<Window3d, String> {
     let window = Arc::new(
         event_loop
             .create_window(
                 Window::default_attributes()
-                    .with_title("Atrium map")
-                    .with_inner_size(WINDOW_SIZE),
+                    .with_title(title)
+                    .with_inner_size(size),
             )
             .map_err(|why| format!("no window: {why}"))?,
     );

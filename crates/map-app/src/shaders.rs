@@ -1,0 +1,213 @@
+//! The list of the app's shaders, and how each is put together from its files.
+//!
+//! A shader is WGSL text. Today it is the water's; more are coming (the ground, the trees,
+//! depth of field, ambient occlusion). Each is one file of WGSL (named in `LIST`), written over
+//! the map's shared one (`shader.wgsl`: the vertices, the frame's uniform, the helpers), with the
+//! constants that the Rust side owns written between them from Rust (`water_shader::constants`),
+//! so that a number the tests of `waves.rs` check is the number in the shader.
+//!
+//! **The window has the files compiled in; the shader bench reads them from disk** and rebuilds
+//! when they change (`bench/reload.rs`). Both get their text from `assemble` below, given only a
+//! reader of files to tell them apart, so the text, the constants and the order they are in cannot
+//! drift between the two.
+
+use std::path::Path;
+
+use crate::water_shader;
+
+/// The shaders there are, by name for a renderer to tell which pipeline a text is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShaderId {
+    Water,
+}
+
+/// A WGSL file: its name, and its text as the program was built with it.
+pub struct File {
+    pub name: &'static str,
+    pub compiled_in: &'static str,
+}
+
+/// How a shader is made of files: the map's shared file, the constants written from Rust, then
+/// the shader's own file.
+pub struct Shader {
+    pub id: ShaderId,
+    pub name: &'static str,
+    pub shared: File,
+    pub constants: fn() -> String,
+    pub own: File,
+}
+
+/// The map's shared WGSL, the base of every shader.
+const SHARED: File = File {
+    name: "shader.wgsl",
+    compiled_in: include_str!("shader.wgsl"),
+};
+
+/// Every shader of the app. **A new shader is one WGSL file, one entry here, a variant of
+/// `ShaderId` and the pipeline that uses it in the renderer** (README, "Shaders and the bench").
+pub const LIST: &[Shader] = &[Shader {
+    id: ShaderId::Water,
+    name: "water",
+    shared: SHARED,
+    constants: water_shader::constants,
+    own: File {
+        name: "water.wgsl",
+        compiled_in: include_str!("water.wgsl"),
+    },
+}];
+
+/// A piece of an assembled shader, for saying where in which file an error is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub name: String,
+    pub text: String,
+}
+
+impl ShaderId {
+    pub fn shader(self) -> &'static Shader {
+        LIST.iter()
+            .find(|shader| shader.id == self)
+            .unwrap_or_else(|| unreachable!("every id is in the list (a test says so)"))
+    }
+}
+
+impl Shader {
+    /// The shader's text in its parts, with each file read by `read`: the order is the shared
+    /// file, the constants, the shader's own file.
+    pub fn parts(
+        &self,
+        read: &dyn Fn(&File) -> Result<String, String>,
+    ) -> Result<Vec<Part>, String> {
+        Ok(vec![
+            Part {
+                name: self.shared.name.into(),
+                text: read(&self.shared)?,
+            },
+            Part {
+                name: "constants written from Rust".into(),
+                text: (self.constants)(),
+            },
+            Part {
+                name: self.own.name.into(),
+                text: read(&self.own)?,
+            },
+        ])
+    }
+
+    /// The shader as the program was built with it.
+    pub fn compiled_in(&self) -> Vec<Part> {
+        self.parts(&|file| Ok(file.compiled_in.to_string()))
+            .unwrap_or_else(|_| unreachable!("a compiled-in file reads"))
+    }
+
+    /// The shader with its files read from `directory` (the source folder, for the bench).
+    pub fn parts_in_directory(&self, directory: &Path) -> Result<Vec<Part>, String> {
+        self.parts(&|file| {
+            let path = directory.join(file.name);
+            std::fs::read_to_string(&path)
+                .map_err(|why| format!("{} does not read: {why}", path.display()))
+        })
+    }
+}
+
+/// The parts as the one text the GPU compiles.
+pub fn joined(parts: &[Part]) -> String {
+    let texts: Vec<&str> = parts.iter().map(|part| part.text.as_str()).collect();
+    texts.join("\n")
+}
+
+/// Whether the parts are valid WGSL, without a GPU: the first error is said as the file it is in and
+/// the line of that file (`water.wgsl:123: ...`), not as a line of the joined text.
+pub fn check(parts: &[Part]) -> Result<wgpu::naga::Module, String> {
+    use wgpu::naga::{front::wgsl, valid};
+    let source = joined(parts);
+    let says = |line_number: u32, message: String| {
+        // the joined text has each part, a newline, the next part
+        let mut first_line = 1u32;
+        for part in parts {
+            let lines = part.text.lines().count() as u32;
+            if line_number < first_line + lines {
+                return format!("{}:{}: {message}", part.name, line_number - first_line + 1);
+            }
+            first_line += lines + 1;
+        }
+        format!("line {line_number}: {message}")
+    };
+    let module = wgsl::parse_str(&source).map_err(|why| {
+        let line = why.location(&source).map_or(0, |at| at.line_number);
+        says(line, why.message().to_string())
+    })?;
+    valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
+        .validate(&module)
+        .map_err(|why| {
+            let line = why.location(&source).map_or(0, |at| at.line_number);
+            says(line, why.as_inner().to_string())
+        })?;
+    Ok(module)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_shader_of_the_list_is_valid_wgsl_and_has_the_entry_points_it_names() {
+        for shader in LIST {
+            let module = check(&shader.compiled_in())
+                .unwrap_or_else(|why| panic!("the {} shader: {why}", shader.name));
+            let entries: Vec<&str> = module
+                .entry_points
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect();
+            let wanted: &[&str] = match shader.id {
+                ShaderId::Water => &[
+                    "vertex_ground",
+                    "ground_water_main",
+                    "ground_main",
+                    "vertex_world",
+                ],
+            };
+            for name in wanted {
+                assert!(
+                    entries.contains(name),
+                    "{}: {name} in {entries:?}",
+                    shader.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_id_is_in_the_list_once_and_the_compiled_in_files_are_the_ones_on_disk() {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for shader in LIST {
+            assert_eq!(LIST.iter().filter(|other| other.id == shader.id).count(), 1);
+            assert_eq!(shader.id.shader().name, shader.name);
+            // the bench reads the files and the window has them compiled in: the same text
+            assert_eq!(
+                shader.parts_in_directory(&directory).unwrap(),
+                shader.compiled_in(),
+                "{}",
+                shader.name
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_is_said_in_the_file_and_the_line_it_is_in() {
+        let mut parts = LIST[0].compiled_in();
+        let last = parts.len() - 1;
+        parts[last]
+            .text
+            .push_str("\nfn broken() -> f32 { return nonsense; }\n");
+        let line = parts[last].text.lines().count();
+        let error = check(&parts).unwrap_err();
+        assert!(error.starts_with(&format!("water.wgsl:{line}:")), "{error}");
+        // and an error in the shared file is said there
+        let mut parts = LIST[0].compiled_in();
+        parts[0].text.insert_str(0, "const BROKEN: f32 = ;\n");
+        let error = check(&parts).unwrap_err();
+        assert!(error.starts_with("shader.wgsl:1:"), "{error}");
+    }
+}

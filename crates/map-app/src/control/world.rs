@@ -1,0 +1,122 @@
+//! What the tools act on: a world the app shows, which is either the window's (the person's own, driven
+//! over the control channel) or a headless one (the command line's own offscreen renderer on a map it is
+//! given). The tools are written against this trait once and reached from the window, from the command
+//! line and from MCP, so a tool means the same in all three.
+
+use std::sync::Arc;
+
+use atrium_tiles::{Pieces, Place, TileMap};
+use serde::Serialize;
+
+use crate::camera::CameraView;
+use crate::image::Image;
+use crate::palette::Choice;
+use crate::requests::MapSource;
+use crate::wind::Wind;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct WindState {
+    /// Metres a second at 10 m.
+    pub speed: f64,
+    /// The compass direction it comes from, in degrees.
+    pub from: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct TimeState {
+    /// The living water's clock now, in seconds.
+    pub value: f64,
+    pub paused: bool,
+    /// Seconds of the clock for each second that passes.
+    pub rate: f64,
+}
+
+/// The state of the world that the water is made from.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct WorldState {
+    pub wind: WindState,
+    pub time: TimeState,
+    pub living_water: bool,
+}
+
+/// What a `world` call changes; what is `None` stays.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StateChange {
+    pub wind: Option<Wind>,
+    pub time: Option<f64>,
+    pub paused: Option<bool>,
+    pub rate: Option<f64>,
+    pub living_water: Option<bool>,
+}
+
+/// A picture asked for: another size, and/or another camera than the world's own.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ShotRequest {
+    pub size: Option<(u32, u32)>,
+    pub camera: Option<CameraView>,
+}
+
+/// A picture of the world, and what it was drawn with.
+pub struct Shot {
+    pub image: Image,
+    pub camera: Option<CameraView>,
+    pub state: WorldState,
+    pub scale_factor: f64,
+}
+
+/// Where the person's pointer is and was.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PointerInfo {
+    /// The window's pixels, physical, from the top left.
+    pub pixel: Option<(f64, f64)>,
+    /// The ground under it, metres east and north.
+    pub ground: Option<(f64, f64)>,
+    /// Where the last click on the map was, metres east and north.
+    pub last_click: Option<(f64, f64)>,
+}
+
+/// What an edit did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditOutcome {
+    /// The map's revision after the edit.
+    pub revision: u64,
+    /// Whether the map changed.
+    pub changed: bool,
+    /// What the app says in its title of it, if anything.
+    pub note: Option<String>,
+}
+
+pub trait World {
+    /// `"window"` or `"headless"`.
+    fn kind(&self) -> &'static str;
+    fn source(&self) -> &MapSource;
+    /// The map's source in words, for the server to say what it is driving.
+    fn source_description(&self) -> String {
+        let source = self.source();
+        match (&source.file, source.blank) {
+            (Some(file), _) => format!("file {}, seed {}", file.display(), source.seed),
+            (None, Some(kind)) => format!("one {} tile, seed {}", kind.name(), source.seed),
+            (None, None) => format!("a start map, seed {}", source.seed),
+        }
+    }
+    fn map(&self) -> &TileMap;
+    /// How many edits the map has had.
+    fn revision(&self) -> u64;
+    /// The generator's layout of the map as it is now.
+    fn pieces(&mut self) -> Result<Arc<Pieces>, String>;
+    /// The size of the picture the world draws, in pixels.
+    fn size(&self) -> (u32, u32);
+    /// Where the camera is, once the map is laid out and fitted.
+    fn camera(&mut self) -> Option<CameraView>;
+    /// Moves the camera; in a window, the person's own view moves.
+    fn set_camera(&mut self, view: CameraView) -> Result<(), String>;
+    fn state(&self) -> WorldState;
+    fn change_state(&mut self, change: &StateChange) -> Result<(), String>;
+    /// The ground under a pixel of the current view.
+    fn pixel_to_ground(&mut self, x: f64, y: f64) -> Option<(f64, f64)>;
+    fn pointer(&mut self) -> PointerInfo;
+    /// Applies a kind or a tool of the palette to the tile at `place`, as a click does, and says what it did.
+    fn paint(&mut self, place: Place, choice: Choice) -> Result<EditOutcome, String>;
+    fn undo(&mut self) -> Result<EditOutcome, String>;
+    fn screenshot(&mut self, request: &ShotRequest) -> Result<Shot, String>;
+}

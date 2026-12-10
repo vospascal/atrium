@@ -50,7 +50,11 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   The decision is `gesture::Gesture`, pure.
 - A wheel (`LineDelta`) zooms. A trackpad's two-finger scroll (`PixelDelta`) moves along the ground; with
   Option it turns and tilts; a rotate gesture turns; a pinch zooms. `T` goes between the top view and 50
-  degrees looking at the same point.
+  degrees looking at the same point. `W` turns the living water (below) on and off. The wind
+  of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
+  middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
+  8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
+  not asked. The title says the wind while the water lives.
 - No spot is shown under the pointer while a drag is turning or moving.
 
 ## How it is built
@@ -61,15 +65,22 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 |---|---|
 | `camera.rs` | the camera: perspective projection of the ground, the ray of a pixel, pan, zoom, turn, tilt, limits |
 | `sight.rs` | the part of the ground the screen sees, as a convex polygon (the hull of the screen's corners on the paper and on the highest ground); which chunks it touches |
-| `terrain.rs` | the ground: a mesh for each chunk from its `Heights`, the height at a point (the same triangles), the ray against the ground |
+| `terrain.rs` | the ground: a mesh for each chunk from its `Ground`, the height at a point (the same triangles), the ray against the ground |
 | `trees.rs` | the trees: an instance for each, the shadows, the shapes every tree is an instance of, the light |
-| `land.rs` | what comes with a chunk: its heights and its trees |
+| `ground.rs` | a chunk's heights as the app holds them (`Ground`), made from the generator's `Heights` or from a function, so that a scene written by hand has a ground too |
+| `land.rs` | what comes with a chunk: its ground, its trees and its water field |
+| `waves.rs` | the water's physics, pure: wavelength, speed and shoaling of a swell over a beach, where it breaks, how long it takes to reach the shore, ripples |
+| `water_field.rs` | a chunk's depth, flow and kind as a texture, gaps filled; where water is in it |
+| `water_picture.rs` | where the shader paints: the generator's water drawing with what is over it taken out |
+| `shaders.rs` | **the list of shaders** (`LIST`): each one's files, the one place that joins them into the text the GPU gets, and the check that naga accepts it |
+| `water_shader.rs`, `water.wgsl` | the water's constants written from `waves.rs`, and the water's own WGSL |
+| `bench/` | the shader bench: scenarios, faked scenes, the window with live reload, the approved pictures and the sheet (see "Shaders and the bench") |
 | `rim.rs` | which sides of which tiles are the map's rim: the one rule the walls are made from |
 | `walls.rs` | the soil walls along the rim: triangles from the rim and the terrain |
 | `gesture.rs` | what a press is: a click, a turn, a stroke, a pick or a grab |
 | `spots.rs` | the empty places that touch the map: the one rule shared by the pale hexagons and the tool |
 | `screen.rs` | what a scroll, pinch, wheel or grab means; which chunks, detail and palette are current |
-| `chunks.rs` | the page as chunks, one for each of the generator's `Piece`s: their ground, which touch a rectangle, the order to draw them |
+| `chunks.rs` | the page as chunks, one for each of the generator's `Piece`s: their ground, which touch a rectangle, the order to draw them, and where a piece's drawing goes in a picture of a region (`transform`, here and not in `piece_draw.rs` so that the water's picture can use it without the two modules needing each other) |
 | `plan.rs` | from two lists of fingerprints, which pieces to draw and which chunks to drop |
 | `shown_page.rs` | which chunks of the window are in, whatever order they arrive in |
 | `extent.rs` | the ground the page covers, from the map's tiles |
@@ -339,6 +350,523 @@ The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app
   as the pieces have trees (checked at run time and by a test). The chunked frame of `--seams` is drawn
   without trees too. The residual numbers are in "Measured".
 
+## Living water (2026-12-10)
+
+Water the shaders paint over the generator's drawing, a look for each kind. The drawing stays underneath
+as the blueprint, as the standing rule says: the ground shows `mix(picture, living water, weight)` where
+`weight` is the water's cover of the pixel times what is *not* covered by what lies over the water (rim,
+borders, reeds, path, bridges, labels). `W` hides it; `--no-water` starts without it; `--time <seconds>`
+sets the clock of a `--picture`. Nothing is drawn by the shader that the drawing does not say is water.
+
+How it is made, in the order the data goes:
+
+- **Where it paints** (`water_picture.rs`): per chunk, `Water::svg()` and `over_svg()` are drawn by resvg with
+  the same transform as the chunk's picture; the weight is the first times (255 - the second's alpha)/255.
+  It is a picture of its own at **half the pixels a metre** of the picture it goes with (256 px for the 512
+  chunk, 512/1024/2048 for the details), so it costs a quarter of the memory (`detail::cost`). The shore
+  line is the drawing's own, crisp; the weight under it is softer by 1 to 3 px, which reads as a wet edge.
+- **What the water is** (`water_field.rs`): a 129x129 `Rgba16Float` texture a chunk, one sample a metre,
+  channels depth, flow east, flow north and a *wetness* that is 0 on dry ground and 1 + the sea's share on
+  water (see the mouth, below). The generator leaves gaps (ditches narrower than a sample, pools with
+  no depth); a dry sample within 3 m of a wet one takes its flow and sea share, not its depth. The fill is
+  made on the piece and the margin round it, so two chunks that share a side fill the same gap the same
+  way (tested in every channel). Nothing of the water's *kind* is in the field: what a water looks like
+  is made from its depth, its flow, its size and the wind, so the look changes smoothly from one to another.
+- **The patterns are in world metres**, never in a chunk's own, so they run on over a chunk border. Marks are
+  on a lattice of cells carried by the water's velocity, two lattices half a life apart with fades that add
+  up to 1, so nothing pops and nothing stays still; a mark never leaves its cell, so a pixel reads one cell.
+  Far off, where a pixel is many cells, the mark fades to its average (a mean-preserving fade), not noise.
+- **The look follows the water, not its name** (rewritten 2026-12-10 for the flow and the wind):
+  - *Moving water*: wherever the field has a flow, of any kind, marks are carried by it at its real speed,
+    longer and denser as it grows (from 0.02 m/s, all of them from 0.4 m/s). A river through a lake is
+    lake samples with a flow; a closed lake has none, and the sea has none.
+  - *Ripples* come from the wind over the water's **fetch**: the shader marches from the pixel up the wind
+    through the field to the first bank (16 strides growing by a quarter, to 128 m), and reads the
+    ripples' height, wavelength, group speed and cover from a table made for the wind. A pond or a ditch
+    has a fetch of metres and is covered by a fraction of what a lake is in the same wind; a ditch shows
+    nothing at 12 m/s. Below 1 m/s the water is glassy.
+  - *The sea* has the swell of the wind's sea (below), weighted by the sea share of the sample.
+- **The wind is a state of the world** (`wind.rs`, held by `Screen` with the clock): a speed in m/s at 10 m and
+  the direction it comes from, one value for the whole map. Default 4 m/s from 225 degrees (the
+  prevailing Dutch wind, KNMI climatology; a choice, not a measurement). `--wind 8,225` works for the
+  window and for `--picture`. It reaches the shader as one uniform block of 70 vec4 (`water_shader::world`:
+  the wind, the sea, and four tables the physics makes for it), written with `write_buffer` when it changes.
+  **A wind change rebuilds no pipeline and no texture**: 1120 bytes are written.
+- **The sea from the wind** (`waves.rs`, `sea_state`): the fetch-limited wind-sea relation of the Shore
+  Protection Manual (1984, eqs. 3-33 and 3-34, which I read in the NPTEL coastal engineering notes and in the
+  SPM's own text), gH/U_A^2 = 0.0016 (gF/U_A^2)^(1/2) and gT/U_A = 0.2857 (gF/U_A^2)^(1/3), with the wind
+  stress factor U_A = 0.71 U10^1.23, and capped at fully developed (gH/U_A^2 = 0.2433, gT/U_A = 8.134; the
+  relations cross at gF/U_A^2 of about 23,100). The test reproduces the manual's worked example (U_A 34.5 m/s,
+  10 km: 1.75 m and 4.4 s; 100 km: T 9.4 s). CEM II-2 has a newer friction-velocity form; I took the SPM's
+  because it is the one I could check against its worked numbers.
+- **The fetch** is a number per compass point of the wind (`COMPASS_FETCH_METRES`, interpolated in the
+  logarithm between points): N 600 km, NE 300 km, E 300 m, SE 300 m, S 100 km, SW 150 km, W 190 km, NW 450 km.
+  This is my reading of the geography for a Dutch coast facing west (the North Sea to the west and north,
+  the Channel to the south-west, land inland to the east), not a measured fetch from a chart or a source.
+  Its effect is large: a wind from the east gives 0.08 m at 8 m/s, which is what a few hundred metres
+  of fetch gives.
+- **The swell** goes the way the wind goes, and is refracted towards the shore by the depth: the factor on
+  its height is sqrt(cos) of the angle between the way it goes and the beach's normal, which the shader
+  takes from the depth gradient. A wind off the land has no cos and no swell at the beach: it is shown
+  flat, with ripples.
+- **The mouth.** Pascal's example is `docs/sketches/river-mouth-tiles.png` (left): no line where the river
+  becomes the sea, a dark channel down the middle, surf only on the shores that face the open sea. Here the
+  sea share of a sample (0 for a river, 1 for the sea) is the sea's tent-weighted share of the sea and lake
+  samples within 32 m, computed on the CPU with the neighbouring pieces' water in the margin, so that it is
+  smooth, 0 to 1 over the mouth, and two chunks agree on a side. Small waters (pond, canal, ditch,
+  stream) are neither counted nor diluted. The swell is weighted by it, so it dies away in the river by
+  distance, and where the shore a wave is heading to is a *bar with water behind it* (the shader looks
+  3 m beyond where the depth would be nothing: water, not land) it breaks 80% less, has no run-up, and
+  meets no less than 0.5 m of depth. The flow marks of the river are not weighted, so they run out over the
+  sea share. The generator makes the mouth a shallow bar (depth about 0 at the contact), not a channel, so the
+  picture has a pale band there and no dark channel; that is its depth, and sandbanks are a matter for the
+  generator.
+- **Time** is one uniform. The window draws again and again while the water is on and some is in sight
+  (`Screen::animating`, which is pure and tested), and not otherwise: with the key off or the camera over
+  dry land the window is as idle as before.
+- **One source for the numbers**: the physics is `waves.rs` (pure, tested to textbook values), and
+  `water_shader::constants()` writes the shader's constants and its two 65-entry tables (travel time to
+  the shore and wavelength, even in the square root of depth) from it. A test assembles the shader and
+  validates it with naga without a GPU.
+
+### Constants and where each came from
+
+| constant | value | source |
+|---|---|---|
+| wind | 4 m/s from 225 degrees (south-west) by default, 0 to 30 m/s | the Dutch coast's prevailing wind and mean speed, KNMI climatology; not measured here |
+| sea height and period | SPM 1984 fetch-limited relation, fully developed at most | Shore Protection Manual 1984, eqs. 3-33, 3-34 (tested on its worked example) |
+| fetch per direction | 8 points, 300 m (east) to 600 km (north) | my reading of the coast's geography; no source |
+| sea floor depth | 2.5 m | measured from the generator (a test reads it back) |
+| bed slope | 0.0766 (1:13) | measured from the generator (a test reads it back) |
+| breaking | wave height 0.78 of the depth | McCowan 1894, the textbook breaker index (tested) |
+| wavelength in finite depth | Eckart's formula, within 6% of the exact one | tested against a solved dispersion relation |
+| ripples | 0.5 m and 2 m; capillary-gravity phase speed, least speed 0.23 m/s at 1.7 cm | textbook, tested |
+| wind drift of the surface | 3% of the wind speed | the textbook wind-current fraction |
+| ripple onset | 1 m/s, widening to full by 2 m/s | Kahma and Donelan 1988 (about 1.3 m/s from theory), a shear-flow instability (about 0.93 m/s), and Beaufort force 1 "ripples" from 0.3 m/s: I take 1.0; the choice is in `waves::ONSET_METRES_PER_SECOND` |
+| ripple full cover | wind sea 5 cm | chosen: a lower sea has a proportional share of the cover |
+| marks follow a current | wind may not push them upstream from 0.1 m/s of current | chosen for readability (below) |
+| mouth reach | 32 m | chosen: a few times the beach's own scale |
+| foam life | 3.0 s | Callaghan et al. 2012 (JGR), 552 breaking waves: 1.4 to 4.8 s; 1.3 s was my own guess and made the foam too thin |
+
+## Decisions that look wrong and are right: living water
+
+- **The sea's surf zone is several lines, from the real depth, and the foam does not reach the next crest.** A
+  wave breaks where its height is `BREAKER_INDEX` (0.78, McCowan) of the depth, and from there it is a bore:
+  its height is held at that share of the local depth and every crest inside the surf zone carries foam. The
+  number of lines is the time the wave needs from where it breaks to the shore over its period, which on a beach
+  of slope m is about 0.35 / m whatever the wind (`waves::surf_crests`). On 1 in 50: 6.7 lines at 4 m/s (breaks
+  at 0.46 m, 23 m out), 6.7 at 6 m/s (1.25 m, 62 m), 6.8 at 8 m/s (2.18 m, 109 m), 7.3 at 12 m/s (3.49 m, 174 m),
+  none at 0 m/s. On the generator's 1 in 13 beach (2.5 m deep): 1.7 at 4 m/s, 1.8 at 8 m/s. Each foam patch
+  lasts `FOAM_FULL_BY` to `FOAM_GONE_BY` (0.3 to 0.6) of a wavelength behind its crest: longer and the rows
+  merge into one white field. The old test broke the wave against the shader's `SEA_FLOOR` and not against the
+  depth, so a deep sea drew bars of foam; the floor now enters only the tint.
+- **Irregular from published figures, deterministic in world metres and time.** Each crest has its own height,
+  drawn from the Rayleigh distribution of a wind sea (Longuet-Higgins 1952: H / Hs = sqrt(-ln(u) / 2), capped at
+  1.86, the highest of a thousand waves), so crests break at their own depth. Along the crest the height changes
+  every `crest_stretch` metres: the crest's coherence length 2 L0 / (2 pi sigma) with sigma = sqrt(2 / s) = 25.6
+  degrees, from the directional spread cos^2s(theta / 2) with s = 10 (Mitsuyasu et al. 1975, recommended by
+  Goda 2010; I could not confirm the original paper's number, only Goda's). That is about 53 m at 8 m/s and
+  11 m at 4 m/s, the deep-water length whatever the depth (Snell's law keeps it). The hash of crest number and
+  stretch has no time in it, so a crest breaks the same way every period and nothing pops.
+- **The 1 in 50 beach is drawn head-on and straight, so the rows are straighter than the sketch's.** The
+  sketch's lines run slantwise and trail lace; ours are parallel to the shore and broken into stretches. Not
+  as close as the model's figures: see the honest comparison under "Measured".
+- **The slope the waves are phased with is a mean over a long reach, taken shoreward.** The depth is half-float
+  (4 mm at 6 m): over a 6 m stencil its local slope jitters by 3% and a dozen periods of phase turn that into
+  streaks. Seaward the mean crowded the crests at the corner where a beach meets a flat floor, so it is
+  shoreward, up to `BED_REACH` (120 m), and only reaches 0.8 of the way to the shore of the steepest beach
+  there is (`STEEPEST_BEACH`). Where the mean slope is under 0.6 to 0.85 of the local one (a ramp between two
+  deeps, a join of waters) it is no beach: no rows of waves.
+- **At a mouth the base colour is averaged along the sea share's gradient.** The generator's fills differ by
+  design (river paler and greener, sea darker blue); the shader samples the drawing's colour along the way the
+  share changes, over `MOUTH_BLEND` (32 m) each side of the middle, so one tone goes over into the other and the
+  eye finds no line. See "Measured" for whether 32 m is enough.
+- **The water's picture is at half resolution** and the ground's at full. The drawing's own edge is the crisp
+  one; the weight beneath it is a soft quarter-memory fringe. Switch `detail::WATER_COARSER` to 1 if the
+  fringe is ever seen as wrong; it costs four times the memory.
+- **The shader runs in a second ground pipeline**, used only when the frame has a `Draw::Water` and the chunk
+  has water. The old pipeline is untouched so that `W` off is the build before this task by pixels, which is
+  checked (below), not argued.
+- **Marks on moving water: the wind may not push them against the current** (`waves::mark_velocity`, mirrored
+  in WGSL). The velocity is flow + drift, where the drift is the ripples' group speed along the wind plus 3%
+  of the wind. Where the current is at least 0.1 m/s, the part of the drift that points against the current
+  is taken out (smoothly from 0, so there is no jump); the cross-current part stays. Still water has the
+  exact physical sum. This is chosen for what reads right, not strict physics: a 0.15 m/s ripple
+  group speed against a 0.2 m/s river is a real standstill, which reads as a bug. The two copies of the
+  rule (Rust and WGSL) are kept equal by reading, not by a test.
+- **The swell comes from the wind's side, but is only defined by the depth near a beach.** On the far side
+  of a map the swell is a plane wave along the wind. The refraction takes the shore's normal from the depth
+  gradient at the pixel, so a sea on another side of a map has it by its own gradient.
+- **The ripple fetch is capped at the chunk's field** (128 m) and at its edge the field's last texel goes
+  on, so beyond it the water counts as open. A lake wider than a chunk is not any more exposed for it;
+  only a pond that touches a chunk edge is slightly too exposed.
+- **The river's shore corners** reach 1.33 m/s in the field (the ideal flow's artefact, not clamped); the
+  marks there are carried that fast and show as some longer streaks at the corners. Not hidden.
+- **Lattice marks, not a texture of waves**: the first version drew line segments and swam where the
+  footprint was larger than the mark; the second draws a leaf-shaped mark inside its cell, which cannot.
+  Foam's lace is 3D noise (two metres and the distance behind the crest), because 2D noise made the lace the
+  same behind every crest and read as a stripe.
+- **Pixel check at the whole map is not deterministic even in the build before**: two runs of the old binary
+  differ in 17 pixels (the order the sharper pictures arrive in); the compared pair within one run was identical.
+
+### Checked and measured (release, this Mac)
+
+- **`--no-water` against the build before the task (a9b01ae)**, same arguments, byte for byte: identical
+  in four views (the sea, the canal, the lake, the top view at 260 m). At the whole map and tilt 50 the old
+  binary is not repeatable (17 pixels between two runs of itself); `--no-water` against the old binary
+  of the same moment: 0 pixels differ.
+- **Drawing time** of the water pictures and fields, thread time of the chunk drawing, upload not included:
+
+| | water pictures + fields held | thread time of the water | of all the chunk drawing |
+|---|---|---|---|
+| 30x26 (56 chunks) | 25.3 MB | 145 to 163 ms | 1.4 to 1.8 s |
+| 44x36 (108 chunks) | 41.6 MB | 210 ms | 3.0 s |
+
+  Of 13 threads this is about 12 ms of the 137 ms the 56 chunks took. Detail: 4 pictures (2 at 2048, 2 at
+  4096) held 301 MB of the 1024 MB budget with the water's pictures 60 MB of it; `detail::cost` counts the
+  water's picture with the chunk's, so the budget holds by construction.
+- **Edit to screen for one tile** (`--patched --paint 3,1=wood`, 2 chunks): 33 ms of chunk work against 30 ms
+  before; the water's 4 ms of thread time.
+- **Frame time** (one frame again, drawn and read back, ms; the readback is in all of them). `on` = living
+  water, `off` = `--no-water`, `before` = a9b01ae. Whole map at 500 m across and the sea at 60 m:
+
+| size, tilt, view | on | off | before |
+|---|---|---|---|
+| 1440x900, 0, whole | 7.1 | 5.3 | 5.5 |
+| 1440x900, 60, whole | 5.8 | 5.8 | 6.1 |
+| 1440x900, 0, sea | 2.7 | 2.4 | 2.9 |
+| 1440x900, 60, sea | 2.7 | 2.4 | 3.1 |
+| 2880x1800, 0, whole | 7.3 | 6.3 | 6.6 |
+| 2880x1800, 60, whole | 7.6 | 6.8 | 7.7 |
+| 2880x1800, 0, sea | 5.0 | 5.4 | 4.0 |
+| 2880x1800, 60, sea | 5.0 | 3.8 | 4.6 |
+
+  One run each, so differences of 1 ms are noise (off and before disagree by that much). Water costs at
+  most about 1.8 ms at 1440x900 and about 1.2 ms at 2880x1800 on top of 5 to 7.
+
+### The wind and the flow (2026-12-10), measured and looked at
+
+The sea on this map's beach (faces west, 1:13, 2.5 m deep) for each wind from the south-west (fetch 150 km;
+`cargo test surf_of_this_beach -- --nocapture` prints it, and `--picture --timings --wind` prints it for any wind):
+
+| wind | height | period | breaks in | from the shore | crests between | what the picture shows |
+|---|---|---|---|---|---|---|
+| 0 m/s | 0 | - | - | - | - | glass, no marks |
+| 2 m/s | 0.07 m | 1.4 s | 0.08 m | 1.1 m | 1.7 | ripples begin; a thin wash at the shore |
+| 4 m/s | 0.38 m | 3.2 s | 0.46 m | 6.0 m | 1.7 | one broken line and the rows bending to the beach |
+| 8 m/s | 1.81 m | 6.9 s | 2.18 m | 28.5 m | 1.8 | foam over most of the beach |
+| 12 m/s | 2.99 m | 8.2 s | 2.50 m (the floor) | 32.6 m | 1.6 | foam lines on the floor itself, then the beach |
+| 17 m/s | 4.58 m | 9.4 s | 2.50 m (the floor) | 32.6 m | 1.4 | the same, wider |
+| 8 m/s from the east | 0.08 m | 0.9 s | - | - | 0 | nearly flat: refraction 0 and 300 m of fetch |
+| 8 m/s from the north-west | 2.08 m | 7.6 s | 2.50 m | 32.6 m | 1.7 | like 8 from the south-west |
+
+(The 4 m/s row matches the rough figures asked for: a few decimetres and about 3 s; 8 m/s gives 1.8 m and
+6.9 s, a little under "1.5 to 2 m and 6 to 7 s at 10 m/s" because it is 8.)
+
+- **The flow in the field** (`water_field.rs`, printed by its test): 43,737 lake samples move, fastest
+  1.33 m/s; 17,507 filled gap samples carry a flow; the half floats hold it within 0.002 m/s. The marks on
+  the river were checked by correlating two pictures 0.4 s apart at the wide stretch: the pattern moves west,
+  9 to 10 px in 100 px a metre, 0.23 m/s, which is the river's 0.25 minus part of the wind's drift.
+- **Frame time** (release, same frame again, drawn and read back, ms; three runs each) with the shader on and
+  off at the sea, 110 m across:
+
+| size, tilt | on | off |
+|---|---|---|
+| 1440x900, 0 | 4.6 to 5.4 | 2.8 |
+| 1440x900, 60 | 4.7 to 4.9 | 2.8 to 2.9 |
+| 2880x1800, 0 | 5.3 to 6.8 | 4.1 to 4.9 |
+| 2880x1800, 60 | 6.8 to 12.1 | 4.8 to 6.1 |
+
+  The fetch march (16 reads of the field a pixel) costs about 2 ms at 1440x900 over the water. A wind change is
+  one `write_buffer` of 1120 bytes; I did not time it in a window.
+- **`--no-water` against the a9b01ae binary**: identical in 0 of 1,296,000 pixels at the sea and at the lake, and
+  111 pixels at the whole map at 1100 m, where the old binary differs from itself by 28 (the order sharper
+  pictures arrive in), so it is the same case as before.
+
+### Against `docs/sketches/river-mouth-tiles.png` (the left picture), looked at
+
+My picture of the mouth is `/private/tmp/claude-502/s/090104287147/scratchpad/w/r-mouth-top.png` (top view, 160 m
+across, the river from the right). Close: one body of water from the river into the sea with no line at the
+contact, the swell dying away into the river, surf only on the shores that face the sea (the marsh edge)
+and none in the mouth, fine ripples in the river. Not close: the sketch has a dark channel down the middle and
+pale shallows along both banks, continuing out to sea. The generator's depth is a bar (depth about 0 at the
+contact, 1.5 m a few metres into the river, 2.5 m a few tens of metres into the sea), so ours has a pale band
+across the mouth and the flow marks end there; the river does not look as if it enters the sea in a
+channel. The sketch's ripple texture is also finer and denser. I made no side-by-side composite (there is
+no image tool here): the two pictures are looked at one after the other.
+
+### Against the sketch (`docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png`), looked at side by side
+
+- **Sea (Zeeduin)**: close in the colour order is right (deep teal, a lighter shelf, pale wash, sand), the foam
+  runs along the shore in a white band with a lace edge, and the swell rows bend towards the beach. Not close:
+  the sketch has three or four separate white surf lines running slantwise across the shallows; ours has one
+  broken line and a pale run-up (the generator's 1:13 beach, see above). The sketch's water is also greener-grey
+  and finely textured; ours is flatter with sparse marks.
+- **Canal (Poldermolen)**: close in the dark teal and in marks that run with the water, a pale edge at the
+  banks; the bridge, reeds and path stay intact over it. Not close: the sketch's surface has a fine, dense
+  ripple texture and reflections of the bank; ours is lighter, smoother and much sparser, and shows no reflection.
+- **Broad water (Veenplassen)** is the lake look: dark, with sparse short ripples and soft gust streaks. The
+  sketch's is darker and plainer, so the lake is nearer it than the canal.
+
+### For a later depth-of-field or ambient-occlusion pass
+
+Today the 4x MSAA colour and depth (reversed-Z `Depth32Float`) are resolved straight to the window target
+with the depth stores discarded. A later pass needs: colour rendered to an intermediate texture (not the
+window's), the depth resolved and stored (a store op instead of Discard, plus a resolve target or a
+depth-only prepass), and the water's weight kept out of the depth (it is a colour change, so it does not
+need a pass of its own). Nothing in the water shader would have to change: it only writes colour.
+
+### What is not checked by hand
+
+Motion in a real window (the redraw loop of `about_to_wait`, the `W` key and the four wind keys were written and the pure
+decisions tested, not watched by eye); how the marks look swimming over many frames (only the pictures at
+times 0 to 2 s were looked at, and the direction of the river's marks by correlation, once); the wind keys in
+a real window and the title text; whether the river's shore-corner streaks (1.33 m/s) are seen; the water at
+whole-map distance at 12 m/s was not looked at closely; the lakes at 4 and 12 m/s differ little at 150 m; the
+fetch per direction (no source); whether the sea at the dunes is close enough to the sketch to
+satisfy Pascal's eye; `--seams` does not draw the living water (it compares the chunks with the drawing, whose
+water is its own). Pools with no wet bounds do not trigger the animation.
+
+## Shaders and the bench (2026-12-10)
+
+A shader is built and judged on a small scene, not on the whole map: the whole-map round took 25 to 45
+minutes, a bench scene takes a second. `atrium-map --bench` opens a scenario in a window with the shader
+read from the source folder and loaded again when it is saved; the same scenarios are drawn headless
+for the approved pictures and for the sheet.
+
+### Commands
+
+```sh
+atrium-map --bench [scenario]                      # a window; ] and [ change scenario; saving a .wgsl reloads it
+atrium-map --bench-sheet out.png [scenario...]     # every scenario at its first time, one picture (or out-1.png ...) + timings
+atrium-map --bench-picture scenario out.png [--time s] [--size WxH] [--wind speed,from]
+atrium-map --bench-check [scenario...]             # draw each scenario at each of its times, compare with bench/approved
+atrium-map --bench-approve <scenario|all> --reason "why it is right"
+cargo test -p atrium-map bench                     # the same check inside the tests, and the shader list's naga test
+```
+
+Window keys: `]` next scenario, `[` previous, space pause, left/right step the water's clock a quarter of a
+second (and pause), up/down halve/double its speed (an eighth to four times), `+ - , .` the wind (as in the
+app), `W` the living water, `0` the scenario's camera again, `R` read the shader again, Esc quits; the drag
+turns and tilts and the wheel zooms. The title says: the scenario, the wind, the clock and what the last
+reload said. A shader naga refuses does not stop anything: the last good one stays on the screen and the
+error (`water.wgsl:464: expected identifier ...`) is in the title and on stderr.
+
+### What a shader is given, and what it must not do (the contract)
+
+A shader is **one WGSL file** and an entry in **one list** (`shaders::LIST`), joined as
+`shader.wgsl` (shared: the vertex types, the `View` uniform, the projection) + the constants its Rust
+module writes (`water_shader::constants`) + its own file, by one function (`Shader::parts`, `joined`) that
+the window (text compiled in with `include_str!`) and the bench (the same files read from disk) both
+call. The constants and the order cannot drift because there is one function and the reader is the only
+difference; a test says the compiled-in files are the ones on disk.
+
+It is given:
+
+- **Frame uniforms**, `View` at `@group(1) @binding(0)`: the camera (`position`, the three rows of the
+  projection, `light`) and `water.x`, the clock in seconds. The wind and what it makes (the sea, the
+  tables) are the water's own uniform at `@group(1) @binding(1)`, written by `water_shader::world`.
+- **Per chunk, in world metres**: the vertex's `world` position (east, north in metres from the origin)
+  from `vertex_ground`, and the chunk's textures at `@group(2)`: the cover (premultiplied colour and the
+  weight, half a pixel a metre) and the data (depth in m, flow east, flow north in m/s, wetness; 129 by 129,
+  one a metre). Chunks are 128 m (`Piece::SIDE`); a chunk's textures reach a gutter past its sides.
+- **The colour of the picture** it is painting over (`@group(0)`), because a shader in this app *changes
+  the colour* of the generator's drawing; it does not replace it.
+
+It must not:
+
+- read any state but these (no globals written by Rust that are not in `constants()` or a uniform: the
+  bench could not draw it the same);
+- depend on the chunk's pixel position or on which chunk it is in: everything is in world metres, so
+  two chunks join and the bench's one-tile scene is the same as the map;
+- write depth (the water is a colour change; see "For a later depth-of-field ..." below);
+- use anything the scenario files cannot say: if a shader needs a new input, the input goes in the
+  contract, in `Show`, in `faked.rs` and in a shape, in the same change.
+
+### How to add a shader
+
+1. Write `src/<name>.wgsl`. Read it with `include_str!` in `src/shaders.rs`: one `File` and one `Shader`
+   entry in `LIST`, and one `ShaderId` variant (the compiler then makes you handle it in
+   `ShaderId::shader` and in the `match` of `Renderer::replace_shader`, the one thin dispatch).
+2. If it takes numbers from Rust, write them in a `<name>_shader.rs` as `constants()` and give
+   `Shader::constants` that function. One place for each number: `waves.rs` style.
+3. Build its pipeline from `renderer::Spec` (`build_pipeline`), which is what the water's is made from.
+4. Write scenarios (below) for it. The list's test (`every_shader_of_the_list_is_valid_wgsl...`) checks
+   it with naga from the first run, and the bench reloads it from the first save.
+
+### How to add a scenario
+
+Add one file, `bench/scenarios/<name>.scenario`; nothing else. The name is the file's name. Then
+`atrium-map --bench-sheet /tmp/sheet.png <name>`, look, and
+`atrium-map --bench-approve <name> --reason "..."`. The test then checks it. The format is `key: value`
+lines (`#` comments), parsed by `bench/scenario.rs`, which names the file and line of a mistake:
+
+```
+shows:  The sea on a faked beach of 1 in 50 to 6 m deep, wind 8 m/s from the south west
+scene:  faked
+area:   -384,-128,128,128
+shape:  beach slope=50 floor=6 shore=0 land=20
+camera: view=-70,0,220 tilt=50 turn=90
+wind:   8,225
+times:  0
+sketch: docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png crop=0.52,0.53,0.95,0.66
+```
+
+and, for the other kind of scene, a few real tiles:
+
+```
+shows:  A canal across pasture with the path crossing it on a bridge
+scene:  tiles
+seed:   1
+map:
+  pa pa cn pa pa
+   pa pa cn pa pa
+  pa pa cn pa pa
+   pa pa cn pa pa
+camera: view=54,-20,70 tilt=50 turn=0
+wind:   4,225
+times:  0
+```
+
+`times` are the clock's seconds; every one gets an approved picture. `sketch` (optional) is a path from
+the repository's root and the part of it (left, top, right, bottom as fractions) shown beside the
+picture on the sheet. `camera` is `view=east,north,metres across` (north is up on the page and the
+generator's page does not begin at 0: print `Staged::extent`, or use the numbers of a scenario that is
+near), with `tilt` (0 looks straight down) and `turn` (0 looks north, 90 east).
+
+### The two kinds of scene, and the seam between them
+
+*A few real tiles*: the scenario's map text goes through `TileMap::parse` and the app's own
+`Pipeline::rebuild`, as `--picture` does, so it is the generator's ground, water, trees and drawing.
+*Faked surroundings*: no generator. `bench/shape.rs` says, from numbers, the depth, flow and kind of
+the water and the height of the ground at any point (`beach slope floor shore land`, `channel width depth
+speed centre kind`, `pond radius depth east north kind`, `mouth ...`; several lines are the deepest of
+them), and `bench/faked.rs` makes, from that, a chunk's picture (flat colours in the drawing's own palette
+and tints) and the water field.
+
+The seam is where the renderer is given a chunk: `set_chunk(piece, levels)`, `set_ground(piece, &Ground)`,
+`set_water(piece, Some((&WaterField, covers)))`. `pipeline::Drawn` is what a generated chunk is, and a
+faked chunk is the same `Drawn` (`bench/staged.rs` gives either to `Screen` and `Renderer` by the one path
+that the app's pipeline uses). Two things were opened to make it narrow and no wider: `WaterGrid`
+(`water_field.rs`: what `WaterField::from_grid` reads, a depth, flow and kind at a grid point, implemented by
+the generator's pieces and by a shape; the halo, the mouth blend, the gap fill and the half floats are
+one code path for both), and `Ground` (a chunk's heights without the generator's `Heights` type, which cannot be
+made by hand). **The shader file is byte for byte the one the app uses**: a faked scene differs only in
+what the renderer is given.
+
+*Why a faked scene at all*: the generator's beach is 1 in 13 to 2.5 m deep, which gives one surf line at any
+wind and a field of foam from 8 m/s. The sea shader needs to be seen on 1 in 50 to 6 m, which the generator
+does not make, and a river 60 m wide at 0.5 m/s that it makes only a long way from anywhere.
+
+### The approved pictures
+
+Each scenario is drawn headless at each of its times at **480 by 300** and kept in `bench/approved/<scenario>@<time>.png`
+with the reason in `bench/approved/LOG.md`. The fourteen scenarios have sixteen pictures (the two rivers are drawn at 0 and 8 s), 0.9 MB together (about 55 kB each).
+They are compared in the tests (`every_scenario_is_drawn_as_its_approved_picture`) and by `--bench-check`.
+
+- **Tolerance**: a pixel is the same if no channel is off by more than **6 of 255**, and the picture is the
+  same if no more than **0.1 %** of its pixels (144 of 144,000) are not. On this Mac the same scenario drawn
+  twice is identical to the bit (measured: worst 0 over three runs of all sixteen pictures), so the tolerance is not
+  for noise on this machine; it is for another GPU's rounding and for the edge of a resolved sample, and it
+  is a judgement, not a measurement, of that. A look that changed moves a share of the picture: changing
+  the wind of the 8 m/s scenario by 1 m/s moved 22 % of it (worst 157). If it ever fails on another
+  machine for rounding, loosen it by measuring, not to silence one failure.
+- **A failure writes beside the approved picture** `<name>.new.png` (what was drawn) and `<name>.diff.png`
+  (the new picture dimmed, the pixels that are off in red; both ignored by `bench/approved/.gitignore`) and
+  prints the command to approve it. **Approving is a decision, with a reason**:
+  `--bench-approve <scenario|all> --reason "..."`; it keeps the new pictures and adds a dated line to
+  `LOG.md`. As with the sound goldens (`goldens/README.md`), an approved picture proves a look unchanged, not right.
+- **No GPU adapter is a loud failure** (the test panics and says so), not a silent pass; only
+  `ATRIUM_BENCH_NO_GPU=skip` skips the drawing tests, and then they print a banner on stderr.
+- A test says every approved picture belongs to a scenario and time that exist.
+
+### The sheet
+
+`--bench-sheet out.png` draws every scenario at its first time at 640 by 400 and composes one SVG: the
+name, the one line of what it shows, the wind (with its Beaufort force), the time, the kind of scene, the chunk count
+and the milliseconds a frame in a label above each picture, the picture, and where the scenario names a
+sketch, the named part of it beside it. resvg (which the app already has) draws the text and scales the
+pictures; the images are embedded as data URIs, so there is no image library beyond `png` and resvg.
+Four scenarios make a page (`out-1.png`, `out-2.png`, ...). It prints, for each scenario, what it took
+(made, given to the renderer, first frame, next frame); no time passes or fails.
+
+### What a second shader would add (not built)
+
+The first shader that is not the water will want: its own pipeline entry (`Spec` is general; the entry
+points are not); its own `@group` for its textures (the contract above grows by those lines and by
+`faked.rs` making them); a `Watch` for its files (`Watch::new(shader, dir)` is already per shader; the window
+holds one, a list is a loop); and scenarios that exercise it. Several shaders on one pass (ground, trees,
+water) share `shader.wgsl`, so changing it reloads none of them live: **only the water pipeline reloads live
+today** (the shared file is read, but the other pipelines are made once). Depth of field and ambient
+occlusion are not a shader of a chunk but a pass over the frame: they need the intermediate colour and stored
+depth of "For a later depth-of-field ..." and a `Show` that can draw the pass.
+
+### Decisions that look wrong and are right: the bench
+
+- **The bench draws through the renderer's own `draw`, not a copy of it.** A bench with its own frame would
+  drift; `Show` is `Screen` plus `Renderer` with the palette's strip taken away, which is all that differs.
+- **A scenario with real tiles has no sharper detail pictures** (the app asks workers for them when
+  you zoom in). The bench judges shaders, not pictures, and the async arrival is what made the
+  whole-map pixel check unrepeatable (the baseline differs from itself by tens of pixels there); with none,
+  every scenario is repeatable to the bit.
+- **The faked colours are mine.** They imitate the drawing's tints (sand, pasture, the water by depth) and are not the
+  generator's; the shader's own look is on top. A faked scene shows the shader, not the drawing.
+- **The reload rebuilds only the water pipeline from a module made inside a validation error scope.** naga
+  is run first (`shaders::check`) for the file and line, then the GPU's own validation is asked, so what
+  naga accepts and wgpu refuses (a binding that does not match) is also kept out, with the old pipeline.
+- **The poll is 250 ms, by modification time and length.** No watcher crate: one more dependency for a
+  quarter of a second.
+- **`SEA_FLOOR` (2.5 m) is now only the tint's floor.** The waves use the real depth to `TABLE_DEPTH` (12 m);
+  deeper than that a plane wave with the 12 m wavelength is used. Not hidden: on the generator's own 2.5 m shelf
+  a 3 m wave still breaks everywhere, because 2.5 m is its bed.
+
+### Measured and looked at (release, this Mac)
+
+| | |
+|---|---|
+| all fourteen scenarios (sixteen pictures), drawn and compared (`--bench-check`) | 1.3 s |
+| the same in `cargo test` (debug build, the generator is slow there) | 9.5 s |
+| the sheet (`--bench-sheet`, 14 scenarios, 4 pages) | 1.3 s |
+| the generator for a few tiles / the shapes for a faked area, to a staged scene | 20 to 46 ms / 42 to 51 ms |
+| given to the renderer | 1.5 to 4 ms |
+| a frame drawn and read back at 640 by 400 | 1 to 4 ms |
+| from a file saved to the build of the new shader (window, polled) | 5 to 16 ms, plus the poll's 250 ms at most |
+| from the shader's text changed to a new picture (headless test, includes drawing it) | 122 ms |
+
+The normal app's pictures are unchanged by this work: the whole map, a close view of the sea, the river and
+a lake, at `--time 0`, against the build before (`target/map-app-base2`) and the older one: the close views are identical to the
+bit; the whole map differs by 7 to 42 pixels, which is what two runs of the same binary differ by there (sharper pictures
+arrive in a different order).
+
+**The surf zone, model against the picture (`cargo test the_foam_lines_of_a_beach -- --nocapture`):**
+
+| beach, wind | breaks in | out | foam lines in the model | seen in the bench picture |
+|---|---|---|---|---|
+| 1:50, 0 m/s | no waves | | 0 | none |
+| 1:50, 4 m/s | 0.46 m | 23 m | 6.7 | stretches of foam on 3 to 4 rows |
+| 1:50, 6 m/s | 1.25 m | 62 m | 6.7 | 3 to 4 rows, broken |
+| 1:50, 8 m/s | 2.18 m | 109 m | 6.8 | 3 to 4 rows, lacy |
+| 1:50, 12 m/s | 3.49 m | 174 m | 7.3 | 2 to 3 wide lacy bands |
+| 1:13, 4 m/s | 0.46 m | 6 m | 1.7 | 1 to 2 short rows at the shore |
+| 1:13, 8 m/s | 2.18 m | 28 m | 1.8 | the same |
+
+Frame time on the sea scenarios (sheet, next frame): 4 / 6 / 8 / 12 m/s on 1:50 2.8 / 2.5 / 2.5 / 2.5 ms
+(before 3.5 to 3.6; first frame 3.8 to 4.1 against 5.1 to 5.7; the 11.9 ms first frame at 4 m/s is warm-up).
+
+**How close the sea is to the sketch: closer, not close.** The wave's depth and the number of lines are now the
+physics's (the sketch's three or four). What is not the sketch's: the lines are parallel to the shore where the
+sketch's are oblique, only some stretches of each row carry foam at a time, and the camera foreshortens the
+surf zone (the whole 110 m at 8 m/s is a hand's width on screen), so the picture reads as two or three
+rows with lace, not as three or four continuous white lines. The trailing lace is shorter than the
+sketch's. Unverified by hand: how it looks moving (only stills were judged); the generator beach at other
+angles; the mouth at other times than 0 s.
+
+**The mouth, one body of water.** At `river-mouth-faked`, `lake-meets-sea-tiles` and on the full map at
+`--view 260,-440,220 --tilt 55` the tone edge along the border is no longer a line: the tones go over into each
+other over the 64 m of the sea share (32 m each side); on the full map I looked at the join once and found no
+line. A narrower blend was not tried, so what width is the least that hides it at that scale is not known;
+the pale streaks left in the sea on the full map (left of the middle) were not traced to a cause.
+
 ## Measured (release, this Mac, 14 cores, 13 draw threads unless said)
 
 30x26 start (780 tiles): a page of 56 pieces. 44x36: 108 pieces. From an edit to the changed chunks being
@@ -471,7 +999,101 @@ resvg is optimised and the crate's own loops are not; the picture is drawn on a 
 
 - One edit including the share code: under 1 ms.
 
+## The control surface: seeing and driving the map from outside (2026-12-10)
+
+Written to the project's rule "MCP first, fast iteration" (`AGENTS.md`, `docs/mcp.md`): an agent should see
+what Pascal sees and drive it, with numbers instead of a guess from a picture. The models are the sound
+side's `crates/cli/src/mcp/` (stdio, hand-written protocol) and `crates/session/src/control/` (JSON lines on
+loopback); the code is in `src/control/`, copied in shape and limits and **not shared** (see "What a shared
+crate would need").
+
+### Ways to start it
+
+- The window, with the channel on: `atrium-map --control 0` (0 is any free port; it is printed and written to
+  `<write root>/control-port`, and the file is removed when the window closes). Off unless asked; loopback only.
+- MCP over stdio: `atrium-map mcp`. Bridged to a window with `--connect <port>` or `--connect` (the port is found
+  in the file); with a map given (`--start`, `--blank`, `--file`) it is headless on that map; with neither it
+  uses a window whose port file it finds and else is headless on the 30x26 start map of seed 1. It says which on
+  standard error and in the server's instructions. Standard output carries protocol only.
+- One tool from a shell: `atrium-map call <tool> '<json>' [--connect [port]] [map and root options]`, the
+  answer printed as one line of JSON. The same code as the MCP server runs it.
+- `--read-root` (default the repository) and `--write-root` (default `target/map-app/mcp`): files are read only
+  under the first and written only under the second, links followed, by whole folder names (`roots.rs`).
+
+### The tools, and one implementation each
+
+`view`, `screenshot`, `probe`, `pointer`, `world`, `map`, `paint`, `undo`, `bench` (`commands/`). A tool is
+written once against `World` (`world.rs`), which the window (`app/world.rs`) and the headless world
+(`headless.rs`, the same offscreen renderer `--picture` uses) implement; the channel carries the tool's name and
+its arguments and the window runs the tool on its own thread, so the bridged and the headless answer are one
+function. `bench` needs no world and runs in the process that is asked, never over the channel. The keys
+that did the same thing (`W`, the wind keys) call the same change as the `world` tool (`keys.rs`). `P` in
+the window writes a picture and a text line (camera, wind, time) under the write root and prints the
+`--picture ... --view ... --tilt ... --turn ... --time ... --wind ...` command that redraws it
+(`snapshot.rs`; a test reads the command back with the real parser).
+
+### Decisions that look wrong and are right
+
+- **A probe reports what the shader is given, not what the generator says.** Water depth, flow, wetness and sea
+  share come from `WaterField::at` of the nearest sample (the texture's own half floats), and a gap within 3 m
+  is filled from its neighbours as it is for the shader and says so (`filled_from_neighbours`). A canal *tile* can
+  therefore be dry at a point: the tile is a hexagon, the water a channel in it.
+- **A picture of another size or camera never moves Pascal's view.** In a window a screenshot is the screen as
+  it is, or a given camera drawn offscreen and the camera put back; a window refuses another size (it draws at
+  its own), a headless world draws any (16 to 4096 a side). The window's renderer draws blue-first, so the
+  readback swaps the channels; the picture was looked at and the colours are right.
+- **A tile is addressed by row and column or by a point, never half of each.** Half a place is refused, not guessed.
+- **The headless clock stands** (paused at 0, or where `world` set it), so two screenshots of one call are the same
+  picture; the window's runs with real time until a tool pauses it.
+- **Tests that need a GPU fail loudly** with none, as the bench's do (`ATRIUM_BENCH_NO_GPU=skip` skips them knowingly).
+
+### What `map` derives, and what it could not find
+
+The generator has no list of water features. `map` reads `Pieces::water` (the samples) and groups them
+(`features.rs`): a *mouth* is where lake samples touch sea samples, a *line meets open water/pond/line* is where
+two kinds of water meet along a line, and closed lakes and ponds are flood fills. It says what it could not find
+(`not_found` in every answer): a line that branches from a line of its own kind is one body of water here, so
+its junction is not listed; where a bridge, a gate or a dam crosses water is not in the water's samples; the
+generator's own mouth (a river tile meeting a sea tile) is not exposed. `TileMap` has no tile iterator (counts
+come from parsing its text form) and `Start` has no accessors (`MapSource.start_size` repeats the numbers). On
+the start map of seed 1 it finds the mouth near (213, -421), the canal joining the river near (331, -345), 3 ponds
+and 1 closed lake; the test pins those.
+
+### What a shared crate would need
+
+The sound side and this have the same line reader, limits, server, client, port file, roots and protocol, with
+different tools. A shared crate (`atrium-control`) would hold `channel/`, `roots.rs`, the protocol and the
+`Handler`/`Failure` types, and each app its tools. What stops it today: the sound side's session crate owns its
+copy and this round did not touch it, and a crate boundary should be drawn with both consumers in front of it,
+not one (this copy is a rewrite for the map's tools, so it has not been compared line by line with the sound side's). Until then a fix to a limit is made twice.
+
+### Known gaps
+
+- **The window was driven by hand only through `call` and the MCP bridge** (view, probe, world, screenshot,
+  pointer, refusal of a size). The keys `P`, `W` and the wind keys through the new path, the pointer and last
+  click after a real click, and `paint`/`undo` in a window were not tried by hand; `app/control.rs` and
+  `app/world.rs` need a display and have no test.
+- A probe lays out the piece it asks about (a debug build: a tenth of a second); there is no cache across pieces.
+- No `approve` over the tools, by design: a picture is approved by a person looking at it.
+
 ## Known gaps
+
+- **The shader bench (2026-12-10).** Only the water pipeline reloads live (the other pipelines are made once, and
+  `shader.wgsl` is read but changes nothing until a restart). Scenes with real tiles have no sharper detail pictures.
+  The faked colours are not the generator's. The window (keys, title, reload, refusal) was run for seconds and its reload and
+  refusal seen in the log, but the keys and the drag were not tried by hand. The approved pictures' tolerance
+  is a judgement made on one machine. There is no depth-of-field or ambient-occlusion scenario, because
+  there is no frame pass to draw (see "What a second shader would add"). The sheet's sketch crops are my reading of
+  the sketches. No scenario for rain, trees or the ground yet. The generator gives no river mouth in a few tiles
+  (a lake beside the sea joins it over the whole width of the tiles), so the river mouth is faked.
+  **The sea shader's `SEA_FLOOR` of 2.5 m** makes a beach deeper than that show one surf line and diagonal foam crests
+  over all the deep water at 8 and 12 m/s (the bench's finding on the faked 1 in 50 beach).
+
+- **Wind and water (2026-12-10).** The fetch per compass point has no source. The ripple fetch ends at the
+  chunk (128 m). The river's mouth is a shallow bar because that is the generator's depth, so there is no dark
+  channel as in the sketch. The sea's swell is a plane wave along the wind away from a beach, so it has no
+  refraction round headlands. The wind is one value for the map: no gusts in time or place, and rain, thunder
+  and the sound do not read it yet. Mark velocity is written twice (Rust, WGSL) and kept equal by reading.
 
 - **Input has only been tested as logic.** Nobody has watched the window since the camera: the left-drag
   turn and tilt, the grab of the ground, the wheel's and the pinch's size and sign, the trackpad's two-finger

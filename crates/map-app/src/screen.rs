@@ -3,25 +3,26 @@
 //! palette. The window and the offscreen picture both go through this, so the
 //! picture shows what the window would.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use atrium_tiles::Piece;
 
 use crate::camera::{Camera, TILTED_DEGREES};
 use crate::chunks;
-use crate::command_line::MapSource;
 use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
 use crate::land::Land;
 use crate::palette;
+use crate::requests::MapSource;
 use crate::rim::Side;
 use crate::scene::{self, Draw, FlatHex, ShownChunk};
 use crate::shown_page::ShownPage;
 use crate::sight::Sight;
 use crate::terrain::Terrain;
 use crate::trees::Stand;
+use crate::wind::{Wind, WindStep};
 
 /// One line of a mouse wheel is this much zoom: a notch is a tenth.
 const ZOOM_PER_WHEEL_LINE: f64 = 1.1;
@@ -93,6 +94,16 @@ pub struct Screen {
     shown: ShownPage,
     detail: Detail,
     palette_size: Option<(f64, f64)>,
+    /// The chunks that have water, each with the ground its moving water is on, if it has any.
+    waters: BTreeMap<Piece, Option<MetreRect>>,
+    /// Whether the water is painted over the drawing and moves (the `W` key).
+    living: bool,
+    /// The living water's time, in seconds.
+    seconds: f32,
+    /// The wind of the world, which the water is made from.
+    wind: Wind,
+    /// Whether the palette's strip is at the left of the window (the bench has none).
+    palette_shown: bool,
 }
 
 impl Screen {
@@ -108,7 +119,56 @@ impl Screen {
             shown: ShownPage::default(),
             detail: Detail::default(),
             palette_size: None,
+            waters: BTreeMap::new(),
+            living: true,
+            seconds: 0.0,
+            wind: Wind::default(),
+            palette_shown: true,
         }
+    }
+
+    /// Whether the water is painted over the drawing and moves.
+    pub fn set_living(&mut self, living: bool) {
+        self.living = living;
+    }
+
+    /// The `W` key: the water the drawing has, or the living water over it.
+    pub fn water_toggled(&mut self) {
+        self.living = !self.living;
+    }
+
+    /// Whether the living water is on.
+    pub fn living(&self) -> bool {
+        self.living
+    }
+
+    /// The wind of the world is now `wind`.
+    pub fn set_wind(&mut self, wind: Wind) {
+        self.wind = wind;
+    }
+
+    /// What a wind key does: the wind of the world changes by a step.
+    pub fn wind_stepped(&mut self, step: WindStep) {
+        self.wind = self.wind.stepped(step);
+    }
+
+    pub fn wind(&self) -> Wind {
+        self.wind
+    }
+
+    /// The living water's time is now `seconds`.
+    pub fn set_seconds(&mut self, seconds: f32) {
+        self.seconds = seconds;
+    }
+
+    /// Whether the picture changes with time: the living water is on and some of it is in sight. A frame
+    /// is drawn again and again for as long as this is so, and not otherwise.
+    pub fn animating(&self) -> bool {
+        self.living
+            && self.camera.as_ref().is_some_and(|camera| {
+                let sight = camera.sight();
+                self.waters.values().flatten().any(|wet| sight.sees(*wet))
+            })
     }
 
     /// How the camera is to start. Only the first page uses it.
@@ -135,8 +195,17 @@ impl Screen {
         }
     }
 
+    /// Takes the palette's strip away, so that the map has the whole window: the shader bench's.
+    pub fn without_palette(&mut self) {
+        self.palette_shown = false;
+    }
+
     fn palette_width(&self) -> f64 {
-        (palette::WIDTH * self.scale_factor).round()
+        if self.palette_shown {
+            (palette::WIDTH * self.scale_factor).round()
+        } else {
+            0.0
+        }
     }
 
     fn map_area(&self) -> PixelRect {
@@ -190,6 +259,7 @@ impl Screen {
         let dropped = self.shown.page_arrived(revision, extent, pieces)?;
         for piece in &dropped {
             self.terrain.remove(*piece);
+            self.waters.remove(piece);
         }
         let area = self.map_area();
         // Only the first page fits the camera. After it the camera is in metres
@@ -225,6 +295,14 @@ impl Screen {
         let counts = self.shown.chunk_arrived(piece);
         if counts {
             self.terrain.insert(piece, land);
+            match &land.water {
+                Some(field) => {
+                    self.waters.insert(piece, field.wet_bounds());
+                }
+                None => {
+                    self.waters.remove(&piece);
+                }
+            }
             self.sync_relief();
         }
         counts
@@ -269,7 +347,8 @@ impl Screen {
     }
 
     /// Shows exactly this: the camera looks at a point of the ground with
-    /// `metres_across` metres across the map area there, from this angle.
+    /// `metres_across` metres across the map area there, from this angle. Nothing happens, and
+    /// it says so, before a page has arrived: there is no ground to look at yet.
     pub fn look_at(
         &mut self,
         east: f64,
@@ -277,18 +356,39 @@ impl Screen {
         metres_across: f64,
         tilt_degrees: f64,
         turn_degrees: f64,
-    ) {
-        if let Some(extent) = self.shown.extent() {
-            self.camera = Some(Camera::centred(
-                extent,
-                self.map_area(),
-                (east, north),
-                metres_across,
-                tilt_degrees,
-                turn_degrees,
-            ));
-            self.sync_relief();
-        }
+    ) -> bool {
+        let Some(extent) = self.shown.extent() else {
+            return false;
+        };
+        self.camera = Some(Camera::centred(
+            extent,
+            self.map_area(),
+            (east, north),
+            metres_across,
+            tilt_degrees,
+            turn_degrees,
+        ));
+        self.sync_relief();
+        true
+    }
+
+    /// The camera as the tools say it.
+    pub fn camera_view(&self) -> Option<crate::camera::CameraView> {
+        self.camera.as_ref().map(Camera::view)
+    }
+
+    /// The camera itself, to put back after a picture from another one.
+    pub fn camera(&self) -> Option<Camera> {
+        self.camera
+    }
+
+    pub fn restore_camera(&mut self, camera: Option<Camera>) {
+        self.camera = camera;
+    }
+
+    /// The window's size in pixels and its scale factor.
+    pub fn window(&self) -> (f64, f64, f64) {
+        (self.window_width, self.window_height, self.scale_factor)
     }
 
     /// The camera knows how high the ground rises, for what it sees of it.
@@ -378,8 +478,13 @@ impl Screen {
 
     /// What to do about the chunks' detail at this time.
     pub fn poll_detail(&mut self, now: Duration) -> Next {
+        let waters = &self.waters;
         match &self.camera {
-            Some(camera) => self.detail.poll(camera, &self.shown.chunks(), now),
+            Some(camera) => self
+                .detail
+                .poll(camera, &self.shown.chunks(), now, |piece| {
+                    waters.contains_key(&piece)
+                }),
             None => Next::Nothing,
         }
     }
@@ -395,8 +500,9 @@ impl Screen {
         piece: Piece,
         level: u32,
     ) -> Option<Vec<Piece>> {
+        let watery = self.waters.contains_key(&piece);
         (self.shown.revision() == Some(revision) && self.shown.has_chunk(piece))
-            .then(|| self.detail.arrived(piece, level))
+            .then(|| self.detail.arrived(piece, level, watery))
     }
 
     /// The memory the chunks' detail takes of the GPU's, in bytes.
@@ -447,6 +553,7 @@ impl Screen {
             spots,
             palette_size: self.palette_size,
             palette_width: self.palette_width(),
+            water: self.living.then_some((self.seconds, self.wind)),
         })
     }
 }
@@ -596,8 +703,8 @@ mod tests {
         arrive(&mut screen, 0);
         assert_eq!(
             screen.draws(&[], &[], &[], None).len(),
-            3,
-            "a frame has the camera and no chunk drawn yet"
+            4,
+            "a frame has the camera, the clock of the living water and no chunk drawn yet"
         );
         let key = Piece::new(0, -1);
         assert!(screen.chunk_arrived(key, &some_land()));
@@ -745,6 +852,39 @@ mod tests {
             assert!(screen.chunk_arrived(piece, &land));
         }
         screen
+    }
+
+    /// Where the start map's sea is, in the west: the piece with the most water in it is near it.
+    fn sea_in_the_west() -> (f64, f64) {
+        (110.0, -64.0)
+    }
+
+    #[test]
+    fn the_picture_moves_only_while_living_water_is_in_sight() {
+        let mut screen = screen_with_relief();
+        let (east, north) = sea_in_the_west();
+        screen.look_at(east, north, 60.0, 60.0, 0.0);
+        assert!(screen.animating(), "water in sight, the key on");
+        screen.water_toggled();
+        assert!(!screen.animating(), "the key off");
+        screen.water_toggled();
+        assert!(screen.animating());
+        // water only in pools (no wet bounds) or none at all: nothing moves that is worth a frame
+        screen.waters.values_mut().for_each(|wet| *wet = None);
+        assert!(!screen.animating(), "no water in sight");
+    }
+
+    #[test]
+    fn a_dropped_chunk_takes_its_water_with_it() {
+        let mut screen = screen_with_relief();
+        let held = screen.waters.len();
+        assert!(held > 0, "the start map has water");
+        let gone = *screen.waters.keys().next().unwrap();
+        let mut fewer: BTreeSet<Piece> = screen.waters.keys().copied().collect();
+        fewer.remove(&gone);
+        let extent = extent();
+        screen.page_arrived(1, extent, fewer, &[]);
+        assert_eq!(screen.waters.len(), held - 1);
     }
 
     #[test]

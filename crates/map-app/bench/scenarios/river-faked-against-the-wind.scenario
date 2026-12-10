@@ -1,0 +1,7 @@
+shows:  A faked straight river 60 m wide, 3 m deep, running east at 0.5 m/s, with a fresh breeze blowing against the flow (from the east)
+scene:  faked
+area:   -256,-128,256,128
+shape:  channel width=60 depth=3 speed=0.5 kind=lake
+camera: view=0,0,90 tilt=50 turn=0
+wind:   4,90
+times:  0, 8

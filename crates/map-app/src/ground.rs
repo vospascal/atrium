@@ -1,0 +1,72 @@
+//! The height of the ground of a chunk, a sample every metre, as the map's drawing code holds it.
+//! The generator's `Heights` read into it (`Ground::of`), and a scene made without the generator
+//! (`bench/faked.rs`) writes its own: both reach the mesh, the pointer and the trees the same way.
+
+use atrium_tiles::Heights;
+
+/// Metres above the water of each sample of a chunk's ground, row by row from the north side,
+/// with the generator's grid (`Heights::ACROSS` a side): NaN where there is no height.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ground {
+    samples: Vec<f32>,
+}
+
+impl Ground {
+    /// The generator's heights, as they are.
+    pub fn of(heights: &Heights) -> Ground {
+        Ground::from_fn(|column, row| heights.at(column, row).unwrap_or(f32::NAN))
+    }
+
+    /// A ground whose sample at (`column`, `row`) is `height(column, row)`: a height of NaN is no height.
+    pub fn from_fn(height: impl Fn(usize, usize) -> f32) -> Ground {
+        let mut samples = Vec::with_capacity(Heights::ACROSS * Heights::ACROSS);
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                samples.push(height(column, row));
+            }
+        }
+        Ground { samples }
+    }
+
+    /// The height at the sample `column` from the west side and `row` from the north side, in
+    /// metres, or `None` where there is none.
+    pub fn at(&self, column: usize, row: usize) -> Option<f32> {
+        if column >= Heights::ACROSS || row >= Heights::ACROSS {
+            return None;
+        }
+        let height = self.samples[row * Heights::ACROSS + column];
+        (!height.is_nan()).then_some(height)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_generators_heights_read_into_a_ground_sample_for_sample() {
+        let pieces = crate::fixtures::started_pieces();
+        let (piece, _) = pieces.fingerprints().next().expect("a piece");
+        let heights = pieces.heights(piece).expect("it has heights");
+        let ground = Ground::of(heights);
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                assert_eq!(ground.at(column, row), heights.at(column, row));
+            }
+        }
+        assert_eq!(ground.at(Heights::ACROSS, 0), None);
+    }
+
+    #[test]
+    fn a_ground_made_from_a_function_has_it_and_nan_is_no_height() {
+        let ground = Ground::from_fn(|column, row| {
+            if column == 3 {
+                f32::NAN
+            } else {
+                (column + 10 * row) as f32
+            }
+        });
+        assert_eq!(ground.at(2, 5), Some(52.0));
+        assert_eq!(ground.at(3, 5), None);
+    }
+}

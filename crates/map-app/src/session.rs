@@ -101,6 +101,15 @@ impl Session {
         self.note = None;
     }
 
+    pub fn map(&self) -> &TileMap {
+        &self.map
+    }
+
+    /// What the title says after the choice and the code, if anything: the last thing the session said.
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
     pub fn map_text(&self) -> String {
         self.map.to_string()
     }

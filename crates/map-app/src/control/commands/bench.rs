@@ -1,0 +1,158 @@
+//! `bench`: the shader bench's scenarios, drawn in this process. Approving is not here: it is a
+//! deliberate command-line act with a reason (`atrium-map --bench-approve`).
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::screenshot::SIDE_LIMITS;
+use super::{read, rounded, ToolError};
+use crate::bench::{
+    approved, approved_directory, repository_directory, scenario, scenarios_directory, sheet, show,
+};
+use crate::control::roots::Roots;
+use crate::wind::Wind;
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    List,
+    Draw,
+    Check,
+    Sheet,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Arguments {
+    action: Action,
+    scenario: Option<String>,
+    scenarios: Option<Vec<String>>,
+    time: Option<f32>,
+    width: Option<u32>,
+    height: Option<u32>,
+    wind_speed: Option<f64>,
+    wind_from: Option<f64>,
+}
+
+/// The scenarios named, or all of them.
+fn chosen(names: &[String]) -> Result<Vec<scenario::Scenario>, ToolError> {
+    let all = scenario::load_all(&scenarios_directory())?;
+    if names.is_empty() {
+        return Ok(all);
+    }
+    names
+        .iter()
+        .map(|name| {
+            all.iter()
+                .find(|scenario| &scenario.name == name)
+                .cloned()
+                .ok_or_else(|| {
+                    let known: Vec<&str> =
+                        all.iter().map(|scenario| scenario.name.as_str()).collect();
+                    ToolError::failed(format!(
+                        "no scenario `{name}`; there are {}",
+                        known.join(", ")
+                    ))
+                })
+        })
+        .collect()
+}
+
+pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
+    let arguments: Arguments = read(arguments)?;
+    match arguments.action {
+        Action::List => {
+            let scenarios = chosen(&[])?;
+            Ok(json!({"scenarios": scenarios.iter().map(|scenario| json!({
+                "name": scenario.name,
+                "shows": scenario.shows,
+                "times": scenario.times,
+                "wind": {"speed": scenario.wind.speed(), "from": scenario.wind.bearing_degrees()},
+                "sketch": scenario.sketch.as_ref().map(|sketch| sketch.path.display().to_string()),
+            })).collect::<Vec<_>>()}))
+        }
+        Action::Draw => {
+            let name = arguments
+                .scenario
+                .clone()
+                .ok_or_else(|| ToolError::InvalidParams("`draw` needs `scenario`".into()))?;
+            let scenario = chosen(&[name])?.remove(0);
+            let size = (
+                arguments.width.unwrap_or(approved::SIZE.0),
+                arguments.height.unwrap_or(approved::SIZE.1),
+            );
+            for side in [size.0, size.1] {
+                if !(SIDE_LIMITS.0..=SIDE_LIMITS.1).contains(&side) {
+                    return Err(ToolError::InvalidParams(format!(
+                        "a side of a picture is from {} to {} pixels, not {side}",
+                        SIDE_LIMITS.0, SIDE_LIMITS.1
+                    )));
+                }
+            }
+            let wind = match (arguments.wind_speed, arguments.wind_from) {
+                (None, None) => scenario.wind,
+                (speed, from) => Wind::new(
+                    speed.unwrap_or_else(|| scenario.wind.speed()),
+                    from.unwrap_or_else(|| scenario.wind.bearing_degrees()),
+                )
+                .map_err(ToolError::InvalidParams)?,
+            };
+            let seconds = arguments.time.unwrap_or(scenario.times[0]);
+            let path = roots.named_file("bench", &scenario.name, "png")?;
+            let mut show = show::Show::headless(size.0, size.1)?;
+            show.load(&scenario)?;
+            show.picture(seconds, wind)?.write_png(&path)?;
+            Ok(json!({
+                "path": path, "scenario": scenario.name, "time": seconds,
+                "wind": {"speed": wind.speed(), "from": wind.bearing_degrees()},
+                "width": size.0, "height": size.1,
+            }))
+        }
+        Action::Check => {
+            let scenarios = chosen(arguments.scenarios.as_deref().unwrap_or(&[]))?;
+            let mut show = show::Show::headless(approved::SIZE.0, approved::SIZE.1)?;
+            let mut pictures = Vec::new();
+            for scenario in &scenarios {
+                for judged in approved::judge(&mut show, scenario, &approved_directory())? {
+                    let (verdict, off, worst) = match judged.comparison {
+                        Some(comparison) if comparison.passes() => {
+                            ("same", Some(comparison.off), Some(comparison.worst))
+                        }
+                        Some(comparison) => {
+                            ("differs", Some(comparison.off), Some(comparison.worst))
+                        }
+                        None => ("no approved picture", None, None),
+                    };
+                    pictures.push(json!({
+                        "picture": judged.name, "scenario": scenario.name, "time": judged.seconds,
+                        "verdict": verdict, "pixels_off": off, "worst_channel": worst,
+                        "off_share": judged.comparison.map(|comparison| rounded(comparison.share * 100.0)),
+                    }));
+                }
+            }
+            let failed = pictures
+                .iter()
+                .filter(|picture| picture["verdict"] != "same")
+                .count();
+            Ok(
+                json!({"checked": pictures.len(), "failed": failed, "pictures": pictures,
+                "note": "nothing is written; approve a picture with `atrium-map --bench-approve <name> --reason \"why\"`"}),
+            )
+        }
+        Action::Sheet => {
+            let scenarios = chosen(arguments.scenarios.as_deref().unwrap_or(&[]))?;
+            let output = roots.named_file("bench", "sheet", "png")?;
+            let mut show = show::Show::headless(sheet::PICTURE_SIZE.0, sheet::PICTURE_SIZE.1)?;
+            let (written, entries) =
+                sheet::draw(&mut show, &scenarios, &output, &repository_directory())?;
+            Ok(json!({
+                "files": written,
+                "timings": entries.iter().map(|entry| json!({
+                    "scenario": entry.scenario.name,
+                    "first_frame_ms": rounded(entry.timing.first_frame.as_secs_f64() * 1000.0),
+                    "next_frame_ms": rounded(entry.timing.next_frame.as_secs_f64() * 1000.0),
+                })).collect::<Vec<_>>(),
+            }))
+        }
+    }
+}

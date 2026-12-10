@@ -8,15 +8,24 @@ use atrium_tiles::{Place, Start, TileKind};
 use crate::camera;
 use crate::palette::Choice;
 use crate::parallel;
+use crate::requests::{pair, MapSource, Paint, PictureRequest, ViewRequest};
+use crate::wind::Wind;
 
 const USAGE: &str = "\
 usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--file <path.map>]
-                   [--timings] [--threads <n>]
+                   [--timings] [--threads <n>] [--no-water]
+                   [--control <port|0>] [--read-root <dir>] [--write-root <dir>]
+       atrium-map mcp [--connect [<port>]] [--start ... | --blank ...] [--seed <n>] [--file <path>]
+                   [--read-root <dir>] [--write-root <dir>]       the tools over MCP on standard input and output
+       atrium-map call <tool> '<json>' [--connect [<port>]] [map and root options as mcp]
+                                                                 one tool from a shell, the result as JSON
+       atrium-map --bench... (the shader bench: atrium-map --bench-help)
        atrium-map --picture <out.png> [--size <width>x<height>] [--scale <factor>]
                   [--view <east>,<north>,<metres across>] [--tilt <degrees>] [--turn <degrees>]
                   [--pointer <east>,<north>]
                   [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
-                  [--unrefreshed | --patched] [--seams] [--start ...] [--seed ...] [--file ...] [--timings]
+                  [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
+                  [--file ...] [--timings] [--no-water]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
   --blank      begin from one tile of a kind (default pasture) at row 0, column 0, laid out with
@@ -25,6 +34,18 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
   --file       a map to read if the file exists, and where Cmd+S saves
   --timings    print how long each part of a refresh and of a detail drawing took
   --threads    how many threads draw chunks side by side (default: the cores but one)
+  --wind       the wind of the world, <speed in m/s at 10 m>,<degrees it comes from>, as 8,225 (default
+               4,225: a light breeze from the south west). The sea, the swell and the ripples of every
+               water are made from it. In the window the + and - keys step its speed along the Beaufort
+               scale and the , and . keys turn it 22.5 degrees; the title says it.
+  --control    open the control channel on 127.0.0.1:<port> (0 picks a free port, printed and written to
+               <write root>/control-port), off unless given: the tools (view, screenshot, probe, pointer,
+               world, map, paint, undo) driven from outside while the window is open; see `atrium-map mcp`
+  --read-root, --write-root   the only folders the tools may read and write (default: the repository,
+               and target/map-app/mcp under it)
+  --no-water   start with the drawing's own water, without the living water painted over it (the
+               W key turns it on and off; it moves for as long as some is in sight)
+  --time       with --picture: the living water's time in seconds (default 0)
   --picture    draw one frame offscreen to a PNG instead of opening a window
   --size       the picture's size in pixels, the palette included (default 1440x900)
   --scale      the screen's scale factor the picture is drawn for (default 1)
@@ -55,47 +76,20 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   wheel         zooms about the point looked at; pinch on a trackpad too
   trackpad      two fingers move along the ground; with Option they turn and tilt; rotating turns
   T             top view and 50 degrees, looking at the same point
+  W             the living water on and off
+  P             a snapshot: a picture of the window, its camera, wind and time, written under the write
+                root, and the command that draws it again printed
   Cmd+Z, Cmd+Shift+Z, Cmd+S  undo, redo, save (with --file)";
 
 const DEFAULT_START: (usize, usize) = (30, 26);
 
-#[derive(Debug, PartialEq)]
-pub struct MapSource {
-    pub start: Start,
-    pub seed: u64,
-    pub file: Option<PathBuf>,
-    /// Begin from one tile of this kind instead of the start map.
-    pub blank: Option<TileKind>,
-}
-
-#[derive(Debug, PartialEq)]
-pub struct ViewRequest {
-    pub east: f64,
-    pub north: f64,
-    pub metres_across: f64,
-}
-
-#[derive(Debug, PartialEq)]
-pub struct Paint {
-    pub place: Place,
-    pub choice: Choice,
-}
-
-#[derive(Debug, PartialEq)]
-pub struct PictureRequest {
-    pub output: PathBuf,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub view: Option<ViewRequest>,
-    pub tilt: Option<f64>,
-    pub turn: Option<f64>,
-    pub pointer: Option<(f64, f64)>,
-    pub paints: Vec<Paint>,
-    pub choice: Choice,
-    pub unrefreshed: bool,
-    pub patched: bool,
-    pub seams: bool,
+/// The control channel and the folders the tools are held to, which the window takes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ControlOptions {
+    /// `--control`: the port to listen on (0 for any free one); none leaves the channel off.
+    pub port: Option<u16>,
+    pub read_root: Option<PathBuf>,
+    pub write_root: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -104,17 +98,30 @@ pub enum Command {
         source: MapSource,
         timings: bool,
         threads: usize,
+        living_water: bool,
+        wind: Wind,
+        control: ControlOptions,
     },
+    /// `mcp` and `call`: the tools of `control/`.
+    Remote(crate::control::command::Remote),
     Picture {
         source: MapSource,
         picture: PictureRequest,
         timings: bool,
         threads: usize,
     },
+    /// The shader bench (`bench/`).
+    Bench(crate::bench::command::Command),
 }
 
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut arguments = arguments.into_iter().peekable();
+    if crate::bench::command::is_bench(arguments.peek().map(String::as_str)) {
+        return crate::bench::command::parse(arguments).map(Command::Bench);
+    }
+    if crate::control::command::is_remote(arguments.peek().map(String::as_str)) {
+        return crate::control::command::parse(arguments).map(Command::Remote);
+    }
     let mut start = DEFAULT_START;
     let mut seed = 1;
     let mut file = None;
@@ -133,8 +140,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut unrefreshed = false;
     let mut patched = false;
     let mut seams = false;
+    let mut seconds = 0.0;
+    let mut living_water = true;
+    let mut wind = Wind::default();
     let mut threads = parallel::default_threads();
     let mut picture_option_seen = None;
+    let mut control = ControlOptions::default();
+    let mut window_option_seen = None;
 
     while let Some(argument) = arguments.next() {
         let mut value = |name: &str| {
@@ -250,6 +262,32 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 picture_option_seen = Some("--seams");
                 seams = true;
             }
+            "--control" => {
+                window_option_seen = Some("--control");
+                let text = value("--control")?;
+                control.port = Some(text.parse::<u16>().map_err(|_| {
+                    format!("--control wants a port from 0 to 65535 (0 for any), not `{text}`")
+                })?);
+            }
+            "--read-root" => {
+                window_option_seen = Some("--read-root");
+                control.read_root = Some(PathBuf::from(value("--read-root")?));
+            }
+            "--write-root" => {
+                window_option_seen = Some("--write-root");
+                control.write_root = Some(PathBuf::from(value("--write-root")?));
+            }
+            "--no-water" => living_water = false,
+            "--wind" => wind = Wind::parse(&value("--wind")?)?,
+            "--time" => {
+                picture_option_seen = Some("--time");
+                let text = value("--time")?;
+                seconds = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+                    .ok_or_else(|| format!("--time wants seconds from 0, not `{text}`"))?;
+            }
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument `{other}`\n\n{USAGE}")),
         }
@@ -262,6 +300,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     }
     let source = MapSource {
         start: Start::new(start.0, start.1).map_err(|why| why.to_string())?,
+        start_size: start,
         seed,
         file,
         blank,
@@ -269,6 +308,11 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     if unrefreshed && patched {
         return Err(format!(
             "--unrefreshed and --patched exclude each other\n\n{USAGE}"
+        ));
+    }
+    if let (Some(_), Some(option)) = (&output, window_option_seen) {
+        return Err(format!(
+            "{option} goes with the window, not with --picture\n\n{USAGE}"
         ));
     }
     match output {
@@ -288,6 +332,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 unrefreshed,
                 patched,
                 seams,
+                seconds,
+                living_water,
+                wind,
             },
             timings,
             threads,
@@ -298,20 +345,12 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 source,
                 timings,
                 threads,
+                living_water,
+                wind,
+                control,
             }),
         },
     }
-}
-
-fn pair<T: std::str::FromStr>(
-    text: &str,
-    separator: char,
-    option: &str,
-    shape: &str,
-) -> Result<(T, T), String> {
-    text.split_once(separator)
-        .and_then(|(first, second)| Some((first.trim().parse().ok()?, second.trim().parse().ok()?)))
-        .ok_or_else(|| format!("{option} wants {shape}, not `{text}`"))
 }
 
 fn view_request(text: &str) -> Result<ViewRequest, String> {
@@ -353,15 +392,68 @@ mod tests {
     }
 
     #[test]
+    fn the_water_lives_unless_asked_not_to_and_the_time_is_for_pictures() {
+        let Ok(Command::Window { living_water, .. }) = parse_words(&["--no-water"]) else {
+            panic!("a window");
+        };
+        assert!(!living_water);
+        let Ok(Command::Picture { picture, .. }) =
+            parse_words(&["--picture", "a.png", "--time", "1.5"])
+        else {
+            panic!("a picture");
+        };
+        assert_eq!((picture.seconds, picture.living_water), (1.5, true));
+        let Ok(Command::Picture { picture, .. }) =
+            parse_words(&["--picture", "a.png", "--no-water"])
+        else {
+            panic!("a picture");
+        };
+        assert!(!picture.living_water);
+        assert!(
+            parse_words(&["--time", "1"]).is_err(),
+            "--time is for pictures"
+        );
+        assert!(parse_words(&["--picture", "a.png", "--time", "-1"]).is_err());
+        assert!(parse_words(&["--picture", "a.png", "--time", "soon"]).is_err());
+    }
+
+    #[test]
+    fn the_wind_is_set_for_the_window_and_for_a_picture_and_checked() {
+        let Ok(Command::Window { wind, .. }) = parse_words(&["--wind", "8,270"]) else {
+            panic!("a window");
+        };
+        assert_eq!((wind.speed(), wind.bearing_degrees()), (8.0, 270.0));
+        let Ok(Command::Picture { picture, .. }) =
+            parse_words(&["--picture", "a.png", "--wind", "12,90"])
+        else {
+            panic!("a picture");
+        };
+        assert_eq!(picture.wind, Wind::new(12.0, 90.0).unwrap());
+        assert!(parse_words(&["--wind"]).is_err());
+        assert!(parse_words(&["--wind", "windy"]).is_err());
+        assert!(parse_words(&["--wind", "99,0"]).is_err());
+    }
+
+    #[test]
     fn no_arguments_open_the_window_on_the_default_start() {
         let Ok(Command::Window {
             source,
             timings,
             threads,
+            living_water,
+            wind,
+            control,
         }) = parse_words(&[])
         else {
             panic!("a window");
         };
+        assert!(living_water, "the water lives unless it is asked not to");
+        assert_eq!(wind, Wind::default());
+        assert_eq!(
+            control,
+            ControlOptions::default(),
+            "the control channel is off unless asked for"
+        );
         assert_eq!(source.start, Start::new(30, 26).unwrap());
         assert_eq!((source.seed, source.file, timings), (1, None, false));
         assert_eq!(threads, parallel::default_threads());

@@ -1,0 +1,212 @@
+//! The shader of the map with the living water in it. The physics of the water is in `waves.rs`
+//! as numbers; the shader is text. This puts the numbers into the text, in front of the
+//! water's own shader (`water.wgsl`), so that there is one place for each of them and a wave
+//! on the screen is as long and as fast as the tests of `waves.rs` say.
+
+use std::fmt::Write;
+
+use crate::chunks::INNER_UV;
+use crate::waves;
+use crate::wind::Wind;
+use atrium_tiles::Heights;
+
+/// How many intervals the tables of the swell have, which are evenly spaced in the square root of the depth.
+pub const TABLE_STEPS: usize = 64;
+
+/// How many intervals the table of ripples has, which are evenly spaced in the logarithm of the fetch.
+pub const RIPPLE_STEPS: usize = 16;
+
+/// A number as a WGSL float: always with a point or an exponent, or it would be an integer.
+fn float(value: f64) -> String {
+    let text = format!("{:?}", value as f32);
+    if text.contains(['.', 'e']) {
+        text
+    } else {
+        format!("{text}.0")
+    }
+}
+
+/// The constants the water's shader reads, as WGSL: the ones that are the same for every wind.
+pub fn constants() -> String {
+    let mut text = String::new();
+    let mut constant = |name: &str, value: f64| {
+        let _ = writeln!(text, "const {name}: f32 = {};", float(value));
+    };
+    // the tint's deepest depth (the generator's sea floor) and the deepest depth of the wave tables
+    constant("SEA_FLOOR", waves::SEA_FLOOR_METRES);
+    constant("TABLE_DEPTH", waves::TABLE_DEPTH_METRES);
+    constant("WAVES_IN_A_STORM", waves::WAVES_IN_A_STORM);
+    // how far into each water the mouth's blend of the two reaches (the sea share's width is twice this)
+    constant("MOUTH_BLEND", crate::water_field::MOUTH_BLEND_METRES as f64);
+    // the steepest beach the app makes: the generator's
+    constant("STEEPEST_BEACH", waves::BED_SLOPE);
+    constant("BREAKER_INDEX", waves::BREAKER_INDEX);
+    constant("FOAM_LIFETIME", waves::FOAM_LIFETIME_SECONDS);
+    constant("RIPPLE_REACH", waves::RIPPLE_REACH_METRES);
+    constant("ONSET", waves::ONSET_METRES_PER_SECOND);
+    // how far the water of the field reaches past the generator's own shore: its fill and half a texel
+    constant("FIELD_MARGIN", crate::water_field::FILL_METRES as f64 + 0.5);
+    constant(
+        "FLOW_FOLLOWED_AT",
+        waves::FLOW_FOLLOWED_AT_METRES_PER_SECOND,
+    );
+    // where the chunk's picture has the chunk and where its field has its first sample
+    constant("INNER_MIN", f64::from(INNER_UV[0]));
+    constant("INNER_SPAN", f64::from(INNER_UV[2] - INNER_UV[0]));
+    let _ = writeln!(text, "const TABLE_STEPS: i32 = {TABLE_STEPS};");
+    let _ = writeln!(text, "const RIPPLE_STEPS: i32 = {RIPPLE_STEPS};");
+    let _ = writeln!(text, "const DATA_ACROSS: i32 = {};", Heights::ACROSS);
+    let _ = writeln!(text, "const DATA_CELLS: i32 = {};", Heights::ACROSS - 1);
+    text
+}
+
+/// How many `vec4`s of numbers the shader reads of the wind: the wind itself, the sea it
+/// raises, and the four tables (each `TABLE_STEPS + 1` numbers, so 17 `vec4`s with a spare slot).
+pub const WORLD_VECS: usize = 2 + 4 * TABLE_VECS;
+
+/// The `vec4`s a table of 65 numbers takes.
+const TABLE_VECS: usize = (TABLE_STEPS + 1).div_ceil(4);
+
+/// Everything the shader knows of the wind, as the numbers of a uniform buffer (`WaterWorld` in
+/// `water.wgsl`), made from the physics of `waves.rs`. A change of wind is a new one of these
+/// written over the old: no pipeline and no texture changes with it.
+///
+/// - `wind`: its speed, the direction it goes in (east, north), and the speed of the surface
+///   current it drives;
+/// - `sea`: the height and period of the sea the wind raises on the coast's fetch for its
+///   direction, the length of a stretch of its crests that break together, and the fetch;
+/// - the travel time of that wave to the shore up a beach of slope 1, its wavelength and its
+///   shoaling coefficient at the depths of the tables (to `TABLE_DEPTH_METRES`), and the ripples at the fetches of the ripple table (height,
+///   wavelength, group speed, cover).
+pub fn world(wind: Wind) -> Vec<[f32; 4]> {
+    let speed = wind.speed();
+    let [east, north] = wind.towards();
+    let fetch = waves::sea_fetch(wind.bearing_degrees());
+    let sea = waves::sea_state(speed, fetch);
+    let mut words = Vec::with_capacity(WORLD_VECS);
+    words.push([
+        speed as f32,
+        east as f32,
+        north as f32,
+        (speed * waves::WIND_CURRENT_FRACTION) as f32,
+    ]);
+    words.push([
+        sea.height as f32,
+        sea.period as f32,
+        waves::crest_stretch(sea.period) as f32,
+        fetch as f32,
+    ]);
+    let mut table = |values: &[f64]| {
+        for chunk in values.chunks(4) {
+            let mut word = [0.0f32; 4];
+            for (slot, value) in word.iter_mut().zip(chunk) {
+                *slot = *value as f32;
+            }
+            words.push(word);
+        }
+    };
+    table(&waves::travel_time_table(TABLE_STEPS, sea.period));
+    table(&waves::wavelength_table(TABLE_STEPS, sea.period));
+    table(&waves::shoaling_table(TABLE_STEPS, sea.period));
+    for ripples in waves::ripple_table(speed, RIPPLE_STEPS) {
+        words.push([
+            ripples.height as f32,
+            ripples.wavelength as f32,
+            ripples.group_speed as f32,
+            ripples.cover as f32,
+        ]);
+    }
+    debug_assert_eq!(words.len(), WORLD_VECS);
+    words
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_written_as_floats_whatever_they_are() {
+        assert_eq!(float(5.0), "5.0");
+        assert_eq!(float(0.0766), "0.0766");
+        assert_eq!(float(-1.0), "-1.0");
+        assert_eq!(float(0.0), "0.0");
+        assert!(float(1.0e-7).contains('e'));
+    }
+
+    #[test]
+    fn the_shaders_constants_are_the_physics_numbers() {
+        let text = constants();
+        assert!(text.contains("const SEA_FLOOR: f32 = 2.5;"));
+        assert!(text.contains("const BREAKER_INDEX: f32 = 0.78;"));
+        assert!(text.contains(&format!(
+            "const RIPPLE_REACH: f32 = {};",
+            float(waves::RIPPLE_REACH_METRES)
+        )));
+        assert!(text.contains("const TABLE_STEPS: i32 = 64;"));
+        assert!(text.contains("const RIPPLE_STEPS: i32 = 16;"));
+        // nothing about the wind is written into the text: it is a uniform
+        for name in ["WIND", "SWELL", "MARK_DRIFT", "PERIOD"] {
+            assert!(!text.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_world_is_the_wind_the_sea_and_four_tables_of_one_size_whatever_the_wind() {
+        for wind in [
+            Wind::default(),
+            Wind::new(0.0, 0.0).unwrap(),
+            Wind::new(17.0, 90.0).unwrap(),
+            Wind::new(30.0, 270.0).unwrap(),
+        ] {
+            let words = world(wind);
+            assert_eq!(words.len(), WORLD_VECS);
+            assert!(
+                words.iter().flatten().all(|number| number.is_finite()),
+                "{wind}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_worlds_numbers_are_the_physics_of_the_wind() {
+        let wind = Wind::new(8.0, 225.0).unwrap();
+        let words = world(wind);
+        // speed, direction, the surface current
+        assert_eq!(words[0][0], 8.0);
+        assert!((words[0][1] - 0.5f32.sqrt()).abs() < 1e-6);
+        assert!((words[0][3] - 0.24).abs() < 1e-6);
+        // the sea of the south west's fetch
+        let sea = waves::sea_state(8.0, waves::sea_fetch(225.0));
+        assert_eq!(words[1][0], sea.height as f32);
+        assert_eq!(words[1][1], sea.period as f32);
+        assert_eq!(words[1][3], 150_000.0);
+        assert_eq!(words[1][2], waves::crest_stretch(sea.period) as f32);
+        // the travel time table starts at the shore with none and ends at the tables' deepest depth
+        assert_eq!(words[2][0], 0.0);
+        let last = TABLE_STEPS;
+        assert_eq!(
+            words[2 + last / 4][last % 4],
+            waves::travel_time_per_slope(waves::TABLE_DEPTH_METRES, sea.period) as f32
+        );
+        // the ripple table's first entry is a metre's fetch and its last the reach's
+        let ripples = 2 + 3 * TABLE_VECS;
+        assert_eq!(words[ripples][3], waves::ripples(8.0, 1.0).cover as f32);
+        assert_eq!(
+            words[ripples + RIPPLE_STEPS][1],
+            waves::ripples(8.0, waves::RIPPLE_REACH_METRES).wavelength as f32
+        );
+    }
+
+    #[test]
+    fn a_change_of_wind_changes_numbers_and_nothing_that_is_a_shape() {
+        let calm = world(Wind::new(0.0, 225.0).unwrap());
+        let gale = world(Wind::new(17.0, 225.0).unwrap());
+        assert_ne!(calm, gale);
+        assert_eq!(calm.len(), gale.len());
+        // no wind, no waves
+        assert_eq!(calm[1][0], 0.0);
+        assert!(gale[1][0] > 1.0);
+        // and glassy: no ripple covers the water
+        assert!(calm[2 + 3 * TABLE_VECS..].iter().all(|word| word[3] == 0.0));
+    }
+}

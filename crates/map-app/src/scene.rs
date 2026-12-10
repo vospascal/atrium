@@ -14,6 +14,7 @@ use crate::rim::Side;
 use crate::sight::Sight;
 use crate::terrain::{Terrain, WorldVertex};
 use crate::walls;
+use crate::wind::Wind;
 use atrium_tiles::Piece;
 
 /// The colour of the window and of a place with no tile.
@@ -80,6 +81,10 @@ pub struct Corner {
 pub enum Draw {
     /// The camera the world things that follow are seen from.
     View(Camera),
+    /// The living water that follows, at `seconds` of its clock, under the world's `wind`: the
+    /// ground that follows has the water of its chunk painted over it. Without it the ground is the
+    /// drawing's alone.
+    Water { seconds: f32, wind: Wind },
     /// A picture stretched over a rectangle of the window.
     Quad { slot: Slot, rect: PixelRect },
     /// A picture on a convex polygon of the paper, given by its corners in
@@ -135,12 +140,18 @@ pub struct Frame<'a> {
     pub palette_size: Option<(f64, f64)>,
     /// How wide the strip is in physical pixels.
     pub palette_width: f64,
+    /// The time of the living water in seconds and the wind it is under, or `None` for the
+    /// drawing's water.
+    pub water: Option<(f32, Wind)>,
 }
 
 pub fn draw_list(frame: &Frame) -> Vec<Draw> {
     let mut draws = Vec::new();
     if let Some(camera) = frame.camera {
         draws.push(Draw::View(*camera));
+        if let Some((seconds, wind)) = frame.water {
+            draws.push(Draw::Water { seconds, wind });
+        }
         if let Some(page) = frame.single_piece {
             draws.extend(ground(
                 camera,
@@ -394,6 +405,7 @@ mod tests {
             spots,
             palette_size: Some((440.0, 700.0)),
             palette_width: 440.0,
+            water: None,
         }
     }
 
@@ -408,6 +420,7 @@ mod tests {
         Overlay,
         Shadows,
         Trees,
+        Water,
     }
 
     fn things(draws: &[Draw]) -> Vec<Thing> {
@@ -415,6 +428,7 @@ mod tests {
             .iter()
             .map(|draw| match draw {
                 Draw::View(_) => Thing::View,
+                Draw::Water { .. } => Thing::Water,
                 Draw::Quad { slot, .. } | Draw::Ground { slot, .. } => Thing::Picture(*slot),
                 Draw::Mesh { .. } => Thing::Chunk,
                 Draw::Triangles(_) => Thing::Flat,
@@ -448,6 +462,23 @@ mod tests {
     fn before_the_first_page_there_is_only_the_palette() {
         let draws = draw_list(&frame(None, &[], &[]));
         assert_eq!(things(&draws), [Thing::Flat, Thing::Picture(Slot::Palette)]);
+    }
+
+    #[test]
+    fn the_clock_and_the_wind_come_right_after_the_camera_and_only_when_the_water_lives() {
+        let camera = camera(50.0, 0.0);
+        let mut with = frame(Some(&camera), &[], &[]);
+        let wind = Wind::new(8.0, 90.0).unwrap();
+        with.water = Some((2.5, wind));
+        let draws = draw_list(&with);
+        assert_eq!(draws[0], Draw::View(camera));
+        assert_eq!(draws[1], Draw::Water { seconds: 2.5, wind });
+        let without = draw_list(&frame(Some(&camera), &[], &[]));
+        assert!(!without
+            .iter()
+            .any(|draw| matches!(draw, Draw::Water { .. })));
+        // the rest is the same, so that a key press changes only how the ground is painted
+        assert_eq!(&draws[2..], &without[1..]);
     }
 
     #[test]

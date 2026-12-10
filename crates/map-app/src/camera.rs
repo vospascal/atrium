@@ -72,6 +72,17 @@ pub struct Projected {
     pub depth: f64,
 }
 
+/// A camera in the terms the command line and the tools say it: the ground point looked at, the metres
+/// of ground across the map area there, and the angles in degrees (`--view`, `--tilt`, `--turn`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraView {
+    pub east: f64,
+    pub north: f64,
+    pub metres_across: f64,
+    pub tilt_degrees: f64,
+    pub turn_degrees: f64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     page: MetreRect,
@@ -187,6 +198,17 @@ impl Camera {
         };
         camera.keep_inside_limits();
         camera
+    }
+
+    /// What the camera looks at and from where, as `Camera::centred` takes it.
+    pub fn view(&self) -> CameraView {
+        CameraView {
+            east: self.target.0,
+            north: self.target.1,
+            metres_across: self.area.width / self.pixels_per_metre,
+            tilt_degrees: self.tilt.to_degrees(),
+            turn_degrees: self.turn.to_degrees(),
+        }
     }
 
     #[cfg(test)]

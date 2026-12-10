@@ -4,7 +4,7 @@ use std::path::Path;
 
 use atrium_tiles::{Place, TileKind, TileMap};
 
-use crate::command_line::MapSource;
+use crate::requests::MapSource;
 
 /// The map in the file if there is one, otherwise the start map of the
 /// source's size and seed. A file that exists and does not read is an error
@@ -43,6 +43,7 @@ mod tests {
     fn source(file: Option<std::path::PathBuf>) -> MapSource {
         MapSource {
             start: Start::new(20, 16).unwrap(),
+            start_size: (20, 16),
             seed: 3,
             file,
             blank: None,

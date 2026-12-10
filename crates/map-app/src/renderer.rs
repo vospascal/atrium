@@ -8,10 +8,15 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::geometry::PixelRect;
 use crate::gpu::Gpu;
+use crate::ground::Ground;
 use crate::image::Image;
 use crate::scene::{Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
+use crate::shaders;
 use crate::terrain::{complete_indices, GroundMesh, WorldVertex};
 use crate::trees::{self, Stand, TreeInstance};
+use crate::water_field::WaterField;
+use crate::water_shader;
+use crate::wind::Wind;
 use atrium_tiles::{Heights, Piece};
 
 /// Colours are bytes in the sRGB encoding all the way to the screen, so the
@@ -56,6 +61,8 @@ struct ViewUniform {
     light: [f32; 4],
     /// The tones of a crown and the width of its line; see `trees.rs`.
     tones: [f32; 4],
+    /// For the living water: the time in seconds (`water.wgsl`).
+    water: [f32; 4],
 }
 
 /// A chunk's mesh on the GPU.
@@ -90,15 +97,50 @@ struct GpuImage {
     _texture: wgpu::Texture,
 }
 
+/// A picture of a chunk's water with what the shader reads it together with: the bind group has
+/// the picture and the chunk's field.
+struct GpuCover {
+    bind_group: wgpu::BindGroup,
+    /// Kept so the bind group's view stays valid.
+    _texture: wgpu::Texture,
+    bytes: u64,
+}
+
+/// A chunk's water on the GPU (`water.wgsl`): its field, and the picture of where it is painted,
+/// the chunk's own and, once there is one, the sharper one of its detail.
+struct GpuWater {
+    field: wgpu::TextureView,
+    _field_texture: wgpu::Texture,
+    base: GpuCover,
+    detail: Option<GpuCover>,
+}
+
 /// One run of vertices to draw with one pipeline.
 enum Run {
-    Picture { slot: Slot, vertices: Range<u32> },
-    Flat { vertices: Range<u32> },
-    Mesh { surface: Surface },
-    Solid { vertices: Range<u32> },
-    Overlay { vertices: Range<u32> },
-    Shadows { piece: Piece },
-    Trees { piece: Piece },
+    Picture {
+        slot: Slot,
+        vertices: Range<u32>,
+    },
+    Flat {
+        vertices: Range<u32>,
+    },
+    /// A chunk's ground; `living` when the water is to be painted over it where the chunk has any.
+    Mesh {
+        surface: Surface,
+        living: bool,
+    },
+    Solid {
+        vertices: Range<u32>,
+    },
+    Overlay {
+        vertices: Range<u32>,
+    },
+    Shadows {
+        piece: Piece,
+    },
+    Trees {
+        piece: Piece,
+    },
 }
 
 /// The most the GPU may read along the long way of a picture seen at a slant: the
@@ -118,6 +160,9 @@ pub struct Renderer {
     screen_flat_pipeline: wgpu::RenderPipeline,
     /// The chunks' meshes with their pictures.
     ground_pipeline: wgpu::RenderPipeline,
+    /// The same with the water of the chunk painted over the picture (`water.wgsl`).
+    ground_water_pipeline: wgpu::RenderPipeline,
+    ground_water_layout: wgpu::PipelineLayout,
     /// Opaque and see-through triangles in the world.
     solid_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
@@ -129,8 +174,16 @@ pub struct Renderer {
     trunk_shape: GpuShape,
     stands: HashMap<Piece, GpuStand>,
     picture_layout: wgpu::BindGroupLayout,
+    water_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// Reads a chunk's water field: smooth, and nothing past its sides.
+    field_sampler: wgpu::Sampler,
+    /// The water of each chunk that has any.
+    waters: HashMap<Piece, GpuWater>,
     view_buffer: wgpu::Buffer,
+    /// What the wind makes of the water (`water_shader::world`), and the wind it was made for.
+    water_world_buffer: wgpu::Buffer,
+    water_world_wind: Option<Wind>,
     view_group: wgpu::BindGroup,
     images: [Option<GpuImage>; 2],
     chunks: HashMap<Piece, GpuImage>,
@@ -169,12 +222,118 @@ enum Depth {
     Overlay,
 }
 
+/// What a render pipeline of the map is made of, apart from the shader's module and the
+/// target's format.
+struct Spec<'a> {
+    label: &'a str,
+    layout: &'a wgpu::PipelineLayout,
+    vertex_entry: &'a str,
+    buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
+    fragment_entry: &'a str,
+    blend: Option<wgpu::BlendState>,
+    write_mask: wgpu::ColorWrites,
+    depth: Depth,
+    alpha_to_coverage: bool,
+    cull_mode: Option<wgpu::Face>,
+}
+
+fn build_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    target_format: wgpu::TextureFormat,
+    spec: &Spec,
+) -> wgpu::RenderPipeline {
+    let (write, compare) = match spec.depth {
+        Depth::Ignored => (false, wgpu::CompareFunction::Always),
+        Depth::Solid => (true, wgpu::CompareFunction::Greater),
+        Depth::Overlay => (false, wgpu::CompareFunction::Greater),
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(spec.label),
+        layout: Some(spec.layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(spec.vertex_entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: spec.buffers,
+        },
+        primitive: wgpu::PrimitiveState {
+            cull_mode: spec.cull_mode,
+            ..wgpu::PrimitiveState::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(compare),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: SAMPLES,
+            alpha_to_coverage_enabled: spec.alpha_to_coverage,
+            ..wgpu::MultisampleState::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(spec.fragment_entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: target_format,
+                blend: spec.blend,
+                write_mask: spec.write_mask,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The vertices of the ground in the world: east, north and up, a picture point, a colour.
+const WORLD_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4];
+
+fn world_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<WorldGpuVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &WORLD_ATTRIBUTES,
+    }
+}
+
+/// The ground with the living water's shader: replaced as a whole when the shader's text is.
+fn build_water_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    target_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    build_pipeline(
+        device,
+        shader,
+        target_format,
+        &Spec {
+            label: "ground with water",
+            layout,
+            vertex_entry: "vertex_ground",
+            buffers: &[Some(world_vertex_layout())],
+            fragment_entry: "ground_water_main",
+            blend: None,
+            write_mask: wgpu::ColorWrites::COLOR,
+            depth: Depth::Solid,
+            alpha_to_coverage: true,
+            cull_mode: None,
+        },
+    )
+}
+
 impl Renderer {
     pub fn new(gpu: Gpu, target_format: wgpu::TextureFormat) -> Renderer {
         let device = &gpu.device;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("map shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                shaders::joined(&shaders::ShaderId::Water.shader().compiled_in()).into(),
+            ),
         });
         let picture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("picture"),
@@ -199,16 +358,66 @@ impl Renderer {
         });
         let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("view"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                // the wind's numbers, which only the water's shader reads
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let water_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("water"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
         let layout = |label: &str, groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -220,6 +429,14 @@ impl Renderer {
         let screen_picture_layout = layout("screen picture", &[Some(&picture_layout)]);
         let screen_flat_layout = layout("screen flat", &[]);
         let ground_layout = layout("ground", &[Some(&picture_layout), Some(&view_layout)]);
+        let ground_water_layout = layout(
+            "ground with water",
+            &[
+                Some(&picture_layout),
+                Some(&view_layout),
+                Some(&water_layout),
+            ],
+        );
         let world_flat_layout = layout("world flat", &[None, Some(&view_layout)]);
 
         let screen_attributes =
@@ -229,13 +446,7 @@ impl Renderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &screen_attributes,
         };
-        let world_attributes =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4];
-        let world_vertices = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<WorldGpuVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &world_attributes,
-        };
+        let world_vertices = world_vertex_layout();
         let pipeline = |label: &str,
                         layout: &wgpu::PipelineLayout,
                         vertex_entry: &str,
@@ -246,49 +457,23 @@ impl Renderer {
                         depth: Depth,
                         alpha_to_coverage: bool,
                         cull_mode: Option<wgpu::Face>| {
-            let (write, compare) = match depth {
-                Depth::Ignored => (false, wgpu::CompareFunction::Always),
-                Depth::Solid => (true, wgpu::CompareFunction::Greater),
-                Depth::Overlay => (false, wgpu::CompareFunction::Greater),
-            };
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(vertex_entry),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+            build_pipeline(
+                device,
+                &shader,
+                target_format,
+                &Spec {
+                    label,
+                    layout,
+                    vertex_entry,
                     buffers,
-                },
-                primitive: wgpu::PrimitiveState {
+                    fragment_entry,
+                    blend,
+                    write_mask,
+                    depth,
+                    alpha_to_coverage,
                     cull_mode,
-                    ..wgpu::PrimitiveState::default()
                 },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(write),
-                    depth_compare: Some(compare),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: SAMPLES,
-                    alpha_to_coverage_enabled: alpha_to_coverage,
-                    ..wgpu::MultisampleState::default()
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fragment_entry),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend,
-                        write_mask,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            )
         };
         let premultiplied = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let screen_picture_pipeline = pipeline(
@@ -329,6 +514,8 @@ impl Renderer {
             true,
             None,
         );
+        let ground_water_pipeline =
+            build_water_pipeline(device, &shader, &ground_water_layout, target_format);
         let solid_pipeline = pipeline(
             "world solid",
             &world_flat_layout,
@@ -441,19 +628,37 @@ impl Renderer {
             anisotropy_clamp: ANISOTROPY,
             ..wgpu::SamplerDescriptor::default()
         });
+        let field_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("water fields"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..wgpu::SamplerDescriptor::default()
+        });
         let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("view"),
             size: std::mem::size_of::<ViewUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let water_world_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("water world"),
+            size: (water_shader::WORLD_VECS * 16) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("view"),
             layout: &view_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: view_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: view_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: water_world_buffer.as_entire_binding(),
+                },
+            ],
         });
         let indices = complete_indices();
         let shared_indices = device.create_buffer(&wgpu::BufferDescriptor {
@@ -468,6 +673,8 @@ impl Renderer {
             screen_picture_pipeline,
             screen_flat_pipeline,
             ground_pipeline,
+            ground_water_pipeline,
+            ground_water_layout,
             solid_pipeline,
             overlay_pipeline,
             crown_pipeline,
@@ -477,8 +684,13 @@ impl Renderer {
             trunk_shape,
             stands: HashMap::new(),
             picture_layout,
+            water_layout,
             sampler,
+            field_sampler,
+            waters: HashMap::new(),
             view_buffer,
+            water_world_buffer,
+            water_world_wind: None,
             view_group,
             images: [None, None],
             chunks: HashMap::new(),
@@ -493,6 +705,41 @@ impl Renderer {
             target_format,
             gpu,
         }
+    }
+
+    /// Puts a new text of a shader in place of the one it has, which is kept if the new one does
+    /// not build: the pipeline that uses the shader is made again from it, and nothing else of
+    /// the renderer changes (the textures, the buffers and the other pipelines stay). The error is
+    /// the GPU's own words if the text passed the check of `shaders::check` and the device
+    /// still refused it.
+    pub fn replace_shader(&mut self, id: shaders::ShaderId, source: &str) -> Result<(), String> {
+        let device = &self.gpu.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("map shader, reloaded"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let rebuilt = match id {
+            shaders::ShaderId::Water => Some(build_water_pipeline(
+                device,
+                &module,
+                &self.ground_water_layout,
+                self.target_format,
+            )),
+        };
+        if let Some(why) = pollster::block_on(scope.pop()) {
+            return Err(why.to_string());
+        }
+        match (id, rebuilt) {
+            (shaders::ShaderId::Water, Some(pipeline)) => self.ground_water_pipeline = pipeline,
+            (_, None) => {}
+        }
+        Ok(())
+    }
+
+    /// The format of what this renderer draws to: a window's surface, or `PICTURE_FORMAT`.
+    pub fn target_format(&self) -> wgpu::TextureFormat {
+        self.target_format
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -521,7 +768,7 @@ impl Renderer {
     }
 
     /// Replaces a chunk's ground, the mesh of its heights.
-    pub fn set_ground(&mut self, key: Piece, heights: &Heights) {
+    pub fn set_ground(&mut self, key: Piece, heights: &Ground) {
         let mesh = GroundMesh::of(key, heights, self.flat_ground);
         let vertices: Vec<WorldGpuVertex> = mesh
             .vertices
@@ -574,6 +821,7 @@ impl Renderer {
         self.chunks.remove(&key);
         self.grounds.remove(&key);
         self.stands.remove(&key);
+        self.waters.remove(&key);
     }
 
     /// Replaces a chunk's trees: one instance buffer for the chunk, and the buffer of
@@ -643,12 +891,159 @@ impl Renderer {
 
     pub fn remove_detail(&mut self, key: Piece) {
         self.details.remove(&key);
+        if let Some(water) = self.waters.get_mut(&key) {
+            water.detail = None;
+        }
+    }
+
+    /// Replaces a chunk's water: its field (what the shader reads of each metre of it) and the
+    /// chunk's own picture of where it is painted (`water_picture.rs`), with its levels; a chunk
+    /// with no water has none.
+    pub fn set_water(&mut self, key: Piece, water: Option<(&WaterField, &[Image])>) {
+        let Some((field, cover)) = water else {
+            self.waters.remove(&key);
+            return;
+        };
+        let across = Heights::ACROSS as u32;
+        let size = wgpu::Extent3d {
+            width: across,
+            height: across,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("water field"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        self.gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            field.bytes(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(across * 8),
+                rows_per_image: Some(across),
+            },
+            size,
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let base = self.cover(&view, cover);
+        self.waters.insert(
+            key,
+            GpuWater {
+                field: view,
+                _field_texture: texture,
+                base,
+                detail: None,
+            },
+        );
+    }
+
+    /// Gives a chunk that has water a sharper picture of where it is painted, to go with its
+    /// detail. Nothing if the chunk has no water here.
+    pub fn set_water_detail(&mut self, key: Piece, cover: &[Image]) {
+        let Some(water) = self.waters.get(&key) else {
+            return;
+        };
+        let detail = self.cover(&water.field, cover);
+        if let Some(water) = self.waters.get_mut(&key) {
+            water.detail = Some(detail);
+        }
+    }
+
+    /// The picture of where water is painted, held together with a chunk's field.
+    fn cover(&self, field: &wgpu::TextureView, levels: &[Image]) -> GpuCover {
+        let texture = self.upload_levels(levels, "water picture");
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self
+            .gpu
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("water"),
+                layout: &self.water_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(field),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.field_sampler),
+                    },
+                ],
+            });
+        GpuCover {
+            bind_group,
+            _texture: texture,
+            bytes: levels.iter().map(|image| image.pixels.len() as u64).sum(),
+        }
+    }
+
+    /// The memory the chunks' water takes of the GPU's, in bytes: the chunks' own pictures and
+    /// fields, and the sharper pictures of the detail.
+    pub fn water_bytes(&self) -> (u64, u64) {
+        let field = (Heights::ACROSS * Heights::ACROSS * 8) as u64;
+        (
+            self.waters
+                .values()
+                .map(|water| water.base.bytes + field)
+                .sum(),
+            self.waters
+                .values()
+                .filter_map(|water| water.detail.as_ref().map(|cover| cover.bytes))
+                .sum(),
+        )
     }
 
     fn upload_picture(&self, levels: &[Image]) -> GpuImage {
+        let texture = self.upload_levels(levels, "picture");
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self
+            .gpu
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("picture"),
+                layout: &self.picture_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+        GpuImage {
+            bind_group,
+            _texture: texture,
+        }
+    }
+
+    /// A texture of a picture and its smaller levels.
+    fn upload_levels(&self, levels: &[Image], label: &str) -> wgpu::Texture {
         let base = &levels[0];
         let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("picture"),
+            label: Some(label),
             size: wgpu::Extent3d {
                 width: base.width,
                 height: base.height,
@@ -683,28 +1078,7 @@ impl Renderer {
                 },
             );
         }
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = self
-            .gpu
-            .device
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("picture"),
-                layout: &self.picture_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            });
-        GpuImage {
-            bind_group,
-            _texture: texture,
-        }
+        texture
     }
 
     /// Draws the list into `target`, which is `width` by `height` pixels.
@@ -715,6 +1089,19 @@ impl Renderer {
             self.gpu
                 .queue
                 .write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(&view));
+        }
+        // a new wind is a few hundred bytes written over the old: nothing else changes with it
+        let wind = draws.iter().find_map(|draw| match draw {
+            Draw::Water { wind, .. } => Some(*wind),
+            _ => None,
+        });
+        if let Some(wind) = wind.filter(|wind| self.water_world_wind != Some(*wind)) {
+            self.gpu.queue.write_buffer(
+                &self.water_world_buffer,
+                0,
+                bytemuck::cast_slice(&water_shader::world(wind)),
+            );
+            self.water_world_wind = Some(wind);
         }
         upload(
             &self.gpu,
@@ -819,13 +1206,25 @@ impl Renderer {
                             pass.draw(vertices.clone(), 0..1);
                         }
                     }
-                    Run::Mesh { surface } => {
+                    Run::Mesh { surface, living } => {
                         let (key, image) = match *surface {
                             Surface::Chunk(key) => (key, self.chunks.get(&key)),
                             Surface::Detail(key) => (key, self.details.get(&key)),
                         };
                         if let (Some(image), Some(ground)) = (image, self.grounds.get(&key)) {
-                            pass.set_pipeline(&self.ground_pipeline);
+                            // the water of a chunk that has some is painted over its picture
+                            match living.then(|| self.waters.get(&key)).flatten() {
+                                Some(water) => {
+                                    let cover = match surface {
+                                        Surface::Detail(_) => water.detail.as_ref(),
+                                        Surface::Chunk(_) => None,
+                                    }
+                                    .unwrap_or(&water.base);
+                                    pass.set_pipeline(&self.ground_water_pipeline);
+                                    pass.set_bind_group(2, &cover.bind_group, &[]);
+                                }
+                                None => pass.set_pipeline(&self.ground_pipeline),
+                            }
                             pass.set_bind_group(0, &image.bind_group, &[]);
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_vertex_buffer(0, ground.vertices.slice(..));
@@ -911,6 +1310,7 @@ impl Renderer {
         let mut world = Vec::new();
         let mut runs = Vec::new();
         let mut view = None;
+        let mut living = false;
         let world_vertex = |vertex: &WorldVertex| WorldGpuVertex {
             position: vertex.position,
             uv: [0.0, 0.0],
@@ -937,6 +1337,7 @@ impl Renderer {
                             trees::UNDERSIDE_BELOW as f32,
                             trees::OUTLINE_WIDTH_METRES as f32,
                         ],
+                        water: [0.0; 4],
                     });
                 }
                 Draw::Quad { slot, rect } => {
@@ -968,7 +1369,16 @@ impl Renderer {
                         vertices: first..screen.len() as u32,
                     });
                 }
-                Draw::Mesh { surface } => runs.push(Run::Mesh { surface: *surface }),
+                Draw::Water { seconds, .. } => {
+                    living = true;
+                    if let Some(view) = &mut view {
+                        view.water[0] = *seconds;
+                    }
+                }
+                Draw::Mesh { surface } => runs.push(Run::Mesh {
+                    surface: *surface,
+                    living,
+                }),
                 Draw::Shadows(piece) => runs.push(Run::Shadows { piece: *piece }),
                 Draw::Trees(piece) => runs.push(Run::Trees { piece: *piece }),
                 Draw::Triangles(triangles) => {

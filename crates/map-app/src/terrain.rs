@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 use atrium_tiles::{Heights, Piece, StandingTree};
 
+use crate::ground::Ground;
+
 use crate::chunks::INNER_UV;
 use crate::land::Land;
 
@@ -43,7 +45,7 @@ pub struct Terrain {
 
 #[derive(Debug, Clone)]
 struct Grid {
-    heights: Arc<Heights>,
+    heights: Arc<Ground>,
     trees: Arc<[StandingTree]>,
     /// The highest sample of the ground.
     highest: f64,
@@ -58,13 +60,7 @@ struct Grid {
 /// its south side (each 0 to 1), or `None` if the cell has a corner with no
 /// height. The two triangles are north-west, south-west, south-east (where
 /// `down >= across`) and north-west, south-east, north-east.
-fn cell_height(
-    heights: &Heights,
-    column: usize,
-    row: usize,
-    across: f64,
-    down: f64,
-) -> Option<f64> {
+fn cell_height(heights: &Ground, column: usize, row: usize, across: f64, down: f64) -> Option<f64> {
     let corner = |column: usize, row: usize| heights.at(column, row).map(f64::from);
     let north_west = corner(column, row)?;
     let north_east = corner(column + 1, row)?;
@@ -313,7 +309,7 @@ impl GroundMesh {
     /// north-west corner to its south-east corner, the same as when the chunk
     /// was a flat square. With `flat` every height is 0: the ground as the
     /// paper, for comparing the chunks with the drawing in one piece.
-    pub fn of(piece: Piece, heights: &Heights, flat: bool) -> GroundMesh {
+    pub fn of(piece: Piece, heights: &Ground, flat: bool) -> GroundMesh {
         let (corner_east, corner_north) = piece.corner();
         let mut vertices = Vec::with_capacity(Heights::ACROSS * Heights::ACROSS);
         let mut complete = true;
@@ -378,7 +374,7 @@ mod tests {
 
     /// The height of the mesh's own triangles at a point, worked out from the vertices and
     /// the indices the GPU is given, by barycentric coordinates: independent of `Terrain::height`.
-    fn mesh_height(piece: Piece, heights: &Heights, east: f64, north: f64) -> Option<f64> {
+    fn mesh_height(piece: Piece, heights: &Ground, east: f64, north: f64) -> Option<f64> {
         let mesh = GroundMesh::of(piece, heights, false);
         let indices = mesh.own_indices.clone().unwrap_or_else(complete_indices);
         let (corner_east, corner_north) = piece.corner();
@@ -431,7 +427,7 @@ mod tests {
         let pieces = started_pieces();
         let terrain = started_terrain();
         let (piece, (east, north, _)) = highest_piece();
-        let heights = pieces.heights(piece).unwrap();
+        let heights = &Ground::of(pieces.heights(piece).unwrap());
         let mut checked = 0;
         for step in 0..400 {
             // points all over the chunk, on a path that is not along the cells
@@ -481,7 +477,7 @@ mod tests {
         let pieces = started_pieces();
         let (mut complete, mut partial) = (0, 0);
         for (piece, _) in pieces.fingerprints() {
-            let heights = pieces.heights(piece).unwrap();
+            let heights = &Ground::of(pieces.heights(piece).unwrap());
             let mesh = GroundMesh::of(piece, heights, false);
             assert_eq!(mesh.vertices.len(), Heights::ACROSS * Heights::ACROSS);
             let whole = (0..Heights::ACROSS)
@@ -515,7 +511,7 @@ mod tests {
     #[test]
     fn the_mesh_vertices_are_whole_metres_of_the_world_and_the_picture_runs_over_the_inside() {
         let (piece, _) = highest_piece();
-        let heights = started_pieces().heights(piece).unwrap();
+        let heights = &Ground::of(started_pieces().heights(piece).unwrap());
         let mesh = GroundMesh::of(piece, heights, false);
         let (corner_east, corner_north) = piece.corner();
         assert_eq!(

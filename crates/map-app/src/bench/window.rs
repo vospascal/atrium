@@ -1,0 +1,476 @@
+//! `atrium-map --bench [scenario]`: a scenario in a window, with the shader's files read from the
+//! source folder and loaded again when one is saved. A shader that does not build changes nothing on
+//! the screen: the last good one stays, and the error (file and line) is in the title and on stderr.
+//!
+//! The decisions that are not the window's (what a key means, how the clock moves, what the
+//! title says) are in `Clock` and `title` below, which are pure and tested.
+
+use std::time::{Duration, Instant};
+
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::WindowId;
+
+use crate::app::{open_window, Window3d};
+use crate::bench::reload::{Reloaded, Watch};
+use crate::bench::scenario::Scenario;
+use crate::bench::show::Show;
+use crate::bench::{scenarios_directory, shaders_directory};
+use crate::shaders::ShaderId;
+use crate::shortcut::wind_key;
+
+/// How often the shader's files are looked at. A save is seen within this and then built, so a new
+/// frame follows a save within about a quarter of a second plus the build.
+const POLL: Duration = Duration::from_millis(250);
+
+/// How long a frame waits when the window is only waiting for a file to change.
+const FRAME: Duration = Duration::from_millis(16);
+
+const SLOWEST: f32 = 0.125;
+const FASTEST: f32 = 4.0;
+const STEP_SECONDS: f32 = 0.25;
+
+/// The water's clock: it runs at a speed, can be paused and stepped, and is the time the shader is drawn at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clock {
+    pub seconds: f32,
+    pub paused: bool,
+    pub speed: f32,
+}
+
+impl Clock {
+    pub fn new(seconds: f32) -> Clock {
+        Clock {
+            seconds,
+            paused: false,
+            speed: 1.0,
+        }
+    }
+
+    /// Time passes by `elapsed` of the wall's: nothing if paused.
+    pub fn advanced(self, elapsed: Duration) -> Clock {
+        if self.paused {
+            self
+        } else {
+            Clock {
+                seconds: self.seconds + elapsed.as_secs_f32() * self.speed,
+                ..self
+            }
+        }
+    }
+
+    pub fn toggled(self) -> Clock {
+        Clock {
+            paused: !self.paused,
+            ..self
+        }
+    }
+
+    /// A step of a quarter second, forwards or back (never before 0), which pauses the clock.
+    pub fn stepped(self, forwards: bool) -> Clock {
+        let step = if forwards {
+            STEP_SECONDS
+        } else {
+            -STEP_SECONDS
+        };
+        Clock {
+            seconds: (self.seconds + step).max(0.0),
+            paused: true,
+            ..self
+        }
+    }
+
+    /// Twice as fast or half as fast, between an eighth and four times.
+    pub fn sped(self, faster: bool) -> Clock {
+        let speed = if faster {
+            self.speed * 2.0
+        } else {
+            self.speed / 2.0
+        };
+        Clock {
+            speed: speed.clamp(SLOWEST, FASTEST),
+            ..self
+        }
+    }
+}
+
+/// The title: where the bench is, the wind, the clock, and what the shader's last reload said.
+pub fn title(
+    index: usize,
+    count: usize,
+    scenario: &Scenario,
+    wind: &str,
+    clock: Clock,
+    shader: &str,
+) -> String {
+    format!(
+        "bench {}/{count} {} | {wind} | t = {:.2} s x{}{} | {shader}",
+        index + 1,
+        scenario.name,
+        clock.seconds,
+        clock.speed,
+        if clock.paused { " paused" } else { "" }
+    )
+}
+
+pub fn run(first: Option<&str>) -> Result<(), String> {
+    let scenarios = crate::bench::scenario::load_all(&scenarios_directory())?;
+    if scenarios.is_empty() {
+        return Err(format!(
+            "no scenarios in {}",
+            scenarios_directory().display()
+        ));
+    }
+    let index = match first {
+        None => 0,
+        Some(name) => scenarios
+            .iter()
+            .position(|scenario| scenario.name == name)
+            .ok_or_else(|| format!("no scenario `{name}`; there are {}", names(&scenarios)))?,
+    };
+    let event_loop = EventLoop::new().map_err(|why| format!("no event loop: {why}"))?;
+    let mut bench = Bench {
+        watch: Watch::new(ShaderId::Water.shader(), &shaders_directory()),
+        scenarios,
+        index,
+        window: None,
+        show: None,
+        clock: Clock::new(0.0),
+        last_tick: Instant::now(),
+        last_poll: Instant::now(),
+        shader_status: "shader from the source folder".into(),
+        shown_title: String::new(),
+        dragging: false,
+        pointer: (0.0, 0.0),
+        failure: None,
+    };
+    event_loop
+        .run_app(&mut bench)
+        .map_err(|why| format!("the window stopped: {why}"))?;
+    bench.failure.map_or(Ok(()), Err)
+}
+
+pub fn names(scenarios: &[Scenario]) -> String {
+    scenarios
+        .iter()
+        .map(|scenario| scenario.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+struct Bench {
+    scenarios: Vec<Scenario>,
+    index: usize,
+    window: Option<Surface>,
+    show: Option<Show>,
+    watch: Watch,
+    clock: Clock,
+    last_tick: Instant,
+    last_poll: Instant,
+    shader_status: String,
+    shown_title: String,
+    dragging: bool,
+    pointer: (f64, f64),
+    failure: Option<String>,
+}
+
+/// The window and its surface; the renderer is in the show.
+struct Surface {
+    window: std::sync::Arc<winit::window::Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+}
+
+impl Bench {
+    fn load(&mut self) {
+        let Some(show) = &mut self.show else { return };
+        let scenario = &self.scenarios[self.index];
+        match show.load(scenario) {
+            Ok(loaded) => {
+                eprintln!(
+                    "{}: {} chunks made in {:.0} ms, given to the renderer in {:.0} ms",
+                    scenario.name,
+                    loaded.chunks,
+                    loaded.made.as_secs_f64() * 1000.0,
+                    loaded.given.as_secs_f64() * 1000.0
+                );
+                // a scenario has the wind it names, until a key changes it
+                show.set_clock(scenario.times[0], scenario.wind);
+                self.clock = Clock::new(scenario.times[0]);
+            }
+            Err(why) => self.failure = Some(why),
+        }
+    }
+
+    fn go_to(&mut self, index: usize) {
+        self.index = index;
+        self.load();
+    }
+
+    fn refresh_title(&mut self) {
+        let (Some(surface), Some(show)) = (&self.window, &self.show) else {
+            return;
+        };
+        let text = title(
+            self.index,
+            self.scenarios.len(),
+            &self.scenarios[self.index],
+            &show.wind().to_string(),
+            self.clock,
+            &self.shader_status,
+        );
+        if text != self.shown_title {
+            surface.window.set_title(&text);
+            self.shown_title = text;
+        }
+    }
+
+    fn poll_shader(&mut self) {
+        let Some(show) = &mut self.show else { return };
+        match self.watch.poll(&mut show.renderer) {
+            None => {}
+            Some(Reloaded::Used { milliseconds }) => {
+                let name = self.watch.name();
+                eprintln!("{name} shader reloaded in {milliseconds:.0} ms");
+                self.shader_status = format!("{name} shader reloaded in {milliseconds:.0} ms");
+            }
+            Some(Reloaded::Refused(why)) => {
+                let name = self.watch.name();
+                eprintln!("{name} shader REFUSED, the last good one stays: {why}");
+                self.shader_status = format!("{name} SHADER ERROR (last good stays) {why}");
+            }
+        }
+    }
+
+    fn redraw(&mut self) {
+        let (Some(surface), Some(show)) = (&mut self.window, &mut self.show) else {
+            return;
+        };
+        let wind = show.wind();
+        show.set_clock(self.clock.seconds, wind);
+        let draws = show.draws();
+        match surface.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                let view = frame
+                    .texture
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                show.renderer
+                    .draw(&view, surface.config.width, surface.config.height, &draws);
+                show.renderer.queue().present(frame);
+            }
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                surface
+                    .surface
+                    .configure(show.renderer.device(), &surface.config);
+            }
+            _ => {}
+        }
+    }
+
+    fn key(&mut self, key: &Key, event_loop: &ActiveEventLoop) {
+        let count = self.scenarios.len();
+        match key {
+            Key::Named(NamedKey::Space) => self.clock = self.clock.toggled(),
+            Key::Named(NamedKey::ArrowRight) => self.clock = self.clock.stepped(true),
+            Key::Named(NamedKey::ArrowLeft) => self.clock = self.clock.stepped(false),
+            Key::Named(NamedKey::ArrowUp) => self.clock = self.clock.sped(true),
+            Key::Named(NamedKey::ArrowDown) => self.clock = self.clock.sped(false),
+            Key::Named(NamedKey::Escape) => event_loop.exit(),
+            Key::Character(text) => {
+                let text = text.as_str();
+                if let Some(step) = wind_key(text, false) {
+                    if let Some(show) = &mut self.show {
+                        show.wind_stepped(step);
+                    }
+                } else if text == "]" {
+                    self.go_to((self.index + 1) % count);
+                } else if text == "[" {
+                    self.go_to((self.index + count - 1) % count);
+                } else if text.eq_ignore_ascii_case("w") {
+                    if let Some(show) = &mut self.show {
+                        show.water_toggled();
+                    }
+                } else if text.eq_ignore_ascii_case("r") {
+                    // a reload of the shader's files on request
+                    self.watch = Watch::new(ShaderId::Water.shader(), &shaders_directory());
+                    self.watch.forget();
+                } else if text == "0" {
+                    if let Some(show) = &mut self.show {
+                        show.look_at_start(&self.scenarios[self.index]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl ApplicationHandler for Bench {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let opened = open_window(event_loop, "bench", LogicalSize::new(1280.0, 800.0));
+        match opened {
+            Ok(Window3d {
+                window,
+                surface,
+                config,
+                renderer,
+            }) => {
+                let scale = window.scale_factor();
+                self.show = Some(Show::on(renderer, config.width, config.height, scale));
+                self.window = Some(Surface {
+                    window,
+                    surface,
+                    config,
+                });
+                self.load();
+                eprintln!(
+                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, 0 the scenario's camera, R read the shader again, Esc quits; the drag turns, the wheel zooms"
+                );
+            }
+            Err(why) => {
+                self.failure = Some(why);
+                event_loop.exit();
+            }
+        }
+        if self.failure.is_some() {
+            event_loop.exit();
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                let (Some(surface), Some(show)) = (&mut self.window, &mut self.show) else {
+                    return;
+                };
+                surface.config.width = size.width.max(1);
+                surface.config.height = size.height.max(1);
+                surface
+                    .surface
+                    .configure(show.renderer.device(), &surface.config);
+                show.resized(
+                    surface.config.width,
+                    surface.config.height,
+                    surface.window.scale_factor(),
+                );
+            }
+            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed && !event.repeat =>
+            {
+                self.key(&event.logical_key, event_loop);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let previous = std::mem::replace(&mut self.pointer, (position.x, position.y));
+                if self.dragging {
+                    if let Some(show) = &mut self.show {
+                        show.orbited_by_pixels(position.x - previous.0, position.y - previous.1);
+                    }
+                }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => self.dragging = state == ElementState::Pressed,
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, lines) => f64::from(lines),
+                    MouseScrollDelta::PixelDelta(position) => position.y / 40.0,
+                };
+                if let Some(show) = &mut self.show {
+                    show.wheeled(lines);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.failure.is_some() {
+            event_loop.exit();
+            return;
+        }
+        let now = Instant::now();
+        self.clock = self.clock.advanced(now - self.last_tick);
+        self.last_tick = now;
+        if now - self.last_poll >= POLL {
+            self.last_poll = now;
+            self.poll_shader();
+        }
+        self.refresh_title();
+        if let Some(surface) = &self.window {
+            surface.window.request_redraw();
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(now + FRAME));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clock_runs_at_its_speed_and_not_when_paused() {
+        let clock = Clock::new(1.0);
+        assert_eq!(clock.advanced(Duration::from_millis(500)).seconds, 1.5);
+        let fast = clock.sped(true);
+        assert_eq!(fast.speed, 2.0);
+        assert_eq!(fast.advanced(Duration::from_millis(500)).seconds, 2.0);
+        let paused = clock.toggled();
+        assert!(paused.paused);
+        assert_eq!(paused.advanced(Duration::from_secs(5)).seconds, 1.0);
+        assert!(!paused.toggled().paused);
+    }
+
+    #[test]
+    fn a_step_is_a_quarter_of_a_second_pauses_and_never_goes_before_0() {
+        let clock = Clock::new(0.1);
+        let back = clock.stepped(false);
+        assert_eq!(back.seconds, 0.0);
+        assert!(back.paused);
+        assert_eq!(clock.stepped(true).seconds, 0.35);
+    }
+
+    #[test]
+    fn the_speed_is_kept_between_an_eighth_and_four_times() {
+        let mut clock = Clock::new(0.0);
+        for _ in 0..10 {
+            clock = clock.sped(true);
+        }
+        assert_eq!(clock.speed, FASTEST);
+        for _ in 0..10 {
+            clock = clock.sped(false);
+        }
+        assert_eq!(clock.speed, SLOWEST);
+    }
+
+    #[test]
+    fn the_title_says_where_the_bench_is_and_what_the_shader_did() {
+        let scenario = crate::bench::scenario::parse(
+            "sea",
+            "shows: x\nscene: faked\narea: 0,0,1,1\nshape: pond radius=1 depth=1\ncamera: view=0,0,10\n",
+        )
+        .unwrap();
+        let text = title(
+            2,
+            9,
+            &scenario,
+            "wind 4.0 m/s",
+            Clock::new(1.5).toggled(),
+            "shader reloaded in 12 ms",
+        );
+        assert_eq!(
+            text,
+            "bench 3/9 sea | wind 4.0 m/s | t = 1.50 s x1 paused | shader reloaded in 12 ms"
+        );
+    }
+}

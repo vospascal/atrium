@@ -92,6 +92,70 @@ impl Image {
         sums.map(|sum| ((sum + count / 2) / count) as u8)
     }
 
+    /// The picture as the bytes of a PNG file (8-bit red, green, blue and alpha, as it is held).
+    pub fn png_bytes(&self) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|why| format!("the picture does not encode: {why}"))?;
+        writer
+            .write_image_data(&self.pixels)
+            .map_err(|why| format!("the picture does not encode: {why}"))?;
+        writer
+            .finish()
+            .map_err(|why| format!("the picture does not encode: {why}"))?;
+        Ok(bytes)
+    }
+
+    /// Writes the picture to a PNG file.
+    pub fn write_png(&self, path: &std::path::Path) -> Result<(), String> {
+        let bytes = self.png_bytes()?;
+        std::fs::write(path, bytes)
+            .map_err(|why| format!("{} does not write: {why}", path.display()))
+    }
+
+    /// Reads a PNG file of any colour type and depth the `png` crate expands to 8 bits.
+    pub fn read_png(path: &std::path::Path) -> Result<Image, String> {
+        let wrong =
+            |why: &dyn std::fmt::Display| format!("{} does not read: {why}", path.display());
+        let file = std::fs::File::open(path).map_err(|why| wrong(&why))?;
+        let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = decoder.read_info().map_err(|why| wrong(&why))?;
+        let mut buffer = vec![
+            0;
+            reader
+                .output_buffer_size()
+                .ok_or_else(|| wrong(&"it is too large"))?
+        ];
+        let info = reader.next_frame(&mut buffer).map_err(|why| wrong(&why))?;
+        buffer.truncate(info.buffer_size());
+        let pixels = match info.color_type {
+            png::ColorType::Rgba => buffer,
+            png::ColorType::Rgb => buffer
+                .chunks_exact(3)
+                .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255])
+                .collect(),
+            png::ColorType::Grayscale => buffer
+                .iter()
+                .flat_map(|grey| [*grey, *grey, *grey, 255])
+                .collect(),
+            png::ColorType::GrayscaleAlpha => buffer
+                .chunks_exact(2)
+                .flat_map(|pixel| [pixel[0], pixel[0], pixel[0], pixel[1]])
+                .collect(),
+            png::ColorType::Indexed => return Err(wrong(&"an indexed picture was not expanded")),
+        };
+        Ok(Image {
+            width: info.width,
+            height: info.height,
+            pixels,
+        })
+    }
+
     /// The part of the picture at `left`, `top` that is `width` by `height`.
     pub fn cropped(&self, left: u32, top: u32, width: u32, height: u32) -> Image {
         let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);

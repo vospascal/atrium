@@ -1,0 +1,269 @@
+//! The bench's commands, read from the command line. Nothing here opens a window or a file.
+
+use std::path::PathBuf;
+
+use crate::wind::Wind;
+
+pub const USAGE: &str = "\
+bench commands (see the README, \"Shaders and the bench\"):
+  atrium-map --bench [<scenario>]                  a scenario in a window; the shader's files are read from
+                                                   the source folder and loaded again when one is saved
+  atrium-map --bench-sheet <out.png> [<scenario>...]   every scenario (or those named) at its first time, with
+                                                   its label and its sketch, as one picture or a few
+                                                   (out-1.png ...); prints what each took
+  atrium-map --bench-picture <scenario> <out.png> [--time <s>] [--size <w>x<h>] [--wind <speed>,<from>]
+                                                   one scenario as a picture of any size
+  atrium-map --bench-check [<scenario>...]         draws each scenario at each of its times and compares it
+                                                   with its approved picture; fails if one differs
+  atrium-map --bench-approve <scenario>|all --reason \"why it is right\"
+                                                   keeps the pictures as the approved ones, with the reason";
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Window {
+        scenario: Option<String>,
+    },
+    Sheet {
+        output: PathBuf,
+        only: Vec<String>,
+    },
+    Picture {
+        scenario: String,
+        output: PathBuf,
+        seconds: Option<f32>,
+        size: (u32, u32),
+        wind: Option<Wind>,
+    },
+    Check {
+        only: Vec<String>,
+    },
+    Approve {
+        /// `None` is every scenario.
+        scenario: Option<String>,
+        reason: String,
+    },
+}
+
+pub fn is_bench(first: Option<&str>) -> bool {
+    first.is_some_and(|word| word.starts_with("--bench"))
+}
+
+/// The command, from the arguments the first of which begins `--bench`.
+pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, String> {
+    let mut arguments = arguments.into_iter();
+    let first = arguments.next().ok_or("no command")?;
+    let rest: Vec<String> = arguments.collect();
+    let fail = |why: String| format!("{why}\n\n{USAGE}");
+    match first.as_str() {
+        "--bench" => match rest.as_slice() {
+            [] => Ok(Command::Window { scenario: None }),
+            [name] if !name.starts_with("--") => Ok(Command::Window {
+                scenario: Some(name.clone()),
+            }),
+            _ => Err(fail("--bench takes one scenario's name at most".into())),
+        },
+        "--bench-sheet" => {
+            let (output, only) = rest
+                .split_first()
+                .ok_or_else(|| fail("--bench-sheet needs the picture to write".into()))?;
+            if only.iter().any(|word| word.starts_with("--")) {
+                return Err(fail(
+                    "--bench-sheet takes a picture and scenario names".into(),
+                ));
+            }
+            Ok(Command::Sheet {
+                output: PathBuf::from(output),
+                only: only.to_vec(),
+            })
+        }
+        "--bench-check" => {
+            if rest.iter().any(|word| word.starts_with("--")) {
+                return Err(fail("--bench-check takes scenario names only".into()));
+            }
+            Ok(Command::Check { only: rest })
+        }
+        "--bench-picture" => {
+            let mut words = rest.into_iter();
+            let scenario = words
+                .next()
+                .filter(|word| !word.starts_with("--"))
+                .ok_or_else(|| {
+                    fail("--bench-picture needs a scenario and a picture to write".into())
+                })?;
+            let output = words
+                .next()
+                .filter(|word| !word.starts_with("--"))
+                .ok_or_else(|| fail("--bench-picture needs a picture to write".into()))?;
+            let (mut seconds, mut size, mut wind) = (None, (1440, 900), None);
+            while let Some(word) = words.next() {
+                let mut value = |name: &str| {
+                    words
+                        .next()
+                        .ok_or_else(|| fail(format!("{name} needs a value")))
+                };
+                match word.as_str() {
+                    "--time" => {
+                        let text = value("--time")?;
+                        seconds = Some(
+                            text.parse::<f32>()
+                                .ok()
+                                .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+                                .ok_or_else(|| {
+                                    fail(format!("--time wants seconds from 0, not `{text}`"))
+                                })?,
+                        );
+                    }
+                    "--size" => {
+                        let text = value("--size")?;
+                        let (width, height) = text
+                            .split_once('x')
+                            .and_then(|(width, height)| {
+                                Some((width.parse::<u32>().ok()?, height.parse::<u32>().ok()?))
+                            })
+                            .filter(|(width, height)| *width > 0 && *height > 0)
+                            .ok_or_else(|| {
+                                fail(format!("--size wants <width>x<height>, not `{text}`"))
+                            })?;
+                        size = (width, height);
+                    }
+                    "--wind" => wind = Some(Wind::parse(&value("--wind")?).map_err(fail)?),
+                    other => return Err(fail(format!("unknown argument `{other}`"))),
+                }
+            }
+            Ok(Command::Picture {
+                scenario,
+                output: PathBuf::from(output),
+                seconds,
+                size,
+                wind,
+            })
+        }
+        "--bench-approve" => {
+            let mut words = rest.into_iter();
+            let name = words
+                .next()
+                .filter(|word| !word.starts_with("--"))
+                .ok_or_else(|| fail("--bench-approve needs a scenario's name or `all`".into()))?;
+            let mut reason = None;
+            while let Some(word) = words.next() {
+                match word.as_str() {
+                    "--reason" => {
+                        reason = Some(
+                            words
+                                .next()
+                                .ok_or_else(|| fail("--reason needs the words".into()))?,
+                        );
+                    }
+                    other => return Err(fail(format!("unknown argument `{other}`"))),
+                }
+            }
+            let reason = reason
+                .filter(|reason| !reason.trim().is_empty())
+                .ok_or_else(|| {
+                    fail("approving a picture wants a reason: --reason \"why it is right\"".into())
+                })?;
+            Ok(Command::Approve {
+                scenario: (name != "all").then_some(name),
+                reason,
+            })
+        }
+        "--bench-help" => Err(USAGE.into()),
+        other => Err(fail(format!("`{other}` is not a bench command"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn every_bench_command_reads() {
+        assert_eq!(
+            parse(words("--bench")).unwrap(),
+            Command::Window { scenario: None }
+        );
+        assert_eq!(
+            parse(words("--bench sea")).unwrap(),
+            Command::Window {
+                scenario: Some("sea".into())
+            }
+        );
+        assert_eq!(
+            parse(words("--bench-sheet out.png a b")).unwrap(),
+            Command::Sheet {
+                output: "out.png".into(),
+                only: vec!["a".into(), "b".into()]
+            }
+        );
+        assert_eq!(
+            parse(words("--bench-check")).unwrap(),
+            Command::Check { only: vec![] }
+        );
+        assert_eq!(
+            parse(words(
+                "--bench-picture sea o.png --time 1.5 --size 800x500 --wind 8,225"
+            ))
+            .unwrap(),
+            Command::Picture {
+                scenario: "sea".into(),
+                output: "o.png".into(),
+                seconds: Some(1.5),
+                size: (800, 500),
+                wind: Some(Wind::new(8.0, 225.0).unwrap())
+            }
+        );
+    }
+
+    #[test]
+    fn approving_wants_a_scenario_or_all_and_a_reason() {
+        let approve = ["--bench-approve", "sea", "--reason", "the surf is wider"].map(String::from);
+        assert_eq!(
+            parse(approve).unwrap(),
+            Command::Approve {
+                scenario: Some("sea".into()),
+                reason: "the surf is wider".into()
+            }
+        );
+        let all = ["--bench-approve", "all", "--reason", "new look"].map(String::from);
+        assert!(matches!(
+            parse(all).unwrap(),
+            Command::Approve { scenario: None, .. }
+        ));
+        assert!(parse(words("--bench-approve sea"))
+            .unwrap_err()
+            .contains("reason"));
+        assert!(parse(words("--bench-approve"))
+            .unwrap_err()
+            .contains("scenario"));
+        let empty = ["--bench-approve", "sea", "--reason", "  "].map(String::from);
+        assert!(parse(empty).unwrap_err().contains("reason"));
+    }
+
+    #[test]
+    fn mistakes_say_what_is_wrong_and_the_usage() {
+        for (line, says) in [
+            ("--bench a b", "at most"),
+            ("--bench-sheet", "picture to write"),
+            ("--bench-picture sea", "picture to write"),
+            ("--bench-picture sea o.png --time soon", "seconds"),
+            ("--bench-picture sea o.png --size big", "<width>x<height>"),
+            ("--bench-picture sea o.png --wind", "needs a value"),
+            ("--bench-nonsense", "not a bench command"),
+        ] {
+            let error = parse(words(line)).unwrap_err();
+            assert!(error.contains(says), "{line}: {error}");
+            assert!(error.contains("bench commands"), "{line}");
+        }
+    }
+
+    #[test]
+    fn only_words_that_begin_bench_are_the_benchs() {
+        assert!(is_bench(Some("--bench-sheet")));
+        assert!(!is_bench(Some("--picture")));
+        assert!(!is_bench(None));
+    }
+}

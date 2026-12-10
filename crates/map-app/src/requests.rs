@@ -1,0 +1,68 @@
+//! What a person asks the app to draw, as the command line reads it: the map to start from and the
+//! picture to make. They are here, apart from the command line, because the drawing code (`picture`,
+//! `seams`, `headless`) and the control surface take them and must not reach back into the parser.
+
+use std::path::PathBuf;
+
+use atrium_tiles::{Place, Start, TileKind};
+
+use crate::palette::Choice;
+use crate::wind::Wind;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapSource {
+    pub start: Start,
+    /// The columns and rows `start` was made from (a `Start` does not say them).
+    pub start_size: (usize, usize),
+    pub seed: u64,
+    pub file: Option<PathBuf>,
+    /// Begin from one tile of this kind instead of the start map.
+    pub blank: Option<TileKind>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ViewRequest {
+    pub east: f64,
+    pub north: f64,
+    pub metres_across: f64,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Paint {
+    pub place: Place,
+    pub choice: Choice,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct PictureRequest {
+    pub output: PathBuf,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub view: Option<ViewRequest>,
+    pub tilt: Option<f64>,
+    pub turn: Option<f64>,
+    pub pointer: Option<(f64, f64)>,
+    pub paints: Vec<Paint>,
+    pub choice: Choice,
+    pub unrefreshed: bool,
+    pub patched: bool,
+    pub seams: bool,
+    /// The living water's time in seconds.
+    pub seconds: f64,
+    /// Whether the living water is painted over the drawing's water.
+    pub living_water: bool,
+    /// The wind of the world.
+    pub wind: Wind,
+}
+
+pub fn pair<T: std::str::FromStr>(
+    text: &str,
+    separator: char,
+    option: &str,
+    shape: &str,
+) -> Result<(T, T), String> {
+    text.split_once(separator)
+        .and_then(|(first, second)| Some((first.trim().parse().ok()?, second.trim().parse().ok()?)))
+        .ok_or_else(|| format!("{option} wants {shape}, not `{text}`"))
+}

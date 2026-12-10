@@ -1,0 +1,10 @@
+shows:  A canal across pasture with the path crossing it on a bridge
+scene:  tiles
+map:
+  pa pa cn pa pa
+   pa pa cn pa pa
+  pa pa cn pa pa
+   pa pa cn pa pa
+camera: view=54,-20,70 tilt=50 turn=0
+wind:   4,225
+times:  0
