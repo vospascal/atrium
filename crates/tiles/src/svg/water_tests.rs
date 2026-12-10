@@ -226,12 +226,18 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // when the bed of the river was made to run on through its mouth into the sea (it was
     // 0x1682_41cf_7487_5913, and the whole drawing was 4_283_454 bytes): the pale band the
     // depth made across the mouth is gone. The whole drawing differs in 11 of its 6246 lines: ten
-    // paths of the depth tint and one depth contour, all of water.
+    // paths of the depth tint and one depth contour, all of water. And once more when water that
+    // meets water was given no bank (`layout/height/arrivals.rs`; it was 0x6a89_19fb_2d9f_aebf, and
+    // the whole drawing 4_244_617 bytes): the bank stroke of a shore is cut out across the mouth of a
+    // line that runs into the lake, the sea or a pond, the depth runs on through the mouth, and no
+    // bank plant stands in it. The whole drawing differs in 14 of its 6247 lines, and has one line
+    // more (a pond that a line runs into is drawn as a fill and an open stroke, not one ring): the
+    // depth tint, five bank strokes, two depth contours, two reed strokes and the pond.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0x6a89_19fb_2d9f_aebf);
+    assert_eq!(hash_of_texts(&pieces), 0xce21_147c_9e97_4c3b);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
-    assert_eq!(whole.len(), 4_244_617);
+    assert_eq!(whole.len(), 4_245_532);
 }
 
 #[test]

@@ -76,7 +76,7 @@ fn profile(bed: Bed, from_shore: f64) -> f64 {
 /// How deep the water is at `point`, in metres, where the ground is open water with the bed `bed`.
 fn depth_of(surface: &Surface, point: Point, ground: TileKind, bed: Bed) -> f64 {
     let Some(mouth) = surface.chains.mouth else {
-        let from_shore = surface.distance_to_chain_of(point, ground, bed.deepest / bed.slope);
+        let from_shore = surface.distance_to_shore_of(point, ground, bed.deepest / bed.slope);
         return profile(bed, from_shore);
     };
     // The shores of land, whichever kind of water they are the shores of.

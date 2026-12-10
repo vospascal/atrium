@@ -40,6 +40,8 @@ mod format;
 mod halfway;
 #[cfg(test)]
 mod height_tests;
+#[cfg(test)]
+mod join_tests;
 mod labels;
 mod layers;
 mod legend;

@@ -11,12 +11,16 @@ use crate::kinds::{Channel, Ridge};
 use crate::meet::Embankment;
 use crate::point::{smoothstep, Point};
 
+use super::arrivals::excess_over;
 use super::{Pond, Surface};
 
 /// A bank is at least this wide, in metres, however low the ground it rises to.
 const SHORTEST_BANK: f64 = 0.5;
 /// How far outside its edge a pond reaches into the ground, in metres.
 const POND_SHORE: f64 = 2.0;
+/// How far a bed may be from 0 and still be dug into by the water that goes on past the end of a
+/// line, in metres: a sea dike's foot is a skirt of a few centimetres on the water side.
+const DIKE_SKIRT: f64 = 0.3;
 /// A pond's outline is at most this far outside its nominal radius, in metres:
 /// the most the warp moves a point.
 const POND_WANDER: f64 = 6.0;
@@ -112,7 +116,17 @@ fn trough(channel: Channel, half: f64, ground: f64, across: f64) -> f64 {
 }
 
 /// Water lines, tile lines and creeks: a trough with banks. Where two overlap the lower wins.
-pub(super) fn water_lines(surface: &Surface, point: Point, ground: f64) -> f64 {
+///
+/// Where the bed is under water already (a lake, the sea, a pond) the trough and the bed are
+/// mixed smoothly and not by the lower of the two, and a line that runs into open water goes on
+/// into it as a strip that fades over a stretch, where its end alone would stop it bluntly
+/// (`arrivals`).
+pub(super) fn water_lines(
+    surface: &Surface,
+    point: Point,
+    ground: f64,
+    in_open_water: bool,
+) -> f64 {
     let lines = &surface.water_lines;
     let Some(reach) = lines
         .sections
@@ -122,11 +136,56 @@ pub(super) fn water_lines(surface: &Surface, point: Point, ground: f64) -> f64 {
     else {
         return ground;
     };
+    let under_water = ground < 0.0;
     let mut height = ground;
+    // How deep the water of the lines is here, the deepest of them: a segment may be visited more
+    // than once, so it is the deepest and never a sum or a blend that is taken over the segments.
+    let mut line_depth = 0.0_f64;
     lines.index.near(point, reach, |segment| {
         let (half, channel) = lines.sections[segment.owner];
-        height = height.min(trough(channel, half, ground, segment.distance(point)));
+        let across = segment.distance(point);
+        if under_water {
+            // Only the water of the line counts: its bank is ground, which a bed has none of.
+            if across < half {
+                let fraction = across / half;
+                line_depth = line_depth.max(channel.depth * (1.0 - fraction * fraction));
+            }
+        } else {
+            height = height.min(trough(channel, half, ground, across));
+        }
     });
+    // How much deeper than the bed the water is: the line's trough, and the water that goes on past
+    // the end of a line into open water, each as what it is deeper than the bed, the deepest of them.
+    let bed = (-ground).max(0.0);
+    let mut excess = excess_over(bed, line_depth);
+    if in_open_water {
+        // A sea dike's crest that stands over the water is dug into by the end of a line as it
+        // always was and not by the strip, which fades out as the ground rises from the bed.
+        let over_a_bed = 1.0 - smoothstep(0.0, DIKE_SKIRT, ground.max(0.0));
+        for arrival in surface
+            .arrivals
+            .iter()
+            .filter(|arrival| arrival.in_open_water)
+        {
+            let Some((profile, kept)) = arrival.beyond(point) else {
+                continue;
+            };
+            // No deeper than the line's bank would let it be from the land: the water that goes on
+            // past the end of a line is not a cliff at a shore it comes to.
+            let from_land =
+                surface
+                    .chains
+                    .shore_index()
+                    .nearest(point, arrival.reach_from_land(), |chain| {
+                        surface.chains.is_land_shore(chain)
+                    });
+            let profile = (profile * over_a_bed).min(arrival.allowed_from_land(from_land));
+            excess = excess.max(kept * excess_over(bed, profile));
+        }
+    }
+    if excess > 0.0 {
+        height = height.min(-(bed + excess));
+    }
     height
 }
 

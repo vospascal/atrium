@@ -319,3 +319,237 @@ fn a_lake_that_is_not_the_rivers_is_as_deep_as_it_was_on_a_map_that_has_a_mouth(
         }
     }
 }
+
+/// A line of water that runs into open water or a pond, as a walk along its middle.
+struct Join {
+    kind: TileKind,
+    /// Whether the line was laid by the tiles (and not grown as a creek).
+    creek: bool,
+    /// How deep the middle of the line is, in metres.
+    depth: f64,
+    in_open_water: bool,
+    /// The points of the walk, each with its distance in metres from the door of the water: negative
+    /// inside the line, positive in the water, a metre apart, from 15 m inside to 15 m in. A walk
+    /// into a pond stops at the end of the line, in the middle of the pond.
+    walk: Vec<(f64, Point)>,
+    /// Where the line crosses the shore, and the way it goes on there.
+    door: Point,
+    direction: Point,
+}
+
+fn joins(layout: &Layout) -> Vec<Join> {
+    let in_pond = |point: Point| layout.ponds.iter().any(|pond| pond.contains(point));
+    let in_open_water = |point: Point| layout.surface.ground(point).is_some_and(is_open);
+    let mut found = Vec::new();
+    for line in &layout.lines {
+        let crate::kinds::LineFamily::Water(channel) = line.family else {
+            continue;
+        };
+        if line.closed || line.points.len() < 2 {
+            continue;
+        }
+        for reversed in [false, true] {
+            let mut points = line.points.clone();
+            if reversed {
+                points.reverse();
+            }
+            let end = points[points.len() - 1];
+            let open = in_open_water(end);
+            if !open && !in_pond(end) {
+                continue;
+            }
+            let wet = |point: Point| {
+                if open {
+                    in_open_water(point)
+                } else {
+                    in_pond(point)
+                }
+            };
+            // The door is the first point of the last run of points in the water.
+            let mut first = points.len() - 1;
+            while first > 0 && wet(points[first - 1]) {
+                first -= 1;
+            }
+            let door = points[first];
+            // Distance along the line from its start to each point.
+            let mut along = vec![0.0];
+            for pair in points.windows(2) {
+                along.push(along[along.len() - 1] + pair[0].distance(pair[1]));
+            }
+            let at_arc = |arc: f64| -> Point {
+                let index = along
+                    .partition_point(|value| *value < arc)
+                    .clamp(1, points.len() - 1);
+                let fraction =
+                    (arc - along[index - 1]) / (along[index] - along[index - 1]).max(1e-12);
+                points[index - 1] + (points[index] - points[index - 1]) * fraction
+            };
+            let before = points
+                .iter()
+                .rev()
+                .find(|point| point.distance(end) > 1e-9)
+                .copied()
+                .unwrap();
+            let direction = (end - before) * (1.0 / end.distance(before));
+            let to_end = along[along.len() - 1] - along[first];
+            let mut walk = Vec::new();
+            for step in -15..=15 {
+                let offset = f64::from(step);
+                let arc = along[first] + offset;
+                if arc < 0.0 {
+                    continue;
+                }
+                if offset <= to_end {
+                    walk.push((offset, at_arc(arc)));
+                } else if open {
+                    walk.push((offset, end + direction * (offset - to_end)));
+                }
+            }
+            found.push(Join {
+                kind: line.kind,
+                creek: line.origin == crate::layout::Origin::Creek,
+                depth: channel.depth,
+                in_open_water: open,
+                walk,
+                door,
+                direction,
+            });
+        }
+    }
+    found
+}
+
+#[test]
+fn along_the_middle_of_a_line_that_runs_into_water_the_depth_runs_on_with_no_dip() {
+    let (mut canals, mut streams, mut creeks, mut ponds) = (0, 0, 0, 0);
+    for (seed, layout) in starts().filter(|(seed, _)| *seed <= 6) {
+        for join in joins(layout) {
+            match (join.in_open_water, join.creek, join.kind) {
+                (false, _, _) => ponds += 1,
+                (true, true, _) => creeks += 1,
+                (true, false, TileKind::Canal) => canals += 1,
+                (true, false, _) => streams += 1,
+            }
+            let depths: Vec<(f64, f64)> = join
+                .walk
+                .iter()
+                .map(|(offset, point)| (*offset, depth(layout, *point)))
+                .collect();
+            let name = format!(
+                "seed {seed} {:?} at {:?}: {depths:.2?}",
+                join.kind, join.door
+            );
+            // Inside the line, up to its door, it is as deep as the line, give or take the rounding off
+            // where the line and a bed are about as deep (at most 2 cm).
+            for (offset, depth) in &depths {
+                if *offset <= 0.0 {
+                    assert!(*depth >= join.depth - 0.05, "{name}");
+                }
+            }
+            // No dip: nowhere is it more than 10 cm shallower than the lower of the line's own depth
+            // and the bed at the far end of the walk (a canal is deeper than the lake it runs into).
+            let last = depths[depths.len() - 1].1;
+            let floor = join.depth.min(last) - 0.1;
+            let least = depths
+                .iter()
+                .map(|(_, depth)| *depth)
+                .fold(f64::INFINITY, f64::min);
+            assert!(least >= floor, "{name}");
+            if join.in_open_water {
+                assert!(
+                    depths[depths.len() - 1].0 >= 14.0,
+                    "{name}: the walk reaches 15 m out"
+                );
+            }
+        }
+    }
+    assert!(
+        canals >= 6 && streams >= 3 && creeks >= 4 && ponds >= 6,
+        "{canals} {streams} {creeks} {ponds}"
+    );
+}
+
+/// The lake's bed as it was before a line's water was a thing: the distance to the nearest shore of
+/// the lake, with nothing taken out of it, at the lake's slope, down to its deepest.
+fn lake_bed_before(layout: &Layout, point: Point) -> f64 {
+    let bed = bed_of(TileKind::Lake);
+    let from_shore = layout
+        .chains
+        .iter()
+        .filter(|chain| chain.grounds.0 == TileKind::Lake || chain.grounds.1 == TileKind::Lake)
+        .filter(|chain| is_open(chain.grounds.0) != is_open(chain.grounds.1))
+        .map(|chain| point.distance_to_line(&chain.line, chain.closed))
+        .fold(f64::INFINITY, f64::min);
+    (from_shore * bed.slope).min(bed.deepest)
+}
+
+#[test]
+fn across_the_mouth_of_the_canal_the_water_in_front_of_it_is_as_deep_as_the_canal_and_10_m_along_the_bank_it_is_shallow_as_before(
+) {
+    let (_, layout) = starts().find(|(seed, _)| *seed == 1).unwrap();
+    let join = joins(layout)
+        .into_iter()
+        .find(|join| join.kind == TileKind::Canal && join.in_open_water)
+        .expect("the canal of the start map runs into the river");
+    // The door is at (329, -348) or near it: the canal of the start map at seed 1.
+    assert!(
+        join.door.distance(Point::new(334.0, -345.0)) < 10.0,
+        "{:?}",
+        join.door
+    );
+    // Right in front of the mouth, in the middle (the first 2 m): the canal's depth, 2 m. Beyond it the
+    // depth falls smoothly to the lake's own deepest, 1.5 m, over the stretch.
+    for offset in [1.0, 2.0] {
+        let (_, point) = join.walk.iter().find(|(at, _)| *at == offset).unwrap();
+        assert!(
+            depth(layout, *point) >= join.depth - 0.05,
+            "{offset} m: {}",
+            depth(layout, *point)
+        );
+    }
+    // 10 m either side of the mouth along the bank, a little out into the water: the bed it was. On
+    // the side where the bank runs straight on (south-east here) it is shallow; on the other the
+    // shore bends away from the mouth and the lake is at its deepest 2 m out, as it was.
+    let along_bank = Point::new(-join.direction.y, join.direction.x);
+    for side in [-10.0, 10.0] {
+        for out in [1.0, 2.0, 4.0] {
+            let point = join.door + along_bank * side + join.direction * out;
+            assert!(is_lake_water(layout, point), "{point:?}");
+            let (now, before) = (depth(layout, point), lake_bed_before(layout, point));
+            assert!(
+                (now - before).abs() < 1e-6,
+                "{side} m, {out} out: {now} against {before}"
+            );
+        }
+    }
+    let shallow = join.door + along_bank * -10.0 + join.direction * 2.0;
+    assert!(depth(layout, shallow) < 0.5, "{}", depth(layout, shallow));
+}
+
+fn is_lake_water(layout: &Layout, point: Point) -> bool {
+    layout.surface.ground(point) == Some(TileKind::Lake)
+}
+
+/// Maps with a line on them and no line that runs into water: a canal that runs off the map and a
+/// ditch on land. Each with the hash of the height every 3 m, as `NO_MOUTH` has, taken before.
+const NO_JOIN: [(&str, u64, u64); 2] = [
+    (
+        "pa cn pa\n pa cn pa\npa cn pa\n pa pa pa\n",
+        1,
+        18345921320327606944,
+    ),
+    (
+        "pa pa pa pa\n pa di di pa\npa pa pa pa\n pa pa pa pa\n",
+        2,
+        13312010454809589783,
+    ),
+];
+
+#[test]
+fn a_map_whose_lines_run_into_no_water_is_as_deep_as_it_was() {
+    for (text, seed, hash) in NO_JOIN {
+        let layout = laid_out(text, seed);
+        assert!(layout.surface.arrivals().is_empty(), "{text}");
+        assert_eq!(height_hash(layout).0, hash, "{text}");
+    }
+}

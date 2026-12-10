@@ -95,6 +95,11 @@ pub(super) fn build(world: &World) -> Vec<Point> {
                     })
             })
         })
+        .filter(|(point, _, beside)| {
+            // A shore or a pond has no reeds where a line of water runs into it: that is water, not
+            // bank. (Beside a line they stand outside its water already.)
+            beside.is_some() || !world.surface.in_arriving_water(*point)
+        })
         .map(|(point, _, _)| point)
         .filter(|point| {
             bridges

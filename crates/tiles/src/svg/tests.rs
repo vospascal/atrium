@@ -436,10 +436,19 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // on the border between them, so the depth tint and a depth contour of the water changed
     // (the picture was looked at before and after: the pale band across the mouth is gone). It
     // is 9 bytes longer; the two other maps have no sea and did not move.
+    // Then water that meets water was given no bank (`layout/height/arrivals.rs`): a line that runs
+    // into open water or a pond has the bank stroke of the shore cut out across its mouth, the
+    // depth runs on through the mouth, and no bank plant stands in it. All three maps have such a
+    // join (the ditch and the stream of the first two run into a lake, the big pick has a canal,
+    // a stream and a marsh that do), so all three moved: the first has 5 lines of 366 changed
+    // (two paths of the depth tint, two bank strokes and a fill beside them; the same length),
+    // the second 1 line (a bank stroke; the same length), and the big pick is 229
+    // bytes longer. The pictures were looked at before and after: the dark bank no longer
+    // crosses the mouth, nor the pale band of shallows.
     let drawn = [
-        (0xedd9_5fac_8f69_762a, 134_273),
-        (0x6e61_af18_d422_b5af, 141_410),
-        (0xae32_3cd3_b6f9_b5f7, 510_422),
+        (0x8676_2d0a_06b6_f6ea, 134_273),
+        (0x0971_1adb_a59a_d46f, 141_410),
+        (0x47c7_e306_6570_735d, 510_651),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);

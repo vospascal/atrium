@@ -314,14 +314,16 @@ pub(super) fn borders(drawing: &Drawing) -> Option<Group> {
         let Some(drawing_of) = chain.border.and_then(border_drawing) else {
             continue;
         };
-        let outline = drawing.line_on_ground(&chain.line, chain.closed, 0.0);
+        // Where a line of water runs into the water this chain is the shore of, there is no bank
+        // across the water that comes in: the chain is drawn in the pieces that are left.
+        let drawn = Drawn::of(drawing, &chain.line, chain.closed);
         shapes.push(PathShape::shape(
             format!(
                 "fill=\"none\" stroke=\"{OUTLINE}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"",
                 number(OUTLINE_WIDTH)
             ),
             Paint::Line,
-            vec![Part::line(outline, chain.closed)],
+            drawn.parts(drawing, 0.0),
         ));
         let BorderDrawing::Stroke(style) = drawing_of else {
             continue;
@@ -331,7 +333,14 @@ pub(super) fn borders(drawing: &Drawing) -> Option<Group> {
             .and_then(Border::standing_height)
             .filter(|_| drawing.view.shows_height());
         let Some(height) = standing else {
-            shapes.extend(border_shape(drawing, chain, &style, style.colour, 0.0));
+            shapes.extend(border_shape(
+                drawing,
+                chain,
+                &drawn,
+                &style,
+                style.colour,
+                0.0,
+            ));
             continue;
         };
         // Strokes lifted by less than their own width run into each other; a
@@ -341,11 +350,57 @@ pub(super) fn borders(drawing: &Drawing) -> Option<Group> {
         let base = darkened(style.colour, BASE_SHADE);
         for step in 0..=between {
             let above = height * step as f64 / (between + 1) as f64;
-            shapes.extend(border_shape(drawing, chain, &style, &base, above));
+            shapes.extend(border_shape(drawing, chain, &drawn, &style, &base, above));
         }
-        shapes.extend(border_shape(drawing, chain, &style, style.colour, height));
+        shapes.extend(border_shape(
+            drawing,
+            chain,
+            &drawn,
+            &style,
+            style.colour,
+            height,
+        ));
     }
     Group::bare(shapes)
+}
+
+/// A line as it is drawn: whole, or in the pieces that are left when the water of the lines that
+/// run into the water it borders is taken out of it.
+struct Drawn {
+    pieces: Vec<Vec<Point>>,
+    closed: bool,
+}
+
+impl Drawn {
+    fn of(drawing: &Drawing, points: &[Point], closed: bool) -> Drawn {
+        match drawing
+            .layout
+            .surface
+            .without_arriving_water(points, closed)
+        {
+            Some(pieces) => Drawn {
+                pieces,
+                closed: false,
+            },
+            None => Drawn {
+                pieces: vec![points.to_vec()],
+                closed,
+            },
+        }
+    }
+
+    /// The parts of a path along it, `above` metres over the ground.
+    fn parts(&self, drawing: &Drawing, above: f64) -> Vec<Part> {
+        self.pieces
+            .iter()
+            .map(|piece| {
+                Part::line(
+                    drawing.line_on_ground(piece, self.closed, above),
+                    self.closed,
+                )
+            })
+            .collect()
+    }
 }
 
 /// One drawing of the border of a chain in `colour`, `above` metres over the
@@ -353,22 +408,28 @@ pub(super) fn borders(drawing: &Drawing) -> Option<Group> {
 fn border_shape(
     drawing: &Drawing,
     chain: &Chain,
+    drawn: &Drawn,
     style: &BorderStyle,
     colour: &str,
     above: f64,
 ) -> Option<Shape> {
     if style.tapers() && !chain.closed {
-        let outline = tapered(&chain.line, style.width);
-        if outline.is_empty() {
+        let outlines: Vec<Vec<Point>> = drawn
+            .pieces
+            .iter()
+            .map(|piece| tapered(piece, style.width))
+            .filter(|outline| !outline.is_empty())
+            .collect();
+        if outlines.is_empty() {
             return None;
         }
         Some(PathShape::shape(
             format!("fill=\"{colour}\""),
             Paint::Filled,
-            vec![Part::line(
-                drawing.line_on_ground(&outline, true, above),
-                true,
-            )],
+            outlines
+                .iter()
+                .map(|outline| Part::line(drawing.line_on_ground(outline, true, above), true))
+                .collect(),
         ))
     } else {
         Some(PathShape::shape(
@@ -378,10 +439,7 @@ fn border_shape(
             } else {
                 Paint::Line
             },
-            vec![Part::line(
-                drawing.line_on_ground(&chain.line, chain.closed, above),
-                chain.closed,
-            )],
+            drawn.parts(drawing, above),
         ))
     }
 }
@@ -408,6 +466,32 @@ pub(super) fn pools(drawing: &Drawing, seen: Seen) -> Option<Group> {
         } else {
             drawing.line_at(&pool.outline, 0.0)
         };
+        // Where a line of water runs into a pond there is no bank across the water that comes in:
+        // the outline is drawn in the pieces that are left, and the fill is a shape of its own.
+        let arrivals = if perched || seen == Seen::WaterOnly {
+            None
+        } else {
+            layout.surface.without_arriving_water(&pool.outline, true)
+        };
+        if let Some(pieces) = arrivals {
+            shapes.push(PathShape::shape(
+                format!("fill=\"{fill}\" stroke=\"none\""),
+                Paint::Filled,
+                vec![Part::line(outline, true)],
+            ));
+            shapes.push(PathShape::shape(
+                format!(
+                    "fill=\"none\" stroke=\"{OUTLINE}\" stroke-width=\"{}\" stroke-linejoin=\"round\"",
+                    number(OUTLINE_WIDTH)
+                ),
+                Paint::Line,
+                pieces
+                    .iter()
+                    .map(|piece| Part::line(drawing.line_at(piece, 0.0), false))
+                    .collect(),
+            ));
+            continue;
+        }
         let attributes = match seen {
             Seen::Whole => format!(
                 "fill=\"{fill}\" stroke=\"{OUTLINE}\" stroke-width=\"{}\" stroke-linejoin=\"round\"",

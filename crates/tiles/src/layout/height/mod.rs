@@ -34,6 +34,7 @@
 //! The rim of the map does not count: a patch cut off by the edge of the map
 //! runs on beyond it.
 
+mod arrivals;
 mod bed;
 mod contours;
 mod foredune;
@@ -83,9 +84,18 @@ struct ChainField {
     between_open_water: Vec<bool>,
     /// The two beds a mouth joins, when the map has a mouth.
     mouth: Option<bed::Mouth>,
+    /// The chains that border open water with the water that arrives taken out of them, when a
+    /// line runs into open water: where the bed is as far from land as it is from the nearest of these.
+    shore_index: Option<SegmentIndex>,
 }
 
 impl ChainField {
+    /// The index of the chains for the bed of open water: the one that has no shore where a
+    /// line of water comes in.
+    fn shore_index(&self) -> &SegmentIndex {
+        self.shore_index.as_ref().unwrap_or(&self.index)
+    }
+
     fn borders_open_water(&self, chain: usize) -> bool {
         self.borders_water[chain]
     }
@@ -143,6 +153,8 @@ pub(crate) struct Surface {
     water_lines: LineField<crate::kinds::Channel>,
     raised_lines: LineField<crate::kinds::Ridge>,
     ponds: Vec<Pond>,
+    /// Where a line of water runs into open water or a pond.
+    arrivals: Vec<arrivals::Arrival>,
     hills: Hills,
     seed: u64,
 }
@@ -157,6 +169,26 @@ impl Surface {
         seed: u64,
         hills: Hills,
     ) -> Surface {
+        let ponds: Vec<Pond> = ponds
+            .iter()
+            .filter_map(|pool| match rules(pool.source).role {
+                Role::Pool(basin) => Some(Pond {
+                    centre: pool.centre,
+                    radius: pool.radius,
+                    reach: pool
+                        .outline
+                        .iter()
+                        .map(|point| point.distance(pool.centre))
+                        .fold(pool.radius, f64::max),
+                    outline: pool.outline.clone(),
+                    depth: basin.depth,
+                }),
+                Role::Ground(_) | Role::OpenWater(_) | Role::Line(_) => None,
+            })
+            .collect();
+
+        let locator = Locator::new(regions, bounds);
+        let arrivals = arrivals::find(lines, &locator, &ponds);
         let chain_segments = chains
             .iter()
             .enumerate()
@@ -178,18 +210,46 @@ impl Surface {
                 open(chain.grounds.0) && open(chain.grounds.1)
             })
             .collect();
+        let borders_water: Vec<bool> = chains
+            .iter()
+            .map(|chain| {
+                let open = |ground: TileKind| matches!(rules(ground).role, Role::OpenWater(_));
+                open(chain.grounds.0) || open(chain.grounds.1)
+            })
+            .collect();
+        // Where a line runs into open water the shore is not a shore: the bed is as far from land
+        // as from the chains with the water that arrives taken out of them.
+        let shore_index = arrivals
+            .iter()
+            .any(|arrival| arrival.in_open_water)
+            .then(|| {
+                let open_arrivals: Vec<arrivals::Arrival> = arrivals
+                    .iter()
+                    .filter(|arrival| arrival.in_open_water)
+                    .cloned()
+                    .collect();
+                let segments = chains
+                    .iter()
+                    .enumerate()
+                    .filter(|(owner, _)| borders_water[*owner])
+                    .flat_map(|(owner, chain)| {
+                        match arrivals::cut(&chain.line, chain.closed, &open_arrivals) {
+                            Some(pieces) => pieces
+                                .iter()
+                                .flat_map(|piece| segments_of(piece, false, owner))
+                                .collect(),
+                            None => segments_of(&chain.line, chain.closed, owner),
+                        }
+                    })
+                    .collect();
+                SegmentIndex::new(bounds, segments)
+            });
         let chain_field = ChainField {
             index: SegmentIndex::new(bounds, chain_segments),
             grounds: chains.iter().map(|chain| chain.grounds).collect(),
             embankments,
             embankment_reach,
-            borders_water: chains
-                .iter()
-                .map(|chain| {
-                    let open = |ground: TileKind| matches!(rules(ground).role, Role::OpenWater(_));
-                    open(chain.grounds.0) || open(chain.grounds.1)
-                })
-                .collect(),
+            borders_water,
             borders_the_sea: chains
                 .iter()
                 .map(|chain| {
@@ -203,6 +263,7 @@ impl Surface {
                 .contains(&true)
                 .then(bed::Mouth::of_the_kinds),
             between_open_water,
+            shore_index,
         };
 
         let mut water_segments = Vec::new();
@@ -232,26 +293,8 @@ impl Surface {
             }
         }
 
-        let ponds = ponds
-            .iter()
-            .filter_map(|pool| match rules(pool.source).role {
-                Role::Pool(basin) => Some(Pond {
-                    centre: pool.centre,
-                    radius: pool.radius,
-                    reach: pool
-                        .outline
-                        .iter()
-                        .map(|point| point.distance(pool.centre))
-                        .fold(pool.radius, f64::max),
-                    outline: pool.outline.clone(),
-                    depth: basin.depth,
-                }),
-                Role::Ground(_) | Role::OpenWater(_) | Role::Line(_) => None,
-            })
-            .collect();
-
         Surface {
-            locator: Locator::new(regions, bounds),
+            locator,
             chains: chain_field,
             water_lines: LineField {
                 index: SegmentIndex::new(bounds, water_segments),
@@ -264,6 +307,7 @@ impl Surface {
                 sections: raised_sections,
             },
             ponds,
+            arrivals,
             hills,
             seed,
         }
@@ -286,7 +330,8 @@ impl Surface {
         };
         let raised = bare + sections::embankment(self, point);
         let pooled = sections::ponds(self, point, raised);
-        let channelled = sections::water_lines(self, point, pooled);
+        let in_open_water = matches!(rules(ground).role, Role::OpenWater(_));
+        let channelled = sections::water_lines(self, point, pooled, in_open_water);
         Some(sections::raised_lines(self, point, channelled))
     }
 
@@ -328,11 +373,15 @@ impl Surface {
     /// For open water on a map with a mouth it is the distance to land, as the bed is:
     /// the border between a lake and the sea is no edge of either.
     pub(crate) fn depth(&self, point: Point, ground: TileKind) -> f64 {
-        if self.chains.mouth.is_some() && matches!(rules(ground).role, Role::OpenWater(_)) {
+        let open_water = matches!(rules(ground).role, Role::OpenWater(_));
+        if open_water && self.chains.mouth.is_some() {
             return self
                 .chains
-                .index
+                .shore_index()
                 .nearest(point, DEPTH_CAP, |chain| self.chains.is_land_shore(chain));
+        }
+        if open_water {
+            return self.distance_to_shore_of(point, ground, DEPTH_CAP);
         }
         self.distance_to_chain_of(point, ground, DEPTH_CAP)
     }
@@ -349,6 +398,37 @@ impl Surface {
 
     /// The distance from `point` to the nearest chain that has `ground` on one
     /// side, or `cap` if none is nearer.
+    /// The distance from `point` to the nearest shore of the open water `ground`, or `cap` if none
+    /// is nearer: where a line of water comes in there is no shore.
+    fn distance_to_shore_of(&self, point: Point, ground: TileKind, cap: f64) -> f64 {
+        self.chains
+            .shore_index()
+            .nearest(point, cap, |chain| self.chains.separates(chain, ground))
+    }
+
+    /// The parts of the line `points`, a chain or the outline of a pond, that are left when the
+    /// water of every line that runs into the open water or the pond is taken out of it, so that
+    /// nothing is drawn along a bank across the water that arrives; `None` when nothing is.
+    pub(crate) fn without_arriving_water(
+        &self,
+        points: &[Point],
+        closed: bool,
+    ) -> Option<Vec<Vec<Point>>> {
+        arrivals::cut(points, closed, &self.arrivals)
+    }
+
+    /// Whether `point` is in the water of a line near where it runs into open water or a pond: the
+    /// last stretch of it, as wide as the line.
+    pub(crate) fn in_arriving_water(&self, point: Point) -> bool {
+        self.arrivals.iter().any(|arrival| arrival.holds(point))
+    }
+
+    /// The water lines that run into open water or a pond, for the tests.
+    #[cfg(test)]
+    pub(crate) fn arrivals(&self) -> &[arrivals::Arrival] {
+        &self.arrivals
+    }
+
     fn distance_to_chain_of(&self, point: Point, ground: TileKind, cap: f64) -> f64 {
         self.chains
             .index

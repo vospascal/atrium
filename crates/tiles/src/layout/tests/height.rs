@@ -829,7 +829,23 @@ fn the_nearest_chain_of_a_ground_is_found_as_a_brute_force_search_finds_it() {
                         chain.grounds.0 == ground || chain.grounds.1 == ground
                     }
                 })
-                .map(|chain| point.distance_to_line(&chain.line, chain.closed))
+                .map(|chain| {
+                    // Where a line of water runs into the open water there is no shore.
+                    let pieces = if open(ground) {
+                        layout
+                            .surface
+                            .without_arriving_water(&chain.line, chain.closed)
+                    } else {
+                        None
+                    };
+                    match pieces {
+                        Some(pieces) => pieces
+                            .iter()
+                            .map(|piece| point.distance_to_line(piece, false))
+                            .fold(f64::INFINITY, f64::min),
+                        None => point.distance_to_line(&chain.line, chain.closed),
+                    }
+                })
                 .fold(crate::layout::DEPTH_CAP, f64::min);
             assert!(
                 (layout.surface.depth(point, ground) - brute).abs() < 1e-9,

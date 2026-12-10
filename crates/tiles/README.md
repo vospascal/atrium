@@ -191,7 +191,7 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   The ground under the point decides what it is made of: a land ground has a level, its roughness
   made of world-fixed noise, and is drawn towards the height of every border within reach (0 at open
   water, the mean of the two levels between two lands), so that on a border both sides agree; open
-  water has a bed that falls away from its shore (from the nearest land: a mouth is no shore); then the sea dike, ponds, water lines and raised
+  water has a bed that falls away from its shore (from the nearest land: a mouth is no shore, nor is the door of a line that runs into it); then the sea dike, ponds, water lines and raised
   lines are laid on in that order, each as a cross-section across its line. It is sampled on a 1 m
   grid, fixed to the world, for the contour lines, the shading and the summary. Two kinds of ground have
   relief with a direction, both functions of the point alone: sand by the sea stands in a *foredune*
@@ -478,7 +478,7 @@ the lines), `curve` and `warp`, `chains` (border chains: `chains.rs` finds them 
 laid out; `smooth`, `straight`, `obstacles` and `settle` in `chains/` make their points), `index` (one bucket
 grid of segments that the warp, the height and the chains' clearance checks all ask), `patches` (the connected sixths of one ground, which the chains ask for a patch's size and the regions take their outlines round), `regions`, `ponds` (pools of pond hexes),
 `creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lakes` (how the water of the lakes moves: after the surface, from the directions `flow` gave; `basin`, `stretches`, `rim`, `solve`, `field`, `build`), `lifts` (the raised and lowered tiles as plain data for the height:
-a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, line
+a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, `arrivals` (where a line runs into water), line
 cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
 crossings), `scatter` (pools, trees, the rows of trees along planted lanes, reeds). `src/meet.rs` says what stands where two grounds meet
 and what a path needs to cross it. `src/svg/` draws. The relief (the 1 m samples and what they show)
@@ -1690,6 +1690,59 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   - *Known gaps.* The join is 30 m and symmetric; a mouth narrower than 60 m has the beds mixed over the whole of it
     and the depth there is the sea's and lake's mix at once; a river that joins the sea not at a straight border but round
     a spit has several mouth chains, each joined the same way (no map has one yet).
+- **Where water meets water there is no bank: a line that runs into open water or a pond (2026-12-10).** The app
+  showed the big canal of the start map (seed 1, at 334,-345) run into the river with the river's dark bank stroke
+  across its mouth like a dam, the river's pale shallow band across it, a dark tongue of depth in front of it and a
+  contour bent round the tongue. All of it was one cause: the line hex has the ground of its banks, so the shore chain
+  of the open water ran straight across the line's door and everything that reads a shore (the bed, the bank stroke,
+  the reeds) treated the door as shore. The same went for a stream into a lake, a creek into the sea and a ditch into a
+  lake or a pond. It is one rule for every kind of join (`layout/height/arrivals.rs`).
+  - *What is an arrival.* The last stretch of a water line (`LEAD` = 10 m back from where it is in the water to its
+    end, 4.5 m past the door) when its end is in open water (`Locator`) or in a pond. A line that ends on another
+    line, a creek fork or a ditch into a canal is not one: two troughs meet and the lower wins, which has no bank to
+    take away (looked at on the start maps: those joins were already right, and are not touched).
+  - *The shore is cut, not moved.* The part of a shore chain that is inside the arriving water (a capsule as wide as
+    the line round its tail) is left out (`cut`): from the distance to land the bed uses (`Surface::depth`,
+    `bed.rs`), and from the bank stroke the drawing puts along the chain (`layers::borders`, in pieces), and from
+    the outline of a pond (`layers::pools`: a fill that has no stroke and the open pieces of the outline as strokes).
+    The chains themselves are not touched, so what the grounds, the shading of the land and the borders do is as it was.
+  - *The depth runs on.* Past the end of a line (`Arrival::beyond`) its depth goes on as a strip as wide as the line,
+    deepest in the middle (`depth * (1 - (across / half)^2)`), for two widths of the line (`STRETCH_IN_WIDTHS`, 16 m
+    for the 4 m canal, 4.5 m for a 1.5 m stream) falling by a smoothstep to the bed there. The stretch comes from the
+    line's width, not from the lake: a wide river takes a long time to be the lake's, a ditch does not. The canal is
+    2.0 m deep and the lake's deepest is 1.5, so a canal's depth falls smoothly from 2.0 to 1.5 over its stretch and
+    the "no shallower than the line's own depth" of the brief is read as "no shallower than the smaller of the
+    line's depth and the bed's there". The strip is held to what its bank allows from the land (`allowed_from_land`,
+    the line's own `bank_run`) and fades out where the ground is not a bed (the crest of a sea dike, `DIKE_SKIRT`), or
+    a creek would dig the dike.
+  - *How a trough and a bed are laid together* (`excess_over`). Not by the deeper of the two: that has a corner where
+    one overtakes the other, and the 0.1 m height-step test and the contours see it. The water is the bed, and deeper
+    by what the line is deeper than the bed, with the first 15 cm of that rounded off. So where a line and a bed are
+    about as deep the water is up to 2 cm shallower than either (0.38 for 0.4 in a pond), which is the price of no corner.
+  - *What it cost to learn.* (1) A segment index may visit a segment twice; a smooth blend taken per visit is not
+    idempotent and a 4 cm difference showed between two maps that only differed far away (`grown.rs`,
+    `one_tile_changes_few_of_the_pieces`). The sharp maximum is taken over the segments and arrivals, and the one
+    smooth step with the bed after. (2) A strip with no cap by the distance to land dug a 3 m hole in a sea dike's crest, and one
+    that was not faded left a 0.28 m step where the ground rises from the bed. (3) The shore chain is not the
+    water's edge for a line: cutting it by the line's width leaves a small stub at each corner, which is the bank
+    stroke ending with its round cap, on purpose.
+  - *What the drawing shows at a join now.* The bank stroke ends at the two corners of the mouth (a small stub of it
+    on each side) and does not cross; the depth contours bend round the end of the arriving water, not across it,
+    and the tint is the line's depth running on to the bed. The base fills of the line's water and the open water
+    differ (the fills are not blended), the sea's pattern stops at its edge and the hex lines cross it: those still mark
+    the join, as they mark a lake and the sea. Bank plants (`scatter/reeds.rs`, `Surface::in_arriving_water`) do not stand
+    in the mouth of a line, on a shore or round a pond; beside a line they stood outside its water already.
+  - *Tests.* `layout/tests/mouth.rs`: the depth along the middle of every line into open water or a pond on the
+    start maps of 30x26, seeds 1 to 6, from 15 m inside to 15 m out (27 joins in all: no dip of more than 10 cm
+    below the lower of the line's depth and the bed at the far end), across the mouth of the seed 1 canal, and a hash
+    of the heights of maps with no such join (`NO_JOIN`, taken before). `svg/join_tests.rs`: no bank stroke or pond outline
+    of the drawing has a segment that crosses a cut across the mouth, 0.8 of the line's width, and no bank plant stands in
+    it; it reads the shapes the layers make, not pixels.
+  - *Known gaps.* The stretch of two widths and the strip's parabolic profile are a choice, not a measurement. A line
+    that runs into open water at a sharp angle to the shore has a mouth whose corners are not the same distance from
+    its end. The canal's depth is held to its bank from the land, so a wide canal into a shallow lake runs out of
+    bank before its stretch is over. The picture still shows the canal's deeper tongue in the river (2.0 against 1.5)
+    as a darker patch: it is the depth running on, and if it is not wanted the way to lose it is a shorter stretch.
 - **A creek has one mouth and one width per line, so the tree is cut where it forks.** The first version made every
   hex of the shore a mouth and walked the whole marsh by breadth-first search: a comb of parallel stubs, each a
   few tiles long, with no creek winding and none joining another. The rule now: 1 mouth per 4.5 shore tiles
