@@ -162,6 +162,12 @@ what is not.
    wheel zooms about the centre; a left click places. Open: a share code for a map that did not
    come from a start map, and more than one level of raising.
 
+   **Real height, 2026-12-10.** A piece says how high its ground is (`Pieces::heights`, a sample
+   every metre, the ones the contours were traced on) and the app draws each chunk as ground
+   that rises, at real heights, with depth, a soil wall where the map ends, and a pointer that
+   lands on the raised ground. A frame is 3 to 6 ms; the meshes of one edit are 0.4 ms. Next:
+   things that stand up (trees first), and raising a tile more than once.
+
 4. **The first shader on top: water.** The app's water shader draws over the SVG where the water
    mask is. What it needs from the generator is pulled out by this step and no earlier: the mask
    and which way the water flows (direction and speed are already recorded). A key hides the

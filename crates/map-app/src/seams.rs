@@ -17,7 +17,7 @@ use crate::offscreen;
 use crate::page_frame::PageFrame;
 use crate::rasterise::{self, Tree};
 use crate::renderer::Renderer;
-use crate::scene::{Draw, FlatHex, Slot, Surface, BACKGROUND};
+use crate::scene::{FlatHex, Slot, BACKGROUND};
 use crate::screen::Screen;
 
 /// How close to the border of two chunks, in screen pixels, a pixel counts as on it.
@@ -271,20 +271,14 @@ pub fn report(inputs: Inputs) -> Result<(), String> {
         renderer,
         request.width,
         request.height,
-        &screen.draws(flat_hexes, &[], Some(all)),
+        &screen.draws(flat_hexes, &[], &[], Some(all)),
     )?;
     // where the chunks' borders are on the screen: the lines the chunks have for edges, which in
     // the top view, the one this is for, are straight across and up
     let (mut vertical, mut horizontal) = (Vec::new(), Vec::new());
-    for draw in screen.draws(flat_hexes, &[], None) {
-        if let Draw::Ground {
-            surface: Surface::Chunk(_) | Surface::Detail(_),
-            corners,
-        } = draw
-        {
-            vertical.extend(corners.iter().map(|corner| f64::from(corner.position[0])));
-            horizontal.extend(corners.iter().map(|corner| f64::from(corner.position[1])));
-        }
+    for corners in screen.chunk_outlines() {
+        vertical.extend(corners.iter().map(|corner| corner.0));
+        horizontal.extend(corners.iter().map(|corner| corner.1));
     }
     let near = |lines: &[f64], at: u32| {
         lines

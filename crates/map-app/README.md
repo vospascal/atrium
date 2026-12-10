@@ -1,8 +1,8 @@
 # atrium-map
 
 A desktop app (macOS first) that shows the hex-tile landscape of `atrium-tiles` in a window, seen at an
-angle with real perspective, and lets a person lay tiles on it by hand, starting from one tile if they
-like. It is the first two steps of `docs/map-creation-plan.md`: the blueprint in a window, and placing by
+angle with real perspective over ground that really rises (the generator's heights, in metres, no
+exaggeration), and lets a person lay tiles on it by hand, starting from one tile if they like. It is the first two steps of `docs/map-creation-plan.md`: the blueprint in a window, and placing by
 hand. No audio, no game engine, no UI toolkit: winit for the window, wgpu for the
 drawing, resvg to turn the generator's SVG into a picture. ("Blueprint" is the page's picture of the map,
 the generator's drawing as the window shows it; the session and the worker still say so.)
@@ -59,7 +59,10 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | file | decides |
 |---|---|
 | `camera.rs` | the camera: perspective projection of the ground, the ray of a pixel, pan, zoom, turn, tilt, limits |
-| `sight.rs` | the part of the ground the screen sees, as a convex polygon; which chunks it touches |
+| `sight.rs` | the part of the ground the screen sees, as a convex polygon (the hull of the screen's corners on the paper and on the highest ground); which chunks it touches |
+| `terrain.rs` | the ground: a mesh for each chunk from its `Heights`, the height at a point (the same triangles), the ray against the ground |
+| `rim.rs` | which sides of which tiles are the map's rim: the one rule the walls are made from |
+| `walls.rs` | the soil walls along the rim: triangles from the rim and the terrain |
 | `gesture.rs` | what a press is: a click, a turn, a stroke, a pick or a grab |
 | `spots.rs` | the empty places that touch the map: the one rule shared by the pale hexagons and the tool |
 | `screen.rs` | what a scroll, pinch, wheel or grab means; which chunks, detail and palette are current |
@@ -67,7 +70,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `plan.rs` | from two lists of fingerprints, which pieces to draw and which chunks to drop |
 | `shown_page.rs` | which chunks of the window are in, whatever order they arrive in |
 | `extent.rs` | the ground the page covers, from the map's tiles |
-| `scene.rs` | the frame as an ordered list of draws in pixels |
+| `scene.rs` | the frame as an ordered list of draws: the ground, the walls, the pending hexagons draped on the ground and the spots in the world, the palette in pixels |
 | `session.rs`, `tool.rs`, `stroke.rs`, `history.rs` | what a gesture changes, the refresh bookkeeping, undo |
 | `detail.rs` | which chunks get a sharper picture and how sharp, the memory budget, what to ask for and what to drop |
 | `palette.rs`, `palette_svg.rs` | the rows and the SVG they are drawn from |
@@ -193,6 +196,85 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 - **A map file that exists and does not read is an error**, not a quiet fall back to the start map, or
   Cmd+S would overwrite the person's file with something they never saw.
 
+### The ground rises (2026-12-10)
+
+- **The heights are metres, and nothing multiplies them.** A sample of `Heights` is a height above the
+  paper and goes to the GPU as it is: no exaggeration factor exists, not as a setting either. What looks
+  steep is the generator's 14 to 20 m hills seen low.
+- **One set of triangles is the ground, three times.** A chunk's mesh is all 128x128 cells of its
+  129x129 samples, each cell two triangles split from its north-west to its south-east corner. The index
+  buffer of those is made once and shared by every chunk with all of its samples (`terrain::complete_indices`);
+  a chunk with a sample missing (the generator gives none outside the map) has its own indices without
+  the cells that touch the gap, so there is paper there (height 0) and no sheet pulled down to a hole.
+  `Terrain::height` (every lookup: pointing, walls, draped hexagons, the camera's idea of the highest
+  ground) and the ray's hit use the same rule on the same triangles, so what is pointed at is what is
+  drawn; `terrain.rs` tests the lookup against the mesh's own vertices by barycentric coordinates, which does not
+  go through the lookup. Full resolution was measured and is cheap (below); no coarser mesh exists, and
+  none should be added unless a measurement asks for it.
+- **The ground picture is not drawn over the mesh's gutter.** The mesh's uv runs over the chunk's inside
+  (`INNER_UV`), as the flat chunks did, so a seam is two chunks sharing the same edge vertices.
+- **Ground fragments are alpha-to-coverage, not blended and not cut off.** The generator's picture is
+  transparent outside the map's outline and the pictures hold colour multiplied by alpha. A cutoff left a
+  staircase rim; blending needs sorting and would write depth for the transparent rim. Un-multiplying
+  the colour and letting alpha pick how many of the 4 samples are covered gives a smooth rim that writes
+  depth only where there is paper. Looked at closely at the north rim, turned 180: clean. A scan of
+  the pictures for a line of background one or two pixels wide with land on both sides (a crack) found 3, 53
+  and 45 pixels in `--view 215,-70,160 --tilt 70` at turns 0, 60 and 180, 98 in the whole map at tilt 50,
+  and 0 in three more views; the ones looked at were the map's own thin gaps (the outline of a hexagon
+  seen edge-on at a low tilt, the ends of a fence), not a seam between chunks.
+  A hexagon's outline at tilt 0 is now smoothed by the samples, which the old build drew as a staircase.
+- **Depth is reversed-Z in Depth32Float** (clear 0, compare Greater): z/w = near/depth, so the far paper
+  keeps its precision. The near cut is the hardware's
+  clip against w (`NEAR_METRES`, 0.5).
+- **The rim is a wall of soil, from the surface down to 0, and nothing where the surface is 0** (the sea has
+  no cut face). The wall's sides are what `rim::of` says: a tile's sides whose neighbour has no tile,
+  worked out from `spots::neighbours`, so the rule that makes a spot a spot makes a wall. One tile has 6, two
+  tiles 10, and a hole in the map counts its sides too; all tested. The top follows `Terrain::height`
+  at every point along a side where the surface bends (where the side crosses a whole metre east or
+  north or a cell's diagonal), so it is the surface exactly and not a chord of it; a 14 m dune's crest
+  was 1.6 cm over a chord every metre, which showed as a hair of background. It stands 2 mm over
+  the surface to cover rounding.
+- **The colour of the soil is a copy** (`walls::SOIL`, `#917a57`) of `SOIL` in
+  `crates/tiles/src/svg/palette.rs`, which `atrium-tiles` does not export and I did not edit. A test pins
+  the value here; if the generator's changes, so must this. A known gap.
+- **There is no lighting.** The picture already holds the generator's hill shading; shading the mesh
+  again would shade twice. Slopes read by the picture's own shading, and by the walls and the horizon.
+- **Pointing is a ray against the ground, not against the paper.** `Terrain::hit` steps a pixel's ray at
+  most half a metre (horizontal or vertical) at a time, looks for the first step that is under the surface,
+  and halves the bracket 40 times; past the map it is the plane at 0, so a click over the edge, or on
+  the sea, lands on the paper. Painting, strokes, the hover spot and the grab all go through it. A hill in
+  front of a place hides it as it does on screen. The pixel of a ground point on a hill, pointed at again,
+  gives the point back to within 5 cm (tests: hill tops from four sides, slopes, points behind a hill
+  give what hides them, a ray that only grazes a crest). The grab keeps a 3D point: it takes the ray's
+  hit and keeps the plane at that height under the pointer, so a grab of a hilltop moves with the pointer
+  and not with the paper under it.
+- **The point looked at is at height 0, wherever the ground rises under it.** The camera model stays
+  a target on the paper at a distance; heights are metres on top of it. Zoom and the middle of the screen
+  therefore centre on the paper, and a hill in the middle of the screen is seen from the side rather than
+  centred on. It is the simpler model and the controls were already tried on it ("Feels good"); a camera
+  that follows the ground is a change to the controls and would be asked for.
+- **The sight sees the ground, not the paper.** What a screen sees is the hull of its corners' rays
+  on the paper (height 0) and on the highest ground loaded (`Camera::with_relief`): which chunks are in view
+  and which are far enough for the detail. On the paper alone, a 20 m hill at the near edge of a low
+  tilt-70 view was missed by the sight (its near foot is about 26 m nearer than the paper's edge at the
+  bottom of the screen, whatever the zoom); the relief hull catches it (`camera.rs` test of that case).
+  Which level of detail a chunk gets (`nearest_depth`) and the detail's chunk choice still take the
+  ground to be at 0; the tolerance of 1.2 in the level absorbs the difference (a 20 m hill at
+  a 160 m view is 12 percent nearer), and it was not worth a second pass over every chunk.
+- **Pending hexagons and spots lie on the ground.** A spot is at 0 on the paper (spots are where the
+  map is not, and its heights end at the map). A pending hexagon is cut into 6 sectors of 10x10 cells and
+  each vertex takes `Terrain::height` (0 where there is none) plus 5 cm, depth-tested but not
+  depth-writing, so it follows a hill and neither sinks into it nor floats over it.
+- **`--seams` is flat on purpose.** It compares the chunks with the generator's whole drawing, which is
+  the paper seen from above, so it draws flat ground (`Renderer::set_flat_ground`), no rim and no spots.
+  The frame it checks is the one that was checked before the ground rose.
+- **A tilt-0 picture is the old picture plus parallax, plus smooth edges.** Compared with the build
+  before this task (HEAD `d97bcb6`) at tilt 0: a map with no hills (`--blank sea`) differs in 0.27 percent
+  of its pixels, all of them the hexagon's outline, which was a staircase and is now sampled 4 times.
+  The wave pattern inside is identical. With hills the pixels move by what height does to a top view
+  (a point h metres up, d metres from the camera, is scaled by d/(d-h) about the middle of the
+  screen), and that is all it is: it is not an error.
+
 ## Measured (release, this Mac, 14 cores, 13 draw threads unless said)
 
 30x26 start (780 tiles): a page of 56 pieces. 44x36: 108 pieces. From an edit to the changed chunks being
@@ -217,6 +299,25 @@ is 1 ms and drawing one 26 ms on one thread on average.
 Fingerprints: one tile changes 6 of 56 pieces inside, 1 at the north edge, 2 at the west edge on 30x26
 and 5, 3 and 4 of 108 on 44x36; a tile that reaches farther (row 18, column 22) changed 38. `--patched`
 then compares every chunk with its piece drawn again: 0 of 255 in 0 pixels, every time.
+
+### With the ground (release, 2026-12-10)
+
+| | before (`d97bcb6`) | with heights |
+|---|---|---|
+| mesh upload, 30x26 (56 chunks) | none | 6.5 ms of the 19.6 ms upload; 23.5 MB held |
+| mesh upload, 44x36 (108 chunks) | none | 11.5 ms of the 39.9 ms upload; 43.7 MB held |
+| one edit's meshes (4 chunks) | none | 0.4 ms |
+| frame, 1440x900, tilt 0, drawn and read back / again | 19.6 / 1.9 ms | 22.2 / 3.4 ms |
+| frame, 1440x900, tilt 70 | 23.0 / 3.0 ms | 25.6 / 3.1 ms |
+| frame, 2880x1800 (scale 2), tilt 0 | 27.9 / 5.0 ms | 32.6 / 5.5 ms |
+| frame, 2880x1800 (scale 2), tilt 70 | 65.4 / 5.9 ms | 51.1 / 5.4 ms |
+| a tile inside the map, edit to screen (4 of 56 chunks drawn) | layout 0.114, pieces 0.320, read and draw 0.042, upload 0.0012 = 0.48 s | 0.109, 0.308, 0.041, 0.0016 = 0.46 s |
+
+"Drawn and read back" is the whole of one frame including the copy to the CPU; the second figure is the same
+frame again, which is the cost of a frame in the window without the copy of the first (the first
+includes shader compilation and the first look at the pictures). Whole-resolution meshes cost about 0.4 MB a
+chunk (129x129 vertices) and are held next to the 1 MB of each chunk's 512x512 picture; the
+frame costs at most 1.5 ms more than flat in these measurements. The edit is unchanged: it is the generator's.
 
 `--seams`, the frame drawn from chunks against the frame of the whole drawing in one piece, largest
 difference of any channel over the whole frame and within 2 px of a chunk border (30x26, 1440x900):
@@ -273,6 +374,21 @@ resvg is optimised and the crate's own loops are not; the picture is drawn on a 
   the view the same way), the click against drag threshold and `T` are untested by hand. The window was
   started and ran with `--timings` and nothing on stderr but the timings; `--picture` frames of the whole
   map, a 70 m view at tilt 60, tilt 50 turned 40 degrees, a one-tile start and spots were looked at.
+- **The rising ground has not been looked at in the window or driven by hand.** Pictures (`--picture`) at
+  tilt 70 and 50 from four turns, the rim and a dike close and low, and a raised blank tile were looked at;
+  pointing, grabbing and painting on hills are tested as logic and by pictures with `--paint`, not clicked.
+- **The soil colour is copied.** `walls::SOIL` is the generator's `SOIL` (`crates/tiles/src/svg/palette.rs`),
+  which the crate keeps to itself; a change there is not seen here.
+- **The camera can be inside a hill or under a hilltop.** There is no collision between the camera and
+  the ground: a low view that is moved onto a 20 m hill goes into it. The target is on the paper and the
+  distance is from the paper, so only a close, tilted view of a high place meets it.
+- **Detail level and the chunk choice for detail still take the ground to be at 0** (see above); the
+  sight does not. Closer ground under a hill than the level assumes is a little blurrier than it could be.
+- **A ray over the map's rim lands on the paper, not on the wall of the far side or the air.** Past the map is
+  the plane at 0, as the paper always was.
+- **Heights are the generator's, and the app has no way to inspect them but the picture.** The worst
+  case (a 20 m hill at the near edge, tilt 70) is a unit test of the sight, and was looked at in pictures; the
+  rest of the pointing is tested on the start map's highest hill.
 - **No share code for a one-tile start.** `atrium_tiles::TileMap::shared` takes a `Start` and makes a map
   from it, and the share code says how to make the same map; a map begun with `--blank` is not made from a
   start, so the title shows none, and Cmd+S with `--file` is the way to keep it. A code for any map would be

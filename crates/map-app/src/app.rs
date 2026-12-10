@@ -164,11 +164,16 @@ impl ApplicationHandler<Event> for App {
                     self.upload = Duration::ZERO;
                 }
             }
-            Event::Chunk { piece, levels } => {
-                if self.screen.chunk_arrived(piece) {
+            Event::Chunk {
+                piece,
+                levels,
+                heights,
+            } => {
+                if self.screen.chunk_arrived(piece, Arc::clone(&heights)) {
                     if let Some(window) = &mut self.window {
                         let started = Instant::now();
                         window.renderer.set_chunk(piece, &levels);
+                        window.renderer.set_ground(piece, &heights);
                         self.upload += started.elapsed();
                     }
                 }
@@ -497,6 +502,7 @@ impl App {
         let draws = self.screen.draws(
             &self.session.flat_hexes(),
             &self.session.spot_hexes(pointer),
+            self.session.rim(),
             None,
         );
         let Some(window) = &mut self.window else {

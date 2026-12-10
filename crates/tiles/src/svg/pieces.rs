@@ -16,7 +16,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::heights::Heights;
 use crate::kinds::TileKind;
+use crate::layout::Samples;
 use crate::parallel::in_parallel;
 use crate::piece::Piece;
 use crate::point::Point;
@@ -45,12 +47,14 @@ pub struct Pieces {
 struct Entry {
     piece: Piece,
     svg: String,
+    heights: Heights,
     fingerprint: u64,
 }
 
 impl Pieces {
     /// Every piece the drawing reaches into, in order (row, then column), with its
-    /// fingerprint: two pieces with the same fingerprint are the same drawing.
+    /// fingerprint: two pieces with the same fingerprint are the same drawing over the
+    /// same heights.
     /// Fingerprints are comparable within one run of the program only.
     pub fn fingerprints(&self) -> impl Iterator<Item = (Piece, u64)> + '_ {
         self.entries
@@ -68,22 +72,37 @@ impl Pieces {
             .ok()
             .map(|index| self.entries[index].svg.as_str())
     }
+
+    /// The height of what is seen over a piece, a sample every metre, or `None`
+    /// where the drawing has nothing: what lays the piece's drawing over ground
+    /// that rises.
+    pub fn heights(&self, piece: Piece) -> Option<&Heights> {
+        self.entries
+            .binary_search_by_key(&piece, |entry| entry.piece)
+            .ok()
+            .map(|index| &self.entries[index].heights)
+    }
 }
 
 /// The sheet cut to pieces on every core. `rings` are the rings of the clip
 /// path (the map's outline) and `margin` is how far a shape may lie from a
-/// piece's square and still go into it.
-pub(super) fn cut(sheet: &Sheet, rings: &[Vec<Point>], margin: f64) -> Pieces {
+/// piece's square and still go into it. `samples` are the heights the drawing was
+/// made from.
+pub(super) fn cut(sheet: &Sheet, rings: &[Vec<Point>], margin: f64, samples: &Samples) -> Pieces {
     let candidates = candidates(sheet, margin);
     let written = in_parallel(&candidates, |piece| write(*piece, sheet, rings, margin));
     let entries = candidates
         .iter()
         .zip(written)
         .filter_map(|(piece, svg)| {
-            svg.map(|svg| Entry {
-                piece: *piece,
-                fingerprint: fingerprint(&svg),
-                svg,
+            svg.map(|svg| {
+                let heights = Heights::over(*piece, samples);
+                Entry {
+                    piece: *piece,
+                    fingerprint: heights.mixed_into(fingerprint(&svg)),
+                    svg,
+                    heights,
+                }
             })
         })
         .collect();
@@ -402,7 +421,10 @@ mod tests {
             let svg = pieces
                 .svg(*piece)
                 .expect("a piece that is listed has a text");
-            assert_eq!(*print, fingerprint(svg));
+            let heights = pieces
+                .heights(*piece)
+                .expect("a piece that is listed has heights");
+            assert_eq!(*print, heights.mixed_into(fingerprint(svg)));
             seen.insert(*print);
             let (east, north) = piece.corner();
             assert!(
@@ -576,7 +598,7 @@ mod tests {
         let (_, layout) = start();
         let (sheet, rings) = sheet_of(layout);
         let margin = margin();
-        let pieces = cut(&sheet, &rings, margin);
+        let pieces = cut(&sheet, &rings, margin, &layout.relief().samples);
         let (mut circles, mut placed, mut parts, mut vertices) = (0, 0, 0, 0);
         for piece in candidates(&sheet, margin) {
             let (east, north) = piece.corner();

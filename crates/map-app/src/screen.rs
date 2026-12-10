@@ -4,19 +4,23 @@
 //! picture shows what the window would.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 
-use atrium_tiles::Piece;
+use atrium_tiles::{Heights, Piece};
 
 use crate::camera::{Camera, TILTED_DEGREES};
+use crate::chunks;
 use crate::command_line::MapSource;
 use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
 use crate::palette;
+use crate::rim::Side;
 use crate::scene::{self, Draw, FlatHex, ShownChunk};
 use crate::shown_page::ShownPage;
 use crate::sight::Sight;
+use crate::terrain::Terrain;
 
 /// One line of a mouse wheel is this much zoom: a notch is a tenth.
 const ZOOM_PER_WHEEL_LINE: f64 = 1.1;
@@ -80,8 +84,10 @@ pub struct Screen {
     window_height: f64,
     scale_factor: f64,
     camera: Option<Camera>,
-    /// The ground held by a middle or right button that is down.
-    held: Option<(f64, f64)>,
+    /// The ground held by a middle or right button that is down: east, north, up.
+    held: Option<[f64; 3]>,
+    /// The heights of the chunks that are shown.
+    terrain: Terrain,
     opening: Opening,
     shown: ShownPage,
     detail: Detail,
@@ -96,6 +102,7 @@ impl Screen {
             scale_factor,
             camera: None,
             held: None,
+            terrain: Terrain::new(),
             opening: Opening::default(),
             shown: ShownPage::default(),
             detail: Detail::default(),
@@ -151,11 +158,20 @@ impl Screen {
         }
     }
 
-    /// The ground at a point of the window, in metres east and north: where the
-    /// ray through the pixel meets it. Nothing before there is a camera, and
-    /// nothing above the horizon.
+    /// The ground at a point of the window, in metres east and north, which
+    /// is where the ray through the pixel meets the surface: what a click, a
+    /// stroke and a hover are over. Nothing before there is a camera, and nothing
+    /// above the horizon.
     pub fn metres_at(&self, x: f64, y: f64) -> Option<(f64, f64)> {
-        self.camera.as_ref()?.ground_at(x, y)
+        self.ground_point_at(x, y).map(|point| (point[0], point[1]))
+    }
+
+    /// The ground at a point of the window: where the ray through the pixel first
+    /// meets the surface, as east, north and height (`Terrain::hit`), or the paper
+    /// at height 0 where there is no surface under it.
+    pub fn ground_point_at(&self, x: f64, y: f64) -> Option<[f64; 3]> {
+        let (origin, direction) = self.camera.as_ref()?.ray(x, y);
+        self.terrain.hit(origin, direction)
     }
 
     /// The page of the map as of `revision` is known: it covers `extent` and its
@@ -171,6 +187,9 @@ impl Screen {
         drawn: &[Piece],
     ) -> Option<PageChange> {
         let dropped = self.shown.page_arrived(revision, extent, pieces)?;
+        for piece in &dropped {
+            self.terrain.remove(*piece);
+        }
         let area = self.map_area();
         // Only the first page fits the camera. After it the camera is in metres
         // and stays where it is when the page grows, so a tile added at the
@@ -190,6 +209,7 @@ impl Screen {
                 ),
             },
         });
+        self.sync_relief();
         // the detail is stale where the edit changes ground, and right everywhere else
         let detail_dropped = self.detail.changed(drawn.iter().chain(&dropped).copied());
         Some(PageChange {
@@ -200,8 +220,39 @@ impl Screen {
 
     /// A chunk arrived. This says whether it counts, and is then to be given to
     /// the renderer.
-    pub fn chunk_arrived(&mut self, piece: Piece) -> bool {
-        self.shown.chunk_arrived(piece)
+    pub fn chunk_arrived(&mut self, piece: Piece, heights: Arc<Heights>) -> bool {
+        let counts = self.shown.chunk_arrived(piece);
+        if counts {
+            self.terrain.insert(piece, heights);
+            self.sync_relief();
+        }
+        counts
+    }
+
+    /// The outlines of the chunks that are shown on the screen, as the paper
+    /// shows them, each as its corners in window pixels: where `--seams` looks for the
+    /// borders of the chunks.
+    pub fn chunk_outlines(&self) -> Vec<Vec<(f64, f64)>> {
+        let Some(camera) = &self.camera else {
+            return Vec::new();
+        };
+        self.shown
+            .chunks()
+            .into_iter()
+            .map(|piece| {
+                let ground = chunks::ground(piece);
+                [
+                    (ground.west, ground.north),
+                    (ground.east, ground.north),
+                    (ground.east, ground.south),
+                    (ground.west, ground.south),
+                ]
+                .into_iter()
+                .filter_map(|(east, north)| camera.project(east, north))
+                .map(|at| (at.x, at.y))
+                .collect()
+            })
+            .collect()
     }
 
     /// The ground the camera sees, once there is one.
@@ -228,6 +279,15 @@ impl Screen {
                 tilt_degrees,
                 turn_degrees,
             ));
+            self.sync_relief();
+        }
+    }
+
+    /// The camera knows how high the ground rises, for what it sees of it.
+    fn sync_relief(&mut self) {
+        let highest = self.terrain.highest();
+        if let Some(camera) = &mut self.camera {
+            *camera = camera.with_relief(highest);
         }
     }
 
@@ -279,15 +339,16 @@ impl Screen {
         }
     }
 
-    /// A middle or right button went down on the map at a point: the ground there is held.
     /// The distance in physical pixels the pointer may go with the left button down and
     /// the press still be a click: the logical distance times the screen's scale.
     pub fn click_slop(&self) -> f64 {
         gesture::CLICK_SLOP_LOGICAL_PIXELS * self.scale_factor
     }
 
+    /// A middle or right button went down on the map at a point: the ground there,
+    /// at its height, is held.
     pub fn grab_started(&mut self, x: f64, y: f64) {
-        self.held = self.metres_at(x, y);
+        self.held = self.ground_point_at(x, y);
     }
 
     /// The pointer moved by `delta` to `x`, `y` with the ground held: the ground follows it.
@@ -354,6 +415,7 @@ impl Screen {
         &self,
         flat_hexes: &[FlatHex],
         spots: &[FlatHex],
+        rim: &[Side],
         single_piece: Option<MetreRect>,
     ) -> Vec<Draw> {
         scene::draw_list(&scene::Frame {
@@ -368,6 +430,8 @@ impl Screen {
                     detailed: self.detail.level_of(piece).is_some(),
                 })
                 .collect::<Vec<_>>(),
+            terrain: &self.terrain,
+            rim,
             single_piece,
             flat_hexes,
             spots,
@@ -381,6 +445,7 @@ impl Screen {
 mod tests {
     use super::*;
     use crate::chunks::touching;
+    use crate::fixtures::some_heights;
     use crate::scene::{Slot, Surface};
 
     /// 600 m by 400 m, a little west of the origin and north of it.
@@ -509,7 +574,7 @@ mod tests {
     fn before_a_page_only_the_palette_is_drawn_and_after_its_chunks_the_chunks_come_first() {
         let mut screen = screen();
         screen.palette_drawn(440, 1000);
-        let before = screen.draws(&[], &[], None);
+        let before = screen.draws(&[], &[], &[], None);
         assert!(matches!(
             before.last(),
             Some(Draw::Quad {
@@ -520,24 +585,23 @@ mod tests {
         assert_eq!(before.len(), 2);
         arrive(&mut screen, 0);
         assert_eq!(
-            screen.draws(&[], &[], None).len(),
-            2,
-            "a frame has no chunk drawn yet"
+            screen.draws(&[], &[], &[], None).len(),
+            3,
+            "a frame has the camera and no chunk drawn yet"
         );
         let key = Piece::new(0, -1);
-        assert!(screen.chunk_arrived(key));
-        let after = screen.draws(&[], &[], None);
-        assert!(matches!(
-            after[0],
-            Draw::Ground { surface: Surface::Chunk(shown), .. } if shown == key
-        ));
+        assert!(screen.chunk_arrived(key, some_heights()));
+        let after = screen.draws(&[], &[], &[], None);
+        assert!(after.contains(&Draw::Mesh {
+            surface: Surface::Chunk(key)
+        }));
     }
 
     /// A close view of the middle of the page, with the chunks of it shown.
     fn close(screen: &mut Screen) -> Vec<crate::detail::Want> {
         arrive(screen, 0);
         for piece in pieces() {
-            screen.chunk_arrived(piece);
+            screen.chunk_arrived(piece, some_heights());
         }
         screen.wheeled(40.0);
         screen.poll_detail(Duration::from_secs(1));
@@ -550,12 +614,11 @@ mod tests {
 
     fn detailed(screen: &Screen) -> Vec<Piece> {
         screen
-            .draws(&[], &[], None)
+            .draws(&[], &[], &[], None)
             .iter()
             .filter_map(|draw| match draw {
-                Draw::Ground {
+                Draw::Mesh {
                     surface: Surface::Detail(piece),
-                    ..
                 } => Some(*piece),
                 _ => None,
             })
@@ -567,7 +630,7 @@ mod tests {
         let mut screen = screen();
         arrive(&mut screen, 0);
         for piece in pieces() {
-            screen.chunk_arrived(piece);
+            screen.chunk_arrived(piece, some_heights());
         }
         screen.poll_detail(Duration::from_secs(1));
         assert_eq!(screen.poll_detail(Duration::from_secs(2)), Next::Nothing);
@@ -630,11 +693,102 @@ mod tests {
         let mut screen = screen();
         arrive(&mut screen, 0);
         let gone = Piece::new(-1, -1);
-        assert!(screen.chunk_arrived(gone));
+        assert!(screen.chunk_arrived(gone, some_heights()));
         let mut fewer = pieces();
         fewer.remove(&gone);
         let change = screen.page_arrived(1, extent(), fewer, &[]).unwrap();
         assert_eq!(change.dropped, [gone]);
+    }
+
+    /// A screen showing the start map's chunks with their heights.
+    fn screen_with_relief() -> Screen {
+        let mut screen = screen();
+        let pieces: BTreeSet<Piece> = crate::fixtures::started_pieces()
+            .fingerprints()
+            .map(|(piece, _)| piece)
+            .collect();
+        let west = pieces
+            .iter()
+            .map(|piece| piece.corner().0)
+            .fold(f64::MAX, f64::min);
+        let east = pieces
+            .iter()
+            .map(|piece| piece.corner().0 + 128.0)
+            .fold(f64::MIN, f64::max);
+        let south = pieces
+            .iter()
+            .map(|piece| piece.corner().1 - 128.0)
+            .fold(f64::MAX, f64::min);
+        let north = pieces
+            .iter()
+            .map(|piece| piece.corner().1)
+            .fold(f64::MIN, f64::max);
+        let extent = MetreRect {
+            west,
+            south,
+            east,
+            north,
+        };
+        screen.page_arrived(0, extent, pieces.clone(), &[]);
+        for piece in pieces {
+            let heights = crate::fixtures::started_pieces()
+                .heights(piece)
+                .unwrap()
+                .clone();
+            assert!(screen.chunk_arrived(piece, Arc::new(heights)));
+        }
+        screen
+    }
+
+    #[test]
+    fn a_click_on_a_hill_is_on_the_hill_and_not_on_the_paper_behind_it() {
+        let mut screen = screen_with_relief();
+        let (_, (east, north, top)) = crate::fixtures::highest_piece();
+        screen.look_at(east, north, 120.0, 65.0, 20.0);
+        let camera = screen.camera.unwrap();
+        assert!(
+            (camera.relief_for_test() - top).abs() < 1e-6,
+            "the camera knows the relief"
+        );
+        let at = camera.project_at(east, north, top);
+        let (hit_east, hit_north) = screen.metres_at(at.x, at.y).unwrap();
+        assert!((hit_east - east).hypot(hit_north - north) < 0.05);
+        // on the paper plane the same pixel is somewhere else, metres away
+        let paper = camera.ground_at(at.x, at.y).unwrap();
+        assert!((paper.0 - east).hypot(paper.1 - north) > 3.0, "{paper:?}");
+        // and the point has its height
+        let point = screen.ground_point_at(at.x, at.y).unwrap();
+        assert!((point[2] - top).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_grab_of_a_hill_keeps_the_point_of_the_hill_under_the_pointer() {
+        let mut screen = screen_with_relief();
+        let (_, (east, north, top)) = crate::fixtures::highest_piece();
+        screen.look_at(east + 30.0, north - 10.0, 150.0, 60.0, 35.0);
+        let at = screen.camera.unwrap().project_at(east, north, top);
+        screen.grab_started(at.x, at.y);
+        for (dx, dy) in [(40.0, -25.0), (-120.0, 60.0), (200.0, 30.0)] {
+            screen.grab_moved(at.x + dx, at.y + dy, dx, dy);
+            let now = screen.camera.unwrap().project_at(east, north, top);
+            assert!(
+                (now.x - (at.x + dx)).abs() < 0.05 && (now.y - (at.y + dy)).abs() < 0.05,
+                "{now:?} not {},{}",
+                at.x + dx,
+                at.y + dy
+            );
+        }
+    }
+
+    #[test]
+    fn a_chunk_that_goes_takes_its_heights_with_it() {
+        let mut screen = screen_with_relief();
+        assert!(screen.terrain.highest() > 3.0);
+        let pieces: BTreeSet<Piece> = BTreeSet::new();
+        let change = screen.page_arrived(1, extent(), pieces, &[]).unwrap();
+        assert!(!change.dropped.is_empty());
+        assert!(screen.terrain.highest() < 1e-9);
+        assert!(screen.camera.unwrap().relief_for_test() < 1e-9);
     }
 
     #[test]

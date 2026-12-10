@@ -1,14 +1,17 @@
-//! What a frame shows, as a list of things to draw, in order, in physical
-//! pixels. Deciding this is arithmetic; the renderer only carries it out, so
-//! what is on screen (and in which order) is tested without a GPU.
+//! What a frame shows, as a list of things to draw, in order. Deciding this is
+//! arithmetic; the renderer only carries it out, so what is on screen (and in
+//! which order) is tested without a GPU.
 //!
-//! The ground is drawn through the camera (`camera.rs`): a chunk is a polygon of
-//! ground whose corners are put on the screen one by one, each with how deep it
-//! is, so that the GPU's perspective is the camera's.
+//! The ground is the chunks' meshes (`terrain.rs`) put on the screen by the GPU
+//! from the camera (`camera.rs`), and the walls of the rim, the pending hexagons
+//! and the spots stand in the world the same way; the palette and, for `--seams`,
+//! the page in one piece are drawn in window pixels.
 
 use crate::camera::Camera;
-use crate::chunks::{self, INNER_UV};
 use crate::geometry::{MetreRect, PixelRect};
+use crate::rim::Side;
+use crate::terrain::{Terrain, WorldVertex};
+use crate::walls;
 use atrium_tiles::Piece;
 
 /// The colour of the window and of a place with no tile.
@@ -16,6 +19,16 @@ pub const BACKGROUND: [u8; 3] = [0xf4, 0xf1, 0xea];
 
 /// The strip behind the palette's rows.
 const PALETTE_BACKING: [u8; 3] = [0xe9, 0xe5, 0xda];
+
+/// How far above the ground a hexagon lies, in metres: the pending hexagons are
+/// draped on the ground by lookups every metre or so, which is the mesh to within
+/// a few centimetres, and the spots lie on the paper; this keeps both from
+/// fighting what is under them for the pixels, and is far too little to see.
+pub const OVERLAY_LIFT_METRES: f64 = 0.05;
+
+/// How many parts a side of the triangles a draped hexagon is cut to is cut
+/// into: about a metre and a quarter, the spacing of the heights.
+const DRAPE_PARTS: usize = 10;
 
 /// The pictures the renderer holds, by what they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,10 +39,9 @@ pub enum Slot {
     Palette,
 }
 
-/// A picture that can be put on the ground.
+/// A picture of a chunk's ground.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Surface {
-    Slot(Slot),
     /// A chunk's picture, with its gutter left out.
     Chunk(Piece),
     /// The picture of a chunk's detail (`detail.rs`), the same part of it.
@@ -64,15 +76,21 @@ pub struct Corner {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Draw {
+    /// The camera the world things that follow are seen from.
+    View(Camera),
     /// A picture stretched over a rectangle of the window.
     Quad { slot: Slot, rect: PixelRect },
-    /// A picture on a convex polygon of the ground, given by its corners in order.
-    Ground {
-        surface: Surface,
-        corners: Vec<Corner>,
-    },
-    /// Flat triangles, three vertices each.
+    /// A picture on a convex polygon of the paper, given by its corners in
+    /// window pixels, in order.
+    Ground { slot: Slot, corners: Vec<Corner> },
+    /// A chunk's ground: its mesh with its picture.
+    Mesh { surface: Surface },
+    /// Flat triangles in window pixels, three vertices each.
     Triangles(Vec<Vertex>),
+    /// Opaque triangles standing in the world, three vertices each.
+    Solid(Vec<WorldVertex>),
+    /// See-through triangles standing in the world, over what is solid.
+    Overlay(Vec<WorldVertex>),
 }
 
 /// A hexagon of the ground to fill with a colour, more or less see-through.
@@ -90,12 +108,18 @@ pub struct Frame<'a> {
     pub camera: Option<&'a Camera>,
     /// The chunks of the page that are shown, in any order.
     pub chunks: &'a [ShownChunk],
+    /// The heights of the chunks that are shown.
+    pub terrain: &'a Terrain,
+    /// The sides of tiles with no tile beside them, which have a wall.
+    pub rim: &'a [Side],
     /// Where the page in one piece is, instead of the chunks, when `--seams`
     /// asks for it.
     pub single_piece: Option<MetreRect>,
-    /// Tiles that have changed and that the blueprint does not show yet.
+    /// Tiles that have changed and that the blueprint does not show yet: they lie
+    /// on the ground where there is one.
     pub flat_hexes: &'a [FlatHex],
-    /// The places a tile can be added, over the ground; the one under the pointer last.
+    /// The places a tile can be added: they lie on the paper, at height 0; the
+    /// one under the pointer last.
     pub spots: &'a [FlatHex],
     /// The palette's picture size in physical pixels, when there is one.
     pub palette_size: Option<(f64, f64)>,
@@ -106,32 +130,36 @@ pub struct Frame<'a> {
 pub fn draw_list(frame: &Frame) -> Vec<Draw> {
     let mut draws = Vec::new();
     if let Some(camera) = frame.camera {
+        draws.push(Draw::View(*camera));
         if let Some(page) = frame.single_piece {
             draws.extend(ground(
                 camera,
-                Surface::Slot(Slot::SinglePiece),
+                Slot::SinglePiece,
                 page,
                 [0.0, 0.0, 1.0, 1.0],
             ));
         } else {
             for chunk in frame.chunks {
-                draws.extend(ground(
-                    camera,
-                    if chunk.detailed {
+                draws.push(Draw::Mesh {
+                    surface: if chunk.detailed {
                         Surface::Detail(chunk.piece)
                     } else {
                         Surface::Chunk(chunk.piece)
                     },
-                    chunks::ground(chunk.piece),
-                    INNER_UV,
-                ));
+                });
+            }
+            let wall = walls::triangles(frame.rim, frame.terrain);
+            if !wall.is_empty() {
+                draws.push(Draw::Solid(wall));
             }
         }
-        for hexes in [frame.flat_hexes, frame.spots] {
-            let triangles = triangles(camera, hexes);
-            if !triangles.is_empty() {
-                draws.push(Draw::Triangles(triangles));
-            }
+        let draped = triangles_on_ground(frame.flat_hexes, frame.terrain, DRAPE_PARTS);
+        if !draped.is_empty() {
+            draws.push(Draw::Overlay(draped));
+        }
+        let on_paper = triangles_on_ground(frame.spots, &Terrain::new(), 1);
+        if !on_paper.is_empty() {
+            draws.push(Draw::Overlay(on_paper));
         }
     }
     draws.push(Draw::Triangles(rectangle(
@@ -157,12 +185,12 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
     draws
 }
 
-/// A square of ground with a picture on it, of which `uv` (left, top, right,
+/// A square of the paper with a picture on it, of which `uv` (left, top, right,
 /// bottom, each from 0 to 1) is the square. Each corner is worked out from the
 /// ground's own corner, so that two squares that share an edge on the ground
 /// share it on the screen to the last bit, and no pixel falls between them.
 /// Nothing if none of the square is in front of the camera.
-fn ground(camera: &Camera, surface: Surface, square: MetreRect, uv: [f32; 4]) -> Option<Draw> {
+fn ground(camera: &Camera, slot: Slot, square: MetreRect, uv: [f32; 4]) -> Option<Draw> {
     let outline = [
         (square.west, square.north),
         (square.east, square.north),
@@ -186,31 +214,68 @@ fn ground(camera: &Camera, surface: Surface, square: MetreRect, uv: [f32; 4]) ->
             }
         })
         .collect();
-    (corners.len() >= 3).then_some(Draw::Ground { surface, corners })
+    (corners.len() >= 3).then_some(Draw::Ground { slot, corners })
 }
 
-/// The hexagons as triangles, fans of four from each one's first corner.
-fn triangles(camera: &Camera, hexes: &[FlatHex]) -> Vec<Vertex> {
+/// The hexagons as triangles lying `OVERLAY_LIFT_METRES` over the ground of
+/// `terrain` where it has some and over the paper where it has none. Each is six
+/// triangles from its middle, each of them cut into `parts` squared small ones,
+/// so that the vertices can follow the ground.
+fn triangles_on_ground(hexes: &[FlatHex], terrain: &Terrain, parts: usize) -> Vec<WorldVertex> {
     let mut triangles = Vec::new();
     for hex in hexes {
-        let corners: Vec<Vertex> = camera
-            .in_front(&hex.corners)
-            .into_iter()
-            .map(|(east, north)| {
-                let at = camera.project_unclipped(east, north);
-                Vertex {
-                    position: [at.x as f32, at.y as f32],
-                    depth: at.depth as f32,
-                    colour: hex.colour,
-                    alpha: hex.alpha,
+        let colour = [
+            premultiplied(hex.colour[0], hex.alpha),
+            premultiplied(hex.colour[1], hex.alpha),
+            premultiplied(hex.colour[2], hex.alpha),
+            hex.alpha,
+        ];
+        let middle = (
+            hex.corners.iter().map(|corner| corner.0).sum::<f64>() / 6.0,
+            hex.corners.iter().map(|corner| corner.1).sum::<f64>() / 6.0,
+        );
+        let vertex = |at: (f64, f64)| WorldVertex {
+            position: [
+                at.0 as f32,
+                at.1 as f32,
+                (terrain.height_or_paper(at.0, at.1) + OVERLAY_LIFT_METRES) as f32,
+            ],
+            colour,
+        };
+        for at in 0..6 {
+            let (from, to) = (hex.corners[at], hex.corners[(at + 1) % 6]);
+            // the point `row` parts down the sector from its middle and `column` parts along that row
+            let point = |row: usize, column: usize| {
+                let down = row as f64 / parts as f64;
+                let along = column as f64 / parts as f64;
+                (
+                    middle.0 + (from.0 - middle.0) * down + (to.0 - from.0) * along,
+                    middle.1 + (from.1 - middle.1) * down + (to.1 - from.1) * along,
+                )
+            };
+            for row in 0..parts {
+                for column in 0..=row {
+                    triangles.extend([
+                        vertex(point(row, column)),
+                        vertex(point(row + 1, column)),
+                        vertex(point(row + 1, column + 1)),
+                    ]);
+                    if column < row {
+                        triangles.extend([
+                            vertex(point(row, column)),
+                            vertex(point(row + 1, column + 1)),
+                            vertex(point(row, column + 1)),
+                        ]);
+                    }
                 }
-            })
-            .collect();
-        for third in 1..corners.len().saturating_sub(1) {
-            triangles.extend([corners[0], corners[third], corners[third + 1]]);
+            }
         }
     }
     triangles
+}
+
+fn premultiplied(channel: u8, alpha: u8) -> u8 {
+    (u16::from(channel) * u16::from(alpha) / 255) as u8
 }
 
 fn rectangle(rect: PixelRect, colour: [u8; 3]) -> Vec<Vertex> {
@@ -238,6 +303,9 @@ fn rectangle(rect: PixelRect, colour: [u8; 3]) -> Vec<Vertex> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chunks::{self, INNER_UV};
+    use crate::fixtures::{highest_piece, started_terrain};
+    use atrium_tiles::Place;
 
     fn page() -> MetreRect {
         MetreRect {
@@ -274,10 +342,13 @@ mod tests {
         flat: &'a [FlatHex],
         spots: &'a [FlatHex],
     ) -> Frame<'a> {
+        static NO_TERRAIN: std::sync::LazyLock<Terrain> = std::sync::LazyLock::new(Terrain::new);
         Frame {
             window_height: 700.0,
             camera,
             chunks: &*CHUNKS,
+            terrain: &NO_TERRAIN,
+            rim: &[],
             single_piece: None,
             flat_hexes: flat,
             spots,
@@ -286,25 +357,27 @@ mod tests {
         }
     }
 
-    /// What each thing is: a chunk, a slot's picture, or flat triangles.
+    /// What each thing is.
     #[derive(Debug, PartialEq)]
     enum Thing {
+        View,
         Chunk,
         Picture(Slot),
         Flat,
+        Wall,
+        Overlay,
     }
 
     fn things(draws: &[Draw]) -> Vec<Thing> {
         draws
             .iter()
             .map(|draw| match draw {
-                Draw::Quad { slot, .. } => Thing::Picture(*slot),
-                Draw::Ground {
-                    surface: Surface::Slot(slot),
-                    ..
-                } => Thing::Picture(*slot),
-                Draw::Ground { .. } => Thing::Chunk,
+                Draw::View(_) => Thing::View,
+                Draw::Quad { slot, .. } | Draw::Ground { slot, .. } => Thing::Picture(*slot),
+                Draw::Mesh { .. } => Thing::Chunk,
                 Draw::Triangles(_) => Thing::Flat,
+                Draw::Solid(_) => Thing::Wall,
+                Draw::Overlay(_) => Thing::Overlay,
             })
             .collect()
     }
@@ -318,11 +391,11 @@ mod tests {
         }
     }
 
-    use atrium_tiles::Place;
-
-    fn chunk_corners(draw: &Draw) -> &[Corner] {
-        let Draw::Ground { corners, .. } = draw else {
-            panic!("a chunk");
+    fn page_corners(camera: &Camera, piece: Piece) -> Vec<Corner> {
+        let Some(Draw::Ground { corners, .. }) =
+            ground(camera, Slot::SinglePiece, chunks::ground(piece), INNER_UV)
+        else {
+            panic!("a chunk is in front of the camera");
         };
         corners
     }
@@ -334,11 +407,33 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_lies_where_the_camera_puts_its_ground_corner_by_corner() {
+    fn a_frame_is_the_camera_then_each_chunks_mesh_then_the_palette() {
+        let camera = camera(50.0, 0.0);
+        let draws = draw_list(&frame(Some(&camera), &[], &[]));
+        assert_eq!(
+            things(&draws),
+            [
+                Thing::View,
+                Thing::Chunk,
+                Thing::Chunk,
+                Thing::Flat,
+                Thing::Picture(Slot::Palette)
+            ]
+        );
+        assert_eq!(draws[0], Draw::View(camera));
+        assert_eq!(
+            draws[1],
+            Draw::Mesh {
+                surface: Surface::Chunk(CHUNKS[0].piece)
+            }
+        );
+    }
+
+    #[test]
+    fn a_page_in_one_piece_lies_where_the_camera_puts_its_ground_corner_by_corner() {
         for (tilt, turn) in [(0.0, 0.0), (50.0, 0.0), (60.0, 40.0)] {
             let camera = camera(tilt, turn);
-            let draws = draw_list(&frame(Some(&camera), &[], &[]));
-            let corners = chunk_corners(&draws[0]);
+            let corners = page_corners(&camera, CHUNKS[0].piece);
             assert_eq!(corners.len(), 4);
             // north west, north east, south east, south west of the first chunk
             for (corner, (east, north)) in
@@ -354,10 +449,9 @@ mod tests {
     }
 
     #[test]
-    fn at_tilt_0_a_chunk_is_a_rectangle_the_size_of_its_metres_at_the_scale() {
+    fn at_tilt_0_a_square_is_a_rectangle_the_size_of_its_metres_at_the_scale() {
         let camera = camera(0.0, 0.0);
-        let draws = draw_list(&frame(Some(&camera), &[], &[]));
-        let corners = chunk_corners(&draws[0]);
+        let corners = page_corners(&camera, CHUNKS[0].piece);
         let scale = camera.pixels_per_metre() as f32;
         assert!((corners[1].position[0] - corners[0].position[0] - 128.0 * scale).abs() < 0.01);
         assert!((corners[2].position[1] - corners[1].position[1] - 128.0 * scale).abs() < 0.01);
@@ -370,20 +464,19 @@ mod tests {
     }
 
     #[test]
-    fn a_chunks_picture_is_its_inside_the_gutter_left_out() {
+    fn a_squares_picture_is_its_inside_the_gutter_left_out() {
         let camera = camera(50.0, 0.0);
-        let draws = draw_list(&frame(Some(&camera), &[], &[]));
-        let corners = chunk_corners(&draws[0]);
+        let corners = page_corners(&camera, CHUNKS[0].piece);
         assert_eq!(corners[0].uv, [INNER_UV[0], INNER_UV[1]]);
         assert_eq!(corners[1].uv, [INNER_UV[2], INNER_UV[1]]);
         assert_eq!(corners[2].uv, [INNER_UV[2], INNER_UV[3]]);
         assert_eq!(corners[3].uv, [INNER_UV[0], INNER_UV[3]]);
     }
 
-    /// Two chunks that touch on the ground touch on the screen, to the last bit
+    /// Two squares that touch on the ground touch on the screen, to the last bit
     /// of the numbers the GPU gets, at any angle and zoom, so no pixel falls between them.
     #[test]
-    fn chunks_that_share_an_edge_share_it_on_the_screen() {
+    fn squares_that_share_an_edge_share_it_on_the_screen() {
         let mut camera = camera(50.0, 0.0);
         for (zoom, turn) in [
             (1.0, 0.0),
@@ -395,8 +488,8 @@ mod tests {
             camera.zoom_by(zoom);
             camera.pan_by_pixels(13.7, -8.3);
             camera.turn_by(turn);
-            let draws = draw_list(&frame(Some(&camera), &[], &[]));
-            let (west, east) = (chunk_corners(&draws[0]), chunk_corners(&draws[1]));
+            let west = page_corners(&camera, CHUNKS[0].piece);
+            let east = page_corners(&camera, CHUNKS[1].piece);
             // the west chunk's east edge is the east chunk's west edge
             assert_eq!(
                 west[1],
@@ -420,10 +513,10 @@ mod tests {
     #[test]
     fn ground_behind_the_camera_is_cut_off_and_ground_wholly_behind_it_is_not_drawn() {
         let camera = camera(70.0, 0.0);
-        // a chunk that straddles the line below the camera is cut to what is in front of it
+        // a square that straddles the line below the camera is cut to what is in front of it
         let straddling = ground(
             &camera,
-            Surface::Chunk(Piece::new(0, 0)),
+            Slot::SinglePiece,
             MetreRect {
                 west: 100.0,
                 south: -2000.0,
@@ -441,7 +534,7 @@ mod tests {
         assert!(corners.iter().any(|corner| corner.uv[1] < 1.0));
         let behind = ground(
             &camera,
-            Surface::Chunk(Piece::new(0, 0)),
+            Slot::SinglePiece,
             MetreRect {
                 west: 100.0,
                 south: -5000.0,
@@ -462,6 +555,7 @@ mod tests {
         assert_eq!(
             things(&draws),
             [
+                Thing::View,
                 Thing::Picture(Slot::SinglePiece),
                 Thing::Flat,
                 Thing::Picture(Slot::Palette)
@@ -483,19 +577,22 @@ mod tests {
         assert_eq!(
             things(&draws),
             [
+                Thing::View,
                 Thing::Chunk,
                 Thing::Chunk,
-                Thing::Flat,
-                Thing::Flat,
+                Thing::Overlay,
+                Thing::Overlay,
                 Thing::Flat,
                 Thing::Picture(Slot::Palette)
             ]
         );
-        let (Draw::Triangles(first), Draw::Triangles(second)) = (&draws[2], &draws[3]) else {
-            panic!("flat");
+        let (Draw::Overlay(first), Draw::Overlay(second)) = (&draws[3], &draws[4]) else {
+            panic!("overlays");
         };
-        assert_eq!(first[0].alpha, 255);
-        assert_eq!(second[0].alpha, 150);
+        assert_eq!(first[0].colour[3], 255);
+        assert_eq!(second[0].colour[3], 150);
+        // a see-through colour is multiplied by its alpha: the blending is of those
+        assert_eq!(second[0].colour[0], (255u16 * 150 / 255) as u8);
     }
 
     #[test]
@@ -514,7 +611,7 @@ mod tests {
         let surfaces: Vec<Surface> = draws
             .iter()
             .filter_map(|draw| match draw {
-                Draw::Ground { surface, .. } => Some(*surface),
+                Draw::Mesh { surface } => Some(*surface),
                 _ => None,
             })
             .collect();
@@ -525,46 +622,114 @@ mod tests {
                 Surface::Chunk(CHUNKS[1].piece)
             ]
         );
-        // over the same ground and the same part of the picture
-        let Draw::Ground { corners, .. } = &draws[0] else {
-            panic!("ground");
-        };
-        assert_eq!(corners[0].uv, [INNER_UV[0], INNER_UV[1]]);
     }
 
     #[test]
-    fn a_hexagon_is_four_triangles_of_its_colour_and_alpha_at_its_corners_on_the_ground() {
+    fn a_spot_is_six_triangles_on_the_paper_a_few_centimetres_up_whatever_the_ground() {
         let camera = camera(50.0, 20.0);
         let hex = hex_at(60.0, -60.0, [9, 8, 7], 128);
-        let draws = draw_list(&frame(Some(&camera), &[], std::slice::from_ref(&hex)));
-        let Draw::Triangles(vertices) = &draws[2] else {
-            panic!("the hexagon follows the chunks");
+        // ground that rises under the spot does not lift it
+        let terrain = started_terrain();
+        let mut frame = frame(Some(&camera), &[], std::slice::from_ref(&hex));
+        frame.terrain = terrain;
+        let draws = draw_list(&frame);
+        let Some(Draw::Overlay(vertices)) =
+            draws.iter().find(|draw| matches!(draw, Draw::Overlay(_)))
+        else {
+            panic!("the spot");
         };
-        assert_eq!(vertices.len(), 12);
+        assert_eq!(vertices.len(), 18);
         assert!(vertices
             .iter()
-            .all(|vertex| vertex.colour == [9, 8, 7] && vertex.alpha == 128));
-        let first = camera.project(hex.corners[0].0, hex.corners[0].1).unwrap();
-        assert_eq!(vertices[0].position, [first.x as f32, first.y as f32]);
-        assert_eq!(vertices[0].depth, first.depth as f32);
-        let last = camera.project(hex.corners[5].0, hex.corners[5].1).unwrap();
-        assert_eq!(vertices[11].position, [last.x as f32, last.y as f32]);
+            .all(|vertex| (f64::from(vertex.position[2]) - OVERLAY_LIFT_METRES).abs() < 1e-6));
+        let middle = hex.corners.iter().fold((0.0, 0.0), |sum, corner| {
+            (sum.0 + corner.0 / 6.0, sum.1 + corner.1 / 6.0)
+        });
+        // the first triangle is the middle and the first side
+        let first = vertices[0].position;
+        assert!((f64::from(first[0]) - middle.0).abs() < 1e-4);
+        assert!((f64::from(first[1]) - middle.1).abs() < 1e-4);
+        assert_eq!(
+            [vertices[1].position[0], vertices[1].position[1]],
+            [hex.corners[0].0 as f32, hex.corners[0].1 as f32]
+        );
+    }
+
+    /// The hexagon of a tile that is not drawn yet lies on the ground where there is
+    /// some, a little above it, at every vertex.
+    #[test]
+    fn a_pending_hexagon_is_draped_on_the_ground_it_stands_on() {
+        let terrain = started_terrain();
+        let (piece, (east, north, up)) = highest_piece();
+        assert!(up > 3.0, "the start map has a hill: {up}");
+        let hex = hex_at(east, north, [200, 0, 0], 255);
+        let camera = Camera::centred(page(), area(), (east, north), 100.0, 50.0, 0.0);
+        let mut frame = frame(Some(&camera), std::slice::from_ref(&hex), &[]);
+        frame.terrain = terrain;
+        let draws = draw_list(&frame);
+        let Some(Draw::Overlay(vertices)) =
+            draws.iter().find(|draw| matches!(draw, Draw::Overlay(_)))
+        else {
+            panic!("the hexagon");
+        };
+        assert_eq!(vertices.len(), 6 * DRAPE_PARTS * DRAPE_PARTS * 3);
+        let mut lifted = 0;
+        for vertex in vertices {
+            let ground = terrain
+                .height_or_paper(f64::from(vertex.position[0]), f64::from(vertex.position[1]));
+            let over = f64::from(vertex.position[2]) - ground;
+            assert!(
+                (over - OVERLAY_LIFT_METRES).abs() < 1e-4,
+                "{over} at {vertex:?} of {piece:?}"
+            );
+            lifted += usize::from(ground > 1.0);
+        }
+        assert!(
+            lifted > vertices.len() / 2,
+            "most of the hexagon is on high ground"
+        );
+        // and where there is no ground it lies on the paper
+        let nowhere = hex_at(-5000.0, 5000.0, [200, 0, 0], 255);
+        let mut empty = super::tests::frame(Some(&camera), std::slice::from_ref(&nowhere), &[]);
+        empty.terrain = terrain;
+        let draws = draw_list(&empty);
+        let Some(Draw::Overlay(vertices)) =
+            draws.iter().find(|draw| matches!(draw, Draw::Overlay(_)))
+        else {
+            panic!("the hexagon");
+        };
+        assert!(vertices
+            .iter()
+            .all(|vertex| (f64::from(vertex.position[2]) - OVERLAY_LIFT_METRES).abs() < 1e-6));
     }
 
     #[test]
-    fn a_hexagon_is_smaller_on_the_screen_the_further_it_is_in_a_tilted_view() {
-        let camera = camera(60.0, 0.0);
-        let width_of = |north: f64| {
-            let hex = hex_at(128.0, north, [0, 0, 0], 255);
-            let draws = draw_list(&frame(Some(&camera), std::slice::from_ref(&hex), &[]));
-            let Draw::Triangles(vertices) = &draws[2] else {
-                panic!("a hexagon");
-            };
-            let xs = vertices.iter().map(|vertex| vertex.position[0]);
-            xs.clone().fold(f32::MIN, f32::max) - xs.fold(f32::MAX, f32::min)
+    fn walls_stand_after_the_chunks_and_before_the_overlays() {
+        let terrain = started_terrain();
+        let (_, (east, north, _)) = highest_piece();
+        let camera = Camera::centred(page(), area(), (east, north), 100.0, 50.0, 0.0);
+        let side = Side {
+            from: (east - 5.0, north),
+            to: (east + 5.0, north),
         };
-        // the camera is south of the middle, looking north: the ground further north is further away
-        assert!(width_of(-100.0) > width_of(-10.0));
-        assert!(width_of(-10.0) > width_of(120.0));
+        let spot = hex_at(40.0, -10.0, [255, 255, 255], 150);
+        let rim = [side];
+        let mut with_wall = frame(Some(&camera), &[], std::slice::from_ref(&spot));
+        with_wall.terrain = terrain;
+        with_wall.rim = &rim;
+        let draws = things(&draw_list(&with_wall));
+        let wall = draws
+            .iter()
+            .position(|thing| *thing == Thing::Wall)
+            .unwrap();
+        let overlay = draws
+            .iter()
+            .position(|thing| *thing == Thing::Overlay)
+            .unwrap();
+        let last_chunk = draws
+            .iter()
+            .rposition(|thing| *thing == Thing::Chunk)
+            .unwrap();
+        assert!(last_chunk < wall && wall < overlay);
     }
 }

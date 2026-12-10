@@ -529,6 +529,25 @@ for (piece, fingerprint) in pieces.fingerprints() { /* in order: row, then colum
 let svg: Option<&str> = pieces.svg(Piece::new(column, row));
 ```
 
+**A piece also says how high its ground is** (`src/heights.rs`, 2026-12-10): `pieces.heights(piece)` is a `Heights`,
+a sample every metre over the square with both ends of a side counted (129 by 129), for a consumer that lays the
+drawing over ground that rises. Four things about it are deliberate:
+
+- *They are the samples the contours and the shading were made from* (`Relief`), read and not computed again, so the
+  lines of the drawing lie on the ground they were traced on and the heights cost nothing beside the drawing.
+- *It is what is seen, not the ground*: where the ground is under water the height is 0, the water. All water stands
+  at one level, so nothing is below 0. A consumer that wants the bed has to ask for something that is not here yet.
+- *A sample one step outside the map has a height* (the mean of the samples inside that it touches, as the contours
+  use), so a square of four samples that the rim crosses can be drawn; farther out there is none. "No height" must be
+  asked before the clamp at 0: `f64::max` makes 0 of a NaN, which put the whole world outside the map at the water's
+  level until a test said that a point far from the map had a height.
+- *The fingerprint of a piece covers its heights too*, so one comparison says whether the drawing or the ground under
+  it changed. Two pieces that share a side hold the same samples along it, because the grid is whole metres of the
+  world and so are a piece's sides.
+
+Known gap: a corner of the rim that pokes into a square of samples none of which is inside the map has no heights
+round it (a sliver of at most a few decimetres).
+
 **What a piece is.** A square of ground of `Piece::SIDE` = 128 m, fixed to the world: column = floor(east / 128), row =
 floor(-north / 128), so rows run south as a `Place`'s do, and both may be negative. Its SVG has the `viewBox` of its square
 in the frame of the top view (a point east, north is at `(east, -north)`, the promise of `Layout::svg`), `width` and

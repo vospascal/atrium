@@ -14,6 +14,7 @@ use atrium_tiles::{Lift, Place, Start, TileKind, TileMap};
 
 use crate::history::{History, Step};
 use crate::palette::Choice;
+use crate::rim::{self, Side};
 use crate::scene::{FlatHex, BACKGROUND};
 use crate::spots;
 use crate::stroke::places_along;
@@ -64,6 +65,8 @@ pub struct Session {
     share_code: Option<String>,
     /// The places a tile can be added, worked out once for each revision of the map.
     spots: BTreeSet<Place>,
+    /// The sides of tiles with no tile beside them, where the map has a wall.
+    rim: Vec<Side>,
     refresh_requested: Option<u64>,
     refresh_running: bool,
 }
@@ -73,6 +76,7 @@ impl Session {
         let share_code = start.as_ref().map(|start| map.shared(start, seed));
         Session {
             spots: spots::of(&map),
+            rim: rim::of(&map),
             start,
             seed,
             map,
@@ -218,12 +222,18 @@ impl Session {
             .as_ref()
             .map(|start| self.map.shared(start, self.seed));
         self.spots = spots::of(&self.map);
+        self.rim = rim::of(&self.map);
     }
 
     /// The places a tile can be added.
     #[cfg(test)]
     pub fn spots(&self) -> &BTreeSet<Place> {
         &self.spots
+    }
+
+    /// The sides of tiles with no tile beside them.
+    pub fn rim(&self) -> &[Side] {
+        &self.rim
     }
 
     /// The hexagons that show where a tile can be added, when a kind is chosen:

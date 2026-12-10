@@ -2,8 +2,9 @@
 //! from a distance, tilted and turned, with perspective. Pure arithmetic, so
 //! what a scroll, a pinch, a drag or a click means is tested without a window.
 //!
-//! The world is east, north, up in metres; the ground is the plane at the height
-//! `ground_height` gives (0 for now). The camera looks at `target` from
+//! The world is east, north, up in metres. The point looked at, the target, is at
+//! height 0 wherever the ground rises under it: the camera model stays a plain
+//! one, and heights are metres on top of it. The camera looks at `target` from
 //! `distance` metres away. Its tilt is the angle between the line of sight and
 //! straight down (0 is the top view, `MOST_TILT_DEGREES` is the lowest the camera
 //! goes) and its turn is the heading of the view, round the vertical: 0 looks
@@ -19,7 +20,7 @@
 //! screen. Zoom limits are limits of that, as they were of the top view.
 
 use crate::geometry::{MetreRect, PixelRect};
-use crate::sight::{clip_half_plane, Sight};
+use crate::sight::{clip_half_plane, convex_hull, Sight};
 
 /// From the top of the screen to its bottom.
 pub const FIELD_OF_VIEW_DEGREES: f64 = 35.0;
@@ -51,11 +52,15 @@ pub const MOST_PIXELS_PER_METRE: f64 = 48.0;
 /// margin so the rim of the page is not on the window's edge.
 const FIT_FILL: f64 = 0.96;
 
-/// The height of the ground at a point, in metres. The ground is flat for now;
-/// every place that puts a ground point in the world asks here, so that
-/// height has one place to come in.
-pub fn ground_height(_east: f64, _north: f64) -> f64 {
-    0.0
+/// What the vertex shader of the ground needs (see `Camera::view_rows`): the
+/// camera's position and the near distance in `position.w`, and three rows that
+/// give clip x, clip y and depth from a point's offset from the camera.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewRows {
+    pub position: [f32; 4],
+    pub row_x: [f32; 4],
+    pub row_y: [f32; 4],
+    pub row_depth: [f32; 4],
 }
 
 /// A ground point on the screen: window pixels, and how far in front of the
@@ -75,6 +80,10 @@ pub struct Camera {
     pixels_per_metre: f64,
     tilt: f64,
     turn: f64,
+    /// How high the ground rises at most, in metres: the sight is of the ground
+    /// at 0 and of the ground at this height, since a hill at the bottom of the
+    /// screen is seen nearer than the paper under it would be.
+    relief: f64,
 }
 
 type Vector = [f64; 3];
@@ -107,6 +116,7 @@ impl Camera {
             pixels_per_metre: fit_scale(page, area),
             tilt: tilt_degrees.to_radians(),
             turn: turn_degrees.to_radians().rem_euclid(std::f64::consts::TAU),
+            relief: 0.0,
         };
         camera.keep_inside_limits();
         while camera.pixels_per_metre > camera.smallest() && !camera.shows_every_corner() {
@@ -140,6 +150,14 @@ impl Camera {
         })
     }
 
+    /// The same camera for ground that rises as high as `highest` metres.
+    pub fn with_relief(self, highest: f64) -> Camera {
+        Camera {
+            relief: highest.max(0.0),
+            ..self
+        }
+    }
+
     /// The same place, scale and angles in an area of another size or another page,
     /// kept inside the limits.
     pub fn moved_to(self, page: MetreRect, area: PixelRect) -> Camera {
@@ -165,6 +183,7 @@ impl Camera {
             pixels_per_metre: area.width / metres_across.max(f64::EPSILON),
             tilt: tilt_degrees.to_radians(),
             turn: turn_degrees.to_radians().rem_euclid(std::f64::consts::TAU),
+            relief: 0.0,
         };
         camera.keep_inside_limits();
         camera
@@ -185,6 +204,11 @@ impl Camera {
     #[cfg(test)]
     pub fn pixels_per_metre(&self) -> f64 {
         self.pixels_per_metre
+    }
+
+    #[cfg(test)]
+    pub fn relief_for_test(&self) -> f64 {
+        self.relief
     }
 
     #[cfg(test)]
@@ -222,24 +246,23 @@ impl Camera {
     fn position(&self) -> Vector {
         let (forward, _, _) = self.axes();
         let distance = self.distance();
-        let height = ground_height(self.target.0, self.target.1);
         [
             self.target.0 - distance * forward[0],
             self.target.1 - distance * forward[1],
-            height - distance * forward[2],
+            -distance * forward[2],
         ]
     }
 
-    /// Where a point of the ground is in the window, or `None` if it is not in
-    /// front of the camera.
+    /// Where a point of the paper (height 0) is in the window, or `None` if it
+    /// is not in front of the camera.
     pub fn project(&self, east: f64, north: f64) -> Option<Projected> {
         let at = self.project_unclipped(east, north);
         (at.depth > NEAR_METRES).then_some(at)
     }
 
-    /// The part of a polygon of ground that is in front of the camera: what can be
-    /// projected. The ground is flat, so how deep a point is is linear in its
-    /// east and north, and cutting a polygon at the near depth keeps it a polygon.
+    /// The part of a polygon of paper that is in front of the camera: what can be
+    /// projected. At height 0 how deep a point is is linear in its east and
+    /// north, and cutting a polygon at the near depth keeps it a polygon.
     pub fn in_front(&self, outline: &[(f64, f64)]) -> Vec<(f64, f64)> {
         clip_half_plane(outline, |(east, north)| {
             self.project_unclipped(east, north).depth - NEAR_METRES
@@ -249,12 +272,17 @@ impl Camera {
     /// As `project`, for a point that may be behind the camera, where `x` and
     /// `y` mean nothing.
     pub fn project_unclipped(&self, east: f64, north: f64) -> Projected {
+        self.project_at(east, north, 0.0)
+    }
+
+    /// As `project_unclipped`, for a point `height` metres up.
+    pub fn project_at(&self, east: f64, north: f64, height: f64) -> Projected {
         let (forward, right, up) = self.axes();
         let position = self.position();
         let offset = [
             east - position[0],
             north - position[1],
-            ground_height(east, north) - position[2],
+            height - position[2],
         ];
         let depth = dot(offset, forward);
         let (middle_x, middle_y) = self.area.centre();
@@ -266,20 +294,30 @@ impl Camera {
         }
     }
 
-    /// The ground at a point of the window, in metres east and north: the ray
-    /// through the pixel onto the ground. `None` where the ray misses it, as it
-    /// does above the horizon.
-    pub fn ground_at(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+    /// The ray through a point of the window: where it starts (the camera) and
+    /// the way it goes, in metres east, north and up.
+    pub fn ray(&self, x: f64, y: f64) -> ([f64; 3], [f64; 3]) {
         let (forward, right, up) = self.axes();
         let (middle_x, middle_y) = self.area.centre();
         let focal = self.focal();
         let across = x - middle_x;
         let upward = -(y - middle_y);
-        let ray: Vector =
+        let direction: Vector =
             std::array::from_fn(|at| forward[at] * focal + right[at] * across + up[at] * upward);
-        let position = self.position();
-        // the ground is flat: it is where the height is what `ground_height` says at the target
-        let height = ground_height(self.target.0, self.target.1);
+        (self.position(), direction)
+    }
+
+    /// The paper at a point of the window, in metres east and north: the ray
+    /// through the pixel onto the plane at height 0. `None` where the ray misses
+    /// it, as it does above the horizon.
+    pub fn ground_at(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        self.plane_at(x, y, 0.0)
+    }
+
+    /// Where the ray through a point of the window meets the plane `height`
+    /// metres up, in metres east and north.
+    pub fn plane_at(&self, x: f64, y: f64, height: f64) -> Option<(f64, f64)> {
+        let (position, ray) = self.ray(x, y);
         if ray[2] >= 0.0 {
             return None;
         }
@@ -287,7 +325,39 @@ impl Camera {
         (along > 0.0).then(|| (position[0] + along * ray[0], position[1] + along * ray[1]))
     }
 
-    /// The ground the screen covers, as a polygon, ending at a far distance.
+    /// What a vertex shader needs to put a point of the world on the screen, for
+    /// a target of `width` by `height` pixels. The same arithmetic as
+    /// `project_at`, written as rows that are multiplied by the point's offset
+    /// from the camera: the clip x and y are already multiplied by the depth, which
+    /// is w, so that the GPU's divide by w and its perspective-correct
+    /// interpolation of the picture are the camera's.
+    pub fn view_rows(&self, width: f64, height: f64) -> ViewRows {
+        let (forward, right, up) = self.axes();
+        let (middle_x, middle_y) = self.area.centre();
+        let focal = self.focal();
+        let row_x: Vector = std::array::from_fn(|at| {
+            (2.0 * middle_x / width - 1.0) * forward[at] + 2.0 * focal / width * right[at]
+        });
+        let row_y: Vector = std::array::from_fn(|at| {
+            (1.0 - 2.0 * middle_y / height) * forward[at] + 2.0 * focal / height * up[at]
+        });
+        let position = self.position();
+        let narrow = |vector: Vector| [vector[0] as f32, vector[1] as f32, vector[2] as f32, 0.0];
+        ViewRows {
+            position: [
+                position[0] as f32,
+                position[1] as f32,
+                position[2] as f32,
+                NEAR_METRES as f32,
+            ],
+            row_x: narrow(row_x),
+            row_y: narrow(row_y),
+            row_depth: narrow(forward),
+        }
+    }
+
+    /// The ground the screen covers, as a polygon, ending at a far distance: the
+    /// paper and the ground as high as the camera's relief.
     pub fn sight(&self) -> Sight {
         self.sight_within(FAR_DISTANCES)
     }
@@ -315,21 +385,24 @@ impl Camera {
             ),
             (self.area.left, self.area.top + self.area.height),
         ];
-        let polygon: Vec<(f64, f64)> = corners
-            .iter()
-            .map(|(x, y)| {
-                self.ground_at(*x, *y).unwrap_or_else(|| {
+        // each corner of the screen meets the paper and the highest ground in two
+        // places; the hull of them all is every ground the screen can show
+        let mut points: Vec<(f64, f64)> = Vec::new();
+        for (x, y) in corners {
+            for height in [0.0, self.relief] {
+                points.push(self.plane_at(x, y, height).unwrap_or_else(|| {
                     // above the horizon: as far as the far distance, the way the ray points
                     let (middle_x, _) = self.area.centre();
-                    let side = if *x < middle_x { -1.0 } else { 1.0 };
+                    let side = if x < middle_x { -1.0 } else { 1.0 };
                     let right = (heading.1, -heading.0);
                     (
                         position[0] + far * (heading.0 + side * right.0),
                         position[1] + far * (heading.1 + side * right.1),
                     )
-                })
-            })
-            .collect();
+                }));
+            }
+        }
+        let polygon = convex_hull(points);
         let behind_far = |point: (f64, f64)| {
             far - ((point.0 - position[0]) * heading.0 + (point.1 - position[1]) * heading.1)
         };
@@ -374,15 +447,17 @@ impl Camera {
     }
 
     /// Grabs the ground: moves the camera along it so that `held`, a point of the
-    /// ground that was under the pointer when it was grabbed, is under the point
-    /// `x`, `y` now, at any tilt and turn. Says whether the ray through the point
-    /// meets the ground; if it does not (above the horizon) nothing moved.
-    pub fn drag_ground(&mut self, held: (f64, f64), x: f64, y: f64) -> bool {
-        let Some(now) = self.ground_at(x, y) else {
+    /// ground (east, north, up) that was under the pointer when it was grabbed, is
+    /// under the point `x`, `y` now, at any tilt and turn and at any height: the
+    /// ray through the pointer is cut by the plane at the height of `held`, and
+    /// the camera moves by the way from there to `held`. Says whether the ray
+    /// meets that plane; if it does not (above the horizon) nothing moved.
+    pub fn drag_ground(&mut self, held: [f64; 3], x: f64, y: f64) -> bool {
+        let Some(now) = self.plane_at(x, y, held[2]) else {
             return false;
         };
-        self.target.0 += held.0 - now.0;
-        self.target.1 += held.1 - now.1;
+        self.target.0 += held[0] - now.0;
+        self.target.1 += held[1] - now.1;
         self.keep_inside_limits();
         true
     }
@@ -630,7 +705,7 @@ mod tests {
             let start = (700.0, 500.0);
             let held = camera.ground_at(start.0, start.1).unwrap();
             for (x, y) in [(760.0, 480.0), (500.0, 600.0), (900.0, 300.0)] {
-                assert!(camera.drag_ground(held, x, y));
+                assert!(camera.drag_ground([held.0, held.1, 0.0], x, y));
                 close(pixel(&camera, held.0, held.1), (x, y));
             }
         }
@@ -640,7 +715,7 @@ mod tests {
     fn a_pointer_above_the_horizon_grabs_nothing_and_a_flat_drag_moves_by_the_scale_at_the_target()
     {
         let mut camera = Camera::centred(page(), area(), (250.0, 180.0), 120.0, 70.0, 0.0);
-        assert!(!camera.drag_ground((250.0, 180.0), 820.0, -100_000.0));
+        assert!(!camera.drag_ground([250.0, 180.0, 0.0], 820.0, -100_000.0));
         assert_eq!(camera.target(), (250.0, 180.0));
         let scale = camera.pixels_per_metre();
         // the ground follows the pointer: right moves the target west, down moves it north
@@ -921,8 +996,127 @@ mod tests {
         close(pixel(&moved, 100.0, 50.0), smaller.centre());
     }
 
+    /// A point on a hill, `height` metres up, that is under the pointer when it is grabbed
+    /// stays under the pointer as it moves, at any tilt and turn: the camera moves by the
+    /// way from where the pointer's ray meets the plane at that height to the point.
     #[test]
-    fn height_comes_from_one_function() {
-        assert_eq!(ground_height(12.0, -3.0), 0.0);
+    fn grabbing_ground_at_a_height_keeps_it_under_the_pointer() {
+        for mut camera in cameras() {
+            let height = 14.0;
+            let held = [240.0, 170.0, height];
+            let at = camera.project_at(held[0], held[1], height);
+            for (x, y) in [(at.x + 60.0, at.y - 20.0), (at.x - 200.0, at.y + 50.0)] {
+                assert!(camera.drag_ground(held, x, y));
+                let now = camera.project_at(held[0], held[1], height);
+                close((now.x, now.y), (x, y));
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_up_a_hill_is_projected_up_and_away_from_the_paper_under_it() {
+        let camera = Camera::centred(page(), area(), (250.0, 180.0), 120.0, 60.0, 0.0);
+        let flat = camera.project_at(250.0, 200.0, 0.0);
+        let raised = camera.project_at(250.0, 200.0, 10.0);
+        assert!(raised.y < flat.y, "higher is up the screen");
+        assert!(
+            raised.depth < flat.depth,
+            "and nearer to a camera that is above it"
+        );
+        // from straight above, a point up in the air is nearer and bigger about the middle
+        let top = Camera::centred(page(), area(), (250.0, 180.0), 120.0, 0.0, 0.0);
+        let (middle_x, _) = area().centre();
+        let off_centre = top.project_at(300.0, 180.0, 0.0);
+        let raised_off_centre = top.project_at(300.0, 180.0, 10.0);
+        assert!(raised_off_centre.x - middle_x > off_centre.x - middle_x);
+    }
+
+    /// The rows the vertex shader multiplies are the arithmetic of `project_at`: what
+    /// the GPU puts on the screen is what the CPU says is there.
+    #[test]
+    fn the_shaders_rows_put_a_point_where_the_camera_projects_it() {
+        let (width, height) = (1440.0, 900.0);
+        for camera in cameras() {
+            let rows = camera.view_rows(width, height);
+            for (east, north, up) in [
+                (250.0, 180.0, 0.0),
+                (210.0, 230.0, 12.0),
+                (300.0, 120.0, 3.5),
+            ] {
+                let offset: [f64; 3] = [
+                    east - f64::from(rows.position[0]),
+                    north - f64::from(rows.position[1]),
+                    up - f64::from(rows.position[2]),
+                ];
+                let times = |row: [f32; 4]| -> f64 {
+                    (0..3).map(|at| offset[at] * f64::from(row[at])).sum()
+                };
+                let (clip_x, clip_y, depth) =
+                    (times(rows.row_x), times(rows.row_y), times(rows.row_depth));
+                let at = camera.project_at(east, north, up);
+                assert!(
+                    (depth - at.depth).abs() < 1e-3 * at.depth,
+                    "{depth} {}",
+                    at.depth
+                );
+                // the GPU divides by w and maps -1..1 to the target
+                let (x, y) = (
+                    (clip_x / depth * 0.5 + 0.5) * width,
+                    (0.5 - clip_y / depth * 0.5) * height,
+                );
+                assert!(
+                    (x - at.x).abs() < 0.05 && (y - at.y).abs() < 0.05,
+                    "{x},{y} {at:?}"
+                );
+            }
+            // clip z / w is near / depth, and the near distance is clipped by the hardware's z <= w
+            assert_eq!(rows.position[3], NEAR_METRES as f32);
+        }
+    }
+
+    /// A hill at the bottom of the screen is seen nearer than the paper under the
+    /// ray would be; the sight takes in the ground at the highest height as well
+    /// as the paper, so a chunk that only the hill's foot is in is not left out.
+    #[test]
+    fn a_20_metre_hill_at_the_near_edge_of_the_screen_is_in_sight_at_the_lowest_tilt() {
+        for metres_across in [60.0, 160.0, 600.0] {
+            for turn in [0.0, 70.0, 180.0] {
+                let flat =
+                    Camera::centred(page(), area(), (250.0, 180.0), metres_across, 70.0, turn);
+                let raised = flat.with_relief(20.0);
+                let corners = [
+                    (221.0, 799.0),
+                    (1419.0, 799.0),
+                    (820.0, 799.0),
+                    (500.0, 700.0),
+                ];
+                for (x, y) in corners {
+                    // where the ray meets a hill's top 20 m up: nearer than where it meets the paper
+                    let (east, north) = flat.plane_at(x, y, 20.0).unwrap();
+                    let tiny = MetreRect {
+                        west: east - 0.01,
+                        south: north - 0.01,
+                        east: east + 0.01,
+                        north: north + 0.01,
+                    };
+                    assert!(
+                        raised.sight().sees(tiny),
+                        "{metres_across} m, turn {turn}, {x},{y}"
+                    );
+                }
+                // that is the case the flat sight misses: the hill's top is nearer than the paper's edge
+                let (east, north) = flat.plane_at(820.0, 799.0, 20.0).unwrap();
+                let tiny = MetreRect {
+                    west: east - 0.01,
+                    south: north - 0.01,
+                    east: east + 0.01,
+                    north: north + 0.01,
+                };
+                assert!(
+                    !flat.sight().sees(tiny),
+                    "{metres_across} m, turn {turn}: the paper's sight already had it"
+                );
+            }
+        }
     }
 }

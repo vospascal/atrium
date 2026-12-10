@@ -1,12 +1,28 @@
-// Everything is drawn from vertices already in clip space: the CPU turns pixels
-// into clip coordinates, because the frame's list of things to draw is made in
-// pixels (scene.rs) and needs no uniform to say how big the target is. The
-// position has its w: for the ground it is how deep the point is in front of the
-// camera, pixels and picture points having been multiplied by it, so the GPU's
-// division by w and its perspective-correct interpolation are the camera's.
+// Two ways to get a vertex onto the screen.
+//
+// Things in window pixels (the palette, and the page in one piece for --seams)
+// come with a clip position already made by the CPU: pixels turned into clip
+// coordinates and multiplied by the point's depth, which is w, so that the GPU's
+// division by w and its perspective-correct interpolation of the picture are
+// the camera's. They are drawn without regard to depth.
+//
+// Things in the world (the chunks' meshes, the walls of the rim, the hexagons)
+// come in metres east, north and up, and the camera's three rows (Camera::view_rows)
+// do the same arithmetic here: x and y are already multiplied by the depth, w is the
+// depth, and z is the near distance, whatever the depth. The depth buffer holds
+// z / w = near / depth, which is 1 at the near distance and falls towards 0 as the
+// ground goes away ("reversed z": a float is finest near 0, which is where the
+// far ground is, so even a kilometre away a hundredth of a millimetre of depth
+// is told apart). The hardware's clip z <= w is also the cut at the near distance.
 
-struct Vertex {
+struct ScreenVertex {
     @location(0) position: vec4<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) colour: vec4<f32>,
+}
+
+struct WorldVertex {
+    @location(0) position: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) colour: vec4<f32>,
 }
@@ -17,8 +33,20 @@ struct Fragment {
     @location(1) colour: vec4<f32>,
 }
 
+struct View {
+    // the camera's position; w is the near distance
+    position: vec4<f32>,
+    row_x: vec4<f32>,
+    row_y: vec4<f32>,
+    row_depth: vec4<f32>,
+}
+
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var picture_sampler: sampler;
+@group(1) @binding(0) var<uniform> view: View;
+
 @vertex
-fn vertex_main(vertex: Vertex) -> Fragment {
+fn vertex_screen(vertex: ScreenVertex) -> Fragment {
     var fragment: Fragment;
     fragment.clip = vertex.position;
     fragment.uv = vertex.uv;
@@ -26,12 +54,37 @@ fn vertex_main(vertex: Vertex) -> Fragment {
     return fragment;
 }
 
-@group(0) @binding(0) var picture: texture_2d<f32>;
-@group(0) @binding(1) var picture_sampler: sampler;
+@vertex
+fn vertex_world(vertex: WorldVertex) -> Fragment {
+    let offset = vertex.position - view.position.xyz;
+    var fragment: Fragment;
+    fragment.clip = vec4<f32>(
+        dot(offset, view.row_x.xyz),
+        dot(offset, view.row_y.xyz),
+        view.position.w,
+        dot(offset, view.row_depth.xyz),
+    );
+    fragment.uv = vertex.uv;
+    fragment.colour = vertex.colour;
+    return fragment;
+}
 
 @fragment
 fn picture_main(fragment: Fragment) -> @location(0) vec4<f32> {
     return textureSample(picture, picture_sampler, fragment.uv);
+}
+
+// The ground: the picture is transparent outside the map's outline, and what is
+// transparent must not hide what is behind it, so how much of it is there decides
+// how many of a pixel's samples it covers (alpha to coverage), and the colour,
+// which the picture holds multiplied by its alpha, is given back as it was.
+@fragment
+fn ground_main(fragment: Fragment) -> @location(0) vec4<f32> {
+    let texel = textureSample(picture, picture_sampler, fragment.uv);
+    if (texel.a <= 0.0) {
+        discard;
+    }
+    return vec4<f32>(texel.rgb / texel.a, texel.a);
 }
 
 @fragment

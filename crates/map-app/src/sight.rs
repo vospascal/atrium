@@ -61,6 +61,34 @@ fn square_corners(rect: MetreRect) -> Vec<Point> {
     ]
 }
 
+/// The smallest convex polygon holding the points, counter-clockwise (Andrew's
+/// monotone chain). Fewer than three points that are not in a line give what there is.
+pub fn convex_hull(mut points: Vec<Point>) -> Vec<Point> {
+    points.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    points.dedup();
+    if points.len() < 3 {
+        return points;
+    }
+    let turn = |a: Point, b: Point, c: Point| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    let mut hull: Vec<Point> = Vec::new();
+    for pass in 0..2 {
+        let start = hull.len();
+        for point in points.iter().copied() {
+            while hull.len() >= start + 2
+                && turn(hull[hull.len() - 2], hull[hull.len() - 1], point) <= 0.0
+            {
+                hull.pop();
+            }
+            hull.push(point);
+        }
+        hull.pop();
+        if pass == 0 {
+            points.reverse();
+        }
+    }
+    hull
+}
+
 /// Twice the signed area: positive when the corners run counter-clockwise.
 fn twice_signed_area(polygon: &[Point]) -> f64 {
     (0..polygon.len())
@@ -177,5 +205,39 @@ mod tests {
     fn a_degenerate_sight_sees_nothing() {
         let sight = Sight::new(vec![(0.0, 0.0), (10.0, 10.0)], (0.0, 0.0));
         assert!(!sight.sees(rect(0.0, 0.0, 100.0, 100.0)));
+    }
+
+    #[test]
+    fn the_hull_of_eight_corners_of_two_nested_quadrilaterals_is_the_outer_one() {
+        // the paper's four corners on the screen and the highest ground's, nearer and larger
+        let outer = vec![(-60.0, -80.0), (70.0, -90.0), (40.0, 120.0), (-30.0, 100.0)];
+        let inner = vec![(-20.0, -10.0), (30.0, -5.0), (20.0, 50.0), (-10.0, 40.0)];
+        let mut both = inner.clone();
+        both.extend(outer.clone());
+        let hull = convex_hull(both);
+        assert_eq!(hull.len(), 4);
+        for corner in &outer {
+            assert!(hull.contains(corner));
+        }
+        assert!(twice_signed_area(&hull) > 0.0, "counter-clockwise");
+    }
+
+    #[test]
+    fn the_hull_keeps_a_corner_of_the_inner_quadrilateral_that_sticks_out() {
+        let outer = vec![(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)];
+        let sticking_out = vec![(50.0, -20.0), (60.0, 10.0), (40.0, 10.0)];
+        let mut all = outer;
+        all.extend(sticking_out);
+        let hull = convex_hull(all);
+        assert_eq!(hull.len(), 5);
+        assert!(hull.contains(&(50.0, -20.0)));
+    }
+
+    #[test]
+    fn a_hull_of_points_in_a_line_or_of_fewer_than_three_is_what_there_is() {
+        assert_eq!(convex_hull(vec![(1.0, 1.0), (1.0, 1.0)]), vec![(1.0, 1.0)]);
+        assert_eq!(convex_hull(vec![(0.0, 0.0), (3.0, 3.0)]).len(), 2);
+        let line = convex_hull(vec![(0.0, 0.0), (1.0, 1.0), (2.0, 2.0), (3.0, 3.0)]);
+        assert!(line.len() <= 2, "{line:?}");
     }
 }

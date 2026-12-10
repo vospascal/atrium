@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atrium_tiles::{Layout, Piece, Pieces, TileMap};
+use atrium_tiles::{Heights, Layout, Piece, Pieces, TileMap};
 
 use crate::extent::page_of;
 use crate::geometry::MetreRect;
@@ -109,14 +109,14 @@ impl Pipeline {
 
     /// The map as of now. `visible` is the ground the window shows, whose
     /// pieces are drawn first. `laid_out` is called when the map is laid out and
-    /// cut, before any chunk is drawn, and `deliver` with each chunk's levels as
-    /// it is drawn.
+    /// cut, before any chunk is drawn, and `deliver` with each chunk's levels and
+    /// the heights of its ground as it is drawn.
     pub fn rebuild(
         &mut self,
         map: &TileMap,
         visible: Option<Sight>,
         laid_out: impl FnOnce(&Laid),
-        mut deliver: impl FnMut(Piece, Vec<Image>),
+        mut deliver: impl FnMut(Piece, Vec<Image>, Arc<Heights>),
     ) -> Result<DrawTimes, String> {
         let started = Instant::now();
         let layout = Layout::new(map, self.seed);
@@ -158,11 +158,20 @@ impl Pipeline {
             &stop,
             |piece, drawn| match drawn {
                 Ok(drawn) => {
+                    let Some(heights) = pieces.heights(piece) else {
+                        failure.get_or_insert(format!(
+                            "the drawing has no heights for the piece at column {}, row {}",
+                            piece.column(),
+                            piece.row()
+                        ));
+                        stop.store(true, Ordering::Relaxed);
+                        return;
+                    };
                     produced.insert(piece, fingerprints[&piece]);
                     times.reading += drawn.reading;
                     times.drawing += drawn.drawing;
                     times.chunks += 1;
-                    deliver(piece, drawn.levels);
+                    deliver(piece, drawn.levels, Arc::new(heights.clone()));
                 }
                 Err(why) => {
                     failure.get_or_insert(why);
@@ -209,7 +218,7 @@ mod tests {
                         laid.draw.len()
                     );
                 },
-                |piece, levels| {
+                |piece, levels, _| {
                     drawn.push(piece);
                     page.insert(piece, levels);
                 },

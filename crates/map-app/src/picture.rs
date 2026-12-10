@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use atrium_tiles::TileMap;
@@ -48,6 +49,9 @@ pub fn run(
 ) -> Result<(), String> {
     let map = map_file::load(source)?;
     let gpu = Gpu::new(&wgpu::Instance::default(), None)?;
+    let mut renderer = Renderer::new(gpu, PICTURE_FORMAT);
+    // the chunks are compared with the page in one piece, which has no relief
+    renderer.set_flat_ground(request.seams);
     let mut state = State {
         session: Session::new(
             source.blank.is_none().then_some(source.start),
@@ -60,7 +64,7 @@ pub fn run(
             f64::from(request.height),
             request.scale_factor,
         ),
-        renderer: Renderer::new(gpu, PICTURE_FORMAT),
+        renderer,
         pipeline: Pipeline::new(source.seed, threads),
         pictures: Pictures::new(),
         details: Details::new(),
@@ -139,11 +143,17 @@ pub fn run(
     } else {
         state.session.spot_hexes(request.pointer)
     };
+    // the chunks and the page in one piece are compared without walls
+    let rim = if request.seams {
+        Vec::new()
+    } else {
+        state.session.rim().to_vec()
+    };
     let image = offscreen::draw_to_image(
         &mut state.renderer,
         request.width,
         request.height,
-        &state.screen.draws(&flat_hexes, &spot_hexes, None),
+        &state.screen.draws(&flat_hexes, &spot_hexes, &rim, None),
     )?;
     if timings {
         eprintln!("frame, drawn and read back: {:?}", started.elapsed());
@@ -153,7 +163,7 @@ pub fn run(
             &mut state.renderer,
             request.width,
             request.height,
-            &state.screen.draws(&flat_hexes, &spot_hexes, None),
+            &state.screen.draws(&flat_hexes, &spot_hexes, &rim, None),
         )?;
         eprintln!(
             "the same frame again, drawn and read back: {:?}",
@@ -197,7 +207,7 @@ fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<bool, 
         &refresh.map,
         state.screen.visible(),
         |page| laid = Some(page.clone()),
-        |piece, levels| arrived.push((piece, levels)),
+        |piece, levels, heights| arrived.push((piece, levels, heights)),
     )?;
     let started = Instant::now();
     let Some(laid) = laid else {
@@ -218,9 +228,13 @@ fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<bool, 
         state.details.remove(piece);
     }
     let drawn = arrived.len();
-    for (piece, levels) in arrived {
-        if state.screen.chunk_arrived(piece) {
+    let mut meshes = Duration::ZERO;
+    for (piece, levels, heights) in arrived {
+        if state.screen.chunk_arrived(piece, Arc::clone(&heights)) {
             state.renderer.set_chunk(piece, &levels);
+            let mesh_started = Instant::now();
+            state.renderer.set_ground(piece, &heights);
+            meshes += mesh_started.elapsed();
             state.pictures.insert(
                 piece,
                 levels
@@ -234,9 +248,11 @@ fn refresh(state: &mut State, allow_patch: bool, timings: bool) -> Result<bool, 
     state.map = Some(refresh.map);
     if timings {
         eprintln!(
-            "{drawn} of {} chunks: {layout}, {times}, upload {:?}",
+            "{drawn} of {} chunks: {layout}, {times}, upload {:?} (of which meshes {meshes:?}; {:.1} MB of meshes held for {} chunks)",
             state.pictures.len(),
-            started.elapsed()
+            started.elapsed(),
+            state.renderer.ground_bytes() as f64 / 1e6,
+            state.pictures.len(),
         );
     }
     if allow_patch {

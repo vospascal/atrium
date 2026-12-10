@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use atrium_tiles::{Piece, Pieces, TileMap};
+use atrium_tiles::{Heights, Piece, Pieces, TileMap};
 
 use crate::detail::Want;
 use crate::image::Image;
@@ -43,6 +43,8 @@ pub enum Event {
     Chunk {
         piece: atrium_tiles::Piece,
         levels: Vec<Image>,
+        /// The heights of its ground, which the chunk is drawn over.
+        heights: Arc<Heights>,
     },
     /// Every chunk the edit of `revision` changed has been sent.
     Drawn {
@@ -136,7 +138,13 @@ fn blueprint_loop(mut pipeline: Pipeline, inbox: Receiver<Rebuild>, deliver: imp
                     laid: laid.clone(),
                 });
             },
-            |piece, levels| deliver(Event::Chunk { piece, levels }),
+            |piece, levels, heights| {
+                deliver(Event::Chunk {
+                    piece,
+                    levels,
+                    heights,
+                })
+            },
         );
         match result {
             Ok(times) => deliver(Event::Drawn { revision, times }),

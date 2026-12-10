@@ -115,7 +115,12 @@ impl Layout {
         let shading = Shading::new(self);
         let assembled = assemble(&drawing, &notes, &shading);
         let rings = outline::clip_rings(&drawing);
-        pieces::cut(&assembled.sheet, &rings, margin::margin())
+        pieces::cut(
+            &assembled.sheet,
+            &rings,
+            margin::margin(),
+            &self.relief().samples,
+        )
     }
 
     fn drawn(&self, view: View, with_legend: bool) -> String {

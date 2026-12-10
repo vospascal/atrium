@@ -10,22 +10,56 @@ use crate::geometry::PixelRect;
 use crate::gpu::Gpu;
 use crate::image::Image;
 use crate::scene::{Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
-use atrium_tiles::Piece;
+use crate::terrain::{complete_indices, GroundMesh, WorldVertex};
+use atrium_tiles::{Heights, Piece};
 
 /// Colours are bytes in the sRGB encoding all the way to the screen, so the
 /// pictures and the target are not sRGB formats: nothing converts, and a
 /// colour from the tiles crate comes out as that colour.
 pub const PICTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+/// The depth buffer holds near / depth: 1 at the near distance and towards 0 far away, so
+/// a nearer point is the greater (see `shader.wgsl`).
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
 const SLOTS: [Slot; 2] = [Slot::SinglePiece, Slot::Palette];
 
+/// A vertex in window pixels, as the CPU has made its clip position.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuVertex {
+struct ScreenVertex {
     /// Clip space, with w: see `shader.wgsl`.
     position: [f32; 4],
     uv: [f32; 2],
     colour: [u8; 4],
+}
+
+/// A vertex in the world, in metres east, north and up.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct WorldGpuVertex {
+    position: [f32; 3],
+    uv: [f32; 2],
+    colour: [u8; 4],
+}
+
+/// What the world's vertex shader needs of the camera: `Camera::view_rows`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct ViewUniform {
+    position: [f32; 4],
+    row_x: [f32; 4],
+    row_y: [f32; 4],
+    row_depth: [f32; 4],
+}
+
+/// A chunk's mesh on the GPU.
+struct GpuGround {
+    vertices: wgpu::Buffer,
+    /// The triangles of a chunk with a cell left out; every other chunk draws
+    /// the shared `complete_indices`.
+    own_indices: Option<(wgpu::Buffer, u32)>,
+    bytes: u64,
 }
 
 struct GpuImage {
@@ -36,13 +70,11 @@ struct GpuImage {
 
 /// One run of vertices to draw with one pipeline.
 enum Run {
-    Picture {
-        surface: Surface,
-        vertices: Range<u32>,
-    },
-    Flat {
-        vertices: Range<u32>,
-    },
+    Picture { slot: Slot, vertices: Range<u32> },
+    Flat { vertices: Range<u32> },
+    Mesh { surface: Surface },
+    Solid { vertices: Range<u32> },
+    Overlay { vertices: Range<u32> },
 }
 
 /// The most the GPU may read along the long way of a picture seen at a slant: the
@@ -57,18 +89,53 @@ const SAMPLES: u32 = 4;
 
 pub struct Renderer {
     gpu: Gpu,
-    picture_pipeline: wgpu::RenderPipeline,
-    flat_pipeline: wgpu::RenderPipeline,
+    /// Pictures in window pixels: the palette, and the page in one piece.
+    screen_picture_pipeline: wgpu::RenderPipeline,
+    screen_flat_pipeline: wgpu::RenderPipeline,
+    /// The chunks' meshes with their pictures.
+    ground_pipeline: wgpu::RenderPipeline,
+    /// Opaque and see-through triangles in the world.
+    solid_pipeline: wgpu::RenderPipeline,
+    overlay_pipeline: wgpu::RenderPipeline,
     picture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    view_buffer: wgpu::Buffer,
+    view_group: wgpu::BindGroup,
     images: [Option<GpuImage>; 2],
     chunks: HashMap<Piece, GpuImage>,
     /// The chunks' own sharper pictures (`detail.rs`).
     details: HashMap<Piece, GpuImage>,
-    vertex_buffer: Option<(wgpu::Buffer, u64)>,
-    /// What the frame is drawn into before it is resolved into the target, and its size.
-    multisampled: Option<(wgpu::TextureView, u32, u32)>,
+    grounds: HashMap<Piece, GpuGround>,
+    /// The triangles of every chunk whose cells are all complete.
+    shared_indices: wgpu::Buffer,
+    shared_index_count: u32,
+    /// Whether the meshes are made flat: the chunks as squares of paper, for
+    /// `--seams`, which compares them with the page in one piece.
+    flat_ground: bool,
+    screen_buffer: Option<(wgpu::Buffer, u64)>,
+    world_buffer: Option<(wgpu::Buffer, u64)>,
+    /// What the frame is drawn into before it is resolved into the target: the
+    /// colour samples, the depth samples and their size.
+    samples: Option<Samples>,
     target_format: wgpu::TextureFormat,
+}
+
+struct Samples {
+    colour: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    width: u32,
+    height: u32,
+}
+
+/// How a pipeline treats what is behind it and what it draws over.
+#[derive(Clone, Copy)]
+enum Depth {
+    /// Drawn whatever is there, and leaves nothing: the window's own things.
+    Ignored,
+    /// Hides what is further and is hidden by what is nearer.
+    Solid,
+    /// Is hidden by what is nearer and hides nothing.
+    Overlay,
 }
 
 impl Renderer {
@@ -99,37 +166,79 @@ impl Renderer {
                 },
             ],
         });
-        let picture_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("picture"),
-                bind_group_layouts: &[Some(&picture_layout)],
-                immediate_size: 0,
-            });
-        let flat_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("flat"),
-            bind_group_layouts: &[],
-            immediate_size: 0,
+        let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("view"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Unorm8x4];
-        let vertex_layout = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<GpuVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &attributes,
+        let layout = |label: &str, groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: groups,
+                immediate_size: 0,
+            })
         };
-        let pipeline = |label: &str, layout: &wgpu::PipelineLayout, fragment_entry: &str| {
+        let screen_picture_layout = layout("screen picture", &[Some(&picture_layout)]);
+        let screen_flat_layout = layout("screen flat", &[]);
+        let ground_layout = layout("ground", &[Some(&picture_layout), Some(&view_layout)]);
+        let world_flat_layout = layout("world flat", &[None, Some(&view_layout)]);
+
+        let screen_attributes =
+            wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Unorm8x4];
+        let screen_vertices = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ScreenVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &screen_attributes,
+        };
+        let world_attributes =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4];
+        let world_vertices = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<WorldGpuVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &world_attributes,
+        };
+        let pipeline = |label: &str,
+                        layout: &wgpu::PipelineLayout,
+                        vertex_entry: &str,
+                        vertices: &wgpu::VertexBufferLayout,
+                        fragment_entry: &str,
+                        blend: Option<wgpu::BlendState>,
+                        write_mask: wgpu::ColorWrites,
+                        depth: Depth,
+                        alpha_to_coverage: bool| {
+            let (write, compare) = match depth {
+                Depth::Ignored => (false, wgpu::CompareFunction::Always),
+                Depth::Solid => (true, wgpu::CompareFunction::Greater),
+                Depth::Overlay => (false, wgpu::CompareFunction::Greater),
+            };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vertex_main"),
+                    entry_point: Some(vertex_entry),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[Some(vertex_layout.clone())],
+                    buffers: &[Some(vertices.clone())],
                 },
                 primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(write),
+                    depth_compare: Some(compare),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
                 multisample: wgpu::MultisampleState {
                     count: SAMPLES,
+                    alpha_to_coverage_enabled: alpha_to_coverage,
                     ..wgpu::MultisampleState::default()
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -138,16 +247,72 @@ impl Renderer {
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: target_format,
-                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
+                        blend,
+                        write_mask,
                     })],
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
-        let picture_pipeline = pipeline("pictures", &picture_pipeline_layout, "picture_main");
-        let flat_pipeline = pipeline("flat fills", &flat_pipeline_layout, "flat_main");
+        let premultiplied = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let screen_picture_pipeline = pipeline(
+            "screen pictures",
+            &screen_picture_layout,
+            "vertex_screen",
+            &screen_vertices,
+            "picture_main",
+            premultiplied,
+            wgpu::ColorWrites::ALL,
+            Depth::Ignored,
+            false,
+        );
+        let screen_flat_pipeline = pipeline(
+            "screen flat fills",
+            &screen_flat_layout,
+            "vertex_screen",
+            &screen_vertices,
+            "flat_main",
+            premultiplied,
+            wgpu::ColorWrites::ALL,
+            Depth::Ignored,
+            false,
+        );
+        // the ground replaces what it covers, as much of each sample as the picture's alpha
+        // says, and leaves the target's own alpha (1) alone
+        let ground_pipeline = pipeline(
+            "ground",
+            &ground_layout,
+            "vertex_world",
+            &world_vertices,
+            "ground_main",
+            None,
+            wgpu::ColorWrites::COLOR,
+            Depth::Solid,
+            true,
+        );
+        let solid_pipeline = pipeline(
+            "world solid",
+            &world_flat_layout,
+            "vertex_world",
+            &world_vertices,
+            "flat_main",
+            None,
+            wgpu::ColorWrites::COLOR,
+            Depth::Solid,
+            false,
+        );
+        let overlay_pipeline = pipeline(
+            "world overlay",
+            &world_flat_layout,
+            "vertex_world",
+            &world_vertices,
+            "flat_main",
+            premultiplied,
+            wgpu::ColorWrites::ALL,
+            Depth::Overlay,
+            false,
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("pictures"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -156,18 +321,51 @@ impl Renderer {
             anisotropy_clamp: ANISOTROPY,
             ..wgpu::SamplerDescriptor::default()
         });
+        let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("view"),
+            size: std::mem::size_of::<ViewUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("view"),
+            layout: &view_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: view_buffer.as_entire_binding(),
+            }],
+        });
+        let indices = complete_indices();
+        let shared_indices = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shared indices"),
+            size: (indices.len() * 2) as u64,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue
+            .write_buffer(&shared_indices, 0, bytemuck::cast_slice(&indices));
         Renderer {
-            gpu,
-            picture_pipeline,
-            flat_pipeline,
+            screen_picture_pipeline,
+            screen_flat_pipeline,
+            ground_pipeline,
+            solid_pipeline,
+            overlay_pipeline,
             picture_layout,
             sampler,
+            view_buffer,
+            view_group,
             images: [None, None],
             chunks: HashMap::new(),
             details: HashMap::new(),
-            vertex_buffer: None,
-            multisampled: None,
+            grounds: HashMap::new(),
+            shared_indices,
+            shared_index_count: indices.len() as u32,
+            flat_ground: false,
+            screen_buffer: None,
+            world_buffer: None,
+            samples: None,
             target_format,
+            gpu,
         }
     }
 
@@ -177,6 +375,11 @@ impl Renderer {
 
     pub fn queue(&self) -> &wgpu::Queue {
         &self.gpu.queue
+    }
+
+    /// Makes the chunks' meshes that are made from now on flat.
+    pub fn set_flat_ground(&mut self, flat: bool) {
+        self.flat_ground = flat;
     }
 
     /// Replaces the picture in a slot. `levels` is the picture and its smaller
@@ -191,8 +394,59 @@ impl Renderer {
         self.chunks.insert(key, image);
     }
 
+    /// Replaces a chunk's ground, the mesh of its heights.
+    pub fn set_ground(&mut self, key: Piece, heights: &Heights) {
+        let mesh = GroundMesh::of(key, heights, self.flat_ground);
+        let vertices: Vec<WorldGpuVertex> = mesh
+            .vertices
+            .iter()
+            .map(|vertex| WorldGpuVertex {
+                position: vertex.position,
+                uv: vertex.uv,
+                colour: [255; 4],
+            })
+            .collect();
+        let buffer = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
+            let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: (bytes.len() as u64).next_multiple_of(4),
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.gpu.queue.write_buffer(&buffer, 0, bytes);
+            buffer
+        };
+        let vertex_bytes: &[u8] = bytemuck::cast_slice(&vertices);
+        let own_indices = mesh.own_indices.as_ref().map(|indices| {
+            let bytes: &[u8] = bytemuck::cast_slice(indices);
+            (
+                buffer("chunk indices", bytes, wgpu::BufferUsages::INDEX),
+                indices.len() as u32,
+            )
+        });
+        let bytes = vertex_bytes.len() as u64
+            + own_indices
+                .as_ref()
+                .map_or(0, |(_, count)| u64::from(*count) * 2);
+        self.grounds.insert(
+            key,
+            GpuGround {
+                vertices: buffer("chunk ground", vertex_bytes, wgpu::BufferUsages::VERTEX),
+                own_indices,
+                bytes,
+            },
+        );
+    }
+
+    /// The memory the chunks' meshes take of the GPU's, in bytes, the shared triangles
+    /// not counted.
+    pub fn ground_bytes(&self) -> u64 {
+        self.grounds.values().map(|ground| ground.bytes).sum()
+    }
+
     pub fn remove_chunk(&mut self, key: Piece) {
         self.chunks.remove(&key);
+        self.grounds.remove(&key);
     }
 
     /// Replaces a chunk's sharper picture, with its levels.
@@ -269,38 +523,61 @@ impl Renderer {
 
     /// Draws the list into `target`, which is `width` by `height` pixels.
     pub fn draw(&mut self, target: &wgpu::TextureView, width: u32, height: u32, draws: &[Draw]) {
-        let (vertices, runs) = self.vertices_and_runs(width, height, draws);
-        if !vertices.is_empty() {
-            self.upload(&vertices);
+        let (screen_vertices, world_vertices, runs, view) =
+            self.vertices_and_runs(width, height, draws);
+        if let Some(view) = view {
+            self.gpu
+                .queue
+                .write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(&view));
         }
+        upload(
+            &self.gpu,
+            &mut self.screen_buffer,
+            "screen vertices",
+            &screen_vertices,
+        );
+        upload(
+            &self.gpu,
+            &mut self.world_buffer,
+            "world vertices",
+            &world_vertices,
+        );
         if self
-            .multisampled
+            .samples
             .as_ref()
-            .is_none_or(|(_, held_width, held_height)| {
-                (*held_width, *held_height) != (width, height)
-            })
+            .is_none_or(|held| (held.width, held.height) != (width, height))
         {
-            let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("frame samples"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: SAMPLES,
-                dimension: wgpu::TextureDimension::D2,
-                format: self.target_format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            self.multisampled = Some((
-                texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            let texture = |format: wgpu::TextureFormat| {
+                self.gpu
+                    .device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("frame samples"),
+                        size: wgpu::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: SAMPLES,
+                        dimension: wgpu::TextureDimension::D2,
+                        format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        view_formats: &[],
+                        texture_binding_view_dimension: None,
+                    })
+                    .create_view(&wgpu::TextureViewDescriptor::default())
+            };
+            self.samples = Some(Samples {
+                colour: texture(self.target_format),
+                depth: texture(DEPTH_FORMAT),
                 width,
                 height,
-            ));
+            });
         }
+        let samples = self
+            .samples
+            .as_ref()
+            .unwrap_or_else(|| unreachable!("made just above"));
         let mut encoder = self
             .gpu
             .device
@@ -312,11 +589,7 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("frame"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self
-                        .multisampled
-                        .as_ref()
-                        .unwrap_or_else(|| unreachable!("made just above"))
-                        .0,
+                    view: &samples.colour,
                     depth_slice: None,
                     resolve_target: Some(target),
                     ops: wgpu::Operations {
@@ -330,28 +603,76 @@ impl Renderer {
                         store: wgpu::StoreOp::Discard,
                     },
                 })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &samples.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        // nothing is nearer than the near distance, where the depth is 1; 0 is infinitely far
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
                 ..wgpu::RenderPassDescriptor::default()
             });
-            if let Some((buffer, _)) = &self.vertex_buffer {
-                pass.set_vertex_buffer(0, buffer.slice(..));
-            }
-            for run in runs {
+            for run in &runs {
                 match run {
-                    Run::Picture { surface, vertices } => {
-                        let image = match surface {
-                            Surface::Slot(slot) => self.images[slot_index(slot)].as_ref(),
-                            Surface::Chunk(key) => self.chunks.get(&key),
-                            Surface::Detail(key) => self.details.get(&key),
-                        };
-                        if let Some(image) = image {
-                            pass.set_pipeline(&self.picture_pipeline);
+                    Run::Picture { slot, vertices } => {
+                        if let (Some(image), Some((buffer, _))) =
+                            (&self.images[slot_index(*slot)], &self.screen_buffer)
+                        {
+                            pass.set_pipeline(&self.screen_picture_pipeline);
+                            pass.set_vertex_buffer(0, buffer.slice(..));
                             pass.set_bind_group(0, &image.bind_group, &[]);
-                            pass.draw(vertices, 0..1);
+                            pass.draw(vertices.clone(), 0..1);
                         }
                     }
                     Run::Flat { vertices } => {
-                        pass.set_pipeline(&self.flat_pipeline);
-                        pass.draw(vertices, 0..1);
+                        if let Some((buffer, _)) = &self.screen_buffer {
+                            pass.set_pipeline(&self.screen_flat_pipeline);
+                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            pass.draw(vertices.clone(), 0..1);
+                        }
+                    }
+                    Run::Mesh { surface } => {
+                        let (key, image) = match *surface {
+                            Surface::Chunk(key) => (key, self.chunks.get(&key)),
+                            Surface::Detail(key) => (key, self.details.get(&key)),
+                        };
+                        if let (Some(image), Some(ground)) = (image, self.grounds.get(&key)) {
+                            pass.set_pipeline(&self.ground_pipeline);
+                            pass.set_bind_group(0, &image.bind_group, &[]);
+                            pass.set_bind_group(1, &self.view_group, &[]);
+                            pass.set_vertex_buffer(0, ground.vertices.slice(..));
+                            match &ground.own_indices {
+                                Some((indices, count)) => {
+                                    pass.set_index_buffer(
+                                        indices.slice(..),
+                                        wgpu::IndexFormat::Uint16,
+                                    );
+                                    pass.draw_indexed(0..*count, 0, 0..1);
+                                }
+                                None => {
+                                    pass.set_index_buffer(
+                                        self.shared_indices.slice(..),
+                                        wgpu::IndexFormat::Uint16,
+                                    );
+                                    pass.draw_indexed(0..self.shared_index_count, 0, 0..1);
+                                }
+                            }
+                        }
+                    }
+                    Run::Solid { vertices } | Run::Overlay { vertices } => {
+                        let pipeline = if matches!(run, Run::Solid { .. }) {
+                            &self.solid_pipeline
+                        } else {
+                            &self.overlay_pipeline
+                        };
+                        if let Some((buffer, _)) = &self.world_buffer {
+                            pass.set_pipeline(pipeline);
+                            pass.set_bind_group(1, &self.view_group, &[]);
+                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            pass.draw(vertices.clone(), 0..1);
+                        }
                     }
                 }
             }
@@ -359,54 +680,79 @@ impl Renderer {
         self.gpu.queue.submit([encoder.finish()]);
     }
 
+    /// The vertices the draws are made of (those in window pixels, and those in
+    /// the world), the runs of them in order, and the camera's rows if the list has a camera.
     fn vertices_and_runs(
         &self,
         width: u32,
         height: u32,
         draws: &[Draw],
-    ) -> (Vec<GpuVertex>, Vec<Run>) {
-        let mut vertices = Vec::new();
+    ) -> (
+        Vec<ScreenVertex>,
+        Vec<WorldGpuVertex>,
+        Vec<Run>,
+        Option<ViewUniform>,
+    ) {
+        let mut screen = Vec::new();
+        let mut world = Vec::new();
         let mut runs = Vec::new();
+        let mut view = None;
+        let world_vertex = |vertex: &WorldVertex| WorldGpuVertex {
+            position: vertex.position,
+            uv: [0.0, 0.0],
+            colour: vertex.colour,
+        };
         for draw in draws {
-            let first = vertices.len() as u32;
+            let first = screen.len() as u32;
+            let first_world = world.len() as u32;
             match draw {
+                Draw::View(camera) => {
+                    let rows = camera.view_rows(f64::from(width), f64::from(height));
+                    view = Some(ViewUniform {
+                        position: rows.position,
+                        row_x: rows.row_x,
+                        row_y: rows.row_y,
+                        row_depth: rows.row_depth,
+                    });
+                }
                 Draw::Quad { slot, rect } => {
-                    vertices.extend(quad(*rect, [0.0, 0.0, 1.0, 1.0], width, height));
+                    screen.extend(quad(*rect, [0.0, 0.0, 1.0, 1.0], width, height));
                     runs.push(Run::Picture {
-                        surface: Surface::Slot(*slot),
+                        slot: *slot,
                         vertices: first..first + 6,
                     });
                 }
-                Draw::Ground { surface, corners } => {
+                Draw::Ground { slot, corners } => {
                     let corner = |Corner {
                                       position,
                                       depth,
                                       uv,
-                                  }: &Corner| GpuVertex {
+                                  }: &Corner| ScreenVertex {
                         position: clip(position[0], position[1], *depth, width, height),
                         uv: *uv,
                         colour: [255; 4],
                     };
                     for third in 1..corners.len() - 1 {
-                        vertices.extend([
+                        screen.extend([
                             corner(&corners[0]),
                             corner(&corners[third]),
                             corner(&corners[third + 1]),
                         ]);
                     }
                     runs.push(Run::Picture {
-                        surface: *surface,
-                        vertices: first..vertices.len() as u32,
+                        slot: *slot,
+                        vertices: first..screen.len() as u32,
                     });
                 }
+                Draw::Mesh { surface } => runs.push(Run::Mesh { surface: *surface }),
                 Draw::Triangles(triangles) => {
-                    vertices.extend(triangles.iter().map(
+                    screen.extend(triangles.iter().map(
                         |Vertex {
                              position,
                              depth,
                              colour,
                              alpha,
-                         }| GpuVertex {
+                         }| ScreenVertex {
                             position: clip(position[0], position[1], *depth, width, height),
                             uv: [0.0, 0.0],
                             // the blending is of colours already multiplied by their alpha
@@ -419,37 +765,54 @@ impl Renderer {
                         },
                     ));
                     runs.push(Run::Flat {
-                        vertices: first..vertices.len() as u32,
+                        vertices: first..screen.len() as u32,
+                    });
+                }
+                Draw::Solid(triangles) => {
+                    world.extend(triangles.iter().map(world_vertex));
+                    runs.push(Run::Solid {
+                        vertices: first_world..world.len() as u32,
+                    });
+                }
+                Draw::Overlay(triangles) => {
+                    world.extend(triangles.iter().map(world_vertex));
+                    runs.push(Run::Overlay {
+                        vertices: first_world..world.len() as u32,
                     });
                 }
             }
         }
-        (vertices, runs)
+        (screen, world, runs, view)
     }
+}
 
-    fn upload(&mut self, vertices: &[GpuVertex]) {
-        let bytes: &[u8] = bytemuck::cast_slice(vertices);
-        let needed = bytes.len() as u64;
-        if self
-            .vertex_buffer
-            .as_ref()
-            .is_none_or(|(_, size)| *size < needed)
-        {
-            // doubled, so a frame with a few more hexagons than the last does not make a buffer each time
-            let size = needed.next_power_of_two().max(4096);
-            self.vertex_buffer = Some((
-                self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("vertices"),
-                    size,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }),
+/// Puts `vertices` in a buffer that is kept between frames.
+fn upload<Vertex: Pod>(
+    gpu: &Gpu,
+    held: &mut Option<(wgpu::Buffer, u64)>,
+    label: &str,
+    vertices: &[Vertex],
+) {
+    if vertices.is_empty() {
+        return;
+    }
+    let bytes: &[u8] = bytemuck::cast_slice(vertices);
+    let needed = bytes.len() as u64;
+    if held.as_ref().is_none_or(|(_, size)| *size < needed) {
+        // doubled, so a frame with a few more hexagons than the last does not make a buffer each time
+        let size = needed.next_power_of_two().max(4096);
+        *held = Some((
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
                 size,
-            ));
-        }
-        if let Some((buffer, _)) = &self.vertex_buffer {
-            self.gpu.queue.write_buffer(buffer, 0, bytes);
-        }
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            size,
+        ));
+    }
+    if let Some((buffer, _)) = held {
+        gpu.queue.write_buffer(buffer, 0, bytes);
     }
 }
 
@@ -477,14 +840,14 @@ fn clip(x: f32, y: f32, depth: f32, width: u32, height: u32) -> [f32; 4] {
 
 /// A rectangle of two triangles showing the part `uv` (left, top, right, bottom,
 /// each from 0 to 1) of a picture.
-fn quad(rect: PixelRect, uv: [f32; 4], width: u32, height: u32) -> [GpuVertex; 6] {
+fn quad(rect: PixelRect, uv: [f32; 4], width: u32, height: u32) -> [ScreenVertex; 6] {
     let [uv_left, uv_top, uv_right, uv_bottom] = uv;
     let (left, top) = (rect.left as f32, rect.top as f32);
     let (right, bottom) = (
         (rect.left + rect.width) as f32,
         (rect.top + rect.height) as f32,
     );
-    let corner = |x: f32, y: f32, u: f32, v: f32| GpuVertex {
+    let corner = |x: f32, y: f32, u: f32, v: f32| ScreenVertex {
         position: clip(x, y, 1.0, width, height),
         uv: [u, v],
         colour: [255; 4],

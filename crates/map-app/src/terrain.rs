@@ -1,0 +1,652 @@
+//! The ground as it rises: the heights of the chunks that are on screen, the
+//! height of any point of them, where a ray from the camera meets the ground,
+//! and the mesh a chunk is drawn as. Pure arithmetic, so what the drawing and the
+//! pointer say is tested without a GPU.
+//!
+//! One rule says what the surface is, and the mesh, the height lookup and the
+//! ray all use it: a chunk's samples are a grid a metre apart (`Heights`); each
+//! cell of four samples is two triangles, split along the diagonal from its
+//! north-west corner to its south-east corner (`cell_height` and
+//! `GroundMesh::indices` are the same triangles); a cell with a corner that has
+//! no height is not part of the surface. Where there is no surface the ground is
+//! the paper, at height 0.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use atrium_tiles::{Heights, Piece};
+
+use crate::chunks::INNER_UV;
+
+/// Cells along a chunk's side.
+pub const CELLS: usize = Heights::ACROSS - 1;
+
+/// How far a ray moves between two looks at the ground at most, horizontally or
+/// vertically, in metres: half a cell, so a hill or a ditch of the generator's
+/// size is not stepped over.
+const MARCH_METRES: f64 = 0.5;
+
+/// Steps of halving the bracket round a crossing: the bracket is at most half a
+/// metre, so this is far finer than any pixel.
+const REFINEMENTS: usize = 40;
+
+/// The most steps of one ray, so that a ray that grazes the ground a very long
+/// way cannot hold the app up: past it the paper at height 0 is the answer.
+const MOST_STEPS: usize = 40_000;
+
+/// The ground of the chunks that are shown.
+#[derive(Debug, Clone, Default)]
+pub struct Terrain {
+    grids: HashMap<Piece, Grid>,
+}
+
+#[derive(Debug, Clone)]
+struct Grid {
+    heights: Arc<Heights>,
+    highest: f64,
+}
+
+/// The height of the surface of a cell at a point of it, `across` of the way from
+/// its west side to its east side and `down` of the way from its north side to
+/// its south side (each 0 to 1), or `None` if the cell has a corner with no
+/// height. The two triangles are north-west, south-west, south-east (where
+/// `down >= across`) and north-west, south-east, north-east.
+fn cell_height(
+    heights: &Heights,
+    column: usize,
+    row: usize,
+    across: f64,
+    down: f64,
+) -> Option<f64> {
+    let corner = |column: usize, row: usize| heights.at(column, row).map(f64::from);
+    let north_west = corner(column, row)?;
+    let north_east = corner(column + 1, row)?;
+    let south_west = corner(column, row + 1)?;
+    let south_east = corner(column + 1, row + 1)?;
+    Some(if down >= across {
+        north_west + down * (south_west - north_west) + across * (south_east - south_west)
+    } else {
+        north_west + across * (north_east - north_west) + down * (south_east - north_east)
+    })
+}
+
+impl Terrain {
+    pub fn new() -> Terrain {
+        Terrain::default()
+    }
+
+    /// The heights of a chunk, which replace those it had.
+    pub fn insert(&mut self, piece: Piece, heights: Arc<Heights>) {
+        let mut highest = 0.0_f64;
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                if let Some(height) = heights.at(column, row) {
+                    highest = highest.max(f64::from(height));
+                }
+            }
+        }
+        self.grids.insert(piece, Grid { heights, highest });
+    }
+
+    pub fn remove(&mut self, piece: Piece) {
+        self.grids.remove(&piece);
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.grids.is_empty()
+    }
+
+    /// The highest ground there is, in metres, never less than 0.
+    pub fn highest(&self) -> f64 {
+        self.grids
+            .values()
+            .map(|grid| grid.highest)
+            .fold(0.0, f64::max)
+    }
+
+    /// The height of the surface at a point, which is the height of the triangle
+    /// of the mesh that is over it, or `None` where there is no surface.
+    pub fn height(&self, east: f64, north: f64) -> Option<f64> {
+        let piece = Piece::at(east, north);
+        self.height_in(piece, east, north).or_else(|| {
+            // a point on the side two chunks share belongs to one of them and
+            // both hold the same samples along it, so ask the one across
+            let other = Piece::at(east - 1e-7, north + 1e-7);
+            (other != piece)
+                .then(|| self.height_in(other, east, north))
+                .flatten()
+        })
+    }
+
+    /// The height of the surface at a point, or 0, the paper.
+    pub fn height_or_paper(&self, east: f64, north: f64) -> f64 {
+        self.height(east, north).unwrap_or(0.0)
+    }
+
+    fn height_in(&self, piece: Piece, east: f64, north: f64) -> Option<f64> {
+        let grid = self.grids.get(&piece)?;
+        let (corner_east, corner_north) = piece.corner();
+        let across_metres = ((east - corner_east) / Heights::STEP).clamp(0.0, CELLS as f64);
+        let down_metres = ((corner_north - north) / Heights::STEP).clamp(0.0, CELLS as f64);
+        let column = (across_metres.floor() as usize).min(CELLS - 1);
+        let row = (down_metres.floor() as usize).min(CELLS - 1);
+        cell_height(
+            &grid.heights,
+            column,
+            row,
+            across_metres - column as f64,
+            down_metres - row as f64,
+        )
+    }
+
+    /// Where a ray from `origin` going `direction` (east, north, up) first meets
+    /// the ground, as east, north and height: the surface where there is one, and
+    /// the paper at height 0 where there is not. `None` for a ray that does not
+    /// go down, or that starts under the paper.
+    ///
+    /// The ray is looked at every half metre from where it comes down to the
+    /// highest ground, and the half metre in which it passes into the ground is
+    /// halved until it is a point. A ray that starts inside the ground (a camera
+    /// in a hill) lands where it starts.
+    pub fn hit(&self, origin: [f64; 3], direction: [f64; 3]) -> Option<[f64; 3]> {
+        if direction[2] >= 0.0 || origin[2] <= 0.0 {
+            return None;
+        }
+        let at = |along: f64| -> [f64; 3] {
+            std::array::from_fn(|axis| origin[axis] + along * direction[axis])
+        };
+        // how far above the surface the ray is at a distance along it
+        let above = |along: f64| -> f64 {
+            let point = at(along);
+            point[2] - self.height_or_paper(point[0], point[1])
+        };
+        let paper = -origin[2] / direction[2];
+        let top = self.highest();
+        let mut near = if origin[2] > top {
+            ((top - origin[2]) / direction[2]).min(paper)
+        } else {
+            0.0
+        };
+        if above(near) <= 0.0 {
+            return Some(at(near));
+        }
+        let fastest = direction[0]
+            .hypot(direction[1])
+            .max(direction[2].abs())
+            .max(f64::MIN_POSITIVE);
+        let step = MARCH_METRES / fastest;
+        for _ in 0..MOST_STEPS {
+            let far = (near + step).min(paper);
+            if above(far) <= 0.0 {
+                let (mut over, mut under) = (near, far);
+                for _ in 0..REFINEMENTS {
+                    let middle = (over + under) / 2.0;
+                    if above(middle) <= 0.0 {
+                        under = middle;
+                    } else {
+                        over = middle;
+                    }
+                }
+                let point = at((over + under) / 2.0);
+                return Some([point[0], point[1], self.height_or_paper(point[0], point[1])]);
+            }
+            if far >= paper {
+                break;
+            }
+            near = far;
+        }
+        Some([at(paper)[0], at(paper)[1], 0.0])
+    }
+}
+
+/// A point of something standing in the world that is not a chunk: where it is
+/// (east, north, up, in metres) and its colour, already multiplied by its alpha
+/// where it is see-through.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorldVertex {
+    pub position: [f32; 3],
+    pub colour: [u8; 4],
+}
+
+/// A point of a chunk's mesh: where it is (east, north, up, in metres) and which
+/// point of the chunk's picture is on it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshVertex {
+    pub position: [f32; 3],
+    pub uv: [f32; 2],
+}
+
+/// The mesh a chunk's ground is drawn as: a vertex at every sample, in rows from
+/// the north side.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroundMesh {
+    pub vertices: Vec<MeshVertex>,
+    /// The triangles' corners when some cell has no height and is left out; when
+    /// every cell is complete, which is nearly every chunk, it is `None` and the
+    /// triangles are `complete_indices()`, which all such chunks share.
+    pub own_indices: Option<Vec<u16>>,
+}
+
+/// The triangles of a chunk in which every cell is complete: for the cell at
+/// `column`, `row`, its corners are the vertices `a` (north-west), `a + 1` (north-east),
+/// `a + ACROSS` (south-west) and `a + ACROSS + 1` (south-east), and its triangles
+/// are north-west, south-west, south-east and north-west, south-east, north-east.
+pub fn complete_indices() -> Vec<u16> {
+    cell_indices(|_, _| true)
+}
+
+fn cell_indices(wanted: impl Fn(usize, usize) -> bool) -> Vec<u16> {
+    let across = Heights::ACROSS;
+    let mut indices = Vec::with_capacity(CELLS * CELLS * 6);
+    for row in 0..CELLS {
+        for column in 0..CELLS {
+            if !wanted(column, row) {
+                continue;
+            }
+            let north_west = (row * across + column) as u16;
+            let (north_east, south_west) = (north_west + 1, north_west + across as u16);
+            let south_east = south_west + 1;
+            indices.extend([
+                north_west, south_west, south_east, north_west, south_east, north_east,
+            ]);
+        }
+    }
+    indices
+}
+
+impl GroundMesh {
+    /// The mesh over `piece`'s heights, in the world's metres. The picture's texture coordinates run
+    /// over the part of it that the chunk shows (`INNER_UV`) from the chunk's
+    /// north-west corner to its south-east corner, the same as when the chunk
+    /// was a flat square. With `flat` every height is 0: the ground as the
+    /// paper, for comparing the chunks with the drawing in one piece.
+    pub fn of(piece: Piece, heights: &Heights, flat: bool) -> GroundMesh {
+        let (corner_east, corner_north) = piece.corner();
+        let mut vertices = Vec::with_capacity(Heights::ACROSS * Heights::ACROSS);
+        let mut complete = true;
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                let height = heights.at(column, row);
+                complete &= height.is_some();
+                let (across, down) = (column as f32 / CELLS as f32, row as f32 / CELLS as f32);
+                vertices.push(MeshVertex {
+                    // whole metres of the world, so the vertex two chunks share is
+                    // the same bits in both and no crack opens between them
+                    position: [
+                        (corner_east + column as f64 * Heights::STEP) as f32,
+                        (corner_north - row as f64 * Heights::STEP) as f32,
+                        if flat { 0.0 } else { height.unwrap_or(0.0) },
+                    ],
+                    uv: [
+                        INNER_UV[0] + (INNER_UV[2] - INNER_UV[0]) * across,
+                        INNER_UV[1] + (INNER_UV[3] - INNER_UV[1]) * down,
+                    ],
+                });
+            }
+        }
+        let own_indices = (!complete).then(|| {
+            cell_indices(|column, row| {
+                [(0, 0), (1, 0), (0, 1), (1, 1)]
+                    .iter()
+                    .all(|(across, down)| heights.at(column + across, row + down).is_some())
+            })
+        });
+        GroundMesh {
+            vertices,
+            own_indices,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::Camera;
+    use crate::fixtures::{highest_piece, started_pieces, started_terrain};
+    use crate::geometry::{MetreRect, PixelRect};
+
+    fn page() -> MetreRect {
+        MetreRect {
+            west: -1000.0,
+            south: -1000.0,
+            east: 1000.0,
+            north: 1000.0,
+        }
+    }
+
+    fn area() -> PixelRect {
+        PixelRect {
+            left: 220.0,
+            top: 0.0,
+            width: 1200.0,
+            height: 900.0,
+        }
+    }
+
+    /// The height of the mesh's own triangles at a point, worked out from the vertices and
+    /// the indices the GPU is given, by barycentric coordinates: independent of `Terrain::height`.
+    fn mesh_height(piece: Piece, heights: &Heights, east: f64, north: f64) -> Option<f64> {
+        let mesh = GroundMesh::of(piece, heights, false);
+        let indices = mesh.own_indices.clone().unwrap_or_else(complete_indices);
+        let (corner_east, corner_north) = piece.corner();
+        // only the cell the point is in: its triangles are the six indices of the cell
+        let column = ((east - corner_east).floor() as usize).min(CELLS - 1);
+        let row = ((corner_north - north).floor() as usize).min(CELLS - 1);
+        let first = row * Heights::ACROSS + column;
+        for triangle in indices.chunks(3) {
+            if !triangle.iter().all(|index| {
+                let index = usize::from(*index);
+                [
+                    first,
+                    first + 1,
+                    first + Heights::ACROSS,
+                    first + Heights::ACROSS + 1,
+                ]
+                .contains(&index)
+            }) {
+                continue;
+            }
+            let [a, b, c] = [triangle[0], triangle[1], triangle[2]]
+                .map(|index| mesh.vertices[usize::from(index)].position)
+                .map(|position| {
+                    [
+                        f64::from(position[0]),
+                        f64::from(position[1]),
+                        f64::from(position[2]),
+                    ]
+                });
+            let determinant = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+            let first_weight =
+                ((b[1] - c[1]) * (east - c[0]) + (c[0] - b[0]) * (north - c[1])) / determinant;
+            let second_weight =
+                ((c[1] - a[1]) * (east - c[0]) + (a[0] - c[0]) * (north - c[1])) / determinant;
+            let third_weight = 1.0 - first_weight - second_weight;
+            if [first_weight, second_weight, third_weight]
+                .iter()
+                .all(|weight| *weight >= -1e-9)
+            {
+                return Some(first_weight * a[2] + second_weight * b[2] + third_weight * c[2]);
+            }
+        }
+        None
+    }
+
+    /// What the mesh draws and what the lookup says are the same surface: a point computed by
+    /// the lookup lies on the drawn triangles, to float precision.
+    #[test]
+    fn the_height_lookup_is_the_height_of_the_triangles_the_mesh_draws() {
+        let pieces = started_pieces();
+        let terrain = started_terrain();
+        let (piece, (east, north, _)) = highest_piece();
+        let heights = pieces.heights(piece).unwrap();
+        let mut checked = 0;
+        for step in 0..400 {
+            // points all over the chunk, on a path that is not along the cells
+            let across = 3.7 + f64::from(step) * 0.311;
+            let down = 5.3 + f64::from(step) * 0.307;
+            let (point_east, point_north) = (
+                piece.corner().0 + across % 126.0 + 1.0,
+                piece.corner().1 - (down % 126.0 + 1.0),
+            );
+            let (Some(looked), Some(drawn)) = (
+                terrain.height(point_east, point_north),
+                mesh_height(piece, heights, point_east, point_north),
+            ) else {
+                continue;
+            };
+            assert!(
+                (looked - drawn).abs() < 1e-4,
+                "{looked} against {drawn} at {point_east}, {point_north}"
+            );
+            checked += 1;
+        }
+        assert!(checked > 100);
+        // and on the samples the lookup is the sample
+        let sample = terrain.height(east, north).unwrap();
+        let column = (east - piece.corner().0) as usize;
+        let row = (piece.corner().1 - north) as usize;
+        assert!((sample - f64::from(heights.at(column, row).unwrap())).abs() < 1e-6);
+    }
+
+    #[test]
+    fn two_chunks_that_share_a_side_agree_about_the_height_on_it() {
+        let terrain = started_terrain();
+        let (piece, (_, north, _)) = highest_piece();
+        let side = piece.corner().0 + Piece::SIDE;
+        for step in 0..30 {
+            let at = north + f64::from(step) * 0.37 - 5.0;
+            let here = terrain.height(side - 1e-9, at);
+            let there = terrain.height(side + 1e-9, at);
+            if let (Some(here), Some(there)) = (here, there) {
+                assert!((here - there).abs() < 1e-5, "{here} {there} at {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chunk_with_every_cell_complete_shares_the_triangles_and_one_without_has_its_own() {
+        let pieces = started_pieces();
+        let (mut complete, mut partial) = (0, 0);
+        for (piece, _) in pieces.fingerprints() {
+            let heights = pieces.heights(piece).unwrap();
+            let mesh = GroundMesh::of(piece, heights, false);
+            assert_eq!(mesh.vertices.len(), Heights::ACROSS * Heights::ACROSS);
+            let whole = (0..Heights::ACROSS)
+                .all(|row| (0..Heights::ACROSS).all(|column| heights.at(column, row).is_some()));
+            match &mesh.own_indices {
+                None => {
+                    assert!(whole);
+                    complete += 1;
+                }
+                Some(indices) => {
+                    assert!(!whole);
+                    assert!(indices.len() < CELLS * CELLS * 6 && indices.len() % 6 == 0);
+                    // no triangle has a corner without a height
+                    for index in indices {
+                        let at = usize::from(*index);
+                        assert!(heights
+                            .at(at % Heights::ACROSS, at / Heights::ACROSS)
+                            .is_some());
+                    }
+                    partial += 1;
+                }
+            }
+        }
+        assert!(
+            complete > 0 && partial > 0,
+            "{complete} complete, {partial} partial"
+        );
+        assert_eq!(complete_indices().len(), CELLS * CELLS * 6);
+    }
+
+    #[test]
+    fn the_mesh_vertices_are_whole_metres_of_the_world_and_the_picture_runs_over_the_inside() {
+        let (piece, _) = highest_piece();
+        let heights = started_pieces().heights(piece).unwrap();
+        let mesh = GroundMesh::of(piece, heights, false);
+        let (corner_east, corner_north) = piece.corner();
+        assert_eq!(
+            mesh.vertices[0].position[..2],
+            [corner_east as f32, corner_north as f32]
+        );
+        let last = mesh.vertices.last().unwrap();
+        assert_eq!(
+            last.position[..2],
+            [
+                (corner_east + Piece::SIDE) as f32,
+                (corner_north - Piece::SIDE) as f32
+            ]
+        );
+        assert_eq!(mesh.vertices[0].uv, [INNER_UV[0], INNER_UV[1]]);
+        assert_eq!(last.uv, [INNER_UV[2], INNER_UV[3]]);
+        // flat: the same grid at height 0
+        let flat = GroundMesh::of(piece, heights, true);
+        assert!(flat.vertices.iter().all(|vertex| vertex.position[2] == 0.0));
+        assert_eq!(
+            flat.vertices[500].position[..2],
+            mesh.vertices[500].position[..2]
+        );
+    }
+
+    fn pixel_ray_round_trip(
+        camera: &Camera,
+        terrain: &Terrain,
+        east: f64,
+        north: f64,
+        up: f64,
+    ) -> Option<[f64; 3]> {
+        let at = camera.project_at(east, north, up);
+        let (origin, direction) = camera.ray(at.x, at.y);
+        terrain.hit(origin, direction)
+    }
+
+    /// For a point on the ground that the camera sees, pointing at its pixel gives the point back;
+    /// for one that a hill hides, it gives a point of the hill, nearer.
+    #[test]
+    fn pointing_at_the_pixel_of_a_ground_point_gives_it_back_or_what_hides_it() {
+        let terrain = started_terrain();
+        let (_, (hill_east, hill_north, hill_top)) = highest_piece();
+        let (mut seen, mut hidden, mut on_a_slope, mut grazed) = (0, 0, 0, 0);
+        for turn in [0.0, 60.0, 130.0, 180.0, 250.0] {
+            let camera =
+                Camera::centred(page(), area(), (hill_east, hill_north), 160.0, 70.0, turn);
+            let position = {
+                let (origin, _) = camera.ray(820.0, 450.0);
+                origin
+            };
+            for east_step in -8..=8 {
+                for north_step in -8..=8 {
+                    let east = hill_east + f64::from(east_step) * 6.0;
+                    let north = hill_north + f64::from(north_step) * 6.0;
+                    let Some(up) = terrain.height(east, north) else {
+                        continue;
+                    };
+                    let Some(hit) =
+                        pixel_ray_round_trip(&camera, &terrain.clone(), east, north, up)
+                    else {
+                        continue;
+                    };
+                    let on_surface = terrain.height_or_paper(hit[0], hit[1]);
+                    assert!(
+                        (hit[2] - on_surface).abs() < 0.05,
+                        "the hit is on the surface: {hit:?} {on_surface}"
+                    );
+                    let miss = (hit[0] - east).hypot(hit[1] - north).hypot(hit[2] - up);
+                    if miss < 0.05 {
+                        seen += 1;
+                        on_a_slope += usize::from(up > 0.5 && up < hill_top - 0.5);
+                    } else {
+                        let nearer = |point: [f64; 3]| -> f64 {
+                            (point[0] - position[0]).powi(2)
+                                + (point[1] - position[1]).powi(2)
+                                + (point[2] - position[2]).powi(2)
+                        };
+                        if nearer(hit) < nearer([east, north, up]) {
+                            // hidden: what is hit is nearer the camera than the point, and higher, as a ray
+                            // that comes down from the camera meets what hides a point before it
+                            assert!(
+                                hit[2] > up,
+                                "a hill hides what is lower behind it: {hit:?} {up}"
+                            );
+                            hidden += 1;
+                        } else {
+                            // the ray only grazes the surface at the point, skimming a crest: the angle between
+                            // the ray and the surface there is small, and the pixel is on the silhouette
+                            let (origin, direction) = {
+                                let at = camera.project_at(east, north, up);
+                                camera.ray(at.x, at.y)
+                            };
+                            let slope_east = (terrain.height_or_paper(east + 0.5, north)
+                                - terrain.height_or_paper(east - 0.5, north))
+                                / 1.0;
+                            let slope_north = (terrain.height_or_paper(east, north + 0.5)
+                                - terrain.height_or_paper(east, north - 0.5))
+                                / 1.0;
+                            let normal = [-slope_east, -slope_north, 1.0];
+                            let length = |vector: [f64; 3]| {
+                                vector.iter().map(|part| part * part).sum::<f64>().sqrt()
+                            };
+                            let sine = (direction
+                                .iter()
+                                .zip(normal)
+                                .map(|(a, b)| a * b)
+                                .sum::<f64>()
+                                / (length(direction) * length(normal)))
+                            .abs();
+                            assert!(sine < 0.3, "a miss that is not a graze: sine {sine}, {hit:?} for {east},{north},{up} from {origin:?}");
+                            grazed += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(grazed * 10 < seen, "{grazed} grazes of {seen} seen");
+        assert!(seen > 300, "{seen} points seen");
+        assert!(hidden > 20, "{hidden} points hidden behind something");
+        assert!(on_a_slope > 100, "{on_a_slope} on slopes");
+    }
+
+    #[test]
+    fn the_top_of_the_highest_hill_is_pointed_at_to_a_few_centimetres_from_every_side() {
+        let terrain = started_terrain();
+        let (_, (east, north, top)) = highest_piece();
+        for turn in [0.0, 90.0, 180.0, 270.0] {
+            let camera = Camera::centred(page(), area(), (east, north), 120.0, 60.0, turn);
+            let hit = pixel_ray_round_trip(&camera, terrain, east, north, top).unwrap();
+            assert!(
+                (hit[0] - east).hypot(hit[1] - north) < 0.05,
+                "{turn}: {hit:?}"
+            );
+            assert!((hit[2] - top).abs() < 0.05);
+        }
+    }
+
+    #[test]
+    fn a_ray_that_goes_over_the_edge_of_the_map_lands_on_the_paper() {
+        let terrain = started_terrain();
+        // far from every chunk there is nothing but the paper
+        let camera = Camera::centred(page(), area(), (800.0, 800.0), 160.0, 55.0, 30.0);
+        for (x, y) in [(820.0, 450.0), (300.0, 700.0), (1300.0, 100.0)] {
+            let (origin, direction) = camera.ray(x, y);
+            let hit = terrain.hit(origin, direction).unwrap();
+            let flat = camera.ground_at(x, y).unwrap();
+            assert_eq!(hit[2], 0.0);
+            assert!((hit[0] - flat.0).hypot(hit[1] - flat.1) < 1e-6);
+        }
+        // and with no terrain at all
+        assert!(Terrain::new().is_empty());
+        let (origin, direction) = camera.ray(820.0, 450.0);
+        let flat = camera.ground_at(820.0, 450.0).unwrap();
+        let hit = Terrain::new().hit(origin, direction).unwrap();
+        assert!((hit[0] - flat.0).hypot(hit[1] - flat.1) < 1e-6);
+    }
+
+    #[test]
+    fn a_ray_that_does_not_go_down_or_starts_under_the_paper_hits_nothing() {
+        let terrain = started_terrain();
+        assert_eq!(terrain.hit([0.0, 0.0, 50.0], [1.0, 0.0, 0.0]), None);
+        assert_eq!(terrain.hit([0.0, 0.0, 50.0], [1.0, 0.0, 0.5]), None);
+        assert_eq!(terrain.hit([0.0, 0.0, -1.0], [0.0, 0.0, -1.0]), None);
+    }
+
+    #[test]
+    fn a_ray_from_inside_the_ground_lands_where_it_starts() {
+        let terrain = started_terrain();
+        let (_, (east, north, top)) = highest_piece();
+        let hit = terrain
+            .hit([east, north, top - 1.0], [0.3, 0.1, -1.0])
+            .unwrap();
+        assert_eq!([hit[0], hit[1]], [east, north]);
+    }
+
+    #[test]
+    fn the_highest_ground_is_the_highest_sample() {
+        let terrain = started_terrain();
+        let (_, (_, _, top)) = highest_piece();
+        assert!((terrain.highest() - top).abs() < 1e-6);
+        assert_eq!(Terrain::new().highest(), 0.0);
+        assert_eq!(Terrain::new().height(10.0, 10.0), None);
+        assert_eq!(Terrain::new().height_or_paper(10.0, 10.0), 0.0);
+    }
+}

@@ -27,6 +27,7 @@ mod pipeline;
 mod plan;
 mod rasterise;
 mod renderer;
+mod rim;
 mod scene;
 mod screen;
 mod seams;
@@ -36,7 +37,9 @@ mod shown_page;
 mod sight;
 mod spots;
 mod stroke;
+mod terrain;
 mod tool;
+mod walls;
 mod workers;
 
 use std::process::ExitCode;
