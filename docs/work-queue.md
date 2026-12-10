@@ -31,15 +31,15 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
 | # | Step | State |
 |---|---|---|
-| 1 | MCP server for the map app (commands, control channel, snapshot key `P`) | running |
-| 2 | Generator: no bank where water meets water (canal into river, and every other join) | running |
-| 3 | Debug views of what a shader is given (depth, flow, kind of water) | next |
-| 4 | Look settings in a live file, so a look is tuned in the bench without a build | |
-| 5 | Fast tests apart from slow picture checks | |
-| 6 | Commit the work so far | |
-| 7 | Shader: no colour step where a canal meets the river | |
+| 1 | MCP server for the map app (commands, control channel, snapshot key `P`) | done, 8952a98 |
+| 2 | Generator: no bank where water meets water (canal into river, and every other join) | done, see `git log` ("where water meets water there is no bank") |
+| 3 | Debug views of what a shader is given (depth, flow, kind of water) | done, e71d7ca (key `D`, `--debug`, `world {"debug":…}`) |
+| 4 | Look settings in a live file, so a look is tuned in the bench without a build | running |
+| 5 | Fast tests apart from slow picture checks | done, e71d7ca (`cargo test -p atrium-map` 2 s; `-- --include-ignored` before a commit) |
+| 6 | Commit the work so far | done: 2dc8d9b (tiles), 8952a98 (map-app), 0533c45 (rule, queue, skill) |
+| 7 | Shader: no colour step where a canal meets the river | running |
 | 8 | The surf look: wavy lines and lace instead of straight bars | |
-| 9 | A real beach in the generator (gentler and deeper than 1:13 to 2.5 m) | |
+| 9 | A real beach in the generator (gentler and deeper than 1:13 to 2.5 m) | running (the bench showed several rows of surf on a faked 1:50 beach against one or two on 1:13) |
 | 10 | Sandbanks in a wide river mouth | |
 | 11 | Depth of field: modes to switch, depending on zoom, a soft fade | |
 | 12 | HBAO, mild, with its own key | |
@@ -60,8 +60,24 @@ After 12, not started without a word from Pascal: the next shaders (ground, tree
   field; a wind (speed and direction) that sets waves and ripples; the bed runs on through a
   river mouth; the shader bench (scenarios, live reload, approved pictures, a sheet); the WebGPU
   and WGSL specification skill; the surf zone from the physics (several rows, nothing breaking in
-  deep water). None of it committed yet (step 6).
+  deep water). Committed.
 
 ## For Pascal to judge when he is back
 
 Filled in as steps finish: what to look at, where, and what I was unsure about.
+
+- **The MCP server (step 1).** `atrium-map --control 0` starts the window with the channel on;
+  `atrium-map call probe '{"east":552,"north":-287}'` asks what is at a point; `P` in the window
+  saves a snapshot with its exact camera. Registered for this project as `atrium-map` (loads in
+  a new session). Not tried by hand: the `P` key, the pointer after a real click, painting
+  through the channel. A skill `.claude/skills/map-shaders/` appeared in the repository during
+  the day and is not mine; it is left untracked for you to decide.
+- **Where the canal meets the river (step 2).** `--view 334,-345,60 --tilt 50`: the mouth is open,
+  no bank line across it. The canal is deeper (2.0 m) than the river (1.5 m), so a darker tongue
+  reaches into the river; `STRETCH_IN_WIDTHS` in the generator shortens it if it bothers.
+- **Debug views (step 3).** `D` in the window or the bench steps through depth, flow, kind, sea
+  share, wetness, fill. `kind` and `fill` are approximate (the water's texture has four channels
+  and no kind); `probe` gives them exactly per point. The `D` and `P` keys were never pressed by
+  hand.
+- **The surf (bench, `sea-faked-1-50-beach-*`).** Rows come from the physics now, but they are
+  straight bars with blocky foam, far from the sketch. Step 8 continues it.
