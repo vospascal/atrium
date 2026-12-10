@@ -69,6 +69,98 @@ Where two coasts' rows meet on the mouth's centre line they make chevrons; `surf
 passes: "depth of field mild is nice occlusion also nice". To show me his own window, start it with
 `--control 0`.
 
+## Lessons from Catlike Coding's Hex Map (2026-12-10, night)
+
+On his word, eight readers went through all 47 pages (the 27 tutorial parts and releases 2.0 to 5.8) and
+wrote `docs/hex-map-lessons/`: one file per group of pages, and a `README.md` with one line per page, what
+is worth doing now, what matters when maps grow, what does not fit, and what the reading found in our own
+project. Nothing in the code was changed. Three stale passages in the two READMEs were corrected (the
+river mouth as a bar, two bullets run together, the order of the layout's steps). Not committed.
+
+Found in our own app and left open, his to decide (the list and the checks are in that README): a `.map`
+file does not hold the layout seed; a Shift-drag keeps painting under the palette; `paint` over MCP is one
+tile per call, there is no stroke; the save is not atomic.
+
+## The order from here: performance first, then features in groups (Pascal, 2026-12-10, night)
+
+His word: "best to focus on performance first the group features so support for bigger maps for example".
+So the next work is making the app hold up on bigger maps, and the features of the lessons come after it,
+a group at a time. Nothing is built yet; this is the first measurement.
+
+One wood tile painted in the middle of a start map, seed 1, release, this Mac, 13 draw threads
+(`--picture p.png --size 800x600 --start <size> --seed 1 --paint <row>,<column>=wood --patched --timings`):
+
+| start map | tiles | chunks | layout | pieces | chunks drawn again | read and draw | the edit, in all | frame | held (meshes, water, trees) |
+|---|---|---|---|---|---|---|---|---|---|
+| 20x16 | 320 | 30 | 50 ms | 138 ms | 8 | 100 ms | 0.29 s | 3.2 ms | 31 MB |
+| 30x26 | 780 | 56 | 131 ms | 345 ms | 12 | 137 ms | 0.62 s | 4.2 ms | 63 MB |
+| 44x36 | 1584 | 108 | 246 ms | 744 ms | 51 | 453 ms | 1.48 s | 4.7 ms | 112 MB |
+| 60x50 | 3000 | 165 | 704 ms | 1479 ms | 23 | 231 ms | 2.43 s | 7.2 ms | 209 MB |
+| 70x70 | 4900 | 270 | 1056 ms | 2719 ms | 114 | 973 ms | 4.83 s | 10.0 ms | 321 MB |
+
+70x70 is the largest start map there is (the arranger's 5000 hexes); its first load is 6.3 s. What the table
+shows:
+
+- **Layout and pieces are the wait, and they grow with the whole map**: 0.59 ms a tile at 320 tiles, 0.77 ms a
+  tile at 4900. Cutting the pieces is twice the layout. A map of 5 by 5 km (33 thousand tiles) would wait 25 s
+  or more for one tile, if it grows no faster than this (not measured, and not possible to start today).
+- **One tile can change half the map's chunks**: 51 of 108 and 114 of 270 here, 12 of 56 and 23 of 165 on the
+  other sizes. Which step carries a change that far is not known yet.
+- **The frame grows with the map** when the whole of it is in view (3 to 10 ms). At 70x70 there are 26 thousand
+  trees of 892 triangles each, 23 million triangles; whether the trees are the cost is not measured.
+- **Everything is held for every chunk**: about 1.2 MB a chunk in meshes, water and trees, next to its picture.
+
+**Round 1, done (not committed): every step has a clock, and the generator was tried at 50 and 100 thousand
+tiles** (his word: "try to see how far we can push that cap ... 50.000? Or 100.000"). `Layout::timed` and
+`Layout::pieces_timed` say how long each step took, `--timings` prints them, and an ignored test measures start
+maps past the cap. The tables are in `crates/tiles/README.md`, "How long it takes as the map grows". In short:
+the generator makes 100 thousand tiles and nothing breaks, in 4.9 minutes and 8.0 GB (50 thousand: 1.5 minutes,
+4.0 GB; 10 thousand: 10 s, 0.9 GB). Choosing the kinds is 48 ms of that. Five steps take nearly all of it and
+grow far faster than the map: `notes`, `scatter`, `shading`, `path` and the writing of the pieces; `relief`
+nearly keeps pace (why each grew so: round 2, below). The cap stays 5000 until an edit on a bigger map
+is bearable. Not measured: the app at these sizes (it would hold every chunk).
+
+His word after it: "We should also optimize for memory bit soon as well". Memory has a number now (about
+90 KB a tile in the generator; about 1.2 MB a chunk in the app, for every chunk) and is in the order below.
+
+**Round 2, done (not committed): the generator is 3 to 7 times as fast, with exactly the same output** (his
+words: "thats not acceptable 4.9 min", "try to see if we can speed up cpu first ... parralel and using better
+algorithms"). A hundred thousand tiles: 295 s to 42 s. Fifty thousand: 90 s to 17 s. Ten thousand: 9.9 s to
+3.3 s. The largest start map there is (70x70): 4.2 s to 1.8 s. One number made from every piece's fingerprint
+(`made`, in the measurement) is the same before and after at every size measured.
+
+Each slow step asked a question about one place of everything on the map; each now asks what is near (the
+causes, one by one, are in `crates/tiles/README.md`, "What was slow, and what was done"). The ideas are the
+ones the Hex Map lessons name: a grid of buckets for "what is near" (part 9), flat arrays with a place per
+cell instead of maps for a search (parts 16 and 17, release 3.2), and a step that is pure per thing run on
+every core (releases 5.5 and 5.7). Not used, because they change the result or need the next round: the
+bucketed queue for the path search (ours is not the slow part any more), and laying out again only what an
+edit touches (part 5, release 3.4), which is round 4.
+
+The app, one wood tile painted mid-map, after it (same command as the table above):
+
+| start map | the edit, in all | before | layout | pieces | read and draw | first load | before |
+|---|---|---|---|---|---|---|---|
+| 20x16 | 0.24 s | 0.29 s | 40 ms | 98 ms | 100 ms | 0.44 s | |
+| 30x26 | 0.44 s | 0.62 s | 86 ms | 213 ms | 136 ms | 0.85 s | |
+| 44x36 | 1.05 s | 1.48 s | 143 ms | 435 ms | 469 ms | 1.4 s | |
+| 60x50 | 1.20 s | 2.43 s | 252 ms | 727 ms | 222 ms | 2.4 s | |
+| 70x70 | 2.56 s | 4.83 s | 375 ms | 1236 ms | 949 ms | 3.6 s | 6.3 s |
+
+The same chunks are drawn again as before (8, 12, 51, 23 and 114), and every picture is exactly the same.
+At 70x70 the wait is now a third reading and drawing the 114 chunks, which the generator's speed does not touch.
+
+Still to do in this round's kind, measured and not looked into: `notes` still grows faster than the map (a
+number against every label so far; the innermost ring of ticks against every ring), `pools` is 4 s at a hundred
+thousand tiles, and `sheet` (9 s) and the sampling of `relief` (10 s) are plain work per square metre. Memory
+went from 8.0 to 8.9 GB at a hundred thousand tiles (the indexes, and the levels traced at once).
+
+The order from here, each a small round with its number before and after: (3) find which step carries one
+tile's change over half the map, and bound it; (4) lay out and cut again only what is within reach of the
+edit; (5) memory: what the generator holds per tile (the 1 m samples first), and in the app hold and draw by
+distance: chunks near the camera, trees with a level of detail, the far view from one texel per tile; (6) lift
+the 5000 hexes and make the shelter map in tiles.
+
 ## Parked
 
 - Raising land more than once (a cap of three levels was proposed).
@@ -116,7 +208,8 @@ Filled in as steps finish: what to look at, where, and what I was unsure about.
   water between the bars is 1.8 m/s on some seeds, which is high. In a small scenario the bars
   run the whole length of the river.
 - **Depth of field and occlusion (steps 11 and 12).** `F` steps off, mild, tilt; `O` turns the
-  occlusion on and off; both are off by default. Close and tilted is where they show:
+  occlusion on and off. Since his word the same evening the app starts with mild and the occlusion on
+  (the bench with neither, and a debug view of the water has neither). Close and tilted is where they show:
   `--view 334,-345,130 --tilt 55 --dof tilt --ao on`. Known: a tall tree's crown stays sharp while
   the ground behind it blurs; the occlusion is plain at the feet of trees and faint at dikes and
   banks (the relief is low); it costs about 2.2 ms a frame at 1440x900, the depth of field 0.4 ms.
