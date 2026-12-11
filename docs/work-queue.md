@@ -155,7 +155,7 @@ number against every label so far; the innermost ring of ticks against every rin
 thousand tiles, and `sheet` (9 s) and the sampling of `relief` (10 s) are plain work per square metre. Memory
 went from 8.0 to 8.9 GB at a hundred thousand tiles (the indexes, and the levels traced at once).
 
-**Round 3, done (not committed): what one tile changes is measured, and an edit's whole-map work is a
+**Round 3, done: what one tile changes is measured, and an edit's whole-map work is a
 quarter less.** The question was which step carries one tile's change over half the map. The answer changed
 the plan: it does not, usually. A new measurement (`what_one_painted_tile_changes`, in
 `crates/tiles/README.md`, "What one painted tile changes") paints seventeen tiles spread over a map: the
@@ -192,7 +192,7 @@ What an edit at 70x70 is made of now, the largest first: the heights sampled eve
 core, per-point work), borders (`chains`, 135 ms), pools (125 ms), the sheet (115 ms), notes (105 ms),
 shading (80 ms), each piece's heights (65 ms).
 
-**Round 4, first step, done (not committed): after an edit the heights are sampled only where the surface
+**Round 4, first step, done: after an edit the heights are sampled only where the surface
 differs.** The generator keeps the samples of a layout and one number per 64 m cell for what the surface
 held near it (`Layout::kept`, `Layout::pieces_timed_after`, `layout/height/prints.rs`); the next layout
 samples a cell again only when its number or one within 192 m differs. The app's pipeline keeps it between
@@ -213,7 +213,7 @@ What a usual edit at 70x70 is made of now (0.92 s): the layout 400 ms (borders 1
 sheet 110, notes 115, shading 80, the heights 74 (of which the height lines traced whole 48), each piece's
 heights 62, the pieces written 31, and the changed chunks 59. It keeps about 30 MB more at 70x70.
 
-**Round 5, the generator's memory, done (not committed): 0.55 to 0.34 GB at 70x70 and 9.4 to 5.6 GB at a
+**Round 5, the generator's memory, done: 0.55 to 0.34 GB at 70x70 and 9.4 to 5.6 GB at a
 hundred thousand tiles, the same pieces.** A measurement first (`ATRIUM_TILES_MEMORY=1` before the steps'
 test: what every step leaves held, the most while it runs, and what the system has after it), then the six
 things it showed, each the drawing or the heights held more than once: the shading's strips kept until the
@@ -222,15 +222,49 @@ grown past the rim, a table per crossing while the height lines are joined, a st
 and again as the sheet's part, and the water's tints on two sheets. In `crates/tiles/README.md`, "Where the
 memory goes". The time is a little less (30.9 s at a hundred thousand tiles, 1.15 s at 70x70).
 
-The app was measured once, not worked on: a first load at 70x70 has 2.5 GB (`vmmap`): 1.3 GB of the
-graphics card's (the chunks' pictures with their five levels are about 390 MB of it, the water's pictures and
-fields 115, the meshes 114, the trees 92; half is not accounted for yet), 0.8 GB of the program's own (the
-pieces 130), 0.4 GB other. That is half a megabyte a tile, so the app and not the generator is what a bigger
-map runs out of.
+**The app's memory, measured.** `--timings` now says what the app holds,
+by holder, beside what the system has for the program (`crates/map-app/README.md`, "What the app holds in
+memory", with the table). At 70x70 a picture has 2.5 GB and the window 3.5 GB before its sharper pictures.
+The renderer counts 0.77 GB of it (the chunks' pictures 426 MB, the water 115, the meshes 114, the trees 92);
+the system's graphics are 1.29 GB, 0.41 GB is owned and not mapped (1.36 GB in the window), and 0.77 GB is
+the program's own. A chunk costs 6 MB in all, a third of a megabyte a tile, so the app and not the generator is
+what a bigger map runs out of: a hundred thousand tiles would want 28 GB. What the renderer does not count
+was found (2026-12-11): 258 MB is the driver's own whatever the map; a texture whose side is not a power of
+two costs more than its pixels (a chunk's picture of 544 costs 2.0 MB where one of 512 costs 1.36, the
+pictures 550 MB at 70x70 where 426 are counted, the water 192 where 115 are); and what is "owned, not
+mapped" is the copies a load passes through, which the system takes back within a minute (the window's
+footprint goes from 3.5 to 2.4 GB). A chunk's picture of 512 with its gutter (480 of chunk, 3.75 pixels a
+metre where it is 4) was tried and taken out again: at 70x70 the graphics go from 1287 to 1047 MB and the
+whole from 2.5 to 2.2 GB, the drawing takes as long, and side by side at the zoom where the picture is
+stretched most the two are hard to tell apart; the sharper pictures would have to change with it (960, 1920
+and 3840 of chunk), which the trial did not do. Open: the window at 100 % of a core when it may not have
+been shown, not checked.
 
-The order from here, each a small round with its number before and after: (5, the app) say what holds the
-2.5 GB, by holder, in `--timings`, then hold and draw by distance: chunks near the camera, trees with a
-level of detail, the far view from one texel per tile. (4, the rest) the same numbers per cell can say which
+Pascal, 2026-12-11, on what to hold and draw: by distance. Zoomed out, less detail is drawn; an asset
+starts to be drawn where it can be seen, which depends on its size (a building or a lighthouse far sooner
+than a small thing); the same for what a shader works out. So the pictures' size is settled inside that
+round (every level a power of two with its gutter), not before it.
+
+**A chunk's picture by distance, done (2026-12-11).** Every chunk holds a picture of 128 px
+(1 px/m) and the ones the camera needs more of get 256 to 4096, the levels up to 512 at once and the
+sharper ones when the camera has rested (`chunks.rs`, `detail.rs`). At 70x70 with the whole map in view the
+program has 1.77 GB where it had 2.85, the chunks' pictures 26 MB where they were 426, and drawing them
+takes 1.4 s of thread time where it took 8.4; the frames are the same (to the bit close up, 49 dB and more
+from afar). The bench draws its scenes at 512, as it did. Not seen in the window yet: a chunk is at 1 px/m
+for the few milliseconds until its picture arrives.
+
+The scale in the bottom right corner, done (2026-12-11), asked for by Pascal the same day:
+a line with the round number of metres it stands for (100 m with the 30x26 map whole, down to 2 m at the
+nearest) and a + and a - that step the zoom by two; the same step is `view`'s `zoom`, and `view` answers
+with the scale (`scale_bar.rs`; the map app's README, under the controls). Seen in pictures and in the
+window through the control channel; the click itself is tested, not tried by hand. Asked for with it, not
+built: the steps of the zoom as the measure of what is drawn, an asset from where it is a few pixels large
+on the screen, and the shaders' detail likewise.
+
+The order from here, each a small round with its number before and after: (5, the app) what the first load
+waits for now that it is not the pictures; the pictures' sizes as powers of two with their gutters; then
+trees
+with a level of detail, the far view from one texel per tile. (4, the rest) the same numbers per cell can say which
 pieces' shading, heights, notes and sheet text are unchanged, and the layout's own steps (borders, pools) are
 whole still; the four carriers are bounded when they are what is left. (6) lift the 5000 hexes and make the
 shelter map in tiles.
