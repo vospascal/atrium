@@ -83,8 +83,16 @@ pub fn redraw_command(
         command.push_str(" --ao on");
     }
     if state.sizes != Steps::USUAL {
-        let Steps { thing, line, curve } = state.sizes;
-        command.push_str(&format!(" --by-size {thing},{line},{curve}"));
+        let Steps {
+            thing,
+            line,
+            curve,
+            detail_from,
+            detail_full,
+        } = state.sizes;
+        command.push_str(&format!(
+            " --by-size {thing},{line},{curve},{detail_from},{detail_full}"
+        ));
     }
     command.push(' ');
     command.push_str(&map.options);
@@ -174,6 +182,8 @@ mod tests {
                 thing: 2.0,
                 line: 0.5,
                 curve: 0.0,
+                detail_from: 1.5,
+                detail_full: 4.0,
             },
         };
         let camera = CameraView {

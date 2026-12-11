@@ -73,7 +73,9 @@ pub fn description(tool: Tool) -> &'static str {
             and the - in the window's bottom right corner make it (half or twice the ground across). The answer has the \
             scale the screen shows: the round number of metres its line stands for and the line's length in logical \
             pixels; and `drawn`: of the trees standing on the map, how many a frame of this view draws in each form \
-            (full, middle, simple), with a trunk and a shadow, and the triangles of it (`world`'s `sizes` are the steps). In a window this moves the person's own view.",
+            (full, middle, simple), with a trunk and a shadow, and the triangles of it, and from what size in metres a \
+            shader's detail is drawn in full at the point looked at and under what size not at all (`world`'s `sizes` are \
+            the steps). In a window this moves the person's own view.",
         Tool::Screenshot => "A picture of the map as a PNG file under the write root, with the camera, wind, time and \
             size it was drawn with. In a window it is what is on screen now; give a camera to draw that view offscreen \
             without moving the person's. width and height choose another size headless; a window draws at its own size.",
@@ -86,11 +88,13 @@ pub fn description(tool: Tool) -> &'static str {
             they clicked, so they can point and say \"here\". A headless world has no pointer.",
         Tool::World => "Get, and set, the wind (wind_speed in m/s at 10 m, wind_from in compass degrees), the time of \
             the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `debug` replaces the water's look with what the shader is \
-            given, in false colour (depth, flow, kind, sea, wetness, filled; off for the look), to tell a generator bug \
+            given, in false colour (depth, flow, kind, sea, wetness, filled, detail and more; off for the look), to tell a generator bug \
             from a shader bug; the answer says what the colours mean. `dof` (off, mild, tilt) and `ao` switch the passes over the frame (depth of field, ambient occlusion); the debug views circle and occlusion show them. `look` sets numbers of the water's look (water.look) or the frame's (frame.look) in the running world \
             without touching the file; the answer has every key and its value, which `{}` returns too. `sizes` sets from how many \
             pixels on the screen a thing (`thing`), a thin part of it (`line`) and its full form (`curve`, how far a simpler \
-            form's outline may be off) are drawn; all three at 0 draws everything in full. `view` counts what that draws.",
+            form's outline may be off) are drawn, and between how many pixels a shader's detail goes from its average to all \
+            of it (`detail_from`, `detail_full`); all at 0 draws everything in full. `view` counts what that draws of the \
+            trees, and the debug view `detail` shows the smallest detail drawn in full at each place.",
         Tool::Map => "The map: size, seed, file, the number of tiles of each kind, and a list of water features with \
             their positions (each mouth, each place a line meets open water, a pond or another line, each closed lake, \
             each pond), and what the generator's public surface did not let it find.",
@@ -172,6 +176,8 @@ pub fn schema(tool: Tool) -> Value {
                     "thing": {"type": "number", "minimum": 0, "maximum": 64, "description": "a thing is drawn from this many pixels across (usual 1)"},
                     "line": {"type": "number", "minimum": 0, "maximum": 64, "description": "a thin part, a trunk, from this many pixels wide (usual 0.25)"},
                     "curve": {"type": "number", "minimum": 0, "maximum": 64, "description": "a simpler form while its outline is no further than this from the full one's (usual 0.25)"},
+                    "detail_from": {"type": "number", "minimum": 0, "maximum": 64, "description": "a shader's detail (a ripple, the foam's lace) is not drawn under this many pixels across: its average is (usual 1.25)"},
+                    "detail_full": {"type": "number", "minimum": 0, "maximum": 64, "description": "a shader's detail is drawn in full from this many pixels across (usual 3.33); no less than detail_from"},
                 }, "additionalProperties": false},
             },
             "additionalProperties": false,

@@ -13,7 +13,13 @@
 //!   a part that stands apart; a line that is a share of the thing's own outline goes with the
 //!   thing (the line round a crown, `tree_forms::Drawn`);
 //! - **which form of it is drawn**: a round thing drawn with fewer sides is that many pixels off
-//!   its true outline, and the simplest form that stays within `curve` pixels is the one drawn.
+//!   its true outline, and the simplest form that stays within `curve` pixels is the one drawn;
+//! - **how much of a shader's detail is drawn** (a ripple, the lace of foam, a blade of grass):
+//!   all of it from `detail_full` pixels across, none of it under `detail_from`, and between the
+//!   two it goes over into its average, so that what is too small to see is the tone it has from
+//!   afar and not a shimmer. A shader asks `detail_seen(metres, footprint)` (`shader.wgsl`) with
+//!   the real size of the detail and the metres a pixel is across where it is drawn; that is one
+//!   line over two numbers of the view's uniform, which `Steps::detail_words` makes and tests.
 //!
 //! What makes this cost nothing to decide is the order: the things of a kind on a chunk are kept
 //! **largest first**, in the buffer they are drawn from, so "every thing at least this large" is
@@ -31,22 +37,34 @@ pub struct Steps {
     pub line: f64,
     /// A simpler form is drawn while its outline is no further than this from the full form's.
     pub curve: f64,
+    /// A shader's detail is not drawn under this many pixels across: its average is.
+    pub detail_from: f64,
+    /// A shader's detail is drawn in full from this many pixels across.
+    pub detail_full: f64,
 }
 
 impl Steps {
     /// As the app starts.
+    ///
+    /// The two of the shaders' details are by eye, and older than this rule: they are where the
+    /// water's marks went over into their average from the day they were drawn (a pixel of 0.3
+    /// to 0.8 of a mark's cell, 2026-12-10), now said in pixels and for every detail.
     pub const USUAL: Steps = Steps {
         thing: 1.0,
         line: 0.25,
         curve: 0.25,
+        detail_from: 1.25,
+        detail_full: 10.0 / 3.0,
     };
 
-    /// Everything is drawn, in its full form, whatever its size: what the app did before, kept
-    /// to compare with.
+    /// Everything is drawn, in its full form, whatever its size: to compare with. A shader's
+    /// detail smaller than a pixel is then drawn as it falls on the pixels, which shimmers.
     pub const ALL_IN_FULL: Steps = Steps {
         thing: 0.0,
         line: 0.0,
         curve: 0.0,
+        detail_from: 0.0,
+        detail_full: 0.0,
     };
 
     /// Why these numbers cannot be steps, if they cannot.
@@ -55,10 +73,55 @@ impl Steps {
             ("thing", self.thing),
             ("line", self.line),
             ("curve", self.curve),
+            ("detail_from", self.detail_from),
+            ("detail_full", self.detail_full),
         ]
         .into_iter()
         .find(|(_, pixels)| !(0.0..=MOST_PIXELS).contains(pixels))
         .map(|(name, pixels)| format!("{name} is 0 to {MOST_PIXELS} pixels, not {pixels}"))
+        .or_else(|| {
+            (self.detail_from > self.detail_full).then(|| {
+                format!(
+                    "detail_from ({}) is no more than detail_full ({})",
+                    self.detail_from, self.detail_full
+                )
+            })
+        })
+    }
+
+    /// The size in metres from which a shader's detail is drawn in full, and the size under which
+    /// none of it is, where a pixel is `footprint` metres across: what `view` answers for the point
+    /// looked at.
+    pub fn detail_sizes(&self, footprint: f64) -> DetailSizes {
+        DetailSizes {
+            in_full_from: self.detail_full * footprint,
+            none_under: self.detail_from * footprint,
+        }
+    }
+
+    /// What a shader is given, as the view's uniform holds it: how many metres across a pixel is
+    /// when a detail of one metre is still drawn in full, and when none of it is. A shader's whole
+    /// rule is then one line (`detail_seen` in `shader.wgsl`):
+    /// `1 - smoothstep(metres * words[0], metres * words[1], footprint)`.
+    ///
+    /// The cases that line cannot take are settled here, so that the second word is always more
+    /// than the first: no step at all is a pixel that is never reached, and two equal steps are a
+    /// ten-thousandth apart.
+    pub fn detail_words(&self) -> [f32; 4] {
+        let per_pixel = |pixels: f64| {
+            if pixels > 0.0 {
+                (1.0 / pixels).min(NEVER)
+            } else {
+                NEVER
+            }
+        };
+        let full = per_pixel(self.detail_full);
+        let gone = if self.detail_full > 0.0 {
+            per_pixel(self.detail_from)
+        } else {
+            2.0 * NEVER
+        };
+        [full as f32, gone.max(full * 1.0001) as f32, 0.0, 0.0]
     }
 }
 
@@ -68,8 +131,19 @@ impl Default for Steps {
     }
 }
 
+/// The sizes of shader detail at a place, in metres (`Steps::detail_sizes`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct DetailSizes {
+    pub in_full_from: f64,
+    pub none_under: f64,
+}
+
 /// The most a step may be set to: more hides things a person plainly sees.
 const MOST_PIXELS: f64 = 64.0;
+
+/// A pixel so many metres across that no view has it: what stands for "never" in the numbers a
+/// shader is given, and small enough to be multiplied by a detail's metres in an `f32`.
+const NEVER: f64 = 1e30;
 
 /// The sizes of the things of one kind on a chunk, in metres, in the order they are drawn from:
 /// largest first.
@@ -198,6 +272,79 @@ mod tests {
         assert_eq!(good_up_to(8, 0.0), None);
     }
 
+    /// `detail_seen` of `shader.wgsl`, the one line a shader has, over the words it is given.
+    fn seen(steps: &Steps, metres: f32, footprint: f32) -> f32 {
+        let [full, gone, ..] = steps.detail_words();
+        let along = ((footprint - metres * full) / (metres * gone - metres * full)).clamp(0.0, 1.0);
+        1.0 - along * along * (3.0 - 2.0 * along)
+    }
+
+    #[test]
+    fn a_shaders_detail_goes_from_all_to_its_average_as_it_gets_small_on_the_screen() {
+        let steps = Steps::USUAL;
+        // a detail of a metre: in full while a pixel is 0.3 m or less, gone from 0.8 m
+        assert_eq!(seen(&steps, 1.0, 0.01), 1.0);
+        assert!((seen(&steps, 1.0, 0.3) - 1.0).abs() < 1e-5);
+        assert!((seen(&steps, 1.0, 0.55) - 0.5).abs() < 1e-5);
+        assert!(seen(&steps, 1.0, 0.8).abs() < 1e-5);
+        assert_eq!(seen(&steps, 1.0, 5.0), 0.0);
+        // it is the size on the screen that counts: ten times the detail, ten times the pixel
+        for footprint in [0.2, 0.4, 0.6, 0.9] {
+            let small = seen(&steps, 1.0, footprint);
+            let large = seen(&steps, 10.0, 10.0 * footprint);
+            assert!((small - large).abs() < 1e-5, "{footprint}");
+        }
+        // and never more of it from further away
+        let mut footprint = 0.01;
+        let mut before = 1.0;
+        while footprint < 3.0 {
+            let now = seen(&steps, 1.0, footprint);
+            assert!(now <= before && (0.0..=1.0).contains(&now));
+            before = now;
+            footprint *= 1.1;
+        }
+        // the sizes said for a place are where the line has all and none
+        let sizes = steps.detail_sizes(0.5);
+        assert!((sizes.in_full_from - 5.0 / 3.0).abs() < 1e-12 && sizes.none_under == 0.625);
+        assert!((seen(&steps, sizes.in_full_from as f32, 0.5) - 1.0).abs() < 1e-5);
+        assert!(seen(&steps, sizes.none_under as f32, 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_words_a_shader_is_given_always_have_the_second_above_the_first() {
+        // with no steps every detail is drawn, however large the pixel and the detail
+        for footprint in [0.0, 0.001, 1.0, 100_000.0] {
+            assert_eq!(seen(&Steps::ALL_IN_FULL, 0.5, footprint), 1.0);
+            assert_eq!(seen(&Steps::ALL_IN_FULL, 1000.0, footprint), 1.0);
+        }
+        // two equal steps are a hard one
+        let hard = Steps {
+            detail_from: 2.0,
+            detail_full: 2.0,
+            ..Steps::USUAL
+        };
+        assert_eq!(seen(&hard, 1.0, 0.4), 1.0);
+        assert_eq!(seen(&hard, 1.0, 0.6), 0.0);
+        // from nothing: gone only when the pixel is without end
+        let slow = Steps {
+            detail_from: 0.0,
+            ..Steps::USUAL
+        };
+        assert!(seen(&slow, 1.0, 100.0) > 0.99);
+        let tiny = Steps {
+            detail_from: 1e-300,
+            detail_full: 1e-200,
+            ..Steps::USUAL
+        };
+        for steps in [Steps::USUAL, Steps::ALL_IN_FULL, hard, slow, tiny] {
+            let [full, gone, ..] = steps.detail_words();
+            assert!(full > 0.0 && gone > full && gone.is_finite(), "{steps:?}");
+            assert!((1000.0 * gone).is_finite(), "{steps:?}");
+        }
+        let [full, gone, ..] = Steps::USUAL.detail_words();
+        assert!((full - 0.3).abs() < 1e-6 && (gone - 0.8).abs() < 1e-6);
+    }
+
     #[test]
     fn steps_are_from_nothing_to_64_pixels() {
         assert_eq!(Steps::USUAL.refusal(), None);
@@ -215,5 +362,11 @@ mod tests {
         }
         .refusal()
         .is_some());
+        let crossed = Steps {
+            detail_from: 4.0,
+            detail_full: 2.0,
+            ..Steps::USUAL
+        };
+        assert!(crossed.refusal().unwrap().starts_with("detail_from (4)"));
     }
 }

@@ -109,10 +109,14 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     let scale = world.scale().map(
         |bar| json!({"says": bar.label(), "metres": bar.metres, "pixels": rounded(bar.pixels)}),
     );
+    let steps = world.state().sizes;
+    let detail = world
+        .metres_per_pixel()
+        .map(|footprint| steps.detail_sizes(footprint));
     Ok(json!({
         "camera": camera_json(now),
         "scale": scale,
-        "drawn": {"trees": world.trees_counted()},
+        "drawn": {"trees": world.trees_counted(), "detail": detail},
         "size": {"width": width, "height": height},
         "world": world.kind(),
     }))

@@ -26,7 +26,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--pointer <east>,<north>]
                   [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
-                  [--file ...] [--timings] [--no-water] [--by-size on|off|<thing>,<line>,<curve>]
+                  [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
   --blank      begin from one tile of a kind (default pasture) at row 0, column 0, laid out with
@@ -56,7 +56,8 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
   --ao         with --picture: the mild ambient occlusion, on (the default) or off (the O key in the window and the
                bench)
   --by-size    with --picture: what is drawn of a thing by its size on the screen, on (the default), off
-               (everything in full) or three numbers of pixels, thing,line,curve (the L key in the window)
+               (everything in full) or numbers of pixels: thing,line,curve, or those and the shaders'
+               detail_from,detail_full (the L key in the window)
   --time       with --picture: the living water's time in seconds (default 0)
   --picture    draw one frame offscreen to a PNG instead of opening a window
   --size       the picture's size in pixels, the palette included (default 1440x900)
@@ -332,12 +333,27 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                             .split(',')
                             .map(|number| number.parse().unwrap_or(f64::NAN))
                             .collect();
-                        let &[thing, line, curve] = pixels.as_slice() else {
-                            return Err(format!(
-                                "--by-size is on, off or three numbers of pixels (thing,line,curve), not `{text}`"
-                            ));
+                        let usual = crate::by_size::Steps::USUAL;
+                        let steps = match *pixels.as_slice() {
+                            [thing, line, curve] => crate::by_size::Steps {
+                                thing,
+                                line,
+                                curve,
+                                ..usual
+                            },
+                            [thing, line, curve, detail_from, detail_full] => crate::by_size::Steps {
+                                thing,
+                                line,
+                                curve,
+                                detail_from,
+                                detail_full,
+                            },
+                            _ => {
+                                return Err(format!(
+                                    "--by-size is on, off or numbers of pixels (thing,line,curve or those and detail_from,detail_full), not `{text}`"
+                                ))
+                            }
                         };
-                        let steps = crate::by_size::Steps { thing, line, curve };
                         if let Some(why) = steps.refusal() {
                             return Err(format!("--by-size: {why}"));
                         }
@@ -521,10 +537,29 @@ mod tests {
             Ok(Steps {
                 thing: 2.0,
                 line: 0.5,
-                curve: 0.1
+                curve: 0.1,
+                ..Steps::USUAL
             })
         );
-        for wrong in ["1,2", "1,x,2,3", "1,x,3", "1,2,900", "sometimes"] {
+        assert_eq!(
+            steps("2,0.5,0.1,1,4"),
+            Ok(Steps {
+                thing: 2.0,
+                line: 0.5,
+                curve: 0.1,
+                detail_from: 1.0,
+                detail_full: 4.0,
+            })
+        );
+        for wrong in [
+            "1,2",
+            "1,x,2,3",
+            "1,x,3",
+            "1,2,900",
+            "1,2,3,4",
+            "1,1,1,4,2",
+            "sometimes",
+        ] {
             assert!(steps(wrong).is_err(), "{wrong}");
         }
         let Ok(Command::Picture { picture, .. }) = parse_words(&["--picture", "a.png"]) else {

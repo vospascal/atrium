@@ -344,6 +344,14 @@ impl Screen {
             .map(|camera| scale_bar::bar(camera.pixels_per_metre() / self.scale_factor))
     }
 
+    /// How many metres a pixel of the screen is across at the point looked at. Nothing before there
+    /// is a camera.
+    pub fn metres_per_pixel(&self) -> Option<f64> {
+        self.camera
+            .as_ref()
+            .map(|camera| 1.0 / camera.pixels_per_metre())
+    }
+
     /// What the scale's picture is to say and at which scale of the screen, if the one in the
     /// renderer is not that (`scale_bar_svg::keep_current`).
     pub fn scale_wanted(&self) -> Option<(String, f64)> {

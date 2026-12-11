@@ -94,6 +94,10 @@ impl World for App {
         self.screen.trees_counted()
     }
 
+    fn metres_per_pixel(&mut self) -> Option<f64> {
+        self.screen.metres_per_pixel()
+    }
+
     fn state(&self) -> WorldState {
         let wind = self.screen.wind();
         WorldState {

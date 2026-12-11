@@ -33,6 +33,8 @@ struct Sizes {
     thing: Option<f64>,
     line: Option<f64>,
     curve: Option<f64>,
+    detail_from: Option<f64>,
+    detail_full: Option<f64>,
 }
 
 /// The change `arguments` ask for, on top of the wind the world has.
@@ -49,6 +51,8 @@ pub(super) fn change_of(
                 thing: sizes.thing.unwrap_or(steps.thing),
                 line: sizes.line.unwrap_or(steps.line),
                 curve: sizes.curve.unwrap_or(steps.curve),
+                detail_from: sizes.detail_from.unwrap_or(steps.detail_from),
+                detail_full: sizes.detail_full.unwrap_or(steps.detail_full),
             };
             wanted.refusal().map_or(Ok(wanted), Err)
         })

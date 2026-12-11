@@ -404,7 +404,8 @@ How it is made, in the order the data goes:
 - **The patterns are in world metres**, never in a chunk's own, so they run on over a chunk border. Marks are
   on a lattice of cells carried by the water's velocity, two lattices half a life apart with fades that add
   up to 1, so nothing pops and nothing stays still; a mark never leaves its cell, so a pixel reads one cell.
-  Far off, where a pixel is many cells, the mark fades to its average (a mean-preserving fade), not noise.
+  Far off, where a pixel is many cells, the mark fades to its average (a mean-preserving fade), not noise: the
+  rule of every shader's detail ("A shader's detail goes by the same rule").
 - **The look follows the water, not its name** (rewritten 2026-12-10 for the flow and the wind):
   - *Moving water*: wherever the field has a flow, of any kind, marks are carried by it at its real speed,
     longer and denser as it grows (from 0.02 m/s, all of them from 0.4 m/s). A river through a lake is
@@ -905,7 +906,8 @@ difference; a test says the compiled-in files are the ones on disk.
 It is given:
 
 - **Frame uniforms**, `View` at `@group(1) @binding(0)`: the camera (`position`, the three rows of the
-  projection, `light`) and `water.x`, the clock in seconds. The wind and what it makes (the sea, the
+  projection, `light`), `water.x`, the clock in seconds, and `detail`, the two numbers of `detail_seen`
+  (below, and "Drawn by size on the screen"). The wind and what it makes (the sea, the
   tables) are the water's own uniform at `@group(1) @binding(1)`, written by `water_shader::world`.
 - **Per chunk, in world metres**: the vertex's `world` position (east, north in metres from the origin)
   from `vertex_ground`, and the chunk's textures at `@group(2)`: the cover (premultiplied colour and the
@@ -913,6 +915,14 @@ It is given:
   one a metre). Chunks are 128 m (`Piece::SIDE`); a chunk's textures reach a gutter past its sides.
 - **The colour of the picture** it is painting over (`@group(0)`), because a shader in this app *changes
   the colour* of the generator's drawing; it does not replace it.
+
+It must **put every detail through `detail_seen(metres, footprint)`** (`shader.wgsl`): `metres` is the
+real size of the detail (the spacing of a pattern's marks, a hole of a lace, a blade), `footprint` the
+metres a pixel is across there (the larger of the lengths of `dpdx` and `dpdy` of the world position,
+taken once at the entry, before any branch). The answer is how much of the detail to draw, from 1 to 0,
+and at 0 the shader draws the detail's **average** and does not make the detail at all. No shader has a
+distance or a pixel size of its own at which something fades: the two steps are the frame's, the same
+for every shader, and each detail brings only its size.
 
 It must not:
 
@@ -932,7 +942,9 @@ It must not:
 2. If it takes numbers from Rust, write them in a `<name>_shader.rs` as `constants()` and give
    `Shader::constants` that function. One place for each number: `waves.rs` style.
 3. Build its pipeline from `renderer::Spec` (`build_pipeline`), which is what the water's is made from.
-4. Write scenarios (below) for it. The list's test (`every_shader_of_the_list_is_valid_wgsl...`) checks
+4. Give each detail its size in metres and its average, and ask `detail_seen` how much of it to draw
+   (the contract, above); `--debug detail` shows what size is drawn in full where.
+5. Write scenarios (below) for it. The list's test (`every_shader_of_the_list_is_valid_wgsl...`) checks
    it with naga from the first run, and the bench reloads it from the first save.
 
 ### How to add a scenario
@@ -1173,6 +1185,8 @@ in the corner reads at the point looked at); their product is its size on the sc
 | `thing` | 1 | a thing is drawn from this many pixels across | the crown's width: crown, the line round it and the shadow |
 | `line` | 0.25 | a thin part that stands apart, from this many pixels wide | the trunk |
 | `curve` | 0.25 | a simpler form while its outline is no further than this from the full one's | the ball: 20 sides (440 triangles), 12 (168) up to 21 pixels across, 8 (80) up to 9 |
+| `detail_from` | 1.25 | a shader's detail under this many pixels across is not drawn: its average is | (the water: below) |
+| `detail_full` | 3.33 | a shader's detail is drawn in full from this many pixels across | |
 
 - **Largest first is what makes it free.** A chunk's trees are in their buffer with the widest crowns first
   (`Stand::of`), so "every tree at least this large" is the first so many, found by halving a sorted list
@@ -1189,7 +1203,7 @@ in the corner reads at the point looked at); their product is its size on the sc
   covers at every distance, so a wood without it is a lighter wood. Dropped under a quarter of a pixel, the
   whole 70x70 map was 43.6 dB from the full picture; with it, 46.4.
 - **Seen and set three ways**: `L` in the window goes between the rule and everything in full; `--by-size
-  on|off|thing,line,curve` with `--picture`; `world {"sizes": {...}}`, and `view` answers with `drawn.trees`
+  on|off|thing,line,curve` (or five numbers, with the shaders' two) with `--picture`; `world {"sizes": {...}}`, and `view` answers with `drawn.trees`
   (standing, full, middle, simple, trunks, shadows, triangles).
 
 Measured at 70x70 (26 330 trees), 1440x900, against everything in full:
@@ -1211,6 +1225,56 @@ patch and underside are cut from fewer normals), since `curve` at 0.1 gives 46.8
 pixels with no blend between the two; under a quarter of a pixel of difference that should not show, and it
 is not looked at in motion. Shadows are still a mesh of 48 triangles a tree at every size. The steps are
 numbers in the program, set while it runs through the tool, not a file that is read again.
+
+#### A shader's detail goes by the same rule (2026-12-11)
+
+A ripple, a hole in the foam's lace, later a blade of grass: a detail has a size in metres, the pixel has
+one where it is drawn, and one function says how much of the detail to draw (`detail_seen` in `shader.wgsl`,
+one line over two numbers of the view's uniform, which `Steps::detail_words` makes and tests). In full
+from `detail_full` pixels across, none under `detail_from`, and between the two it goes over into its
+**average**, so that what is too small to see is the tone it has from afar and not a shimmer. At none the
+detail is not made (the marks' two lattices of nine cells, the lace's noise).
+
+The water had this already, written three times with numbers of its own (the marks went from a pixel of
+0.3 to 0.8 of their cell, the foam's lace and the wash on the beach from 0.4 to 1.2 m). Those are now
+sizes, and the steps are the marks' old ones said in pixels:
+
+| detail of the water | its size | where |
+|---|---|---|
+| the wind's ripples, the gusts, a current's marks | the spacing of the marks (their cell) | `marks` |
+| the lace of the foam behind a crest | 0.64 of the lace's lattice (`foam_lace_size` in `water.look`, 2.2 m: 1.4 m) | `LACE_HOLE`, by eye |
+| the wash of the last wave on the beach | 1.4 m | `SWASH_HOLE`, by eye |
+
+- **Every case of the steps is settled in Rust, not in the shader.** No steps (everything in full), two
+  equal steps (a hard one) and a step of nothing are numbers the one line can take (a pixel that is never
+  reached, two edges a ten-thousandth apart); the first version had the cases as branches in WGSL and the
+  same arithmetic written again in Rust to be tested, which tests a copy.
+- **The two by-eye sizes are what keeps the look**: a hole of value noise is not its lattice, and with the
+  wash's own lattice (1.8 m) as its size the wash on the beach went smooth in five approved pictures.
+- **Seen and set the same three ways** as the other steps: `L`, `--by-size` (five numbers), `world
+  {"sizes": {"detail_from", "detail_full"}}`; `view` answers `drawn.detail` (the size in metres drawn in
+  full, and under which nothing is, at the point looked at) and the debug view `detail` shows it over the
+  whole picture.
+
+Measured (1440x900): six views (the whole 70x70 and 30x26 maps, 2000 m at tilt 65, and the river mouth of
+30x26 from 120 m, 400 m and 900 m at tilt 65) are 72 to 88 dB from what they were before the rule and one
+is the same to the bit (two runs of one picture are 85 to 87 dB apart; the 72 is the lace, whose steps
+moved from 0.40 and 1.20 m to 0.42 and 1.13), and the 25 approved pictures of the bench pass unchanged. **A
+frame is not shorter** (10.4 to 11.2 ms where it was 11.0 with the whole 70x70 map in view, which is what
+two runs differ by): the water faded its details before, and not making them where none is drawn is
+within the noise. With every detail drawn (`--by-size 1,0.25,0.25,0,0`) the far sea is speckled and the
+picture is 53 dB from the rule's.
+
+Known and left: the footprint is the larger of the two ways a pixel goes over the ground, so at a low
+tilt a detail goes over into its average when it is too small the long way, though across it is still
+several pixels (the safe side: no shimmer, a little less detail); the lit ground has no shader of its own
+yet, so the water is the only one that asks. Pascal in the window saw no difference between the rule
+and everything in full, and measured there is next to none on the 30x26 map (about 1000 of 1.3 million
+pixels, the wash along the beach; the water flickers as much with the rule as without): the water's marks
+soften their own edges by the pixel, so for the water this is a tidy-up. **The steps' numbers are an open
+question** (Pascal: "these look like arbitrary numbers"): only 1 pixel for a thing has a reason, 1.25 is
+under the 2 pixels to the repeat a pattern needs to be shown at all, and what is proposed in their place
+is in `docs/work-queue.md`.
 
 ### With the trees (release, 2026-12-10)
 
@@ -1403,7 +1467,7 @@ not shown being drawn without waiting for the display was not checked.
 
 Twice a generator bug looked like a shader bug because nothing showed that the depth was zero across a river
 mouth. A debug view replaces the water's look with one of the things the shader is given, in false colour. `D`
-steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, shelter, slope, phase, near, circle, occlusion, off), the
+steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, shelter, slope, phase, near, detail, circle, occlusion, off), the
 legend is printed once as a view is chosen and is in the title; `world {"debug": "flow"}` over MCP and `call`
 sets one (the answer carries the legend); `--debug <view>` is for `--picture` and `--bench-picture`, and the `bench`
 tool's `draw` takes `debug`. It is one number in the view's uniform (`view.water.y`, `debug_view.rs`), so a
@@ -1421,6 +1485,7 @@ change rebuilds nothing; a debug view is drawn whether the living water is on or
 | `slope` | the local slope of the bed over 6 m, black = flat to white = 1 in 20; sea only |
 | `phase` | where in its cycle the wave is at time 0, black to white, the crest where it falls back; blue = not a beach proper (floor, bank, mostly fresh); sea only |
 | `near` | white = a beach (rows made from the depth), black = a floor (plane wave); sea only |
+| `detail` | the smallest detail a shader draws in full at each place ("A shader's detail goes by the same rule"): white = 3 cm, orange = 1 m, dark blue = 30 m and more, a dark line at 10 cm, 1 m and 10 m |
 | `circle` | not the water's: the depth of field's circle of confusion, black sharp, orange in front of the focus, blue behind; the mild mode's when the mode is off |
 | `occlusion` | not the water's: the ambient occlusion's term alone, white open to black closed in (the water draws as the look) |
 

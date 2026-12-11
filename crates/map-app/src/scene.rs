@@ -91,8 +91,9 @@ pub struct Corner {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Draw {
-    /// The camera the world things that follow are seen from.
-    View(Camera),
+    /// The camera the world things that follow are seen from, and from what size on the screen
+    /// their shaders draw a detail (`by_size.rs`).
+    View(Camera, Steps),
     /// The living water that follows, at `seconds` of its clock, under the world's `wind`: the
     /// ground that follows has the water of its chunk painted over it. Without it the ground is the
     /// drawing's alone.
@@ -200,7 +201,7 @@ pub struct LivingWater {
 pub fn draw_list(frame: &Frame) -> Vec<Draw> {
     let mut draws = Vec::new();
     if let Some(camera) = frame.camera {
-        draws.push(Draw::View(*camera));
+        draws.push(Draw::View(*camera, frame.steps));
         if let Some(plan) = frame.passes.clone() {
             draws.push(Draw::Passes(plan));
         }
@@ -541,7 +542,7 @@ mod tests {
         draws
             .iter()
             .map(|draw| match draw {
-                Draw::View(_) => Thing::View,
+                Draw::View(..) => Thing::View,
                 Draw::Water { .. } => Thing::Water,
                 Draw::Quad { slot, .. } | Draw::Ground { slot, .. } => Thing::Picture(*slot),
                 Draw::Mesh { .. } => Thing::Chunk,
@@ -663,7 +664,7 @@ mod tests {
             shelter: shelter.clone(),
         });
         let draws = draw_list(&with);
-        assert_eq!(draws[0], Draw::View(camera));
+        assert_eq!(draws[0], Draw::View(camera, Steps::ALL_IN_FULL));
         assert_eq!(
             draws[1],
             Draw::Water {
@@ -696,7 +697,7 @@ mod tests {
                 Thing::Picture(Slot::Palette)
             ]
         );
-        assert_eq!(draws[0], Draw::View(camera));
+        assert_eq!(draws[0], Draw::View(camera, Steps::ALL_IN_FULL));
         assert_eq!(
             draws[1],
             Draw::Mesh {

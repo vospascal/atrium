@@ -145,6 +145,12 @@ fn marks(
     soft: bool,
     footprint: f32,
 ) -> f32 {
+    // far off, a pixel is many cells: the marks' average is what it shows, and no mark is made
+    let average = density * (select(2.0, 1.2, soft)) * half_length * half_width / (cell_size * cell_size);
+    let seen = detail_seen(cell_size, footprint);
+    if (seen <= 0.0) {
+        return average;
+    }
     var total = 0.0;
     for (var lattice = 0; lattice < 2; lattice = lattice + 1) {
         let shifted = time / life + 0.5 * f32(lattice);
@@ -172,9 +178,6 @@ fn marks(
             }
         }
     }
-    // far off, a pixel is many cells: the marks' average is what it shows
-    let average = density * (select(2.0, 1.2, soft)) * half_length * half_width / (cell_size * cell_size);
-    let seen = 1.0 - smoothstep(0.3 * cell_size, 0.8 * cell_size, footprint);
     return mix(average, total, seen);
 }
 
@@ -314,6 +317,27 @@ fn fetch_upwind(uv_data: vec2<f32>, upwind: vec2<f32>) -> f32 {
     return distance;
 }
 
+// How large a hole of the foam's lace is, as a share of the lattice of its noise: the noise goes from
+// one value to the next over a cell, and what the eye takes for one hole is a little over half of that.
+// By eye: it is where the lace went over into grey before this was a rule (a pixel of 0.4 to 1.2 m for
+// a lattice of 2.2 m).
+const LACE_HOLE: f32 = 0.64;
+
+// How large a hole in the wash of the last wave on the beach is, in metres. By eye, and the foam's at
+// its usual lattice: the two went over into grey at the same pixel before this was a rule.
+const SWASH_HOLE: f32 = 1.4;
+
+// A lace: value noise at `place`, from 0 to 1, whose light and dark places are `metres` across. Where
+// they are too small on the screen to see it is its average, a half, and the noise is not made
+// (`detail_seen`).
+fn laced(place: vec3<f32>, salt: u32, metres: f32, footprint: f32) -> f32 {
+    let seen = detail_seen(metres, footprint);
+    if (seen <= 0.0) {
+        return 0.5;
+    }
+    return mix(0.5, value_noise3(place, salt), seen);
+}
+
 // The foam behind a crest (it reaches no further back than a share of the wavelength, the way a bore's
 // foam sits on the front of the wave and not all the way to the next crest): `phase` is where in its cycle the wave is here (a whole number at the
 // crest), the foam thins away behind the crest as the wave goes on, over the distance it goes in the
@@ -323,8 +347,7 @@ fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) ->
     let trail = max(wave_length / world.sea.y * FOAM_LIFETIME, 0.05);
     let thinning = exp(-behind / trail) * (1.0 - smoothstep(look_foam_full_by() * wave_length, look_foam_gone_by() * wave_length, behind));
     let crest_number = bitcast<u32>(i32(floor(phase)));
-    let lace_seen = 1.0 - smoothstep(0.4, 1.2, footprint);
-    let lace = mix(0.5, value_noise3(vec3<f32>(point, behind * 1.3 / 1.1) / look_foam_lace_size(), crest_number), lace_seen);
+    let lace = laced(vec3<f32>(point, behind * 1.3 / 1.1) / look_foam_lace_size(), crest_number, LACE_HOLE * look_foam_lace_size(), footprint);
     return smoothstep(look_foam_edge_low(), look_foam_edge_low() + look_foam_edge_softness(), thinning + (lace - 0.5) * look_foam_lace_amount()) * thinning;
 }
 
@@ -461,8 +484,7 @@ fn swell(
         // the last metres, where the last wave runs up the beach, as high as the wave is
         let swash = (1.0 - smoothstep(0.03, 0.22, raw_depth)) * smoothstep(0.03, 0.2, height);
         let behind = fract(phase) * wave_length;
-        let lace_seen = 1.0 - smoothstep(0.4, 1.2, footprint);
-        let wash = mix(0.5, value_noise3(vec3<f32>(point / 1.8, behind / 1.4), bitcast<u32>(i32(floor(phase))) + 17u), lace_seen);
+        let wash = laced(vec3<f32>(point / 1.8, behind / 1.4), bitcast<u32>(i32(floor(phase))) + 17u, SWASH_HOLE, footprint);
         foam = max(foam, near * swash * smoothstep(0.35, 0.6, wash + 0.2 * swash) * 0.85);
     }
     return vec2<f32>(tone, foam);
@@ -574,7 +596,7 @@ fn ramp3(amount: f32, low: vec3<f32>, middle: vec3<f32>, high: vec3<f32>) -> vec
 // The debug views (`debug_view.rs`): what the shader is given in false colour, in place of the look. `drawing`
 // is the picture's own colour, shown dimmed where there is no water, so that the water is seen where it lies.
 // Where the shader paints at all is `cover.a`, and where the field says there is water is its wetness, a half or more.
-fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, point: vec2<f32>, cover: vec4<f32>) -> vec3<f32> {
+fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, point: vec2<f32>, cover: vec4<f32>, footprint: f32) -> vec3<f32> {
     let field = field_at(data_uv(uv));
     let wet = field.w >= 0.5;
     let painted = cover.a > 0.004;
@@ -662,6 +684,17 @@ fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, point: vec2<
                 colour = vec3<f32>(near_share(bed_steepness(data_uv(uv)), max(smoothed_depth(data_uv(uv)), look_depth_floor())));
             }
         }
+        // 11, detail: the smallest detail that is drawn in full here (`detail_seen`), from white at 3 cm
+        // through orange at a metre to dark blue at 30 m, with a dark line at 10 cm, 1 m and 10 m
+        case 11u: {
+            // with no steps (a pixel that is never reached) everything is drawn, down to a pixel
+            let smallest = max(footprint / select(1.0, view.detail.x, view.detail.x < 1.0e29), 0.000001);
+            let decades = log(smallest / 0.1) / log(10.0);
+            colour = ramp3((decades + 0.5) / 3.0, vec3<f32>(1.0), vec3<f32>(1.0, 0.55, 0.1), vec3<f32>(0.05, 0.1, 0.45));
+            if (abs(fract(decades + 0.5) - 0.5) < 0.012) {
+                colour = colour * 0.35;
+            }
+        }
         default: {}
     }
     return colour;
@@ -681,7 +714,7 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     var colour = texel.rgb / texel.a;
     let view_index = u32(view.water.y + 0.5);
     if (view_index != 0u) {
-        return vec4<f32>(debug_colour(view_index, colour, fragment.uv, fragment.world, cover), texel.a);
+        return vec4<f32>(debug_colour(view_index, colour, fragment.uv, fragment.world, cover, footprint), texel.a);
     }
     if (cover.a > 0.004) {
         let living = living_water(fragment.world, fragment.uv, cover.rgb / cover.a, footprint);

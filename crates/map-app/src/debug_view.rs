@@ -22,6 +22,8 @@ pub enum DebugView {
     Slope,
     Phase,
     Near,
+    /// The smallest detail a shader draws in full at each place (`by_size.rs`, `detail_seen`).
+    Detail,
     /// The circle of confusion of the depth of field (`passes.wgsl`), not the water's.
     Circle,
     /// The ambient occlusion's term alone (`passes.wgsl`).
@@ -30,7 +32,7 @@ pub enum DebugView {
 
 impl DebugView {
     /// Every view, in the order the key goes through them.
-    pub const ALL: [DebugView; 13] = [
+    pub const ALL: [DebugView; 14] = [
         DebugView::Off,
         DebugView::Depth,
         DebugView::Flow,
@@ -42,6 +44,7 @@ impl DebugView {
         DebugView::Slope,
         DebugView::Phase,
         DebugView::Near,
+        DebugView::Detail,
         DebugView::Circle,
         DebugView::Occlusion,
     ];
@@ -59,6 +62,7 @@ impl DebugView {
             DebugView::Slope => "slope",
             DebugView::Phase => "phase",
             DebugView::Near => "near",
+            DebugView::Detail => "detail",
             DebugView::Circle => "circle",
             DebugView::Occlusion => "occlusion",
         }
@@ -133,6 +137,9 @@ impl DebugView {
             DebugView::Near => {
                 "near: white = a beach (rows of waves made from the depth), black = a floor (a plane wave); sea only"
             }
+            DebugView::Detail => {
+                "detail: the smallest detail a shader draws in full at each place (smaller ones go over into their average), white = 3 cm, orange = 1 m, dark blue = 30 m and more, a dark line at 10 cm, 1 m and 10 m; on the chunks that have water"
+            }
             DebugView::Circle => {
                 "circle: the depth of field's circle of confusion, black = sharp, orange = blurred in front of the focus, blue = behind it, full colour at the mode's widest blur (the mild mode's if the mode is off); the whole picture, no blur applied"
             }
@@ -161,7 +168,7 @@ mod tests {
         assert_eq!(DebugView::default(), DebugView::Off);
         assert_eq!(DebugView::Off.index(), 0);
         let indices: Vec<u32> = DebugView::ALL.map(DebugView::index).to_vec();
-        assert_eq!(indices, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(indices, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     }
 
     #[test]

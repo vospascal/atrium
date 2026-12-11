@@ -148,6 +148,8 @@ pub trait World {
     /// The scale's line as the screen shows it: the metres it stands for and its length in logical
     /// pixels. Nothing before the map is laid out.
     fn scale(&mut self) -> Option<Bar>;
+    /// How many metres a pixel is across at the point looked at. Nothing before the map is laid out.
+    fn metres_per_pixel(&mut self) -> Option<f64>;
     /// What a frame of the camera's view draws of the trees, counted.
     fn trees_counted(&mut self) -> Counted;
     fn state(&self) -> WorldState;

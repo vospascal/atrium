@@ -47,6 +47,10 @@ struct View {
     tones: vec4<f32>,
     // for the living water: the time in seconds
     water: vec4<f32>,
+    // for every shader's detail (`Steps::detail_words` in `by_size.rs`): how many metres across a
+    // pixel is when a detail of one metre is still drawn in full, and when none of it is; the
+    // second is always the larger
+    detail: vec4<f32>,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
@@ -60,6 +64,16 @@ fn vertex_screen(vertex: ScreenVertex) -> Fragment {
     fragment.uv = vertex.uv;
     fragment.colour = vertex.colour;
     return fragment;
+}
+
+// How much of a detail that is `metres` across is drawn where a pixel is `footprint` metres across
+// (the larger of the lengths of dpdx and dpdy of the world position, taken before any branch): 1 is
+// all of it, 0 is none, and what a shader draws then is the detail's average, so that what is too
+// small to see is the tone it has from afar and does not shimmer. Every detail of every shader asks
+// this, with its real size, and a shader does not make the detail at all where the answer is 0.
+// The steps, and every case of them, are settled and tested where the two numbers are made.
+fn detail_seen(metres: f32, footprint: f32) -> f32 {
+    return 1.0 - smoothstep(metres * view.detail.x, metres * view.detail.y, footprint);
 }
 
 // A point of the world as clip coordinates, as the header says.

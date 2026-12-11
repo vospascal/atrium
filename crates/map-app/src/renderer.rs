@@ -69,6 +69,8 @@ struct ViewUniform {
     tones: [f32; 4],
     /// For the living water: the time in seconds and the debug view's number (`water.wgsl`, `debug_view.rs`).
     water: [f32; 4],
+    /// For every shader's detail: the two steps it is drawn by (`by_size::Steps::detail_words`).
+    detail: [f32; 4],
 }
 
 /// A chunk's mesh on the GPU.
@@ -1607,7 +1609,7 @@ impl Renderer {
             let first = screen.len() as u32;
             let first_world = world.len() as u32;
             match draw {
-                Draw::View(camera) => {
+                Draw::View(camera, steps) => {
                     let rows = camera.view_rows(f64::from(width), f64::from(height));
                     view = Some(ViewUniform {
                         position: rows.position,
@@ -1625,6 +1627,7 @@ impl Renderer {
                             trees::OUTLINE_WIDTH_METRES as f32,
                         ],
                         water: [0.0; 4],
+                        detail: steps.detail_words(),
                     });
                 }
                 Draw::Quad { slot, rect } => {
