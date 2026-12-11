@@ -99,6 +99,13 @@ pub struct Kept {
     relief: Option<Earlier>,
 }
 
+impl Kept {
+    /// How many bytes are kept. For a program that says where its memory is.
+    pub fn held_bytes(&self) -> u64 {
+        self.relief.as_ref().map_or(0, Earlier::held_bytes) as u64
+    }
+}
+
 impl Layout {
     /// The layout of `map` for `seed`. The same map and seed always give
     /// the same layout.

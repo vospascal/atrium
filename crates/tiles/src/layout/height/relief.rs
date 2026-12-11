@@ -51,6 +51,22 @@ pub(crate) struct Earlier {
     summaries: Vec<Summary>,
 }
 
+impl Earlier {
+    /// How many bytes the samples and what is said of each cell hold.
+    pub(crate) fn held_bytes(&self) -> usize {
+        std::mem::size_of_val(self.heights.as_slice())
+            + self.prints.held_bytes()
+            + self
+                .summaries
+                .iter()
+                .map(|summary| {
+                    std::mem::size_of::<Summary>()
+                        + std::mem::size_of_val(summary.deepest.as_slice())
+                })
+                .sum::<usize>()
+    }
+}
+
 /// The height at the points of the grid: whole metres of the world.
 #[derive(Debug)]
 pub(crate) struct Samples {

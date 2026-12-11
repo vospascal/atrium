@@ -112,6 +112,20 @@ impl Pieces {
             .binary_search_by_key(&piece, |entry| entry.piece)
             .map_or(&[], |index| &self.entries[index].trees)
     }
+
+    /// How many bytes the pieces hold: their drawings' text, their heights, their trees and
+    /// their water. For a program that says where its memory is.
+    pub fn held_bytes(&self) -> u64 {
+        self.entries
+            .iter()
+            .map(|entry| {
+                entry.svg.capacity()
+                    + entry.heights.held_bytes()
+                    + std::mem::size_of_val(entry.trees.as_slice())
+                    + entry.water.as_ref().map_or(0, Water::held_bytes)
+            })
+            .sum::<usize>() as u64
+    }
 }
 
 /// The sheet cut to pieces on every core, and `water_sheet`, the water of the

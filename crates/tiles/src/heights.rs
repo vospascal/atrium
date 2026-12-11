@@ -25,6 +25,11 @@ pub struct Heights {
 }
 
 impl Heights {
+    /// How many bytes the samples hold.
+    pub(crate) fn held_bytes(&self) -> usize {
+        std::mem::size_of_val(self.samples.as_slice())
+    }
+
     /// How far apart the samples are, in metres.
     pub const STEP: f64 = 1.0;
     /// How many samples there are along a side: both ends are counted.

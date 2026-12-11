@@ -120,6 +120,16 @@ impl Water {
         (column < Heights::ACROSS && row < Heights::ACROSS).then(|| row * Heights::ACROSS + column)
     }
 
+    /// How many bytes the water holds: its two drawings' text and its samples.
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.svg.capacity()
+            + self.over_svg.capacity()
+            + std::mem::size_of_val(self.depths.as_slice())
+            + std::mem::size_of_val(self.kinds.as_slice())
+            + std::mem::size_of_val(self.outside.as_slice())
+            + std::mem::size_of_val(self.flows.as_slice())
+    }
+
     /// The water over `piece`, with `svg` as its drawing and `over_svg` as what is drawn over it,
     /// read from `layout`.
     pub(crate) fn over(piece: Piece, svg: String, over_svg: String, layout: &Layout) -> Water {

@@ -189,6 +189,11 @@ impl Prints {
         }
     }
 
+    /// How many bytes the numbers hold.
+    pub(super) fn held_bytes(&self) -> usize {
+        std::mem::size_of_val(self.cells.as_slice())
+    }
+
     /// How many cells there are across the grid and up it.
     pub(super) fn across(&self) -> (usize, usize) {
         (self.columns, self.rows)
