@@ -107,7 +107,8 @@ shows:
 - **One tile can change half the map's chunks**: 51 of 108 and 114 of 270 here, 12 of 56 and 23 of 165 on the
   other sizes. Which step carries a change that far is not known yet.
 - **The frame grows with the map** when the whole of it is in view (3 to 10 ms). At 70x70 there are 26 thousand
-  trees of 892 triangles each, 23 million triangles; whether the trees are the cost is not measured.
+  trees of 892 triangles each, 23 million triangles; measured on 2026-12-11: they are a tenth of the frame
+  (below, "Drawn by size on the screen").
 - **Everything is held for every chunk**: about 1.2 MB a chunk in meshes, water and trees, next to its picture.
 
 **Round 1, done: every step has a clock, and the generator was tried at 50 and 100 thousand
@@ -257,14 +258,24 @@ The scale in the bottom right corner, done (2026-12-11), asked for by Pascal the
 a line with the round number of metres it stands for (100 m with the 30x26 map whole, down to 2 m at the
 nearest) and a + and a - that step the zoom by two; the same step is `view`'s `zoom`, and `view` answers
 with the scale (`scale_bar.rs`; the map app's README, under the controls). Seen in pictures and in the
-window through the control channel; the click itself is tested, not tried by hand. Asked for with it, not
-built: the steps of the zoom as the measure of what is drawn, an asset from where it is a few pixels large
-on the screen, and the shaders' detail likewise.
+window through the control channel; the click itself is tested, not tried by hand.
+
+**Drawn by size on the screen, done for the trees (2026-12-11).** Pascal: what is too far to
+see is not drawn, a building or a lighthouse is seen from further than a fox, the same for detail; and "we
+should create a mechanism to do this, not change the current assets". The mechanism is `by_size.rs`: a
+thing's size in metres times the pixels to the metre where it stands, and three steps in pixels for every
+kind (drawn from 1 pixel, a thin part from a quarter, a simpler form while it is within a quarter of the
+full outline). The trees are the first kind and look as they did: the widest first in their buffer, so each
+form is a range. At 70x70 with the whole map in view a frame has 5.6 million triangles of trees where it had
+24.7, is 11.3 ms where it was 12.6, and is 45.9 dB from the full picture (README, "Drawn by size on the
+screen", with the table and what is left). `L` in the window, `--by-size`, `world {"sizes"}`; `view` counts
+what is drawn. Pascal in the window, the same day: "looks the same". Not built: the shaders' detail by distance, and holding (not
+only drawing) a chunk's trees by distance.
 
 The order from here, each a small round with its number before and after: (5, the app) what the first load
 waits for now that it is not the pictures; the pictures' sizes as powers of two with their gutters; then
-trees
-with a level of detail, the far view from one texel per tile. (4, the rest) the same numbers per cell can say which
+the next kinds of things through `by_size.rs` as they come (each says its size and its forms), the trees'
+shadows and the held trees by distance, the far view from one texel per tile. (4, the rest) the same numbers per cell can say which
 pieces' shading, heights, notes and sheet text are unchanged, and the layout's own steps (borders, pools) are
 whole still; the four carriers are bounded when they are what is left. (6) lift the 5000 hexes and make the
 shelter map in tiles.
