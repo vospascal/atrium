@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::by_size::Steps;
 use crate::camera::CameraView;
 use crate::control::roots::Roots;
 use crate::control::world::{ShotRequest, World, WorldState};
@@ -80,6 +81,10 @@ pub fn redraw_command(
     }
     if state.ao {
         command.push_str(" --ao on");
+    }
+    if state.sizes != Steps::USUAL {
+        let Steps { thing, line, curve } = state.sizes;
+        command.push_str(&format!(" --by-size {thing},{line},{curve}"));
     }
     command.push(' ');
     command.push_str(&map.options);
@@ -165,6 +170,11 @@ mod tests {
             dof: DepthOfField::TiltShift,
             ao: true,
             look: serde_json::Value::Null,
+            sizes: Steps {
+                thing: 2.0,
+                line: 0.5,
+                curve: 0.0,
+            },
         };
         let camera = CameraView {
             east: 334.0,
@@ -213,6 +223,7 @@ mod tests {
             DebugView::Flow,
             "the view that was on is on again"
         );
+        assert_eq!(picture.steps, state.sizes, "and the steps of what is drawn");
         assert_eq!(
             (picture.passes.dof, picture.passes.occlusion),
             (DepthOfField::TiltShift, true),

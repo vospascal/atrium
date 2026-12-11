@@ -72,7 +72,8 @@ pub fn description(tool: Tool) -> &'static str {
             tilt is 0 (straight down) to 70; turn is 0 looking north, 90 east. zoom is `in` or `out`: one step, as the + \
             and the - in the window's bottom right corner make it (half or twice the ground across). The answer has the \
             scale the screen shows: the round number of metres its line stands for and the line's length in logical \
-            pixels. In a window this moves the person's own view.",
+            pixels; and `drawn`: of the trees standing on the map, how many a frame of this view draws in each form \
+            (full, middle, simple), with a trunk and a shadow, and the triangles of it (`world`'s `sizes` are the steps). In a window this moves the person's own view.",
         Tool::Screenshot => "A picture of the map as a PNG file under the write root, with the camera, wind, time and \
             size it was drawn with. In a window it is what is on screen now; give a camera to draw that view offscreen \
             without moving the person's. width and height choose another size headless; a window draws at its own size.",
@@ -87,7 +88,9 @@ pub fn description(tool: Tool) -> &'static str {
             the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `debug` replaces the water's look with what the shader is \
             given, in false colour (depth, flow, kind, sea, wetness, filled; off for the look), to tell a generator bug \
             from a shader bug; the answer says what the colours mean. `dof` (off, mild, tilt) and `ao` switch the passes over the frame (depth of field, ambient occlusion); the debug views circle and occlusion show them. `look` sets numbers of the water's look (water.look) or the frame's (frame.look) in the running world \
-            without touching the file; the answer has every key and its value, which `{}` returns too.",
+            without touching the file; the answer has every key and its value, which `{}` returns too. `sizes` sets from how many \
+            pixels on the screen a thing (`thing`), a thin part of it (`line`) and its full form (`curve`, how far a simpler \
+            form's outline may be off) are drawn; all three at 0 draws everything in full. `view` counts what that draws.",
         Tool::Map => "The map: size, seed, file, the number of tiles of each kind, and a list of water features with \
             their positions (each mouth, each place a line meets open water, a pond or another line, each closed lake, \
             each pond), and what the generator's public surface did not let it find.",
@@ -165,6 +168,11 @@ pub fn schema(tool: Tool) -> Value {
                 "debug": {"type": "string", "enum": DebugView::ALL.map(DebugView::name)},
                 "dof": {"type": "string", "enum": DepthOfField::ALL.map(DepthOfField::name), "description": "depth of field over the finished frame: off, mild, or tilt (a strong tilt-shift); it is none from straight above or with the whole map in view"},
                 "ao": {"type": "boolean", "description": "a mild horizon-based ambient occlusion over the finished frame"},
+                "sizes": {"type": "object", "description": "the steps things are drawn by, in pixels on the screen; what is left out stays, and all at 0 draws everything in full", "properties": {
+                    "thing": {"type": "number", "minimum": 0, "maximum": 64, "description": "a thing is drawn from this many pixels across (usual 1)"},
+                    "line": {"type": "number", "minimum": 0, "maximum": 64, "description": "a thin part, a trunk, from this many pixels wide (usual 0.25)"},
+                    "curve": {"type": "number", "minimum": 0, "maximum": 64, "description": "a simpler form while its outline is no further than this from the full one's (usual 0.25)"},
+                }, "additionalProperties": false},
             },
             "additionalProperties": false,
         }),

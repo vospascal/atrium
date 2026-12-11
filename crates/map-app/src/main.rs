@@ -4,6 +4,7 @@
 
 mod app;
 mod bench;
+mod by_size;
 mod camera;
 mod chunks;
 mod clock;
@@ -55,6 +56,7 @@ mod spots;
 mod stroke;
 mod terrain;
 mod tool;
+mod tree_forms;
 mod trees;
 mod walls;
 mod water_field;

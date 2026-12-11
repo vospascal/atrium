@@ -367,6 +367,15 @@ impl ApplicationHandler<Event> for App {
                             println!("ambient occlusion {}", if on { "on" } else { "off" });
                         }
                     }
+                    // `L`: the levels by size on the screen, and everything in full
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("l") {
+                        if let Ok(on) = keys::toggle_by_size(self) {
+                            println!(
+                                "drawn by size on the screen: {}",
+                                if on { "on" } else { "off, everything in full" }
+                            );
+                        }
+                    }
                     match shortcut(character, command, self.modifiers.shift_key()) {
                         Some(Shortcut::Undo) => self.session.undo(),
                         Some(Shortcut::Redo) => self.session.redo(),

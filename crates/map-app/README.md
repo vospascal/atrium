@@ -63,7 +63,8 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   The decision is `gesture::Gesture`, pure.
 - A wheel (`LineDelta`) zooms. A trackpad's two-finger scroll (`PixelDelta`) moves along the ground; with
   Option it turns and tilts; a rotate gesture turns; a pinch zooms. `T` goes between the top view and 50
-  degrees looking at the same point. `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
+  degrees looking at the same point. `L` goes between things drawn by their size on the screen and everything in
+  full ("Drawn by size on the screen"). `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
@@ -101,6 +102,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `session.rs`, `tool.rs`, `stroke.rs`, `history.rs` | what a gesture changes, the refresh bookkeeping, undo |
 | `detail.rs` | which chunks get a sharper picture and how sharp, the memory budget, what to ask for and what to drop |
 | `palette.rs`, `palette_svg.rs` | the rows and the SVG they are drawn from |
+| `by_size.rs`, `tree_forms.rs` | what is drawn of a thing by its size on the screen: whether, its thin parts, which form; and the trees, the first kind: their forms, their sizes largest first, what is drawn of a chunk's |
 | `scale_bar.rs`, `scale_bar_svg.rs` | the scale in the corner: the line's round length, where its buttons are, a step of the zoom; and its picture |
 | `command_line.rs`, `shortcut.rs`, `page_frame.rs` | argument parsing, key shortcuts, the frame of the whole drawing (`--seams` only) |
 | `renderer.rs`, `gpu.rs`, `offscreen.rs`, `app.rs`, `workers.rs`, `pipeline.rs`, `piece_draw.rs`, `parallel.rs`, `rasterise.rs`, `seams.rs` | carry it out |
@@ -1154,6 +1156,62 @@ includes shader compilation and the first look at the pictures). Whole-resolutio
 chunk (129x129 vertices) and were held next to the 1 MB of each chunk's 512x512 picture of that time; the
 frame costs at most 1.5 ms more than flat in these measurements. The edit is unchanged: it is the generator's.
 
+### Drawn by size on the screen (2026-12-11)
+
+Pascal's rule: what you cannot see at a distance is not drawn, a large thing is seen from further than a small
+one, and the same holds for detail. It is one mechanism for every kind of thing that will stand on the map
+(other trees, a bike, a seal, a lighthouse), not something of the trees: `by_size.rs`, pure; what a kind
+brings is in a file like `tree_forms.rs`. **The trees are
+its first kind and look as they did**; nothing of the asset changed.
+
+A thing has a real size in metres; the screen has so many pixels to the metre where it stands (what the scale
+in the corner reads at the point looked at); their product is its size on the screen. Three numbers of pixels
+(`by_size::Steps`) decide the rest, the same for every kind:
+
+| step | usual | what it decides | for a tree |
+|---|---|---|---|
+| `thing` | 1 | a thing is drawn from this many pixels across | the crown's width: crown, the line round it and the shadow |
+| `line` | 0.25 | a thin part that stands apart, from this many pixels wide | the trunk |
+| `curve` | 0.25 | a simpler form while its outline is no further than this from the full one's | the ball: 20 sides (440 triangles), 12 (168) up to 21 pixels across, 8 (80) up to 9 |
+
+- **Largest first is what makes it free.** A chunk's trees are in their buffer with the widest crowns first
+  (`Stand::of`), so "every tree at least this large" is the first so many, found by halving a sorted list
+  (`Sizes::at_least`), and a form's trees are a run of instances. Nothing is copied or drawn twice for a form:
+  a form is a shared shape and a range. A new kind brings its sizes and its forms and gets the same counting.
+- **The scale is the chunk's, where it is nearest**, less the height of the tallest thing: no tree of the chunk
+  is larger on the screen than that, so the count never leaves out one that is large enough. A chunk whose
+  scale is not known is drawn in full.
+- **A simpler ball is a little larger than the sphere**, by what makes its outline the circle's area
+  (`same_area_scale`: 5.4 % at 8 sides), and has a ring at its widest. Inscribed, eight sides cover a tenth
+  less, and a wood of them is thinner; this cost a look at the numbers to see, not a look at the picture.
+- **The line round a crown is drawn with every crown, however thin** (`tree_forms::Drawn`). It looks like the first
+  thing to drop, and it is not: a quarter of a metre round a crown of three is a sixth of what the crown
+  covers at every distance, so a wood without it is a lighter wood. Dropped under a quarter of a pixel, the
+  whole 70x70 map was 43.6 dB from the full picture; with it, 46.4.
+- **Seen and set three ways**: `L` in the window goes between the rule and everything in full; `--by-size
+  on|off|thing,line,curve` with `--picture`; `world {"sizes": {...}}`, and `view` answers with `drawn.trees`
+  (standing, full, middle, simple, trunks, shadows, triangles).
+
+Measured at 70x70 (26 330 trees), 1440x900, against everything in full:
+
+| view | scale reads | full / middle / simple | triangles | in full | frame, median | in full | picture |
+|---|---|---|---|---|---|---|---|
+| whole map | 200 m | 0 / 0 / 26 112 | 5.6 M | 24.7 M | 11.3 ms | 12.6 ms | 45.9 dB |
+| 2000 m across, tilt 65 | 100 m | 0 / 76 / 22 776 | 5.0 M | | 11.4 ms | 12.2 ms | 45.6 dB |
+| 600 m across | 50 m | 54 / 618 / 575 | 0.42 M | | 8.3 ms | 7.7 ms | 48.4 dB |
+| 150 m across | 10 m | 19 / 0 / 0 | 0.02 M | | 7.2 ms | 7.8 ms | 90 dB |
+
+Two runs of one picture are 85 to 87 dB apart, so 90 is the same picture. **The frame is a tenth shorter with
+the whole map in view and no more: the trees were not what a frame costs at this size.** What the rule buys
+is the triangles (a quarter of what they were) for the maps that are to come, and the mechanism.
+
+Known and left: the picture is 46 dB from the full one with the whole map in view, which I could not see in
+enlarged crops side by side and Pascal, in the window the same day, found to look the same; most of it is the 8-sided ball at 3 pixels (its lit
+patch and underside are cut from fewer normals), since `curve` at 0.1 gives 46.8. A form changes at 9 and 21
+pixels with no blend between the two; under a quarter of a pixel of difference that should not show, and it
+is not looked at in motion. Shadows are still a mesh of 48 triangles a tree at every size. The steps are
+numbers in the program, set while it runs through the tool, not a file that is read again.
+
 ### With the trees (release, 2026-12-10)
 
 3 120 trees on 30x26 (56 chunks), 5 892 on 44x36 (108). 892 triangles a tree (crown 440 twice, trunk 12) and 48 of
@@ -1543,7 +1601,8 @@ not one (this copy is a rewrite for the map's tools, so it has not been compared
   beyond. That is the generator's rule ("draw it whole"), and looks like a tree at a cliff's edge.
 - **The camera can be inside a crown.** There is no collision, so a close low view in a wood puts the camera in a
   crown, where the near cut shows its inside. It was seen at 40 m across in the middle of a wood.
-- **No level of detail for trees**, and a shadow vertex is 24 bytes (see above).
+- **A chunk's trees are drawn by size (below, "Drawn by size on the screen"), but every chunk's are still held**,
+  and a shadow vertex is 24 bytes (see above).
 - **A spot behind a crown is hidden by it**: spots are on the paper and depth-tested, as everything in the world is.
 - **The soil colour is copied.** `walls::SOIL` is the generator's `SOIL` (`crates/tiles/src/svg/palette.rs`),
   which the crate keeps to itself; a change there is not seen here.

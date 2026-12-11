@@ -418,6 +418,35 @@ mod tools {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn view_counts_what_is_drawn_of_the_trees_and_world_sets_the_steps_it_goes_by() {
+        let (mut context, _) = laid_out_context("sizes");
+        let whole = json!({"metres": 900, "tilt": 0});
+        let by_size = ask(&mut context, Tool::View, whole.clone())["drawn"]["trees"].clone();
+        let number = |counted: &Value, key: &str| counted[key].as_u64().unwrap();
+        assert!(number(&by_size, "standing") > 100);
+        assert_eq!(number(&by_size, "full"), 0, "{by_size}");
+        assert!(number(&by_size, "simple") > 0);
+        // every step at nothing: everything in full, as it was before the rule
+        let state = ask(
+            &mut context,
+            Tool::World,
+            json!({"sizes": {"thing": 0, "line": 0, "curve": 0}}),
+        );
+        assert_eq!(state["state"]["sizes"]["curve"].as_f64(), Some(0.0));
+        let in_full = ask(&mut context, Tool::View, whole)["drawn"]["trees"].clone();
+        assert_eq!(number(&in_full, "simple") + number(&in_full, "middle"), 0);
+        assert_eq!(number(&in_full, "full"), number(&in_full, "shadows"));
+        assert!(number(&by_size, "triangles") * 3 < number(&in_full, "triangles"));
+        assert!(
+            context
+                .call(Tool::World, json!({"sizes": {"thing": 500}}))
+                .is_err(),
+            "more than 64 pixels"
+        );
+    }
+
+    #[test]
     fn world_sets_the_wind_the_clock_and_the_water() {
         let (mut context, _) = context("world");
         let answer = ask(

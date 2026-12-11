@@ -18,6 +18,7 @@ use crate::palette::Choice;
 use crate::requests::MapSource;
 use crate::scale_bar::{Bar, Step};
 use crate::screen::Region;
+use crate::tree_forms::Counted;
 
 impl World for App {
     fn kind(&self) -> &'static str {
@@ -89,6 +90,10 @@ impl World for App {
         self.screen.scale_bar()
     }
 
+    fn trees_counted(&mut self) -> Counted {
+        self.screen.trees_counted()
+    }
+
     fn state(&self) -> WorldState {
         let wind = self.screen.wind();
         WorldState {
@@ -106,11 +111,15 @@ impl World for App {
             dof: self.screen.passes().dof,
             ao: self.screen.passes().occlusion,
             look: crate::look::merged_json(self.screen.look(), self.screen.frame_look()),
+            sizes: self.screen.steps(),
         }
     }
 
     fn change_state(&mut self, change: &StateChange) -> Result<(), String> {
         // everything that can be refused is checked before anything changes
+        if let Some(why) = change.sizes.and_then(|steps| steps.refusal()) {
+            return Err(why);
+        }
         let looks = change
             .look
             .as_ref()
@@ -137,6 +146,9 @@ impl World for App {
         if let Some((water, frame)) = looks {
             self.screen.set_look(std::sync::Arc::new(water));
             self.screen.set_frame_look(std::sync::Arc::new(frame));
+        }
+        if let Some(steps) = change.sizes {
+            self.screen.set_steps(steps);
         }
         if change.dof.is_some() || change.ao.is_some() {
             let now = self.screen.passes();

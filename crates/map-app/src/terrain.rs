@@ -20,6 +20,7 @@ use crate::ground::Ground;
 
 use crate::chunks::INNER_UV;
 use crate::land::Land;
+use crate::tree_forms::StandSizes;
 
 /// Cells along a chunk's side.
 pub const CELLS: usize = Heights::ACROSS - 1;
@@ -53,6 +54,8 @@ struct Grid {
     tallest: f64,
     /// The widest crown, in metres of radius, or 0.
     widest: f64,
+    /// How large the trees' parts are, in the order they are drawn from (`tree_forms.rs`).
+    tree_sizes: StandSizes,
 }
 
 /// The height of the surface of a cell at a point of it, `across` of the way from
@@ -98,6 +101,7 @@ impl Terrain {
                 .iter()
                 .map(StandingTree::radius)
                 .fold(0.0, f64::max),
+            tree_sizes: StandSizes::of(&land.trees),
         };
         let tallest = land
             .trees
@@ -143,6 +147,15 @@ impl Terrain {
             .get(&piece)
             .filter(|grid| !grid.trees.is_empty())
             .map(|grid| grid.widest)
+    }
+
+    /// How large the parts of a chunk's trees are, by which they are drawn; `None` for a
+    /// chunk with no trees, or that is not held.
+    pub fn tree_sizes(&self, piece: Piece) -> Option<&StandSizes> {
+        self.grids
+            .get(&piece)
+            .filter(|grid| !grid.trees.is_empty())
+            .map(|grid| &grid.tree_sizes)
     }
 
     /// The trees whose feet are on a chunk, if it is held.

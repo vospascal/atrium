@@ -1,9 +1,10 @@
-//! `world`: the wind, the clock and the living water, read or set.
+//! `world`: the wind, the clock, the living water and what is drawn by its size, read or set.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{read, ToolError};
+use crate::by_size::Steps;
 use crate::control::world::{StateChange, World};
 use crate::debug_view::DebugView;
 use crate::passes::DepthOfField;
@@ -22,10 +23,36 @@ pub(super) struct Arguments {
     dof: Option<String>,
     ao: Option<bool>,
     look: Option<serde_json::Map<String, Value>>,
+    sizes: Option<Sizes>,
+}
+
+/// The steps of `by_size.rs` to set, in pixels; what is left out stays.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Sizes {
+    thing: Option<f64>,
+    line: Option<f64>,
+    curve: Option<f64>,
 }
 
 /// The change `arguments` ask for, on top of the wind the world has.
-pub(super) fn change_of(arguments: &Arguments, current: Wind) -> Result<StateChange, String> {
+pub(super) fn change_of(
+    arguments: &Arguments,
+    current: Wind,
+    steps: Steps,
+) -> Result<StateChange, String> {
+    let sizes = arguments
+        .sizes
+        .as_ref()
+        .map(|sizes| {
+            let wanted = Steps {
+                thing: sizes.thing.unwrap_or(steps.thing),
+                line: sizes.line.unwrap_or(steps.line),
+                curve: sizes.curve.unwrap_or(steps.curve),
+            };
+            wanted.refusal().map_or(Ok(wanted), Err)
+        })
+        .transpose()?;
     let debug = arguments
         .debug
         .as_deref()
@@ -62,6 +89,7 @@ pub(super) fn change_of(arguments: &Arguments, current: Wind) -> Result<StateCha
         dof,
         ao: arguments.ao,
         look: arguments.look.clone(),
+        sizes,
     })
 }
 
@@ -69,7 +97,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     let arguments: Arguments = read(arguments)?;
     let state = world.state();
     let current = Wind::new(state.wind.speed, state.wind.from).map_err(ToolError::failed)?;
-    let change = change_of(&arguments, current).map_err(ToolError::InvalidParams)?;
+    let change = change_of(&arguments, current, state.sizes).map_err(ToolError::InvalidParams)?;
     if change != StateChange::default() {
         world.change_state(&change)?;
     }
@@ -89,14 +117,33 @@ mod tests {
     fn half_a_wind_keeps_the_other_half_and_a_wrong_wind_is_refused() {
         let current = Wind::new(4.0, 225.0).unwrap();
         let arguments: Arguments = read(json!({"wind_speed": 8})).unwrap();
-        let wind = change_of(&arguments, current).unwrap().wind.unwrap();
+        let wind = change_of(&arguments, current, Steps::USUAL)
+            .unwrap()
+            .wind
+            .unwrap();
         assert_eq!((wind.speed(), wind.bearing_degrees()), (8.0, 225.0));
         let arguments: Arguments = read(json!({"wind_speed": 99})).unwrap();
-        assert!(change_of(&arguments, current).is_err());
+        assert!(change_of(&arguments, current, Steps::USUAL).is_err());
         let arguments: Arguments = read(json!({})).unwrap();
         assert_eq!(
-            change_of(&arguments, current).unwrap(),
+            change_of(&arguments, current, Steps::USUAL).unwrap(),
             StateChange::default()
         );
+    }
+
+    #[test]
+    fn a_step_of_the_sizes_keeps_the_others_and_one_out_of_range_is_refused() {
+        let current = Wind::new(4.0, 225.0).unwrap();
+        let arguments: Arguments = read(json!({"sizes": {"thing": 3}})).unwrap();
+        assert_eq!(
+            change_of(&arguments, current, Steps::USUAL).unwrap().sizes,
+            Some(Steps {
+                thing: 3.0,
+                ..Steps::USUAL
+            })
+        );
+        let arguments: Arguments = read(json!({"sizes": {"line": -1}})).unwrap();
+        assert!(change_of(&arguments, current, Steps::USUAL).is_err());
+        assert!(read::<Arguments>(json!({"sizes": {"size": 1}})).is_err());
     }
 }

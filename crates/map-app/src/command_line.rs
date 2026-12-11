@@ -26,7 +26,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--pointer <east>,<north>]
                   [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
-                  [--file ...] [--timings] [--no-water]
+                  [--file ...] [--timings] [--no-water] [--by-size on|off|<thing>,<line>,<curve>]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
   --blank      begin from one tile of a kind (default pasture) at row 0, column 0, laid out with
@@ -55,6 +55,8 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                bench)
   --ao         with --picture: the mild ambient occlusion, on (the default) or off (the O key in the window and the
                bench)
+  --by-size    with --picture: what is drawn of a thing by its size on the screen, on (the default), off
+               (everything in full) or three numbers of pixels, thing,line,curve (the L key in the window)
   --time       with --picture: the living water's time in seconds (default 0)
   --picture    draw one frame offscreen to a PNG instead of opening a window
   --size       the picture's size in pixels, the palette included (default 1440x900)
@@ -89,6 +91,7 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   trackpad      two fingers move along the ground; with Option they turn and tilt; rotating turns
   T             top view and 50 degrees, looking at the same point
   W             the living water on and off
+  L             what is drawn by its size on the screen, and everything in full, to compare
   P             a snapshot: a picture of the window, its camera, wind and time, written under the write
                 root, and the command that draws it again printed
   Cmd+Z, Cmd+Shift+Z, Cmd+S  undo, redo, save (with --file)";
@@ -157,6 +160,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut wind = Wind::default();
     let mut debug = DebugView::Off;
     let mut passes = crate::passes::Passes::default();
+    let mut steps = crate::by_size::Steps::default();
     let mut threads = parallel::default_threads();
     let mut picture_option_seen = None;
     let mut control = ControlOptions::default();
@@ -318,6 +322,29 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                     text => return Err(format!("--ao is on or off, not `{text}`")),
                 };
             }
+            "--by-size" => {
+                picture_option_seen = Some("--by-size");
+                steps = match value("--by-size")?.as_str() {
+                    "on" => crate::by_size::Steps::USUAL,
+                    "off" => crate::by_size::Steps::ALL_IN_FULL,
+                    text => {
+                        let pixels: Vec<f64> = text
+                            .split(',')
+                            .map(|number| number.parse().unwrap_or(f64::NAN))
+                            .collect();
+                        let &[thing, line, curve] = pixels.as_slice() else {
+                            return Err(format!(
+                                "--by-size is on, off or three numbers of pixels (thing,line,curve), not `{text}`"
+                            ));
+                        };
+                        let steps = crate::by_size::Steps { thing, line, curve };
+                        if let Some(why) = steps.refusal() {
+                            return Err(format!("--by-size: {why}"));
+                        }
+                        steps
+                    }
+                };
+            }
             "--time" => {
                 picture_option_seen = Some("--time");
                 let text = value("--time")?;
@@ -376,6 +403,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 wind,
                 debug,
                 passes,
+                steps,
             },
             timings,
             threads,
@@ -476,6 +504,37 @@ mod tests {
         );
         let why = parse_words(&["--picture", "a.png", "--debug", "fog"]).unwrap_err();
         assert!(why.contains("depth, flow, kind"), "{why}");
+    }
+
+    #[test]
+    fn what_is_drawn_by_size_is_on_off_or_three_numbers_of_pixels() {
+        use crate::by_size::Steps;
+        let steps = |text: &str| match parse_words(&["--picture", "a.png", "--by-size", text]) {
+            Ok(Command::Picture { picture, .. }) => Ok(picture.steps),
+            Ok(_) => panic!("a picture"),
+            Err(why) => Err(why),
+        };
+        assert_eq!(steps("on"), Ok(Steps::USUAL));
+        assert_eq!(steps("off"), Ok(Steps::ALL_IN_FULL));
+        assert_eq!(
+            steps("2,0.5,0.1"),
+            Ok(Steps {
+                thing: 2.0,
+                line: 0.5,
+                curve: 0.1
+            })
+        );
+        for wrong in ["1,2", "1,x,2,3", "1,x,3", "1,2,900", "sometimes"] {
+            assert!(steps(wrong).is_err(), "{wrong}");
+        }
+        let Ok(Command::Picture { picture, .. }) = parse_words(&["--picture", "a.png"]) else {
+            panic!("a picture");
+        };
+        assert_eq!(picture.steps, Steps::USUAL, "on unless it says");
+        assert!(
+            parse_words(&["--by-size", "off"]).is_err(),
+            "it goes with --picture"
+        );
     }
 
     #[test]

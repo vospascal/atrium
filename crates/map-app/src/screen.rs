@@ -10,6 +10,7 @@ use atrium_tiles::Piece;
 
 use std::sync::Arc;
 
+use crate::by_size::Steps;
 use crate::camera::{Camera, TILTED_DEGREES};
 use crate::chunks;
 use crate::debug_view::DebugView;
@@ -28,6 +29,7 @@ use crate::shelter::Sheltered;
 use crate::shown_page::ShownPage;
 use crate::sight::Sight;
 use crate::terrain::Terrain;
+use crate::tree_forms::Counted;
 use crate::trees::Stand;
 use crate::wind::{Wind, WindStep};
 
@@ -125,6 +127,8 @@ pub struct Screen {
     /// Which passes over the finished frame are on, and the numbers of their look (`frame.look`).
     passes: Passes,
     frame_look: Arc<Look>,
+    /// From what size on the screen a thing, a line of it and its full form are drawn (`by_size.rs`).
+    steps: Steps,
     /// Whether the palette's strip is at the left of the window and the scale in its bottom right
     /// corner (the bench has neither).
     controls_shown: bool,
@@ -153,6 +157,7 @@ impl Screen {
             look: look::WATER.defaults(),
             passes: Passes::default(),
             frame_look: look::FRAME.defaults(),
+            steps: Steps::default(),
             controls_shown: true,
         }
     }
@@ -216,6 +221,34 @@ impl Screen {
 
     pub fn frame_look(&self) -> &Arc<Look> {
         &self.frame_look
+    }
+
+    pub fn set_steps(&mut self, steps: Steps) {
+        self.steps = steps;
+    }
+
+    pub fn steps(&self) -> Steps {
+        self.steps
+    }
+
+    /// What a frame of this view draws of the trees, counted.
+    pub fn trees_counted(&self) -> Counted {
+        let mut counted = Counted {
+            standing: self
+                .shown
+                .chunks()
+                .into_iter()
+                .filter_map(|piece| self.terrain.tree_sizes(piece))
+                .map(|sizes| u64::from(sizes.len()))
+                .sum(),
+            ..Counted::default()
+        };
+        for draw in self.draws(&[], &[], &[], None) {
+            if let Draw::Trees { drawn, .. } = draw {
+                counted.add(&drawn);
+            }
+        }
+        counted
     }
 
     /// The living water's time is now `seconds`.
@@ -698,6 +731,7 @@ impl Screen {
             palette_size: self.palette_size,
             palette_width: self.palette_width(),
             scale: self.scale_drawing(),
+            steps: self.steps,
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
                 seconds: self.seconds,

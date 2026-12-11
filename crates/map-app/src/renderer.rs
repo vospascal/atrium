@@ -18,6 +18,7 @@ use crate::scene::{Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
 use crate::shelter::{self, Shelter};
 use crate::terrain::{complete_indices, GroundMesh, WorldVertex};
+use crate::tree_forms::{self, Ball, Drawn};
 use crate::trees::{self, Stand, TreeInstance};
 use crate::water_field::WaterField;
 use crate::water_shader;
@@ -151,9 +152,11 @@ enum Run {
     },
     Shadows {
         piece: Piece,
+        vertices: u32,
     },
     Trees {
         piece: Piece,
+        drawn: Drawn,
     },
 }
 
@@ -187,7 +190,8 @@ pub struct Renderer {
     crown_pipeline: wgpu::RenderPipeline,
     outline_pipeline: wgpu::RenderPipeline,
     trunk_pipeline: wgpu::RenderPipeline,
-    crown_shape: GpuShape,
+    /// The forms of the ball a crown is, in the order of `Ball::ALL`.
+    crown_shapes: [GpuShape; 3],
     trunk_shape: GpuShape,
     stands: HashMap<Piece, GpuStand>,
     picture_layout: wgpu::BindGroupLayout,
@@ -693,7 +697,7 @@ impl Renderer {
                 triangle_indices: shape.triangles.len() as u32,
             }
         };
-        let crown_shape = shape("crown", trees::ball());
+        let crown_shapes = Ball::ALL.map(|ball| shape(ball.name(), trees::ball(ball)));
         let trunk_shape = shape("trunk", trees::trunk());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("pictures"),
@@ -782,7 +786,7 @@ impl Renderer {
             crown_pipeline,
             outline_pipeline,
             trunk_pipeline,
-            crown_shape,
+            crown_shapes,
             trunk_shape,
             stands: HashMap::new(),
             picture_layout,
@@ -1469,31 +1473,46 @@ impl Renderer {
                             }
                         }
                     }
-                    Run::Shadows { piece } => {
+                    Run::Shadows { piece, vertices } => {
                         if let Some(stand) = self.stands.get(piece) {
                             pass.set_pipeline(&self.overlay_pipeline);
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_vertex_buffer(0, stand.shadows.slice(..));
-                            pass.draw(0..stand.shadow_vertices, 0..1);
+                            pass.draw(0..stand.shadow_vertices.min(*vertices), 0..1);
                         }
                     }
-                    Run::Trees { piece } => {
+                    Run::Trees { piece, drawn } => {
                         if let Some(stand) = self.stands.get(piece) {
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_vertex_buffer(1, stand.instances.slice(..));
-                            // the trunk, the line round the crown (its larger inside), the crown
-                            for (pipeline, shape) in [
-                                (&self.trunk_pipeline, &self.trunk_shape),
-                                (&self.outline_pipeline, &self.crown_shape),
-                                (&self.crown_pipeline, &self.crown_shape),
-                            ] {
+                            // the trunk; then for each form of the ball the line round the crown
+                            // (its larger inside) and the crown, each for the trees that have it
+                            let held = |trees: Range<u32>| trees.start..trees.end.min(stand.trees);
+                            let forms = Ball::ALL.into_iter().zip(&self.crown_shapes);
+                            let parts = std::iter::once((
+                                &self.trunk_pipeline,
+                                &self.trunk_shape,
+                                0..drawn.trunks,
+                            ))
+                            .chain(forms.flat_map(|(ball, shape)| {
+                                let trees = drawn.of_form(ball);
+                                [
+                                    (&self.outline_pipeline, shape, trees.clone()),
+                                    (&self.crown_pipeline, shape, trees),
+                                ]
+                            }));
+                            for (pipeline, shape, trees) in parts {
+                                let trees = held(trees);
+                                if trees.is_empty() {
+                                    continue;
+                                }
                                 pass.set_pipeline(pipeline);
                                 pass.set_vertex_buffer(0, shape.points.slice(..));
                                 pass.set_index_buffer(
                                     shape.triangles.slice(..),
                                     wgpu::IndexFormat::Uint16,
                                 );
-                                pass.draw_indexed(0..shape.triangle_indices, 0, 0..stand.trees);
+                                pass.draw_indexed(0..shape.triangle_indices, 0, trees);
                             }
                         }
                     }
@@ -1649,8 +1668,14 @@ impl Renderer {
                     surface: *surface,
                     living,
                 }),
-                Draw::Shadows(piece) => runs.push(Run::Shadows { piece: *piece }),
-                Draw::Trees(piece) => runs.push(Run::Trees { piece: *piece }),
+                Draw::Shadows { piece, trees } => runs.push(Run::Shadows {
+                    piece: *piece,
+                    vertices: trees * (tree_forms::shadow_triangle_count() * 3) as u32,
+                }),
+                Draw::Trees { piece, drawn } => runs.push(Run::Trees {
+                    piece: *piece,
+                    drawn: *drawn,
+                }),
                 Draw::Triangles(triangles) => {
                     screen.extend(triangles.iter().map(
                         |Vertex {

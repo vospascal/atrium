@@ -38,7 +38,7 @@ use crate::scene::Slot;
 use crate::screen::{Opening, Screen};
 use crate::seams::{Details, Pictures};
 use crate::session::Session;
-use crate::trees;
+use crate::tree_forms::Counted;
 
 pub struct Headless {
     pub session: Session,
@@ -269,6 +269,11 @@ impl World for Headless {
         self.screen.scale_bar()
     }
 
+    fn trees_counted(&mut self) -> Counted {
+        self.lay_out();
+        self.screen.trees_counted()
+    }
+
     fn state(&self) -> WorldState {
         WorldState {
             wind: WindState {
@@ -285,11 +290,15 @@ impl World for Headless {
             dof: self.screen.passes().dof,
             ao: self.screen.passes().occlusion,
             look: crate::look::merged_json(self.screen.look(), self.screen.frame_look()),
+            sizes: self.screen.steps(),
         }
     }
 
     fn change_state(&mut self, change: &StateChange) -> Result<(), String> {
         // everything that can be refused is checked before anything changes
+        if let Some(why) = change.sizes.and_then(|steps| steps.refusal()) {
+            return Err(why);
+        }
         let looks = change
             .look
             .as_ref()
@@ -315,6 +324,9 @@ impl World for Headless {
         if let Some((water, frame)) = looks {
             self.screen.set_look(std::sync::Arc::new(water));
             self.screen.set_frame_look(std::sync::Arc::new(frame));
+        }
+        if let Some(steps) = change.sizes {
+            self.screen.set_steps(steps);
         }
         if change.dof.is_some() || change.ao.is_some() {
             let now = self.screen.passes();
@@ -493,8 +505,8 @@ pub fn refresh(
             "trees: {tree_count} on {} chunks, instances and shadows made and uploaded in {trees:?}, {:.1} MB held; {} triangles a tree (crown twice, trunk) and {} of shadow",
             state.pictures.len(),
             tree_bytes as f64 / 1e6,
-            trees::triangles_per_tree(),
-            trees::shadow_triangle_count(),
+            crate::tree_forms::triangles_per_tree(),
+            crate::tree_forms::shadow_triangle_count(),
         );
         let mut held = renderer.held();
         held.extend(state.pipeline.held());

@@ -7,6 +7,7 @@
 //! and the spots stand in the world the same way; the palette and, for `--seams`,
 //! the page in one piece are drawn in window pixels.
 
+use crate::by_size::Steps;
 use crate::camera::Camera;
 use crate::chunks;
 use crate::debug_view::DebugView;
@@ -17,6 +18,7 @@ use crate::rim::Side;
 use crate::shelter::Shelter;
 use crate::sight::Sight;
 use crate::terrain::{Terrain, WorldVertex};
+use crate::tree_forms::Drawn;
 use crate::walls;
 use crate::wind::Wind;
 use atrium_tiles::Piece;
@@ -121,10 +123,12 @@ pub enum Draw {
     Solid(Vec<WorldVertex>),
     /// See-through triangles standing in the world, over what is solid.
     Overlay(Vec<WorldVertex>),
-    /// The shadows on the ground of a chunk's trees: see-through, over the ground.
-    Shadows(Piece),
-    /// The trees of a chunk: solid, standing on the ground.
-    Trees(Piece),
+    /// The shadows on the ground of the first so many of a chunk's trees, the widest
+    /// first: see-through, over the ground.
+    Shadows { piece: Piece, trees: u32 },
+    /// The trees of a chunk, as much of them as their size on the screen asks for
+    /// (`by_size.rs`): solid, standing on the ground.
+    Trees { piece: Piece, drawn: Drawn },
 }
 
 /// A hexagon of the ground to fill with a colour, more or less see-through.
@@ -146,8 +150,10 @@ pub struct Frame<'a> {
     pub terrain: &'a Terrain,
     /// The ground the camera sees, which decides whose trees are drawn: a chunk's
     /// ground is always drawn (the GPU cuts what is off the screen), a tree is
-    /// thousands of triangles. `None` draws every chunk's trees.
+    /// hundreds of triangles. `None` draws every chunk's trees, in full.
     pub sight: Option<&'a Sight>,
+    /// From what size on the screen a thing, a line of it and its full form are drawn.
+    pub steps: Steps,
     /// The sides of tiles with no tile beside them, which have a wall.
     pub rim: &'a [Side],
     /// Where the page in one piece is, instead of the chunks, when `--seams`
@@ -230,9 +236,22 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             }
             // shadows are see-through and lie on every chunk's ground, so they come
             // after all of it; the trees after them, solid, hide what they stand over
-            let in_sight = standing_in_sight(frame);
-            draws.extend(in_sight.iter().map(|piece| Draw::Shadows(*piece)));
-            draws.extend(in_sight.iter().map(|piece| Draw::Trees(*piece)));
+            let in_sight = standing_in_sight(frame, camera);
+            draws.extend(in_sight.iter().filter(|(_, drawn)| drawn.shadows > 0).map(
+                |(piece, drawn)| Draw::Shadows {
+                    piece: *piece,
+                    trees: drawn.shadows,
+                },
+            ));
+            draws.extend(
+                in_sight
+                    .iter()
+                    .filter(|(_, drawn)| !drawn.is_nothing())
+                    .map(|(piece, drawn)| Draw::Trees {
+                        piece: *piece,
+                        drawn: *drawn,
+                    }),
+            );
         }
         let draped = triangles_on_ground(frame.flat_hexes, frame.terrain, DRAPE_PARTS);
         if !draped.is_empty() {
@@ -287,25 +306,42 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
 /// the widest crown, any of the camera's sight touches. A tree's foot is in its own
 /// chunk and its crown may reach over the side by its radius; how high the trees
 /// stand is the sight's own (`Camera::with_relief` knows the tallest).
-fn standing_in_sight(frame: &Frame) -> Vec<Piece> {
+fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Piece, Drawn)> {
+    // a crown is nearer the camera than the ground it stands on, by no more than this
+    let tallest = frame.terrain.tallest();
     frame
         .chunks
         .iter()
         .filter_map(|chunk| {
             let reach = frame.terrain.crown_reach(chunk.piece)?;
-            let sees = frame.sight.is_none_or(|sight| {
-                let ground = chunks::ground(chunk.piece);
-                sight.sees(MetreRect {
-                    west: ground.west - reach,
-                    south: ground.south - reach,
-                    east: ground.east + reach,
-                    north: ground.north + reach,
-                })
-            });
-            sees.then_some(chunk.piece)
+            let sizes = frame.terrain.tree_sizes(chunk.piece)?;
+            let ground = chunks::ground(chunk.piece);
+            let reached = MetreRect {
+                west: ground.west - reach,
+                south: ground.south - reach,
+                east: ground.east + reach,
+                north: ground.north + reach,
+            };
+            let Some(sight) = frame.sight else {
+                return Some((chunk.piece, sizes.drawn(f64::INFINITY, &frame.steps)));
+            };
+            if !sight.sees(reached) {
+                return None;
+            }
+            // the scale where the chunk is nearest: no tree of it is larger on the screen
+            let pixels_per_metre = camera
+                .nearest_depth(sight, reached)
+                .map_or(f64::INFINITY, |depth| {
+                    camera.pixels_per_metre_at((depth - tallest).max(NEAREST_METRES))
+                });
+            Some((chunk.piece, sizes.drawn(pixels_per_metre, &frame.steps)))
         })
         .collect()
 }
+
+/// The least depth a chunk's scale is worked out at: nearer than this everything is in full
+/// anyway, and a depth of nothing has no scale.
+const NEAREST_METRES: f64 = 1.0;
 
 /// A square of the paper with a picture on it, of which `uv` (left, top, right,
 /// bottom, each from 0 to 1) is the square. Each corner is worked out from the
@@ -479,6 +515,7 @@ mod tests {
             palette_size: Some((440.0, 700.0)),
             palette_width: 440.0,
             scale: None,
+            steps: Steps::ALL_IN_FULL,
             water: None,
             passes: None,
         }
@@ -511,8 +548,8 @@ mod tests {
                 Draw::Triangles(_) => Thing::Flat,
                 Draw::Solid(_) => Thing::Wall,
                 Draw::Overlay(_) => Thing::Overlay,
-                Draw::Shadows(_) => Thing::Shadows,
-                Draw::Trees(_) => Thing::Trees,
+                Draw::Shadows { .. } => Thing::Shadows,
+                Draw::Trees { .. } => Thing::Trees,
                 Draw::Passes(_) => Thing::Passes,
                 Draw::Over => Thing::Over,
             })
@@ -1013,10 +1050,63 @@ mod tests {
         draw_list(&with_sight)
             .into_iter()
             .filter_map(|draw| match draw {
-                Draw::Trees(piece) => Some(piece),
+                Draw::Trees { piece, .. } => Some(piece),
                 _ => None,
             })
             .collect()
+    }
+
+    /// What `draw_list` draws of the start map's trees for `camera` with `steps`, counted.
+    fn trees_counted(camera: &Camera, steps: Steps) -> crate::tree_forms::Counted {
+        let chunks = started_chunks();
+        let sight = camera.sight();
+        let mut with_sight = frame(Some(camera), &[], &[]);
+        with_sight.chunks = &chunks;
+        with_sight.terrain = started_terrain();
+        with_sight.sight = Some(&sight);
+        with_sight.steps = steps;
+        let mut counted = crate::tree_forms::Counted::default();
+        for draw in draw_list(&with_sight) {
+            if let Draw::Trees { drawn, .. } = draw {
+                counted.add(&drawn);
+            }
+        }
+        counted
+    }
+
+    #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn trees_are_drawn_in_full_from_near_and_simpler_or_not_at_all_from_afar() {
+        let at = |metres_across: f64| {
+            Camera::centred(
+                started_page(),
+                area(),
+                (400.0, -300.0),
+                metres_across,
+                0.0,
+                0.0,
+            )
+        };
+        // 1000 pixels over 100 m: a crown of four metres is 40 pixels
+        let near = trees_counted(&at(100.0), Steps::USUAL);
+        assert!(near.full > 0 && near.simple == 0, "{near:?}");
+        assert_eq!(near, trees_counted(&at(100.0), Steps::ALL_IN_FULL));
+        // over 1000 m it is 4 pixels: the simple ball, and still every tree in sight
+        let far = trees_counted(&at(1000.0), Steps::USUAL);
+        let far_in_full = trees_counted(&at(1000.0), Steps::ALL_IN_FULL);
+        assert!(far.full == 0 && far.simple > 0, "{far:?}");
+        assert_eq!(
+            far.shadows, far_in_full.shadows,
+            "none is under a pixel yet"
+        );
+        assert!(far.triangles * 3 < far_in_full.triangles, "{far:?}");
+        // a tenth of that again and a crown is under half a pixel: nothing of a tree is drawn
+        let step = Steps {
+            thing: 12.0,
+            ..Steps::USUAL
+        };
+        let none = trees_counted(&at(1000.0), step);
+        assert_eq!(none.shadows + none.simple + none.trunks, 0, "{none:?}");
     }
 
     /// A tree whose crown shows on the screen is drawn, whichever chunk it is on and
@@ -1146,7 +1236,7 @@ mod tests {
         assert!(
             draw_list(&all)
                 .iter()
-                .all(|draw| !matches!(draw, Draw::Trees(_))),
+                .all(|draw| !matches!(draw, Draw::Trees { .. })),
             "no camera, no world"
         );
         let camera = Camera::centred(started_page(), area(), (200.0, -150.0), 300.0, 50.0, 0.0);
@@ -1156,7 +1246,7 @@ mod tests {
         let drawn: Vec<Piece> = draw_list(&with_camera)
             .into_iter()
             .filter_map(|draw| match draw {
-                Draw::Trees(piece) => Some(piece),
+                Draw::Trees { piece, .. } => Some(piece),
                 _ => None,
             })
             .collect();

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use atrium_tiles::{Place, TileMap};
 use serde::Serialize;
 
+use crate::by_size::Steps;
 use crate::camera::CameraView;
 use crate::control::survey::Survey;
 use crate::debug_view::DebugView;
@@ -16,6 +17,7 @@ use crate::palette::Choice;
 use crate::passes::DepthOfField;
 use crate::requests::MapSource;
 use crate::scale_bar::{Bar, Step};
+use crate::tree_forms::Counted;
 use crate::wind::Wind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -51,6 +53,9 @@ pub struct WorldState {
     pub ao: bool,
     /// Every key of the water's look (water.look) and of the frame's (frame.look) with its value.
     pub look: serde_json::Value,
+    /// From what size on the screen, in pixels, a thing, a line of it and its full form are drawn
+    /// (`by_size.rs`); all 0 draws everything in full.
+    pub sizes: Steps,
 }
 
 fn dof_name<S: serde::Serializer>(mode: &DepthOfField, serializer: S) -> Result<S::Ok, S::Error> {
@@ -74,6 +79,7 @@ pub struct StateChange {
     pub ao: Option<bool>,
     /// Keys of the water's look and the frame's to set (`look.rs`), as the tool was given them.
     pub look: Option<serde_json::Map<String, serde_json::Value>>,
+    pub sizes: Option<Steps>,
 }
 
 /// A picture asked for: another size, and/or another camera than the world's own.
@@ -142,6 +148,8 @@ pub trait World {
     /// The scale's line as the screen shows it: the metres it stands for and its length in logical
     /// pixels. Nothing before the map is laid out.
     fn scale(&mut self) -> Option<Bar>;
+    /// What a frame of the camera's view draws of the trees, counted.
+    fn trees_counted(&mut self) -> Counted;
     fn state(&self) -> WorldState;
     fn change_state(&mut self, change: &StateChange) -> Result<(), String>;
     /// The ground under a pixel of the current view.

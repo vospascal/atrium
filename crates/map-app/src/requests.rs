@@ -59,6 +59,8 @@ pub struct PictureRequest {
     pub debug: DebugView,
     /// The passes over the finished frame (`passes.rs`).
     pub passes: crate::passes::Passes,
+    /// From what size on the screen things are drawn (`by_size.rs`).
+    pub steps: crate::by_size::Steps,
 }
 
 pub fn pair<T: std::str::FromStr>(
