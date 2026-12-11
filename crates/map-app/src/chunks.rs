@@ -1,15 +1,18 @@
 //! The page as chunks fixed to the ground, one for each of the generator's
 //! pieces (`atrium_tiles::Piece`, 128 m squares named by whole numbers of them
-//! east and south of the origin). A chunk is that square drawn at four pixels
-//! to the metre, 512 px, so it covers the same ground for as long as the app
+//! east and south of the origin). A chunk is that square drawn at one pixel
+//! to the metre, 128 px, so it covers the same ground for as long as the app
 //! runs, whatever the map around it does. A tile added at the edge of the map
-//! makes new chunks and moves no old one.
+//! makes new chunks and moves no old one. That picture is what every chunk of
+//! the map holds, however far the camera is from it: it is as sharp as a screen
+//! with a few kilometres across it, and a chunk the camera is nearer to is
+//! drawn again as sharp as the screen needs (`detail.rs`).
 //!
-//! Each chunk's picture has a gutter, 16 pixels of the ground around it drawn
-//! like the rest (the piece's drawing reaches 6 m, 24 px, beyond its square, so
+//! Each chunk's picture has a gutter, 4 pixels of the ground around it drawn
+//! like the rest (the piece's drawing reaches 6 m beyond its square, so
 //! the gutter is real ground), so that the GPU's smoothing across the border of
 //! two chunks reads the neighbour's pixels and not a repeat of its own last row,
-//! and the smaller levels (down to the fifth, where the gutter is one pixel) are
+//! and the smaller levels (down to the third, where the gutter is one pixel) are
 //! of the same pixels a picture in one piece would have had.
 
 use std::collections::BTreeSet;
@@ -19,16 +22,16 @@ use atrium_tiles::Piece;
 use crate::geometry::MetreRect;
 use crate::sight::Sight;
 
-/// The page is drawn at this many pixels to the metre. 6 is what the
-/// generator writes for the whole map; 4 is what its pieces are written at, and
-/// the per-chunk detail (`detail.rs`) draws anything closer than that.
-pub const PIXELS_PER_METRE: f64 = 4.0;
+/// The page is drawn at this many pixels to the metre for every chunk of the map; the
+/// per-chunk detail (`detail.rs`) draws anything closer than that. (The generator writes
+/// its pieces at 4 and the whole map at 6.)
+pub const PIXELS_PER_METRE: f64 = 1.0;
 
 /// The side of a chunk, not counting its gutter.
-pub const CHUNK_PIXELS: u32 = 512;
+pub const CHUNK_PIXELS: u32 = 128;
 
 /// Pixels of the neighbours' ground round a chunk's picture.
-pub const GUTTER: u32 = 16;
+pub const GUTTER: u32 = 4;
 
 /// The side of a chunk's picture.
 pub const PICTURE_PIXELS: u32 = CHUNK_PIXELS + 2 * GUTTER;
@@ -43,9 +46,9 @@ pub const INNER_UV: [f32; 4] = [
     (GUTTER + CHUNK_PIXELS) as f32 / PICTURE_PIXELS as f32,
 ];
 
-/// How many levels a chunk's picture has: the gutter is 16, 8, 4, 2 and 1
+/// How many levels a chunk's picture has: the gutter is 4, 2 and 1
 /// pixels wide in them, and below that there is no neighbour pixel left to read.
-pub const LEVELS: usize = 5;
+pub const LEVELS: usize = 3;
 
 /// The ground a chunk covers, not counting its gutter.
 pub fn ground(piece: Piece) -> MetreRect {

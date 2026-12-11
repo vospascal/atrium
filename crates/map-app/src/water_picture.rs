@@ -335,11 +335,11 @@ mod tests {
 
     #[test]
     fn the_water_has_a_quarter_of_the_pixels_of_the_picture_it_goes_with() {
-        assert_eq!(detail::water_level(CHUNK_PIXELS), 256);
+        assert_eq!(detail::water_level(CHUNK_PIXELS), 64);
         assert_eq!(detail::water_level(1024), 512);
         assert_eq!(detail::water_level(4096), 2048);
         // a quarter of the pixels, and so of the memory, of the picture it goes with
-        for level in [512u32, 1024, 2048, 4096] {
+        for level in detail::LEVELS {
             let ratio =
                 detail::bytes(detail::water_level(level)) as f64 / detail::bytes(level) as f64;
             assert!((ratio - 0.25).abs() < 0.02, "{level}: {ratio}");
@@ -348,7 +348,7 @@ mod tests {
         let side = detail::picture_pixels(detail::water_level(CHUNK_PIXELS));
         assert_eq!(f64::from(side), f64::from(PICTURE_PIXELS) / 2.0);
         assert_eq!(
-            f64::from(detail::gutter_pixels(256)) / f64::from(side),
+            f64::from(detail::gutter_pixels(detail::water_level(CHUNK_PIXELS))) / f64::from(side),
             f64::from(crate::chunks::GUTTER) / f64::from(PICTURE_PIXELS)
         );
     }
@@ -360,7 +360,7 @@ mod tests {
         // the lake and canal piece of the start map, which has bridges
         let piece = Piece::new(3, 1);
         let water = pieces.water(piece).expect("water");
-        let levels = cover_levels(water, piece, CHUNK_PIXELS).unwrap();
+        let levels = cover_levels(water, piece, detail::AT_ONCE).unwrap();
         assert_eq!(levels.len(), detail::mip_levels(256));
         let base = &levels[0];
         assert_eq!((base.width, base.height), (272, 272));

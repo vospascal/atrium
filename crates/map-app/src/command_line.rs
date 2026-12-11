@@ -84,6 +84,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   Alt + left    takes the kind of the tile under the pointer as the choice
   middle, right drag  moves along the ground: the ground under the pointer stays under it
   wheel         zooms about the point looked at; pinch on a trackpad too
+  + and - in the bottom right corner  a click steps the zoom, half or twice the ground across; the line
+                under them says how many metres of ground it is long, at the point looked at
   trackpad      two fingers move along the ground; with Option they turn and tilt; rotating turns
   T             top view and 50 degrees, looking at the same point
   W             the living water on and off

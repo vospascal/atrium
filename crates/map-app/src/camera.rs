@@ -242,7 +242,6 @@ impl Camera {
     }
 
     /// Pixels to the metre across the screen at the target.
-    #[cfg(test)]
     pub fn pixels_per_metre(&self) -> f64 {
         self.pixels_per_metre
     }

@@ -433,6 +433,24 @@ impl App {
                 "revision {revision}{since_edit}{layout} {times}, upload {:.0} ms",
                 milliseconds(self.upload)
             );
+            // the worker's own (what the generator keeps for the next layout) is not in it
+            let mut held = self
+                .window
+                .as_ref()
+                .map_or(Vec::new(), |window| window.renderer.held());
+            held.push((
+                "the generator's pieces",
+                self.pieces
+                    .as_ref()
+                    .map_or(0, |(_, pieces)| pieces.held_bytes()),
+            ));
+            eprintln!("memory held, MB: {}", crate::held::holders(&held));
+            // asking the system takes a moment, which the window does not wait for
+            std::thread::spawn(|| {
+                if let Some(system) = crate::held::of_the_system() {
+                    eprintln!("  the system has for the program: {system}");
+                }
+            });
         }
         self.edit_times.retain(|(edited, _)| *edited > revision);
     }
@@ -511,6 +529,11 @@ impl App {
                     if let Some(choice) = palette::choice_at(logical_y) {
                         self.session.choose(choice);
                     }
+                }
+            }
+            Region::Zoom(step) => {
+                if button == gesture::Button::Left {
+                    self.screen.zoom_stepped(step);
                 }
             }
             Region::Map => {
@@ -679,6 +702,15 @@ impl App {
     }
 
     fn redraw(&mut self) {
+        // the scale's number changes a few times between the whole map and the nearest view, and
+        // its picture is a millisecond's drawing: done here, before the frame that shows it
+        if let Some(window) = &mut self.window {
+            if let Err(why) =
+                crate::scale_bar_svg::keep_current(&mut self.screen, &mut window.renderer)
+            {
+                self.session.say(why);
+            }
+        }
         let draws = self.frame_draws();
         let Some(window) = &mut self.window else {
             return;

@@ -28,6 +28,9 @@ pub const BACKGROUND: [u8; 3] = [0xf4, 0xf1, 0xea];
 /// The strip behind the palette's rows.
 const PALETTE_BACKING: [u8; 3] = [0xe9, 0xe5, 0xda];
 
+/// The scale's line, the colour of its number.
+const SCALE_LINE: [u8; 3] = [0x2b, 0x2b, 0x26];
+
 /// How far above the ground a hexagon lies, in metres: the pending hexagons are
 /// draped on the ground by lookups every metre or so, which is the mesh to within
 /// a few centimetres, and the spots lie on the paper; this keeps both from
@@ -45,6 +48,8 @@ pub enum Slot {
     /// chunks with.
     SinglePiece,
     Palette,
+    /// The scale's buttons and the panel with its number (`scale_bar_svg.rs`).
+    Scale,
 }
 
 /// A picture of a chunk's ground.
@@ -100,6 +105,9 @@ pub enum Draw {
     },
     /// The passes over the finished frame that are on (`passes.rs`); not in the list when none is.
     Passes(PassPlan),
+    /// What follows (pictures and flat triangles in window pixels) is drawn over the finished
+    /// frame: the passes over the frame do not blur or shade it. The scale, which lies on the map.
+    Over,
     /// A picture stretched over a rectangle of the window.
     Quad { slot: Slot, rect: PixelRect },
     /// A picture on a convex polygon of the paper, given by its corners in
@@ -155,10 +163,21 @@ pub struct Frame<'a> {
     pub palette_size: Option<(f64, f64)>,
     /// How wide the strip is in physical pixels.
     pub palette_width: f64,
+    /// The scale in the bottom right corner, if it is shown.
+    pub scale: Option<ScaleBar>,
     /// The living water, or `None` for the drawing's water.
     pub water: Option<LivingWater>,
     /// The passes over the finished frame, if any is on (`passes.rs`).
     pub passes: Option<PassPlan>,
+}
+
+/// The scale of a frame (`scale_bar.rs`), in physical pixels of the window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScaleBar {
+    /// Where the picture of the buttons and the number is, once it is drawn.
+    pub picture: Option<PixelRect>,
+    /// The line and its end marks.
+    pub strokes: Vec<PixelRect>,
 }
 
 /// The living water of a frame: its time in seconds, the wind it is under, what is shown of it, its
@@ -243,6 +262,23 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                 height,
             },
         });
+    }
+    if let Some(scale) = &frame.scale {
+        // the line lies on the picture's panel, so it waits for the picture
+        if let Some(rect) = scale.picture {
+            draws.push(Draw::Over);
+            draws.push(Draw::Quad {
+                slot: Slot::Scale,
+                rect,
+            });
+            draws.push(Draw::Triangles(
+                scale
+                    .strokes
+                    .iter()
+                    .flat_map(|stroke| rectangle(*stroke, SCALE_LINE))
+                    .collect(),
+            ));
+        }
     }
     draws
 }
@@ -442,6 +478,7 @@ mod tests {
             spots,
             palette_size: Some((440.0, 700.0)),
             palette_width: 440.0,
+            scale: None,
             water: None,
             passes: None,
         }
@@ -460,6 +497,7 @@ mod tests {
         Trees,
         Passes,
         Water,
+        Over,
     }
 
     fn things(draws: &[Draw]) -> Vec<Thing> {
@@ -476,8 +514,53 @@ mod tests {
                 Draw::Shadows(_) => Thing::Shadows,
                 Draw::Trees(_) => Thing::Trees,
                 Draw::Passes(_) => Thing::Passes,
+                Draw::Over => Thing::Over,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_scale_is_drawn_last_and_over_the_finished_frame_once_its_picture_is_there() {
+        let camera = camera(50.0, 0.0);
+        let stroke = PixelRect {
+            left: 1300.0,
+            top: 660.0,
+            width: 100.0,
+            height: 2.0,
+        };
+        let mut with = frame(Some(&camera), &[], &[]);
+        with.scale = Some(ScaleBar {
+            picture: None,
+            strokes: vec![stroke; 3],
+        });
+        // no picture yet: the line would lie on nothing
+        assert!(!things(&draw_list(&with)).contains(&Thing::Over));
+        with.scale = Some(ScaleBar {
+            picture: Some(PixelRect {
+                left: 1290.0,
+                top: 584.0,
+                width: 136.0,
+                height: 102.0,
+            }),
+            strokes: vec![stroke; 3],
+        });
+        let draws = draw_list(&with);
+        let things = things(&draws);
+        assert_eq!(
+            things[things.len() - 4..],
+            [
+                Thing::Picture(Slot::Palette),
+                Thing::Over,
+                Thing::Picture(Slot::Scale),
+                Thing::Flat
+            ]
+        );
+        // the line and its two end marks: three rectangles of two triangles
+        let Some(Draw::Triangles(line)) = draws.last() else {
+            panic!("the line is last");
+        };
+        assert_eq!(line.len(), 18);
+        assert!(line.iter().all(|vertex| vertex.colour == SCALE_LINE));
     }
 
     fn hex_at(east: f64, north: f64, colour: [u8; 3], alpha: u8) -> FlatHex {

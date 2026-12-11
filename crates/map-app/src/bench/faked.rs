@@ -6,7 +6,8 @@
 //! into `WaterField::from_grid`, the code that fills the gaps, blends the sea into the rivers
 //! and writes the half floats, so the field is made by the same code whichever it came from; the
 //! ground goes through `Ground`; the chunk's picture and the picture of where the water is painted
-//! are made at the pixels to the metre the app's are (`chunks`, `detail`). What is *mine* here, and
+//! are made at the pixels to the metre a camera near them is given at once (`detail::AT_ONCE`, as
+//! the scenes of real tiles are, `tiles.rs`). What is *mine* here, and
 //! only here, is the colours (`SAND` ... `water_colour`), which mimic the generator's drawing
 //! (its sand, its pasture, its water tint by depth); they are not the generator's.
 
@@ -16,8 +17,8 @@ use atrium_tiles::{Heights, Piece, WaterKind};
 
 use crate::bench::shape::Shape;
 use crate::bench::staged::Staged;
-use crate::chunks::{self, ground_with, GUTTER, LEVELS, PICTURE_PIXELS};
-use crate::detail;
+use crate::chunks::{self, ground_with, GUTTER};
+use crate::detail::{self, AT_ONCE};
 use crate::geometry::MetreRect;
 use crate::ground::Ground;
 use crate::image::Image;
@@ -105,7 +106,7 @@ fn water_colour(kind: WaterKind, depth: f64) -> [f32; 3] {
 }
 
 /// A picture of `side` pixels at `pixels_per_metre` over the ground of `piece` with a gutter of
-/// `GUTTER` pixels at 4 pixels a metre (4 m), each pixel made by `colour` from the point of
+/// 4 m (the chunk's `GUTTER`), each pixel made by `colour` from the point of
 /// ground at its middle, which makes a pixel of premultiplied red, green, blue and alpha.
 fn picture(
     piece: Piece,
@@ -139,15 +140,15 @@ fn bytes(colour: [f32; 3], alpha: f32) -> [u8; 4] {
 fn chunk(source: &FakedWater, piece: Piece) -> Drawn {
     let chunk_picture = picture(
         piece,
-        PICTURE_PIXELS,
-        chunks::PIXELS_PER_METRE,
+        detail::picture_pixels(AT_ONCE),
+        detail::pixels_per_metre(AT_ONCE),
         |east, north| match source.at_point(east, north) {
             Some(water) => bytes(water_colour(water.kind, f64::from(water.depth)), 1.0),
             None => bytes(source.dry_colour(east, north), 1.0),
         },
     );
-    let water_side = detail::picture_pixels(detail::water_level(chunks::CHUNK_PIXELS));
-    let water_per_metre = detail::pixels_per_metre(detail::water_level(chunks::CHUNK_PIXELS));
+    let water_side = detail::picture_pixels(detail::water_level(AT_ONCE));
+    let water_per_metre = detail::pixels_per_metre(detail::water_level(AT_ONCE));
     let (corner_east, corner_north) = piece.corner();
     let field = WaterField::from_grid(source, piece);
     let cover = field.is_some().then(|| {
@@ -163,15 +164,13 @@ fn chunk(source: &FakedWater, piece: Piece) -> Drawn {
                 None => [0, 0, 0, 0],
             },
         )
-        .with_levels(detail::mip_levels(detail::water_level(
-            chunks::CHUNK_PIXELS,
-        )))
+        .with_levels(detail::mip_levels(detail::water_level(AT_ONCE)))
     });
     let heights = Ground::from_fn(|column, row| {
         source.ground(corner_east + column as f64, corner_north - row as f64) as f32
     });
     Drawn {
-        levels: chunk_picture.with_levels(LEVELS),
+        levels: chunk_picture.with_levels(detail::mip_levels(AT_ONCE)),
         water: cover,
         land: Land {
             heights: Arc::new(heights),
@@ -253,8 +252,8 @@ mod tests {
     fn a_chunks_pictures_are_the_size_the_apps_are_and_its_water_is_where_the_shapes_say() {
         let scene = staged([-128.0, -128.0, 128.0, 128.0], &beach());
         for (piece, drawn) in &scene.chunks {
-            assert_eq!(drawn.levels.len(), LEVELS);
-            assert_eq!(drawn.levels[0].width, PICTURE_PIXELS);
+            assert_eq!(drawn.levels.len(), detail::mip_levels(AT_ONCE));
+            assert_eq!(drawn.levels[0].width, detail::picture_pixels(AT_ONCE));
             let (corner_east, _) = piece.corner();
             let wet = corner_east + 128.0 <= 0.0;
             // west of the shore it is sea with a field and a picture of it; east of it there is none

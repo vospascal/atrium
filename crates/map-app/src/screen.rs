@@ -22,6 +22,7 @@ use crate::palette;
 use crate::passes::{self, Passes};
 use crate::requests::MapSource;
 use crate::rim::Side;
+use crate::scale_bar::{self, Bar, Step};
 use crate::scene::{self, Draw, FlatHex, LivingWater, ShownChunk};
 use crate::shelter::Sheltered;
 use crate::shown_page::ShownPage;
@@ -74,7 +75,11 @@ impl Default for Opening {
 /// Where a point of the window is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Region {
-    Palette { logical_y: f64 },
+    Palette {
+        logical_y: f64,
+    },
+    /// A button of the scale in the bottom right corner (`scale_bar.rs`).
+    Zoom(Step),
     Map,
 }
 
@@ -100,6 +105,9 @@ pub struct Screen {
     shown: ShownPage,
     detail: Detail,
     palette_size: Option<(f64, f64)>,
+    /// The scale's picture that is in the renderer: what it says, at which scale of the screen,
+    /// and its size in physical pixels.
+    scale_picture: Option<(String, f64, (f64, f64))>,
     /// The chunks that have water, each with the ground its moving water is on, if it has any.
     waters: BTreeMap<Piece, Option<MetreRect>>,
     /// Where the sea's waves get to under the wind, from the chunks that have arrived (`shelter.rs`).
@@ -117,8 +125,9 @@ pub struct Screen {
     /// Which passes over the finished frame are on, and the numbers of their look (`frame.look`).
     passes: Passes,
     frame_look: Arc<Look>,
-    /// Whether the palette's strip is at the left of the window (the bench has none).
-    palette_shown: bool,
+    /// Whether the palette's strip is at the left of the window and the scale in its bottom right
+    /// corner (the bench has neither).
+    controls_shown: bool,
 }
 
 impl Screen {
@@ -134,6 +143,7 @@ impl Screen {
             shown: ShownPage::default(),
             detail: Detail::default(),
             palette_size: None,
+            scale_picture: None,
             waters: BTreeMap::new(),
             sheltered: Sheltered::default(),
             living: true,
@@ -143,7 +153,7 @@ impl Screen {
             look: look::WATER.defaults(),
             passes: Passes::default(),
             frame_look: look::FRAME.defaults(),
-            palette_shown: true,
+            controls_shown: true,
         }
     }
 
@@ -247,13 +257,14 @@ impl Screen {
         }
     }
 
-    /// Takes the palette's strip away, so that the map has the whole window: the shader bench's.
-    pub fn without_palette(&mut self) {
-        self.palette_shown = false;
+    /// Takes the palette's strip and the scale away, so that the map has the whole window: the
+    /// shader bench's.
+    pub fn without_controls(&mut self) {
+        self.controls_shown = false;
     }
 
     fn palette_width(&self) -> f64 {
-        if self.palette_shown {
+        if self.controls_shown {
             (palette::WIDTH * self.scale_factor).round()
         } else {
             0.0
@@ -272,12 +283,91 @@ impl Screen {
 
     pub fn region_at(&self, x: f64, y: f64) -> Region {
         if x < self.palette_width() {
-            Region::Palette {
+            return Region::Palette {
                 logical_y: y / self.scale_factor,
-            }
-        } else {
-            Region::Map
+            };
         }
+        let step = self.scale_corner().and_then(|(left, top)| {
+            scale_bar::step_at(x / self.scale_factor - left, y / self.scale_factor - top)
+        });
+        step.map_or(Region::Map, Region::Zoom)
+    }
+
+    /// Where the scale's picture is, in logical pixels, if the scale is shown.
+    fn scale_corner(&self) -> Option<(f64, f64)> {
+        self.controls_shown.then(|| {
+            scale_bar::corner(
+                self.window_width / self.scale_factor,
+                self.window_height / self.scale_factor,
+            )
+        })
+    }
+
+    /// The scale's line at the camera's scale: the metres it stands for and its length in logical
+    /// pixels. Nothing before there is a camera.
+    pub fn scale_bar(&self) -> Option<Bar> {
+        self.camera
+            .as_ref()
+            .map(|camera| scale_bar::bar(camera.pixels_per_metre() / self.scale_factor))
+    }
+
+    /// What the scale's picture is to say and at which scale of the screen, if the one in the
+    /// renderer is not that (`scale_bar_svg::keep_current`).
+    pub fn scale_wanted(&self) -> Option<(String, f64)> {
+        let label = self.scale_corner().and(self.scale_bar())?.label();
+        let held = self
+            .scale_picture
+            .as_ref()
+            .is_some_and(|(said, scale, _)| *said == label && *scale == self.scale_factor);
+        (!held).then_some((label, self.scale_factor))
+    }
+
+    /// The scale's picture that says `label` at `scale_factor`, of this many pixels, is in the renderer.
+    pub fn scale_drawn(&mut self, label: String, scale_factor: f64, width: u32, height: u32) {
+        self.scale_picture = Some((label, scale_factor, (f64::from(width), f64::from(height))));
+    }
+
+    /// The scale as the frame draws it, in physical pixels.
+    fn scale_drawing(&self) -> Option<scene::ScaleBar> {
+        let (left, top) = self.scale_corner()?;
+        let bar = self.scale_bar()?;
+        let physical = |x: f64, y: f64| {
+            (
+                (x * self.scale_factor).round(),
+                (y * self.scale_factor).round(),
+            )
+        };
+        let (picture_left, picture_top) = physical(left, top);
+        Some(scene::ScaleBar {
+            picture: self
+                .scale_picture
+                .as_ref()
+                .map(|(_, _, (width, height))| PixelRect {
+                    left: picture_left,
+                    top: picture_top,
+                    width: *width,
+                    height: *height,
+                }),
+            strokes: bar
+                .strokes()
+                .into_iter()
+                .map(|[x, y, width, height]| {
+                    let (stroke_left, stroke_top) = physical(left + x, top + y);
+                    let (right, bottom) = physical(left + x + width, top + y + height);
+                    PixelRect {
+                        left: stroke_left,
+                        top: stroke_top,
+                        width: right - stroke_left,
+                        height: bottom - stroke_top,
+                    }
+                })
+                .collect(),
+        })
+    }
+
+    /// A step of the zoom, as a button of the scale makes it: about the point looked at.
+    pub fn zoom_stepped(&mut self, step: Step) {
+        self.zoomed(step.factor());
     }
 
     /// The ground at a point of the window, in metres east and north, which
@@ -607,6 +697,7 @@ impl Screen {
             spots,
             palette_size: self.palette_size,
             palette_width: self.palette_width(),
+            scale: self.scale_drawing(),
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
                 seconds: self.seconds,
@@ -657,6 +748,79 @@ mod tests {
 
     fn screen() -> Screen {
         Screen::new(1440.0, 900.0, 2.0)
+    }
+
+    #[test]
+    fn the_scales_buttons_are_in_the_bottom_right_corner_and_step_the_zoom_by_two() {
+        let mut screen = screen();
+        arrive(&mut screen, 1);
+        // logical 720 by 450: the picture's corner, and its buttons at its top right
+        let (left, top) = scale_bar::corner(720.0, 450.0);
+        let plus = (
+            (left + scale_bar::buttons_left() + 15.0) * 2.0,
+            (top + 15.0) * 2.0,
+        );
+        let minus = (plus.0, plus.1 + scale_bar::BUTTON * 2.0);
+        assert_eq!(screen.region_at(plus.0, plus.1), Region::Zoom(Step::In));
+        assert_eq!(screen.region_at(minus.0, minus.1), Region::Zoom(Step::Out));
+        // the panel with the number is the map's: a stroke may begin on it
+        assert_eq!(
+            screen.region_at(plus.0, (top + scale_bar::PANEL_TOP + 10.0) * 2.0),
+            Region::Map
+        );
+        let before = screen.scale_bar().expect("a camera");
+        screen.zoom_stepped(Step::In);
+        screen.zoom_stepped(Step::In);
+        let nearer = screen.scale_bar().expect("a camera");
+        assert!(nearer.metres < before.metres);
+        // the line is what the camera's scale makes of its metres, in logical pixels
+        let camera = screen.camera.expect("a camera");
+        assert!((nearer.pixels - nearer.metres * camera.pixels_per_metre() / 2.0).abs() < 1e-9);
+        screen.zoom_stepped(Step::Out);
+        screen.zoom_stepped(Step::Out);
+        let back = screen.scale_bar().expect("a camera");
+        assert!((back.pixels - before.pixels).abs() < 1e-6 && back.metres == before.metres);
+    }
+
+    #[test]
+    fn the_scales_picture_is_asked_for_when_its_number_changes_and_the_bench_has_none() {
+        let mut screen = screen();
+        assert_eq!(screen.scale_wanted(), None, "no camera yet");
+        arrive(&mut screen, 1);
+        let (label, scale_factor) = screen.scale_wanted().expect("the first picture");
+        assert_eq!(scale_factor, 2.0);
+        assert_eq!(screen.scale_drawing().expect("shown").picture, None);
+        screen.scale_drawn(label.clone(), scale_factor, 272, 204);
+        assert_eq!(screen.scale_wanted(), None);
+        let drawing = screen.scale_drawing().expect("shown");
+        let picture = drawing.picture.expect("drawn");
+        // in the corner, 14 logical pixels from the window's edges
+        assert_eq!(picture.left + picture.width + 28.0, 1440.0);
+        assert_eq!(picture.top + picture.height + 28.0, 900.0);
+        assert_eq!(drawing.strokes.len(), 3);
+        assert!(drawing.strokes.iter().all(|stroke| {
+            stroke.left >= picture.left
+                && stroke.left + stroke.width <= picture.left + picture.width
+                && stroke.top >= picture.top
+                && stroke.top + stroke.height <= picture.top + picture.height
+        }));
+        // a wheel's step that keeps the number asks for nothing; enough of them change it
+        screen.zoom_stepped(Step::In);
+        screen.zoom_stepped(Step::In);
+        screen.zoom_stepped(Step::In);
+        let (nearer, _) = screen.scale_wanted().expect("another number");
+        assert_ne!(nearer, label);
+        // another scale of the screen is another picture
+        screen.scale_drawn(nearer, 2.0, 272, 204);
+        screen.resized(720.0, 450.0, 1.0);
+        assert_eq!(screen.scale_wanted().map(|(_, scale)| scale), Some(1.0));
+
+        let mut bench = self::screen();
+        bench.without_controls();
+        arrive(&mut bench, 1);
+        assert_eq!(bench.scale_wanted(), None);
+        assert_eq!(bench.scale_drawing(), None);
+        assert_eq!(bench.region_at(1400.0, 700.0), Region::Map);
     }
 
     #[test]
@@ -813,23 +977,35 @@ mod tests {
     }
 
     #[test]
-    fn a_far_view_asks_for_no_detail_and_a_close_one_asks_once_it_has_rested() {
+    fn a_far_view_asks_at_once_for_what_is_quick_and_a_close_one_for_more_once_it_has_rested() {
         let mut screen = screen();
         arrive(&mut screen, 0);
         for piece in pieces() {
             screen.chunk_arrived(piece, &some_land());
         }
-        screen.poll_detail(Duration::from_secs(1));
+        let quick = |screen: &mut Screen, seconds: u64| {
+            if let Next::Ask(wants) = screen.poll_detail(Duration::from_secs(seconds)) {
+                for want in wants {
+                    assert!(want.level <= crate::detail::AT_ONCE, "{want:?}");
+                    screen.detail_arrived(0, want.piece, want.level);
+                }
+            }
+        };
+        // the whole page in view: nothing that waits for the camera to rest
+        quick(&mut screen, 1);
         assert_eq!(screen.poll_detail(Duration::from_secs(2)), Next::Nothing);
         screen.wheeled(40.0);
+        quick(&mut screen, 3);
         assert!(matches!(
             screen.poll_detail(Duration::from_secs(3)),
             Next::WakeAt(_)
         ));
-        assert!(matches!(
-            screen.poll_detail(Duration::from_secs(4)),
-            Next::Ask(_)
-        ));
+        let Next::Ask(sharper) = screen.poll_detail(Duration::from_secs(4)) else {
+            panic!("a close view that has rested asks for more");
+        };
+        assert!(sharper
+            .iter()
+            .any(|want| want.level > crate::detail::AT_ONCE));
     }
 
     #[test]

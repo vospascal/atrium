@@ -38,6 +38,19 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   pointer at the press stays under it, at any tilt and turn; above the horizon, where the ray meets no
   ground, the point looked at moves by the pointer's distance at its own scale.
 - The wheel zooms and so does a pinch, about the point looked at and not about the pointer.
+- **The scale is in the bottom right corner of the map** (`scale_bar.rs`, 2026-12-11): a line with the
+  metres of ground it stands for, and a `+` over a `-` that step the zoom, half or twice the ground across
+  for a click. The line is the longest round number of metres (1, 2 or 5 times a power of ten) that is no
+  longer than 120 logical pixels, so it reads 100 m with the 30x26 map whole in a 1440 wide window and 5 m
+  with 60 m across. It is the scale **at the point looked at, across the screen**: a tilted view has no one
+  scale, and the ground nearer than that point is larger than the line says. The same thing as a tool:
+  `view` takes `zoom: "in" | "out"` and its answer has `scale` (`says`, `metres`, `pixels`). The buttons
+  and the panel with the number are one picture, drawn again only when the number changes (a millisecond,
+  on the window's thread); the line is three rectangles of the frame. Both are drawn **over the finished
+  frame** (`Draw::Over`), after the depth of field and the occlusion: drawn with the rest, a close view
+  blurred the buttons, since the passes take everything in the map area for ground. The panel with the
+  number is the map's for a press (a stroke may begin on it); only the two buttons take a click. The bench
+  has no scale, as it has no palette. The `+` and `-` **keys** are still the wind's.
 - The left button also uses the tool. **A press that moves no more than 4 logical pixels is a click and
   applies the tool once, where the pointer is when the button comes up; past 4 it is a turn and applies
   nothing, and stays a turn if the pointer comes back.** The tool cannot be applied at the press, because
@@ -88,6 +101,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `session.rs`, `tool.rs`, `stroke.rs`, `history.rs` | what a gesture changes, the refresh bookkeeping, undo |
 | `detail.rs` | which chunks get a sharper picture and how sharp, the memory budget, what to ask for and what to drop |
 | `palette.rs`, `palette_svg.rs` | the rows and the SVG they are drawn from |
+| `scale_bar.rs`, `scale_bar_svg.rs` | the scale in the corner: the line's round length, where its buttons are, a step of the zoom; and its picture |
 | `command_line.rs`, `shortcut.rs`, `page_frame.rs` | argument parsing, key shortcuts, the frame of the whole drawing (`--seams` only) |
 | `renderer.rs`, `gpu.rs`, `offscreen.rs`, `app.rs`, `workers.rs`, `pipeline.rs`, `piece_draw.rs`, `parallel.rs`, `rasterise.rs`, `seams.rs` | carry it out |
 
@@ -104,7 +118,8 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   so nothing converts and `TileKind::colour` comes out as that colour. An sRGB target would brighten
   every flat hexagon against the blueprint beside it.
 - **A chunk is a `Piece`, one to one, and the generator says which ones changed.** The page is the
-  generator's 128 m squares fixed to the world, each drawn at a fixed 4 px/m (512 px); `chunks::ground`
+  generator's 128 m squares fixed to the world, each drawn at a fixed 1 px/m (128 px) for every chunk of
+  the map and sharper for the ones the camera is nearer to (`detail.rs`, below); `chunks::ground`
   is tested against `Piece::corner`. After an edit the map is laid out, cut into pieces
   (`Layout::pieces_timed_after`, with what the pipeline kept of the layout before, so the heights are
   sampled only where the edit reaches), and the fingerprint of every piece is compared with the fingerprint of the chunk
@@ -129,7 +144,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   A blur has nothing beyond the edge of the picture to blur with and a round shape just outside it leaks a
   row; the gutters of 30 chunks differ from the whole drawing by up to 109 of 255 within 6 px of the
   picture's edge (1 461 pixels) and by at most 17 of 255 further in (350 pixels over 4 of a million). The
-  inside 512 px, which is what is shown, is not affected. `seams.rs` counts the band apart (`EDGE_BAND`),
+  inside of the picture, which is what is shown, is not affected (measured when a chunk was 512 px). `seams.rs` counts the band apart (`EDGE_BAND`),
   so that a stroke along a cut edge would show up as a difference further in; none does. Pieces are not
   drawn with a margin beyond the gutter: a margin of 16 to 128 px more made no difference in the earlier
   design either.
@@ -182,12 +197,16 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   of a tile across, and not drawn for raise, lower, level and erase, which work on tiles.
 - **Detail is one picture per chunk at the sharpest level the view needs** (`detail.rs`), and it replaced the
   close picture, a screen-aligned overlay that could only exist for the top view (it was a picture of the
-  screen; a tilted screen has no one scale). Base is the 512 px chunk; the detail levels are 1024, 2048 and
-  4096 px for the same 128 m (8, 16 and 32 px/m), with the same 4 m gutter in proportion (a level/32 px
-  gutter, with mips down to a 1 px one: 6, 7 and 8 levels). The level is chosen from the scale at the
-  nearest ground of the chunk (the camera's own `nearest_depth`), with a tolerance of 1.2 so that a view that
-  is a hair over 4 px/m does not ask for 1024. At rest (250 ms without a move) it asks for the missing ones,
-  nearest first, on all cores on a thread of its own (so an edit never waits for a 4096 picture), and keeps
+  screen; a tilted screen has no one scale). Base is the 128 px chunk, 1 px/m, which every chunk of the map
+  holds; the detail levels are 256, 512, 1024, 2048 and 4096 px for the same 128 m (2 to 32 px/m), with the
+  same 4 m gutter in proportion (a level/32 px gutter, with mips down to a 1 px one: 4 to 8 levels). The level
+  is chosen from the scale at the nearest ground of the chunk (the camera's own `nearest_depth`), with a
+  tolerance of 1.2 so that a view that is a hair over 4 px/m does not ask for 1024: how sharp a chunk is held
+  follows how far the camera is from it. The levels up to 512 (`detail::AT_ONCE`) are asked for at once, also
+  while the camera moves: one is drawn in a few milliseconds, and without them a camera that pans would show
+  a chunk at 1 px/m. For the sharper ones it waits for a rest (250 ms without a move). It asks for all that
+  are missing, nearest first, on all cores on a thread of its own (so an edit never waits for a 4096
+  picture), and keeps
   each by (fingerprint, level). The budget is **1 GiB of GPU memory, mips included** (a 4096 picture is
   101 MB, a 2048 25 MB, a 1024 6 MB); past it the pictures longest unwanted go first, and a request is cut to
   what fits. An edit's fingerprint changes drop the pictures of the chunks it changes, and asks in flight for
@@ -364,8 +383,8 @@ How it is made, in the order the data goes:
 
 - **Where it paints** (`water_picture.rs`): per chunk, `Water::svg()` and `over_svg()` are drawn by resvg with
   the same transform as the chunk's picture; the weight is the first times (255 - the second's alpha)/255.
-  It is a picture of its own at **half the pixels a metre** of the picture it goes with (256 px for the 512
-  chunk, 512/1024/2048 for the details), so it costs a quarter of the memory (`detail::cost`). The shore
+  It is a picture of its own at **half the pixels a metre** of the picture it goes with (64 px for the 128
+  chunk, 128 to 2048 for the details), so it costs a quarter of the memory (`detail::cost`). The shore
   line is the drawing's own, crisp; the weight under it is softer by 1 to 3 px, which reads as a wet edge.
 - **What the water is** (`water_field.rs`): a 161x161 `Rgba16Float` texture a chunk, one sample a metre: the
   chunk's own 129x129 and a margin of 16 m of its neighbours' water round it (`MARGIN_METRES`), so that what
@@ -1132,7 +1151,7 @@ then compares every chunk with its piece drawn again: 0 of 255 in 0 pixels, ever
 "Drawn and read back" is the whole of one frame including the copy to the CPU; the second figure is the same
 frame again, which is the cost of a frame in the window without the copy of the first (the first
 includes shader compilation and the first look at the pictures). Whole-resolution meshes cost about 0.4 MB a
-chunk (129x129 vertices) and are held next to the 1 MB of each chunk's 512x512 picture; the
+chunk (129x129 vertices) and were held next to the 1 MB of each chunk's 512x512 picture of that time; the
 frame costs at most 1.5 ms more than flat in these measurements. The edit is unchanged: it is the generator's.
 
 ### With the trees (release, 2026-12-10)
@@ -1222,6 +1241,105 @@ resvg is optimised and the crate's own loops are not; the picture is drawn on a 
 4096 is 0.5 s of one thread when nothing else is going on in the window.
 
 - One edit including the share code: under 1 ms.
+
+### What the app holds in memory (2026-12-11)
+
+**Since the same day a chunk holds a picture by its distance** (`chunks.rs`, `detail.rs`): 128 px for every
+chunk and a sharper one where the camera needs it, where every chunk held 512 px. Seed 1 at 70x70, a picture
+of 1440 by 900, before and after:
+
+| | before | after |
+|---|---|---|
+| the whole map in view: the system has | 2850 MB | 1774 MB |
+| of it graphics | 1324 | 736 |
+| of it the program's own | 786 | 301 |
+| the chunks' pictures, counted | 426 | 26 |
+| the water's fields and pictures, counted | 115 | 44 |
+| drawing the 270 chunks, thread time | 8.4 s | 1.4 s |
+| 600 m across, tilted: the system has | 2259 MB | 1273 MB (48 sharper pictures, 36 MB, in 78 ms) |
+| 150 m across, tilted: the system has | 2526 MB | 1476 MB (the same 8 sharper pictures in both) |
+
+The frames are the same: to the bit at 150 m across and wherever the old picture was drawn at its own
+scale, and 49 to 53 dB (a level of 255 in places) where the whole map is in view, where a picture drawn at
+1 px/m stands in for one drawn at 4 and made smaller. The wall time of a first load is as it was (1.8 s):
+the pictures are no longer what it waits for, and what it is was not looked for. The measurements below
+this paragraph are of before.
+
+Known and left: a chunk the camera comes to for the first time is at 1 px/m until its picture arrives (some
+6 ms of a thread for one of 512, 78 ms for the 48 of a view), and so is a chunk an edit changed; not seen in
+the window yet, which is Pascal's to judge. The sharper pictures a camera has passed stay held up to the
+budget (1 GiB), by design. The sizes are not yet powers of two with their gutters (below).
+
+`--timings` says it, for a picture and for the window: `memory held, MB:` names every holder the app made
+itself and knows the size of, the largest first (`held.rs`, `Renderer::held`, `Pipeline::held`), and beside
+it what the system has for the program, with its largest kinds (the `footprint` tool of a Mac; nothing where
+there is none). What the two differ by is what the system charges over what was asked for (see below), the
+driver's own, and what a load passed through. A picture
+says the system's after thirty frames, when the uploads are over; the window says it after every refresh,
+from a thread, so that the window does not wait for the tool.
+
+Seed 1, a picture of 800 by 600:
+
+| | one tile | 30x26 | 70x70 | the window at 70x70 |
+|---|---|---|---|---|
+| chunks | 1 | 56 | 270 | 270 |
+| the chunks' pictures (five levels) | 6 | 88 | 426 | 426 |
+| the water's fields and pictures | | 29 | 115 | 115 |
+| the meshes | 2 | 24 | 114 | 114 |
+| the trees | | 11 | 92 | 92 |
+| the frame's samples and the passes' pictures | 21 | 21 | 21 | 195 |
+| **the renderer holds, in all** | 55 | 174 | 773 | 948 |
+| the system: graphics | 384 | 547 | 1287 | 1453 |
+| the system: owned, not mapped, not graphics | 3 | 108 | 409 | 1357 |
+| the generator's pieces, and kept for the next layout | 0 | 33 | 160 | 130 |
+| the pictures a picture keeps to compare | 5 | 66 | 320 | |
+| the system: the program's own (malloc) | 40 | 225 | 770 | 620 |
+| **the system has, in all** | 448 | 900 | 2494 | 3532 |
+
+(One tile also has 25 MB of sharper pictures. The window was read once, after its first refresh and before
+the sharper pictures near the camera, which may take a gigabyte more: `detail::BUDGET_BYTES`.)
+
+What it says:
+
+- **A chunk costs 6 MB, a third of a megabyte a tile.** From 56 to 270 chunks the system's graphics grow 3.5 MB a
+  chunk, where the renderer counts 2.8 (1.6 of it the chunk's picture); what is owned and not mapped grows
+  1.4 MB a chunk and the program's own 2.5 (1.2 of it the pictures a picture keeps to compare, which the
+  window does not keep). A map of a hundred thousand tiles (4736 chunks) would want 28 GB: every chunk is held
+  whatever the camera sees.
+- **The system charges a texture for more than its pixels when its side is not a power of two.** Measured
+  with 100 to 400 textures of one size on a device with nothing else made, in MB each:
+
+  | five levels of four bytes a pixel | 512 | 513, 544, 576 | 592 to 640 | 768 | 1024 | 1056 |
+  |---|---|---|---|---|---|---|
+  | counted | 1.33 | 1.34 to 1.69 | 1.78 to 2.08 | 3.0 | 5.3 | 5.7 |
+  | the system has | 1.36 | 2.0 | 2.26 | 3.1 | 5.4 | 6.7 |
+
+  One level of eight bytes a pixel: 128 costs 0.14, 130 to 160 cost 0.25, 192 costs 0.30. So a chunk's picture
+  (544: 512 and a gutter of 16 on each side) costs 2.0 MB where 1.5 is counted, half as much again as one of
+  512 would; a sharper picture with its gutter likewise (1056 costs a quarter more than 1024); the water's
+  field (161) costs 0.25 to 0.30 where 0.2 is counted. Leaving one kind out of a load at 70x70 says the same:
+  the graphics fall by 550 MB without the chunks' pictures (426 counted), by 192 without the water (115
+  counted), by 117 without the meshes (114) and by 87 without the trees (92). A buffer costs what it holds; a
+  texture that is not a power of two does not.
+- **258 MB of graphics is the driver's own, whatever the map.** 129 MB is there after the first submit on a
+  device with nothing made, and 129 more after the first render pass, with nothing drawn in it. With those,
+  the textures as the system charges them and the frame, 1246 of the 1287 MB of graphics at 70x70 is
+  accounted for.
+- **The frame costs about 100 bytes a pixel** (the first frame with nothing drawn adds 210, 255 and 399 MB at
+  400x300, 800x600 and 1600x1200), where its samples and the passes' pictures count 44 and a picture's own
+  target and what it is read back into 8 more. The rest was not looked for: it is 24 MB at 800x600.
+- **What is "owned, not mapped" is the copies the uploads pass through, and the system takes it back.** While
+  a load is written they are mapped (459 MB of `IOAccelerator (graphics)` after a picture's first frame);
+  when the app is done with them the driver keeps them (408 MB "owned, not mapped" thirty frames on). In the
+  window at 70x70 it was 1328 MB after 8 s, 1014 with 318 marked as the system's to take after 18 s, and all
+  1426 marked so after 53 s, when the footprint had gone from 3.5 to 2.4 GB. So it is the most a load has,
+  not what the app holds. Submitting after every chunk, or waiting for the GPU after every chunk, leaves it
+  the same. While living water is in sight the window adds about three such pieces of 128 kB a frame;
+  writing the frame's own vertices only when they changed did not change that, so it was not kept.
+
+Open: in two of three runs the window's process went to 100 % of a core some ten seconds after opening and
+its numbers stopped moving; the runs were on a screen nobody could see, so whether that is a window that is
+not shown being drawn without waiting for the display was not checked.
 
 ## Debug views of the water: what the shader is given (2026-12-10)
 

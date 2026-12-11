@@ -15,6 +15,7 @@ use crate::image::Image;
 use crate::palette::Choice;
 use crate::passes::DepthOfField;
 use crate::requests::MapSource;
+use crate::scale_bar::{Bar, Step};
 use crate::wind::Wind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -136,6 +137,11 @@ pub trait World {
     fn camera(&mut self) -> Option<CameraView>;
     /// Moves the camera; in a window, the person's own view moves.
     fn set_camera(&mut self, view: CameraView) -> Result<(), String>;
+    /// A step of the zoom, as the + and the - of the scale make it.
+    fn zoom(&mut self, step: Step) -> Result<(), String>;
+    /// The scale's line as the screen shows it: the metres it stands for and its length in logical
+    /// pixels. Nothing before the map is laid out.
+    fn scale(&mut self) -> Option<Bar>;
     fn state(&self) -> WorldState;
     fn change_state(&mut self, change: &StateChange) -> Result<(), String>;
     /// The ground under a pixel of the current view.

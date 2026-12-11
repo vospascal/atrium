@@ -33,7 +33,7 @@ pub fn read(pieces: &Pieces, piece: Piece) -> Result<(Tree, Duration), String> {
 }
 
 /// The picture of a chunk from its piece's tree: the chunk's ground and the
-/// gutter of the neighbours' ground round it, at four pixels to the metre. The
+/// gutter of the neighbours' ground round it, at one pixel to the metre. The
 /// piece draws 6 m beyond its square and the gutter is 4 m, so the gutter has
 /// ground in it and not the edge of the drawing.
 pub fn chunk_picture(tree: &Tree, piece: Piece) -> Result<Image, String> {

@@ -396,6 +396,28 @@ mod tools {
     }
 
     #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn view_steps_the_zoom_as_the_scales_buttons_do_and_says_the_scale() {
+        let (mut context, _) = laid_out_context("zoom");
+        let before = ask(&mut context, Tool::View, json!({"metres": 400, "tilt": 0}));
+        // 420 pixels of map area over 400 m: 120 pixels are 114 m, so the line says 100 m
+        assert_eq!(before["scale"]["says"], "100 m");
+        assert_eq!(before["scale"]["metres"].as_f64(), Some(100.0));
+        assert_eq!(before["scale"]["pixels"].as_f64(), Some(105.0));
+        let nearer = ask(&mut context, Tool::View, json!({"zoom": "in"}));
+        assert_eq!(nearer["camera"]["metres"].as_f64(), Some(200.0));
+        assert_eq!(nearer["scale"]["says"], "50 m");
+        assert_eq!(nearer["camera"]["east"], before["camera"]["east"]);
+        let back = ask(&mut context, Tool::View, json!({"zoom": "out"}));
+        assert_eq!(back["camera"], before["camera"]);
+        assert_eq!(back["scale"], before["scale"]);
+        assert!(
+            context.call(Tool::View, json!({"zoom": "closer"})).is_err(),
+            "in or out"
+        );
+    }
+
+    #[test]
     fn world_sets_the_wind_the_clock_and_the_water() {
         let (mut context, _) = context("world");
         let answer = ask(

@@ -192,6 +192,15 @@ impl PassGpu {
         })
     }
 
+    /// What the textures of the frame's size hold, in bytes: two of colour and one of depth, four
+    /// bytes a pixel each, and the occlusion's, one byte for each of a quarter of the pixels.
+    pub fn bytes(&self) -> u64 {
+        self.textures.as_ref().map_or(0, |held| {
+            let pixels = u64::from(held.size.0) * u64::from(held.size.1);
+            pixels * 12 + pixels / 4
+        })
+    }
+
     /// The texture the frame's colour is resolved into for a pass to read, made (or made again) for `size`.
     pub fn scene(&mut self, device: &wgpu::Device, size: (u32, u32)) -> &wgpu::TextureView {
         if self.textures.as_ref().is_none_or(|held| held.size != size) {

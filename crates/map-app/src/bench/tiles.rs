@@ -1,9 +1,15 @@
 //! A scene of a few real tiles: the map text of the scenario run through the generator and the
-//! app's own pipeline (`pipeline::Pipeline`), which is what `--picture` does with a map.
+//! app's own pipeline (`pipeline::Pipeline`), which is what `--picture` does with a map. The
+//! scene is seen from near, so each chunk's picture is the one a camera is given at once
+//! (`detail::AT_ONCE`, four pixels to the metre), not the one every chunk of a map has.
+
+use std::sync::atomic::AtomicBool;
 
 use atrium_tiles::TileMap;
 
 use crate::bench::staged::Staged;
+use crate::detail::{Want, AT_ONCE};
+use crate::piece_draw::draw_details;
 use crate::pipeline::Pipeline;
 
 pub fn staged(map_text: &str, seed: u64) -> Result<Staged, String> {
@@ -20,6 +26,35 @@ pub fn staged(map_text: &str, seed: u64) -> Result<Staged, String> {
     )?;
     let (extent, pieces) = laid.ok_or("the pipeline laid nothing out")?;
     chunks.sort_by_key(|(piece, _)| *piece);
+    let wants: Vec<Want> = chunks
+        .iter()
+        .map(|(piece, _)| Want {
+            piece: *piece,
+            level: AT_ONCE,
+            depth: 0.0,
+        })
+        .collect();
+    let mut failure = None;
+    draw_details(
+        pipeline.pieces().ok_or("the pipeline kept no pieces")?,
+        &wants,
+        threads,
+        &AtomicBool::new(false),
+        |want, sharper| match sharper {
+            Ok(sharper) => {
+                if let Ok(at) = chunks.binary_search_by_key(&want.piece, |(piece, _)| *piece) {
+                    chunks[at].1.levels = sharper.levels;
+                    chunks[at].1.water = sharper.water;
+                }
+            }
+            Err(why) => {
+                failure.get_or_insert(why);
+            }
+        },
+    );
+    if let Some(why) = failure {
+        return Err(why);
+    }
     Ok(Staged {
         extent,
         pieces,

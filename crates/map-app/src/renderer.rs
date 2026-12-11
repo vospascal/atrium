@@ -33,7 +33,7 @@ pub const PICTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// a nearer point is the greater (see `shader.wgsl`).
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-const SLOTS: [Slot; 2] = [Slot::SinglePiece, Slot::Palette];
+const SLOTS: [Slot; 3] = [Slot::SinglePiece, Slot::Palette, Slot::Scale];
 
 /// A vertex in window pixels, as the CPU has made its clip position.
 #[repr(C)]
@@ -100,6 +100,8 @@ struct GpuImage {
     bind_group: wgpu::BindGroup,
     /// Kept so the bind group's view stays valid.
     _texture: wgpu::Texture,
+    /// The picture and its levels, in bytes.
+    bytes: u64,
 }
 
 /// The view uniform's `water` words: the time in seconds and the number of the debug view (`water.wgsl`).
@@ -134,6 +136,8 @@ enum Run {
     Flat {
         vertices: Range<u32>,
     },
+    /// The runs after this one are drawn over the finished frame.
+    Over,
     /// A chunk's ground; `living` when the water is to be painted over it where the chunk has any.
     Mesh {
         surface: Surface,
@@ -168,6 +172,9 @@ pub struct Renderer {
     /// Pictures in window pixels: the palette, and the page in one piece.
     screen_picture_pipeline: wgpu::RenderPipeline,
     screen_flat_pipeline: wgpu::RenderPipeline,
+    /// The same two for what is drawn over the finished frame (`Draw::Over`).
+    over_picture_pipeline: wgpu::RenderPipeline,
+    over_flat_pipeline: wgpu::RenderPipeline,
     /// The chunks' meshes with their pictures.
     ground_pipeline: wgpu::RenderPipeline,
     /// The same with the water of the chunk painted over the picture (`water.wgsl`).
@@ -201,7 +208,7 @@ pub struct Renderer {
     shelter_texture: wgpu::Texture,
     shelter: Option<Arc<Shelter>>,
     view_group: wgpu::BindGroup,
-    images: [Option<GpuImage>; 2],
+    images: [Option<GpuImage>; 3],
     chunks: HashMap<Piece, GpuImage>,
     /// The chunks' own sharper pictures (`detail.rs`).
     details: HashMap<Piece, GpuImage>,
@@ -238,6 +245,8 @@ enum Depth {
     Solid,
     /// Is hidden by what is nearer and hides nothing.
     Overlay,
+    /// There is none: drawn over the finished frame, which has one sample and no depth.
+    Absent,
 }
 
 /// What a render pipeline of the map is made of, apart from the shader's module and the
@@ -261,10 +270,23 @@ fn build_pipeline(
     target_format: wgpu::TextureFormat,
     spec: &Spec,
 ) -> wgpu::RenderPipeline {
-    let (write, compare) = match spec.depth {
-        Depth::Ignored => (false, wgpu::CompareFunction::Always),
-        Depth::Solid => (true, wgpu::CompareFunction::Greater),
-        Depth::Overlay => (false, wgpu::CompareFunction::Greater),
+    let depth_stencil = |write: bool, compare: wgpu::CompareFunction| {
+        Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(compare),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        })
+    };
+    let (depth_stencil, samples) = match spec.depth {
+        Depth::Ignored => (depth_stencil(false, wgpu::CompareFunction::Always), SAMPLES),
+        Depth::Solid => (depth_stencil(true, wgpu::CompareFunction::Greater), SAMPLES),
+        Depth::Overlay => (
+            depth_stencil(false, wgpu::CompareFunction::Greater),
+            SAMPLES,
+        ),
+        Depth::Absent => (None, 1),
     };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(spec.label),
@@ -279,15 +301,9 @@ fn build_pipeline(
             cull_mode: spec.cull_mode,
             ..wgpu::PrimitiveState::default()
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(write),
-            depth_compare: Some(compare),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        depth_stencil,
         multisample: wgpu::MultisampleState {
-            count: SAMPLES,
+            count: samples,
             alpha_to_coverage_enabled: spec.alpha_to_coverage,
             ..wgpu::MultisampleState::default()
         },
@@ -535,6 +551,30 @@ impl Renderer {
             false,
             None,
         );
+        let over_picture_pipeline = pipeline(
+            "pictures over the frame",
+            &screen_picture_layout,
+            "vertex_screen",
+            &[Some(screen_vertices.clone())],
+            "picture_main",
+            premultiplied,
+            wgpu::ColorWrites::ALL,
+            Depth::Absent,
+            false,
+            None,
+        );
+        let over_flat_pipeline = pipeline(
+            "flat fills over the frame",
+            &screen_flat_layout,
+            "vertex_screen",
+            &[Some(screen_vertices.clone())],
+            "flat_main",
+            premultiplied,
+            wgpu::ColorWrites::ALL,
+            Depth::Absent,
+            false,
+            None,
+        );
         // the ground replaces what it covers, as much of each sample as the picture's alpha
         // says, and leaves the target's own alpha (1) alone
         let ground_pipeline = pipeline(
@@ -732,6 +772,8 @@ impl Renderer {
         Renderer {
             screen_picture_pipeline,
             screen_flat_pipeline,
+            over_picture_pipeline,
+            over_flat_pipeline,
             ground_pipeline,
             ground_water_pipeline,
             ground_water_layout,
@@ -756,7 +798,7 @@ impl Renderer {
             shelter_texture,
             shelter: None,
             view_group,
-            images: [None, None],
+            images: [None, None, None],
             chunks: HashMap::new(),
             details: HashMap::new(),
             grounds: HashMap::new(),
@@ -1100,7 +1142,47 @@ impl Renderer {
         GpuImage {
             bind_group,
             _texture: texture,
+            bytes: levels.iter().map(|image| image.pixels.len() as u64).sum(),
         }
+    }
+
+    /// What the renderer holds of the GPU's memory, by holder, in bytes: what it made itself and
+    /// knows the size of. Not in it: the copies the uploads pass through, the pipelines, and what
+    /// the driver keeps for itself.
+    pub fn held(&self) -> Vec<(&'static str, u64)> {
+        let pictures = |images: &HashMap<Piece, GpuImage>| -> u64 {
+            images.values().map(|image| image.bytes).sum()
+        };
+        let (water, water_detail) = self.water_bytes();
+        // four bytes of colour and four of depth a sample
+        let frame = self.samples.as_ref().map_or(0, |samples| {
+            u64::from(samples.width) * u64::from(samples.height) * u64::from(SAMPLES) * 8
+        });
+        vec![
+            ("the chunks' pictures", pictures(&self.chunks)),
+            ("their sharper pictures", pictures(&self.details)),
+            ("the meshes", self.ground_bytes()),
+            ("the trees", self.tree_bytes().0),
+            ("the water's fields and pictures", water),
+            ("the water's sharper pictures", water_detail),
+            (
+                "the palette, the scale and the paper",
+                self.images.iter().flatten().map(|image| image.bytes).sum(),
+            ),
+            ("the frame's samples", frame),
+            (
+                "the passes' pictures of the frame",
+                self.passes.as_ref().map_or(0, PassGpu::bytes),
+            ),
+            (
+                "the frame's own vertices",
+                [&self.screen_buffer, &self.world_buffer]
+                    .into_iter()
+                    .flatten()
+                    .map(|(_, size)| *size)
+                    .sum(),
+            ),
+        ]
     }
 
     /// A texture of a picture and its smaller levels.
@@ -1328,6 +1410,8 @@ impl Renderer {
             });
             for run in &runs {
                 match run {
+                    // the rest is drawn when the frame is finished
+                    Run::Over => break,
                     Run::Picture { slot, vertices } => {
                         if let (Some(image), Some((buffer, _))) =
                             (&self.images[slot_index(*slot)], &self.screen_buffer)
@@ -1439,6 +1523,41 @@ impl Renderer {
                 plan,
             );
         }
+        if let Some(first) = runs.iter().position(|run| matches!(run, Run::Over)) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("over the frame"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..wgpu::RenderPassDescriptor::default()
+            });
+            if let Some((buffer, _)) = &self.screen_buffer {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                for run in &runs[first + 1..] {
+                    match run {
+                        Run::Picture { slot, vertices } => {
+                            if let Some(image) = &self.images[slot_index(*slot)] {
+                                pass.set_pipeline(&self.over_picture_pipeline);
+                                pass.set_bind_group(0, &image.bind_group, &[]);
+                                pass.draw(vertices.clone(), 0..1);
+                            }
+                        }
+                        Run::Flat { vertices } => {
+                            pass.set_pipeline(&self.over_flat_pipeline);
+                            pass.draw(vertices.clone(), 0..1);
+                        }
+                        // only what is in window pixels is drawn over the frame
+                        _ => {}
+                    }
+                }
+            }
+        }
         self.gpu.queue.submit([encoder.finish()]);
     }
 
@@ -1519,6 +1638,7 @@ impl Renderer {
                     });
                 }
                 Draw::Passes(_) => {}
+                Draw::Over => runs.push(Run::Over),
                 Draw::Water { seconds, debug, .. } => {
                     living = true;
                     if let Some(view) = &mut view {

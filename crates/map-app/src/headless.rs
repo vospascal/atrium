@@ -18,9 +18,10 @@ use crate::control::world::{
     EditOutcome, PointerInfo, Shot, ShotRequest, StateChange, TimeState, WindState, World,
     WorldState,
 };
-use crate::detail::{Next, REST};
+use crate::detail::{Next, Want, REST};
 use crate::extent;
 use crate::gpu::Gpu;
+use crate::held;
 use crate::image::Image;
 use crate::map_file;
 use crate::offscreen;
@@ -31,6 +32,8 @@ use crate::pipeline::{Drawn, Pipeline};
 use crate::rasterise;
 use crate::renderer::{Renderer, PICTURE_FORMAT};
 use crate::requests::MapSource;
+use crate::scale_bar::{Bar, Step};
+use crate::scale_bar_svg;
 use crate::scene::Slot;
 use crate::screen::{Opening, Screen};
 use crate::seams::{Details, Pictures};
@@ -182,6 +185,9 @@ impl Headless {
             }
             self.palette = Some(wanted);
         }
+        if let Some(renderer) = self.renderer.as_mut() {
+            scale_bar_svg::keep_current(&mut self.screen, renderer)?;
+        }
         self.screen.set_seconds(self.clock.seconds(0.0) as f32);
         let flat_hexes = self.session.flat_hexes();
         let spot_hexes = self.session.spot_hexes(None);
@@ -247,6 +253,20 @@ impl World for Headless {
         } else {
             Err("the map is not laid out yet".into())
         }
+    }
+
+    fn zoom(&mut self, step: Step) -> Result<(), String> {
+        self.lay_out();
+        if self.screen.scale_bar().is_none() {
+            return Err("the map is not laid out yet".into());
+        }
+        self.screen.zoom_stepped(step);
+        Ok(())
+    }
+
+    fn scale(&mut self) -> Option<Bar> {
+        self.lay_out();
+        self.screen.scale_bar()
     }
 
     fn state(&self) -> WorldState {
@@ -476,6 +496,17 @@ pub fn refresh(
             trees::triangles_per_tree(),
             trees::shadow_triangle_count(),
         );
+        let mut held = renderer.held();
+        held.extend(state.pipeline.held());
+        held.push((
+            "the pictures kept to compare",
+            state
+                .pictures
+                .values()
+                .map(|picture| picture.pixels.len() as u64)
+                .sum(),
+        ));
+        eprintln!("memory held, MB: {}", held::holders(&held));
     }
     if allow_patch && compare {
         compare_with_fresh_pieces(&state.pipeline, &state.pictures, drawn)?;
@@ -516,11 +547,19 @@ pub fn settle_detail(state: &mut Headless, timings: bool) -> Result<(), String> 
         .renderer
         .as_mut()
         .ok_or("the renderer is made before anything is drawn")?;
-    // the camera has been as it is for as long as the app waits before it asks
-    state.screen.poll_detail(Duration::ZERO);
-    let Next::Ask(wanted) = state.screen.poll_detail(REST) else {
+    // what the window asks for at once and what it asks for when the camera has rested, each
+    // chunk at the sharper of the two
+    let mut sharpest: BTreeMap<Piece, Want> = BTreeMap::new();
+    for now in [Duration::ZERO, REST] {
+        if let Next::Ask(wants) = state.screen.poll_detail(now) {
+            sharpest.extend(wants.into_iter().map(|want| (want.piece, want)));
+        }
+    }
+    if sharpest.is_empty() {
         return Ok(());
-    };
+    }
+    let mut wanted: Vec<Want> = sharpest.into_values().collect();
+    wanted.sort_by(|a, b| a.depth.total_cmp(&b.depth).then(a.piece.cmp(&b.piece)));
     let (Some(revision), Some(pieces)) = (state.screen.revision(), state.pipeline.pieces()) else {
         return Ok(());
     };

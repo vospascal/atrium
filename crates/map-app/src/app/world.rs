@@ -16,6 +16,7 @@ use crate::control::world::{
 use crate::offscreen;
 use crate::palette::Choice;
 use crate::requests::MapSource;
+use crate::scale_bar::{Bar, Step};
 use crate::screen::Region;
 
 impl World for App {
@@ -74,6 +75,18 @@ impl World for App {
         } else {
             Err("the map is not laid out yet".into())
         }
+    }
+
+    fn zoom(&mut self, step: Step) -> Result<(), String> {
+        if self.screen.scale_bar().is_none() {
+            return Err("the map is not laid out yet".into());
+        }
+        self.screen.zoom_stepped(step);
+        Ok(())
+    }
+
+    fn scale(&mut self) -> Option<Bar> {
+        self.screen.scale_bar()
     }
 
     fn state(&self) -> WorldState {
@@ -140,7 +153,7 @@ impl World for App {
     fn pixel_to_ground(&mut self, x: f64, y: f64) -> Option<(f64, f64)> {
         match self.screen.region_at(x, y) {
             Region::Map => self.screen.metres_at(x, y),
-            Region::Palette { .. } => None,
+            Region::Palette { .. } | Region::Zoom(_) => None,
         }
     }
 

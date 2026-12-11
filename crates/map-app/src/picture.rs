@@ -118,6 +118,9 @@ pub fn run(
         .as_mut()
         .ok_or("the renderer is made first")?
         .set_image(Slot::Palette, &[palette]);
+    if let Some(renderer) = state.renderer.as_mut() {
+        crate::scale_bar_svg::keep_current(&mut state.screen, renderer)?;
+    }
 
     let started = Instant::now();
     let flat_hexes = state.session.flat_hexes();
@@ -144,6 +147,13 @@ pub fn run(
     )?;
     if timings {
         eprintln!("frame, drawn and read back: {:?}", started.elapsed());
+        // the uploads are done by now, and the frame has its own targets
+        if let Some(renderer) = &state.renderer {
+            eprintln!(
+                "  the renderer holds, MB: {}",
+                crate::held::holders(&renderer.held())
+            );
+        }
         // the first frame has the GPU's pipelines to set up; the next ones are what each frame of the window costs
         // (drawn, finished on the GPU and read back: the read back is the same whatever is on)
         let mut each = Vec::new();
@@ -166,6 +176,10 @@ pub fn run(
             each[each.len() / 2],
             each[0]
         );
+        // by now the system has taken back what of the uploads it takes back
+        if let Some(system) = crate::held::of_the_system() {
+            eprintln!("  after those the system has for the program: {system}");
+        }
     }
     if request.seams {
         // the detail is compared with the whole drawing, so it is drawn only now: the frame above

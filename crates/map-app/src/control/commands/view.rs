@@ -1,4 +1,4 @@
-//! `view`: the camera, read or set.
+//! `view`: the camera, read or set, and the scale the screen shows of it.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use super::{read, rounded, ToolError};
 use crate::camera::{CameraView, MOST_TILT_DEGREES};
 use crate::control::world::World;
+use crate::scale_bar::Step;
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -15,9 +16,12 @@ pub(super) struct Arguments {
     metres: Option<f64>,
     tilt: Option<f64>,
     turn: Option<f64>,
+    /// `in` or `out`: a step of the zoom, as the + and the - of the scale make it.
+    zoom: Option<String>,
 }
 
 impl Arguments {
+    /// Whether the camera is set to something, the zoom's step apart.
     fn is_empty(&self) -> bool {
         self.east.is_none()
             && self.north.is_none()
@@ -84,15 +88,33 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     let current = world.camera().ok_or_else(|| {
         ToolError::failed("there is no camera yet: the map is not laid out; try again in a moment")
     })?;
+    let step = arguments
+        .zoom
+        .as_deref()
+        .map(|name| {
+            Step::from_name(name).ok_or_else(|| {
+                ToolError::InvalidParams(format!("zoom is `in` or `out`, not `{name}`"))
+            })
+        })
+        .transpose()?;
     if !arguments.is_empty() {
         let wanted = merged(current, &arguments).map_err(ToolError::InvalidParams)?;
         world.set_camera(wanted)?;
     }
+    if let Some(step) = step {
+        world.zoom(step)?;
+    }
     let now = world.camera().unwrap_or(current);
     let (width, height) = world.size();
-    Ok(
-        json!({"camera": camera_json(now), "size": {"width": width, "height": height}, "world": world.kind()}),
-    )
+    let scale = world.scale().map(
+        |bar| json!({"says": bar.label(), "metres": bar.metres, "pixels": rounded(bar.pixels)}),
+    );
+    Ok(json!({
+        "camera": camera_json(now),
+        "scale": scale,
+        "size": {"width": width, "height": height},
+        "world": world.kind(),
+    }))
 }
 
 #[cfg(test)]
@@ -136,7 +158,7 @@ mod tests {
             assert!(merged(looking(), &arguments).is_err());
         }
         assert!(
-            read::<Arguments>(json!({"zoom": 2})).is_err(),
+            read::<Arguments>(json!({"height": 2})).is_err(),
             "an unknown field is an error"
         );
     }

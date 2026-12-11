@@ -133,6 +133,20 @@ impl Pipeline {
         self.newest.as_ref().map(|newest| newest.pieces.as_ref())
     }
 
+    /// What the pipeline holds of the generator's, by holder, in bytes.
+    pub fn held(&self) -> Vec<(&'static str, u64)> {
+        vec![
+            (
+                "the generator's pieces",
+                self.pieces().map_or(0, Pieces::held_bytes),
+            ),
+            (
+                "kept for the next layout",
+                self.kept.as_ref().map_or(0, Kept::held_bytes),
+            ),
+        ]
+    }
+
     /// The map as of now. `visible` is the ground the window shows, whose
     /// pieces are drawn first. `laid_out` is called when the map is laid out and
     /// cut, before any chunk is drawn, and `deliver` with each chunk's levels, the picture of its water

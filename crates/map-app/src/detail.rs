@@ -1,12 +1,15 @@
-//! Detail: the chunks the camera is close to, drawn again from their pieces at
-//! the resolution the screen needs. A chunk is 512 pixels for its 128 m, four
-//! to the metre, which is as sharp as the screen is when the whole map is in
-//! view and soft when it is not. Once the camera has rested, each chunk in
-//! sight that needs more gets a picture of its own at 1024, 2048 or 4096 pixels
-//! (eight, sixteen and thirty-two to the metre), the nearest first, and the
-//! chunk is drawn from it. The picture has the same shape as the chunk's: a
-//! gutter of 4 m of the neighbours' ground round it, and levels down to where
-//! the gutter is one pixel.
+//! Detail: the chunks drawn again from their pieces at the resolution the screen needs of
+//! them. Every chunk has a picture of 128 pixels for its 128 m (`chunks.rs`), one to the metre,
+//! which is as sharp as the screen is when a map of a few kilometres is in view and soft when
+//! it is not. Each chunk in sight that needs more gets a picture of its own at 256, 512, 1024,
+//! 2048 or 4096 pixels (two to thirty-two to the metre), the nearest first, and the chunk is
+//! drawn from it: how sharp a chunk is held follows how far the camera is from it. The picture
+//! has the same shape as the chunk's: a gutter of 4 m of the neighbours' ground round it, and
+//! levels down to where the gutter is one pixel.
+//!
+//! The pictures up to 512 take a few milliseconds each and are asked for at once, so a camera
+//! on the move does not show a chunk at a pixel to the metre for longer than that; the sharper
+//! ones wait until the camera has rested (`REST`).
 //!
 //! What is held is one picture per chunk, the sharpest that has been drawn, so
 //! a camera that zooms out keeps what it has (the GPU picks a smaller level of
@@ -24,11 +27,15 @@ use crate::camera::Camera;
 use crate::chunks::{ground, CHUNK_PIXELS};
 
 /// The sides, in pixels of the chunk itself, that a picture can have, sharpest
-/// last. The chunk of the page (512, `chunks.rs`) is not among them: it is the
-/// blueprint's, drawn for every chunk, and these are drawn for the ones in view.
-pub const LEVELS: [u32; 3] = [1024, 2048, 4096];
+/// last. The chunk of the page (128, `chunks.rs`) is not among them: it is drawn
+/// for every chunk, and these are drawn for the ones in view that need more.
+pub const LEVELS: [u32; 5] = [256, 512, 1024, 2048, 4096];
 
-/// How long the camera stays as it is before pictures are asked for.
+/// The sharpest picture that is asked for while the camera moves: one of 512 is drawn in some
+/// 6 ms of one thread, one of 1024 in four times that.
+pub const AT_ONCE: u32 = 512;
+
+/// How long the camera stays as it is before pictures sharper than `AT_ONCE` are asked for.
 pub const REST: Duration = Duration::from_millis(250);
 
 /// The GPU memory the pictures may take together, mip levels counted, the pictures of where
@@ -84,7 +91,7 @@ pub fn bytes(level: u32) -> u64 {
 const WATER_COARSER: u32 = 2;
 
 /// The level of the picture of where the water is painted that goes with a picture of `level`: the
-/// chunk's own (512) has one of 256, the details of 1024, 2048 and 4096 have 512, 1024 and 2048.
+/// chunk's own (128) has one of 64, the details of 256 to 4096 have 128 to 2048.
 pub fn water_level(level: u32) -> u32 {
     level / WATER_COARSER
 }
@@ -154,8 +161,8 @@ pub enum Next {
     Nothing,
     /// Look again at this time (since the app started).
     WakeAt(Duration),
-    /// Draw these pictures, nearest first. What was asked for before and has not
-    /// been started is not wanted any more.
+    /// Draw these pictures, nearest first: all that are wanted now and not held. What was
+    /// asked for before and is not among them is not wanted any more.
     Ask(Vec<Want>),
 }
 
@@ -173,8 +180,12 @@ impl Detail {
             self.watched = Some(*camera);
             self.changed_at = now;
         }
+        let ready_at = self.changed_at + REST;
+        let rested = now >= ready_at;
         let wants = wanted(camera, shown);
         let mut missing = Vec::new();
+        let mut news = false;
+        let mut waiting = false;
         let mut planned = 0;
         for want in &wants {
             let held = self.held.get(&want.piece).map(|held| held.level);
@@ -188,21 +199,27 @@ impl Detail {
             if let Some(held) = self.held.get_mut(&want.piece) {
                 held.used = self.clock;
             }
-            if held.is_none_or(|held| held < want.level)
-                && self
+            // a camera on the move is given no more than what is quick to draw
+            let level = if rested {
+                want.level
+            } else {
+                want.level.min(AT_ONCE)
+            };
+            waiting |= level < want.level && held.is_none_or(|held| held < want.level);
+            if held.is_none_or(|held| held < level) {
+                missing.push(Want { level, ..*want });
+                news |= self
                     .asked
                     .get(&want.piece)
-                    .is_none_or(|asked| *asked < want.level)
-            {
-                missing.push(*want);
+                    .is_none_or(|asked| *asked < level);
             }
         }
-        if missing.is_empty() {
-            return Next::Nothing;
-        }
-        let ready_at = self.changed_at + REST;
-        if now < ready_at {
-            return Next::WakeAt(ready_at);
+        if !news {
+            return if waiting {
+                Next::WakeAt(ready_at)
+            } else {
+                Next::Nothing
+            };
         }
         self.asked = missing
             .iter()
@@ -328,9 +345,9 @@ mod tests {
 
     #[test]
     fn a_picture_of_a_level_has_the_chunks_shape_whatever_the_level() {
-        assert_eq!(picture_pixels(512), crate::chunks::PICTURE_PIXELS);
-        assert_eq!(gutter_pixels(512), crate::chunks::GUTTER);
-        assert_eq!(mip_levels(512), crate::chunks::LEVELS);
+        assert_eq!(picture_pixels(CHUNK_PIXELS), crate::chunks::PICTURE_PIXELS);
+        assert_eq!(gutter_pixels(CHUNK_PIXELS), crate::chunks::GUTTER);
+        assert_eq!(mip_levels(CHUNK_PIXELS), crate::chunks::LEVELS);
         for level in LEVELS {
             // 4 m of ground at the level's own scale, and the last level's gutter is one pixel
             assert_eq!(
@@ -355,9 +372,13 @@ mod tests {
 
     #[test]
     fn the_level_is_the_smallest_that_is_nearly_as_sharp_as_the_screen() {
-        // the chunk of the page has 4 pixels to the metre
-        assert_eq!(level_for(1.0), None);
-        assert_eq!(level_for(4.8), None);
+        // the chunk of the page has 1 pixel to the metre
+        assert_eq!(level_for(0.5), None);
+        assert_eq!(level_for(1.2), None);
+        assert_eq!(level_for(1.3), Some(256));
+        assert_eq!(level_for(2.4), Some(256));
+        assert_eq!(level_for(2.5), Some(512));
+        assert_eq!(level_for(4.8), Some(512));
         assert_eq!(level_for(5.0), Some(1024));
         assert_eq!(level_for(9.6), Some(1024));
         assert_eq!(level_for(10.0), Some(2048));
@@ -399,13 +420,21 @@ mod tests {
     }
 
     #[test]
-    fn pictures_are_asked_for_only_after_the_camera_has_rested_and_only_once() {
+    fn the_quick_pictures_are_asked_for_at_once_and_the_sharper_ones_when_the_camera_has_rested() {
         let mut detail = Detail::default();
         let camera = camera(100.0, 0.0);
         let chunks = shown();
+        // 12 to the metre wants 2048: on the move it is given 512, which is quick to draw
+        let quick: Vec<Want> = wanted(&camera, &chunks)
+            .into_iter()
+            .map(|want| Want {
+                level: AT_ONCE,
+                ..want
+            })
+            .collect();
         assert_eq!(
             detail.poll(&camera, &chunks, at(1000), dry),
-            Next::WakeAt(at(1250))
+            Next::Ask(quick)
         );
         assert_eq!(
             detail.poll(&camera, &chunks, at(1200), dry),

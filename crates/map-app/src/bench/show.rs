@@ -61,7 +61,7 @@ impl Show {
             // a look is judged as the approved pictures are drawn, without a pass, until `F` or `O` is pressed
             passes: Passes::NONE,
         };
-        show.screen.without_palette();
+        show.screen.without_controls();
         show
     }
 
@@ -94,7 +94,7 @@ impl Show {
             f64::from(self.size.1),
             self.scale_factor,
         );
-        self.screen.without_palette();
+        self.screen.without_controls();
         self.screen.set_living(living);
         self.screen.set_wind(wind);
         self.screen.set_debug(debug);
