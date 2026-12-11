@@ -269,8 +269,32 @@ full outline). The trees are the first kind and look as they did: the widest fir
 form is a range. At 70x70 with the whole map in view a frame has 5.6 million triangles of trees where it had
 24.7, is 11.3 ms where it was 12.6, and is 45.9 dB from the full picture (README, "Drawn by size on the
 screen", with the table and what is left). `L` in the window, `--by-size`, `world {"sizes"}`; `view` counts
-what is drawn. Pascal in the window, the same day: "looks the same". Not built: the shaders' detail by distance, and holding (not
-only drawing) a chunk's trees by distance.
+what is drawn. Pascal in the window, the same day: "looks the same". Not built: holding (not only drawing)
+a chunk's trees by distance.
+
+**A shader's detail by the same rule, done for the water (2026-12-11).** Pascal: "generic
+mechanism for shader details". Two more steps in `by_size::Steps` (a detail is drawn in full from 3.33
+pixels across, its average under 1.25) and one function in the shared shader text, `detail_seen(metres,
+footprint)`, that every shader asks with the real size of each detail; at none the detail is not made. The
+water had the fade three times with numbers of its own (marks, the foam's lace, the wash on the beach);
+they are now sizes. The look is as it was: six views 72 to 88 dB from before (two runs are 85 to 87
+apart), the bench's approved pictures unchanged. A frame is not shorter (the water faded before). `L`,
+`--by-size` with five numbers, `world {"sizes"}`, `view`'s `drawn.detail`, and the debug view `detail`
+(the smallest detail drawn in full, in false colour). README, "A shader's detail goes by the same rule".
+Pascal in the window, the same day: "i didnt see any difference" between the rule and everything in full
+(`L`), and measured that is so: about 1000 of 1.3 million pixels differ on the 30x26 map, a thin line of
+wash along the beach, and the water flickers as much with the rule as without. For the water it is a
+tidy-up, not a visible change; the ground has no shader yet to be the second one that asks.
+
+**To come back to (Pascal, 2026-12-11: "these look like arbitrary numbers", "we come back to this bit
+later"): the steps themselves.** Of the five, only "a thing from 1 pixel" has a reason. The two quarter
+pixels (a thin part, a simpler form) are by eye. The shaders' two (1.25 and 3.33 pixels) are where the
+water's marks happened to fade before there was a rule, and 1.25 is under the limit a pattern can be shown
+at (2 pixels to the repeat, the sampling theorem), so a part of a pattern that the screen cannot show is
+still drawn. Proposed and not decided: 1 pixel for a thing, 2 pixels to the repeat for a pattern to be
+drawn at all, 4 for it to be sharp, with a detail's size always its repeat (which replaces the two by-eye
+sizes of the foam's lace and the wash); the quarter pixels stay by eye and are named so. Measure the look
+and the bench's pictures before and after.
 
 The order from here, each a small round with its number before and after: (5, the app) what the first load
 waits for now that it is not the pictures; the pictures' sizes as powers of two with their gutters; then
