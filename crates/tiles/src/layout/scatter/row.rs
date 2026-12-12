@@ -39,6 +39,7 @@ pub(super) fn build(world: &World, water: &Water) -> Vec<Tree> {
                     radius: row.crown,
                     height: row.height,
                     class: TreeClass::Row,
+                    kind: line.kind,
                 });
             }
         }

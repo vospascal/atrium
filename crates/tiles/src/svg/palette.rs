@@ -59,12 +59,13 @@ pub(super) const LABEL_FONT_SIZE: f64 = 2.2;
 /// still, so that the crowns of a core can be told apart.
 pub(super) const TREE_CORE_FILL: &str = "#47622d";
 pub(super) const TREE_CORE_EDGE: &str = "#243417";
-/// The lane of a planted line is a pale track, its trees a grey-green that is
-/// not the green of a wood's.
+/// The lane of a planted line is a pale track, its trees the yellow-green of the
+/// sketches' willows (the mean of the willows of `docs/sketches/dutch-landscape-tiles.png`,
+/// Pascal's choice 2026-12-12), not the green of a wood's; their edge that at three fifths.
 pub(super) const LANE_FILL: &str = "#d8dcae";
 pub(super) const LANE_EDGE: &str = "#aeb283";
-pub(super) const ROW_TREE_FILL: &str = "#93a98f";
-pub(super) const ROW_TREE_EDGE: &str = "#566b55";
+pub(super) const ROW_TREE_FILL: &str = "#9b965c";
+pub(super) const ROW_TREE_EDGE: &str = "#5d5a37";
 /// The overlays of the shading: white where the ground faces the light, black
 /// where it faces away, and a dark blue-green over deep water.
 pub(super) const SHADE_LIGHT: &str = "#ffffff";
@@ -76,8 +77,10 @@ pub(super) const SOIL: &str = "#917a57";
 pub(super) const SOIL_DEEP: &str = "#6e5a41";
 /// How far under the lowest height of the map the block goes, in metres.
 pub(super) const BELOW_LOWEST: f64 = 1.5;
-/// A tree standing in the tilted view: its trunk and the shadow under its crown.
-pub(crate) const TRUNK: &str = "#4a3b2a";
+/// A tree standing in the tilted view: its trunk and the shadow under its crown. The trunk is the
+/// sketches' trunk brown, the middle of its three tones (Pascal's trunk round, 2026-12-12; was a darker
+/// 4a3b2a, darker than the sketches' shaded side).
+pub(crate) const TRUNK: &str = "#7b6244";
 pub(super) const SHADOW: &str = "#1d2814";
 pub(super) const SHADOW_OPACITY: f64 = 0.25;
 /// What a crown is lit with on the side that faces the light, over its own colour.

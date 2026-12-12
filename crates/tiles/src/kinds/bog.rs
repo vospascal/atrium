@@ -26,8 +26,10 @@ pub(super) const RULES: KindRules = KindRules {
     trees: Some(TreeRules {
         cell: 20.0,
         jitter: 1.0,
-        radius: (1.5, 2.2),
-        height: (3.0, 5.0),
+        // downy birches at the bog's edge (`fringe`), as the sketch's "Hoogveen" has them: tall and slim,
+        // 6 to 9 m (they grow 5 to 10 m there; the stunted ones out on the open bog are not drawn)
+        radius: (1.3, 1.8),
+        height: (6.0, 9.0),
         chance: 0.25,
         scrub: 0.0,
         core: None,

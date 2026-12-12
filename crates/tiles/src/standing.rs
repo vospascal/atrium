@@ -8,7 +8,9 @@
 //! (`model::trees`) and a consumer of `Pieces::trees` both read the
 //! proportions here, so a tree is the same shape in the file and on the screen.
 
-use crate::layout::Tree;
+use crate::kinds::TileKind;
+use crate::layout::{Tree, TreeClass};
+use crate::species::Species;
 
 /// How much of its radius half a crown is high.
 const FLATTENING: f64 = 0.8;
@@ -17,6 +19,27 @@ const TRUNK_RADIUS: f64 = 0.08;
 /// The shortest a trunk is, in metres, for a tree whose crown reaches the
 /// ground: it is still a cylinder with a height.
 const SHORTEST_TRUNK: f64 = 0.05;
+
+/// How a tree grows, which is how it is drawn seen near: a crown of clumps of leaves on branches; a
+/// willow, whose clumps hang down in strands; a pine, a tall bare trunk with a few flat clumps of
+/// needles at its top, as the sketches' heath pines are; or an apple tree, a crown on a short thick
+/// trunk with apples on it, as the sketches' orchard is; or a birch, a slim white trunk to its top
+/// with small clumps of leaves along it, as the sketches' bog birches are; or an alder, a straight
+/// trunk on spreading roots forking into a few upright limbs with clumps along them, as the
+/// sketches' carr is; or a tree of Pascal's reference sheets (`Species`), each drawn by its own row of
+/// numbers, of which a wood is a mix. The willows of a lane are pollards in life ("knotwilgen");
+/// they are drawn as willows, by Pascal's reference picture (2026-12-12). Its proportions from afar are the
+/// same either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Growth {
+    Crown,
+    Willow,
+    Pine,
+    Apple,
+    Birch,
+    Alder,
+    Species(Species),
+}
 
 /// A tree that stands on the map: where its foot is, how large it is, and its
 /// colours. Metres, at the real size.
@@ -35,6 +58,7 @@ pub struct StandingTree {
     crown: [u8; 3],
     outline: [u8; 3],
     trunk: [u8; 3],
+    growth: Growth,
 }
 
 impl StandingTree {
@@ -53,7 +77,48 @@ impl StandingTree {
             crown,
             outline,
             trunk,
+            // the only trees in a row are the willows of a lane; a heath's trees are pines, an
+            // orchard's apple trees, a bog's birches, a carr's alders; a wood's are a mix of its
+            // trees but for the scrub at its edge, which keeps the plain crown
+            growth: match (tree.class, tree.kind) {
+                (TreeClass::Row, _) => Growth::Willow,
+                (_, TileKind::Heath) => Growth::Pine,
+                (_, TileKind::Orchard) => Growth::Apple,
+                (_, TileKind::Bog) => Growth::Birch,
+                (_, TileKind::Carr) => Growth::Alder,
+                (TreeClass::Plain | TreeClass::Core, TileKind::Wood) => {
+                    Growth::Species(Species::of_a_wood((tree.point.x, tree.point.y)))
+                }
+                _ => Growth::Crown,
+            },
         }
+    }
+
+    /// A tree placed by hand, not by a layout: its foot, the radius of its crown, how tall it
+    /// stands, its colours and how it grows. The map app's shader bench stands one alone, to judge its look.
+    pub fn placed(
+        (east, north): (f64, f64),
+        radius: f64,
+        height: f64,
+        [crown, outline, trunk]: [[u8; 3]; 3],
+        growth: Growth,
+    ) -> StandingTree {
+        StandingTree {
+            east,
+            north,
+            radius,
+            height,
+            crown,
+            outline,
+            trunk,
+            growth,
+        }
+    }
+
+    /// How it grows: a crown, a willow, a pine, an apple tree, a birch, an alder or a species of the
+    /// reference sheets.
+    pub fn growth(&self) -> Growth {
+        self.growth
     }
 
     /// Where the foot is: metres east.
@@ -119,9 +184,21 @@ impl StandingTree {
         let colours = [self.crown, self.outline, self.trunk]
             .into_iter()
             .map(|[red, green, blue]| u64::from(u32::from_be_bytes([0, red, green, blue])));
-        numbers.chain(colours).fold(hash, |hash, bits| {
-            (hash ^ bits).wrapping_mul(0x0000_0100_0000_01b3)
-        })
+        let growth = std::iter::once(match self.growth {
+            Growth::Crown => 0,
+            Growth::Willow => 1,
+            Growth::Pine => 2,
+            Growth::Apple => 3,
+            Growth::Birch => 4,
+            Growth::Alder => 5,
+            Growth::Species(species) => 6 + species.index() as u64,
+        });
+        numbers
+            .chain(colours)
+            .chain(growth)
+            .fold(hash, |hash, bits| {
+                (hash ^ bits).wrapping_mul(0x0000_0100_0000_01b3)
+            })
     }
 }
 
@@ -159,8 +236,45 @@ mod tests {
             radius,
             height,
             class: TreeClass::Plain,
+            kind: TileKind::Wood,
         };
         StandingTree::new(&tree, [95, 122, 58], [63, 85, 38], [74, 59, 42])
+    }
+
+    #[test]
+    fn each_kind_of_land_grows_its_own_tree_and_a_wood_a_mix_of_species() {
+        for (class, kind, growth) in [
+            (TreeClass::Row, TileKind::Willows, Growth::Willow),
+            (TreeClass::Plain, TileKind::Heath, Growth::Pine),
+            (TreeClass::Scrub, TileKind::Wood, Growth::Crown),
+            (TreeClass::Plain, TileKind::Orchard, Growth::Apple),
+            (TreeClass::Plain, TileKind::Carr, Growth::Alder),
+            (TreeClass::Scrub, TileKind::Carr, Growth::Alder),
+            (TreeClass::Plain, TileKind::Bog, Growth::Birch),
+        ] {
+            let tree = Tree {
+                point: Point::new(0.0, 0.0),
+                radius: 1.8,
+                height: 4.0,
+                class,
+                kind,
+            };
+            let standing = StandingTree::new(&tree, [0; 3], [0; 3], [0; 3]);
+            assert_eq!(standing.growth(), growth, "{class:?} in {kind:?}");
+        }
+        // the trees of a wood but its scrub are its species
+        for class in [TreeClass::Plain, TreeClass::Core] {
+            let tree = Tree {
+                point: Point::new(31.0, -12.5),
+                radius: 3.0,
+                height: 14.0,
+                class,
+                kind: TileKind::Wood,
+            };
+            let standing = StandingTree::new(&tree, [0; 3], [0; 3], [0; 3]);
+            let species = Species::of_a_wood((31.0, -12.5));
+            assert_eq!(standing.growth(), Growth::Species(species));
+        }
     }
 
     #[test]

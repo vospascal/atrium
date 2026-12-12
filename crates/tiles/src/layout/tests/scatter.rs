@@ -352,9 +352,9 @@ fn a_tree_is_as_tall_as_its_crown_is_big_within_the_height_of_its_kind() {
     for (kind, height) in [
         (TileKind::Wood, (10.0, 18.0)),
         (TileKind::Carr, (8.0, 12.0)),
-        (TileKind::Orchard, (3.0, 4.5)),
+        (TileKind::Orchard, (5.5, 6.5)),
         (TileKind::Heath, (6.0, 9.0)),
-        (TileKind::Bog, (3.0, 5.0)),
+        (TileKind::Bog, (6.0, 9.0)),
     ] {
         assert_eq!(rules(kind).trees.unwrap().height, height, "{kind:?}");
     }

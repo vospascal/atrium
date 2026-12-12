@@ -50,6 +50,8 @@ pub(crate) struct Tree {
     /// How tall it stands above the ground at its foot, in metres.
     pub(crate) height: f64,
     pub(crate) class: TreeClass,
+    /// The kind of land it grows in, which says what tree it is (`StandingTree`'s growth).
+    pub(crate) kind: TileKind,
 }
 
 pub(super) fn build(world: &World, nearby: &Nearby, pools: &[Pool], water: &Water) -> Vec<Tree> {
@@ -114,6 +116,7 @@ fn grow(
             radius,
             height,
             class,
+            kind,
         });
     }
     trees

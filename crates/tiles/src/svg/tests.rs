@@ -451,10 +451,14 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // the sea, its light and dark shading and its depth contours (two lines of brown stroke and two
     // without a fill or a stroke of their own moved as well).
     // The two other maps have no sea and did not move.
+    // Then a bog's trees were made the sketches' birches (`kinds/bog.rs`: a crown of 1.3 to 1.8 m
+    // and not 1.5 to 2.2 m, 6 to 9 m tall): the big pick, which alone has a bog with a tree, has
+    // that one tree's disc smaller (1.49 m and not 1.76 m), its one line that differs, the same
+    // length; the two other maps did not move.
     let drawn = [
         (0x8676_2d0a_06b6_f6ea, 134_273),
         (0x0971_1adb_a59a_d46f, 141_410),
-        (0xae95_5ea5_35e4_e41f, 491_958),
+        (0xb439_4331_a8ab_e87d, 491_958),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);
