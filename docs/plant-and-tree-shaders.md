@@ -46,7 +46,7 @@ flat tones in `shader.wgsl`).
 | 7 | Hay (`ha`) | Grass 60 cm with seed heads | tuft | row |
 | 8 | Damp (`da`) | Wet grass 45 cm with dark upright tussocks of soft rush | tuft | row, no rush |
 | 9 | Dike (`dk`) | Grass 20 cm | tuft | row |
-| 10 | Marsh (`ma`) | Reed 1.5 to 2.5 m with brown-purple plumes | tuft | nothing |
+| 10 | Marsh (`ma`) | Reed 1.5 to 2.5 m with brown-purple plumes | tuft | built 2026-12-13: the year's green shoots 1.5 m, last year's buff stems taller with old pale plumes nodding (the new brown-purple ones come in August) |
 | 11 | Heath (`he`) | Heather 30 to 50 cm in cushions (in flower, mauve, only from August), sand between | tuft (cushion) | nothing |
 | 12 | Bog (`bo`) | Cotton grass in flower (white heads, May to June), red and green sphagnum | tuft | nothing |
 | 13 | Sand (`sa`) | Marram grass on dunes, blue-grey stiff clumps 0.5 to 1 m | tuft | nothing |
@@ -71,8 +71,10 @@ green by June. The sketch shows the heath in flower.
    kind then got its own shape (willow, pine, apple, birch, alder; rows 1 to 4, 17 and 18), and all their
    trunks one round together (2026-12-12): one smooth curve in short pieces, flaring at the foot, in three
    tones of the sketches' trunk brown with a few long bark lines.
-3. **The tuft, better** (5 to 9): curved strips, the normal of the clump rather than of the strip, a root
-   darker than the tip, a drier clump now and then.
+3. **The tuft, better** (5 to 9): the light of the mound rather than of the strip, in three hard tones, and
+   bands of taller and shorter grass in flat levels (2026-12-13, from an anime grass scene Pascal pointed
+   to); then the mounds leaning with the ground, a smooth noise rather than cells, and drier patches. The
+   strips' curve is left: they bend by their lean.
 4. **New rows** (10 to 16), each a row and, where it needs one, a form of its own (a plume, a cushion, a
    head, a row of a crop).
 

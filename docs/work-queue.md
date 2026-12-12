@@ -481,5 +481,22 @@ its top is blunter than the drawings', set by the size of its top clump. Scenari
 `weeping-willow-alone-on-a-grey-floor`, `lombardy-poplars-in-a-row-on-a-grey-floor`, approved by Pascal
 2026-12-13. Every kind of tree, the 6 shapes of their own and the 27 species, stands in one line at its real
 grown size in `every-tree-in-a-line-on-a-grey-floor`, to compare them (approved 2026-12-13). Not placed on the map yet: nothing chooses either (a row along a road or a dike would be the Lombardy
-poplar's place, a weeping willow's by a pond or a farm). Next: the tuft.
+poplar's place, a weeping willow's by a pond or a farm).
+
+The tuft, better (2026-12-13), from an anime grass scene Pascal pointed to in `~/Downloads/grass` (read
+headless, its ideas taken and its textures not: no licence stated). A tuft is lit as the soft round mound it
+grows in faces, mounds the slope of a smooth noise about 2 m across, in three hard tones as a crown's leaves
+(warm lit, its own, a cool shade), thresholds measured to give a third of a field each under the drawing's
+high light; and bands of taller and shorter grass, a slow noise cut into four flat levels, set its height and
+tone. Tried and taken back: the foot in the shade tone (every tuft a dark dash). The eight pictures with grass
+approved by Pascal 2026-12-13. Then: the mounds lean with the ground's slope, the grass is drier in patches
+about 3 m across, a third of the way to straw, and the mounds became a smooth noise: one dome in each cell of a
+lattice drew seams Pascal saw as hexagons. Pascal: "gras oke for now". The strips' curve is left as it is:
+they bend by their lean.
+
+The reed (2026-12-13): a marsh is a row of its own form, stiff stems that go with the wind, the year's green
+shoots 1.5 m and one in eight last year's taller buff stems with an old plume nodding over, each plume its own
+shade, lit, darker at its foot (`reed-marsh-by-a-pond-tiles`), approved by Pascal 2026-12-13 with the swatch
+sheet. Not done: the banks of ditches and canals (reed along the water), the damp ground's rushes; then
+heather, cotton grass, marram, the crops and the bulbs.
 
