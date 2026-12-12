@@ -296,6 +296,29 @@ drawn at all, 4 for it to be sharp, with a detail's size always its repeat (whic
 sizes of the foam's lace and the wash); the quarter pixels stay by eye and are named so. Measure the look
 and the bench's pictures before and after.
 
+**Grass and flowers on the grasslands, and the light of the sun at an hour of the day (2026-12-11,
+not committed; the day and night "looks oke to me at lease for now", Pascal the same day; the grass he
+has not given a word on).** Pascal, after showing a standalone preview he made in another
+session (`foliage-preview`): "yes take the grass but also the night day light cycle", "also the part on
+how we add flowers is interesting as well", "so the grass is good study on how we can do the other biomes
+later i think like the heath". Built as the mechanism for what grows on a kind of ground (`plants.rs`:
+a kind is a row with a height and a share of flowers; pasture, meadow, hay, damp grassland and dike have
+one), with its own shader, the second of the list (`plants.wgsl`): tufts made in the vertex shader from
+their number and a field a chunk (nothing held for a tuft), drawn by their size on the screen by the rule
+of `by_size.rs`, in blocks of 16 m so what is out of sight or too far costs nothing. The generator says the
+kind of ground at every metre (`atrium_tiles::Grounds`). A meadow close up is 2.5 to 2.9 ms more a frame,
+the whole map nothing. `G`, `--no-plants`, `world {"plants"}`, `view`'s `drawn.plants`. The light
+(`sun.rs`): the sun's place from the hour by the almanac's formulas at 53.1 north on the first of June, the
+colour of its direct light from the air between (on the lit patch of a crown and the tip of a tuft), and
+the whole picture of the world multiplied by the light on the ground, whose brightness on the screen is by
+eye and named so. Off until an hour is asked for, so every picture from before is as it was. `H` and
+shift-`H`, `--hour`, `world {"hour"}`, a scenario's `hour:`. Two new scenarios; three approved pictures
+changed (their pasture has grass) and were approved again. The bench now reloads every shader of the list
+on a save. README, "Grass and flowers" and "Day and night", each with its gaps. **Open, in the order I
+would take them:** a path across a field is overgrown (the paths are not in `Grounds`); a tree's shadow is
+still the drawing's at every hour; the ambient occlusion darkened a whole field of grass (Pascal: "brakes it a lot", so both passes are off from the start since 2026-12-11): put right on 2026-12-12, the plants are no longer in the depth a pass reads, and what is left is that the mild depth of field blurs the near and far grass to a smooth green, which is a look for him to judge; on his word the occlusion starts on again and the depth of field stays off from the start; the numbers of taste of
+both are constants and not keys of a look file; then the next row, the heath.
+
 The order from here, each a small round with its number before and after: (5, the app) what the first load
 waits for now that it is not the pictures; the pictures' sizes as powers of two with their gutters; then
 the next kinds of things through `by_size.rs` as they come (each says its size and its forms), the trees'
@@ -351,8 +374,9 @@ Filled in as steps finish: what to look at, where, and what I was unsure about.
   water between the bars is 1.8 m/s on some seeds, which is high. In a small scenario the bars
   run the whole length of the river.
 - **Depth of field and occlusion (steps 11 and 12).** `F` steps off, mild, tilt; `O` turns the
-  occlusion on and off. Since his word the same evening the app starts with mild and the occlusion on
-  (the bench with neither, and a debug view of the water has neither). Close and tilted is where they show:
+  occlusion on and off. For a day the app started with mild and the occlusion on, for a day with
+  neither (with grass on the fields they were not nice, Pascal's word), and since 2026-12-12 with the
+  occlusion and no depth of field (the bench with neither, and a debug view of the water has neither). Close and tilted is where they show:
   `--view 334,-345,130 --tilt 55 --dof tilt --ao on`. Known: a tall tree's crown stays sharp while
   the ground behind it blurs; the occlusion is plain at the feet of trees and faint at dikes and
   banks (the relief is low); it costs about 2.2 ms a frame at 1440x900, the depth of field 0.4 ms.
