@@ -390,3 +390,96 @@ Filled in as steps finish: what to look at, where, and what I was unsure about.
 
 All twelve steps are done. From here the standing rule holds again: nothing is committed unless
 Pascal says so in that message.
+
+## Shaders for what grows (2026-12-12, in progress)
+
+Pascal asked for shaders only, built in the bench, one type at a time with a picture after each, led by
+`docs/sketches/` and five references (the Airborn trees, a bush shader, bevy-grass, bevy_meadow, an anime
+grass tutorial). The list of terrains and types and the order is `docs/plant-and-tree-shaders.md`. Done:
+the trees' shader is its own file in the bench's list (`trees.wgsl`, reloaded on a save); two scenarios,
+`swatches-every-kind-of-land-tiles` and `crowns-wood-and-orchard-close-tiles`; a faked scene can stand trees on a plain grey floor (`tree:` lines, `crowns-alone-on-a-grey-floor`, with the sketch's tree beside it), to see a shader alone. Rebuilt on Pascal's word after comparing with the sketches (2026-12-12): a tree seen near is now made as the sketches' are, a crooked trunk forking under the crown, a branch to each of six clumps (one on top, five in a ring with gaps between), a dark inside to each clump, and 30 five-petalled leaf rosettes a clump, each one of three hard tones (warm yellow-green lit, the crown's colour, a darker shade) with a darker rim; every part a camera-facing quad made in the vertex shader, all numbers by eye in `trees_shader.rs`, about 2 ms a frame close up. The branches hardly show between the clumps yet. Pascal approved the look and the seven pictures (2026-12-12).
+
+Then the willows: a standing tree now says how it grows (`atrium_tiles::Growth`, crown or willow; a row tree,
+the only kind being a lane's willows, is a willow), and the instance carries it to the shader. A willow seen
+near is drawn as Pascal's reference picture of a weeping willow and the sketch's ("Dijk & wiel"): the crown's
+crooked, forking trunk with a branch to each of five clumps, a dark inside to each, and 60 strands a clump,
+each in two pieces, one over the clump's dome and one hanging down from it, lit on top and darker to its end
+(numbers by eye in `trees_shader.rs`). Tried and dropped on his word, in this order: a pollard of narrow leaves
+on a dome, long streaks along shoots ("grass on a stick"), rosette clumps on a pollard trunk; what he wanted
+was the droop ("it's the droopyness"). The lane's willows are pollards in life; they are drawn weeping by his
+choice. Two scenarios: `willows-alone-on-a-grey-floor` (beside the sketch's weeping willow) and `willows-lane-close-tiles`. Pascal approved them with the sketch's colour (2026-12-12): the drawing's row trees are now the sketches' willow yellow-green (`ROW_TREE_FILL` 9b965c, edge 5d5a37), which also changed the willows of the swatch picture, approved again. Then the pines (Pascal: "pines first", 2026-12-12), with apple trees and birches added to the list after them:
+a tree now knows the kind of land it grows in (`Tree::kind` in the layout), and a heath's trees are pines
+(`Growth::Pine`). A pine seen near is a tall bare leaning trunk forking at about half its height into a
+branch to each of five flat pads (one on top, four round it, spread wide), each pad a crown's clump flattened
+(a dark inside and rosettes in three tones); numbers by eye in `trees_shader.rs`. Two scenarios:
+`pines-alone-on-a-grey-floor` (beside the "Stuifzand" sketch; the right one in the sketch's pine colour,
+556244) and `pines-on-a-heath-close-tiles`. Pascal approved them ("looks good"); the heath's trees stay in the
+plain tree green, the sketch's darker pine green not chosen. When every kind of tree is done, one more round
+on the trunks, all kinds together (Pascal, 2026-12-12). Then the apple trees: an orchard's trees are `Growth::Apple`, the crown on a trunk 1.7 times as thick with
+sixteen apples (`APPLE_*` in `trees_shader.rs`, by eye: far bigger than real ones, as the sketch draws them)
+on the ring's clumps, turned to the camera's side and more low than high. The generator's orchard trees were
+3 to 4.5 m tall under a crown 4.4 to 5.2 m wide, a dwarf tree's height with a standard tree's crown, so the
+crown sat on the ground; they are now standard trees (hoogstam) as in the sketch, 5.5 to 6.5 m, a clear trunk
+of about 2 m. Pascal approved them ("orchard looks good", 2026-12-12), with the two pictures
+that have an orchard in them. Then the birches: a bog's trees are `Growth::Birch`, as the
+sketch's "Hoogveen" has them: a slim white trunk with short dark marks (the bark from each piece's length
+in metres) leaning a little and bowed, going up nearly to the top, and twelve small clumps of rosettes on
+short branches along its upper part, widest a third of the way up and narrowing to the top, with no dark
+inside so the trunk shows through; numbers by eye (`BIRCH_*`, `BARK_*`). The generator's bog trees were 3
+to 5 m under a crown 3 to 4.4 m wide; they are now downy birches at the bog's edge as in the sketch, 6 to 9 m
+under a crown 2.6 to 3.6 m wide (they grow 5 to 10 m there), which made the big pick's one bog tree smaller
+in the drawing. The sketch's leaves sample to 928449, which comes out brown under the shade tones, so the
+right birch of `birches-alone-on-a-grey-floor` shows a3aa5c, by eye. Pascal approved them ("looks good",
+2026-12-12); the bog's trees stay in the plain tree green, the lighter one not chosen. Then the carr: its trees are `Growth::Alder`, as the sketch's
+"Elzenbroekbos" has them: a straight trunk standing on six roots spread over the wet ground, forking at
+under a third of its height into three limbs going up and out, and five clumps round each limb, more on its
+own side of the tree, so that together they make one upright oval crown with the limbs showing below it;
+numbers by eye (`ALDER_*`). The generator's carr trees (8 to 12 m, crowns 4 to 7 m wide) already fit black
+alder, so they did not change. Pascal approved them (2026-12-12). Every kind of tree now has its own shape.
+
+Then, by Pascal's word, one round on the trunks of all of them together (2026-12-12). Beside the sketches'
+trunk ours were two straight pieces with a kink where they met, too dark (4a3b2a, darker than the sketches'
+shaded side) and split hard into two tones. Now a trunk is one curve through its knee drawn in five short
+pieces (`trunk_piece`, `TRUNK_PIECES`), shorter near the foot, flaring out to it (`TRUNK_FLARE`); a piece's
+corners lie on the curve's own sideways at its ends, so neighbours share them, and its across-coordinate is
+carried times its width and divided back (`PartFragment::wide`), so lines run straight across a piece and
+not bent where its two triangles meet; its light turns along the piece (the normal is no longer flat). The
+wood has three tones, lit, its own colour and shade (`WOOD_LIT`, `WOOD_LIT_FROM`, `WOOD_SHADE`), and three
+long dark bark lines that follow it and fade where thinner than a pixel (`BARK_*`); a birch keeps its white
+bark and marks. The trunk colour is the sketches' middle tone, 7b6244 (`svg::palette::TRUNK`, so also the
+tilted drawing's and the 3D model's trunks). All numbers by eye. Approved by Pascal 2026-12-12. Not done: the kinds' own bark colours (the sketch's alders are greyer,
+real pines orange-red high up), and branches dividing under the crown as the sketch's crown tree's do.
+
+The trees of Pascal's reference sheets (2026-12-12, his word: "make them use the examples I gave ... the shapes
+are what is needed"): the sheets are in `docs/sketches/` (`tree-species-sheet.png`, a generated sheet, and
+`tree-silhouettes-summer.png`, a Tringa card learned from, not copied). One general tree draws all 25 from a
+row each (`crates/map-app/src/tree_species.rs`, written in front of the shader as `SPECIES`; `species_part` in
+`trees.wgsl`): a trunk that forks into limbs or goes to the top as a leader, clumps of rosettes on the crown's
+outline (where it is widest, how full its bottom and round its top), clump size, how ragged, how dark inside,
+hanging branches, tiers round a straight leader for the conifers, leaf tint and bark (furrowed, smooth or
+marked, a tint or its own colour). The species are in the tiles crate (`atrium_tiles::Species`), and a wood's
+plain and core trees are now a mix of the trees of a Dutch wood, oak 35 %, beech 25 %, ash, sycamore maple,
+hornbeam and small-leaved lime 10 % each (`Species::of_a_wood`, by place, so the same on every load); a tree's
+species is in its piece's fingerprint. Four galleries on a grey floor at their real grown sizes, beside the
+sheets (`trees-of-a-wood-`, `lane-and-park-trees-`, `open-trees-`, `poplars-willow-and-conifers-alone-on-a-grey-floor`).
+Leaves may have their own colour, not a tint of the drawing's green
+(a tint of green only darkens to brown): the copper beech's is a dark purple-red, 6e3238 by eye from the real
+tree (the generated sheet paints it brown), lit in its own hue (`OWN_LEAF_LIT`), not towards the warm
+yellow-green, which turned it tan. The wood scene costs 14 ms a frame in the bench as before, and the same with every species cut to 6 clumps, so the
+clumps are not what it costs. All rows by eye. Approved by Pascal 2026-12-12. Not done:
+lanes, parks and single trees do not yet choose a species (only the wood does); the white willow and the poplars are still close to a broadleaf (shown to Pascal: the
+general tree has one way to lay leaves, round clumps of rosettes over an outline; the willow needs masses with
+gaps, the poplars finer leaves; not chosen yet).
+
+Two more trees from pictures Pascal gave on 2026-12-13, at the end of `Species::ALL` so the others keep their
+numbers. A weeping willow (`docs/sketches/weeping-willow.md`): the general tree with its leaves hanging in
+strands (`hangs`), the row willows' strands moved into `strand_part` for both (the row willows' pictures are
+unchanged); its clumps' dark insides narrower and lower, so they are the dark between the strands and not balls.
+A Lombardy poplar, the Italiaanse populier of roads and dikes, from a pencil drawing and two stock pictures he
+showed in the conversation (not kept: one is watermarked): a narrow column from low on a straight grey trunk;
+its top is blunter than the drawings', set by the size of its top clump. Scenarios
+`weeping-willow-alone-on-a-grey-floor`, `lombardy-poplars-in-a-row-on-a-grey-floor`, approved by Pascal
+2026-12-13. Every kind of tree, the 6 shapes of their own and the 27 species, stands in one line at its real
+grown size in `every-tree-in-a-line-on-a-grey-floor`, to compare them (approved 2026-12-13). Not placed on the map yet: nothing chooses either (a row along a road or a dike would be the Lombardy
+poplar's place, a weeping willow's by a pond or a farm). Next: the tuft.
+
