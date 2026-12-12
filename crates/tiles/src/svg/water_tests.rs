@@ -603,16 +603,17 @@ fn the_fingerprint_of_a_piece_covers_its_water() {
             .filter(|other| *other == print)
             .count();
         assert_eq!(without, 1, "{piece:?} shares a fingerprint");
-        // The same drawing and heights, trees and water give the same print: rebuilt from the parts.
+        // The same drawing and heights, grounds, trees and water give the same print: rebuilt from the parts.
         let heights = pieces.heights(piece).unwrap();
+        let grounds = pieces.grounds(piece).unwrap();
         let svg = pieces.svg(piece).unwrap();
         let base = svg.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
         });
-        let with_trees = pieces
-            .trees(piece)
-            .iter()
-            .fold(heights.mixed_into(base), |hash, tree| tree.mixed_into(hash));
+        let with_trees = pieces.trees(piece).iter().fold(
+            grounds.mixed_into(heights.mixed_into(base)),
+            |hash, tree| tree.mixed_into(hash),
+        );
         assert_eq!(print, water.mixed_into(with_trees), "{piece:?}");
         assert_ne!(print, with_trees);
         checked += 1;

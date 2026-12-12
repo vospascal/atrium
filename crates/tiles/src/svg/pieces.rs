@@ -16,6 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::grounds::Grounds;
 use crate::heights::Heights;
 use crate::kinds::TileKind;
 use crate::layout::Layout;
@@ -54,6 +55,8 @@ struct Entry {
     piece: Piece,
     svg: String,
     heights: Heights,
+    /// The kind of ground under each sample of the heights.
+    grounds: Grounds,
     /// The trees whose foot is on the piece, in the layout's order.
     trees: Vec<StandingTree>,
     /// The piece's water, or `None` for a piece with no water in it.
@@ -64,7 +67,7 @@ struct Entry {
 impl Pieces {
     /// Every piece the drawing reaches into, in order (row, then column), with its
     /// fingerprint: two pieces with the same fingerprint are the same drawing over the
-    /// same heights with the same trees and the same water on it.
+    /// same heights and grounds with the same trees and the same water on it.
     /// Fingerprints are comparable within one run of the program only.
     pub fn fingerprints(&self) -> impl Iterator<Item = (Piece, u64)> + '_ {
         self.entries
@@ -93,6 +96,16 @@ impl Pieces {
             .map(|index| &self.entries[index].heights)
     }
 
+    /// The kind of ground under a piece, a sample every metre as the heights have
+    /// them, or `None` where the drawing has nothing: what a consumer needs to
+    /// know what grows where.
+    pub fn grounds(&self, piece: Piece) -> Option<&Grounds> {
+        self.entries
+            .binary_search_by_key(&piece, |entry| entry.piece)
+            .ok()
+            .map(|index| &self.entries[index].grounds)
+    }
+
     /// The water of a piece, which a consumer paints its own water over the
     /// drawing with, or `None` where the piece has no water: no shape of water
     /// reaches into it. The piece's drawing (`svg`) shows the water as well and
@@ -113,14 +126,15 @@ impl Pieces {
             .map_or(&[], |index| &self.entries[index].trees)
     }
 
-    /// How many bytes the pieces hold: their drawings' text, their heights, their trees and
-    /// their water. For a program that says where its memory is.
+    /// How many bytes the pieces hold: their drawings' text, their heights and grounds, their
+    /// trees and their water. For a program that says where its memory is.
     pub fn held_bytes(&self) -> u64 {
         self.entries
             .iter()
             .map(|entry| {
                 entry.svg.capacity()
                     + entry.heights.held_bytes()
+                    + entry.grounds.held_bytes()
                     + std::mem::size_of_val(entry.trees.as_slice())
                     + entry.water.as_ref().map_or(0, Water::held_bytes)
             })
@@ -167,21 +181,20 @@ pub(super) fn cut(
         let water = water_cut
             .zip(cut.over)
             .map(|(water_cut, over)| Water::over(*piece, water_cut.svg, over, layout));
-        Some((cut.svg, water))
+        Some((cut.svg, water, Grounds::over(*piece, layout)))
     });
-    clock.step("pieces written, with their water");
+    clock.step("pieces written, with their water and grounds");
     let entries = candidates
         .iter()
         .zip(written)
         .filter_map(|(piece, written)| {
-            written.map(|(svg, water)| {
+            written.map(|(svg, water, grounds)| {
                 let heights = Heights::over(*piece, samples);
                 let trees = standing.remove(piece).unwrap_or_default();
-                let with_trees = trees
-                    .iter()
-                    .fold(heights.mixed_into(fingerprint(&svg)), |hash, tree| {
-                        tree.mixed_into(hash)
-                    });
+                let with_trees = trees.iter().fold(
+                    grounds.mixed_into(heights.mixed_into(fingerprint(&svg))),
+                    |hash, tree| tree.mixed_into(hash),
+                );
                 let fingerprint = water
                     .as_ref()
                     .map_or(with_trees, |water| water.mixed_into(with_trees));
@@ -190,6 +203,7 @@ pub(super) fn cut(
                     fingerprint,
                     svg,
                     heights,
+                    grounds,
                     trees,
                     water,
                 }
@@ -656,12 +670,13 @@ mod tests {
             let heights = pieces
                 .heights(*piece)
                 .expect("a piece that is listed has heights");
-            let with_trees = pieces
-                .trees(*piece)
-                .iter()
-                .fold(heights.mixed_into(fingerprint(svg)), |hash, tree| {
-                    tree.mixed_into(hash)
-                });
+            let grounds = pieces
+                .grounds(*piece)
+                .expect("a piece that is listed has grounds");
+            let with_trees = pieces.trees(*piece).iter().fold(
+                grounds.mixed_into(heights.mixed_into(fingerprint(svg))),
+                |hash, tree| tree.mixed_into(hash),
+            );
             let with_water = pieces
                 .water(*piece)
                 .map_or(with_trees, |water| water.mixed_into(with_trees));

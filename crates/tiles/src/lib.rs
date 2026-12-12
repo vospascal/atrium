@@ -21,6 +21,7 @@ mod edit;
 mod fixtures;
 mod flow;
 mod glb;
+mod grounds;
 mod heights;
 mod hex;
 mod kinds;
@@ -46,6 +47,7 @@ mod water;
 static COUNTED: counted::Counted = counted::Counted;
 
 pub use api::{PatchSize, Picks, TileMap};
+pub use grounds::Grounds;
 pub use heights::Heights;
 pub use kinds::TileKind;
 pub use layout::{Kept, Layout};

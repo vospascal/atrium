@@ -545,6 +545,15 @@ let svg: Option<&str> = pieces.svg(Piece::new(column, row));
 let water: Option<&Water> = pieces.water(Piece::new(column, row));
 ```
 
+**A piece also says what kind of ground it has** (`src/grounds.rs`, 2026-12-11): `pieces.grounds(piece)` is a
+`Grounds`, the `TileKind` of the ground at every metre, on the samples of the heights below (129 by 129, both
+ends of a side counted) and `None` outside the map, for a consumer that grows something on a kind of ground (the
+map app's grass). It is what `Surface::ground` says at the point, so it follows the warped borders of the fields
+and not the hexes, and a line (a path, a ditch) is not in it: under a path it says the field. It is in the
+piece's fingerprint, so a hex painted from one kind to another changes the fingerprint of the pieces it reaches
+even where the drawing's colours would be the same. It is made in the step that writes the pieces, which is 91 ms
+at 70x70 with it; what it adds to that step is not measured apart.
+
 **A piece also says how high its ground is** (`src/heights.rs`, 2026-12-10): `pieces.heights(piece)` is a `Heights`,
 a sample every metre over the square with both ends of a side counted (129 by 129), for a consumer that lays the
 drawing over ground that rises. Four things about it are deliberate:
