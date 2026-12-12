@@ -1,0 +1,10 @@
+shows:  Alders alone, no map, as the sketch's carr: three of a carr's sizes (the generator's, 2 to 3.5 m crown, 8 to 12 m tall) on a plain grey floor, in the drawing's tree colour, beside the sketch's alders
+scene:  faked
+area:   0,-128,128,0
+tree:   at=49,-64 radius=2 height=8 growth=alder
+tree:   at=57,-64 radius=2.75 height=10 growth=alder
+tree:   at=66,-64 radius=3.5 height=12 growth=alder
+camera: view=57,-57,40 tilt=58 turn=0
+wind:   0,0
+times:  0
+sketch: docs/sketches/dutch-nature-tiles-set-2.png crop=0.67,0.05,0.97,0.6

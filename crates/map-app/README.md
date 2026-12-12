@@ -83,6 +83,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `sight.rs` | the part of the ground the screen sees, as a convex polygon (the hull of the screen's corners on the paper and on the highest ground); which chunks it touches |
 | `terrain.rs` | the ground: a mesh for each chunk from its `Ground`, the height at a point (the same triangles), the ray against the ground |
 | `trees.rs` | the trees: an instance for each, the shadows, the shapes every tree is an instance of, the light |
+| `trees.wgsl`, `trees_shader.rs` | how a tree is drawn: its trunk, its crown as a ball in three flat tones, and seen near as the sketches' trees are, clumps of leaf rosettes on a branching trunk, as a willow, clumps whose leaves hang down in strands, as a pine, flat pads high on a bare trunk, as an apple tree, a crown with apples on a thick trunk, as a birch, small clumps along a slim white trunk, as an alder, clumps along upright limbs on a trunk with spreading roots, or as one of the 27 trees of Pascal's reference sheets and pictures, the general tree drawn from its species' row (`tree_species.rs`: a leader or limbs, the crown's outline, clump size, how ragged, how dark inside, tiers for a conifer, leaves hanging in strands for a weeping willow, bark); every trunk one smooth curve flaring at its foot, in three tones with bark lines (`docs/plant-and-tree-shaders.md`); the constants written in front of it |
 | `ground.rs` | a chunk's heights as the app holds them (`Ground`), made from the generator's `Heights` or from a function, so that a scene written by hand has a ground too |
 | `land.rs` | what comes with a chunk: its ground, its trees and its water field |
 | `waves.rs` | the water's physics, pure: wavelength, speed and shoaling of a swell over a beach, where it breaks, how long it takes to reach the shore, ripples |
@@ -1011,6 +1012,13 @@ camera: view=54,-20,70 tilt=50 turn=0
 wind:   4,225
 times:  0
 ```
+
+A faked scene may stand trees on its ground, one line each, `tree: at=east,north radius=metres height=metres
+colour=5f7a3a growth=crown` (the line round the crown is its colour at two thirds, the trunk the drawing's;
+`growth=willow`, `growth=pine`, `growth=apple`, `growth=birch`, `growth=alder`, or a species by its name,
+`growth=oak`, `growth=copper-beech`, ...: `atrium_tiles::Species::name`); with trees
+and no `shape:` the ground is a plain grey floor, so a shader of what stands is seen alone
+(`crowns-alone-on-a-grey-floor`).
 
 `times` are the clock's seconds; every one gets an approved picture. `hour` (optional) lights the scene by
 the sun at that hour of the day ("Day and night"); without it the light is the drawing's own. `sketch` (optional) is a path from

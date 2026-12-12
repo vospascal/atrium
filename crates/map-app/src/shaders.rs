@@ -1,7 +1,7 @@
 //! The list of the app's shaders, and how each is put together from its files.
 //!
-//! A shader is WGSL text. Today it is the water's; more are coming (the ground, the trees,
-//! depth of field, ambient occlusion). Each is one file of WGSL (named in `LIST`), written over
+//! A shader is WGSL text: the water's, the plants' and the trees' (the passes over the frame have
+//! their own, `passes.wgsl`). Each is one file of WGSL (named in `LIST`), written over
 //! the map's shared one (`shader.wgsl`: the vertices, the frame's uniform, the helpers), with the
 //! constants that the Rust side owns written between them from Rust (`water_shader::constants`),
 //! so that a number the tests of `waves.rs` check is the number in the shader.
@@ -13,13 +13,14 @@
 
 use std::path::Path;
 
-use crate::{plants_shader, water_shader};
+use crate::{plants_shader, trees_shader, water_shader};
 
 /// The shaders there are, by name for a renderer to tell which pipeline a text is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShaderId {
     Water,
     Plants,
+    Trees,
 }
 
 /// A WGSL file: its name, and its text as the program was built with it.
@@ -65,6 +66,16 @@ pub const LIST: &[Shader] = &[
         own: File {
             name: "plants.wgsl",
             compiled_in: include_str!("plants.wgsl"),
+        },
+    },
+    Shader {
+        id: ShaderId::Trees,
+        name: "trees",
+        shared: SHARED,
+        constants: trees_shader::constants,
+        own: File {
+            name: "trees.wgsl",
+            compiled_in: include_str!("trees.wgsl"),
         },
     },
 ];
@@ -181,6 +192,15 @@ mod tests {
                     "vertex_world",
                 ],
                 ShaderId::Plants => &["vertex_tuft", "tuft_main"],
+                ShaderId::Trees => &[
+                    "vertex_crown",
+                    "crown_main",
+                    "vertex_outline",
+                    "vertex_trunk",
+                    "tree_flat_main",
+                    "vertex_parts",
+                    "parts_main",
+                ],
             };
             for name in wanted {
                 assert!(

@@ -1,0 +1,8 @@
+shows:  A weeping willow alone at its real grown size on a plain grey floor, seen from low on its side, beside the picture Pascal gave of one
+scene:  faked
+area:   -40,-40,40,40
+tree:   at=0,0 radius=7 height=17 growth=weeping-willow
+camera: view=0,9,58 tilt=76 turn=0
+wind:   0,0
+times:  0
+sketch: docs/sketches/weeping-willow.png

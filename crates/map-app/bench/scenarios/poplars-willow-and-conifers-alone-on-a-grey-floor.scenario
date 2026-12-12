@@ -1,0 +1,14 @@
+shows:  Poplars, the white willow and the conifers, alone at their real grown sizes on a plain grey floor, left to right: grey poplar, white poplar, aspen, white willow, Douglas fir, Norway spruce, larch, beside Pascal's silhouettes card
+scene:  faked
+area:   -20,-148,148,60
+tree:   at=14,-64 radius=7 height=30 growth=grey-poplar
+tree:   at=34,-64 radius=6 height=25 growth=white-poplar
+tree:   at=54,-64 radius=4 height=20 growth=aspen
+tree:   at=74,-64 radius=7 height=20 growth=white-willow
+tree:   at=94,-64 radius=4 height=35 growth=douglas-fir
+tree:   at=114,-64 radius=3.5 height=30 growth=norway-spruce
+tree:   at=134,-64 radius=4 height=28 growth=larch
+camera: view=74,-40,180 tilt=70 turn=0
+wind:   0,0
+times:  0
+sketch: docs/sketches/tree-silhouettes-summer.png crop=0.08,0.62,0.99,0.97

@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use atrium_tiles::{Heights, Piece, WaterKind};
+use atrium_tiles::{Heights, Piece, StandingTree, WaterKind};
 
 use crate::bench::shape::Shape;
 use crate::bench::staged::Staged;
@@ -28,6 +28,8 @@ use crate::water_field::{GridWater, WaterField, WaterGrid};
 
 const SAND: [f32; 3] = [232.0, 214.0, 164.0];
 const PASTURE: [f32; 3] = [184.0, 192.0, 98.0];
+/// The floor of a scene of trees and no shapes: a plain mid grey, so what stands on it is seen alone.
+const FLOOR: [f32; 3] = [118.0, 118.0, 116.0];
 /// The sea's tint where it is shallow and where it is as deep as the generator's floor goes
 /// (`waves::SEA_FLOOR_METRES`), and the same for every other water.
 const SEA_SHALLOW: [f32; 3] = [132.0, 176.0, 178.0];
@@ -65,7 +67,9 @@ impl FakedWater<'_> {
             .shapes
             .iter()
             .any(|shape| shape.sandy() && shape.ground(east, north) > 0.0);
-        if sandy {
+        if self.shapes.is_empty() {
+            FLOOR
+        } else if sandy {
             SAND
         } else {
             PASTURE
@@ -136,8 +140,8 @@ fn bytes(colour: [f32; 3], alpha: f32) -> [u8; 4] {
     [red, green, blue, (alpha * 255.0).round() as u8]
 }
 
-/// The chunk `piece` of the scene.
-fn chunk(source: &FakedWater, piece: Piece) -> Drawn {
+/// The chunk `piece` of the scene, with the trees of `trees` whose foot is in it.
+fn chunk(source: &FakedWater, piece: Piece, trees: &[StandingTree]) -> Drawn {
     let chunk_picture = picture(
         piece,
         detail::picture_pixels(AT_ONCE),
@@ -174,15 +178,20 @@ fn chunk(source: &FakedWater, piece: Piece) -> Drawn {
         water: cover,
         land: Land {
             heights: Arc::new(heights),
-            trees: Arc::from([]),
+            trees: trees
+                .iter()
+                .filter(|tree| Piece::at(tree.east(), tree.north()) == piece)
+                .copied()
+                .collect(),
             water: field.map(Arc::new),
             plants: None,
         },
     }
 }
 
-/// The chunks of the ground in `area` (west, south, east, north), made from the shapes.
-pub fn staged(area: [f64; 4], shapes: &[Shape]) -> Staged {
+/// The chunks of the ground in `area` (west, south, east, north), made from the shapes, with `trees`
+/// standing on it.
+pub fn staged(area: [f64; 4], shapes: &[Shape], trees: &[StandingTree]) -> Staged {
     let source = FakedWater { shapes };
     let pieces = chunks::touching(MetreRect {
         west: area[0],
@@ -192,7 +201,7 @@ pub fn staged(area: [f64; 4], shapes: &[Shape]) -> Staged {
     });
     let chunks: Vec<(Piece, Drawn)> = pieces
         .iter()
-        .map(|piece| (*piece, chunk(&source, *piece)))
+        .map(|piece| (*piece, chunk(&source, *piece, trees)))
         .collect();
     // the page covers whole chunks, as the generator's does
     let ground = pieces.iter().map(|piece| chunks::ground(*piece));
@@ -232,7 +241,7 @@ mod tests {
     #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_area_is_made_of_whole_chunks_that_touch_it() {
         // 128 m a chunk: four across and two up
-        let scene = staged([-384.0, -128.0, 128.0, 128.0], &beach());
+        let scene = staged([-384.0, -128.0, 128.0, 128.0], &beach(), &[]);
         assert_eq!(scene.pieces.len(), 8);
         assert_eq!(scene.chunks.len(), 8);
         for (piece, _) in &scene.chunks {
@@ -243,7 +252,9 @@ mod tests {
         // an area that is not on the chunks' edges has the chunks it touches: three columns
         // (-256..-128, -128..0, 0..128) by two rows
         assert_eq!(
-            staged([-130.0, -10.0, 10.0, 10.0], &beach()).pieces.len(),
+            staged([-130.0, -10.0, 10.0, 10.0], &beach(), &[])
+                .pieces
+                .len(),
             6
         );
     }
@@ -251,7 +262,7 @@ mod tests {
     #[test]
     #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_chunks_pictures_are_the_size_the_apps_are_and_its_water_is_where_the_shapes_say() {
-        let scene = staged([-128.0, -128.0, 128.0, 128.0], &beach());
+        let scene = staged([-128.0, -128.0, 128.0, 128.0], &beach(), &[]);
         for (piece, drawn) in &scene.chunks {
             assert_eq!(drawn.levels.len(), detail::mip_levels(AT_ONCE));
             assert_eq!(drawn.levels[0].width, detail::picture_pixels(AT_ONCE));
@@ -312,7 +323,7 @@ mod tests {
     #[test]
     #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_ground_rises_behind_the_beach_and_is_flat_under_the_sea() {
-        let scene = staged([-128.0, -128.0, 128.0, 128.0], &beach());
+        let scene = staged([-128.0, -128.0, 128.0, 128.0], &beach(), &[]);
         let (_, land) = scene
             .chunks
             .iter()

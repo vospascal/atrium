@@ -1,0 +1,10 @@
+shows:  Pines alone, no map, as the sketches' heath pines: three of a heath's sizes (the generator's, 2 to 3 m crown, 6 to 9 m tall) on a plain grey floor, two in the drawing's tree colour and the right one in the sketch's pine colour (556244, a pad's mean), beside the sketch's pines
+scene:  faked
+area:   0,-128,128,0
+tree:   at=48,-64 radius=2 height=6 growth=pine
+tree:   at=57,-64 radius=2.5 height=7.5 growth=pine
+tree:   at=67,-64 radius=3 height=9 colour=556244 growth=pine
+camera: view=58,-58,34 tilt=58 turn=0
+wind:   0,0
+times:  0
+sketch: docs/sketches/dutch-3d-layouts-dijk-and-heath.png crop=0.51,0.016,0.925,0.223

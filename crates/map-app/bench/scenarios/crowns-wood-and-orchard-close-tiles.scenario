@@ -1,0 +1,9 @@
+shows:  Crowns seen near: a wood beside an orchard, for the look of a crown seen near
+scene:  tiles
+map:
+  wo wo or or
+   wo wo or or
+  wo wo or or
+camera: view=60,-30,70 tilt=50 turn=0
+wind:   4,225
+times:  0

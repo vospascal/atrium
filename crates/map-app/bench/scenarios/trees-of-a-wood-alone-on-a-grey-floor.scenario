@@ -1,0 +1,13 @@
+shows:  The trees a wood is a mix of, alone at their real grown sizes on a plain grey floor, left to right: oak, beech, ash, sycamore maple, hornbeam, small-leaved lime, beside Pascal's silhouettes card
+scene:  faked
+area:   -20,-148,148,60
+tree:   at=14,-64 radius=8 height=25 growth=oak
+tree:   at=34,-64 radius=8 height=28 growth=beech
+tree:   at=54,-64 radius=6 height=25 growth=ash
+tree:   at=74,-64 radius=7 height=22 growth=sycamore-maple
+tree:   at=94,-64 radius=5 height=16 growth=hornbeam
+tree:   at=114,-64 radius=6 height=22 growth=small-leaved-lime
+camera: view=64,-40,165 tilt=70 turn=0
+wind:   0,0
+times:  0
+sketch: docs/sketches/tree-silhouettes-summer.png crop=0.08,0.06,0.99,0.66

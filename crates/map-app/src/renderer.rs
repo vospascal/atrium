@@ -21,6 +21,7 @@ use crate::shelter::{self, Shelter};
 use crate::terrain::{complete_indices, GroundMesh, WorldVertex};
 use crate::tree_forms::{self, Ball, Drawn};
 use crate::trees::{self, Stand, TreeInstance};
+use crate::trees_shader;
 use crate::water_field::WaterField;
 use crate::water_shader;
 use crate::wind::Wind;
@@ -222,10 +223,10 @@ pub struct Renderer {
     /// Opaque and see-through triangles in the world.
     solid_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
-    /// Crowns, the line round them (their inside, made larger) and trunks.
-    crown_pipeline: wgpu::RenderPipeline,
-    outline_pipeline: wgpu::RenderPipeline,
-    trunk_pipeline: wgpu::RenderPipeline,
+    /// Crowns, the line round them (their inside, made larger) and trunks (`trees.wgsl`), replaced as
+    /// a whole when the shader's text is.
+    tree_pipelines: TreePipelines,
+    tree_pipeline_layout: wgpu::PipelineLayout,
     /// The forms of the ball a crown is, in the order of `Ball::ALL`.
     crown_shapes: [GpuShape; 3],
     trunk_shape: GpuShape,
@@ -431,6 +432,114 @@ fn build_plants_pipeline(
             cull_mode: None,
         },
     )
+}
+
+/// The trees' pipelines (`trees.wgsl`): every tree is an instance of a shared shape (a form of the
+/// ball for its crown, the cylinder for its trunk), with the line round a crown its larger copy seen
+/// from inside.
+struct TreePipelines {
+    crown: wgpu::RenderPipeline,
+    outline: wgpu::RenderPipeline,
+    trunk: wgpu::RenderPipeline,
+    /// A tree seen near: its wood, the dark insides of its clumps and its rosettes of leaves.
+    near: wgpu::RenderPipeline,
+}
+
+impl TreePipelines {
+    fn build(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+        target_format: wgpu::TextureFormat,
+    ) -> TreePipelines {
+        let shape_attributes = wgpu::vertex_attr_array![0 => Float32x3];
+        let shape_points = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<[f32; 3]>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &shape_attributes,
+        };
+        // the order of `TreeInstance`'s fields: foot and radius, the four sizes, the sink, three colours,
+        // how it grows
+        let instance_attributes = wgpu::vertex_attr_array![
+            1 => Float32x4,
+            2 => Float32x4,
+            3 => Float32,
+            4 => Unorm8x4,
+            5 => Unorm8x4,
+            6 => Unorm8x4,
+            7 => Float32,
+        ];
+        let tree_instances = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<TreeInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &instance_attributes,
+        };
+        let near_instances = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<TreeInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &instance_attributes,
+        };
+        let buffers = [Some(shape_points), Some(tree_instances)];
+        let pipeline = |label: &str, vertex_entry: &str, fragment_entry: &str, cull: wgpu::Face| {
+            build_pipeline(
+                device,
+                shader,
+                target_format,
+                &Spec {
+                    label,
+                    layout,
+                    vertex_entry,
+                    buffers: &buffers,
+                    fragment_entry,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::COLOR,
+                    depth: Depth::Solid,
+                    alpha_to_coverage: false,
+                    cull_mode: Some(cull),
+                },
+            )
+        };
+        TreePipelines {
+            crown: pipeline(
+                "tree crowns",
+                "vertex_crown",
+                "crown_main",
+                wgpu::Face::Back,
+            ),
+            // the line round a crown is its larger copy seen from inside
+            outline: pipeline(
+                "tree outlines",
+                "vertex_outline",
+                "tree_flat_main",
+                wgpu::Face::Front,
+            ),
+            trunk: pipeline(
+                "tree trunks",
+                "vertex_trunk",
+                "tree_flat_main",
+                wgpu::Face::Back,
+            ),
+            // the parts have no vertices of their own: the instance is the only buffer, and an edge is
+            // as many of a pixel's samples as the part covers
+            near: build_pipeline(
+                device,
+                shader,
+                target_format,
+                &Spec {
+                    label: "trees seen near",
+                    layout,
+                    vertex_entry: "vertex_parts",
+                    buffers: &[Some(near_instances)],
+                    fragment_entry: "parts_main",
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::COLOR,
+                    depth: Depth::Solid,
+                    alpha_to_coverage: true,
+                    cull_mode: None,
+                },
+            ),
+        }
+    }
 }
 
 /// The vertices of a tuft: seven triangles (`plants.wgsl`).
@@ -756,61 +865,14 @@ impl Renderer {
             false,
             None,
         );
-        let shape_attributes = wgpu::vertex_attr_array![0 => Float32x3];
-        let shape_points = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<[f32; 3]>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &shape_attributes,
-        };
-        // the order of `TreeInstance`'s fields: foot and radius, the four sizes, the sink, three colours
-        let instance_attributes = wgpu::vertex_attr_array![
-            1 => Float32x4,
-            2 => Float32x4,
-            3 => Float32,
-            4 => Unorm8x4,
-            5 => Unorm8x4,
-            6 => Unorm8x4,
-        ];
-        let tree_instances = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<TreeInstance>() as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &instance_attributes,
-        };
-        let tree_buffers = [Some(shape_points), Some(tree_instances)];
-        let tree_pipeline =
-            |label: &str, vertex_entry: &str, fragment_entry: &str, cull: wgpu::Face| {
-                pipeline(
-                    label,
-                    &world_flat_layout,
-                    vertex_entry,
-                    &tree_buffers,
-                    fragment_entry,
-                    None,
-                    wgpu::ColorWrites::COLOR,
-                    Depth::Solid,
-                    false,
-                    Some(cull),
-                )
-            };
-        let crown_pipeline = tree_pipeline(
-            "tree crowns",
-            "vertex_crown",
-            "crown_main",
-            wgpu::Face::Back,
-        );
-        // the line round a crown is its larger copy seen from inside
-        let outline_pipeline = tree_pipeline(
-            "tree outlines",
-            "vertex_outline",
-            "tree_flat_main",
-            wgpu::Face::Front,
-        );
-        let trunk_pipeline = tree_pipeline(
-            "tree trunks",
-            "vertex_trunk",
-            "tree_flat_main",
-            wgpu::Face::Back,
-        );
+        let trees_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("trees shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                shaders::joined(&shaders::ShaderId::Trees.shader().compiled_in()).into(),
+            ),
+        });
+        let tree_pipelines =
+            TreePipelines::build(device, &trees_shader, &world_flat_layout, target_format);
         let shape = |label: &str, shape: trees::Shape| {
             let buffer = |bytes: &[u8], usage: wgpu::BufferUsages| {
                 let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -921,9 +983,8 @@ impl Renderer {
             ground_water_layout,
             solid_pipeline,
             overlay_pipeline,
-            crown_pipeline,
-            outline_pipeline,
-            trunk_pipeline,
+            tree_pipelines,
+            tree_pipeline_layout: world_flat_layout,
             crown_shapes,
             trunk_shape,
             stands: HashMap::new(),
@@ -971,26 +1032,39 @@ impl Renderer {
             label: Some("map shader, reloaded"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
+        // built first and kept only if the device says nothing against them
+        enum Rebuilt {
+            Water(wgpu::RenderPipeline),
+            Plants(wgpu::RenderPipeline),
+            Trees(TreePipelines),
+        }
         let rebuilt = match id {
-            shaders::ShaderId::Water => build_water_pipeline(
+            shaders::ShaderId::Water => Rebuilt::Water(build_water_pipeline(
                 device,
                 &module,
                 &self.ground_water_layout,
                 self.target_format,
-            ),
-            shaders::ShaderId::Plants => build_plants_pipeline(
+            )),
+            shaders::ShaderId::Plants => Rebuilt::Plants(build_plants_pipeline(
                 device,
                 &module,
                 &self.plants_pipeline_layout,
                 self.target_format,
-            ),
+            )),
+            shaders::ShaderId::Trees => Rebuilt::Trees(TreePipelines::build(
+                device,
+                &module,
+                &self.tree_pipeline_layout,
+                self.target_format,
+            )),
         };
         if let Some(why) = pollster::block_on(scope.pop()) {
             return Err(why.to_string());
         }
-        match id {
-            shaders::ShaderId::Water => self.ground_water_pipeline = rebuilt,
-            shaders::ShaderId::Plants => self.plants_pipeline = rebuilt,
+        match rebuilt {
+            Rebuilt::Water(pipeline) => self.ground_water_pipeline = pipeline,
+            Rebuilt::Plants(pipeline) => self.plants_pipeline = pipeline,
+            Rebuilt::Trees(pipelines) => self.tree_pipelines = pipelines,
         }
         Ok(())
     }
@@ -1756,19 +1830,24 @@ impl Renderer {
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_vertex_buffer(1, stand.instances.slice(..));
                             // the trunk; then for each form of the ball the line round the crown
-                            // (its larger inside) and the crown, each for the trees that have it
+                            // (its larger inside) and the crown, each for the trees that have it; a
+                            // tree in full (the first) is its parts seen near instead, its wood with them
                             let held = |trees: Range<u32>| trees.start..trees.end.min(stand.trees);
-                            let forms = Ball::ALL.into_iter().zip(&self.crown_shapes);
+                            let near = held(drawn.of_form(Ball::Full));
+                            let forms = Ball::ALL
+                                .into_iter()
+                                .zip(&self.crown_shapes)
+                                .filter(|(ball, _)| *ball != Ball::Full);
                             let parts = std::iter::once((
-                                &self.trunk_pipeline,
+                                &self.tree_pipelines.trunk,
                                 &self.trunk_shape,
-                                0..drawn.trunks,
+                                near.end.min(drawn.trunks)..drawn.trunks,
                             ))
                             .chain(forms.flat_map(|(ball, shape)| {
                                 let trees = drawn.of_form(ball);
                                 [
-                                    (&self.outline_pipeline, shape, trees.clone()),
-                                    (&self.crown_pipeline, shape, trees),
+                                    (&self.tree_pipelines.outline, shape, trees.clone()),
+                                    (&self.tree_pipelines.crown, shape, trees),
                                 ]
                             }));
                             for (pipeline, shape, trees) in parts {
@@ -1783,6 +1862,11 @@ impl Renderer {
                                     wgpu::IndexFormat::Uint16,
                                 );
                                 pass.draw_indexed(0..shape.triangle_indices, 0, trees);
+                            }
+                            if !near.is_empty() {
+                                pass.set_pipeline(&self.tree_pipelines.near);
+                                pass.set_vertex_buffer(0, stand.instances.slice(..));
+                                pass.draw(0..trees_shader::NEAR_VERTICES, near);
                             }
                         }
                     }

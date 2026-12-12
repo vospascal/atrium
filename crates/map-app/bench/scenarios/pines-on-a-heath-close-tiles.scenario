@@ -1,0 +1,10 @@
+shows:  Pines seen near on real tiles: a heath between pastures, its trees near its edge, as the generator lays them
+scene:  tiles
+map:
+  pa he pa
+   pa he pa
+  pa he pa
+camera: view=40,-28,60 tilt=55 turn=0
+wind:   4,225
+times:  0
+sketch: docs/sketches/dutch-3d-layouts-dijk-and-heath.png crop=0.51,0.016,0.925,0.223

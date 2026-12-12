@@ -1,0 +1,10 @@
+shows:  Birches seen near on real tiles: a bog between pastures, its birches near its edge, as the generator lays them
+scene:  tiles
+map:
+  pa bo pa
+   pa bo pa
+  pa bo pa
+camera: view=40,-28,60 tilt=55 turn=0
+wind:   4,225
+times:  0
+sketch: docs/sketches/dutch-nature-tiles-set-2.png crop=0.33,0.05,0.62,0.6

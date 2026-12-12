@@ -1,0 +1,39 @@
+shows:  Every kind of tree in one line at its real grown size on a plain grey floor, to compare them: left to right crown, willow, pine, apple, birch, alder, oak, beech, copper beech, hornbeam, ash, sycamore maple, small leaved lime, large leaved lime, elm, columnar elm, white elm, horse chestnut, sweet chestnut, walnut, plane, robinia, honey locust, wild cherry, grey poplar, white poplar, lombardy poplar, aspen, white willow, weeping willow, douglas fir, norway spruce, larch
+scene:  faked
+area:   -20,-60,469.3,120
+tree:   at=0,0 radius=4.5 height=12 colour=5f7a3a
+tree:   at=9.3,0 radius=1.8 height=4 colour=9b965c growth=willow
+tree:   at=16.1,0 radius=2 height=6 growth=pine
+tree:   at=23.3,0 radius=2.2 height=5.5 growth=apple
+tree:   at=29.8,0 radius=1.3 height=6 growth=birch
+tree:   at=36.1,0 radius=2 height=8 growth=alder
+tree:   at=49.1,0 radius=8 height=25 growth=oak
+tree:   at=68.1,0 radius=8 height=28 growth=beech
+tree:   at=87.1,0 radius=8 height=25 growth=copper-beech
+tree:   at=103.1,0 radius=5 height=16 growth=hornbeam
+tree:   at=117.1,0 radius=6 height=25 growth=ash
+tree:   at=133.1,0 radius=7 height=22 growth=sycamore-maple
+tree:   at=149.1,0 radius=6 height=22 growth=small-leaved-lime
+tree:   at=165.1,0 radius=7 height=25 growth=large-leaved-lime
+tree:   at=182.1,0 radius=7 height=25 growth=elm
+tree:   at=195.1,0 radius=3 height=18 growth=columnar-elm
+tree:   at=209.1,0 radius=8 height=25 growth=white-elm
+tree:   at=228.1,0 radius=8 height=22 growth=horse-chestnut
+tree:   at=247.1,0 radius=8 height=25 growth=sweet-chestnut
+tree:   at=266.1,0 radius=8 height=20 growth=walnut
+tree:   at=285.1,0 radius=8 height=30 growth=plane
+tree:   at=302.1,0 radius=6 height=20 growth=robinia
+tree:   at=317.1,0 radius=6 height=18 growth=honey-locust
+tree:   at=331.1,0 radius=5 height=18 growth=wild-cherry
+tree:   at=346.1,0 radius=7 height=30 growth=grey-poplar
+tree:   at=362.1,0 radius=6 height=25 growth=white-poplar
+tree:   at=373.7,0 radius=2.6 height=28 growth=lombardy-poplar
+tree:   at=383.3,0 radius=4 height=20 growth=aspen
+tree:   at=397.3,0 radius=7 height=20 growth=white-willow
+tree:   at=414.3,0 radius=7 height=17 growth=weeping-willow
+tree:   at=428.3,0 radius=4 height=35 growth=douglas-fir
+tree:   at=438.8,0 radius=3.5 height=30 growth=norway-spruce
+tree:   at=449.3,0 radius=4 height=28 growth=larch
+camera: view=224.65,60,620 tilt=78 turn=0
+wind:   0,0
+times:  0

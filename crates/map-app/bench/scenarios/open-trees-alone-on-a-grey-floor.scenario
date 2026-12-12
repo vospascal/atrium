@@ -1,0 +1,13 @@
+shows:  Open and layered trees, alone at their real grown sizes on a plain grey floor, left to right: sweet chestnut, walnut, plane, robinia, honey locust, wild cherry, beside Pascal's silhouettes card
+scene:  faked
+area:   -20,-148,148,60
+tree:   at=14,-64 radius=8 height=25 growth=sweet-chestnut
+tree:   at=34,-64 radius=8 height=20 growth=walnut
+tree:   at=54,-64 radius=8 height=30 growth=plane
+tree:   at=74,-64 radius=6 height=20 growth=robinia
+tree:   at=94,-64 radius=6 height=18 growth=honey-locust
+tree:   at=114,-64 radius=5 height=18 growth=wild-cherry
+camera: view=64,-40,165 tilt=70 turn=0
+wind:   0,0
+times:  0
+sketch: docs/sketches/tree-silhouettes-summer.png crop=0.08,0.06,0.99,0.66

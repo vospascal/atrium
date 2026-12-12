@@ -1,0 +1,11 @@
+shows:  The crown shader alone, no map: four trees on a plain grey floor, the drawing's plain tree and a wood's core, a pale grey-green one (93a98f) and a small one
+scene:  faked
+area:   0,-128,128,0
+tree:   at=40,-64 radius=4.5 height=12 colour=5f7a3a
+tree:   at=52,-64 radius=5.5 height=14 colour=47622d
+tree:   at=64,-64 radius=3.5 height=8 colour=93a98f
+tree:   at=74,-64 radius=2.2 height=5 colour=5f7a3a
+camera: view=57,-58,48 tilt=55 turn=0
+wind:   0,0
+times:  0
+sketch: docs/sketches/campsite-sheep-tile.png crop=0.07,0.05,0.40,0.35

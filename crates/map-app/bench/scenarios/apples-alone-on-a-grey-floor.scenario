@@ -1,0 +1,10 @@
+shows:  Apple trees alone, no map, as the sketch's orchard: three of an orchard's sizes (the generator's, 2.2 to 2.6 m crown, 5.5 to 6.5 m tall) on a plain grey floor, in the drawing's tree colour, beside the sketch's apple trees
+scene:  faked
+area:   0,-128,128,0
+tree:   at=50,-64 radius=2.2 height=5.5 growth=apple
+tree:   at=57,-64 radius=2.4 height=6 growth=apple
+tree:   at=64,-64 radius=2.6 height=6.5 growth=apple
+camera: view=57,-60,26 tilt=58 turn=0
+wind:   0,0
+times:  0
+sketch: docs/sketches/dutch-3d-layouts-dijk-and-heath.png crop=0.136,0.622,0.455,0.829

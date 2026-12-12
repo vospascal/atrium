@@ -1,0 +1,10 @@
+shows:  Alders seen near on real tiles: a carr between a pasture and a lake, as the generator lays it
+scene:  tiles
+map:
+  pa ca la
+   pa ca la
+  pa ca la
+camera: view=40,-28,60 tilt=55 turn=0
+wind:   4,225
+times:  0
+sketch: docs/sketches/dutch-nature-tiles-set-2.png crop=0.67,0.05,0.97,0.6

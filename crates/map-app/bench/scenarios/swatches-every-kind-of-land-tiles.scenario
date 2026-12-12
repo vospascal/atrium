@@ -1,0 +1,12 @@
+shows:  Every kind of land side by side, two hexes each: what grows on each (the swatch sheet of `docs/plant-and-tree-shaders.md`)
+scene:  tiles
+map:
+  pa pa me me ha ha da da dk dk
+   pa pa me me ha ha da da dk dk
+  ma ma he he bo bo sa sa cr cr
+   ma ma he he bo bo sa sa cr cr
+  bu bu or or wo wo ca ca wi wi
+   bu bu or or wo wo ca ca wi wi
+camera: view=131,-62,280 tilt=45 turn=0
+wind:   4,225
+times:  0

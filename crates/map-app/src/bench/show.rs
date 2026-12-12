@@ -81,7 +81,11 @@ impl Show {
         let started = Instant::now();
         let staged = match &scenario.scene {
             Scene::Tiles { map, seed } => tiles::staged(map, *seed)?,
-            Scene::Faked { area, shapes } => faked::staged(*area, shapes),
+            Scene::Faked {
+                area,
+                shapes,
+                trees,
+            } => faked::staged(*area, shapes, trees),
         };
         let made = started.elapsed();
         let started = Instant::now();

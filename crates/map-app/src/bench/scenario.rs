@@ -17,9 +17,13 @@
 //!
 //! A scene is `tiles` (a tiny map in the generator's own text, after `map:`, each line indented
 //! two spaces, run through the generator as the app does) or `faked` (shapes, `bench/shape.rs`, and
-//! no generator).
+//! no generator). A faked scene may stand trees on its ground, one `tree:` line each
+//! (`tree: at=40,-64 radius=4.5 height=12 colour=5f7a3a`); with trees and no shapes its ground is a
+//! plain grey floor, to see a shader of what stands alone.
 
 use std::path::{Path, PathBuf};
+
+use atrium_tiles::{Growth, Species, StandingTree};
 
 use crate::bench::shape::Shape;
 use crate::passes::{DepthOfField, Passes};
@@ -47,8 +51,14 @@ pub struct Sketch {
 pub enum Scene {
     /// A tiny map in the generator's text, laid out and drawn by the generator.
     Tiles { map: String, seed: u64 },
-    /// Shapes over an area of ground (west, south, east, north in metres), no generator.
-    Faked { area: [f64; 4], shapes: Vec<Shape> },
+    /// Shapes over an area of ground (west, south, east, north in metres), no generator, and trees
+    /// placed by hand; with trees and no shapes the ground is a plain grey floor, to judge what stands
+    /// on it alone.
+    Faked {
+        area: [f64; 4],
+        shapes: Vec<Shape>,
+        trees: Vec<StandingTree>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +91,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut seed = 1u64;
     let mut area = None;
     let mut shapes = Vec::new();
+    let mut trees = Vec::new();
     let mut camera = None;
     let mut wind = None;
     let mut hour = None;
@@ -146,6 +157,9 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             "shape" => {
                 shapes.push(Shape::parse(value).map_err(|why| fail(line_number, why))?);
             }
+            "tree" => {
+                trees.push(parse_tree(value).map_err(|why| fail(line_number, why))?);
+            }
             "camera" => {
                 once(camera.is_some())?;
                 camera = Some(parse_camera(value).map_err(|why| fail(line_number, why))?);
@@ -189,7 +203,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, camera, wind, hour, times, passes, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, camera, wind, hour, times, passes, sketch)"),
                 ))
             }
         }
@@ -197,9 +211,9 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let missing = |key: &str| format!("{name}.{EXTENSION}: it has no `{key}:`");
     let scene = match kind {
         Some((_, kind)) if kind == "tiles" => {
-            if !shapes.is_empty() || area.is_some() {
+            if !shapes.is_empty() || !trees.is_empty() || area.is_some() {
                 return Err(format!(
-                    "{name}.{EXTENSION}: a `tiles` scene has a `map:` and no shapes or area"
+                    "{name}.{EXTENSION}: a `tiles` scene has a `map:` and no shapes, trees or area"
                 ));
             }
             let map = map
@@ -213,12 +227,13 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                     "{name}.{EXTENSION}: a `faked` scene has shapes and an area, not a map"
                 ));
             }
-            if shapes.is_empty() {
+            if shapes.is_empty() && trees.is_empty() {
                 return Err(missing("shape"));
             }
             Scene::Faked {
                 area: area.ok_or_else(|| missing("area"))?,
                 shapes,
+                trees,
             }
         }
         Some((line, kind)) => {
@@ -244,6 +259,85 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         sketch,
         passes: passes.unwrap_or(Passes::NONE),
     })
+}
+
+/// The colour of a trunk in the generator's drawing (its `TRUNK`), which a tree placed by hand has.
+const TRUNK: [u8; 3] = [123, 98, 68];
+
+/// `at=east,north radius=3 height=9 colour=5f7a3a growth=pine`: a tree placed by hand (colour and growth
+/// may be left out: the drawing's plain tree, a crown). Its line round the crown is its
+/// crown's colour at two thirds, as the drawing's are near enough.
+fn parse_tree(text: &str) -> Result<StandingTree, String> {
+    let (mut at, mut radius, mut height, mut colour) = (None, None, None, [95, 122, 58]);
+    let mut growth = Growth::Crown;
+    for word in text.split_whitespace() {
+        let (key, value) = word
+            .split_once('=')
+            .ok_or_else(|| format!("`{word}` is not `name=value`"))?;
+        let metres = |value: &str| {
+            value
+                .parse::<f64>()
+                .ok()
+                .filter(|metres| *metres > 0.0 && metres.is_finite())
+                .ok_or_else(|| format!("{key} is metres over 0, not `{value}`"))
+        };
+        match key {
+            "at" => at = Some(numbers::<2>(value).map_err(|why| format!("at: {why}"))?),
+            "radius" => radius = Some(metres(value)?),
+            "height" => height = Some(metres(value)?),
+            "colour" => {
+                let channel = |from: usize| {
+                    value
+                        .get(from..from + 2)
+                        .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                };
+                colour = match (value.len(), channel(0), channel(2), channel(4)) {
+                    (6, Some(red), Some(green), Some(blue)) => [red, green, blue],
+                    _ => return Err(format!("colour is six hex digits (5f7a3a), not `{value}`")),
+                };
+            }
+            "growth" => {
+                growth = match value {
+                    "crown" => Growth::Crown,
+                    "willow" => Growth::Willow,
+                    "pine" => Growth::Pine,
+                    "apple" => Growth::Apple,
+                    "birch" => Growth::Birch,
+                    "alder" => Growth::Alder,
+                    other => match Species::named(other) {
+                        Some(species) => Growth::Species(species),
+                        None => {
+                            return Err(format!(
+                                "growth is crown, willow, pine, apple, birch, alder or a species \
+                                 (oak, beech, ...: `atrium_tiles::Species::name`), not `{value}`"
+                            ))
+                        }
+                    },
+                }
+            }
+            other => {
+                return Err(format!(
+                    "`{other}` is not at, radius, height, colour or growth"
+                ))
+            }
+        }
+    }
+    let [east, north] = at.ok_or("a tree needs at=east,north")?;
+    let radius = radius.ok_or("a tree needs radius=metres")?;
+    let height = height.ok_or("a tree needs height=metres")?;
+    if height < radius {
+        return Err(format!(
+            "a tree of radius {radius} is at least as tall, not {height}"
+        ));
+    }
+    let outline = colour.map(|channel| (f64::from(channel) * 2.0 / 3.0).round() as u8);
+    Ok(StandingTree::placed(
+        (east, north),
+        radius,
+        height,
+        [colour, outline, TRUNK],
+        growth,
+    ))
 }
 
 /// `dof=tilt ao=on`: the passes a scenario is judged with, each optional.
@@ -404,7 +498,7 @@ camera: view=0,0,100
         let scenario = parse("beach", FAKED).unwrap();
         assert_eq!(scenario.name, "beach");
         assert_eq!(scenario.shows, "A beach");
-        let Scene::Faked { area, shapes } = &scenario.scene else {
+        let Scene::Faked { area, shapes, .. } = &scenario.scene else {
             panic!("faked")
         };
         assert_eq!(area, &[-420.0, -130.0, 130.0, 130.0]);
@@ -524,7 +618,7 @@ camera: view=0,0,100
         assert!(
             parse("case", &format!("{TILES}shape: pond radius=1 depth=1\n"))
                 .unwrap_err()
-                .contains("no shapes or area")
+                .contains("no shapes, trees or area")
         );
     }
 }
