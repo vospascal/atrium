@@ -535,7 +535,7 @@ fn carried_past_the_rim(samples: &mut [Sample], across: usize, reach: usize) {
 /// format a filtered texture of four channels holds. Values below the smallest normal one
 /// (0.00006) are 0, and those above the largest (65504) are that: the field holds depths and
 /// speeds of metres.
-fn half_bits(value: f32) -> u16 {
+pub(crate) fn half_bits(value: f32) -> u16 {
     let bits = value.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
     let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;

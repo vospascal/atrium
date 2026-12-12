@@ -1,0 +1,78 @@
+//! What the plants' shader (`plants.wgsl`) is given from Rust: its constants, written in front of
+//! it, so that a number `plants.rs` tests is the number in the shader.
+
+use std::fmt::Write as _;
+
+use atrium_tiles::Piece;
+
+use crate::chunks::INNER_UV;
+use crate::plants;
+
+/// The constants the plants' shader reads, as WGSL.
+pub fn constants() -> String {
+    let mut text = String::new();
+    let [east, south] = plants::SPOT_MULTIPLIERS;
+    let numbers = [
+        // how wide a tuft is when all are drawn, and the sides of a chunk and of a block of it
+        ("TUFT_WIDTH", plants::TUFT_WIDTH_METRES),
+        ("CHUNK_SIDE", Piece::SIDE),
+        ("BLOCK_SIDE", plants::BLOCK_SIDE),
+        // where the chunk's picture has the chunk
+        ("PICTURE_MIN", f64::from(INNER_UV[0])),
+        ("PICTURE_SPAN", f64::from(INNER_UV[2] - INNER_UV[0])),
+    ];
+    for (name, value) in numbers {
+        let _ = writeln!(text, "const {name}: f32 = {value:?};");
+    }
+    let counts = [
+        // how many tufts a block has room for, and the blocks along a chunk's side
+        ("TUFTS_IN_A_BLOCK", plants::tufts_in_a_block()),
+        ("BLOCKS_ACROSS", plants::BLOCKS_ACROSS as u32),
+        // the two numbers a tuft's place is made from (`plants::spot`)
+        ("SPOT_EAST", east),
+        ("SPOT_SOUTH", south),
+    ];
+    for (name, value) in counts {
+        let _ = writeln!(text, "const {name}: u32 = {value}u;");
+    }
+    // the colour of what grows in each row of the kinds that grow something
+    let colours: Vec<String> = plants::colours()
+        .map(|colour| {
+            let [red, green, blue] = colour.map(|byte| f64::from(byte) / 255.0);
+            format!("vec3<f32>({red:?}, {green:?}, {blue:?})")
+        })
+        .collect();
+    let _ = writeln!(
+        text,
+        "const ROW_COLOURS: array<vec3<f32>, {}> = array<vec3<f32>, {}>({});",
+        colours.len(),
+        colours.len(),
+        colours.join(", ")
+    );
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_constants_are_the_numbers_of_the_rule() {
+        let text = constants();
+        assert!(
+            text.contains("const TUFTS_IN_A_BLOCK: u32 = 12288u;"),
+            "{text}"
+        );
+        assert!(text.contains("const BLOCKS_ACROSS: u32 = 8u;"), "{text}");
+        assert!(
+            text.contains("const ROW_COLOURS: array<vec3<f32>, 5> = "),
+            "{text}"
+        );
+        assert!(text.contains("const TUFT_WIDTH: f32 = 0.035;"), "{text}");
+        assert!(text.contains("const CHUNK_SIDE: f32 = 128.0;"), "{text}");
+        assert!(
+            text.contains("const SPOT_EAST: u32 = 3242174889u;"),
+            "{text}"
+        );
+    }
+}

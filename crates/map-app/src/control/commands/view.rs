@@ -116,7 +116,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     Ok(json!({
         "camera": camera_json(now),
         "scale": scale,
-        "drawn": {"trees": world.trees_counted(), "detail": detail},
+        "drawn": {"trees": world.trees_counted(), "plants": world.plants_counted(), "detail": detail},
         "size": {"width": width, "height": height},
         "world": world.kind(),
     }))

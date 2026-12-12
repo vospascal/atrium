@@ -64,7 +64,9 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
 - A wheel (`LineDelta`) zooms. A trackpad's two-finger scroll (`PixelDelta`) moves along the ground; with
   Option it turns and tilts; a rotate gesture turns; a pinch zooms. `T` goes between the top view and 50
   degrees looking at the same point. `L` goes between things drawn by their size on the screen and everything in
-  full ("Drawn by size on the screen"). `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
+  full ("Drawn by size on the screen"). `G` turns the grass and its flowers on and off ("Grass and flowers"),
+  `H` lights the map by the sun an hour later, from noon, and shift-`H` gives the drawing's own light back
+  ("Day and night"). `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
@@ -692,10 +694,16 @@ no image tool here): the two pictures are looked at one after the other.
 
 Written to Pascal's brief (queue steps 11 and 12). The numbers are in `src/frame.look`, tuned by me in two rounds
 each at most. His verdict the same day: "depth of field mild is nice occlusion also nice", and then "depth of field
-mild should be default and ambient occlusion on". So **the app starts with the mild depth of field and the occlusion
-on** (`Passes::default()`), in a window, in a `--picture` and for the tools; the tilt mode he has not judged.
-**The bench starts with neither** (`Passes::NONE`): a look is judged as its approved picture is drawn, and a scenario
-that wants a pass says so. **A debug view of the water has neither** either: it shows what the shader is given, and a
+mild should be default and ambient occlusion on". That held for a day. On 2026-12-11, with grass on the fields, his
+word was "ambient occlusion brakes it a lot i think .. and the depth also .. not very nice at the moment might want it
+off for now", and both were off from the start for a day. What was broken was put right on 2026-12-12 (below, "The
+plants are not in the depth a pass reads"), and his word on seeing it: "Occlusion on again". So **the app starts with
+the ambient occlusion and no depth of field** (`Passes::START`), in a window, in a `--picture` and for the tools, and
+each is a key or an option away. **The bench starts with neither** (`Passes::NONE`): a look is judged as its approved
+picture is drawn, and a scenario that wants a pass says so. The depth of field stays off from the start because of
+what its blur does to grass (below); the tilt mode he has not judged. The `P` snapshot's command says both passes
+whatever they are, so a picture drawn again has what the window had.
+**A debug view of the water has neither** either: it shows what the shader is given, and a
 blur or a shade over false colours would be a lie (`passes::plan`).
 
 **Keys and commands.** `F` steps the depth of field (off, mild, tilt, off) and `O` turns the occlusion on and off, in the
@@ -712,6 +720,23 @@ depth is discarded (`Draw::Passes` is not in the list, and the renderer then mak
 shader `passes.wgsl`): the colour resolves into a texture of its own, the MSAA depth is **stored** (it has `TEXTURE_BINDING`
 always; the store is only when a pass runs), then full-screen passes: depth to metres (R32Float, the nearest of the four
 samples), occlusion at half resolution (R8Unorm) and its depth-aware blur laid over the colour, depth of field to the target.
+**The plants are not in the depth a pass reads (2026-12-12).** With grass on the fields the occlusion made a meadow
+dark olive: its term was about 0.3 over the whole open field, because every tuft was a thing in the depth, shading
+its neighbours (seen with `--debug occlusion` on `meadow-hay-and-pasture-tiles`). So the plants are the last of the
+world in the draw list (`scene::draw_list`; being solid they look the same there, the picture without passes is the
+same bytes), and with a pass on the frame is drawn in two parts: the world, then the depth is read to metres, then
+the plants (and the tint and the palette) over the same samples (`Renderer::draw`, `PassGpu::read_depth`). To the
+occlusion and to the depth of field a field of tufts is its ground: the open meadow is open, the grass at the feet of
+a tree is darkened as its ground is, and a tuft has the blur of the ground behind it. What a tuft shades of itself is
+its own tone at the foot (`plants.wgsl`). The second part stores and loads the samples once more: with both passes on
+a close pasture is 8.9 ms a frame with the plants and 4.8 without, against 6.2 and 2.1 with no pass, so the passes
+cost the same 2.7 ms either way and the split is within the noise. Checked by
+`no_plant_is_in_the_depth_a_pass_reads` (the passes' own views are the same bytes with the plants and without, on
+any scenario) and the scenario `grass-at-a-wood-under-the-passes-tiles`. Not put right, because it is a look and not
+a fault: **the mild depth of field blurs the near and the far third of a close, tilted view by its full 3.5 pixels,
+and a blade of grass is one or two pixels wide**, so the grass there is a smooth green. Before the grass there was
+nothing that fine in a close view. The knobs are `dof_mild_blur`, `dof_mild_band` and `dof_mild_full_at`.
+
 **What it costs**, 1440x900 on this Mac, release, the start map at `--view 334,-345,130 --tilt 55`, median of 30 frames
 drawn *and read back* (the read back is a constant; `--timings` prints it, best of 5 runs): HEAD 2.26 ms, passes off 2.25 ms
 (the same), depth of field mild 2.61 and tilt 2.66, occlusion 4.42, both 4.89. **Memory** while a pass is on:
@@ -906,8 +931,11 @@ difference; a test says the compiled-in files are the ones on disk.
 It is given:
 
 - **Frame uniforms**, `View` at `@group(1) @binding(0)`: the camera (`position`, the three rows of the
-  projection, `light`), `water.x`, the clock in seconds, and `detail`, the two numbers of `detail_seen`
-  (below, and "Drawn by size on the screen"). The wind and what it makes (the sea, the
+  projection, `light`), `water.x`, the clock in seconds, `detail`, the two numbers of `detail_seen`
+  (below, and "Drawn by size on the screen"), `wind` (its speed in m/s and the way it goes, east and north,
+  for what it moves on land; nothing while the world stands still), `plants` (the three numbers of
+  `plants::words`) and `sun` (the colour of the direct light, white for the drawing's own, and in `w` whether
+  anything is lit: "Day and night"). The wind and what it makes of the water (the sea, the
   tables) are the water's own uniform at `@group(1) @binding(1)`, written by `water_shader::world`.
 - **Per chunk, in world metres**: the vertex's `world` position (east, north in metres from the origin)
   from `vertex_ground`, and the chunk's textures at `@group(2)`: the cover (premultiplied colour and the
@@ -915,6 +943,9 @@ It is given:
   one a metre). Chunks are 128 m (`Piece::SIDE`); a chunk's textures reach a gutter past its sides.
 - **The colour of the picture** it is painting over (`@group(0)`), because a shader in this app *changes
   the colour* of the generator's drawing; it does not replace it.
+- **For the plants' shader**, at its own `@group(2)`: the chunk's field (`plants::PlantField`, 129 by 129, a
+  sample a metre, read with `textureLoad` in the vertex stage: the ground's height, the height of what grows,
+  the share of flowers, and which row of the kinds that grow something) and the chunk's north-west corner.
 
 It must **put every detail through `detail_seen(metres, footprint)`** (`shader.wgsl`): `metres` is the
 real size of the detail (the spacing of a pattern's marks, a hole of a lace, a blade), `footprint` the
@@ -981,7 +1012,8 @@ wind:   4,225
 times:  0
 ```
 
-`times` are the clock's seconds; every one gets an approved picture. `sketch` (optional) is a path from
+`times` are the clock's seconds; every one gets an approved picture. `hour` (optional) lights the scene by
+the sun at that hour of the day ("Day and night"); without it the light is the drawing's own. `sketch` (optional) is a path from
 the repository's root and the part of it (left, top, right, bottom as fractions) shown beside the
 picture on the sheet. `camera` is `view=east,north,metres across` (north is up on the page and the
 generator's page does not begin at 0: print `Staged::extent`, or use the numbers of a scenario that is
@@ -1044,14 +1076,14 @@ pictures; the images are embedded as data URIs, so there is no image library bey
 Four scenarios make a page (`out-1.png`, `out-2.png`, ...). It prints, for each scenario, what it took
 (made, given to the renderer, first frame, next frame); no time passes or fails.
 
-### What a second shader would add (not built)
+### The second shader, and what it took (2026-12-11)
 
-The first shader that is not the water will want: its own pipeline entry (`Spec` is general; the entry
-points are not); its own `@group` for its textures (the contract above grows by those lines and by
-`faked.rs` making them); a `Watch` for its files (`Watch::new(shader, dir)` is already per shader; the window
-holds one, a list is a loop); and scenarios that exercise it. Several shaders on one pass (ground, trees,
-water) share `shader.wgsl`, so changing it reloads none of them live: **only the water pipeline reloads live
-today** (the shared file is read, but the other pipelines are made once). Depth of field and ambient
+The plants (`plants.wgsl`, "Grass and flowers") are the first shader that is not the water. It took what
+this section used to list as not built: its own pipeline from `Spec` (`build_plants_pipeline`), its own
+`@group(2)`, a line in the contract, scenarios, and **a watch for every shader of the list** (`bench/window.rs`,
+`watches()`): saving `plants.wgsl` reloads the plants' pipeline, saving `water.wgsl` the water's, and saving
+`shader.wgsl`, which both begin with, reloads both. The pipelines of the shared file alone (the ground as
+drawn, the trees, the walls) are still made once and do not reload. Depth of field and ambient
 occlusion are not a shader of a chunk but a pass over the frame (built: "Passes over the frame"): `passes.wgsl`
 is compiled in and does not reload live, its numbers are in `frame.look` and do.
 
@@ -1463,6 +1495,145 @@ Open: in two of three runs the window's process went to 100 % of a core some ten
 its numbers stopped moving; the runs were on a screen nobody could see, so whether that is a window that is
 not shown being drawn without waiting for the display was not checked.
 
+## Grass and flowers (2026-12-11)
+
+The grasslands have their grass: tufts that stand on the ground, with flowers among them, in a shader of
+their own (`plants.rs` for the rule and the numbers, `plants.wgsl`, `plants_shader.rs` for the constants).
+The idea is from a standalone preview Pascal made in another session (`foliage-preview`: grass made each
+frame on the GPU, clumps, thinning by distance, flowers as a share of the blades); the code is this app's own.
+It is built as **the mechanism for what grows on a kind of ground**, with grass as its first use, so that a
+heath, a marsh and a bog can follow as rows.
+
+- **A kind of ground is a row** (`plants::ROWS`): how tall what grows there stands and the share of its tufts
+  that are flowers. Pasture 10 cm and 1 %, a flower meadow 40 cm and 8 %, a hay field 60 cm and 3 %, damp
+  grassland 45 cm and 3 %, a dike 20 cm and 4 %. The heights are the real ones (a grazed pasture is kept at
+  a hand's width, hay stands knee to thigh high before it is cut); the shares of flowers are by eye. A kind
+  with no row grows nothing here, and a crop and the bulbs are the drawing's own rows.
+- **The generator says the kind of ground at every metre** (`atrium_tiles::Grounds`, `Pieces::grounds`,
+  from `Surface::ground`), on the samples of the heights, and it is in a piece's fingerprint: a hex painted
+  from pasture to meadow redraws its chunks' fields. Nothing grows where the generator has water.
+- **What is drawn is a tuft, not a blade.** A blade of grass is 5 mm wide and a square metre has thousands;
+  a tuft is 3.5 cm wide and a square metre has 48 (both by eye: one every 14 cm, a fifth of the ground
+  covered seen from above, the rest of the green is the drawing's). A tuft is seven triangles, a strip from
+  its foot to its tip that turns its width to the camera; a flower is the same strip with a thin stem and a
+  head.
+- **Nothing is held for a tuft.** The vertex shader makes tuft `n` from its number: its place from a
+  sequence of which any first so many are spread evenly (the plastic number's, `plants::spot`, tested), its
+  height, lean and shade from a hash, and what grows there from the chunk's field, a texture of 129 by 129
+  (133 kB a chunk, 17 MB for the chunks of the 70x70 start map that grow something, about 128 of its 270). The pipeline has
+  no vertex buffer.
+- **By its size on the screen, by the rule of `by_size.rs`**: where a tuft would be narrower than a thing is
+  drawn (`Steps::thing`, 1 pixel), fewer are drawn and each is as much wider, so the ground they cover is
+  the same (`plants::kept`); a tuft shorter than that many pixels is not drawn; and its tones go through
+  `detail_seen` with its height as its size, so a field from afar is the drawing's own colour, which is its
+  average. With the whole 70x70 map in view no tuft is drawn.
+- **A chunk's tufts are in blocks of 16 m**, 64 a chunk, each with its own run of numbers, so a block out of
+  sight, one nothing grows in and one too far draw nothing, and a far block of a chunk draws fewer than a
+  near one (`scene::plants_in_sight`, pure; `plants::asked`). Without the blocks a chunk with a corner in
+  view worked out all 786 432 of its tufts in the vertex shader: a meadow from 40 m was 20 ms a frame,
+  with the blocks 10.
+- **Its colour is its kind of ground's in the drawing** (`TileKind::colour`, written into the shader as
+  `ROW_COLOURS`), in three flat tones as a crown has: a darker foot, a lighter tip, and a shade of its own
+  and of its patch. The first version took the colour of the drawing at the tuft's foot, and a tuft on one
+  of the drawing's own flower marks was white.
+- **A patch leans one way**, a tuft a little its own way, and the wind lays all of it over: a share of its
+  height that grows with the wind's speed up to half at 25 m/s, in gusts 14 m long that go with the wind at
+  its speed. All of these are by eye and are constants of `plants.wgsl`.
+- **A flower's head** is one of four colours, of flowers a Dutch meadow has: the yellow of a buttercup, the
+  white of a daisy, the pink of red clover, the lilac of the cuckoo flower (the colours by eye).
+- **Seen and set three ways**: `G` in the window and in the bench, `--no-plants` with `--picture`,
+  `world {"plants": false}`; `view` answers `drawn.plants` (the chunks and blocks that draw any and the tufts
+  asked of the GPU). A snapshot's command carries `--no-plants`.
+
+### Decisions that look wrong and are right
+
+- **A tuft's place is off the sequence** by up to half the room it has when it is the last one drawn. On
+  the sequence itself the tufts stood in rows the eye found at once. Rust's `spot` is the sequence without
+  that, so the test says the spread and not the exact place.
+- **The kind of ground of a tuft is the nearest sample's, its height is mixed from four.** A kind is not a
+  number to mix; a height is, and mixing it lets a hay field's edge come down to the pasture's over a metre.
+- **The ground's height under a tuft is worked out from the mesh's own two triangles of the cell**, not
+  mixed from four samples, so a foot is on the ground on a slope.
+- **Three existing approved pictures changed** (a ditch into a canal, a pond, a stream into a pond): their
+  pasture has grass now, seen as specks on 0.11 to 0.15 % of the pixels. They were approved again with that
+  reason; the other 22 are within their tolerance.
+
+### Measured (release, this Mac, 1440x900, 2026-12-11)
+
+| view | tufts asked | a frame without | with |
+|---|---|---|---|
+| a meadow, 25 m across, tilt 62 | 764 thousand in 118 blocks of 8 chunks | 5.4 ms | 8.3 ms |
+| the same place, 60 m across | 336 thousand in 38 blocks of 4 chunks | 5.2 ms | 7.7 ms |
+| the whole 70x70 map | none | 10.2 ms | 10.5 ms (the same within the noise) |
+
+The generator's step that writes the pieces, now with the kind of ground at every metre, is 91 ms of the
+718 ms of pieces at 70x70. What that step took before is not measured, so what the grounds add is not
+known, only that it is under 91 ms.
+
+### Known gaps
+
+- **A path across a field is overgrown**: the generator's ground at a point is the tile's kind, and a path
+  is a line over it, so hay stands on the path. It needs the paths in `Grounds`, or the tufts kept off them.
+- **A tuft has the occlusion and the blur of what is behind it**, since the plants are not in the depth a pass
+  reads ("Passes over the frame"): tall hay standing in front of a wood's shaded floor is darkened at its tips
+  as that floor is. Small, and the price of an open field that is open.
+- **The mild depth of field wipes the grass out** in the near and far thirds of a close, tilted view (its blur
+  is wider than a blade), so it is off from the start since Pascal saw it on the grass (`F` turns it on).
+- **The numbers of taste are constants** of `plants.wgsl` and `plants.rs`, not keys of a look file, so
+  trying one is a save of the shader in the bench and not a `world {"look": ...}`.
+- **A faked scene has no plants**: `faked.rs` makes no field and no shape says a kind of ground. The plants'
+  scenarios are of real tiles.
+- **A tuft casts no shadow and is not shaded by a tree's.** The drawn shadow of a tree lies under the grass.
+- **Not judged by Pascal yet**, and judged by me on stills only: nothing of the wind's movement was looked at.
+
+## Day and night (2026-12-11)
+
+The map can be lit by the sun at an hour of the day (`sun.rs`). Until an hour is asked for, the light is
+the drawing's own, which is a convention of maps and not a sun (from the north-west and 65 degrees high,
+where the sun never is at this latitude), and every approved picture is as it was.
+
+- **Where the sun stands is astronomy**: the declination of the day (Cooper 1969) and the altitude and
+  azimuth of the astronomical triangle, at 53.1 north (Texel) on the first of June (a choice: the meadows
+  flower and the hay stands), with the hour as local solar time, so 12 is the sun due south. Tested against
+  the almanac's figures: 60.35 degrees high at noon on the longest day, due east and west at six and
+  eighteen at an equinox, a longest day of 16.7 hours (the sun's centre on the horizon, without the air's
+  bending of the light).
+- **The colour of the direct light is physics**: what the air (Leckner 1978) and a clear country haze
+  (Ångström, turbidity 0.1) leave of a beam through the air between (Kasten and Young 1989: 1 atmosphere
+  overhead, 38 at the horizon), for three wavelengths that stand for red, green and blue, as shares of
+  noon's. It goes to **what is lit**: the lit patch of a crown and the tip of a tuft are mixed with it where
+  the drawing mixes with white, and the patch is on the side of the crown the sun is on.
+- **Light on flat ground at a low sun is not golden**, and the picture does not make it so. The clear-sky
+  model of Bird and Riordan (1986, without its absorbers) says what the real sky does: as the direct light
+  reddens, the blue sky's share of the light on the ground grows, and the two come out within a twentieth
+  of neutral. What is golden in the evening is what faces the sun.
+- **How bright the picture is shown is by eye**, and named so (`ADAPTED`, `DUSK`, `NIGHT`, `NIGHT_COLOUR`):
+  the light on the ground at noon is a hundred million times a moonless night's and the eye follows nearly
+  all of it. The share of noon's light is raised to 0.12; with the sun on the horizon the picture is at
+  0.55 of noon's and in the night at 0.42, blue. Only where the twilight ends is real (12 degrees under the
+  horizon, the end of nautical twilight). In June at this latitude the sun is never more than 15 degrees
+  down, so midnight is nearly night.
+- **The whole picture of the world is multiplied by the light's colour** (`Draw::Tint`, one full-screen
+  fill that multiplies, before the palette and the scale are drawn), and no shader of the ground, the water
+  or the trees changes for it. A share of light is raised to 1/2.2 first (`sun::encoded`), since a colour of
+  the picture is an encoded byte: without it the evening's ground came out pink.
+- **Seen and set three ways**: `H` in the window and in the bench (an hour later, from noon; shift-`H` the
+  drawing's own light), `--hour <0 to 24>` with `--picture`, `world {"hour": 19.5}` and
+  `world {"hour": "drawn"}`. A scenario says `hour:`; a snapshot's command carries `--hour`.
+
+### Known gaps
+
+- **A tree's shadow is still the drawing's**: a disc under the crown, a little to the south-east, at every
+  hour and in the night. A shadow that lies away from the sun and is as long as the sun is low needs the
+  shadows made in the vertex shader from the sun's direction, with the ground's height where they fall.
+- **The water does not answer the hour** beyond the tint: no light on the waves from the sun's side.
+- **No moon, no stars, no lit windows**: the night is the day's picture, darker and blue.
+- **The day does not pass by itself**: the hour is set, and the world's clock does not move it.
+- **The numbers of the eye are constants of `sun.rs`**, not keys of a look file.
+- **Ozone and water vapour are left out** of the model; ozone is what makes the twilight sky blue.
+- **Pascal's word (2026-12-11), after stepping round the day in his window: "day/night looks oke to me at lease
+  for now".** So the numbers by eye stand until one of the gaps above is taken.
+
 ## Debug views of the water: what the shader is given (2026-12-10)
 
 Twice a generator bug looked like a shader bug because nothing showed that the depth was zero across a river
@@ -1620,13 +1791,14 @@ not one (this copy is a rewrite for the map's tools, so it has not been compared
 
 ## Known gaps
 
-- **The shader bench (2026-12-10).** Only the water pipeline reloads live (the other pipelines are made once, and
-  `shader.wgsl` is read but changes nothing until a restart). Scenes with real tiles have no sharper detail pictures.
+- **The shader bench (2026-12-10).** The water's pipeline and the plants' reload live; the pipelines of the shared
+  file alone (the ground as drawn, the trees, the walls) are made once, so a change to `shader.wgsl` reaches them
+  only at a restart. Scenes with real tiles have no sharper detail pictures.
   The faked colours are not the generator's. The window (keys, title, reload, refusal) was run for seconds and its reload and
   refusal seen in the log, but the keys and the drag were not tried by hand. The approved pictures' tolerance
   is a judgement made on one machine. The depth of field and the occlusion have a scenario each, and
   their shader (`passes.wgsl`) is compiled in and does not reload live. The sheet's sketch crops are my reading of
-  the sketches. No scenario for rain, trees or the ground yet. The generator gives no river mouth in a few tiles
+  the sketches. No scenario for rain or trees yet; the ground has its grass ("Grass and flowers"). The generator gives no river mouth in a few tiles
   (a lake beside the sea joins it over the whole width of the tiles), so the river mouth is faked.
   **The sea shader's `SEA_FLOOR` of 2.5 m** is the generator's; a faked beach deeper than that (`floor=6`) draws
   its rows only down to 2.5 m and a plane wave beyond.

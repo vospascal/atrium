@@ -27,6 +27,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
+                  [--no-plants] [--hour <0 to 24>]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
   --blank      begin from one tile of a kind (default pasture) at row 0, column 0, laid out with
@@ -50,7 +51,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                kind, sea, wetness, filled, shelter, slope, phase or near, or of a pass over the frame: circle
                (the depth of field's circle of confusion) or occlusion (the ambient occlusion alone) (the D key steps
                through them in the window and the bench)
-  --dof        with --picture: the depth of field, off, mild (the default) or tilt (a strong tilt-shift): it is none
+  --dof        with --picture: the depth of field, off (the default), mild or tilt (a strong tilt-shift): it is none
                from straight above or with the whole map in view (the F key steps through them in the window and the
                bench)
   --ao         with --picture: the mild ambient occlusion, on (the default) or off (the O key in the window and the
@@ -58,6 +59,9 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
   --by-size    with --picture: what is drawn of a thing by its size on the screen, on (the default), off
                (everything in full) or numbers of pixels: thing,line,curve, or those and the shaders'
                detail_from,detail_full (the L key in the window)
+  --no-plants  with --picture: without the grass and its flowers on the ground
+  --hour       with --picture: the hour of the day the light is the sun's of, local solar time (12 is
+               the sun due south); without it the light is the drawing's own
   --time       with --picture: the living water's time in seconds (default 0)
   --picture    draw one frame offscreen to a PNG instead of opening a window
   --size       the picture's size in pixels, the palette included (default 1440x900)
@@ -92,6 +96,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   trackpad      two fingers move along the ground; with Option they turn and tilt; rotating turns
   T             top view and 50 degrees, looking at the same point
   W             the living water on and off
+  G             the grass and its flowers on and off
+  H             the light of the sun an hour later (from noon); shift-H the drawing's own light
   L             what is drawn by its size on the screen, and everything in full, to compare
   P             a snapshot: a picture of the window, its camera, wind and time, written under the write
                 root, and the command that draws it again printed
@@ -160,8 +166,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut living_water = true;
     let mut wind = Wind::default();
     let mut debug = DebugView::Off;
-    let mut passes = crate::passes::Passes::default();
+    let mut passes = crate::passes::Passes::START;
     let mut steps = crate::by_size::Steps::default();
+    let mut plants = true;
+    let mut hour = None;
     let mut threads = parallel::default_threads();
     let mut picture_option_seen = None;
     let mut control = ControlOptions::default();
@@ -323,6 +331,21 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                     text => return Err(format!("--ao is on or off, not `{text}`")),
                 };
             }
+            "--no-plants" => {
+                picture_option_seen = Some("--no-plants");
+                plants = false;
+            }
+            "--hour" => {
+                picture_option_seen = Some("--hour");
+                let text = value("--hour")?;
+                let asked: f64 = text
+                    .parse()
+                    .map_err(|_| format!("--hour is a number from 0 up to 24, not `{text}`"))?;
+                if let Some(why) = crate::sun::refusal(asked) {
+                    return Err(format!("--hour: {why}"));
+                }
+                hour = Some(asked);
+            }
             "--by-size" => {
                 picture_option_seen = Some("--by-size");
                 steps = match value("--by-size")?.as_str() {
@@ -420,6 +443,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 debug,
                 passes,
                 steps,
+                plants,
+                hour,
             },
             timings,
             threads,
@@ -500,6 +525,24 @@ mod tests {
         );
         assert!(parse_words(&["--picture", "a.png", "--time", "-1"]).is_err());
         assert!(parse_words(&["--picture", "a.png", "--time", "soon"]).is_err());
+    }
+
+    #[test]
+    fn a_picture_has_its_grass_and_the_drawing_s_light_unless_it_is_asked_otherwise() {
+        let picture = |words: &[&str]| match parse_words(words) {
+            Ok(Command::Picture { picture, .. }) => picture,
+            other => panic!("a picture, not {other:?}"),
+        };
+        let usual = picture(&["--picture", "a.png"]);
+        assert_eq!((usual.plants, usual.hour), (true, None));
+        let asked = picture(&["--picture", "a.png", "--no-plants", "--hour", "19.5"]);
+        assert_eq!((asked.plants, asked.hour), (false, Some(19.5)));
+        for refused in [["--hour", "24"], ["--hour", "noon"], ["--hour", "-1"]] {
+            let words = [&["--picture", "a.png"][..], &refused[..]].concat();
+            assert!(parse_words(&words).is_err(), "{refused:?}");
+        }
+        assert!(parse_words(&["--no-plants"]).is_err(), "for pictures");
+        assert!(parse_words(&["--hour", "12"]).is_err(), "for pictures");
     }
 
     #[test]

@@ -56,6 +56,27 @@ pub fn toggle_occlusion(world: &mut dyn World) -> Result<bool, String> {
     Ok(on)
 }
 
+/// `G`: the small plants (the grass and its flowers) on and off. Returns whether they are drawn now.
+pub fn toggle_plants(world: &mut dyn World) -> Result<bool, String> {
+    let on = !world.state().plants;
+    world.change_state(&StateChange {
+        plants: Some(on),
+        ..StateChange::default()
+    })?;
+    Ok(on)
+}
+
+/// `H`: the light of the sun an hour later, from noon when the light was the drawing's own; with
+/// shift, the drawing's own light again. Returns the hour now, if the light is the sun's.
+pub fn step_hour(world: &mut dyn World, back_to_drawn: bool) -> Result<Option<f64>, String> {
+    let hour = crate::sun::hour_after(world.state().hour, back_to_drawn);
+    world.change_state(&StateChange {
+        hour: Some(hour),
+        ..StateChange::default()
+    })?;
+    Ok(hour)
+}
+
 /// `L`: what is drawn by its size on the screen (`by_size.rs`), and everything in full. Returns whether
 /// the rule is on now.
 pub fn toggle_by_size(world: &mut dyn World) -> Result<bool, String> {

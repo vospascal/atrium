@@ -36,6 +36,9 @@ pub struct Show {
     /// The passes the person set (keys, `--dof`, `--ao`): they stay across scenarios, while a scenario that has passes of
     /// its own shows them for as long as it is the one shown, and does not leave them to the next.
     passes: Passes,
+    /// The hour the person set (`H`), kept the same way: a scenario that says its own hour is lit by
+    /// it while it is shown and does not leave it to the next.
+    hour: Option<f64>,
 }
 
 impl Show {
@@ -60,6 +63,7 @@ impl Show {
             scale_factor,
             // a look is judged as the approved pictures are drawn, without a pass, until `F` or `O` is pressed
             passes: Passes::NONE,
+            hour: None,
         };
         show.screen.without_controls();
         show
@@ -81,9 +85,11 @@ impl Show {
         };
         let made = started.elapsed();
         let started = Instant::now();
-        // what the person set on the screen stays across a scenario: the water, the wind, the debug view, the look
-        let (living, wind, debug, look, frame_look) = (
+        // what the person set on the screen stays across a scenario: the water, the plants, the hour, the wind,
+        // the debug view, the look
+        let (living, plants, wind, debug, look, frame_look) = (
             self.screen.living(),
+            self.screen.plants(),
             self.screen.wind(),
             self.screen.debug(),
             self.screen.look().clone(),
@@ -96,6 +102,9 @@ impl Show {
         );
         self.screen.without_controls();
         self.screen.set_living(living);
+        self.screen.set_plants(plants);
+        // a scenario that says its hour is judged by it; one that says none keeps the person's
+        self.screen.set_hour(scenario.hour.or(self.hour));
         self.screen.set_wind(wind);
         self.screen.set_debug(debug);
         self.screen.set_look(look);
@@ -148,6 +157,21 @@ impl Show {
 
     pub fn water_toggled(&mut self) {
         self.screen.water_toggled();
+    }
+
+    /// `G`: the grass and its flowers on and off. Returns whether they are drawn now.
+    pub fn plants_toggled(&mut self) -> bool {
+        let on = !self.screen.plants();
+        self.screen.set_plants(on);
+        on
+    }
+
+    /// `H`: the light of the sun an hour later, from noon when the light was the drawing's own;
+    /// `back_to_drawn` for the drawing's own light again. Returns the hour now.
+    pub fn hour_stepped(&mut self, back_to_drawn: bool) -> Option<f64> {
+        self.hour = crate::sun::hour_after(self.screen.hour(), back_to_drawn);
+        self.screen.set_hour(self.hour);
+        self.hour
     }
 
     /// The next debug view of the water (`debug_view.rs`); the one now shown.

@@ -1,6 +1,7 @@
 // The passes over the finished frame: depth of field and ambient occlusion (see `passes.rs` and the README, "Passes over
-// the frame"). The frame is drawn with 4x MSAA to an intermediate colour texture and its depth is kept; these passes read
-// them and write the next texture, the last one the window's target. The `frame_*()` functions are the look
+// the frame"). The frame is drawn with 4x MSAA to an intermediate colour texture and its depth is kept, as it is before
+// the plants are drawn (a field of tufts is its ground to a pass); these passes read them and write the next texture,
+// the last one the window's target. The `frame_*()` functions are the look
 // (`frame.look`), written in front of this file from its schema.
 //
 // Four entry points, each a full-screen triangle:

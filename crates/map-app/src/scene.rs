@@ -14,9 +14,11 @@ use crate::debug_view::DebugView;
 use crate::geometry::{MetreRect, PixelRect};
 use crate::look::Look;
 use crate::passes::PassPlan;
+use crate::plants;
 use crate::rim::Side;
 use crate::shelter::Shelter;
 use crate::sight::Sight;
+use crate::sun::Light;
 use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::Drawn;
 use crate::walls;
@@ -130,6 +132,19 @@ pub enum Draw {
     /// The trees of a chunk, as much of them as their size on the screen asks for
     /// (`by_size.rs`): solid, standing on the ground.
     Trees { piece: Piece, drawn: Drawn },
+    /// The small plants of a chunk (`plants.rs`), in the colours of the picture the chunk is
+    /// drawn with: of each block that draws any, the first so many of its tufts. Solid, standing
+    /// on the ground.
+    Plants {
+        surface: Surface,
+        blocks: Vec<(u32, u32)>,
+    },
+    /// The light is the sun's from here on (`sun.rs`): where it is and the colour of its direct
+    /// light, for what is lit. Without it the light is the drawing's own.
+    Light(Light),
+    /// Everything drawn so far is multiplied by this colour: the light of the hour on the world,
+    /// before what lies over it (the palette, the scale) is drawn.
+    Tint([u8; 3]),
 }
 
 /// A hexagon of the ground to fill with a colour, more or less see-through.
@@ -155,6 +170,10 @@ pub struct Frame<'a> {
     pub sight: Option<&'a Sight>,
     /// From what size on the screen a thing, a line of it and its full form are drawn.
     pub steps: Steps,
+    /// Whether the small plants are drawn (`plants.rs`).
+    pub plants: bool,
+    /// The light of the sun at the hour asked for (`sun.rs`); the drawing's own light when `None`.
+    pub light: Option<Light>,
     /// The sides of tiles with no tile beside them, which have a wall.
     pub rim: &'a [Side],
     /// Where the page in one piece is, instead of the chunks, when `--seams`
@@ -204,6 +223,9 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         draws.push(Draw::View(*camera, frame.steps));
         if let Some(plan) = frame.passes.clone() {
             draws.push(Draw::Passes(plan));
+        }
+        if let Some(light) = frame.light {
+            draws.push(Draw::Light(light));
         }
         if let Some(water) = frame.water.clone() {
             draws.push(Draw::Water {
@@ -262,6 +284,20 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         if !on_paper.is_empty() {
             draws.push(Draw::Overlay(on_paper));
         }
+        // the plants are the last of the world: a pass over the frame reads the depth as it is before them
+        // (`Renderer::draw`), so a field of tufts is ground to the occlusion and to the depth of field, and
+        // being solid they look the same drawn after the trees and the see-through things as before them
+        if frame.single_piece.is_none() && frame.plants {
+            draws.extend(
+                plants_in_sight(frame, camera)
+                    .into_iter()
+                    .map(|(surface, blocks)| Draw::Plants { surface, blocks }),
+            );
+        }
+    }
+    if let (Some(light), true) = (frame.light, frame.camera.is_some()) {
+        let byte = |share: f32| (share.clamp(0.0, 1.0) * 255.0).round() as u8;
+        draws.push(Draw::Tint(light.tint.map(byte)));
     }
     draws.push(Draw::Triangles(rectangle(
         PixelRect {
@@ -336,6 +372,69 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Piece, Drawn)> {
                     camera.pixels_per_metre_at((depth - tallest).max(NEAREST_METRES))
                 });
             Some((chunk.piece, sizes.drawn(pixels_per_metre, &frame.steps)))
+        })
+        .collect()
+}
+
+/// The chunks that draw small plants, and for each the blocks of it that do with how many tufts
+/// each asks for: those kept at the scale where the block is nearest (`plants::asked`), so no
+/// tuft that is large enough anywhere on it is left out. A block out of sight, one nothing grows
+/// in and one with nothing tall enough to be seen ask for none.
+fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<(u32, u32)>)> {
+    // the ground is nearer the camera than the paper it lies over, by no more than this
+    let highest = frame.terrain.tallest();
+    let scale_of = |square: MetreRect| match frame.sight {
+        None => Some(f64::INFINITY),
+        Some(sight) => sight.sees(square).then(|| {
+            camera
+                .nearest_depth(sight, square)
+                .map_or(f64::INFINITY, |depth| {
+                    camera.pixels_per_metre_at((depth - highest).max(NEAREST_METRES))
+                })
+        }),
+    };
+    frame
+        .chunks
+        .iter()
+        .filter_map(|chunk| {
+            let field = frame.terrain.plants(chunk.piece)?;
+            let ground = chunks::ground(chunk.piece);
+            // a chunk too far for its tallest plant has no block that is near enough
+            let tallest = field
+                .tallest()
+                .iter()
+                .fold(0.0_f32, |most, one| most.max(*one));
+            if plants::asked(f64::from(tallest), scale_of(ground)?, &frame.steps) == 0 {
+                return None;
+            }
+            let blocks: Vec<(u32, u32)> = field
+                .tallest()
+                .iter()
+                .enumerate()
+                .filter_map(|(block, tallest)| {
+                    if *tallest <= 0.0 {
+                        return None;
+                    }
+                    let (column, row) =
+                        (block % plants::BLOCKS_ACROSS, block / plants::BLOCKS_ACROSS);
+                    let west = ground.west + column as f64 * plants::BLOCK_SIDE;
+                    let north = ground.north - row as f64 * plants::BLOCK_SIDE;
+                    let square = MetreRect {
+                        west,
+                        south: north - plants::BLOCK_SIDE,
+                        east: west + plants::BLOCK_SIDE,
+                        north,
+                    };
+                    let tufts = plants::asked(f64::from(*tallest), scale_of(square)?, &frame.steps);
+                    (tufts > 0).then_some((block as u32, tufts))
+                })
+                .collect();
+            let surface = if chunk.detailed {
+                Surface::Detail(chunk.piece)
+            } else {
+                Surface::Chunk(chunk.piece)
+            };
+            (!blocks.is_empty()).then_some((surface, blocks))
         })
         .collect()
 }
@@ -517,6 +616,8 @@ mod tests {
             palette_width: 440.0,
             scale: None,
             steps: Steps::ALL_IN_FULL,
+            plants: true,
+            light: None,
             water: None,
             passes: None,
         }
@@ -533,6 +634,9 @@ mod tests {
         Overlay,
         Shadows,
         Trees,
+        Plants,
+        Light,
+        Tint,
         Passes,
         Water,
         Over,
@@ -551,6 +655,9 @@ mod tests {
                 Draw::Overlay(_) => Thing::Overlay,
                 Draw::Shadows { .. } => Thing::Shadows,
                 Draw::Trees { .. } => Thing::Trees,
+                Draw::Plants { .. } => Thing::Plants,
+                Draw::Light(_) => Thing::Light,
+                Draw::Tint(_) => Thing::Tint,
                 Draw::Passes(_) => Thing::Passes,
                 Draw::Over => Thing::Over,
             })
@@ -1038,6 +1145,32 @@ mod tests {
             east: reach(|ground| ground.east, f64::max, f64::MIN),
             north: reach(|ground| ground.north, f64::max, f64::MIN),
         }
+    }
+
+    #[test]
+    fn the_sun_s_light_is_said_before_the_world_and_its_tint_lies_under_the_palette() {
+        let camera = camera(50.0, 0.0);
+        let mut lit = frame(Some(&camera), &[], &[]);
+        assert!(
+            !things(&draw_list(&lit)).contains(&Thing::Light),
+            "the drawing's own light"
+        );
+        lit.light = Some(Light::at(19.0));
+        let draws = draw_list(&lit);
+        let list = things(&draws);
+        let place = |thing: Thing| list.iter().position(|one| *one == thing).unwrap();
+        assert_eq!(place(Thing::Light), 1, "{list:?}");
+        assert!(place(Thing::Tint) < place(Thing::Flat), "{list:?}");
+        assert!(place(Thing::Tint) < place(Thing::Picture(Slot::Palette)));
+        // the tint is the light's, as bytes
+        let tint = Light::at(19.0)
+            .tint
+            .map(|share| (share * 255.0).round() as u8);
+        assert!(draws.contains(&Draw::Tint(tint)));
+        // and nothing is tinted before there is a world to tint
+        let mut empty = frame(None, &[], &[]);
+        empty.light = Some(Light::at(19.0));
+        assert!(!things(&draw_list(&empty)).contains(&Thing::Tint));
     }
 
     /// The pieces whose trees `draw_list` draws for `camera`, which knows `relief` of the ground.

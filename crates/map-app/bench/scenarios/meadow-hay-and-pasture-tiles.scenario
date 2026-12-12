@@ -1,0 +1,10 @@
+shows:  Grass and flowers: a flower meadow, a hay field and a grazed pasture with a ditch between, close up
+scene:  tiles
+map:
+  me me di pa pa
+   me me di pa pa
+  ha ha di pa pa
+   ha ha di pa pa
+camera: view=54,-20,24 tilt=62 turn=0
+wind:   6,225
+times:  0

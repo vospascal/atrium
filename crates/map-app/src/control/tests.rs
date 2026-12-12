@@ -444,6 +444,26 @@ mod tools {
                 .is_err(),
             "more than 64 pixels"
         );
+        // the small plants: none of them from over the whole map, blocks of them from near, none when off
+        ask(
+            &mut context,
+            Tool::World,
+            json!({"sizes": {"thing": 1, "line": 0.25, "curve": 0.25}}),
+        );
+        let plants = |context: &mut Context, view: Value| {
+            ask(context, Tool::View, view)["drawn"]["plants"].clone()
+        };
+        let from_afar = plants(&mut context, json!({"metres": 900, "tilt": 0}));
+        assert_eq!(number(&from_afar, "tufts"), 0, "{from_afar}");
+        let near = plants(&mut context, json!({"metres": 40, "tilt": 60}));
+        assert!(
+            number(&near, "blocks") > 0 && number(&near, "tufts") > 1000,
+            "{near}"
+        );
+        assert!(number(&near, "chunks") <= number(&near, "blocks"));
+        ask(&mut context, Tool::World, json!({"plants": false}));
+        let off = plants(&mut context, json!({"metres": 40, "tilt": 60}));
+        assert_eq!(number(&off, "tufts"), 0, "{off}");
     }
 
     #[test]
@@ -465,6 +485,35 @@ mod tools {
         assert_eq!(state["time"]["value"], 12.5);
         assert_eq!(state["time"]["paused"], true);
         assert_eq!(state["living_water"], false);
+        // the grass and the hour of the day: on and the drawing's own light until they are set
+        assert_eq!(
+            (&state["plants"], &state["hour"]),
+            (&json!(true), &json!(null))
+        );
+        let lit = ask(
+            &mut context,
+            Tool::World,
+            json!({"plants": false, "hour": 19.5}),
+        );
+        assert_eq!(
+            (&lit["state"]["plants"], &lit["state"]["hour"]),
+            (&json!(false), &json!(19.5))
+        );
+        let drawn = ask(&mut context, Tool::World, json!({"hour": "drawn"}));
+        assert_eq!(
+            (&drawn["state"]["plants"], &drawn["state"]["hour"]),
+            (&json!(false), &json!(null))
+        );
+        for refused in [
+            json!({"hour": 24}),
+            json!({"hour": "noon"}),
+            json!({"hour": true}),
+        ] {
+            assert!(
+                context.call(Tool::World, refused.clone()).is_err(),
+                "{refused}"
+            );
+        }
         // a paused clock stands, and half a wind keeps the other half
         let again = ask(&mut context, Tool::World, json!({"wind_speed": 3}));
         assert_eq!(again["state"]["time"]["value"], 12.5);

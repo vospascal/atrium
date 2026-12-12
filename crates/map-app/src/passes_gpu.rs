@@ -241,17 +241,8 @@ impl PassGpu {
             .scene_view
     }
 
-    /// Records the passes of `plan` after the frame's own, reading the colour in `scene` and the samples'
-    /// `depth`, ending in `target`.
-    pub fn record(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        depth: &wgpu::TextureView,
-        target: &wgpu::TextureView,
-        plan: &PassPlan,
-    ) {
+    /// Writes what the passes of `plan` are given: the view and, when it changed, the look.
+    pub fn write(&mut self, queue: &wgpu::Queue, plan: &PassPlan) {
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&plan.uniform));
         if self.look_written.as_ref() != Some(&plan.look) {
             queue.write_buffer(
@@ -261,58 +252,49 @@ impl PassGpu {
             );
             self.look_written = Some(plan.look.clone());
         }
+    }
+
+    /// Records the reading of the samples' `depth` as it is at this point of the frame, as distances in
+    /// metres: every pass reads that, so what is drawn into the frame after this (the plants) is in the
+    /// colour and is not a thing with a depth of its own to a pass.
+    pub fn read_depth(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        depth: &wgpu::TextureView,
+    ) {
         let Some(textures) = &self.textures else {
             return;
         };
-        let group = |layout: &wgpu::BindGroupLayout, entries: &[(u32, &wgpu::TextureView)]| {
-            let mut all = vec![wgpu::BindGroupEntry {
-                binding: 0,
-                resource: self.uniform.as_entire_binding(),
-            }];
-            all.extend(entries.iter().map(|(binding, view)| wgpu::BindGroupEntry {
-                binding: *binding,
-                resource: wgpu::BindingResource::TextureView(view),
-            }));
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("pass"),
-                layout,
-                entries: &all,
-            })
-        };
-        let mut run = |label: &str,
-                       pipeline: &wgpu::RenderPipeline,
-                       bind: &wgpu::BindGroup,
-                       into: &wgpu::TextureView| {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(label),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: into,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..wgpu::RenderPassDescriptor::default()
-            });
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, bind, &[]);
-            pass.draw(0..3, 0..1);
-        };
-        run(
+        full_screen(
+            encoder,
             "pass depth",
             &self.depth_pipeline,
-            &group(&self.depth_layout, &[(2, depth)]),
+            &self.group(device, &self.depth_layout, &[(2, depth)]),
             &textures.view_depth,
         );
+    }
+
+    /// Records the passes of `plan` after the frame's own, reading the colour in `scene` and the depth
+    /// `read_depth` took, ending in `target`.
+    pub fn record(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        plan: &PassPlan,
+    ) {
+        let Some(textures) = &self.textures else {
+            return;
+        };
         // what the depth of field reads: the colour as the frame has it, or shaded if occlusion is on
         let mut colour = &textures.scene_view;
         if plan.occlusion {
-            run(
+            full_screen(
+                encoder,
                 "pass occlusion",
                 &self.occlusion_pipeline,
-                &group(&self.occlusion_layout, &[(3, &textures.view_depth)]),
+                &self.group(device, &self.occlusion_layout, &[(3, &textures.view_depth)]),
                 &textures.occlusion,
             );
             let into = if plan.depth_of_field {
@@ -320,10 +302,12 @@ impl PassGpu {
             } else {
                 target
             };
-            run(
+            full_screen(
+                encoder,
                 "pass compose",
                 &self.compose_pipeline,
-                &group(
+                &self.group(
+                    device,
                     &self.compose_layout,
                     &[
                         (1, &textures.scene_view),
@@ -336,14 +320,67 @@ impl PassGpu {
             colour = &textures.shaded_view;
         }
         if plan.depth_of_field {
-            run(
+            full_screen(
+                encoder,
                 "pass blur",
                 &self.blur_pipeline,
-                &group(&self.blur_layout, &[(1, colour), (3, &textures.view_depth)]),
+                &self.group(
+                    device,
+                    &self.blur_layout,
+                    &[(1, colour), (3, &textures.view_depth)],
+                ),
                 target,
             );
         }
     }
+
+    /// The uniform and the textures a pass reads, at their bindings.
+    fn group(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        entries: &[(u32, &wgpu::TextureView)],
+    ) -> wgpu::BindGroup {
+        let mut all = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: self.uniform.as_entire_binding(),
+        }];
+        all.extend(entries.iter().map(|(binding, view)| wgpu::BindGroupEntry {
+            binding: *binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        }));
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pass"),
+            layout,
+            entries: &all,
+        })
+    }
+}
+
+/// One pass: a triangle over the whole of `into`.
+fn full_screen(
+    encoder: &mut wgpu::CommandEncoder,
+    label: &str,
+    pipeline: &wgpu::RenderPipeline,
+    bind: &wgpu::BindGroup,
+    into: &wgpu::TextureView,
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: into,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..wgpu::RenderPassDescriptor::default()
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind, &[]);
+    pass.draw(0..3, 0..1);
 }
 
 #[cfg(test)]
@@ -468,6 +505,40 @@ mod tests {
                 "the focus keeps its contrast: {focus:?}"
             );
             assert!(far.0 <= 0.75 * far.1, "the far loses its contrast: {far:?}");
+        }
+
+        /// A field of tufts is its ground to a pass: what the occlusion and the depth of field are given
+        /// (their own views) is the same bytes with the plants and without them, and the plants are drawn.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]
+        fn no_plant_is_in_the_depth_a_pass_reads() {
+            let Some((mut show, scenario)) = shown("meadow-hay-and-pasture-tiles") else {
+                return;
+            };
+            let both = Passes {
+                dof: DepthOfField::Mild,
+                occlusion: true,
+            };
+            let with = [DebugView::Occlusion, DebugView::Circle, DebugView::Off]
+                .map(|view| draw(&mut show, &scenario, both, view));
+            assert!(!show.plants_toggled(), "the plants are off");
+            let without = [DebugView::Occlusion, DebugView::Circle, DebugView::Off]
+                .map(|view| draw(&mut show, &scenario, both, view));
+            assert_eq!(
+                with[0].pixels, without[0].pixels,
+                "the occlusion is of the ground"
+            );
+            assert_eq!(
+                with[1].pixels, without[1].pixels,
+                "the circle of confusion is of the ground"
+            );
+            assert_ne!(
+                with[2].pixels, without[2].pixels,
+                "the plants are in the picture"
+            );
+            // and the open meadow is open: the occlusion leaves the middle of it as it is
+            let open = darkest(&with[0], 200, 250, 600, 450);
+            assert!(open > 250.0, "the meadow's occlusion term: {open}");
         }
 
         #[test]

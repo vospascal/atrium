@@ -13,12 +13,13 @@
 
 use std::path::Path;
 
-use crate::water_shader;
+use crate::{plants_shader, water_shader};
 
 /// The shaders there are, by name for a renderer to tell which pipeline a text is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShaderId {
     Water,
+    Plants,
 }
 
 /// A WGSL file: its name, and its text as the program was built with it.
@@ -45,16 +46,28 @@ const SHARED: File = File {
 
 /// Every shader of the app. **A new shader is one WGSL file, one entry here, a variant of
 /// `ShaderId` and the pipeline that uses it in the renderer** (README, "Shaders and the bench").
-pub const LIST: &[Shader] = &[Shader {
-    id: ShaderId::Water,
-    name: "water",
-    shared: SHARED,
-    constants: water_shader::constants,
-    own: File {
-        name: "water.wgsl",
-        compiled_in: include_str!("water.wgsl"),
+pub const LIST: &[Shader] = &[
+    Shader {
+        id: ShaderId::Water,
+        name: "water",
+        shared: SHARED,
+        constants: water_shader::constants,
+        own: File {
+            name: "water.wgsl",
+            compiled_in: include_str!("water.wgsl"),
+        },
     },
-}];
+    Shader {
+        id: ShaderId::Plants,
+        name: "plants",
+        shared: SHARED,
+        constants: plants_shader::constants,
+        own: File {
+            name: "plants.wgsl",
+            compiled_in: include_str!("plants.wgsl"),
+        },
+    },
+];
 
 /// A piece of an assembled shader, for saying where in which file an error is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +180,7 @@ mod tests {
                     "ground_main",
                     "vertex_world",
                 ],
+                ShaderId::Plants => &["vertex_tuft", "tuft_main"],
             };
             for name in wanted {
                 assert!(

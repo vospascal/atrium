@@ -1,0 +1,11 @@
+shows:  The light of the sun an hour before it sets: a wood's crowns lit orange from the west-north-west, a meadow and a ditch under a dimmer sky
+scene:  tiles
+map:
+  wo wo me me di pa
+   wo me me me di pa
+  wo wo me me di pa
+   wo me me me di pa
+camera: view=60,-20,60 tilt=58 turn=0
+wind:   4,225
+hour:   19
+times:  0

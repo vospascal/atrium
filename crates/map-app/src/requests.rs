@@ -61,6 +61,10 @@ pub struct PictureRequest {
     pub passes: crate::passes::Passes,
     /// From what size on the screen things are drawn (`by_size.rs`).
     pub steps: crate::by_size::Steps,
+    /// Whether the small plants are drawn (`plants.rs`).
+    pub plants: bool,
+    /// The hour of the day the light is the sun's of (`sun.rs`); the drawing's own light without.
+    pub hour: Option<f64>,
 }
 
 pub fn pair<T: std::str::FromStr>(

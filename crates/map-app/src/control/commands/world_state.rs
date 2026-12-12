@@ -1,4 +1,5 @@
-//! `world`: the wind, the clock, the living water and what is drawn by its size, read or set.
+//! `world`: the wind, the clock, the living water, the small plants, the hour of the day and what is
+//! drawn by its size, read or set.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -24,6 +25,9 @@ pub(super) struct Arguments {
     ao: Option<bool>,
     look: Option<serde_json::Map<String, Value>>,
     sizes: Option<Sizes>,
+    plants: Option<bool>,
+    /// An hour from 0 up to 24, or `"drawn"` for the drawing's own light.
+    hour: Option<Value>,
 }
 
 /// The steps of `by_size.rs` to set, in pixels; what is left out stays.
@@ -83,6 +87,16 @@ pub(super) fn change_of(
     } else {
         None
     };
+    let hour = match &arguments.hour {
+        None => None,
+        Some(Value::String(word)) if word == "drawn" => Some(None),
+        Some(value) => {
+            let hour = value.as_f64().ok_or_else(|| {
+                format!("hour is a number from 0 up to 24 or \"drawn\", not {value}")
+            })?;
+            crate::sun::refusal(hour).map_or(Ok(Some(Some(hour))), Err)?
+        }
+    };
     Ok(StateChange {
         wind,
         time: arguments.time,
@@ -94,6 +108,8 @@ pub(super) fn change_of(
         ao: arguments.ao,
         look: arguments.look.clone(),
         sizes,
+        plants: arguments.plants,
+        hour,
     })
 }
 

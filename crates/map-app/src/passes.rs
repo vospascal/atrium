@@ -88,17 +88,15 @@ impl Passes {
         dof: DepthOfField::Off,
         occlusion: false,
     };
-}
 
-/// What the app starts with, in a window, in a picture and for the tools: the mild depth of field and the
-/// ambient occlusion (Pascal, 2026-12-10: "depth of field mild should be default and ambient occlusion on").
-impl Default for Passes {
-    fn default() -> Passes {
-        Passes {
-            dof: DepthOfField::Mild,
-            occlusion: true,
-        }
-    }
+    /// What the app starts with, in a window, in a picture and for the tools: the ambient occlusion, and no
+    /// depth of field. Pascal's words: both on (2026-12-10, before there was grass), both off (2026-12-11:
+    /// on the grass the occlusion "brakes it a lot" and the depth of field was "not very nice"), and the
+    /// occlusion on again once the plants were out of the depth it reads (2026-12-12).
+    pub const START: Passes = Passes {
+        dof: DepthOfField::Off,
+        occlusion: true,
+    };
 }
 
 fn smooth_step(from: f64, to: f64, value: f64) -> f64 {
@@ -365,12 +363,25 @@ mod tests {
     }
 
     #[test]
-    fn the_app_starts_with_the_mild_depth_of_field_and_the_occlusion_and_a_water_debug_view_has_neither(
-    ) {
+    fn the_app_starts_with_the_occlusion_and_no_depth_of_field_and_the_bench_with_neither() {
+        assert_eq!(
+            (Passes::START.dof, Passes::START.occlusion),
+            (DepthOfField::Off, true)
+        );
+        assert_eq!(
+            (Passes::NONE.dof, Passes::NONE.occlusion),
+            (DepthOfField::Off, false)
+        );
+    }
+
+    #[test]
+    fn with_both_passes_on_both_are_planned_and_a_water_debug_view_has_neither() {
         let look = look::FRAME.defaults();
         let view = view(50.0, 150.0);
-        let start = Passes::default();
-        assert_eq!((start.dof, start.occlusion), (DepthOfField::Mild, true));
+        let start = Passes {
+            dof: DepthOfField::Mild,
+            occlusion: true,
+        };
         let planned = plan(start, DebugView::Off, &look, &view, (1440, 900)).unwrap();
         assert!(planned.depth_of_field && planned.occlusion);
         // what the shader is given is shown as it is, not blurred and not shaded

@@ -28,6 +28,7 @@ use crate::scene::{self, Draw, FlatHex, LivingWater, ShownChunk};
 use crate::shelter::Sheltered;
 use crate::shown_page::ShownPage;
 use crate::sight::Sight;
+use crate::sun::Light;
 use crate::terrain::Terrain;
 use crate::tree_forms::Counted;
 use crate::trees::Stand;
@@ -116,6 +117,10 @@ pub struct Screen {
     sheltered: Sheltered,
     /// Whether the water is painted over the drawing and moves (the `W` key).
     living: bool,
+    /// Whether the small plants are drawn.
+    plants: bool,
+    /// The hour of the day the light is the sun's of; the drawing's own light when `None`.
+    hour: Option<f64>,
     /// The living water's time, in seconds.
     seconds: f32,
     /// The wind of the world, which the water is made from.
@@ -151,11 +156,13 @@ impl Screen {
             waters: BTreeMap::new(),
             sheltered: Sheltered::default(),
             living: true,
+            plants: true,
+            hour: None,
             seconds: 0.0,
             wind: Wind::default(),
             debug: DebugView::Off,
             look: look::WATER.defaults(),
-            passes: Passes::default(),
+            passes: Passes::START,
             frame_look: look::FRAME.defaults(),
             steps: Steps::default(),
             controls_shown: true,
@@ -232,6 +239,40 @@ impl Screen {
     }
 
     /// What a frame of this view draws of the trees, counted.
+    /// Whether the small plants are drawn (`plants.rs`).
+    pub fn set_plants(&mut self, plants: bool) {
+        self.plants = plants;
+    }
+
+    pub fn plants(&self) -> bool {
+        self.plants
+    }
+
+    /// The light is the sun's at `hour` of the day (`sun.rs`), or the drawing's own again.
+    pub fn set_hour(&mut self, hour: Option<f64>) {
+        self.hour = hour;
+    }
+
+    pub fn hour(&self) -> Option<f64> {
+        self.hour
+    }
+
+    /// What a frame of the camera's view asks of the small plants.
+    pub fn plants_counted(&self) -> crate::plants::Counted {
+        let mut counted = crate::plants::Counted::default();
+        for draw in self.draws(&[], &[], &[], None) {
+            if let Draw::Plants { blocks, .. } = draw {
+                counted.chunks += 1;
+                counted.blocks += blocks.len() as u32;
+                counted.tufts += blocks
+                    .iter()
+                    .map(|(_, tufts)| u64::from(*tufts))
+                    .sum::<u64>();
+            }
+        }
+        counted
+    }
+
     pub fn trees_counted(&self) -> Counted {
         let mut counted = Counted {
             standing: self
@@ -740,6 +781,8 @@ impl Screen {
             palette_width: self.palette_width(),
             scale: self.scale_drawing(),
             steps: self.steps,
+            plants: self.plants,
+            light: self.hour.map(Light::at),
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
                 seconds: self.seconds,

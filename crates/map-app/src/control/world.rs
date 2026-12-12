@@ -56,6 +56,11 @@ pub struct WorldState {
     /// From what size on the screen, in pixels, a thing, a line of it and its full form are drawn
     /// (`by_size.rs`); all 0 draws everything in full.
     pub sizes: Steps,
+    /// Whether the small plants are drawn (`plants.rs`).
+    pub plants: bool,
+    /// The hour of the day the light is the sun's of (`sun.rs`), local solar time; `null` is the
+    /// drawing's own light.
+    pub hour: Option<f64>,
 }
 
 fn dof_name<S: serde::Serializer>(mode: &DepthOfField, serializer: S) -> Result<S::Ok, S::Error> {
@@ -80,6 +85,9 @@ pub struct StateChange {
     /// Keys of the water's look and the frame's to set (`look.rs`), as the tool was given them.
     pub look: Option<serde_json::Map<String, serde_json::Value>>,
     pub sizes: Option<Steps>,
+    pub plants: Option<bool>,
+    /// An hour to light the map by, or `Some(None)` for the drawing's own light again.
+    pub hour: Option<Option<f64>>,
 }
 
 /// A picture asked for: another size, and/or another camera than the world's own.
@@ -152,6 +160,8 @@ pub trait World {
     fn metres_per_pixel(&mut self) -> Option<f64>;
     /// What a frame of the camera's view draws of the trees, counted.
     fn trees_counted(&mut self) -> Counted;
+    /// What a frame of the camera's view asks of the small plants, counted.
+    fn plants_counted(&mut self) -> crate::plants::Counted;
     fn state(&self) -> WorldState;
     fn change_state(&mut self, change: &StateChange) -> Result<(), String>;
     /// The ground under a pixel of the current view.

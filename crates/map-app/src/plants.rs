@@ -1,0 +1,375 @@
+//! The small plants of the ground: grass, and the flowers in it. What grows on which kind of
+//! ground and how tall, where in a chunk, and how many of them are drawn at a scale. Pure; the
+//! drawing is `plants.wgsl`, which is given these numbers (`plants_shader.rs`).
+//!
+//! **A kind of ground is a row of a table** (`growth`): a pasture is short grass, a hay field
+//! tall grass with a few flowers. Another biome (a heath's heather, a marsh's reed) is another
+//! row and, where it looks different, another form in the shader; nothing else is new.
+//!
+//! **What is drawn is a tuft, not a blade.** A real blade of grass is a few millimetres wide and
+//! a pasture has thousands to the square metre; nothing draws that. A tuft stands for the blades
+//! round it, and how many tufts there are goes by their size on the screen (`by_size.rs`): a
+//! tuft is drawn at least `thing` pixels wide, so from further away there are fewer of them, each
+//! wider by as much, and the ground they cover is the same. Any first so many of a chunk's tufts
+//! are spread evenly over it (`spot`), so "fewer" is "the first so many" and costs nothing. A
+//! tuft whose height is under `thing` pixels is not drawn at all, and a chunk none of whose
+//! plants is that tall on the screen draws none.
+//!
+//! **Nothing is held for a tuft.** A tuft's place, size and colour are worked out in the vertex
+//! shader from its number and the chunk's field (`PlantField`): a small texture of the ground's
+//! height, the height of what grows and the share of flowers, a sample every metre. A chunk of
+//! 128 m has room for 786 432 tufts and holds 133 kB for them.
+//!
+//! **A chunk's tufts are in blocks of 16 m**, each with its own run of numbers, so that a block
+//! out of sight, one nothing grows in and one too far for its plants to be seen draw nothing, and
+//! a block further away draws fewer than a near one of the same chunk. Without the blocks a
+//! chunk with a corner in view worked out all of its tufts: the first frames of a meadow seen
+//! from 40 m took 20 ms where the ground alone took 6.
+
+use atrium_tiles::{Heights, Piece, TileKind};
+use serde::Serialize;
+
+use crate::by_size::Steps;
+use crate::ground::Ground;
+use crate::water_field::half_bits;
+
+/// What grows on a kind of ground.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Growth {
+    /// Which row of the kinds that grow something it is: the shader has the row's colour.
+    pub row: usize,
+    /// How tall it stands, in metres.
+    pub height: f64,
+    /// The share of the tufts that are a flower.
+    pub flowers: f64,
+}
+
+/// What grows on `kind`, or `None` for a ground with no small plants here (yet: a heath, a
+/// marsh and a bog have theirs to come; a crop and the bulbs are the drawing's rows).
+///
+/// The heights are the usual ones of Dutch grassland, not measured for this map: a grazed
+/// pasture is kept at about a hand's width, a hay field stands knee to thigh high before it is
+/// cut, a flower meadow between the two, damp grassland with its rushes a little under the hay,
+/// and a dike is grazed or mown short. The shares of flowers are by eye.
+pub fn growth(kind: TileKind) -> Option<Growth> {
+    let row = ROWS.iter().position(|(grows, ..)| *grows == kind)?;
+    let (_, height, flowers) = ROWS[row];
+    Some(Growth {
+        row,
+        height,
+        flowers,
+    })
+}
+
+/// The kinds of ground something grows on, each with how tall it is in metres and the share of
+/// its tufts that are flowers. A kind that is to grow something is a row here.
+const ROWS: [(TileKind, f64, f64); 5] = [
+    (TileKind::Pasture, 0.10, 0.01),
+    (TileKind::Meadow, 0.40, 0.08),
+    (TileKind::Hay, 0.60, 0.03),
+    (TileKind::Damp, 0.45, 0.03),
+    (TileKind::Dike, 0.20, 0.04),
+];
+
+/// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
+/// the colour the drawing has it, whatever mark of the drawing a tuft stands on.
+pub fn colours() -> impl Iterator<Item = [u8; 3]> {
+    ROWS.iter().map(|(kind, ..)| kind.colour())
+}
+
+/// How many tufts a square metre has when every one is drawn. By eye: one every 14 cm.
+pub const TUFTS_PER_SQUARE_METRE: f64 = 48.0;
+
+/// How wide a tuft is when every one is drawn, in metres. By eye; with the number above the
+/// tufts cover a fifth of the ground seen from above, the rest of the green is the drawing's.
+pub const TUFT_WIDTH_METRES: f64 = 0.035;
+
+/// How many blocks a chunk has along a side.
+pub const BLOCKS_ACROSS: usize = 8;
+
+/// The side of a block, in metres.
+pub const BLOCK_SIDE: f64 = Piece::SIDE / BLOCKS_ACROSS as f64;
+
+/// How many tufts a block has room for. The tufts of block `b` (row by row from the north-west,
+/// as the field's samples are) are the numbers from `b` times this.
+pub fn tufts_in_a_block() -> u32 {
+    (TUFTS_PER_SQUARE_METRE * BLOCK_SIDE * BLOCK_SIDE) as u32
+}
+
+/// The two numbers a tuft's place is made from: the fractions of the plastic number's sequence
+/// (Roberts 2018, "The unreasonable effectiveness of quasirandom sequences"), as the 32 bits a
+/// wrapping multiplication keeps. Tuft `n` is at `fract(n * 0.7548...)`, `fract(n * 0.5698...)` of
+/// its block, which no first so many leave a hole in.
+pub const SPOT_MULTIPLIERS: [u32; 2] = [3_242_174_889, 2_447_445_414];
+
+/// Where tuft `index` of a block is, as shares of the block's side from its west and north
+/// sides: what `plants.wgsl` does with the same two numbers.
+#[cfg(test)]
+pub fn spot(index: u32) -> [f64; 2] {
+    SPOT_MULTIPLIERS.map(|multiplier| f64::from(index.wrapping_mul(multiplier)) / 4_294_967_296.0)
+}
+
+/// The share of the tufts that is drawn where the screen has `pixels_per_metre`: all of them
+/// while a tuft is `thing` pixels wide, and from further away as many as are that wide when each
+/// is made as much wider.
+pub fn kept(pixels_per_metre: f64, steps: &Steps) -> f64 {
+    (pixels_per_metre * width_per_pixel(steps)).min(1.0)
+}
+
+/// How many of a block's tufts are asked of the GPU: those kept where the block is nearest
+/// (`pixels_per_metre` there), or none if its tallest plant is not `thing` pixels tall there.
+pub fn asked(tallest_metres: f64, pixels_per_metre: f64, steps: &Steps) -> u32 {
+    if tallest_metres <= 0.0 || tallest_metres * pixels_per_metre < steps.thing {
+        return 0;
+    }
+    (kept(pixels_per_metre, steps) * f64::from(tufts_in_a_block())).ceil() as u32
+}
+
+/// A tuft's width over the least it is drawn at, in metres to the pixel; with no least, a number
+/// that keeps every tuft at any scale.
+fn width_per_pixel(steps: &Steps) -> f64 {
+    if steps.thing > 0.0 {
+        TUFT_WIDTH_METRES / steps.thing
+    } else {
+        1e30
+    }
+}
+
+/// What the shader is given with the frame (`View::plants`): the pixels to the metre at a depth
+/// of one metre, a tuft's width over the least it is drawn at, and the least height in pixels.
+/// Its rule is then, for a tuft `index` of a block's `tufts_in_a_block()` at `depth`:
+/// `scale = words[0] / depth`, `kept = min(1, scale * words[1])`, drawn if
+/// `index < kept * tufts` and `height * scale >= words[2]`, and `TUFT_WIDTH / kept` wide.
+pub fn words(pixels_per_metre_at_one_metre: f64, steps: &Steps) -> [f32; 4] {
+    [
+        pixels_per_metre_at_one_metre as f32,
+        width_per_pixel(steps) as f32,
+        steps.thing as f32,
+        0.0,
+    ]
+}
+
+/// What a frame asks of the plants, for `view`'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct Counted {
+    /// The chunks that draw any, and the blocks of them that do.
+    pub chunks: u32,
+    pub blocks: u32,
+    /// The tufts asked of the GPU: a tuft where nothing grows is given no size there.
+    pub tufts: u64,
+}
+
+/// Where what grows in a chunk: a sample every metre, as the heights have them, of the ground's
+/// height, the height of what grows there (0 for nothing) and the share of flowers. A tuft between
+/// four samples has their heights blended, so the grass gets shorter towards a bank and is gone
+/// at the water.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlantField {
+    /// Row by row from the north side: ground, plants, flowers and nothing, as half floats.
+    texels: Vec<[u16; 4]>,
+    /// The tallest plant of each block, row by row from the north-west; 0 where none grows.
+    tallest: [f32; BLOCKS_ACROSS * BLOCKS_ACROSS],
+}
+
+impl PlantField {
+    /// How many samples there are along a side: both ends are counted.
+    pub const ACROSS: usize = Heights::ACROSS;
+
+    /// The field of a chunk on `ground`, where `grows(column, row)` is what grows at a sample; or
+    /// `None` if nothing grows anywhere on it. Nothing grows where the ground has no height.
+    pub fn of(
+        ground: &Ground,
+        grows: impl Fn(usize, usize) -> Option<Growth>,
+    ) -> Option<PlantField> {
+        let mut texels = Vec::with_capacity(PlantField::ACROSS * PlantField::ACROSS);
+        let mut tallest = [0.0_f32; BLOCKS_ACROSS * BLOCKS_ACROSS];
+        let cells = (PlantField::ACROSS - 1) / BLOCKS_ACROSS;
+        for row in 0..PlantField::ACROSS {
+            for column in 0..PlantField::ACROSS {
+                let height = ground.at(column, row);
+                let growth = height.and_then(|_| grows(column, row));
+                let plants = growth.map_or(0.0, |growth| growth.height as f32);
+                // a sample on the side of two blocks is a corner of cells of both
+                for block_row in blocks_of(row, cells) {
+                    for block_column in blocks_of(column, cells) {
+                        let block = &mut tallest[block_row * BLOCKS_ACROSS + block_column];
+                        *block = block.max(plants);
+                    }
+                }
+                texels.push([
+                    half_bits(height.unwrap_or(0.0)),
+                    half_bits(plants),
+                    half_bits(growth.map_or(0.0, |growth| growth.flowers as f32)),
+                    // which row, from 1; 0 where nothing grows
+                    half_bits(growth.map_or(0.0, |growth| (growth.row + 1) as f32)),
+                ]);
+            }
+        }
+        tallest
+            .iter()
+            .any(|height| *height > 0.0)
+            .then_some(PlantField { texels, tallest })
+    }
+
+    /// The tallest plant of each block of the chunk, in metres, row by row from the north-west;
+    /// 0 for a block nothing grows in.
+    pub fn tallest(&self) -> &[f32; BLOCKS_ACROSS * BLOCKS_ACROSS] {
+        &self.tallest
+    }
+
+    /// The texels as bytes for a texture of `PlantField::ACROSS` squared, four half floats each.
+    pub fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.texels)
+    }
+}
+
+/// The blocks a sample of row or column `sample` is a corner of a cell of: one, or two where it is on
+/// the side between them.
+fn blocks_of(sample: usize, cells: usize) -> impl Iterator<Item = usize> {
+    let block = (sample / cells).min(BLOCKS_ACROSS - 1);
+    let before = (sample.is_multiple_of(cells) && sample > 0 && sample < cells * BLOCKS_ACROSS)
+        .then(|| block - 1);
+    before.into_iter().chain(std::iter::once(block))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grass_grows_on_the_grasslands_and_on_nothing_else_yet() {
+        let grown: Vec<TileKind> = TileKind::ALL
+            .into_iter()
+            .filter(|kind| growth(*kind).is_some())
+            .collect();
+        assert_eq!(
+            grown,
+            [
+                TileKind::Pasture,
+                TileKind::Meadow,
+                TileKind::Hay,
+                TileKind::Damp,
+                TileKind::Dike
+            ]
+        );
+        for kind in grown {
+            let growth = growth(kind).unwrap();
+            assert!((0.05..=1.0).contains(&growth.height), "{kind:?}");
+            assert!((0.0..=0.2).contains(&growth.flowers), "{kind:?}");
+        }
+        // a pasture is grazed short and a hay field stands tall
+        assert!(growth(TileKind::Pasture).unwrap().height < growth(TileKind::Hay).unwrap().height);
+        // a row's colour is its kind's in the drawing
+        let hay = growth(TileKind::Hay).unwrap().row;
+        assert_eq!(colours().nth(hay), Some(TileKind::Hay.colour()));
+    }
+
+    #[test]
+    fn any_first_so_many_tufts_are_spread_evenly_over_the_block() {
+        assert_eq!(tufts_in_a_block(), 12_288);
+        for count in [64_u32, 1000, 12_288] {
+            let across = ((f64::from(count) / 16.0).sqrt() as usize).clamp(2, 32);
+            let mut cells = vec![0_u32; across * across];
+            for index in 0..count {
+                let [east, south] = spot(index);
+                assert!((0.0..1.0).contains(&east) && (0.0..1.0).contains(&south));
+                cells[(south * across as f64) as usize * across
+                    + (east * across as f64) as usize] += 1;
+            }
+            let mean = f64::from(count) / (across * across) as f64;
+            let (least, most) = (
+                f64::from(*cells.iter().min().unwrap()),
+                f64::from(*cells.iter().max().unwrap()),
+            );
+            assert!(
+                least > 0.6 * mean && most < 1.4 * mean,
+                "{count} tufts in {across}x{across} cells: {least} to {most} about {mean}"
+            );
+        }
+    }
+
+    #[test]
+    fn from_further_away_fewer_tufts_are_drawn_each_as_wide_as_a_thing_is() {
+        let steps = Steps::USUAL;
+        // close up every tuft: a tuft of 3.5 cm is a pixel at 28.6 pixels to the metre
+        assert_eq!(kept(100.0, &steps), 1.0);
+        assert_eq!(kept(1.0 / TUFT_WIDTH_METRES + 0.001, &steps), 1.0);
+        // from further away as many as are a pixel wide when each is that much wider
+        for pixels_per_metre in [20.0, 5.0, 1.0, 0.2] {
+            let kept = kept(pixels_per_metre, &steps);
+            let width_on_screen = TUFT_WIDTH_METRES / kept * pixels_per_metre;
+            assert!(
+                (width_on_screen - steps.thing).abs() < 1e-9,
+                "{pixels_per_metre}"
+            );
+        }
+        // the ground the tufts cover is the same: their number times their width
+        let covered = |pixels_per_metre: f64| {
+            let kept = kept(pixels_per_metre, &steps);
+            kept * (TUFT_WIDTH_METRES / kept)
+        };
+        assert!((covered(100.0) - covered(2.0)).abs() < 1e-12);
+        // with no steps every tuft is drawn at every scale
+        assert_eq!(kept(0.001, &Steps::ALL_IN_FULL), 1.0);
+        assert_eq!(asked(0.1, 0.001, &Steps::ALL_IN_FULL), tufts_in_a_block());
+        assert_eq!(asked(0.0, 1000.0, &Steps::ALL_IN_FULL), 0);
+    }
+
+    #[test]
+    fn a_block_asks_for_no_tuft_the_shader_would_not_draw_and_leaves_none_out() {
+        let steps = Steps::USUAL;
+        let tufts = f64::from(tufts_in_a_block());
+        // hay of 0.6 m is a pixel tall at 1.67 pixels to the metre: under that the chunk draws none
+        assert_eq!(asked(0.6, 1.6, &steps), 0);
+        assert!(asked(0.6, 1.7, &steps) > 0);
+        assert_eq!(asked(0.1, 9.9, &steps), 0);
+        // what is asked for where the chunk is nearest holds every tuft kept anywhere further on it
+        let nearest = 12.0;
+        let asked_for = asked(0.6, nearest, &steps);
+        for further in [12.0, 9.0, 4.0, 2.0] {
+            let [scale_at_one, width_per_pixel, _, _] = words(further, &steps);
+            let kept_there = (f64::from(scale_at_one) * f64::from(width_per_pixel)).min(1.0);
+            assert!(
+                (kept_there * tufts).floor() as u32 <= asked_for,
+                "{further}"
+            );
+        }
+        assert_eq!(asked(0.6, 1000.0, &steps), tufts_in_a_block());
+    }
+
+    #[test]
+    fn a_field_holds_what_grows_at_each_sample_and_is_none_where_nothing_grows() {
+        let ground = Ground::from_fn(|column, _| if column == 0 { f32::NAN } else { 1.5 });
+        let hay = Growth {
+            row: 2,
+            height: 0.6,
+            flowers: 0.03,
+        };
+        assert_eq!(PlantField::of(&ground, |_, _| None), None);
+        let field = PlantField::of(&ground, |column, _| (column < 64).then_some(hay)).unwrap();
+        // the blocks of the west half have hay, and the first east of it too: the sample on
+        // their shared side is a corner of its cells; the rest have nothing
+        for (block, tallest) in field.tallest().iter().enumerate() {
+            let column = block % BLOCKS_ACROSS;
+            assert_eq!(*tallest > 0.0, column < 4, "block {block}");
+        }
+        assert!((field.tallest()[0] - 0.6).abs() < 1e-3);
+        assert_eq!(
+            field.bytes().len(),
+            PlantField::ACROSS * PlantField::ACROSS * 8
+        );
+        let texel = |column: usize, row: usize| field.texels[row * PlantField::ACROSS + column];
+        // no height, no plants, though the rule says hay
+        assert_eq!(texel(0, 5), [0, 0, 0, 0]);
+        assert_eq!(
+            texel(10, 5),
+            [
+                half_bits(1.5),
+                half_bits(0.6),
+                half_bits(0.03),
+                half_bits(3.0)
+            ]
+        );
+        assert_eq!(texel(100, 5), [half_bits(1.5), 0, 0, 0]);
+    }
+}

@@ -153,7 +153,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                                     crate::passes::DepthOfField::names()
                                 ))
                             })?;
-                        passes.get_or_insert_with(Default::default).dof = mode;
+                        passes.get_or_insert(crate::passes::Passes::NONE).dof = mode;
                     }
                     "--ao" => {
                         let on = match value("--ao")?.as_str() {
@@ -161,7 +161,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                             "off" => false,
                             text => return Err(fail(format!("--ao is on or off, not `{text}`"))),
                         };
-                        passes.get_or_insert_with(Default::default).occlusion = on;
+                        passes.get_or_insert(crate::passes::Passes::NONE).occlusion = on;
                     }
                     other => return Err(fail(format!("unknown argument `{other}`"))),
                 }

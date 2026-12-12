@@ -21,7 +21,6 @@ use crate::bench::show::Show;
 use crate::bench::{scenarios_directory, shaders_directory};
 use crate::debug_view::DebugView;
 use crate::passes::DepthOfField;
-use crate::shaders::ShaderId;
 use crate::shortcut::wind_key;
 
 /// How often the shader's files are looked at. A save is seen within this and then built, so a new
@@ -99,6 +98,14 @@ impl Clock {
     }
 }
 
+/// A watch for every shader of the list.
+fn watches() -> Vec<Watch> {
+    crate::shaders::LIST
+        .iter()
+        .map(|shader| Watch::new(shader, &shaders_directory()))
+        .collect()
+}
+
 /// The title: where the bench is, the wind, the clock, and what the shader's last reload said.
 pub fn title(
     index: usize,
@@ -135,7 +142,7 @@ pub fn run(first: Option<&str>) -> Result<(), String> {
     };
     let event_loop = EventLoop::new().map_err(|why| format!("no event loop: {why}"))?;
     let mut bench = Bench {
-        watch: Watch::new(ShaderId::Water.shader(), &shaders_directory()),
+        watches: watches(),
         look_watch: LookWatch::new(&shaders_directory(), &crate::look::WATER),
         frame_look_watch: LookWatch::new(&shaders_directory(), &crate::look::FRAME),
         scenarios,
@@ -170,7 +177,8 @@ struct Bench {
     index: usize,
     window: Option<Surface>,
     show: Option<Show>,
-    watch: Watch,
+    /// One for each shader of the list: a saved file reloads the pipeline of the shader it is of.
+    watches: Vec<Watch>,
     look_watch: LookWatch,
     frame_look_watch: LookWatch,
     clock: Clock,
@@ -250,17 +258,18 @@ impl Bench {
 
     fn poll_shader(&mut self) {
         let Some(show) = &mut self.show else { return };
-        match self.watch.poll(&mut show.renderer) {
-            None => {}
-            Some(Reloaded::Used { milliseconds }) => {
-                let name = self.watch.name();
-                eprintln!("{name} shader reloaded in {milliseconds:.0} ms");
-                self.shader_status = format!("{name} shader reloaded in {milliseconds:.0} ms");
-            }
-            Some(Reloaded::Refused(why)) => {
-                let name = self.watch.name();
-                eprintln!("{name} shader REFUSED, the last good one stays: {why}");
-                self.shader_status = format!("{name} SHADER ERROR (last good stays) {why}");
+        for watch in &mut self.watches {
+            let name = watch.name();
+            match watch.poll(&mut show.renderer) {
+                None => {}
+                Some(Reloaded::Used { milliseconds }) => {
+                    eprintln!("{name} shader reloaded in {milliseconds:.0} ms");
+                    self.shader_status = format!("{name} shader reloaded in {milliseconds:.0} ms");
+                }
+                Some(Reloaded::Refused(why)) => {
+                    eprintln!("{name} shader REFUSED, the last good one stays: {why}");
+                    self.shader_status = format!("{name} SHADER ERROR (last good stays) {why}");
+                }
             }
         }
     }
@@ -348,6 +357,19 @@ impl Bench {
                     if let Some(show) = &mut self.show {
                         show.water_toggled();
                     }
+                } else if text.eq_ignore_ascii_case("g") {
+                    if let Some(show) = &mut self.show {
+                        let on = show.plants_toggled();
+                        eprintln!("grass and flowers: {}", if on { "on" } else { "off" });
+                    }
+                } else if text.eq_ignore_ascii_case("h") {
+                    // a capital, which is the key with shift, is the drawing's own light again
+                    if let Some(show) = &mut self.show {
+                        match show.hour_stepped(text == "H") {
+                            Some(hour) => eprintln!("the light of {hour}:00, by the sun"),
+                            None => eprintln!("the drawing's own light"),
+                        }
+                    }
                 } else if text.eq_ignore_ascii_case("d") {
                     // what the shader is given, in false colour; the legend is printed once as it is chosen
                     if let Some(show) = &mut self.show {
@@ -364,8 +386,10 @@ impl Bench {
                     }
                 } else if text.eq_ignore_ascii_case("r") {
                     // a reload of the shader's files on request
-                    self.watch = Watch::new(ShaderId::Water.shader(), &shaders_directory());
-                    self.watch.forget();
+                    self.watches = watches();
+                    for watch in &mut self.watches {
+                        watch.forget();
+                    }
                     self.look_watch.forget();
                     self.frame_look_watch.forget();
                 } else if text == "0" {
@@ -401,7 +425,7 @@ impl ApplicationHandler for Bench {
                 });
                 self.load();
                 eprintln!(
-                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, 0 the scenario's camera, R read the shader again, Esc quits; the drag turns, the wheel zooms"
+                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, G the grass and its flowers, H an hour later by the sun (shift-H the drawing's light), 0 the scenario's camera, R read the shader again, Esc quits; the drag turns, the wheel zooms"
                 );
             }
             Err(why) => {

@@ -20,6 +20,7 @@ use crate::ground::Ground;
 
 use crate::chunks::INNER_UV;
 use crate::land::Land;
+use crate::plants::PlantField;
 use crate::tree_forms::StandSizes;
 
 /// Cells along a chunk's side.
@@ -56,6 +57,8 @@ struct Grid {
     widest: f64,
     /// How large the trees' parts are, in the order they are drawn from (`tree_forms.rs`).
     tree_sizes: StandSizes,
+    /// What grows on the chunk (`plants.rs`), if anything does.
+    plants: Option<Arc<PlantField>>,
 }
 
 /// The height of the surface of a cell at a point of it, `across` of the way from
@@ -102,6 +105,7 @@ impl Terrain {
                 .map(StandingTree::radius)
                 .fold(0.0, f64::max),
             tree_sizes: StandSizes::of(&land.trees),
+            plants: land.plants.clone(),
         };
         let tallest = land
             .trees
@@ -151,6 +155,11 @@ impl Terrain {
 
     /// How large the parts of a chunk's trees are, by which they are drawn; `None` for a
     /// chunk with no trees, or that is not held.
+    /// What grows on a chunk, or `None` if nothing does.
+    pub fn plants(&self, piece: Piece) -> Option<&PlantField> {
+        self.grids.get(&piece)?.plants.as_deref()
+    }
+
     pub fn tree_sizes(&self, piece: Piece) -> Option<&StandSizes> {
         self.grids
             .get(&piece)

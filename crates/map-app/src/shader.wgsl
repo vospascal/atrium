@@ -51,6 +51,15 @@ struct View {
     // pixel is when a detail of one metre is still drawn in full, and when none of it is; the
     // second is always the larger
     detail: vec4<f32>,
+    // for what the wind moves on land: its speed in m/s and the way it goes, east and north;
+    // nothing while the world stands still (the clock is `water.x`)
+    wind: vec4<f32>,
+    // for the small plants (`plants::words`): the pixels to the metre at a depth of one metre, a
+    // tuft's width over the least it is drawn at, and the least height in pixels
+    plants: vec4<f32>,
+    // the colour of the direct light, which what is lit is mixed with where the drawing mixes with
+    // white, and in w whether anything is lit: white and 1 for the drawing's own light
+    sun: vec4<f32>,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
@@ -208,7 +217,7 @@ fn crown_main(fragment: TreeFragment) -> @location(0) vec4<f32> {
     let normal = normalize(fragment.normal);
     var colour = fragment.colour.rgb;
     if (dot(normal, view.light.xyz) > view.light.w) {
-        colour = mix(colour, vec3<f32>(1.0), view.tones.x);
+        colour = mix(colour, view.sun.rgb, view.tones.x);
     } else if (normal.z < view.tones.z) {
         colour = colour * view.tones.y;
     }

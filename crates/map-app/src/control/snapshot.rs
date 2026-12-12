@@ -9,7 +9,6 @@ use crate::camera::CameraView;
 use crate::control::roots::Roots;
 use crate::control::world::{ShotRequest, World, WorldState};
 use crate::debug_view::DebugView;
-use crate::passes::DepthOfField;
 use crate::requests::MapSource;
 
 pub struct Snapshot {
@@ -76,11 +75,17 @@ pub fn redraw_command(
     if state.debug != DebugView::Off {
         command.push_str(&format!(" --debug {}", state.debug.name()));
     }
-    if state.dof != DepthOfField::Off {
-        command.push_str(&format!(" --dof {}", state.dof.name()));
+    // both passes are always said: what a picture starts with is not what this window has
+    command.push_str(&format!(
+        " --dof {} --ao {}",
+        state.dof.name(),
+        if state.ao { "on" } else { "off" }
+    ));
+    if !state.plants {
+        command.push_str(" --no-plants");
     }
-    if state.ao {
-        command.push_str(" --ao on");
+    if let Some(hour) = state.hour {
+        command.push_str(&format!(" --hour {hour}"));
     }
     if state.sizes != Steps::USUAL {
         let Steps {
@@ -160,6 +165,7 @@ mod tests {
     use super::*;
     use crate::command_line::{self, Command};
     use crate::control::world::{TimeState, WindState};
+    use crate::passes::DepthOfField;
 
     #[test]
     fn the_command_reads_back_as_the_same_picture_request() {
@@ -185,6 +191,8 @@ mod tests {
                 detail_from: 1.5,
                 detail_full: 4.0,
             },
+            plants: false,
+            hour: Some(19.5),
         };
         let camera = CameraView {
             east: 334.0,
@@ -248,6 +256,27 @@ mod tests {
             (8.0, 270.0)
         );
         assert!(picture.living_water);
+        assert_eq!(
+            (picture.plants, picture.hour),
+            (false, Some(19.5)),
+            "the plants that were off are off, and the hour is the hour"
+        );
+        // a pass that was off is said as off: a picture starts with the occlusion on
+        let off = WorldState {
+            dof: DepthOfField::Off,
+            ao: false,
+            ..state
+        };
+        let command = redraw_command(&map, Path::new("again.png"), (1440, 900), 2.0, camera, &off);
+        let words = command.split_whitespace().skip(1).map(str::to_owned);
+        let Ok(Command::Picture { picture, .. }) = command_line::parse(words) else {
+            panic!("the command does not read: {command}");
+        };
+        assert_eq!(
+            (picture.passes.dof, picture.passes.occlusion),
+            (DepthOfField::Off, false),
+            "the passes that were off are off again"
+        );
     }
 
     #[test]

@@ -60,6 +60,8 @@ pub struct Scenario {
     pub scene: Scene,
     pub camera: Camera,
     pub wind: Wind,
+    /// The hour of the day it is lit by the sun of (`hour:`, `sun.rs`); the drawing's own light without.
+    pub hour: Option<f64>,
     /// The times it is drawn at, in seconds: the first is the one on the sheet.
     pub times: Vec<f32>,
     pub sketch: Option<Sketch>,
@@ -81,6 +83,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut shapes = Vec::new();
     let mut camera = None;
     let mut wind = None;
+    let mut hour = None;
     let mut times = None;
     let mut sketch = None;
     let mut passes = None;
@@ -151,6 +154,16 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                 once(wind.is_some())?;
                 wind = Some(Wind::parse(value).map_err(|why| fail(line_number, why))?);
             }
+            "hour" => {
+                once(hour.is_some())?;
+                let asked: f64 = value.parse().map_err(|_| {
+                    fail(line_number, format!("an hour is a number from 0 up to 24, not `{value}`"))
+                })?;
+                if let Some(why) = crate::sun::refusal(asked) {
+                    return Err(fail(line_number, why));
+                }
+                hour = Some(asked);
+            }
             "times" => {
                 once(times.is_some())?;
                 let mut list = Vec::new();
@@ -176,7 +189,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, camera, wind, times, passes, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, camera, wind, hour, times, passes, sketch)"),
                 ))
             }
         }
@@ -226,6 +239,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         scene,
         camera: camera.ok_or_else(|| missing("camera"))?,
         wind: wind.unwrap_or_default(),
+        hour,
         times,
         sketch,
         passes: passes.unwrap_or(Passes::NONE),
@@ -370,6 +384,7 @@ shape: beach shore=0 land=20
 shape: pond radius=5 depth=1
 camera: view=-60,0,160 tilt=55 turn=10
 wind: 8,225
+hour: 19.5
 times: 0, 1.5
 sketch: docs/sketches/a.png crop=0.1,0.2,0.5,0.6
 ";
@@ -405,6 +420,7 @@ camera: view=0,0,100
             }
         );
         assert_eq!(scenario.wind, Wind::new(8.0, 225.0).unwrap());
+        assert_eq!(scenario.hour, Some(19.5));
         assert_eq!(scenario.times, [0.0, 1.5]);
         let sketch = scenario.sketch.unwrap();
         assert_eq!(sketch.path, PathBuf::from("docs/sketches/a.png"));
@@ -420,8 +436,9 @@ camera: view=0,0,100
         // two spaces are the file's indent; the space before the second row is the map's own
         assert_eq!(map, "se se sa\n se se sa\n");
         assert_eq!(*seed, 3);
-        // no wind says the default wind, no times says time 0, no sketch says none
+        // no wind says the default wind, no hour the drawing's own light, no times says time 0, no sketch says none
         assert_eq!(scenario.wind, Wind::default());
+        assert_eq!(scenario.hour, None);
         assert_eq!(scenario.times, [0.0]);
         assert_eq!(scenario.sketch, None);
         assert!(atrium_tiles::TileMap::parse(map).is_ok());
@@ -445,6 +462,12 @@ camera: view=0,0,100
             ),
             ("shows: x\nscene: faked\ncamera: tilt=5\n", ":3:", "view="),
             ("shows: x\nscene: faked\nwind: gale\n", ":3:", "wind"),
+            (
+                "shows: x\nscene: faked\nhour: 24\n",
+                ":3:",
+                "from 0 up to 24",
+            ),
+            ("shows: x\nscene: faked\nhour: late\n", ":3:", "an hour"),
             (
                 "shows: x\nscene: faked\ntimes: 0,-1\n",
                 ":3:",

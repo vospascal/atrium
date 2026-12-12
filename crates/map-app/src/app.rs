@@ -229,6 +229,7 @@ impl ApplicationHandler<Event> for App {
                         let started = Instant::now();
                         window.renderer.set_chunk(piece, &drawn.levels);
                         window.renderer.set_ground(piece, &land.heights);
+                        window.renderer.set_plants(piece, land.plants.as_deref());
                         window
                             .renderer
                             .set_water(piece, land.water.as_deref().zip(drawn.water.as_deref()));
@@ -365,6 +366,22 @@ impl ApplicationHandler<Event> for App {
                     if !command && !event.repeat && character.eq_ignore_ascii_case("o") {
                         if let Ok(on) = keys::toggle_occlusion(self) {
                             println!("ambient occlusion {}", if on { "on" } else { "off" });
+                        }
+                    }
+                    // `G`: the grass and its flowers on and off; `H`: an hour later in the day, with
+                    // shift the drawing's own light again
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("g") {
+                        if let Ok(on) = keys::toggle_plants(self) {
+                            println!("grass and flowers: {}", if on { "on" } else { "off" });
+                        }
+                    }
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("h") {
+                        let shift = self.modifiers.shift_key();
+                        if let Ok(hour) = keys::step_hour(self, shift) {
+                            match hour {
+                                Some(hour) => println!("the light of {hour}:00, by the sun"),
+                                None => println!("the drawing's own light"),
+                            }
                         }
                     }
                     // `L`: the levels by size on the screen, and everything in full

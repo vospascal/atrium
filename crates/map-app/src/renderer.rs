@@ -14,6 +14,7 @@ use crate::ground::Ground;
 use crate::image::Image;
 use crate::look::Look;
 use crate::passes_gpu::PassGpu;
+use crate::plants::{self, PlantField};
 use crate::scene::{Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
 use crate::shelter::{self, Shelter};
@@ -71,6 +72,13 @@ struct ViewUniform {
     water: [f32; 4],
     /// For every shader's detail: the two steps it is drawn by (`by_size::Steps::detail_words`).
     detail: [f32; 4],
+    /// For what the wind moves on land: its speed and the way it goes (`wind_words`).
+    wind: [f32; 4],
+    /// For the small plants: `plants::words`.
+    plants: [f32; 4],
+    /// The colour of the direct light, which what is lit is mixed with, and in w whether anything
+    /// is lit: white and 1 for the drawing's own light, the sun's at its hour (`sun.rs`).
+    sun: [f32; 4],
 }
 
 /// A chunk's mesh on the GPU.
@@ -79,6 +87,14 @@ struct GpuGround {
     /// The triangles of a chunk with a cell left out; every other chunk draws
     /// the shared `complete_indices`.
     own_indices: Option<(wgpu::Buffer, u32)>,
+    bytes: u64,
+}
+
+/// What grows in a chunk on the GPU (`plants::PlantField`) and where the chunk is.
+struct GpuPlants {
+    bind_group: wgpu::BindGroup,
+    _field: wgpu::Texture,
+    _corner: wgpu::Buffer,
     bytes: u64,
 }
 
@@ -112,6 +128,12 @@ fn water_words(seconds: f32, debug: DebugView) -> [f32; 4] {
     [seconds, debug.index() as f32, 0.0, 0.0]
 }
 
+/// The view uniform's `wind` words: the speed in m/s and the way the wind goes, east and north.
+fn wind_words(wind: Wind) -> [f32; 4] {
+    let [east, north] = wind.towards();
+    [wind.speed() as f32, east as f32, north as f32, 0.0]
+}
+
 /// A picture of a chunk's water with what the shader reads it together with: the bind group has
 /// the picture and the chunk's field.
 struct GpuCover {
@@ -139,6 +161,10 @@ enum Run {
     Flat {
         vertices: Range<u32>,
     },
+    /// What is drawn so far is multiplied by the vertices' colour.
+    Tint {
+        vertices: Range<u32>,
+    },
     /// The runs after this one are drawn over the finished frame.
     Over,
     /// A chunk's ground; `living` when the water is to be painted over it where the chunk has any.
@@ -160,6 +186,12 @@ enum Run {
         piece: Piece,
         drawn: Drawn,
     },
+    /// The small plants of a chunk, in the colours of its picture: the draw's own index, whose
+    /// blocks say which tufts.
+    Plants {
+        surface: Surface,
+        draw: usize,
+    },
 }
 
 /// The most the GPU may read along the long way of a picture seen at a slant: the
@@ -177,6 +209,8 @@ pub struct Renderer {
     /// Pictures in window pixels: the palette, and the page in one piece.
     screen_picture_pipeline: wgpu::RenderPipeline,
     screen_flat_pipeline: wgpu::RenderPipeline,
+    /// A flat fill that multiplies what is under it: the light of the hour over the world.
+    screen_tint_pipeline: wgpu::RenderPipeline,
     /// The same two for what is drawn over the finished frame (`Draw::Over`).
     over_picture_pipeline: wgpu::RenderPipeline,
     over_flat_pipeline: wgpu::RenderPipeline,
@@ -196,6 +230,12 @@ pub struct Renderer {
     crown_shapes: [GpuShape; 3],
     trunk_shape: GpuShape,
     stands: HashMap<Piece, GpuStand>,
+    /// The small plants (`plants.wgsl`): a pipeline of its own shader, replaced as a whole when
+    /// the shader's text is, and each chunk's field.
+    plants_pipeline: wgpu::RenderPipeline,
+    plants_pipeline_layout: wgpu::PipelineLayout,
+    plants_layout: wgpu::BindGroupLayout,
+    plants: HashMap<Piece, GpuPlants>,
     picture_layout: wgpu::BindGroupLayout,
     water_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -366,6 +406,36 @@ fn build_water_pipeline(
     )
 }
 
+/// The small plants, with their own shader: replaced as a whole when the shader's text is. A tuft
+/// has no vertices of its own, so the pipeline has no buffers.
+fn build_plants_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    target_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    build_pipeline(
+        device,
+        shader,
+        target_format,
+        &Spec {
+            label: "plants",
+            layout,
+            vertex_entry: "vertex_tuft",
+            buffers: &[],
+            fragment_entry: "tuft_main",
+            blend: None,
+            write_mask: wgpu::ColorWrites::COLOR,
+            depth: Depth::Solid,
+            alpha_to_coverage: false,
+            cull_mode: None,
+        },
+    )
+}
+
+/// The vertices of a tuft: seven triangles (`plants.wgsl`).
+const TUFT_VERTICES: u32 = 21;
+
 impl Renderer {
     pub fn new(gpu: Gpu, target_format: wgpu::TextureFormat) -> Renderer {
         let device = &gpu.device;
@@ -495,6 +565,51 @@ impl Renderer {
             ],
         );
         let world_flat_layout = layout("world flat", &[None, Some(&view_layout)]);
+        let plants_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("plants"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let plants_pipeline_layout = layout(
+            "plants",
+            &[
+                Some(&picture_layout),
+                Some(&view_layout),
+                Some(&plants_layout),
+            ],
+        );
+        let plants_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("plants shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                shaders::joined(&shaders::ShaderId::Plants.shader().compiled_in()).into(),
+            ),
+        });
+        let plants_pipeline = build_plants_pipeline(
+            device,
+            &plants_shader,
+            &plants_pipeline_layout,
+            target_format,
+        );
 
         let screen_attributes =
             wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Unorm8x4];
@@ -553,6 +668,26 @@ impl Renderer {
             "flat_main",
             premultiplied,
             wgpu::ColorWrites::ALL,
+            Depth::Ignored,
+            false,
+            None,
+        );
+        let multiplied = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Dst,
+            dst_factor: wgpu::BlendFactor::Zero,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let screen_tint_pipeline = pipeline(
+            "screen tint",
+            &screen_flat_layout,
+            "vertex_screen",
+            &[Some(screen_vertices.clone())],
+            "flat_main",
+            Some(wgpu::BlendState {
+                color: multiplied,
+                alpha: multiplied,
+            }),
+            wgpu::ColorWrites::COLOR,
             Depth::Ignored,
             false,
             None,
@@ -778,6 +913,7 @@ impl Renderer {
         Renderer {
             screen_picture_pipeline,
             screen_flat_pipeline,
+            screen_tint_pipeline,
             over_picture_pipeline,
             over_flat_pipeline,
             ground_pipeline,
@@ -791,6 +927,10 @@ impl Renderer {
             crown_shapes,
             trunk_shape,
             stands: HashMap::new(),
+            plants_pipeline,
+            plants_pipeline_layout,
+            plants_layout,
+            plants: HashMap::new(),
             picture_layout,
             water_layout,
             sampler,
@@ -832,19 +972,25 @@ impl Renderer {
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let rebuilt = match id {
-            shaders::ShaderId::Water => Some(build_water_pipeline(
+            shaders::ShaderId::Water => build_water_pipeline(
                 device,
                 &module,
                 &self.ground_water_layout,
                 self.target_format,
-            )),
+            ),
+            shaders::ShaderId::Plants => build_plants_pipeline(
+                device,
+                &module,
+                &self.plants_pipeline_layout,
+                self.target_format,
+            ),
         };
         if let Some(why) = pollster::block_on(scope.pop()) {
             return Err(why.to_string());
         }
-        match (id, rebuilt) {
-            (shaders::ShaderId::Water, Some(pipeline)) => self.ground_water_pipeline = pipeline,
-            (_, None) => {}
+        match id {
+            shaders::ShaderId::Water => self.ground_water_pipeline = rebuilt,
+            shaders::ShaderId::Plants => self.plants_pipeline = rebuilt,
         }
         Ok(())
     }
@@ -934,6 +1080,86 @@ impl Renderer {
         self.grounds.remove(&key);
         self.stands.remove(&key);
         self.waters.remove(&key);
+        self.plants.remove(&key);
+    }
+
+    /// Replaces what grows in a chunk: its field as a texture, and where the chunk is. `None` for
+    /// a chunk nothing grows in.
+    pub fn set_plants(&mut self, key: Piece, field: Option<&PlantField>) {
+        let Some(field) = field else {
+            self.plants.remove(&key);
+            return;
+        };
+        let across = PlantField::ACROSS as u32;
+        let size = wgpu::Extent3d {
+            width: across,
+            height: across,
+            depth_or_array_layers: 1,
+        };
+        let device = &self.gpu.device;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("plant field"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        self.gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            field.bytes(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(across * 8),
+                rows_per_image: Some(across),
+            },
+            size,
+        );
+        let (east, north) = key.corner();
+        let corner = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("plant chunk"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.gpu.queue.write_buffer(
+            &corner,
+            0,
+            bytemuck::cast_slice(&[east as f32, north as f32, 0.0, 0.0]),
+        );
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("plants"),
+            layout: &self.plants_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: corner.as_entire_binding(),
+                },
+            ],
+        });
+        self.plants.insert(
+            key,
+            GpuPlants {
+                bind_group,
+                _field: texture,
+                _corner: corner,
+                bytes: field.bytes().len() as u64 + 16,
+            },
+        );
     }
 
     /// Replaces a chunk's trees: one instance buffer for the chunk, and the buffer of
@@ -1169,6 +1395,10 @@ impl Renderer {
             ("their sharper pictures", pictures(&self.details)),
             ("the meshes", self.ground_bytes()),
             ("the trees", self.tree_bytes().0),
+            (
+                "the plants' fields",
+                self.plants.values().map(|plants| plants.bytes).sum(),
+            ),
             ("the water's fields and pictures", water),
             ("the water's sharper pictures", water_detail),
             (
@@ -1359,11 +1589,12 @@ impl Renderer {
             Draw::Passes(plan) if plan.any() => Some(plan),
             _ => None,
         });
-        if plan.is_some() {
+        if let Some(plan) = plan {
             let passes = self
                 .passes
                 .get_or_insert_with(|| PassGpu::new(&self.gpu.device, self.target_format));
             passes.scene(&self.gpu.device, (width, height));
+            passes.write(&self.gpu.queue, plan);
         }
         let samples = self
             .samples
@@ -1379,32 +1610,60 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        {
-            let [red, green, blue] = BACKGROUND.map(|channel| f64::from(channel) / 255.0);
+        // what is drawn into the frame itself: up to where the rest is drawn when the frame is finished
+        let frame_end = runs
+            .iter()
+            .position(|run| matches!(run, Run::Over))
+            .unwrap_or(runs.len());
+        // with a pass over the frame on, the plants (the last of the world) are drawn in a pass of their own,
+        // after the depth is read: to the occlusion and the depth of field a field of tufts is its ground
+        let plants_from = plan.and_then(|_| {
+            runs[..frame_end]
+                .iter()
+                .position(|run| matches!(run, Run::Plants { .. }))
+        });
+        let world_end = plants_from.unwrap_or(frame_end);
+        let parts = [0..world_end, world_end..frame_end];
+        let parts = &parts[..if plants_from.is_some() { 2 } else { 1 }];
+        let [red, green, blue] = BACKGROUND.map(|channel| f64::from(channel) / 255.0);
+        for (index, part) in parts.iter().enumerate() {
+            let (first, last) = (index == 0, index + 1 == parts.len());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("frame"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &samples.colour,
                     depth_slice: None,
-                    resolve_target: Some(resolved),
+                    resolve_target: last.then_some(resolved),
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: red,
-                            g: green,
-                            b: blue,
-                            a: 1.0,
-                        }),
-                        // only the resolved picture is wanted
-                        store: wgpu::StoreOp::Discard,
+                        load: if first {
+                            wgpu::LoadOp::Clear(wgpu::Color {
+                                r: red,
+                                g: green,
+                                b: blue,
+                                a: 1.0,
+                            })
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
+                        // only the resolved picture is wanted, and the samples for the part that follows
+                        store: if last {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &samples.depth,
                     depth_ops: Some(wgpu::Operations {
                         // nothing is nearer than the near distance, where the depth is 1; 0 is infinitely far
-                        load: wgpu::LoadOp::Clear(0.0),
-                        // kept only for a pass over the frame to read
-                        store: if plan.is_some() {
+                        load: if first {
+                            wgpu::LoadOp::Clear(0.0)
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
+                        // kept only for a pass over the frame to read, which it does after the first part
+                        store: if plan.is_some() && first {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -1414,10 +1673,10 @@ impl Renderer {
                 }),
                 ..wgpu::RenderPassDescriptor::default()
             });
-            for run in &runs {
+            for run in &runs[part.clone()] {
                 match run {
-                    // the rest is drawn when the frame is finished
-                    Run::Over => break,
+                    // drawn when the frame is finished, and the frame's own runs end before it
+                    Run::Over => {}
                     Run::Picture { slot, vertices } => {
                         if let (Some(image), Some((buffer, _))) =
                             (&self.images[slot_index(*slot)], &self.screen_buffer)
@@ -1431,6 +1690,13 @@ impl Renderer {
                     Run::Flat { vertices } => {
                         if let Some((buffer, _)) = &self.screen_buffer {
                             pass.set_pipeline(&self.screen_flat_pipeline);
+                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            pass.draw(vertices.clone(), 0..1);
+                        }
+                    }
+                    Run::Tint { vertices } => {
+                        if let Some((buffer, _)) = &self.screen_buffer {
+                            pass.set_pipeline(&self.screen_tint_pipeline);
                             pass.set_vertex_buffer(0, buffer.slice(..));
                             pass.draw(vertices.clone(), 0..1);
                         }
@@ -1518,6 +1784,25 @@ impl Renderer {
                             }
                         }
                     }
+                    Run::Plants { surface, draw } => {
+                        let (key, image) = match *surface {
+                            Surface::Chunk(key) => (key, self.chunks.get(&key)),
+                            Surface::Detail(key) => (key, self.details.get(&key)),
+                        };
+                        if let (Some(image), Some(plants)) = (image, self.plants.get(&key)) {
+                            pass.set_pipeline(&self.plants_pipeline);
+                            pass.set_bind_group(0, &image.bind_group, &[]);
+                            pass.set_bind_group(1, &self.view_group, &[]);
+                            pass.set_bind_group(2, &plants.bind_group, &[]);
+                            if let Draw::Plants { blocks, .. } = &draws[*draw] {
+                                let in_a_block = plants::tufts_in_a_block();
+                                for (block, tufts) in blocks {
+                                    let first = block * in_a_block;
+                                    pass.draw(0..TUFT_VERTICES, first..first + tufts);
+                                }
+                            }
+                        }
+                    }
                     Run::Solid { vertices } | Run::Overlay { vertices } => {
                         let pipeline = if matches!(run, Run::Solid { .. }) {
                             &self.solid_pipeline
@@ -1533,16 +1818,13 @@ impl Renderer {
                     }
                 }
             }
+            drop(pass);
+            if let (true, Some(_), Some(passes)) = (first, plan, &self.passes) {
+                passes.read_depth(&self.gpu.device, &mut encoder, &samples.depth);
+            }
         }
-        if let (Some(plan), Some(passes)) = (plan, &mut self.passes) {
-            passes.record(
-                &self.gpu.device,
-                &self.gpu.queue,
-                &mut encoder,
-                &samples.depth,
-                target,
-                plan,
-            );
+        if let (Some(plan), Some(passes)) = (plan, &self.passes) {
+            passes.record(&self.gpu.device, &mut encoder, target, plan);
         }
         if let Some(first) = runs.iter().position(|run| matches!(run, Run::Over)) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1605,7 +1887,7 @@ impl Renderer {
             uv: [0.0, 0.0],
             colour: vertex.colour,
         };
-        for draw in draws {
+        for (index, draw) in draws.iter().enumerate() {
             let first = screen.len() as u32;
             let first_world = world.len() as u32;
             match draw {
@@ -1628,6 +1910,9 @@ impl Renderer {
                         ],
                         water: [0.0; 4],
                         detail: steps.detail_words(),
+                        wind: [0.0; 4],
+                        plants: plants::words(camera.pixels_per_metre_at(1.0), steps),
+                        sun: [1.0; 4],
                     });
                 }
                 Draw::Quad { slot, rect } => {
@@ -1661,10 +1946,16 @@ impl Renderer {
                 }
                 Draw::Passes(_) => {}
                 Draw::Over => runs.push(Run::Over),
-                Draw::Water { seconds, debug, .. } => {
+                Draw::Water {
+                    seconds,
+                    wind,
+                    debug,
+                    ..
+                } => {
                     living = true;
                     if let Some(view) = &mut view {
                         view.water = water_words(*seconds, *debug);
+                        view.wind = wind_words(*wind);
                     }
                 }
                 Draw::Mesh { surface } => runs.push(Run::Mesh {
@@ -1674,6 +1965,45 @@ impl Renderer {
                 Draw::Shadows { piece, trees } => runs.push(Run::Shadows {
                     piece: *piece,
                     vertices: trees * (tree_forms::shadow_triangle_count() * 3) as u32,
+                }),
+                Draw::Light(light) => {
+                    if let Some(view) = &mut view {
+                        let [red, green, blue] = light.direct;
+                        match light.towards {
+                            Some([east, north, up]) => {
+                                view.light = [east, north, up, trees::lit_cosine()];
+                                view.sun = [red, green, blue, 1.0];
+                            }
+                            // the sun is down: no normal is as near to it as that
+                            None => {
+                                view.light = [0.0, 0.0, 1.0, 2.0];
+                                view.sun = [red, green, blue, 0.0];
+                            }
+                        }
+                    }
+                }
+                Draw::Tint(colour) => {
+                    let (right, bottom) = (width as f32, height as f32);
+                    let corners = [
+                        [0.0, 0.0],
+                        [right, 0.0],
+                        [right, bottom],
+                        [0.0, 0.0],
+                        [right, bottom],
+                        [0.0, bottom],
+                    ];
+                    screen.extend(corners.map(|[x, y]| ScreenVertex {
+                        position: clip(x, y, 1.0, width, height),
+                        uv: [0.0, 0.0],
+                        colour: [colour[0], colour[1], colour[2], 255],
+                    }));
+                    runs.push(Run::Tint {
+                        vertices: first..screen.len() as u32,
+                    });
+                }
+                Draw::Plants { surface, .. } => runs.push(Run::Plants {
+                    surface: *surface,
+                    draw: index,
                 }),
                 Draw::Trees { piece, drawn } => runs.push(Run::Trees {
                     piece: *piece,

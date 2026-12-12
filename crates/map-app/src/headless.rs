@@ -274,6 +274,11 @@ impl World for Headless {
         self.screen.trees_counted()
     }
 
+    fn plants_counted(&mut self) -> crate::plants::Counted {
+        self.lay_out();
+        self.screen.plants_counted()
+    }
+
     fn metres_per_pixel(&mut self) -> Option<f64> {
         self.lay_out();
         self.screen.metres_per_pixel()
@@ -296,12 +301,17 @@ impl World for Headless {
             ao: self.screen.passes().occlusion,
             look: crate::look::merged_json(self.screen.look(), self.screen.frame_look()),
             sizes: self.screen.steps(),
+            plants: self.screen.plants(),
+            hour: self.screen.hour(),
         }
     }
 
     fn change_state(&mut self, change: &StateChange) -> Result<(), String> {
         // everything that can be refused is checked before anything changes
         if let Some(why) = change.sizes.and_then(|steps| steps.refusal()) {
+            return Err(why);
+        }
+        if let Some(why) = change.hour.flatten().and_then(crate::sun::refusal) {
             return Err(why);
         }
         let looks = change
@@ -332,6 +342,12 @@ impl World for Headless {
         }
         if let Some(steps) = change.sizes {
             self.screen.set_steps(steps);
+        }
+        if let Some(plants) = change.plants {
+            self.screen.set_plants(plants);
+        }
+        if let Some(hour) = change.hour {
+            self.screen.set_hour(hour);
         }
         if change.dof.is_some() || change.ao.is_some() {
             let now = self.screen.passes();
@@ -468,6 +484,7 @@ pub fn refresh(
             renderer.set_chunk(piece, &levels);
             let mesh_started = Instant::now();
             renderer.set_ground(piece, &land.heights);
+            renderer.set_plants(piece, land.plants.as_deref());
             renderer.set_water(piece, land.water.as_deref().zip(water.as_deref()));
             meshes += mesh_started.elapsed();
             let trees_started = Instant::now();

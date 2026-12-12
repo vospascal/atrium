@@ -1,0 +1,11 @@
+shows:  Grass under the passes over the frame: a flower meadow and a hay field at the edge of a wood, close, with the ambient occlusion and the mild depth of field on. The open field is as light as without the occlusion, the grass at the feet of the trees is darkened as its ground is, and the blur is of the ground's distance
+scene:  tiles
+map:
+  wo wo me me ha ha
+   wo me me me ha ha
+  wo wo me me ha ha
+   wo me me me ha ha
+camera: view=50,-22,45 tilt=58 turn=0
+wind:   4,225
+times:  0
+passes: dof=mild ao=on

@@ -32,6 +32,7 @@ impl Staged {
             if screen.chunk_arrived(piece, &chunk.land) {
                 renderer.set_chunk(piece, &chunk.levels);
                 renderer.set_ground(piece, &chunk.land.heights);
+                renderer.set_plants(piece, chunk.land.plants.as_deref());
                 renderer.set_water(
                     piece,
                     chunk.land.water.as_deref().zip(chunk.water.as_deref()),

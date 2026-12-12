@@ -1,5 +1,5 @@
 //! What a chunk stands on and carries: the heights of its ground, the trees
-//! whose feet are on it and the water in it, as the generator says them. They come with a chunk's
+//! whose feet are on it, the water in it and the small plants that grow on it, as the generator says them. They come with a chunk's
 //! picture and go together to the screen, so a chunk with heights and no trees
 //! (or the other way) cannot arrive.
 
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use atrium_tiles::{Piece, Pieces, StandingTree};
 
 use crate::ground::Ground;
-
+use crate::plants::{self, PlantField};
 use crate::water_field::WaterField;
 
 #[derive(Debug, Clone)]
@@ -17,15 +17,27 @@ pub struct Land {
     pub trees: Arc<[StandingTree]>,
     /// What the shader of the living water reads of its water, if it has any.
     pub water: Option<Arc<WaterField>>,
+    /// Where what grows on it (`plants.rs`), if anything does.
+    pub plants: Option<Arc<PlantField>>,
 }
 
 impl Land {
     /// The land of a piece, or `None` if the pieces say nothing of its ground.
     pub fn of(pieces: &Pieces, piece: Piece) -> Option<Land> {
+        let heights = Ground::of(pieces.heights(piece)?);
+        // what the kind of ground grows, and nothing where the generator has water
+        let (grounds, water) = (pieces.grounds(piece), pieces.water(piece));
+        let plants = PlantField::of(&heights, |column, row| {
+            if water.is_some_and(|water| water.kind(column, row).is_some()) {
+                return None;
+            }
+            grounds?.at(column, row).and_then(plants::growth)
+        });
         Some(Land {
-            heights: Arc::new(Ground::of(pieces.heights(piece)?)),
+            heights: Arc::new(heights),
             trees: pieces.trees(piece).into(),
             water: WaterField::of(pieces, piece).map(Arc::new),
+            plants: plants.map(Arc::new),
         })
     }
 }

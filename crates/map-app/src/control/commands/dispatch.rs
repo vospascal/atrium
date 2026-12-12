@@ -87,7 +87,7 @@ pub fn description(tool: Tool) -> &'static str {
         Tool::Pointer => "What is under the person's mouse pointer now (the same answer as probe), and the last place \
             they clicked, so they can point and say \"here\". A headless world has no pointer.",
         Tool::World => "Get, and set, the wind (wind_speed in m/s at 10 m, wind_from in compass degrees), the time of \
-            the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `debug` replaces the water's look with what the shader is \
+            the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `plants` switches the grass and its flowers on the ground. `hour` lights the map by the sun at that hour of the day (0 up to 24, local solar time: 12 is the sun due south; the map is at 53.1 north on the first of June), and the word drawn gives the drawing's own light back. `debug` replaces the water's look with what the shader is \
             given, in false colour (depth, flow, kind, sea, wetness, filled, detail and more; off for the look), to tell a generator bug \
             from a shader bug; the answer says what the colours mean. `dof` (off, mild, tilt) and `ao` switch the passes over the frame (depth of field, ambient occlusion); the debug views circle and occlusion show them. `look` sets numbers of the water's look (water.look) or the frame's (frame.look) in the running world \
             without touching the file; the answer has every key and its value, which `{}` returns too. `sizes` sets from how many \
@@ -168,6 +168,8 @@ pub fn schema(tool: Tool) -> Value {
                 "paused": {"type": "boolean"},
                 "rate": {"type": "number", "minimum": 0, "maximum": 100},
                 "living_water": {"type": "boolean"},
+                "plants": {"type": "boolean", "description": "the grass and its flowers on the ground"},
+                "hour": {"description": "the hour of the day the light is the sun's of, from 0 up to 24, or \"drawn\" for the drawing's own light", "anyOf": [{"type": "number", "minimum": 0, "exclusiveMaximum": 24}, {"type": "string", "enum": ["drawn"]}]},
                 "look": {"type": "object", "description": "keys of the water's look to set, to try one without touching water.look: {\"shallow_amount\": 0.3, \"foam_colour\": [1, 1, 1]}; the answer has every key with its value", "additionalProperties": {"anyOf": [{"type": "number"}, {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}]}},
                 "debug": {"type": "string", "enum": DebugView::ALL.map(DebugView::name)},
                 "dof": {"type": "string", "enum": DepthOfField::ALL.map(DepthOfField::name), "description": "depth of field over the finished frame: off, mild, or tilt (a strong tilt-shift); it is none from straight above or with the whole map in view"},
