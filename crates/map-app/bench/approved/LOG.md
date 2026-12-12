@@ -59,3 +59,4 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-11 `pond-tiles@0.png`: the pasture has its grass now: tufts of 10 cm and a few flowers, seen as specks at this scale (0.11 to 0.15 % of the pixels)
 - 2026-12-11 `stream-into-pond-tiles@0.png`: the pasture has its grass now: tufts of 10 cm and a few flowers, seen as specks at this scale (0.11 to 0.15 % of the pixels)
 - 2026-12-12 `grass-at-a-wood-under-the-passes-tiles@0.png`: New scenario for the plants under the passes: the open meadow is open to the occlusion and the wood's floor is shaded; the mild depth of field's blur over the grass is as the mode is and is not yet judged by Pascal
+- 2026-12-12 `evening-sun-on-a-wood-and-a-meadow-tiles@0.png`: the trees' shadows are the sun's at 19:00: long, faint and soft, away from the sun across the meadow, and a crown shaded by its neighbours; not yet judged by Pascal

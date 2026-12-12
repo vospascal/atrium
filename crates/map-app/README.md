@@ -1583,7 +1583,8 @@ known, only that it is under 91 ms.
   trying one is a save of the shader in the bench and not a `world {"look": ...}`.
 - **A faked scene has no plants**: `faked.rs` makes no field and no shape says a kind of ground. The plants'
   scenarios are of real tiles.
-- **A tuft casts no shadow and is not shaded by a tree's.** The drawn shadow of a tree lies under the grass.
+- **A tuft casts no shadow.** By the drawing's light a tree's drawn shadow lies under the grass; by the sun a
+  tuft takes the shadow of the ground under it ("The trees' shadows by the sun").
 - **Not judged by Pascal yet**, and judged by me on stills only: nothing of the wind's movement was looked at.
 
 ## Day and night (2026-12-11)
@@ -1621,11 +1622,62 @@ where the sun never is at this latitude), and every approved picture is as it wa
   drawing's own light), `--hour <0 to 24>` with `--picture`, `world {"hour": 19.5}` and
   `world {"hour": "drawn"}`. A scenario says `hour:`; a snapshot's command carries `--hour`.
 
+### The trees' shadows by the sun (2026-12-12)
+
+With an hour, a tree's shadow is the sun's: it lies away from the sun, as long as the sun is low, on whatever
+is there. By the drawing's own light the shadow is the drawing's disc, as before, and every picture without
+an hour is the same bytes.
+
+- **A pass over the frame, not a mesh.** A shadow is not made of triangles on the ground. After the world is
+  drawn and its depth read (the same split as for the occlusion, before the plants), each tree whose shadow is
+  asked for draws a slanted box round where its shadow can fall (`vs_shadow` in `passes.wgsl`): from behind the
+  crown to past where the shadow of its top meets the ground 3 m under the lower of its foot and the paper
+  (`passes::SHADOW_BELOW_THE_FOOT`: the beds of ditches and canals lie under the paper). For each pixel in it
+  (`fs_shadow`), the point the pixel shows is taken from the depth, and it is in the shadow when the way from it
+  towards the sun passes through the crown (an ellipsoid of the crown's radius and half height) or the trunk
+  (an upright cylinder). The greatest of all the trees' is kept in a mask (R8, `Max` blending: a point in two
+  shadows is in one), and the compose pass multiplies the colour by the shade where the mask says. So a
+  shadow falls on the ground, a dike, the water's bed, a wall and another tree's crown, over the sides of
+  chunks, with no heights to look up and nothing made again when the hour changes.
+- **A crown is not in its own shadow**, nor a trunk: the tree shader gives them their own tones. A point
+  within 1.15 of a crown's size (the simpler forms of the ball are as large in area as the sphere, so their
+  corners stand out of it) or 1.5 of a trunk's radius is left to the tree.
+- **The grass takes the shadow of the ground under it**: the plants are not in the depth a pass reads, so a
+  tuft gets what the ground behind it on the screen gets. For grass under half a metre the difference is
+  less than the shadow's soft edge.
+- **The soft edge is the sun's**: the sun is a disc 0.533 degrees across, so the edge of a shadow is soft over
+  twice the tangent of its angular radius times its distance from what casts it (`sun::ANGULAR_RADIUS_DEGREES`,
+  written in front of the shader), and over a pixel at least. A crown 8 m up casts a noon shadow (the sun 59
+  degrees high) with an edge 9 cm soft; at 19:00 (9 degrees) it lands 50 m away, soft over half a metre.
+- **How dark is physics, and how much of it is shown is by eye.** The shadow is lit by the sky alone: of
+  the light on level ground, the sky's share (`sun::in_shade`, the same clear-sky model as the ground's
+  light). At noon that is 0.20 of the red, 0.23 of the green and 0.31 of the blue, so a shadow is darker and
+  bluer than the ground round it. As the sun sinks the beam weakens and the shadows fade, and they are gone
+  about 3.5 degrees over the horizon (`SHADE_SEEN_FROM`: under a hundredth of a colour is not drawn). Shown is
+  half of it (`SHADE_SHOWN`, by eye): at noon a shadow multiplies the colour by 0.74 to 0.79, about as dark as
+  the drawing's dark green at a quarter, so the drawn map keeps its light shadows.
+- **Trees out of sight cast into it**: a chunk whose trees are off the screen but whose shadows reach in, by
+  the tallest thing and the sun, has its shadows asked for and not its trees (`scene::standing_in_sight`).
+- **By night there are none**, and none to see in the last minutes before sunset.
+- **What it costs**, 1440x900, release, median of 30 frames with the occlusion on as the app starts:
+  the whole 70x70 map 10.4 ms by the drawing's light, 10.2 at noon, 10.8 at 16:00, 12.8 at 19:00 and 13.3
+  at 19:36 (4.5 degrees up), so a low sun adds 2 to 3 ms with every tree on the map in view and its
+  shadows hundreds of metres long; a close view of an orchard adds under 0.6 ms at any hour. Only the far
+  sides of a box are drawn, so each pixel once (both sides cost up to 3.5 ms more at a low sun). The mask is
+  1.3 MB.
+- **Checked by** `a_shadow_is_lit_by_the_sky_alone_so_it_is_bluer_and_fades_as_the_sun_sinks` (`sun.rs`),
+  `a_sun_that_casts_shadows_is_a_pass_with_both_settings_off_and_the_drawing_s_light_is_not` (`passes.rs`),
+  `a_tree_out_of_sight_casts_its_shadow_into_it_from_the_sun_s_side_and_by_night_none_does` (`scene.rs`), and on
+  the GPU `the_trees_shadows_lie_away_from_the_sun` (the pasture east of a wood is darker at 16:00 than at 08:00,
+  when the sun is as high on the other side). The bench's `evening-sun-on-a-wood-and-a-meadow-tiles` shows the
+  long shadows of the wood's trunks and crowns over the meadow.
+
 ### Known gaps
 
-- **A tree's shadow is still the drawing's**: a disc under the crown, a little to the south-east, at every
-  hour and in the night. A shadow that lies away from the sun and is as long as the sun is low needs the
-  shadows made in the vertex shader from the sun's direction, with the ground's height where they fall.
+- **The drawing's disc shadows are still made and held** for every tree (48 triangles, 10.8 of the 10.9 MB the
+  trees hold at 30x26), though with an hour they are not drawn. Made by the same pass from the drawing's light
+  they would be nothing held.
+- **A shadow on the grass is the ground's under it**, not cast on the tufts themselves, and a tuft casts none.
 - **The water does not answer the hour** beyond the tint: no light on the waves from the sun's side.
 - **No moon, no stars, no lit windows**: the night is the day's picture, darker and blue.
 - **The day does not pass by itself**: the hour is set, and the world's clock does not move it.

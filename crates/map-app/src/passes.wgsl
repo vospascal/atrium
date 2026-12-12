@@ -7,8 +7,12 @@
 // Four entry points, each a full-screen triangle:
 //   fs_linear   the MSAA depth as a distance in metres along the way the camera looks (nearest sample), R32Float
 //   fs_occlusion  the horizon-based occlusion at half resolution, R8Unorm
-//   fs_compose  the occlusion blurred against the depth and laid over the colour (or shown alone)
+//   fs_compose  the occlusion blurred against the depth and the trees' shadows laid over the colour (or the occlusion
+//               shown alone)
 //   fs_blur     the depth of field (or its circle of confusion shown alone)
+// and one drawn for each tree, a box round where its shadow can fall:
+//   vs_shadow, fs_shadow  how much of a pixel's point is in the shadow of the tree's crown or trunk, R8Unorm, the
+//               greatest of all the trees' (a point in two shadows is in one)
 //
 // Nothing outside the map area (the palette's strip) is changed or read: a pass copies it and its taps stay inside.
 
@@ -27,8 +31,13 @@ struct Params {
     centre: vec4<f32>,
     // the distance to the focus in metres, the widest blur in pixels (with the rule's strength), the sharp share, the share of full blur
     dof: vec4<f32>,
-    // ambient occlusion applied (1), the view shown (0 none, 1 circle, 2 occlusion), the mode's widest blur without the rule
+    // ambient occlusion applied (1), the view shown (0 none, 1 circle, 2 occlusion), the mode's widest blur without the rule,
+    // and 1 when the occlusion pass has run
     ao: vec4<f32>,
+    // the direction towards the sun (east, north, up), and 1 when the trees' shadows are drawn
+    sun: vec4<f32>,
+    // what a colour in a shadow is multiplied by (`sun::Light::shade`)
+    shade: vec4<f32>,
     look: array<vec4<f32>, FRAME_LOOK_VECS>,
 }
 
@@ -37,6 +46,7 @@ struct Params {
 @group(0) @binding(2) var depth_samples: texture_depth_multisampled_2d;
 @group(0) @binding(3) var view_depth: texture_2d<f32>;
 @group(0) @binding(4) var occlusion_map: texture_2d<f32>;
+@group(0) @binding(5) var shadow_mask: texture_2d<f32>;
 
 const MSAA_SAMPLES: i32 = 4;
 // what the depth is where nothing was drawn: far beyond anything, and not to be reached
@@ -246,14 +256,156 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     }
     let z = depth_at(at);
     var term = 1.0;
-    if (z < FAR_FROM) {
+    if (z < FAR_FROM && params.ao.w > 0.5) {
         term = blurred_occlusion(at, z);
     }
     if (params.ao.y > 1.5) {
         return vec4<f32>(vec3<f32>(term), 1.0);
     }
-    let darker = 1.0 - frame_ao_strength() * (1.0 - term);
-    return vec4<f32>(base.rgb * darker, base.a);
+    var colour = base.rgb * (1.0 - frame_ao_strength() * (1.0 - term));
+    if (params.sun.w > 0.5) {
+        let shadowed = textureLoad(shadow_mask, at, 0).x;
+        colour = colour * mix(vec3<f32>(1.0), params.shade.rgb, shadowed);
+    }
+    return vec4<f32>(colour, base.a);
+}
+
+// ---- the trees' shadows ----
+//
+// A point is in a tree's shadow when the way from it towards the sun passes through the crown (an ellipsoid of the
+// crown's radius and half height) or the trunk (an upright cylinder). The point is the one the pixel shows, from the
+// depth as it was before the plants were drawn, so a shadow falls on the ground, a dike, the water, a wall and another
+// tree's crown, over the sides of chunks, and on the grass as on the ground under it. Its edge is soft over the
+// penumbra: the sun is a disc, so the shadow of an edge `d` metres away is blurred over `2 d` times the tangent of the
+// sun's angular radius (`SUN_SPREAD`, from `sun.rs`), and at least over a pixel.
+
+// A point this far inside a crown's own size (as a share of it) is the crown, which the tree shader shades: the
+// simpler forms of the ball are as large in area as the sphere, so their corners stand out of it.
+const OWN_CROWN: f32 = 1.15;
+// and one this near the trunk's axis, as a share of its radius, is the trunk.
+const OWN_TRUNK: f32 = 1.5;
+
+struct ShadowOut {
+    @builtin(position) clip: vec4<f32>,
+    // the foot (east, north, up) and the crown's radius
+    @location(0) @interpolate(flat) foot: vec4<f32>,
+    // the crown's middle over the foot, its half height, the trunk's radius and height
+    @location(1) @interpolate(flat) sizes: vec4<f32>,
+}
+
+// A point of the world in clip space, the pixel's coordinates times the distance along the way the camera looks, so
+// that what is behind the camera is clipped.
+fn clip_of(point: vec3<f32>) -> vec4<f32> {
+    let relative = point - params.position.xyz;
+    let z = dot(relative, params.forward.xyz);
+    let across = dot(relative, params.right.xyz) / dot(params.right.xyz, params.right.xyz);
+    let down = -dot(relative, params.up.xyz) / dot(params.up.xyz, params.up.xyz);
+    let x = (params.centre.x * z + across) * 2.0 * params.size.z - z;
+    let y = z - (params.centre.y * z + down) * 2.0 * params.size.w;
+    return vec4<f32>(x, y, 0.5 * z, z);
+}
+
+// A slanted box round all that a tree's shadow can fall on: its long sides run away from the sun, from behind the crown
+// to past where the shadow of its top meets the height of `BELOW_THE_FOOT`; across, it is as wide as the crown, and in
+// the other way across as deep as the crown seen from the sun, down to the foot so that the trunk is in it. Twelve
+// triangles, of which only the far sides are drawn: each pixel once, and the box is drawn when the camera is in it.
+@vertex
+fn vs_shadow(
+    @builtin(vertex_index) index: u32,
+    @location(0) foot: vec4<f32>,
+    @location(1) sizes: vec4<f32>,
+) -> ShadowOut {
+    // corner bits: 1 along the way, 2 aside, 4 upwards; each side's two triangles turn about its outward normal
+    var corners = array<u32, 36>(
+        0u, 4u, 6u, 0u, 6u, 2u, 1u, 3u, 7u, 1u, 7u, 5u,
+        0u, 1u, 5u, 0u, 5u, 4u, 2u, 6u, 7u, 2u, 7u, 3u,
+        0u, 2u, 3u, 0u, 3u, 1u, 4u, 5u, 7u, 4u, 7u, 6u,
+    );
+    let corner = corners[index];
+    let towards = params.sun.xyz;
+    let level = length(towards.xy);
+    let high = max(towards.z, 1.0e-3);
+    var away = vec2<f32>(1.0, 0.0);
+    if (level > 1.0e-4) {
+        away = -towards.xy / level;
+    }
+    // away from the sun; across it, level; and across both, upwards
+    let way = -towards;
+    let aside = vec3<f32>(-away.y, away.x, 0.0);
+    let upwards = vec3<f32>(away * towards.z, level);
+    let radius = foot.w;
+    let half_height = sizes.y;
+    let middle = foot.xyz + vec3<f32>(0.0, 0.0, sizes.x);
+    let top = middle.z + half_height;
+    let lowest = min(min(foot.z, 0.0), middle.z - half_height) - BELOW_THE_FOOT;
+    let slant = (top - lowest) / high;
+    let soft = slant * SUN_SPREAD + 0.1 * radius;
+    // how far the crown reaches along the way, and upwards across it
+    let deep = sqrt(radius * radius * level * level + half_height * half_height * towards.z * towards.z);
+    let tall = sqrt(radius * radius * towards.z * towards.z + half_height * half_height * level * level);
+    let along = select(-deep - soft, deep + slant + soft, (corner & 1u) != 0u);
+    let across = select(-radius - soft, radius + soft, (corner & 2u) != 0u);
+    let up = select(-max(tall, sizes.x * level + sizes.z) - soft, tall + soft, (corner & 4u) != 0u);
+    var out: ShadowOut;
+    out.clip = clip_of(middle + way * along + aside * across + upwards * up);
+    out.foot = foot;
+    out.sizes = sizes;
+    return out;
+}
+
+// How much of `point` is in the shadow of a crown round `middle`.
+fn crown_shadow(point: vec3<f32>, middle: vec3<f32>, radius: f32, half_height: f32, towards: vec3<f32>, pixel: f32) -> f32 {
+    let scale = vec3<f32>(radius, radius, max(half_height, 0.01));
+    let from_middle = (point - middle) / scale;
+    if (dot(from_middle, from_middle) < OWN_CROWN * OWN_CROWN) {
+        return 0.0;
+    }
+    let way = towards / scale;
+    // metres from the point towards the sun to where the way passes nearest the middle
+    let along = -dot(from_middle, way) / dot(way, way);
+    if (along <= 0.0) {
+        return 0.0;
+    }
+    let miss = (length(from_middle + way * along) - 1.0) * radius;
+    let soft = max(along * SUN_SPREAD, 0.5 * pixel);
+    return 1.0 - smoothstep(-soft, soft, miss);
+}
+
+// How much of `point` is in the shadow of a trunk standing on `foot`.
+fn trunk_shadow(point: vec3<f32>, foot: vec3<f32>, trunk_radius: f32, trunk_height: f32, towards: vec3<f32>, pixel: f32) -> f32 {
+    let flat_way = towards.xy;
+    let flat_length = dot(flat_way, flat_way);
+    let from_axis = point.xy - foot.xy;
+    if (flat_length < 1.0e-6 || dot(from_axis, from_axis) < OWN_TRUNK * OWN_TRUNK * trunk_radius * trunk_radius) {
+        return 0.0;
+    }
+    let along = -dot(from_axis, flat_way) / flat_length;
+    if (along <= 0.0) {
+        return 0.0;
+    }
+    let miss = length(from_axis + flat_way * along) - trunk_radius;
+    // how high over the foot the way passes the axis
+    let height = point.z + towards.z * along - foot.z;
+    let soft = max(along * length(towards) * SUN_SPREAD, 0.5 * pixel);
+    let beside = 1.0 - smoothstep(-soft, soft, miss);
+    let within = smoothstep(-soft, soft, height) * (1.0 - smoothstep(trunk_height - soft, trunk_height + soft, height));
+    return beside * within;
+}
+
+@fragment
+fn fs_shadow(in: ShadowOut) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(in.clip.xy);
+    let z = depth_at(at);
+    if (z > FAR_FROM || !inside_area_i(at)) {
+        return vec4<f32>(0.0);
+    }
+    let point = world_at(at, z);
+    let towards = params.sun.xyz;
+    let pixel = z * length(params.right.xyz);
+    let middle = in.foot.xyz + vec3<f32>(0.0, 0.0, in.sizes.x);
+    let crown = crown_shadow(point, middle, in.foot.w, in.sizes.y, towards, pixel);
+    let trunk = trunk_shadow(point, in.foot.xyz, in.sizes.z, in.sizes.w, towards, pixel);
+    return vec4<f32>(max(crown, trunk), 0.0, 0.0, 0.0);
 }
 
 // ---- depth of field ----

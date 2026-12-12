@@ -116,14 +116,36 @@ fn direct_arriving(elevation: f64) -> [f64; 3] {
 /// matter least in these three colours by day. Nothing once the sun is down: the twilight is not
 /// in this model.
 pub fn on_the_ground(elevation: f64) -> [f64; 3] {
+    let (beam, sky) = beam_and_sky(elevation);
+    [0, 1, 2].map(|colour| beam[colour] + sky[colour])
+}
+
+/// The share of the light on level ground that is left in the shadow of a thing, for red, green
+/// and blue: the sky's light alone of the beam's and the sky's together. It is the sky's that
+/// lights a shadow, so a shadow is bluer than the ground round it, and as the sun sinks the beam
+/// weakens and the shadows fade. 1 once the sun is down.
+pub fn in_shade(elevation: f64) -> [f64; 3] {
+    let (beam, sky) = beam_and_sky(elevation);
+    [0, 1, 2].map(|colour| {
+        let all = beam[colour] + sky[colour];
+        if all > 0.0 {
+            sky[colour] / all
+        } else {
+            1.0
+        }
+    })
+}
+
+/// The direct beam's light on level ground, and the sky's, for red, green and blue (`on_the_ground`).
+fn beam_and_sky(elevation: f64) -> ([f64; 3], [f64; 3]) {
     if elevation <= 0.0 {
-        return [0.0; 3];
+        return ([0.0; 3], [0.0; 3]);
     }
     let mass = air_mass(elevation);
     let up = elevation.sin();
     // the share of the haze's scattering that goes on downwards (their F_s, for an asymmetry of 0.65)
     let forward = 1.0 - 0.5 * ((-1.834 + 0.1762 * up) * up).exp();
-    WAVELENGTHS.map(|wavelength| {
+    let parts = WAVELENGTHS.map(|wavelength| {
         let (air, haze) = (air_depth(wavelength), haze_depth(wavelength));
         let through_air = (-air * mass).exp();
         let not_absorbed = (-(1.0 - HAZE_SCATTERS) * haze * mass).exp();
@@ -131,8 +153,12 @@ pub fn on_the_ground(elevation: f64) -> [f64; 3] {
         let direct = through_air * (-haze * mass).exp();
         let from_the_air = 0.5 * not_absorbed * (1.0 - through_air.powf(0.95));
         let from_the_haze = through_air.powf(1.5) * not_absorbed * (1.0 - not_scattered) * forward;
-        up * (direct + from_the_air + from_the_haze)
-    })
+        (up * direct, up * (from_the_air + from_the_haze))
+    });
+    (
+        [0, 1, 2].map(|colour| parts[colour].0),
+        [0, 1, 2].map(|colour| parts[colour].1),
+    )
 }
 
 /// A share of light as the share of an encoded colour: the sRGB encoding is near a power of 1/2.2.
@@ -153,6 +179,20 @@ const NIGHT_COLOUR: [f64; 3] = [0.62, 0.76, 1.0];
 /// the end of nautical twilight.
 const NIGHT_FROM_DEGREES: f64 = -12.0;
 
+/// How much of the real darkening of a shadow (`in_shade`) the picture shows. By eye: at noon a
+/// shadow is then about as dark as the drawing's own (a dark green over the ground at a quarter),
+/// and the drawn map keeps its light shadows; all of it would make them nearly half as bright as
+/// the ground.
+const SHADE_SHOWN: f64 = 0.5;
+
+/// A shadow that changes a colour by less than this share is not drawn: it cannot be seen, and
+/// at a low sun it is hundreds of metres long.
+const SHADE_SEEN_FROM: f64 = 0.01;
+
+/// The sun's angular radius, in degrees: half the 0.533 degrees it is across. A shadow's edge is
+/// soft over the width this makes at its distance from what casts it, the penumbra.
+pub const ANGULAR_RADIUS_DEGREES: f64 = 0.2665;
+
 /// The light of an hour, as the shaders are given it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Light {
@@ -164,6 +204,9 @@ pub struct Light {
     pub direct: [f32; 3],
     /// What the finished picture of the world is multiplied by: 1 at noon.
     pub tint: [f32; 3],
+    /// What a colour in the shadow of a thing is multiplied by, for red, green and blue, or `None`
+    /// when there are no shadows to see (the sun down, or too low for them to show).
+    pub shade: Option<[f32; 3]>,
 }
 
 impl Light {
@@ -197,10 +240,13 @@ impl Light {
             .min(1.0)
             .powf(ADAPTED)
             .max(NIGHT + (DUSK - NIGHT) * day);
+        let shade = in_shade(sun.elevation).map(|share| 1.0 - SHADE_SHOWN * (1.0 - encoded(share)));
+        let seen = shade.iter().any(|share| 1.0 - share >= SHADE_SEEN_FROM);
         Light {
             towards: (sun.elevation > 0.0).then(|| sun.direction().map(|part| part as f32)),
             direct: direct.map(|share| share as f32),
             tint: colour.map(|share| (share * shown) as f32),
+            shade: (sun.elevation > 0.0 && seen).then(|| shade.map(|share| share as f32)),
         }
     }
 }
@@ -342,6 +388,43 @@ mod tests {
         let expected = NIGHT_COLOUR.map(|part| (part * NIGHT) as f32);
         assert_eq!(night.tint, expected);
         assert!(night.tint[2] > night.tint[0]);
+    }
+
+    #[test]
+    fn a_shadow_is_lit_by_the_sky_alone_so_it_is_bluer_and_fades_as_the_sun_sinks() {
+        // high sun: the sky gives a fifth to a third of the light on the ground, more of the blue
+        let high = in_shade(55_f64.to_radians());
+        assert!((0.15..0.25).contains(&high[0]), "{high:?}");
+        assert!((0.25..0.4).contains(&high[2]), "{high:?}");
+        assert!(high[2] > high[1] && high[1] > high[0]);
+        // lower, more of it is the sky's; down, there is no beam to cast a shadow
+        let mut last = high;
+        for degrees in [40.0, 25.0, 12.0, 6.0, 2.0] {
+            let now = in_shade(f64::to_radians(degrees));
+            assert!(
+                now.iter().zip(last).all(|(now, then)| *now > then),
+                "{degrees}: {now:?}"
+            );
+            last = now;
+        }
+        assert_eq!(in_shade(-0.01), [1.0; 3]);
+        // the picture's shadow: at noon about as dark as the drawing's, which mixes a quarter of a
+        // dark green over the ground (about three quarters of a mid green), bluer than it, and none
+        // by night
+        let noon = Light::at(12.0).shade.unwrap();
+        assert!(
+            noon.iter().all(|share| (0.68..0.82).contains(share)),
+            "{noon:?}"
+        );
+        assert!(noon[2] > noon[0]);
+        assert_eq!(Light::at(0.0).shade, None);
+        // an hour before sunset still has shadows, the last minutes before it none to see
+        assert!(Light::at(19.0).shade.is_some());
+        let sunset = (0..1000)
+            .map(|step| 16.0 + f64::from(step) * 0.006)
+            .find(|hour| Sun::at(*hour).elevation <= 0.0)
+            .unwrap();
+        assert_eq!(Light::at(sunset - 0.02).shade, None);
     }
 
     #[test]

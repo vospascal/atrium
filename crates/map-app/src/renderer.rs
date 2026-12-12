@@ -1741,6 +1741,8 @@ impl Renderer {
                             }
                         }
                     }
+                    // with a sun, the shadows are cast by it over the frame (`passes_gpu.rs`)
+                    Run::Shadows { .. } if plan.is_some_and(|plan| plan.shadows) => {}
                     Run::Shadows { piece, vertices } => {
                         if let Some(stand) = self.stands.get(piece) {
                             pass.set_pipeline(&self.overlay_pipeline);
@@ -1819,8 +1821,19 @@ impl Renderer {
                 }
             }
             drop(pass);
-            if let (true, Some(_), Some(passes)) = (first, plan, &self.passes) {
+            if let (true, Some(plan), Some(passes)) = (first, plan, &self.passes) {
                 passes.read_depth(&self.gpu.device, &mut encoder, &samples.depth);
+                if plan.shadows {
+                    // the first so many trees of each chunk whose shadows are asked for
+                    let stands = draws.iter().filter_map(|draw| match draw {
+                        Draw::Shadows { piece, trees } => self
+                            .stands
+                            .get(piece)
+                            .map(|stand| (&stand.instances, (*trees).min(stand.trees))),
+                        _ => None,
+                    });
+                    passes.draw_shadows(&self.gpu.device, &mut encoder, stands);
+                }
             }
         }
         if let (Some(plan), Some(passes)) = (plan, &self.passes) {

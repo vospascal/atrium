@@ -4,15 +4,18 @@
 //! its own (`PassGpu::scene`) instead of the target and keeps the depth (store, not discard), and then this
 //! records the passes after it, each a full-screen triangle:
 //!
-//! 1. the MSAA depth to a distance in metres (R32Float, the nearest of the samples);
-//! 2. if occlusion is on: the horizon-based occlusion at half resolution (R8Unorm), then its depth-aware blur laid over
-//!    the colour, into a second colour texture, or into the target if depth of field is off;
-//! 3. if depth of field is on: the blur, into the target.
+//! 1. the MSAA depth to a distance in metres (R32Float, the nearest of the samples), before the plants are drawn;
+//! 2. if there is a sun: the trees' shadows, a box round each tree's drawn into a mask (R8Unorm, the greatest of all);
+//! 3. if occlusion is on: the horizon-based occlusion at half resolution (R8Unorm);
+//! 4. if occlusion or shadows are: the occlusion's depth-aware blur and the shadows laid over the colour, into a second
+//!    colour texture, or into the target if depth of field is off;
+//! 5. if depth of field is on: the blur, into the target.
 //!
 //! With both off none of this exists in the frame: the renderer resolves to the target as it always did, and the
 //! textures here are not made until a pass is first asked for.
 
 use crate::passes::{self, PassPlan, PassUniform};
+use crate::trees::TreeInstance;
 
 /// The textures that depend on the target's size.
 struct Textures {
@@ -23,6 +26,8 @@ struct Textures {
     shaded_view: wgpu::TextureView,
     view_depth: wgpu::TextureView,
     occlusion: wgpu::TextureView,
+    /// How much of each pixel is in a tree's shadow.
+    shadow_mask: wgpu::TextureView,
 }
 
 pub struct PassGpu {
@@ -32,6 +37,8 @@ pub struct PassGpu {
     occlusion_layout: wgpu::BindGroupLayout,
     compose_layout: wgpu::BindGroupLayout,
     blur_layout: wgpu::BindGroupLayout,
+    shadow_layout: wgpu::BindGroupLayout,
+    shadow_pipeline: wgpu::RenderPipeline,
     depth_pipeline: wgpu::RenderPipeline,
     occlusion_pipeline: wgpu::RenderPipeline,
     compose_pipeline: wgpu::RenderPipeline,
@@ -43,6 +50,7 @@ pub struct PassGpu {
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -98,8 +106,10 @@ impl PassGpu {
                 texture_entry(1, false),
                 texture_entry(3, false),
                 texture_entry(4, false),
+                texture_entry(5, false),
             ],
         );
+        let shadow_layout = layout("pass shadows", &[uniform_entry(0), texture_entry(3, false)]);
         let blur_layout = layout(
             "pass blur",
             &[
@@ -143,6 +153,56 @@ impl PassGpu {
                 cache: None,
             })
         };
+        // a box for each tree, from the tree's own instance: its foot and radius, and its four sizes
+        let shadow_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        let shadow_pipeline = {
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("pass shadows"),
+                bind_group_layouts: &[Some(&shadow_layout)],
+                immediate_size: 0,
+            });
+            let greatest = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("pass shadows"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_shadow"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<TreeInstance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &shadow_attributes,
+                    })],
+                },
+                // the far sides of each box: a pixel once, and a box the camera is in is still drawn
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: Some(wgpu::Face::Front),
+                    ..wgpu::PrimitiveState::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_shadow"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: SHADOW_FORMAT,
+                        blend: Some(wgpu::BlendState {
+                            color: greatest,
+                            alpha: greatest,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         PassGpu {
             format,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
@@ -160,6 +220,8 @@ impl PassGpu {
             ),
             compose_pipeline: pipeline("pass compose", &compose_layout, "fs_compose", format),
             blur_pipeline: pipeline("pass blur", &blur_layout, "fs_blur", format),
+            shadow_pipeline,
+            shadow_layout,
             depth_layout,
             occlusion_layout,
             compose_layout,
@@ -193,11 +255,12 @@ impl PassGpu {
     }
 
     /// What the textures of the frame's size hold, in bytes: two of colour and one of depth, four
-    /// bytes a pixel each, and the occlusion's, one byte for each of a quarter of the pixels.
+    /// bytes a pixel each, the shadows', one, and the occlusion's, one byte for each of a quarter of
+    /// the pixels.
     pub fn bytes(&self) -> u64 {
         self.textures.as_ref().map_or(0, |held| {
             let pixels = u64::from(held.size.0) * u64::from(held.size.1);
-            pixels * 12 + pixels / 4
+            pixels * 13 + pixels / 4
         })
     }
 
@@ -217,12 +280,14 @@ impl PassGpu {
                 half,
                 OCCLUSION_FORMAT,
             ));
+            let shadow_mask = view(&Self::texture(device, "pass shadows", size, SHADOW_FORMAT));
             self.textures = Some(Textures {
                 size,
                 scene_view: view(&scene),
                 shaded_view: view(&shaded),
                 view_depth,
                 occlusion,
+                shadow_mask,
             });
         }
         &self
@@ -275,6 +340,41 @@ impl PassGpu {
         );
     }
 
+    /// Records the trees' shadows into the mask, from the depth `read_depth` took: for each of `stands`, a
+    /// chunk's instances and how many of them, the first so many, cast one.
+    pub fn draw_shadows<'stand>(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        stands: impl Iterator<Item = (&'stand wgpu::Buffer, u32)>,
+    ) {
+        let Some(textures) = &self.textures else {
+            return;
+        };
+        let bind = self.group(device, &self.shadow_layout, &[(3, &textures.view_depth)]);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("pass shadows"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &textures.shadow_mask,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..wgpu::RenderPassDescriptor::default()
+        });
+        pass.set_pipeline(&self.shadow_pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        for (instances, trees) in stands {
+            if trees > 0 {
+                pass.set_vertex_buffer(0, instances.slice(..));
+                pass.draw(0..36, 0..trees);
+            }
+        }
+    }
+
     /// Records the passes of `plan` after the frame's own, reading the colour in `scene` and the depth
     /// `read_depth` took, ending in `target`.
     pub fn record(
@@ -287,7 +387,7 @@ impl PassGpu {
         let Some(textures) = &self.textures else {
             return;
         };
-        // what the depth of field reads: the colour as the frame has it, or shaded if occlusion is on
+        // what the depth of field reads: the colour as the frame has it, or shaded if occlusion or shadows are on
         let mut colour = &textures.scene_view;
         if plan.occlusion {
             full_screen(
@@ -297,6 +397,8 @@ impl PassGpu {
                 &self.group(device, &self.occlusion_layout, &[(3, &textures.view_depth)]),
                 &textures.occlusion,
             );
+        }
+        if plan.occlusion || plan.shadows {
             let into = if plan.depth_of_field {
                 &textures.shaded_view
             } else {
@@ -313,6 +415,7 @@ impl PassGpu {
                         (1, &textures.scene_view),
                         (3, &textures.view_depth),
                         (4, &textures.occlusion),
+                        (5, &textures.shadow_mask),
                     ],
                 ),
                 into,
@@ -505,6 +608,44 @@ mod tests {
                 "the focus keeps its contrast: {focus:?}"
             );
             assert!(far.0 <= 0.75 * far.1, "the far loses its contrast: {far:?}");
+        }
+
+        /// The sun's hour of the scenario's frame: the `H` key from the drawing's light to it.
+        fn at_hour(show: &mut Show, hour: f64) {
+            while show.hour_stepped(false) != Some(hour) {}
+        }
+
+        /// The mean grey of a rectangle.
+        fn mean(image: &Image, left: u32, top: u32, right: u32, bottom: u32) -> f32 {
+            let mut total = 0.0;
+            for y in top..bottom {
+                for x in left..right {
+                    total += grey(image, x, y);
+                }
+            }
+            total / ((right - left) * (bottom - top)) as f32
+        }
+
+        /// The trees' shadows lie away from the sun: of two hours as far from noon, the sun is as high and as
+        /// bright and only on the other side, so what is east of a wood is darker in the afternoon than in the
+        /// morning.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]
+        fn the_trees_shadows_lie_away_from_the_sun() {
+            let Some((mut show, scenario)) = shown("ao-trees-on-a-dike-tiles") else {
+                return;
+            };
+            assert!(!show.plants_toggled(), "the grass is off");
+            at_hour(&mut show, 8.0);
+            let morning = draw(&mut show, &scenario, OFF, DebugView::Off);
+            at_hour(&mut show, 16.0);
+            let afternoon = draw(&mut show, &scenario, OFF, DebugView::Off);
+            // the open pasture east of the wood
+            let east = (
+                mean(&morning, 130, 200, 280, 380),
+                mean(&afternoon, 130, 200, 280, 380),
+            );
+            assert!(east.1 < east.0 - 2.0, "east of the wood: {east:?}");
         }
 
         /// A field of tufts is its ground to a pass: what the occlusion and the depth of field are given

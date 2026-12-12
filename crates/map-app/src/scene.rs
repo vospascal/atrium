@@ -258,14 +258,19 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                 draws.push(Draw::Solid(wall));
             }
             // shadows are see-through and lie on every chunk's ground, so they come
-            // after all of it; the trees after them, solid, hide what they stand over
+            // after all of it; the trees after them, solid, hide what they stand over. By a
+            // sun they are cast over the frame from the same list, and by night there are none
             let in_sight = standing_in_sight(frame, camera);
-            draws.extend(in_sight.iter().filter(|(_, drawn)| drawn.shadows > 0).map(
-                |(piece, drawn)| Draw::Shadows {
-                    piece: *piece,
-                    trees: drawn.shadows,
-                },
-            ));
+            let shadows_seen = frame.light.is_none_or(|light| light.shade.is_some());
+            draws.extend(
+                in_sight
+                    .iter()
+                    .filter(|(_, drawn)| shadows_seen && drawn.shadows > 0)
+                    .map(|(piece, drawn)| Draw::Shadows {
+                        piece: *piece,
+                        trees: drawn.shadows,
+                    }),
+            );
             draws.extend(
                 in_sight
                     .iter()
@@ -346,6 +351,12 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
 fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Piece, Drawn)> {
     // a crown is nearer the camera than the ground it stands on, by no more than this
     let tallest = frame.terrain.tallest();
+    // how far from its tree a shadow of the sun's reaches at most, and which way: a tree whose crown
+    // is out of sight may cast one into it
+    let cast = frame
+        .light
+        .and_then(|light| Some((light.towards?, light.shade?)))
+        .map(|(towards, _)| shadow_reach(towards, tallest));
     frame
         .chunks
         .iter()
@@ -362,18 +373,50 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Piece, Drawn)> {
             let Some(sight) = frame.sight else {
                 return Some((chunk.piece, sizes.drawn(f64::INFINITY, &frame.steps)));
             };
-            if !sight.sees(reached) {
+            let scale = |rect: MetreRect| {
+                // the scale where the rect is nearest: no tree of it is larger on the screen
+                camera
+                    .nearest_depth(sight, rect)
+                    .map_or(f64::INFINITY, |depth| {
+                        camera.pixels_per_metre_at((depth - tallest).max(NEAREST_METRES))
+                    })
+            };
+            if sight.sees(reached) {
+                return Some((chunk.piece, sizes.drawn(scale(reached), &frame.steps)));
+            }
+            // out of sight, but its trees' shadows may be in it: those, and no tree
+            let (east, north) = cast?;
+            let shaded = MetreRect {
+                west: reached.west + east.min(0.0),
+                south: reached.south + north.min(0.0),
+                east: reached.east + east.max(0.0),
+                north: reached.north + north.max(0.0),
+            };
+            if !sight.sees(shaded) {
                 return None;
             }
-            // the scale where the chunk is nearest: no tree of it is larger on the screen
-            let pixels_per_metre = camera
-                .nearest_depth(sight, reached)
-                .map_or(f64::INFINITY, |depth| {
-                    camera.pixels_per_metre_at((depth - tallest).max(NEAREST_METRES))
-                });
-            Some((chunk.piece, sizes.drawn(pixels_per_metre, &frame.steps)))
+            let shadows = sizes.drawn(scale(shaded), &frame.steps).shadows;
+            Some((
+                chunk.piece,
+                Drawn {
+                    shadows,
+                    trunks: 0,
+                    full: 0,
+                    middle: 0,
+                    crowns: 0,
+                },
+            ))
         })
         .collect()
+}
+
+/// How far east and north of a tree its shadow reaches at most, by a sun `towards` (east, north,
+/// up), when nothing stands higher than `tallest` metres over the paper: the shadow of that height
+/// as low as `passes.wgsl` looks for it.
+fn shadow_reach(towards: [f32; 3], tallest: f64) -> (f64, f64) {
+    let [east, north, up] = towards.map(f64::from);
+    let along = (tallest + crate::passes::SHADOW_BELOW_THE_FOOT) / up.max(1.0e-3);
+    (-east * along, -north * along)
 }
 
 /// The chunks that draw small plants, and for each the blocks of it that do with how many tufts
@@ -747,6 +790,7 @@ mod tests {
             &look::FRAME.defaults(),
             &camera.pass_view(),
             (1440, 900),
+            None,
         );
         let draws = draw_list(&with);
         assert!(
@@ -1171,6 +1215,69 @@ mod tests {
         let mut empty = frame(None, &[], &[]);
         empty.light = Some(Light::at(19.0));
         assert!(!things(&draw_list(&empty)).contains(&Thing::Tint));
+    }
+
+    /// The pieces whose shadows and whose trees `draw_list` draws for `camera` in `light`.
+    fn shadows_and_trees(camera: &Camera, light: Option<Light>) -> (Vec<Piece>, Vec<Piece>) {
+        let chunks = started_chunks();
+        let sight = camera.sight();
+        let mut with_sight = frame(Some(camera), &[], &[]);
+        with_sight.chunks = &chunks;
+        with_sight.terrain = started_terrain();
+        with_sight.sight = Some(&sight);
+        with_sight.light = light;
+        let (mut shadows, mut trees) = (Vec::new(), Vec::new());
+        for draw in draw_list(&with_sight) {
+            match draw {
+                Draw::Shadows { piece, .. } => shadows.push(piece),
+                Draw::Trees { piece, .. } => trees.push(piece),
+                _ => {}
+            }
+        }
+        (shadows, trees)
+    }
+
+    #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn a_tree_out_of_sight_casts_its_shadow_into_it_from_the_sun_s_side_and_by_night_none_does() {
+        let target = (400.0, -300.0);
+        let camera = Camera::centred(started_page(), area(), target, 150.0, 0.0, 0.0);
+        let (drawn, trees) = shadows_and_trees(&camera, None);
+        assert!(!trees.is_empty());
+        assert_eq!(
+            drawn, trees,
+            "by the drawing's light, the shadows of the trees in sight"
+        );
+        let evening = Light::at(19.0);
+        let (cast, evening_trees) = shadows_and_trees(&camera, Some(evening));
+        assert_eq!(
+            evening_trees, trees,
+            "the sun does not change which trees are drawn"
+        );
+        let beyond: Vec<Piece> = cast
+            .iter()
+            .copied()
+            .filter(|piece| !trees.contains(piece))
+            .collect();
+        assert!(
+            !beyond.is_empty(),
+            "the low sun's long shadows reach in from chunks out of sight"
+        );
+        let [east, north, _] = evening.towards.unwrap().map(f64::from);
+        for piece in beyond {
+            let ground = chunks::ground(piece);
+            let middle = (
+                (ground.west + ground.east) / 2.0 - target.0,
+                (ground.south + ground.north) / 2.0 - target.1,
+            );
+            assert!(
+                middle.0 * east + middle.1 * north > 0.0,
+                "{piece:?} lies towards the sun"
+            );
+        }
+        let (by_night, night_trees) = shadows_and_trees(&camera, Some(Light::at(0.0)));
+        assert!(by_night.is_empty());
+        assert_eq!(night_trees, trees);
     }
 
     /// The pieces whose trees `draw_list` draws for `camera`, which knows `relief` of the ground.

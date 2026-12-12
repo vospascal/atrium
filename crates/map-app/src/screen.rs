@@ -798,6 +798,7 @@ impl Screen {
                     &self.frame_look,
                     &camera.pass_view(),
                     (self.window_width as u32, self.window_height as u32),
+                    self.hour.map(Light::at).as_ref(),
                 )
             }),
         })

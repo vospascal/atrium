@@ -21,6 +21,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::camera::PassView;
 use crate::debug_view::DebugView;
 use crate::look::{self, Look};
+use crate::sun::{self, Light};
 
 /// Depth of field up to this tilt from straight above is nothing.
 pub const TILT_NONE_BELOW: f64 = 8.0;
@@ -112,6 +113,11 @@ pub fn dof_strength(tilt_degrees: f64, metres_across: f64) -> f64 {
     tilt * zoom
 }
 
+/// How far below the lower of a tree's foot and the paper its shadow is looked for, in metres: the beds of
+/// ditches and canals lie under the paper, and a shadow on water falls on its bed (`BELOW_THE_FOOT` in
+/// `passes.wgsl`).
+pub const SHADOW_BELOW_THE_FOOT: f64 = 3.0;
+
 /// What `passes.wgsl`'s uniform holds before the look's numbers: written once a frame.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -132,8 +138,13 @@ pub struct PassUniform {
     /// with the rule's strength), the sharp share and the share of full blur; 0 as the radius is no pass.
     pub dof: [f32; 4],
     /// Ambient occlusion: 1 if it is applied, the debug view the pass shows (0 none, 1 circle, 2 occlusion), and the
-    /// mode's widest blur in pixels of this screen without the rule's strength (what the circle view is a share of).
+    /// mode's widest blur in pixels of this screen without the rule's strength (what the circle view is a share of),
+    /// and 1 when the occlusion pass runs.
     pub ao: [f32; 4],
+    /// The direction towards the sun (east, north, up), and 1 when the trees' shadows are drawn.
+    pub sun: [f32; 4],
+    /// What a colour in a shadow is multiplied by, red, green and blue (`Light::shade`).
+    pub shade: [f32; 4],
 }
 
 /// What a pass over the frame is given, decided before the GPU: the camera's terms and the numbers of the
@@ -144,6 +155,9 @@ pub struct PassPlan {
     pub uniform: PassUniform,
     pub depth_of_field: bool,
     pub occlusion: bool,
+    /// The trees' shadows by the sun, which need the depth as the occlusion does: there is a sun, and its
+    /// shadows can be seen.
+    pub shadows: bool,
     /// `frame.look`.
     pub look: Arc<Look>,
 }
@@ -151,20 +165,22 @@ pub struct PassPlan {
 impl PassPlan {
     /// Whether the passes are on for any reason (a debug view of them counts).
     pub fn any(&self) -> bool {
-        self.depth_of_field || self.occlusion
+        self.depth_of_field || self.occlusion || self.shadows
     }
 }
 
-/// The plan for a frame of `size` pixels seen from `view`, or `None` if nothing is to be done: both passes off
-/// and no debug view of one, or a debug view of the water, which shows what the shader is given and is not
-/// blurred or shaded. A debug view of a pass turns its pass on whatever the setting (`circle` shows the mild
-/// mode's circle when the mode is off).
+/// The plan for a frame of `size` pixels seen from `view` in `light` (the drawing's own when `None`), or `None`
+/// if nothing is to be done: both passes off, no debug view of one and no sun's shadow to see, or a debug view of
+/// the water, which shows what the shader is given and is not blurred or shaded. A debug view of a pass turns its
+/// pass on whatever the setting (`circle` shows the mild mode's circle when the mode is off). The trees' shadows
+/// by the sun are not a setting: they are the sun's whenever there is one high enough to cast them.
 pub fn plan(
     passes: Passes,
     debug: DebugView,
     frame_look: &Arc<Look>,
     view: &PassView,
     size: (u32, u32),
+    light: Option<&Light>,
 ) -> Option<PassPlan> {
     if debug.for_water() != DebugView::Off {
         return None;
@@ -177,7 +193,8 @@ pub fn plan(
     };
     let depth_of_field = mode != DepthOfField::Off;
     let occlusion = passes.occlusion || occlusion_view;
-    if !depth_of_field && !occlusion {
+    let sun = light.and_then(|light| Some((light.towards?, light.shade?)));
+    if !depth_of_field && !occlusion && sun.is_none() {
         return None;
     }
     let (width, height) = (size.0 as f32, size.1 as f32);
@@ -226,13 +243,16 @@ pub fn plan(
                 _ => 0.0,
             },
             blur * height / 900.0,
-            0.0,
+            if occlusion { 1.0 } else { 0.0 },
         ],
+        sun: sun.map_or([0.0; 4], |([east, north, up], _)| [east, north, up, 1.0]),
+        shade: sun.map_or([1.0; 4], |(_, [red, green, blue])| [red, green, blue, 1.0]),
     };
     Some(PassPlan {
         uniform,
         depth_of_field: depth_of_field && (radius > 0.0 || circle),
         occlusion,
+        shadows: sun.is_some(),
         look: frame_look.clone(),
     })
 }
@@ -240,6 +260,14 @@ pub fn plan(
 /// The shader's text: the constants and the look's functions in front of `passes.wgsl`.
 pub fn shader_text() -> String {
     let mut text = String::new();
+    text.push_str(&format!(
+        "// the tangent of the sun's angular radius (`sun::ANGULAR_RADIUS_DEGREES`): the penumbra's spread\nconst SUN_SPREAD: f32 = {:?};\n",
+        sun::ANGULAR_RADIUS_DEGREES.to_radians().tan() as f32
+    ));
+    text.push_str(&format!(
+        "// how far below the lower of a tree's foot and the paper its shadow is looked for (`passes::SHADOW_BELOW_THE_FOOT`)\nconst BELOW_THE_FOOT: f32 = {:?};\n",
+        SHADOW_BELOW_THE_FOOT as f32
+    ));
     text.push_str(&look::FRAME.wgsl());
     text.push_str(include_str!("passes.wgsl"));
     text
@@ -290,6 +318,8 @@ mod tests {
             "fs_occlusion",
             "fs_compose",
             "fs_blur",
+            "vs_shadow",
+            "fs_shadow",
         ] {
             assert!(names.contains(&wanted), "{wanted} in {names:?}");
         }
@@ -363,6 +393,29 @@ mod tests {
     }
 
     #[test]
+    fn a_sun_that_casts_shadows_is_a_pass_with_both_settings_off_and_the_drawing_s_light_is_not() {
+        let look = look::FRAME.defaults();
+        let view = view(50.0, 150.0);
+        let off = Passes::NONE;
+        let at = |light: Option<&Light>, debug| plan(off, debug, &look, &view, (1440, 900), light);
+        assert!(at(None, DebugView::Off).is_none(), "the drawing's light");
+        let evening = Light::at(18.0);
+        let planned = at(Some(&evening), DebugView::Off).unwrap();
+        assert!(planned.shadows && planned.any());
+        assert!(!planned.occlusion && !planned.depth_of_field);
+        let towards = evening.towards.unwrap();
+        assert_eq!(
+            planned.uniform.sun,
+            [towards[0], towards[1], towards[2], 1.0]
+        );
+        assert_eq!(planned.uniform.shade[..3], evening.shade.unwrap());
+        assert_eq!(planned.uniform.ao[3], 0.0, "the occlusion does not run");
+        // none by night, and none over a debug view of the water
+        assert!(at(Some(&Light::at(0.0)), DebugView::Off).is_none());
+        assert!(at(Some(&evening), DebugView::Depth).is_none());
+    }
+
+    #[test]
     fn the_app_starts_with_the_occlusion_and_no_depth_of_field_and_the_bench_with_neither() {
         assert_eq!(
             (Passes::START.dof, Passes::START.occlusion),
@@ -382,14 +435,14 @@ mod tests {
             dof: DepthOfField::Mild,
             occlusion: true,
         };
-        let planned = plan(start, DebugView::Off, &look, &view, (1440, 900)).unwrap();
+        let planned = plan(start, DebugView::Off, &look, &view, (1440, 900), None).unwrap();
         assert!(planned.depth_of_field && planned.occlusion);
         // what the shader is given is shown as it is, not blurred and not shaded
         for water_view in [DebugView::Depth, DebugView::Shelter, DebugView::Slope] {
-            assert!(plan(start, water_view, &look, &view, (1440, 900)).is_none());
+            assert!(plan(start, water_view, &look, &view, (1440, 900), None).is_none());
         }
         // a pass's own view is still drawn
-        assert!(plan(start, DebugView::Circle, &look, &view, (1440, 900)).is_some());
+        assert!(plan(start, DebugView::Circle, &look, &view, (1440, 900), None).is_some());
     }
 
     #[test]
@@ -397,13 +450,13 @@ mod tests {
         let look = look::FRAME.defaults();
         let view = view(50.0, 150.0);
         let off = Passes::NONE;
-        assert!(plan(off, DebugView::Off, &look, &view, (1440, 900)).is_none());
+        assert!(plan(off, DebugView::Off, &look, &view, (1440, 900), None).is_none());
         // a water debug view is not a pass
-        assert!(plan(off, DebugView::Depth, &look, &view, (1440, 900)).is_none());
-        let circle = plan(off, DebugView::Circle, &look, &view, (1440, 900)).unwrap();
+        assert!(plan(off, DebugView::Depth, &look, &view, (1440, 900), None).is_none());
+        let circle = plan(off, DebugView::Circle, &look, &view, (1440, 900), None).unwrap();
         assert!(circle.depth_of_field && !circle.occlusion);
         assert_eq!(circle.uniform.ao[1], 1.0);
-        let occlusion = plan(off, DebugView::Occlusion, &look, &view, (1440, 900)).unwrap();
+        let occlusion = plan(off, DebugView::Occlusion, &look, &view, (1440, 900), None).unwrap();
         assert!(occlusion.occlusion && !occlusion.depth_of_field);
         assert_eq!(occlusion.uniform.ao[1], 2.0);
     }
@@ -421,7 +474,7 @@ mod tests {
             occlusion: false,
         };
         let at = |passes, view: &PassView, height| {
-            plan(passes, DebugView::Off, &look, view, (1440, height))
+            plan(passes, DebugView::Off, &look, view, (1440, height), None)
         };
         let mild_900 = at(mild, &close, 900).unwrap();
         assert!((mild_900.uniform.dof[1] - look.scalar("dof_mild_blur")).abs() < 1e-5);

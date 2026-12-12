@@ -315,8 +315,14 @@ eye and named so. Off until an hour is asked for, so every picture from before i
 shift-`H`, `--hour`, `world {"hour"}`, a scenario's `hour:`. Two new scenarios; three approved pictures
 changed (their pasture has grass) and were approved again. The bench now reloads every shader of the list
 on a save. README, "Grass and flowers" and "Day and night", each with its gaps. **Open, in the order I
-would take them:** a path across a field is overgrown (the paths are not in `Grounds`); a tree's shadow is
-still the drawing's at every hour; the ambient occlusion darkened a whole field of grass (Pascal: "brakes it a lot", so both passes are off from the start since 2026-12-11): put right on 2026-12-12, the plants are no longer in the depth a pass reads, and what is left is that the mild depth of field blurs the near and far grass to a smooth green, which is a look for him to judge; on his word the occlusion starts on again and the depth of field stays off from the start; the numbers of taste of
+would take them:** a path across a field is overgrown (the paths are not in `Grounds`); a tree's shadow was
+still the drawing's at every hour: done on 2026-12-12, with an hour the shadows are the sun's (README, "The trees'
+shadows by the sun"), cast over the frame from each tree's crown and trunk onto whatever the depth shows, as long
+as the sun is low, as dark as the sky's share of the light (half of it shown, by eye), soft by the sun's size, a
+low sun 2 to 3 ms more on the whole map and under 0.6 ms close; the evening scenario approved again, not yet
+judged by Pascal; the drawing's disc shadows are still held (10.8 MB at 30x26) though unused with an hour, and
+the first frame or two of a headless world differ in a few pixels deep in a wood (cause not found, older than
+the shadows); the ambient occlusion darkened a whole field of grass (Pascal: "brakes it a lot", so both passes are off from the start since 2026-12-11): put right on 2026-12-12, the plants are no longer in the depth a pass reads, and what is left is that the mild depth of field blurs the near and far grass to a smooth green, which is a look for him to judge; on his word the occlusion starts on again and the depth of field stays off from the start; the numbers of taste of
 both are constants and not keys of a look file; then the next row, the heath.
 
 The order from here, each a small round with its number before and after: (5, the app) what the first load

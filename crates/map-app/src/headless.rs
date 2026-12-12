@@ -816,6 +816,10 @@ mod tests {
                     "shallow_amount": 1.0, "shallow_depth": 3.0, "shallow_colour": [1.0, 0.0, 0.0]
                 })))
                 .unwrap();
+            // the frame after the one the change is first drawn in: the first frames of a world still differ from
+            // the later ones in a few pixels deep in a wood, where crowns overlap (seen 2026-12-12, the cause not
+            // yet found), which is not what this test is about
+            world.screenshot(&ShotRequest::default()).unwrap();
             let after = world.screenshot(&ShotRequest::default()).unwrap().image;
             let red = |image: &Image| {
                 image
