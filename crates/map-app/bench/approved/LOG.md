@@ -102,3 +102,20 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-12 `weeping-willow-alone-on-a-grey-floor@0.png`: Pascal approved 2026-12-13: the weeping willow from his picture, the general tree with hanging strands
 - 2026-12-12 `lombardy-poplars-in-a-row-on-a-grey-floor@0.png`: Pascal approved 2026-12-13: the Lombardy poplar from the pictures he showed, a narrow column on a grey trunk
 - 2026-12-12 `every-tree-in-a-line-on-a-grey-floor@0.png`: Pascal approved 2026-12-13: every kind of tree in one line at its real grown size, to compare them
+- 2026-12-12 `ditch-into-canal-tiles@0.png`: Pascal approved 2026-12-13: grass lit by the soft round mound it grows in, in three hard tones, with bands of taller and shorter grass
+- 2026-12-12 `evening-sun-on-a-wood-and-a-meadow-tiles@0.png`: Pascal approved 2026-12-13: grass lit by the soft round mound it grows in, in three hard tones, with bands of taller and shorter grass
+- 2026-12-12 `grass-at-a-wood-under-the-passes-tiles@0.png`: Pascal approved 2026-12-13: grass lit by the soft round mound it grows in, in three hard tones, with bands of taller and shorter grass
+- 2026-12-12 `meadow-hay-and-pasture-tiles@0.png`: Pascal approved 2026-12-13: grass lit by the soft round mound it grows in, in three hard tones, with bands of taller and shorter grass
+- 2026-12-12 `pond-tiles@0.png`: Pascal approved 2026-12-13: grass lit by the soft round mound it grows in, in three hard tones, with bands of taller and shorter grass
+- 2026-12-12 `stream-into-pond-tiles@0.png`: Pascal approved 2026-12-13: grass lit by the soft round mound it grows in, in three hard tones, with bands of taller and shorter grass
+- 2026-12-12 `swatches-every-kind-of-land-tiles@0.png`: Pascal approved 2026-12-13: grass lit by the soft round mound it grows in, in three hard tones, with bands of taller and shorter grass
+- 2026-12-12 `willows-lane-close-tiles@0.png`: Pascal approved 2026-12-13: grass lit by the soft round mound it grows in, in three hard tones, with bands of taller and shorter grass
+- 2026-12-12 `ditch-into-canal-tiles@0.png`: Pascal 2026-12-13, 'gras oke for now': the grass's mounds a smooth noise (no hexagon seams), leaning with the ground, drier patches
+- 2026-12-12 `evening-sun-on-a-wood-and-a-meadow-tiles@0.png`: Pascal 2026-12-13, 'gras oke for now': the grass's mounds a smooth noise (no hexagon seams), leaning with the ground, drier patches
+- 2026-12-12 `grass-at-a-wood-under-the-passes-tiles@0.png`: Pascal 2026-12-13, 'gras oke for now': the grass's mounds a smooth noise (no hexagon seams), leaning with the ground, drier patches
+- 2026-12-12 `meadow-hay-and-pasture-tiles@0.png`: Pascal 2026-12-13, 'gras oke for now': the grass's mounds a smooth noise (no hexagon seams), leaning with the ground, drier patches
+- 2026-12-12 `pond-tiles@0.png`: Pascal 2026-12-13, 'gras oke for now': the grass's mounds a smooth noise (no hexagon seams), leaning with the ground, drier patches
+- 2026-12-12 `stream-into-pond-tiles@0.png`: Pascal 2026-12-13, 'gras oke for now': the grass's mounds a smooth noise (no hexagon seams), leaning with the ground, drier patches
+- 2026-12-12 `willows-lane-close-tiles@0.png`: Pascal 2026-12-13, 'gras oke for now': the grass's mounds a smooth noise (no hexagon seams), leaning with the ground, drier patches
+- 2026-12-12 `reed-marsh-by-a-pond-tiles@0.png`: Pascal approved 2026-12-13: a marsh grows reed, green shoots and last year's taller buff stems with old plumes nodding, each its own shade, lit
+- 2026-12-12 `swatches-every-kind-of-land-tiles@0.png`: Pascal approved 2026-12-13: a marsh grows reed, green shoots and last year's taller buff stems with old plumes nodding, each its own shade, lit

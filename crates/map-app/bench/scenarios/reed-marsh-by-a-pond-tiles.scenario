@@ -1,0 +1,10 @@
+shows:  Reed: a marsh round a pond with a stream through it, seen from beside it, the year's green shoots and last year's buff stems with their old plumes nodding
+scene:  tiles
+map:
+  pa ma ma ma pa
+   pa ma po ma pa
+  pa ma ma ma pa
+   pa pa ma pa pa
+camera: view=56,-24,16 tilt=68 turn=0
+wind:   4,225
+times:  0

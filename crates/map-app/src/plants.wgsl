@@ -1,5 +1,5 @@
-// The small plants of the ground: grass, and the flowers in it (`plants.rs` has the rule and the
-// numbers; `plants_shader.rs` writes the constants in front of this file).
+// The small plants of the ground: grass and the flowers in it, and reed (`plants.rs` has the rule and
+// the numbers; `plants_shader.rs` writes the constants in front of this file).
 //
 // A tuft is seven triangles, a strip from its foot to its tip, and has no vertices of its own: its
 // place, its size and its colour are worked out here from its number (the instance) and the chunk's
@@ -7,8 +7,10 @@
 // first so many, and each is given no size where it is not to be seen: where nothing grows, where it
 // is one too many for the scale it stands at, and where it is too small on the screen to be a thing.
 //
-// Its colour is its kind of ground's in the drawing, in three flat tones as a crown has (a darker
-// foot, a lighter tip), and a flower has a head of its own colour. `detail_seen` takes them away as
+// Its colour is its kind of ground's in the drawing, a darker foot and a lighter tip, and a flower has a
+// head of its own colour. It is lit as the side of the soft round mound of grass it grows in faces, not as
+// its strip does, in three hard tones as a crown's leaves are (lit and warm, its own, a cool shade), so
+// light falls on a field in round shapes and not as noise from the strips. `detail_seen` takes them away as
 // the tuft gets small and leaves the drawing's colour at its foot, so a field from afar is the drawing.
 
 struct PlantChunk {
@@ -26,10 +28,12 @@ struct TuftFragment {
     // how far along it this is, from 0 at the foot to 1 at the tip; its height in metres; the
     // metres a pixel is across where it stands
     @location(1) shape: vec3<f32>,
-    // a flower's head colour, and in w: a flower (over 0.5)
+    // a flower's head colour, and in w: a flower (over 0.5), an old reed's plume, lit as its stem is (over 1.5)
     @location(2) head: vec4<f32>,
     // the colour of its kind of ground, a little lighter or darker for this tuft
     @location(3) own: vec3<f32>,
+    // the light on its mound (half Lambert: 0 facing away, 1 facing the light)
+    @location(4) lit: f32,
 }
 
 // By eye, all of them: the look of a tuft. They are not in a look file yet.
@@ -57,6 +61,48 @@ const OFF_ITS_PLACE: f32 = 1.0;
 const HEAD_FROM: f32 = 0.78;
 const STEM_WIDTH: f32 = 0.28;
 const HEAD_WIDTH: f32 = 1.7;
+// reed (the `REED` form): how much of a tuft's lean a stiff stem has, how much less it narrows to its
+// tip, its green (the year's shoots, by eye from the pond sketch), how much taller last year's buff
+// stems stand, and their old plumes' colours (each plume one between the pale and the dark, darker at its
+// foot by the share below), how wide it is (it begins where a flower's head does) and how far it nods
+// over, as a share of the stem's height
+const REED_LEAN: f32 = 0.3;
+const REED_TAPER: f32 = 0.5;
+const REED_GREEN: vec3<f32> = vec3<f32>(0.5, 0.62, 0.3);
+const OLD_REED_TALLER: f32 = 1.45;
+const PLUME_PALE: vec3<f32> = vec3<f32>(0.72, 0.67, 0.6);
+const PLUME_DARK: vec3<f32> = vec3<f32>(0.5, 0.41, 0.38);
+const PLUME_FOOT: f32 = 0.75;
+const PLUME_WIDTH: f32 = 3.0;
+const PLUME_NOD: f32 = 0.22;
+// the mounds grass grows in: a smooth noise about this many metres across, a second this share of it
+// turned across the first, and how steep they are (their slopes times this)
+const MOUND: f32 = 2.0;
+const MOUND_SECOND: f32 = 0.47;
+const MOUND_RELIEF: f32 = 4.0;
+// the three tones: lit above this light, mixed this much with the warm light; shaded below that, times
+// a cool blue-green. Under the drawing's light, high in the north-west, a third of a field is shaded and
+// a third lit (measured over the mounds; a low sun shades more)
+const GRASS_LIT_FROM: f32 = 0.87;
+const GRASS_LIGHT_MIX: f32 = 0.3;
+const GRASS_WARM: vec3<f32> = vec3<f32>(1.0, 0.97, 0.6);
+const GRASS_SHADE_BELOW: f32 = 0.72;
+const GRASS_SHADE: vec3<f32> = vec3<f32>(0.7, 0.8, 0.82);
+// the field's bands of taller and shorter grass: a slow noise about this many metres across, cut into this
+// many flat levels; the shortest band's tufts are this share of the kind's height and the tallest's that,
+// and their colour times these, shorter grass lighter and yellower, taller deeper and bluer
+const BAND: f32 = 9.0;
+const BAND_STEPS: f32 = 4.0;
+const BAND_LOW: f32 = 0.65;
+const BAND_HIGH: f32 = 1.25;
+const BAND_SHORT_TONE: vec3<f32> = vec3<f32>(1.12, 1.09, 0.85);
+const BAND_TALL_TONE: vec3<f32> = vec3<f32>(0.8, 0.9, 0.95);
+// now and then the grass is drier: where a slow noise about this many metres across is above this, its
+// colour mixed this much with straw
+const DRY_PATCH: f32 = 3.0;
+const DRY_FROM: f32 = 0.82;
+const DRY_MIX: f32 = 0.35;
+const DRY: vec3<f32> = vec3<f32>(0.84, 0.77, 0.47);
 
 fn plant_hash(value: u32) -> u32 {
     let state = value * 747796405u + 2891336453u;
@@ -66,6 +112,49 @@ fn plant_hash(value: u32) -> u32 {
 
 fn unit(value: u32) -> f32 {
     return f32(value >> 8u) / 16777216.0;
+}
+
+// A smooth noise, 0 to 1, from the corners of the cell of a unit lattice it is in, and its slope: how much it
+// rises per unit along x and along y. `salt` makes another noise.
+fn noise_and_slope(at: vec2<f32>, salt: u32) -> vec3<f32> {
+    let cell = floor(at);
+    let within = at - cell;
+    let eased = within * within * (3.0 - 2.0 * within);
+    let eased_slope = 6.0 * within * (1.0 - within);
+    let corner = vec2<i32>(cell);
+    let north_west = unit(plant_hash(bitcast<u32>(corner.x) + plant_hash(bitcast<u32>(corner.y) + salt)));
+    let north_east = unit(plant_hash(bitcast<u32>(corner.x + 1) + plant_hash(bitcast<u32>(corner.y) + salt)));
+    let south_west = unit(plant_hash(bitcast<u32>(corner.x) + plant_hash(bitcast<u32>(corner.y + 1) + salt)));
+    let south_east = unit(plant_hash(bitcast<u32>(corner.x + 1) + plant_hash(bitcast<u32>(corner.y + 1) + salt)));
+    let twist = north_west - north_east - south_west + south_east;
+    return vec3<f32>(
+        north_west + (north_east - north_west) * eased.x + (south_west - north_west) * eased.y + twist * eased.x * eased.y,
+        eased_slope.x * ((north_east - north_west) + twist * eased.y),
+        eased_slope.y * ((south_west - north_west) + twist * eased.x),
+    );
+}
+
+// The band of grass at `at`: 0 the shortest, 1 the tallest, in `BAND_STEPS` flat levels with hard edges
+// between, as the bands of a mown or grazed field are.
+fn band_at(at: vec2<f32>) -> f32 {
+    let noise = 0.65 * noise_and_slope(at / BAND, 509u).x + 0.35 * noise_and_slope(at / BAND * 2.3 + 17.0, 509u).x;
+    // the two octaves gather near the middle; spread them back over 0 to 1
+    let spread = clamp((noise - 0.5) * 2.2 + 0.5, 0.0, 0.999);
+    return floor(spread * BAND_STEPS) / (BAND_STEPS - 1.0);
+}
+
+// The mound of grass at `at` (metres east and north): the normal of a smooth noise of `MOUND` metres and of
+// a smaller one turned across it, so there are no cells for the eye to find (one mound in each cell of a
+// lattice was seen as a net of hexagons), and in w how dry the grass is there, 0 to 1.
+fn mound_at(at: vec2<f32>) -> vec4<f32> {
+    let first = noise_and_slope(at / MOUND, 131u).yz / MOUND;
+    let turned = vec2<f32>(0.8 * at.x - 0.6 * at.y, 0.6 * at.x + 0.8 * at.y);
+    let across = noise_and_slope(turned / (MOUND * MOUND_SECOND) + 31.0, 137u).yz / (MOUND * MOUND_SECOND);
+    // the second's slope turned back to east and north
+    let second = vec2<f32>(0.8 * across.x + 0.6 * across.y, -0.6 * across.x + 0.8 * across.y);
+    let slope = first + 0.5 * second;
+    let dry = noise_and_slope(at / DRY_PATCH + 57.0, 733u).x;
+    return vec4<f32>(normalize(vec3<f32>(-slope * MOUND_RELIEF, 1.0)), dry);
 }
 
 // A flower's head: buttercup yellow, the white of a daisy, red clover, the pale lilac of the cuckoo flower.
@@ -89,6 +178,7 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
     fragment.shape = vec3<f32>(0.0);
     fragment.head = vec4<f32>(0.0);
     fragment.own = vec3<f32>(0.0);
+    fragment.lit = 0.0;
 
     // its own numbers
     let salt = plant_hash(bitcast<u32>(i32(plant_chunk.corner.x)) + plant_hash(bitcast<u32>(i32(plant_chunk.corner.y))));
@@ -136,8 +226,14 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
     let depth = max(dot(foot - view.position.xyz, view.row_depth.xyz), 0.01);
     let scale = view.plants.x / depth;
     let kept = min(1.0, scale * view.plants.y);
+    var forms = ROW_FORMS;
+    let reed = forms[row] == REED;
     let flower = unit(first) < grown.z;
-    let height = grown.y * (0.7 + 0.6 * unit(second)) * (0.8 + 0.4 * unit(plant_hash(patch_seed)));
+    let band = band_at(foot.xy);
+    var height = grown.y * (0.85 + 0.3 * unit(second)) * mix(BAND_LOW, BAND_HIGH, band);
+    if (reed && flower) {
+        height = height * OLD_REED_TALLER;
+    }
     if (f32(number) >= kept * f32(TUFTS_IN_A_BLOCK) || height * scale < view.plants.z) {
         return fragment;
     }
@@ -149,7 +245,15 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
     var side = select(-1.0, 1.0, point % 2u == 1u);
     var along = f32(level) / 4.0;
     var across = width * (1.0 - 0.9 * along * along);
-    if (flower) {
+    if (reed) {
+        across = width * (1.0 - 0.9 * REED_TAPER * along * along);
+    }
+    if (reed && flower) {
+        var places = array<f32, 5>(0.0, 0.45, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
+        var widths = array<f32, 5>(0.7, 0.6, 0.6, PLUME_WIDTH, 0.0);
+        along = places[level];
+        across = width * widths[level];
+    } else if (flower) {
         var places = array<f32, 5>(0.0, 0.4, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
         var widths = array<f32, 5>(STEM_WIDTH, STEM_WIDTH, STEM_WIDTH, HEAD_WIDTH, 0.0);
         along = places[level];
@@ -169,6 +273,16 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
     if (flower) {
         lean = lean * 0.5;
     }
+    if (reed) {
+        // a stiff stem: its patch and its own lean much less, the wind as much
+        lean = (lean - wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust)) * REED_LEAN
+            + wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust);
+        if (flower) {
+            // an old plume nods over its own way, the stem bending most near its top
+            let nod_turn = unit(plant_hash(fourth + 3u)) * 6.2831853;
+            lean = lean + vec2<f32>(cos(nod_turn), sin(nod_turn)) * PLUME_NOD;
+        }
+    }
     // it turns its width to the camera, as a tuft, which is round, does
     let right = normalize(vec3<f32>(view.row_x.xy, 0.0) + vec3<f32>(0.00001, 0.0, 0.0));
     let place = foot
@@ -180,8 +294,28 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
     fragment.shape = vec3<f32>(along, height, 1.0 / scale);
     fragment.head = vec4<f32>(head_colour(unit(fourth)), select(0.0, 1.0, flower));
     var colours = ROW_COLOURS;
+    var colour = colours[row];
+    if (reed) {
+        // the year's shoots are green; last year's stems are the drawing's marsh, buff, under an old plume
+        colour = select(REED_GREEN, colour, flower);
+        let plume = mix(PLUME_PALE, PLUME_DARK, unit(plant_hash(fourth + 5u))) * (1.0 + (unit(plant_hash(fourth + 9u)) - 0.5) * 0.16);
+        fragment.head = vec4<f32>(plume, select(0.0, 2.0, flower));
+    }
     let shade = (unit(third) - 0.5) * 2.0 * OWN_SHADE + (unit(plant_hash(patch_seed + 2u)) - 0.5) * 2.0 * OWN_SHADE;
-    fragment.own = colours[row] * (1.0 + shade);
+    fragment.own = colour * (1.0 + shade) * mix(BAND_SHORT_TONE, BAND_TALL_TONE, band);
+    // its mound stands on the ground as it slopes here: metres up per metre east and per metre north (the
+    // field's rows go south), from the cell's four heights
+    let up_east = mix(north_east.x - north_west.x, south_east.x - south_west.x, within.y);
+    let up_north = -mix(south_west.x - north_west.x, south_east.x - north_east.x, within.x);
+    let along_east = normalize(vec3<f32>(1.0, 0.0, up_east));
+    let along_north = normalize(vec3<f32>(0.0, 1.0, up_north));
+    let mound = mound_at(foot.xy);
+    let on_ground = normalize(mound.x * along_east + mound.y * along_north + mound.z * normalize(cross(along_east, along_north)));
+    fragment.lit = 0.5 + 0.5 * dot(on_ground, view.light.xyz);
+    if (mound.w > DRY_FROM) {
+        // drier grass, gone a little to straw
+        fragment.own = mix(fragment.own, DRY, DRY_MIX);
+    }
     return fragment;
 }
 
@@ -194,12 +328,22 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
     let drawing = texel.rgb / texel.a;
     let along = fragment.shape.x;
     var colour = fragment.own;
+    let plume = fragment.head.w > 1.5 && along > HEAD_FROM;
+    if (plume) {
+        colour = fragment.head.rgb * mix(PLUME_FOOT, 1.0, (along - HEAD_FROM) / (1.0 - HEAD_FROM));
+    }
+    // the light on its mound, in three hard tones
+    if (fragment.lit > GRASS_LIT_FROM) {
+        colour = mix(colour, GRASS_WARM * view.sun.rgb, GRASS_LIGHT_MIX * view.sun.w);
+    } else if (fragment.lit < GRASS_SHADE_BELOW) {
+        colour = colour * GRASS_SHADE;
+    }
     if (along < FOOT_UNTIL) {
         colour = colour * FOOT_TONE;
     } else if (along > TIP_FROM) {
         colour = mix(colour, view.sun.rgb, TIP_LIGHT * view.sun.w);
     }
-    if (fragment.head.w > 0.5 && along > HEAD_FROM) {
+    if (fragment.head.w > 0.5 && fragment.head.w < 1.5 && along > HEAD_FROM) {
         colour = fragment.head.rgb;
     }
     // what is too small to see is the drawing's own colour, which is the field's average

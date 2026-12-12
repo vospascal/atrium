@@ -1541,12 +1541,33 @@ heath, a marsh and a bog can follow as rows.
   view worked out all 786 432 of its tufts in the vertex shader: a meadow from 40 m was 20 ms a frame,
   with the blocks 10.
 - **Its colour is its kind of ground's in the drawing** (`TileKind::colour`, written into the shader as
-  `ROW_COLOURS`), in three flat tones as a crown has: a darker foot, a lighter tip, and a shade of its own
-  and of its patch. The first version took the colour of the drawing at the tuft's foot, and a tuft on one
-  of the drawing's own flower marks was white.
+  `ROW_COLOURS`), with a darker foot, a lighter tip, and a shade of its own and of its patch. The first
+  version took the colour of the drawing at the tuft's foot, and a tuft on one of the drawing's own flower
+  marks was white.
+- **It is lit as its mound faces, not as its strip does** (2026-12-13, learned from an anime grass scene
+  Pascal pointed to, whose blades take the normal of a bumpy ground). Grass grows in soft mounds, the slope
+  of a smooth noise about 2 m across and of a smaller one turned across it (`mound_at`), and the light on
+  a tuft's mound picks one of three hard tones, as a crown's leaves do: warm and light, its own,
+  a cool blue-green shade. So light falls on a field in round shapes, and a low sun shades more of it.
+  Under the drawing's light, which is high, the two thresholds give a third of a field each tone, measured
+  over the mounds.
+- **A mound leans with the ground**, from the field's four heights round the tuft, and **the grass is drier
+  in patches**, where a slow noise about 3 m across is high, its colour mixed a third of the way to straw
+  (by eye).
+- **Bands of taller and shorter grass**: a slow noise about 9 m across cut into four flat levels with hard
+  edges (`band_at`) sets a tuft's height, from 0.65 to 1.25 of its kind's, and its tone, shorter lighter and
+  yellower, taller deeper and bluer, as a field's patches are in the sketches. All numbers by eye.
 - **A patch leans one way**, a tuft a little its own way, and the wind lays all of it over: a share of its
   height that grows with the wind's speed up to half at 25 m/s, in gusts 14 m long that go with the wind at
   its speed. All of these are by eye and are constants of `plants.wgsl`.
+- **A marsh grows reed** (2026-12-13), a row of its own form (`plants::Form::Reed`): stiff upright stems
+  that lean a third as much as grass but go with the wind as far, the year's green shoots about 1.5 m on
+  1 June, and one in eight last year's dead stems, 1.45 times taller, the drawing's marsh buff, under an
+  old plume that nods over its own way. Each plume is its own shade between pale grey-buff and a darker
+  brown-purple, lit in the mound's three tones as its stem is and darker at its foot: one colour for all of
+  them made the bed's top look still (Pascal). From afar the drawing's buff marsh is what is left. The
+  colours, the share and how far a plume nods are by eye; the heights are the usual ones of common reed.
+  A marsh round a pond seen from beside it costs 5.5 ms a frame in the bench, the meadow 3.8.
 - **A flower's head** is one of four colours, of flowers a Dutch meadow has: the yellow of a buttercup, the
   white of a daisy, the pink of red clover, the lilac of the cuckoo flower (the colours by eye).
 - **Seen and set three ways**: `G` in the window and in the bench, `--no-plants` with `--picture`,
@@ -1555,6 +1576,13 @@ heath, a marsh and a bog can follow as rows.
 
 ### Decisions that look wrong and are right
 
+- **Mounds 2 m across, not the size of a tuft.** At 0.8 m a 40 cm meadow tuft reached over the next mound
+  and the tones mixed into speckle; the shapes show only when a mound is several tufts across.
+- **Mounds from a smooth noise, not one in each cell.** A dome in each cell of a lattice, each tuft taking
+  the nearest, drew a seam where two domes met, from one's shade to the next one's light, and Pascal saw
+  the net of seams as hexagons at once (2026-12-13). A noise has no seams and no cells to find.
+- **A tuft's foot is darker, not in shade.** Its foot in the cool shade tone made every tuft a dark dash
+  seen from above, and the field speckled; the mounds were lost.
 - **A tuft's place is off the sequence** by up to half the room it has when it is the last one drawn. On
   the sequence itself the tufts stood in rows the eye found at once. Rust's `spot` is the sequence without
   that, so the test says the spread and not the exact place.

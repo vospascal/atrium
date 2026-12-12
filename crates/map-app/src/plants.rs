@@ -1,10 +1,10 @@
-//! The small plants of the ground: grass, and the flowers in it. What grows on which kind of
-//! ground and how tall, where in a chunk, and how many of them are drawn at a scale. Pure; the
-//! drawing is `plants.wgsl`, which is given these numbers (`plants_shader.rs`).
+//! The small plants of the ground: grass and the flowers in it, and reed. What grows on which
+//! kind of ground and how tall, where in a chunk, and how many of them are drawn at a scale.
+//! Pure; the drawing is `plants.wgsl`, which is given these numbers (`plants_shader.rs`).
 //!
 //! **A kind of ground is a row of a table** (`growth`): a pasture is short grass, a hay field
-//! tall grass with a few flowers. Another biome (a heath's heather, a marsh's reed) is another
-//! row and, where it looks different, another form in the shader; nothing else is new.
+//! tall grass with a few flowers, a marsh reed. Another biome (a heath's heather) is another row
+//! and, where it looks different, another form in the shader (`Form`); nothing else is new.
 //!
 //! **What is drawn is a tuft, not a blade.** A real blade of grass is a few millimetres wide and
 //! a pasture has thousands to the square metre; nothing draws that. A tuft stands for the blades
@@ -44,16 +44,21 @@ pub struct Growth {
     pub flowers: f64,
 }
 
-/// What grows on `kind`, or `None` for a ground with no small plants here (yet: a heath, a
-/// marsh and a bog have theirs to come; a crop and the bulbs are the drawing's rows).
+/// What grows on `kind`, or `None` for a ground with no small plants here (yet: a heath and a
+/// bog have theirs to come; a crop and the bulbs are the drawing's rows).
 ///
 /// The heights are the usual ones of Dutch grassland, not measured for this map: a grazed
 /// pasture is kept at about a hand's width, a hay field stands knee to thigh high before it is
 /// cut, a flower meadow between the two, damp grassland with its rushes a little under the hay,
 /// and a dike is grazed or mown short. The shares of flowers are by eye.
+///
+/// A marsh is common reed (*Phragmites australis*) on 1 June: the year's green shoots about
+/// 1.5 m, half their summer height of 2 to 3 m, and among them last year's dead stems still
+/// standing, taller and buff, with their old plumes (the new ones come out in August). Its
+/// "flowers" are those old stems; their share is by eye.
 pub fn growth(kind: TileKind) -> Option<Growth> {
     let row = ROWS.iter().position(|(grows, ..)| *grows == kind)?;
-    let (_, height, flowers) = ROWS[row];
+    let (_, height, flowers, _) = ROWS[row];
     Some(Growth {
         row,
         height,
@@ -61,20 +66,36 @@ pub fn growth(kind: TileKind) -> Option<Growth> {
     })
 }
 
-/// The kinds of ground something grows on, each with how tall it is in metres and the share of
-/// its tufts that are flowers. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64); 5] = [
-    (TileKind::Pasture, 0.10, 0.01),
-    (TileKind::Meadow, 0.40, 0.08),
-    (TileKind::Hay, 0.60, 0.03),
-    (TileKind::Damp, 0.45, 0.03),
-    (TileKind::Dike, 0.20, 0.04),
+/// The kinds of ground something grows on, each with how tall it is in metres, the share of its
+/// tufts that are flowers, and its form. A kind that is to grow something is a row here.
+const ROWS: [(TileKind, f64, f64, Form); 6] = [
+    (TileKind::Pasture, 0.10, 0.01, Form::Grass),
+    (TileKind::Meadow, 0.40, 0.08, Form::Grass),
+    (TileKind::Hay, 0.60, 0.03, Form::Grass),
+    (TileKind::Damp, 0.45, 0.03, Form::Grass),
+    (TileKind::Dike, 0.20, 0.04, Form::Grass),
+    (TileKind::Marsh, 1.5, 0.12, Form::Reed),
 ];
+
+/// How what grows in a row is drawn: the shader's form for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// A tuft of grass, leaning as its patch does; its flowers are heads of meadow flowers.
+    Grass = 0,
+    /// Reed: stiff upright stems, green; its flowers are last year's taller buff stems with a
+    /// plume at the top, the colour of the drawing's marsh.
+    Reed = 1,
+}
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
 /// the colour the drawing has it, whatever mark of the drawing a tuft stands on.
 pub fn colours() -> impl Iterator<Item = [u8; 3]> {
     ROWS.iter().map(|(kind, ..)| kind.colour())
+}
+
+/// The form of each row, for the shader.
+pub fn forms() -> impl Iterator<Item = Form> {
+    ROWS.iter().map(|(.., form)| *form)
 }
 
 /// How many tufts a square metre has when every one is drawn. By eye: one every 14 cm.
@@ -237,7 +258,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn grass_grows_on_the_grasslands_and_on_nothing_else_yet() {
+    fn grass_grows_on_the_grasslands_reed_in_a_marsh_and_nothing_else_yet() {
         let grown: Vec<TileKind> = TileKind::ALL
             .into_iter()
             .filter(|kind| growth(*kind).is_some())
@@ -249,14 +270,22 @@ mod tests {
                 TileKind::Meadow,
                 TileKind::Hay,
                 TileKind::Damp,
+                TileKind::Marsh,
                 TileKind::Dike
             ]
         );
         for kind in grown {
             let growth = growth(kind).unwrap();
-            assert!((0.05..=1.0).contains(&growth.height), "{kind:?}");
+            assert!(
+                (0.05..=1.0).contains(&growth.height) || kind == TileKind::Marsh,
+                "{kind:?}"
+            );
             assert!((0.0..=0.2).contains(&growth.flowers), "{kind:?}");
         }
+        // June's reed is about half its summer height of 2 to 3 m
+        let reed = growth(TileKind::Marsh).unwrap();
+        assert!((1.0..=2.0).contains(&reed.height));
+        assert_eq!(forms().nth(reed.row), Some(Form::Reed));
         // a pasture is grazed short and a hay field stands tall
         assert!(growth(TileKind::Pasture).unwrap().height < growth(TileKind::Hay).unwrap().height);
         // a row's colour is its kind's in the drawing
