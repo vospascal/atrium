@@ -302,6 +302,14 @@ impl Look {
             .unwrap_or_else(|| panic!("`{name}` is not a key of the look"))][0]
     }
 
+    /// The three numbers of a colour key. Panics for a key that is not in the schema, as `scalar` does.
+    pub fn colour(&self, name: &str) -> [f32; 3] {
+        let values = &self.values[self
+            .position(name)
+            .unwrap_or_else(|| panic!("`{name}` is not a key of the look"))];
+        [values[0], values[1], values[2]]
+    }
+
     /// Sets keys from a JSON object (`{"shallow_amount": 0.3, "mark_colour": [0.9, 0.9, 0.9]}`), each checked as a
     /// line of the file is, and returns the new look: nothing changes if any is refused.
     pub fn with_changes(&self, changes: &Map<String, Value>) -> Result<Look, String> {

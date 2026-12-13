@@ -3,7 +3,6 @@
 
 use std::time::Instant;
 
-use crate::camera::TILTED_DEGREES;
 use crate::headless::{refresh, settle_detail, Headless};
 use crate::offscreen;
 use crate::palette_svg;
@@ -67,14 +66,8 @@ pub fn run(
     if request.patched {
         // a close view that has rested before the edit, as in the window: the edit then
         // draws again only what it changed of it
-        if let Some(view) = &request.view {
-            state.screen.look_at(
-                view.east,
-                view.north,
-                view.metres_across,
-                request.tilt.unwrap_or(TILTED_DEGREES),
-                request.turn.unwrap_or(0.0),
-            );
+        if let Some(view) = request.camera_view() {
+            state.screen.show(view);
             settle_detail(&mut state, timings)?;
         }
     }
@@ -99,14 +92,11 @@ pub fn run(
         }
     }
 
-    if let Some(view) = &request.view {
-        state.screen.look_at(
-            view.east,
-            view.north,
-            view.metres_across,
-            request.tilt.unwrap_or(TILTED_DEGREES),
-            request.turn.unwrap_or(0.0),
-        );
+    if let Some(view) = request.camera_view() {
+        state.screen.show(view);
+    }
+    if let (true, Some((east, north))) = (request.placing, request.pointer) {
+        state.screen.placing_at(east, north);
     }
     if !request.seams {
         settle_detail(&mut state, timings)?;
@@ -181,6 +171,49 @@ pub fn run(
             each[each.len() / 2],
             each[0]
         );
+        // walking every frame is a frame after a move: a second of it at 60 frames, the list of what
+        // to draw made (on the CPU) apart from drawing it (on the GPU, read back)
+        if state.screen.walking() {
+            let (mut made, mut drawn) = (Vec::new(), Vec::new());
+            state
+                .screen
+                .walk_arrow(crate::walk::Arrow::Forward, true, false);
+            for frame in 0..=60 {
+                let step = Instant::now();
+                state
+                    .screen
+                    .walk_on(std::time::Duration::from_secs_f64(f64::from(frame) / 60.0));
+                let draws = state.screen.draws(&flat_hexes, &spot_hexes, &rim, None);
+                made.push(step.elapsed());
+                let draw = Instant::now();
+                offscreen::draw_to_image(
+                    state
+                        .renderer
+                        .as_mut()
+                        .ok_or("the renderer is made first")?,
+                    request.width,
+                    request.height,
+                    &draws,
+                )?;
+                drawn.push(draw.elapsed());
+            }
+            state
+                .screen
+                .walk_arrow(crate::walk::Arrow::Forward, false, false);
+            let said = |mut times: Vec<std::time::Duration>| {
+                times.sort();
+                format!(
+                    "median {:?}, worst {:?}",
+                    times[times.len() / 2],
+                    times[times.len() - 1]
+                )
+            };
+            eprintln!(
+                "walking a second at 60 frames: the list made {}; drawn and read back {}",
+                said(made),
+                said(drawn)
+            );
+        }
         // what each part of the frame costs, waited for and not read back (`bench/profile.rs`)
         let draws = state.screen.draws(&flat_hexes, &spot_hexes, &rim, None);
         let counts = crate::bench::profile::counts(&draws);

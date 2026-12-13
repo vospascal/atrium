@@ -107,6 +107,7 @@ pub fn run(
         },
         window: None,
         pointer: (0.0, 0.0),
+        person_dragged: false,
         gesture: None,
         modifiers: ModifiersState::empty(),
         palette_requested: None,
@@ -160,6 +161,8 @@ struct App {
     screen: Screen,
     window: Option<Window3d>,
     pointer: (f64, f64),
+    /// The person's button was pressed and has not been let go: let go on the map, they stand there.
+    person_dragged: bool,
     /// The press on the map that is going on, if one is.
     gesture: Option<Gesture>,
     modifiers: ModifiersState,
@@ -321,6 +324,29 @@ impl ApplicationHandler<Event> for App {
                     self.after_change();
                 }
             }
+            // the arrows walk while they are held, so their going up counts as much as their going down
+            WindowEvent::KeyboardInput { event, .. }
+                if walk_arrow(&event.logical_key).is_some() =>
+            {
+                if let Some(arrow) = walk_arrow(&event.logical_key) {
+                    let down = event.state == ElementState::Pressed;
+                    if self
+                        .screen
+                        .walk_arrow(arrow, down, self.modifiers.shift_key())
+                    {
+                        self.after_change();
+                    }
+                }
+            }
+            // Escape: the person being placed is not
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && event.logical_key == Key::Named(winit::keyboard::NamedKey::Escape) =>
+            {
+                self.screen.placing_cancelled();
+                self.person_dragged = false;
+                self.after_change();
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if let Key::Character(character) = &event.logical_key {
                     let command = self.modifiers.super_key();
@@ -385,6 +411,18 @@ impl ApplicationHandler<Event> for App {
                             );
                         }
                     }
+                    // `E`: a person standing on the ground under the pointer, or back to the map
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("e") {
+                        self.screen.walk_toggled(Some(self.pointer));
+                        println!(
+                            "{}",
+                            if self.screen.walking() {
+                                "walking: the arrows walk and turn, Shift runs, a drag looks round"
+                            } else {
+                                "the map"
+                            }
+                        );
+                    }
                     // `0`: the whole map in view again, as the button over the zoom's does
                     if !command && !event.repeat && character == "0" {
                         self.screen.zoom_stepped(crate::scale_bar::Step::Whole);
@@ -410,6 +448,9 @@ impl ApplicationHandler<Event> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = self.started.elapsed();
+        if self.screen.walk_on(now) {
+            self.after_change();
+        }
         let mut wake: Option<Duration> = None;
         let mut wake_at = |at: Duration| wake = Some(wake.map_or(at, |earlier| earlier.min(at)));
         match self.screen.poll_detail(now) {
@@ -505,8 +546,9 @@ impl App {
     fn pointer_moved(&mut self, position: PhysicalPosition<f64>) {
         let previous = std::mem::replace(&mut self.pointer, (position.x, position.y));
         self.pointer_known = true;
-        // the spot under the pointer follows it
+        // the spot under the pointer follows it, and the circle of a person being placed
         self.needs_redraw = true;
+        self.screen.placing_pointer(position.x, position.y);
         let slop = self.screen.click_slop();
         let Some(gesture) = &mut self.gesture else {
             return;
@@ -553,6 +595,8 @@ impl App {
             Region::Zoom(step) => {
                 if button == gesture::Button::Left {
                     self.screen.zoom_stepped(step);
+                    // the person may be dragged off their button and let go on the map
+                    self.person_dragged = step == crate::scale_bar::Step::Walk;
                 }
             }
             Region::Layers(hit) => {
@@ -564,6 +608,11 @@ impl App {
                         }
                     }
                     self.after_change();
+                }
+            }
+            Region::Map if self.screen.placing() => {
+                if button == gesture::Button::Left {
+                    self.screen.drop_person(x, y);
                 }
             }
             Region::Map => {
@@ -585,6 +634,14 @@ impl App {
     }
 
     fn released(&mut self, button: gesture::Button) {
+        // the person dragged off their button is dropped where they are let go, if that is the map
+        if std::mem::take(&mut self.person_dragged) && button == gesture::Button::Left {
+            let (x, y) = self.pointer;
+            if self.screen.region_at(x, y) == Region::Map {
+                self.screen.drop_person(x, y);
+            }
+            return;
+        }
         // a button that did not start the press going on does not end it
         let Some(gesture) = self.gesture else {
             return;
@@ -816,4 +873,17 @@ pub fn open_window(
         config,
         renderer,
     })
+}
+
+/// The arrow a key is for walking, if it is one.
+fn walk_arrow(key: &Key) -> Option<crate::walk::Arrow> {
+    use crate::walk::Arrow;
+    use winit::keyboard::NamedKey;
+    match key {
+        Key::Named(NamedKey::ArrowUp) => Some(Arrow::Forward),
+        Key::Named(NamedKey::ArrowDown) => Some(Arrow::Back),
+        Key::Named(NamedKey::ArrowLeft) => Some(Arrow::Left),
+        Key::Named(NamedKey::ArrowRight) => Some(Arrow::Right),
+        _ => None,
+    }
 }

@@ -145,6 +145,12 @@ pub struct PassUniform {
     pub sun: [f32; 4],
     /// What a colour in a shadow is multiplied by, red, green and blue (`Light::shade`).
     pub shade: [f32; 4],
+    /// The haze far land fades into while walking: its colour (the sky's at the horizon) and how far one can
+    /// see in metres (`haze_visibility`); 0 as the distance is no haze.
+    pub haze: [f32; 4],
+    /// Walking, the light's tint the sky is freed of (1 in the last place): the sky's colours are its own at
+    /// each hour, and a sunset's sky is far brighter than the land under it, which the tint darkens.
+    pub sky: [f32; 4],
 }
 
 /// What a pass over the frame is given, decided before the GPU: the camera's terms and the numbers of the
@@ -158,6 +164,8 @@ pub struct PassPlan {
     /// The trees' shadows by the sun, which need the depth as the occlusion does: there is a sun, and its
     /// shadows can be seen.
     pub shadows: bool,
+    /// The far land fading into the sky's haze, from eye height.
+    pub haze: bool,
     /// `frame.look`.
     pub look: Arc<Look>,
 }
@@ -165,7 +173,7 @@ pub struct PassPlan {
 impl PassPlan {
     /// Whether the passes are on for any reason (a debug view of them counts).
     pub fn any(&self) -> bool {
-        self.depth_of_field || self.occlusion || self.shadows
+        self.depth_of_field || self.occlusion || self.shadows || self.haze
     }
 }
 
@@ -181,6 +189,7 @@ pub fn plan(
     view: &PassView,
     size: (u32, u32),
     light: Option<&Light>,
+    haze: Option<[f32; 3]>,
 ) -> Option<PassPlan> {
     if debug.for_water() != DebugView::Off {
         return None;
@@ -194,7 +203,10 @@ pub fn plan(
     let depth_of_field = mode != DepthOfField::Off;
     let occlusion = passes.occlusion || occlusion_view;
     let sun = light.and_then(|light| Some((light.towards?, light.shade?)));
-    if !depth_of_field && !occlusion && sun.is_none() {
+    // the haze is of a walk: from above the map is a model on a table, with no air between
+    let haze = haze.filter(|_| view.view.walking);
+    let tint = light.map_or([1.0; 3], |light| light.tint);
+    if !depth_of_field && !occlusion && sun.is_none() && haze.is_none() {
         return None;
     }
     let (width, height) = (size.0 as f32, size.1 as f32);
@@ -211,7 +223,12 @@ pub fn plan(
             frame_look.scalar("dof_strong_full_at"),
         ),
     };
-    let strength = dof_strength(view.view.tilt_degrees, view.view.metres_across) as f32;
+    // a person's eyes see the land sharp: the blur is the tilted map's, a model's on a table
+    let strength = if view.view.walking {
+        0.0
+    } else {
+        dof_strength(view.view.tilt_degrees, view.view.metres_across) as f32
+    };
     let radius = blur * strength * height / 900.0;
     let narrow = |vector: [f64; 3], last: f64| {
         [
@@ -247,12 +264,26 @@ pub fn plan(
         ],
         sun: sun.map_or([0.0; 4], |([east, north, up], _)| [east, north, up, 1.0]),
         shade: sun.map_or([1.0; 4], |(_, [red, green, blue])| [red, green, blue, 1.0]),
+        haze: haze.map_or([0.0; 4], |[red, green, blue]| {
+            [
+                red,
+                green,
+                blue,
+                frame_look.scalar("haze_visibility") * 1000.0,
+            ]
+        }),
+        sky: if haze.is_some() {
+            [tint[0], tint[1], tint[2], 1.0]
+        } else {
+            [1.0, 1.0, 1.0, 0.0]
+        },
     };
     Some(PassPlan {
         uniform,
         depth_of_field: depth_of_field && (radius > 0.0 || circle),
         occlusion,
         shadows: sun.is_some(),
+        haze: haze.is_some(),
         look: frame_look.clone(),
     })
 }
@@ -397,7 +428,8 @@ mod tests {
         let look = look::FRAME.defaults();
         let view = view(50.0, 150.0);
         let off = Passes::NONE;
-        let at = |light: Option<&Light>, debug| plan(off, debug, &look, &view, (1440, 900), light);
+        let at =
+            |light: Option<&Light>, debug| plan(off, debug, &look, &view, (1440, 900), light, None);
         assert!(at(None, DebugView::Off).is_none(), "the drawing's light");
         let evening = Light::at(18.0);
         let planned = at(Some(&evening), DebugView::Off).unwrap();
@@ -435,14 +467,23 @@ mod tests {
             dof: DepthOfField::Mild,
             occlusion: true,
         };
-        let planned = plan(start, DebugView::Off, &look, &view, (1440, 900), None).unwrap();
+        let planned = plan(start, DebugView::Off, &look, &view, (1440, 900), None, None).unwrap();
         assert!(planned.depth_of_field && planned.occlusion);
         // what the shader is given is shown as it is, not blurred and not shaded
         for water_view in [DebugView::Depth, DebugView::Shelter, DebugView::Slope] {
-            assert!(plan(start, water_view, &look, &view, (1440, 900), None).is_none());
+            assert!(plan(start, water_view, &look, &view, (1440, 900), None, None).is_none());
         }
         // a pass's own view is still drawn
-        assert!(plan(start, DebugView::Circle, &look, &view, (1440, 900), None).is_some());
+        assert!(plan(
+            start,
+            DebugView::Circle,
+            &look,
+            &view,
+            (1440, 900),
+            None,
+            None
+        )
+        .is_some());
     }
 
     #[test]
@@ -450,13 +491,31 @@ mod tests {
         let look = look::FRAME.defaults();
         let view = view(50.0, 150.0);
         let off = Passes::NONE;
-        assert!(plan(off, DebugView::Off, &look, &view, (1440, 900), None).is_none());
+        assert!(plan(off, DebugView::Off, &look, &view, (1440, 900), None, None).is_none());
         // a water debug view is not a pass
-        assert!(plan(off, DebugView::Depth, &look, &view, (1440, 900), None).is_none());
-        let circle = plan(off, DebugView::Circle, &look, &view, (1440, 900), None).unwrap();
+        assert!(plan(off, DebugView::Depth, &look, &view, (1440, 900), None, None).is_none());
+        let circle = plan(
+            off,
+            DebugView::Circle,
+            &look,
+            &view,
+            (1440, 900),
+            None,
+            None,
+        )
+        .unwrap();
         assert!(circle.depth_of_field && !circle.occlusion);
         assert_eq!(circle.uniform.ao[1], 1.0);
-        let occlusion = plan(off, DebugView::Occlusion, &look, &view, (1440, 900), None).unwrap();
+        let occlusion = plan(
+            off,
+            DebugView::Occlusion,
+            &look,
+            &view,
+            (1440, 900),
+            None,
+            None,
+        )
+        .unwrap();
         assert!(occlusion.occlusion && !occlusion.depth_of_field);
         assert_eq!(occlusion.uniform.ao[1], 2.0);
     }
@@ -474,7 +533,15 @@ mod tests {
             occlusion: false,
         };
         let at = |passes, view: &PassView, height| {
-            plan(passes, DebugView::Off, &look, view, (1440, height), None)
+            plan(
+                passes,
+                DebugView::Off,
+                &look,
+                view,
+                (1440, height),
+                None,
+                None,
+            )
         };
         let mild_900 = at(mild, &close, 900).unwrap();
         assert!((mild_900.uniform.dof[1] - look.scalar("dof_mild_blur")).abs() < 1e-5);
@@ -500,5 +567,60 @@ mod tests {
             .map(|axis| view.position[axis] + z * view.forward[axis])
             .collect();
         assert!(point[0].abs() < 1e-6 && point[1].abs() < 1e-6 && point[2].abs() < 1e-6);
+    }
+
+    #[test]
+    fn walking_the_far_land_fades_into_the_horizons_haze_and_the_sky_is_freed_of_the_tint_and_from_above_neither(
+    ) {
+        let look = look::FRAME.defaults();
+        let page = MetreRect {
+            west: -500.0,
+            south: -500.0,
+            east: 500.0,
+            north: 500.0,
+        };
+        let area = PixelRect {
+            left: 220.0,
+            top: 0.0,
+            width: 1220.0,
+            height: 900.0,
+        };
+        let walking = Camera::walking(page, area, (0.0, 0.0), 0.0, 90.0, 0.0).pass_view();
+        let off = Passes {
+            dof: DepthOfField::Off,
+            occlusion: false,
+        };
+        let haze = [0.8, 0.85, 0.9];
+        let dusk = Light::at(20.8);
+        let planned = plan(
+            off,
+            DebugView::Off,
+            &look,
+            &walking,
+            (1440, 900),
+            Some(&dusk),
+            Some(haze),
+        )
+        .expect("the haze is a pass of its own");
+        assert!(planned.any() && planned.haze);
+        let uniform = planned.uniform;
+        assert_eq!(uniform.haze[..3], haze);
+        assert_eq!(uniform.haze[3], look.scalar("haze_visibility") * 1000.0);
+        assert_eq!(uniform.sky, [dusk.tint[0], dusk.tint[1], dusk.tint[2], 1.0]);
+        // from above there is no air between the eye and the model
+        let above = view(50.0, 200.0);
+        assert!(plan(
+            off,
+            DebugView::Off,
+            &look,
+            &above,
+            (1440, 900),
+            None,
+            Some(haze)
+        )
+        .is_none());
+        // Koschmieder: at the visibility a thing keeps 2 % of its own colour
+        let visibility = f64::from(uniform.haze[3]);
+        assert!(((-3.912 * visibility / visibility).exp() - 0.02).abs() < 0.001);
     }
 }

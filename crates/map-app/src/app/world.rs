@@ -65,13 +65,7 @@ impl World for App {
     }
 
     fn set_camera(&mut self, view: CameraView) -> Result<(), String> {
-        if self.screen.look_at(
-            view.east,
-            view.north,
-            view.metres_across,
-            view.tilt_degrees,
-            view.turn_degrees,
-        ) {
+        if self.screen.show(view) {
             Ok(())
         } else {
             Err("the map is not laid out yet".into())

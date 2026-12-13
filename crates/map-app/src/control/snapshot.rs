@@ -66,6 +66,16 @@ pub fn redraw_command(
         state.wind.speed,
         state.wind.from,
     );
+    if camera.walking {
+        command = command.replacen(
+            &format!(
+                "--view {},{},{}",
+                camera.east, camera.north, camera.metres_across
+            ),
+            &format!("--walk {},{}", camera.east, camera.north),
+            1,
+        );
+    }
     if scale_factor != 1.0 {
         command.push_str(&format!(" --scale {scale_factor}"));
     }
@@ -213,6 +223,7 @@ mod tests {
             metres_across: 120.0,
             tilt_degrees: 55.0,
             turn_degrees: 90.0,
+            walking: false,
         };
         let source = MapSource {
             start: atrium_tiles::Start::new(30, 26).unwrap(),

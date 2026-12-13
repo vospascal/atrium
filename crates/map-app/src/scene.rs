@@ -201,6 +201,10 @@ pub struct Frame<'a> {
     pub water: Option<LivingWater>,
     /// The passes over the finished frame, if any is on (`passes.rs`).
     pub passes: Option<PassPlan>,
+    /// The circle where a person will stand, while one is being placed (`pin.rs`).
+    pub pin: Vec<WorldVertex>,
+    /// The sky behind the world, from eye height (`sky.rs`); none from above.
+    pub sky: Vec<Vertex>,
 }
 
 /// The scale of a frame (`scale_bar.rs`), in physical pixels of the window.
@@ -241,6 +245,10 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                 look: water.look,
                 shelter: water.shelter,
             });
+        }
+        // behind everything: the ground and what stands on it cover it
+        if !frame.sky.is_empty() {
+            draws.push(Draw::Triangles(frame.sky.clone()));
         }
         if let Some(page) = frame.single_piece {
             draws.extend(ground(
@@ -308,6 +316,10 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                     .into_iter()
                     .map(|(surface, blocks)| Draw::Plants { surface, blocks }),
             );
+        }
+        // the person's circle over the grass, which would hide it
+        if !frame.pin.is_empty() {
+            draws.push(Draw::Overlay(frame.pin.clone()));
         }
     }
     if let (Some(light), true) = (frame.light, frame.camera.is_some()) {
@@ -700,6 +712,8 @@ mod tests {
             light: None,
             water: None,
             passes: None,
+            pin: Vec::new(),
+            sky: Vec::new(),
         }
     }
 
@@ -827,6 +841,7 @@ mod tests {
             &look::FRAME.defaults(),
             &camera.pass_view(),
             (1440, 900),
+            None,
             None,
         );
         let draws = draw_list(&with);

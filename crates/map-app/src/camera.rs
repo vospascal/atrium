@@ -18,6 +18,12 @@
 //!
 //! The scale of the map is how many pixels a metre is at the target, across the
 //! screen. Zoom limits are limits of that, as they were of the top view.
+//!
+//! **Walking** the camera is a person standing on the ground instead (`Camera::walking`): the
+//! target is where they stand, the eye is `EYE_HEIGHT_METRES` above the ground there, and the
+//! tilt goes past level (90) to `MOST_WALK_TILT_DEGREES`, so the view can hold the horizon and
+//! the sky over it. The scale and the distance are then those at `WALK_FOCUS_METRES`, and what
+//! the camera sees ends `WALK_FAR_METRES` away.
 
 use crate::geometry::{MetreRect, PixelRect};
 use crate::sight::{clip_half_plane, convex_hull, Sight};
@@ -30,6 +36,28 @@ pub const MOST_TILT_DEGREES: f64 = 70.0;
 
 /// The tilt the app starts at and the `T` key goes to.
 pub const TILTED_DEGREES: f64 = 50.0;
+
+/// How high a standing person's eyes are above the ground, in metres. Pascal's (2026-12-13): a
+/// tall person's, over the average adult's 1.5 to 1.7 m, so the view clears the tall grass.
+pub const EYE_HEIGHT_METRES: f64 = 1.9;
+
+/// Walking, the camera looks from straight down (0) through level (90) to 30 degrees above the
+/// horizon.
+pub const MOST_WALK_TILT_DEGREES: f64 = 120.0;
+
+/// The tilt a walk starts at: 5 degrees below level, where the eyes rest when walking. By eye.
+pub const WALK_TILT_DEGREES: f64 = 85.0;
+
+/// Walking, the field of view from the top of the screen to the bottom. Wider than the map's,
+/// which is a long lens looking down on a model: at eye height that is binoculars.
+pub const WALK_FIELD_OF_VIEW_DEGREES: f64 = 60.0;
+
+/// Walking, the distance the scale is said at and what stands for the distance to the target.
+/// By eye: a few houses away.
+const WALK_FOCUS_METRES: f64 = 20.0;
+
+/// Walking, what the camera sees ends this far away: past the far side of the start map.
+const WALK_FAR_METRES: f64 = 3000.0;
 
 /// Nearer than this to the camera, in metres of depth, nothing is drawn.
 pub const NEAR_METRES: f64 = 0.5;
@@ -81,6 +109,9 @@ pub struct CameraView {
     pub metres_across: f64,
     pub tilt_degrees: f64,
     pub turn_degrees: f64,
+    /// A person standing at `east`, `north` instead of a camera looking at it from a distance:
+    /// `metres_across` is then what the screen shows `WALK_FOCUS_METRES` away.
+    pub walking: bool,
 }
 
 /// A camera as a pass over the finished frame uses it: the point of the world at a pixel whose depth along the
@@ -114,6 +145,8 @@ pub struct Camera {
     /// at 0 and of the ground at this height, since a hill at the bottom of the
     /// screen is seen nearer than the paper under it would be.
     relief: f64,
+    /// Walking: the height of the eye, in metres; the person stands at `target`.
+    eye: Option<f64>,
 }
 
 type Vector = [f64; 3];
@@ -147,6 +180,7 @@ impl Camera {
             tilt: tilt_degrees.to_radians(),
             turn: turn_degrees.to_radians().rem_euclid(std::f64::consts::TAU),
             relief: 0.0,
+            eye: None,
         };
         camera.keep_inside_limits();
         while camera.pixels_per_metre > camera.smallest() && !camera.shows_every_corner() {
@@ -214,9 +248,56 @@ impl Camera {
             tilt: tilt_degrees.to_radians(),
             turn: turn_degrees.to_radians().rem_euclid(std::f64::consts::TAU),
             relief: 0.0,
+            eye: None,
         };
         camera.keep_inside_limits();
         camera
+    }
+
+    /// A person standing at `standing` on ground `ground_height` metres high, looking
+    /// `tilt_degrees` from straight down (90 is level) and `turn_degrees` round from north.
+    pub fn walking(
+        page: MetreRect,
+        area: PixelRect,
+        standing: (f64, f64),
+        ground_height: f64,
+        tilt_degrees: f64,
+        turn_degrees: f64,
+    ) -> Camera {
+        let mut camera = Camera {
+            page,
+            area,
+            target: standing,
+            pixels_per_metre: 1.0,
+            tilt: tilt_degrees.to_radians(),
+            turn: turn_degrees.to_radians().rem_euclid(std::f64::consts::TAU),
+            relief: 0.0,
+            eye: Some(ground_height + EYE_HEIGHT_METRES),
+        };
+        camera.keep_inside_limits();
+        camera
+    }
+
+    /// Whether the camera is a person standing on the ground.
+    pub fn is_walking(&self) -> bool {
+        self.eye.is_some()
+    }
+
+    /// Walking: the person goes `forward_metres` the way they face (back if negative) and
+    /// `right_metres` to their right, and stays on the page. Their eyes are put back over the
+    /// ground with `stand_on`.
+    pub fn walk_by(&mut self, forward_metres: f64, right_metres: f64) {
+        let (sine, cosine) = self.turn.sin_cos();
+        self.target.0 += forward_metres * sine + right_metres * cosine;
+        self.target.1 += forward_metres * cosine - right_metres * sine;
+        self.keep_inside_limits();
+    }
+
+    /// Walking: the ground where the person stands is `ground_height` metres high.
+    pub fn stand_on(&mut self, ground_height: f64) {
+        if self.eye.is_some() {
+            self.eye = Some(ground_height + EYE_HEIGHT_METRES);
+        }
     }
 
     /// What the camera looks at and from where, as `Camera::centred` takes it.
@@ -224,9 +305,10 @@ impl Camera {
         CameraView {
             east: self.target.0,
             north: self.target.1,
-            metres_across: self.area.width / self.pixels_per_metre,
+            metres_across: self.area.width / self.pixels_per_metre(),
             tilt_degrees: self.tilt.to_degrees(),
             turn_degrees: self.turn.to_degrees(),
+            walking: self.is_walking(),
         }
     }
 
@@ -243,7 +325,11 @@ impl Camera {
 
     /// Pixels to the metre across the screen at the target.
     pub fn pixels_per_metre(&self) -> f64 {
-        self.pixels_per_metre
+        if self.is_walking() {
+            self.focal() / WALK_FOCUS_METRES
+        } else {
+            self.pixels_per_metre
+        }
     }
 
     #[cfg(test)]
@@ -261,12 +347,21 @@ impl Camera {
 
     /// Pixels from the middle of the area to its top at a depth of one metre.
     fn focal(&self) -> f64 {
-        self.area.height / 2.0 / (FIELD_OF_VIEW_DEGREES.to_radians() / 2.0).tan()
+        self.area.height / 2.0 / (self.field_of_view_degrees().to_radians() / 2.0).tan()
+    }
+
+    /// From the top of the screen to the bottom: the map's, or the walk's.
+    pub fn field_of_view_degrees(&self) -> f64 {
+        if self.is_walking() {
+            WALK_FIELD_OF_VIEW_DEGREES
+        } else {
+            FIELD_OF_VIEW_DEGREES
+        }
     }
 
     /// How far the camera is from the target, in metres.
     pub fn distance(&self) -> f64 {
-        self.focal() / self.pixels_per_metre
+        self.focal() / self.pixels_per_metre()
     }
 
     /// The way the camera looks, to its right and to the top of its screen.
@@ -282,6 +377,9 @@ impl Camera {
     }
 
     fn position(&self) -> Vector {
+        if let Some(height) = self.eye {
+            return [self.target.0, self.target.1, height];
+        }
         let (forward, _, _) = self.axes();
         let distance = self.distance();
         [
@@ -432,7 +530,11 @@ impl Camera {
                 (forward[0] / length, forward[1] / length)
             }
         };
-        let far = far_distances * self.distance();
+        let far = if self.is_walking() {
+            WALK_FAR_METRES
+        } else {
+            far_distances * self.distance()
+        };
         let corners = [
             (self.area.left, self.area.top),
             (self.area.left + self.area.width, self.area.top),
@@ -484,6 +586,10 @@ impl Camera {
     /// The map follows the fingers: the ground that was `delta` pixels
     /// away (the other way) comes to the middle of the area.
     pub fn pan_by_pixels(&mut self, delta_x: f64, delta_y: f64) {
+        if self.is_walking() {
+            self.drag_flat(delta_x, delta_y);
+            return;
+        }
         let (middle_x, middle_y) = self.area.centre();
         let (Some(held), Some(coming)) = (
             self.ground_at(middle_x, middle_y),
@@ -499,6 +605,9 @@ impl Camera {
     /// Scale by `factor` about the point looked at, which stays in the middle of
     /// the area: zooming and turning are both round the middle of the map view.
     pub fn zoom_by(&mut self, factor: f64) {
+        if self.is_walking() {
+            return;
+        }
         self.pixels_per_metre *= factor;
         self.keep_inside_limits();
     }
@@ -510,6 +619,10 @@ impl Camera {
     /// the camera moves by the way from there to `held`. Says whether the ray
     /// meets that plane; if it does not (above the horizon) nothing moved.
     pub fn drag_ground(&mut self, held: [f64; 3], x: f64, y: f64) -> bool {
+        // walking, the ground under the pointer is far off and races: the person walks instead
+        if self.is_walking() {
+            return false;
+        }
         let Some(now) = self.plane_at(x, y, held[2]) else {
             return false;
         };
@@ -525,8 +638,8 @@ impl Camera {
     pub fn drag_flat(&mut self, delta_x: f64, delta_y: f64) {
         let (sine, cosine) = self.turn.sin_cos();
         let (across, along) = (
-            delta_x / self.pixels_per_metre,
-            delta_y / self.pixels_per_metre,
+            delta_x / self.pixels_per_metre(),
+            delta_y / self.pixels_per_metre(),
         );
         self.target.0 += -across * cosine + along * sine;
         self.target.1 += across * sine + along * cosine;
@@ -563,7 +676,12 @@ impl Camera {
         self.pixels_per_metre = self
             .pixels_per_metre
             .clamp(self.smallest(), MOST_PIXELS_PER_METRE);
-        self.tilt = self.tilt.clamp(0.0, MOST_TILT_DEGREES.to_radians());
+        let most_tilt = if self.is_walking() {
+            MOST_WALK_TILT_DEGREES
+        } else {
+            MOST_TILT_DEGREES
+        };
+        self.tilt = self.tilt.clamp(0.0, most_tilt.to_radians());
         self.target.0 = self.target.0.clamp(self.page.west, self.page.east);
         self.target.1 = self.target.1.clamp(self.page.south, self.page.north);
     }
@@ -1175,5 +1293,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn walking_the_eye_is_a_persons_height_over_the_ground_and_level_puts_the_horizon_in_the_middle(
+    ) {
+        let standing = (100.0, 100.0);
+        let camera = Camera::walking(page(), area(), standing, 3.0, 90.0, 0.0);
+        assert!(camera.is_walking());
+        let eye = camera.position();
+        assert_eq!(eye, [100.0, 100.0, 3.0 + EYE_HEIGHT_METRES]);
+        // a point at the eye's height far ahead is at the middle of the screen: the horizon
+        let ahead = camera.project_at(100.0, 2000.0, eye[2]);
+        close((ahead.x, ahead.y), camera.area().centre());
+        // the ground ahead is below it, and the ground under the feet is behind the screen
+        let ground = camera.project_at(100.0, 150.0, 3.0);
+        assert!(ground.y > ahead.y);
+        assert!(camera.project_at(100.0, 99.0, 3.0).depth < 0.0);
+        // the view says where the person stands, and that they do
+        let view = camera.view();
+        assert!(view.walking && (view.east, view.north) == standing);
+    }
+
+    #[test]
+    fn walking_the_camera_may_look_up_and_sees_far_and_the_zoom_does_not_move_it() {
+        let mut camera = Camera::walking(page(), area(), (100.0, 100.0), 0.0, 150.0, 0.0);
+        assert!((camera.tilt_degrees() - MOST_WALK_TILT_DEGREES).abs() < 1e-9);
+        camera.tilt_by(-30.0);
+        // what is seen reaches the far side of the page, past what a distance of 20 m would
+        let sight = camera.sight();
+        let far_side = MetreRect {
+            west: 95.0,
+            south: 365.0,
+            east: 105.0,
+            north: 375.0,
+        };
+        assert!(sight.sees(far_side), "the page's far side is in sight");
+        let before = camera;
+        camera.zoom_by(2.0);
+        assert_eq!(camera, before);
+        // a camera that is not walking still stops at its lowest tilt
+        let looking = Camera::centred(page(), area(), (100.0, 100.0), 100.0, 90.0, 0.0);
+        assert!(!looking.is_walking());
+        assert!((looking.tilt_degrees() - MOST_TILT_DEGREES).abs() < 1e-9);
     }
 }

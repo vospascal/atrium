@@ -65,3 +65,41 @@ ao_rim = 0.04
 # strength above.
 # range: 1 to 8
 ao_gain = 3
+
+# ---- the sky over a walk (`sky.rs`): seen only from eye height, where the map from above shows its paper
+
+# The sky at the horizon, and the haze past the edge of the land: pale, a little blue.
+# range: 0 to 1
+sky_horizon = 0.87 0.90 0.90
+
+# The sky overhead, from 45 degrees up: a soft blue, as a drawn sky is.
+# range: 0 to 1
+sky_zenith = 0.58 0.72 0.85
+
+# The sky with the sun just over the horizon (2 degrees): the horizon warm, overhead a deeper blue. Between the keys
+# of the sun's height (`sky.rs`) the sky is mixed; how bright it is shown is the light's tint, as all else.
+# range: 0 to 1
+sky_low_horizon = 0.97 0.80 0.62
+
+# range: 0 to 1
+sky_low_zenith = 0.48 0.62 0.80
+
+# The sky at dusk, the sun 4 degrees under the horizon (civil twilight): a rose band low, a dark blue over it.
+# range: 0 to 1
+sky_dusk_horizon = 0.86 0.62 0.60
+
+# range: 0 to 1
+sky_dusk_zenith = 0.24 0.32 0.52
+
+# The sky at night, from the end of nautical twilight (the sun 12 degrees under): a deep blue, a little paler low.
+# range: 0 to 1
+sky_night_horizon = 0.20 0.25 0.38
+
+# range: 0 to 1
+sky_night_zenith = 0.08 0.11 0.22
+
+# How far one can see, in kilometres: the far land fades into the sky's horizon colour as 1 - exp(-3.912 d / V), the
+# meteorological range of Koschmieder's law, where a black thing at V is 2 % of its contrast. Weather, not physics: a
+# hazy summer day is about 10 km, the clear air after rain 40 km and more, mist under 1 km. Only walking.
+# range: 1 to 60
+haze_visibility = 10

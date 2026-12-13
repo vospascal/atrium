@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{read, rounded, ToolError};
-use crate::camera::{CameraView, MOST_TILT_DEGREES};
+use crate::camera::{CameraView, MOST_TILT_DEGREES, MOST_WALK_TILT_DEGREES, WALK_TILT_DEGREES};
 use crate::control::world::World;
 use crate::scale_bar::Step;
 
@@ -16,6 +16,8 @@ pub(super) struct Arguments {
     metres: Option<f64>,
     tilt: Option<f64>,
     turn: Option<f64>,
+    /// A person standing at `east`, `north` (true), or the camera looking at it from a distance.
+    walk: Option<bool>,
     /// `in` or `out`: a step of the zoom, as the + and the - of the scale make it.
     zoom: Option<String>,
 }
@@ -28,17 +30,26 @@ impl Arguments {
             && self.metres.is_none()
             && self.tilt.is_none()
             && self.turn.is_none()
+            && self.walk.is_none()
     }
 }
 
 /// `current` with what `arguments` give in its place, if that is a camera.
 fn merged(current: CameraView, arguments: &Arguments) -> Result<CameraView, String> {
+    let walking = arguments.walk.unwrap_or(current.walking);
+    // a walk begins looking a little below level, and a view from a walk at the lowest tilt it has
+    let tilt = match (current.walking, walking) {
+        (false, true) => WALK_TILT_DEGREES,
+        (true, false) => current.tilt_degrees.min(MOST_TILT_DEGREES),
+        _ => current.tilt_degrees,
+    };
     let view = CameraView {
         east: arguments.east.unwrap_or(current.east),
         north: arguments.north.unwrap_or(current.north),
         metres_across: arguments.metres.unwrap_or(current.metres_across),
-        tilt_degrees: arguments.tilt.unwrap_or(current.tilt_degrees),
+        tilt_degrees: arguments.tilt.unwrap_or(tilt),
         turn_degrees: arguments.turn.unwrap_or(current.turn_degrees),
+        walking,
     };
     valid(view)?;
     Ok(view)
@@ -64,9 +75,14 @@ pub(super) fn valid(view: CameraView) -> Result<(), String> {
             view.metres_across
         ));
     }
-    if !(0.0..=MOST_TILT_DEGREES).contains(&view.tilt_degrees) {
+    let most_tilt = if view.walking {
+        MOST_WALK_TILT_DEGREES
+    } else {
+        MOST_TILT_DEGREES
+    };
+    if !(0.0..=most_tilt).contains(&view.tilt_degrees) {
         return Err(format!(
-            "tilt is from 0 to {MOST_TILT_DEGREES} degrees, not {}",
+            "tilt is from 0 to {MOST_TILT_DEGREES} degrees ({MOST_WALK_TILT_DEGREES} walking), not {}",
             view.tilt_degrees
         ));
     }
@@ -80,6 +96,7 @@ pub(super) fn camera_json(view: CameraView) -> Value {
         "metres": rounded(view.metres_across),
         "tilt": rounded(view.tilt_degrees),
         "turn": rounded(view.turn_degrees),
+        "walk": view.walking,
     })
 }
 
@@ -133,6 +150,7 @@ mod tests {
             metres_across: 100.0,
             tilt_degrees: 50.0,
             turn_degrees: 0.0,
+            walking: false,
         }
     }
 
@@ -149,6 +167,20 @@ mod tests {
             ),
             (10.0, 100.0, 30.0, 90.0)
         );
+    }
+
+    #[test]
+    fn a_walk_starts_looking_a_little_below_level_and_may_look_up_and_a_view_from_it_comes_down() {
+        let arguments: Arguments = read(json!({"walk": true})).unwrap();
+        let walk = merged(looking(), &arguments).unwrap();
+        assert!(walk.walking);
+        assert_eq!(walk.tilt_degrees, WALK_TILT_DEGREES);
+        let arguments: Arguments = read(json!({"tilt": 110})).unwrap();
+        assert_eq!(merged(walk, &arguments).unwrap().tilt_degrees, 110.0);
+        let arguments: Arguments = read(json!({"walk": false})).unwrap();
+        let back = merged(walk, &arguments).unwrap();
+        assert!(!back.walking);
+        assert_eq!(back.tilt_degrees, MOST_TILT_DEGREES);
     }
 
     #[test]

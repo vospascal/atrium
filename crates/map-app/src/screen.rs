@@ -11,7 +11,7 @@ use atrium_tiles::Piece;
 use std::sync::Arc;
 
 use crate::by_size::Steps;
-use crate::camera::{Camera, TILTED_DEGREES};
+use crate::camera::{Camera, TILTED_DEGREES, WALK_TILT_DEGREES};
 use crate::chunks;
 use crate::debug_view::DebugView;
 use crate::detail::{Detail, Next};
@@ -33,6 +33,7 @@ use crate::sun::Light;
 use crate::terrain::Terrain;
 use crate::tree_forms::Counted;
 use crate::trees::Stand;
+use crate::walk;
 use crate::wind::{Wind, WindStep};
 
 /// One line of a mouse wheel is this much zoom: a notch is a tenth.
@@ -40,6 +41,19 @@ const ZOOM_PER_WHEEL_LINE: f64 = 1.1;
 
 /// How turning and tilting by dragging goes: a pixel of the pointer is this many degrees.
 const DEGREES_PER_PIXEL: f64 = 0.25;
+
+/// Walking, how far a line of a mouse wheel goes forward. By eye, at the walk's pace.
+const WALK_METRES_PER_WHEEL_LINE: f64 = 4.0;
+
+/// Walking, how far a pinch goes forward for the fingers' spread (0.02 is two percent). By eye.
+const WALK_METRES_PER_PINCH: f64 = 100.0;
+
+/// Walking, how many times further than the ground at the scale's distance two fingers and a
+/// dragged button take the person. By eye, at the walk's pace.
+const WALK_DRAG_FACTOR: f64 = 4.0;
+
+/// Leaving a walk, the map is seen from this far: the ground round the person. By eye.
+const AFTER_WALK_METRES_ACROSS: f64 = 120.0;
 
 /// How the camera starts, before the first page fits it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -105,6 +119,13 @@ pub struct Screen {
     camera: Option<Camera>,
     /// The ground held by a middle or right button that is down: east, north, up.
     held: Option<[f64; 3]>,
+    /// Whether the person is being placed (their button was pressed), and the ground under the
+    /// pointer where they would stand.
+    placing: bool,
+    placing_over: Option<[f64; 3]>,
+    /// The arrows held for walking, and when the person last moved by them.
+    walk_held: walk::Held,
+    walked_at: Option<Duration>,
     /// The heights of the chunks that are shown.
     terrain: Terrain,
     opening: Opening,
@@ -113,7 +134,7 @@ pub struct Screen {
     palette_size: Option<(f64, f64)>,
     /// The scale's picture that is in the renderer: what it says, at which scale of the screen,
     /// and its size in physical pixels.
-    scale_picture: Option<(String, f64, (f64, f64))>,
+    scale_picture: Option<(scale_bar::Says, f64, (f64, f64))>,
     /// Whether the layers' panel is open.
     layers_open: bool,
     /// The layers control's picture that is in the renderer: open or not, the layer it shows, at which
@@ -157,6 +178,10 @@ impl Screen {
             scale_factor,
             camera: None,
             held: None,
+            placing: false,
+            placing_over: None,
+            walk_held: walk::Held::default(),
+            walked_at: None,
             terrain: Terrain::new(),
             opening: Opening::default(),
             shown: ShownPage::default(),
@@ -317,11 +342,12 @@ impl Screen {
     /// Whether the picture changes with time: the living water is on and some of it is in sight. A frame
     /// is drawn again and again for as long as this is so, and not otherwise.
     pub fn animating(&self) -> bool {
-        self.living
-            && self.camera.as_ref().is_some_and(|camera| {
-                let sight = camera.sight();
-                self.waters.values().flatten().any(|wet| sight.sees(*wet))
-            })
+        self.walk_held.any()
+            || self.living
+                && self.camera.as_ref().is_some_and(|camera| {
+                    let sight = camera.sight();
+                    self.waters.values().flatten().any(|wet| sight.sees(*wet))
+                })
     }
 
     /// How the camera is to start. Only the first page uses it.
@@ -492,24 +518,41 @@ impl Screen {
 
     /// What the scale's picture is to say and at which scale of the screen, if the one in the
     /// renderer is not that (`scale_bar_svg::keep_current`).
-    pub fn scale_wanted(&self) -> Option<(String, f64)> {
-        let label = self.scale_corner().and(self.scale_bar())?.label();
+    pub fn scale_wanted(&self) -> Option<(scale_bar::Says, f64)> {
+        let bar = self.scale_corner().and(self.scale_bar())?;
+        let walking = self.walking();
+        // from eye height there is no one scale: the panel says so instead
+        let says = scale_bar::Says {
+            label: if walking {
+                scale_bar::WALKING_LABEL.to_string()
+            } else {
+                bar.label()
+            },
+            person: walking || self.placing,
+        };
         let held = self
             .scale_picture
             .as_ref()
-            .is_some_and(|(said, scale, _)| *said == label && *scale == self.scale_factor);
-        (!held).then_some((label, self.scale_factor))
+            .is_some_and(|(said, scale, _)| *said == says && *scale == self.scale_factor);
+        (!held).then_some((says, self.scale_factor))
     }
 
-    /// The scale's picture that says `label` at `scale_factor`, of this many pixels, is in the renderer.
-    pub fn scale_drawn(&mut self, label: String, scale_factor: f64, width: u32, height: u32) {
-        self.scale_picture = Some((label, scale_factor, (f64::from(width), f64::from(height))));
+    /// The scale's picture that says `says` at `scale_factor`, of this many pixels, is in the renderer.
+    pub fn scale_drawn(
+        &mut self,
+        says: scale_bar::Says,
+        scale_factor: f64,
+        width: u32,
+        height: u32,
+    ) {
+        self.scale_picture = Some((says, scale_factor, (f64::from(width), f64::from(height))));
     }
 
     /// The scale as the frame draws it, in physical pixels.
     fn scale_drawing(&self) -> Option<scene::ScaleBar> {
         let (left, top) = self.scale_corner()?;
         let bar = self.scale_bar()?;
+        let walking = self.walking();
         let physical = |x: f64, y: f64| {
             (
                 (x * self.scale_factor).round(),
@@ -527,26 +570,33 @@ impl Screen {
                     width: *width,
                     height: *height,
                 }),
-            strokes: bar
-                .strokes()
-                .into_iter()
-                .map(|[x, y, width, height]| {
-                    let (stroke_left, stroke_top) = physical(left + x, top + y);
-                    let (right, bottom) = physical(left + x + width, top + y + height);
-                    PixelRect {
-                        left: stroke_left,
-                        top: stroke_top,
-                        width: right - stroke_left,
-                        height: bottom - stroke_top,
-                    }
-                })
-                .collect(),
+            strokes: if walking {
+                Vec::new()
+            } else {
+                bar.strokes()
+                    .into_iter()
+                    .map(|[x, y, width, height]| {
+                        let (stroke_left, stroke_top) = physical(left + x, top + y);
+                        let (right, bottom) = physical(left + x + width, top + y + height);
+                        PixelRect {
+                            left: stroke_left,
+                            top: stroke_top,
+                            width: right - stroke_left,
+                            height: bottom - stroke_top,
+                        }
+                    })
+                    .collect()
+            },
         })
     }
 
     /// A step of the zoom, as a button of the scale makes it: nearer or further about the point
     /// looked at, or the whole map in view from the tilt and the turn the camera has.
     pub fn zoom_stepped(&mut self, step: Step) {
+        if step == Step::Walk {
+            self.person_pressed();
+            return;
+        }
         match step.factor() {
             Some(factor) => self.zoomed(factor),
             None => {
@@ -709,6 +759,35 @@ impl Screen {
         true
     }
 
+    /// Shows a camera as the tools say it: looking at a point from a distance, or a person
+    /// standing at it with their eyes `EYE_HEIGHT_METRES` above the ground there. Nothing happens,
+    /// and it says so, before a page has arrived.
+    pub fn show(&mut self, view: crate::camera::CameraView) -> bool {
+        if !view.walking {
+            return self.look_at(
+                view.east,
+                view.north,
+                view.metres_across,
+                view.tilt_degrees,
+                view.turn_degrees,
+            );
+        }
+        let Some(extent) = self.shown.extent() else {
+            return false;
+        };
+        let ground = self.terrain.height(view.east, view.north).unwrap_or(0.0);
+        self.camera = Some(Camera::walking(
+            extent,
+            self.map_area(),
+            (view.east, view.north),
+            ground,
+            view.tilt_degrees,
+            view.turn_degrees,
+        ));
+        self.sync_relief();
+        true
+    }
+
     /// The camera as the tools say it.
     pub fn camera_view(&self) -> Option<crate::camera::CameraView> {
         self.camera.as_ref().map(Camera::view)
@@ -736,19 +815,186 @@ impl Screen {
         }
     }
 
-    /// A trackpad scroll: the map follows the fingers along the ground.
-    pub fn panned_by_pixels(&mut self, delta_x: f64, delta_y: f64) {
-        if let Some(camera) = &mut self.camera {
-            camera.pan_by_pixels(delta_x, delta_y);
+    /// Whether the camera is a person standing on the map.
+    pub fn walking(&self) -> bool {
+        self.camera.as_ref().is_some_and(Camera::is_walking)
+    }
+
+    /// The person's button: their circle follows the pointer over the ground until a click drops
+    /// them (`drop_person`); pressed again, or walking, back to the map.
+    pub fn person_pressed(&mut self) {
+        if self.walking() {
+            self.walk_toggled(None);
+        } else {
+            self.placing = !self.placing;
+            self.placing_over = None;
         }
     }
 
-    /// A drag with the left button, or a scroll with Option held: sideways turns
-    /// the view the way the pointer goes and up the screen tilts it lower.
-    pub fn orbited_by_pixels(&mut self, delta_x: f64, delta_y: f64) {
+    /// Whether the person is being placed: a click on the map drops them.
+    pub fn placing(&self) -> bool {
+        self.placing
+    }
+
+    /// The pointer is at `x`, `y` (window pixels): while the person is placed, their circle is on
+    /// the ground under it, or nowhere off the ground.
+    pub fn placing_pointer(&mut self, x: f64, y: f64) {
+        if self.placing {
+            self.placing_over = self.ground_point_at(x, y);
+        }
+    }
+
+    /// The person is being placed and their circle lies at a point of the ground (`--placing`).
+    pub fn placing_at(&mut self, east: f64, north: f64) {
+        self.placing = true;
+        self.placing_over = Some([east, north, self.terrain.height_or_paper(east, north)]);
+    }
+
+    /// Stops placing the person without dropping them (Escape).
+    pub fn placing_cancelled(&mut self) {
+        self.placing = false;
+        self.placing_over = None;
+    }
+
+    /// Drops the person being placed on the ground under `x`, `y`: they stand there, facing the
+    /// way the view faces. Whether they did: not off the ground, and not unless being placed.
+    pub fn drop_person(&mut self, x: f64, y: f64) -> bool {
+        if !self.placing || self.metres_at(x, y).is_none() {
+            return false;
+        }
+        self.placing_cancelled();
+        self.walk_toggled(Some((x, y)));
+        true
+    }
+
+    /// The sky's colours at the hour, the day's with the drawing's own light (`sky.rs`).
+    fn sky_colours(&self) -> crate::sky::Colours {
+        let elevation = self
+            .hour
+            .map(|hour| crate::sun::Sun::at(hour).elevation.to_degrees());
+        crate::sky::colours(&self.frame_look, elevation)
+    }
+
+    /// The circle where the person would stand, at a pin's size on the screen.
+    fn pin(&self) -> Vec<crate::terrain::WorldVertex> {
+        let (Some([east, north, height]), Some(camera)) = (self.placing_over, &self.camera) else {
+            return Vec::new();
+        };
+        let depth = camera.project_at(east, north, height).depth.max(1e-3);
+        let radius = (crate::pin::RADIUS_LOGICAL_PIXELS * self.scale_factor
+            / camera.pixels_per_metre_at(depth))
+        .max(crate::pin::LEAST_RADIUS_METRES);
+        crate::pin::circle((east, north), radius, |east, north| {
+            self.terrain.height_or_paper(east, north)
+        })
+    }
+
+    /// The `E` key: a person stands on the ground under `at` (a point of the window), or at the
+    /// point looked at, facing the way the view faces; walking, back to the map round where they
+    /// stand.
+    pub fn walk_toggled(&mut self, at: Option<(f64, f64)>) {
+        let Some(camera) = self.camera else {
+            return;
+        };
+        let view = camera.view();
+        if camera.is_walking() {
+            self.walk_held = walk::Held::default();
+            self.look_at(
+                view.east,
+                view.north,
+                AFTER_WALK_METRES_ACROSS,
+                TILTED_DEGREES,
+                view.turn_degrees,
+            );
+            return;
+        }
+        let (east, north) = at
+            .and_then(|(x, y)| self.metres_at(x, y))
+            .unwrap_or((view.east, view.north));
+        self.show(crate::camera::CameraView {
+            east,
+            north,
+            tilt_degrees: WALK_TILT_DEGREES,
+            walking: true,
+            ..view
+        });
+    }
+
+    /// An arrow key went down or up, with Shift held or not: walking, the person walks and turns
+    /// with them held (`walk_on`). Whether it was the walk's.
+    pub fn walk_arrow(&mut self, arrow: walk::Arrow, down: bool, running: bool) -> bool {
+        if down && !self.walking() {
+            return false;
+        }
+        self.walk_held.set(arrow, down);
+        self.walk_held.set_running(running);
+        true
+    }
+
+    /// The arrows held move the person by what they do in the time since the last frame. Whether
+    /// the person moved.
+    pub fn walk_on(&mut self, now: Duration) -> bool {
+        let last = self.walked_at.replace(now);
+        if !self.walk_held.any() || !self.walking() {
+            return false;
+        }
+        let seconds = last.map_or(0.0, |last| now.saturating_sub(last).as_secs_f64());
+        let stride = self.walk_held.stride(seconds);
         if let Some(camera) = &mut self.camera {
-            camera.turn_by(-delta_x * DEGREES_PER_PIXEL);
-            camera.tilt_by(-delta_y * DEGREES_PER_PIXEL);
+            camera.turn_by(stride.turn_degrees);
+            camera.walk_by(stride.forward_metres, 0.0);
+        }
+        self.stand_on_ground();
+        true
+    }
+
+    /// How much further than the ground follows a drag moves the person: walking, by
+    /// `WALK_DRAG_FACTOR`; looking at the map, not at all.
+    fn walk_drag_factor(&self) -> f64 {
+        if self.walking() {
+            WALK_DRAG_FACTOR
+        } else {
+            1.0
+        }
+    }
+
+    /// Walking, the eyes over the ground where the person stands now.
+    fn stand_on_ground(&mut self) {
+        let Some(camera) = &mut self.camera else {
+            return;
+        };
+        if camera.is_walking() {
+            let view = camera.view();
+            camera.stand_on(self.terrain.height(view.east, view.north).unwrap_or(0.0));
+        }
+    }
+
+    /// A trackpad scroll: the map follows the fingers along the ground; walking, the person
+    /// walks as the ground is pulled.
+    pub fn panned_by_pixels(&mut self, delta_x: f64, delta_y: f64) {
+        let factor = self.walk_drag_factor();
+        if let Some(camera) = &mut self.camera {
+            camera.pan_by_pixels(delta_x * factor, delta_y * factor);
+        }
+        self.stand_on_ground();
+    }
+
+    /// A drag with the left button, or a scroll with Option held: sideways turns
+    /// the view the way the pointer goes and up the screen tilts it lower. Walking, the
+    /// world is held under the pointer, as a photograph is turned round: what was under it
+    /// stays under it.
+    pub fn orbited_by_pixels(&mut self, delta_x: f64, delta_y: f64) {
+        let walking = self.walking();
+        let area_height = self.map_area().height;
+        if let Some(camera) = &mut self.camera {
+            if walking {
+                let degrees_per_pixel = camera.field_of_view_degrees() / area_height.max(1.0);
+                camera.turn_by(-delta_x * degrees_per_pixel);
+                camera.tilt_by(delta_y * degrees_per_pixel);
+            } else {
+                camera.turn_by(-delta_x * DEGREES_PER_PIXEL);
+                camera.tilt_by(-delta_y * DEGREES_PER_PIXEL);
+            }
         }
     }
 
@@ -760,8 +1006,12 @@ impl Screen {
         }
     }
 
-    /// The `T` key: between looking straight down and the tilted view.
+    /// The `T` key: between looking straight down and the tilted view; walking, back to the map.
     pub fn tilt_toggled(&mut self) {
+        if self.walking() {
+            self.walk_toggled(None);
+            return;
+        }
         if let Some(camera) = &mut self.camera {
             camera.toggle_tilt();
         }
@@ -769,13 +1019,29 @@ impl Screen {
 
     /// A mouse wheel turned by `lines` (up is positive): zooms about the point looked at.
     pub fn wheeled(&mut self, lines: f64) {
-        self.zoomed(ZOOM_PER_WHEEL_LINE.powf(lines));
+        if self.walking() {
+            self.walked(lines * WALK_METRES_PER_WHEEL_LINE);
+        } else {
+            self.zoomed(ZOOM_PER_WHEEL_LINE.powf(lines));
+        }
+    }
+
+    /// Walking, the person goes forward by `metres` (back if negative).
+    fn walked(&mut self, metres: f64) {
+        if let Some(camera) = &mut self.camera {
+            camera.walk_by(metres, 0.0);
+        }
+        self.stand_on_ground();
     }
 
     /// A pinch: `delta` is the fraction the fingers spread by (0.02 is two percent).
     /// Zooms about the point looked at, not about the fingers.
     pub fn pinched(&mut self, delta: f64) {
-        self.zoomed(1.0 + delta);
+        if self.walking() {
+            self.walked(delta * WALK_METRES_PER_PINCH);
+        } else {
+            self.zoomed(1.0 + delta);
+        }
     }
 
     fn zoomed(&mut self, factor: f64) {
@@ -805,8 +1071,14 @@ impl Screen {
         };
         let held = self.held.is_some_and(|held| camera.drag_ground(held, x, y));
         if !held {
-            camera.drag_flat(delta_x, delta_y);
+            let factor = if camera.is_walking() {
+                WALK_DRAG_FACTOR
+            } else {
+                1.0
+            };
+            camera.drag_flat(delta_x * factor, delta_y * factor);
         }
+        self.stand_on_ground();
     }
 
     pub fn grab_ended(&mut self) {
@@ -895,6 +1167,10 @@ impl Screen {
             steps: self.steps,
             plants: self.plants,
             trees: self.trees,
+            pin: self.pin(),
+            sky: self.camera.as_ref().map_or_else(Vec::new, |camera| {
+                crate::sky::triangles(camera, self.map_area(), self.sky_colours())
+            }),
             light: self.hour.map(Light::at),
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
@@ -912,6 +1188,7 @@ impl Screen {
                     &camera.pass_view(),
                     (self.window_width as u32, self.window_height as u32),
                     self.hour.map(Light::at).as_ref(),
+                    Some(self.sky_colours().horizon),
                 )
             }),
         })
@@ -955,10 +1232,15 @@ pub(crate) mod tests {
         arrive(&mut screen, 1);
         // logical 720 by 450: the picture's corner, and its buttons at its top right
         let (left, top) = scale_bar::corner(720.0, 450.0);
-        let whole = (
+        let person = (
             (left + scale_bar::buttons_left() + 15.0) * 2.0,
             (top + 15.0) * 2.0,
         );
+        assert_eq!(
+            screen.region_at(person.0, person.1),
+            Region::Zoom(Step::Walk)
+        );
+        let whole = (person.0, (top + scale_bar::WHOLE_TOP + 15.0) * 2.0);
         let plus = (whole.0, (top + scale_bar::ZOOM_TOP + 15.0) * 2.0);
         let minus = (plus.0, plus.1 + scale_bar::BUTTON * 2.0);
         assert_eq!(
@@ -992,6 +1274,105 @@ pub(crate) mod tests {
         let whole = screen.camera.expect("a camera");
         assert!((whole.pixels_per_metre() - fitted.pixels_per_metre()).abs() < 1e-9);
         assert_eq!(whole.tilt_degrees(), fitted.tilt_degrees());
+    }
+
+    #[test]
+    fn the_persons_button_places_them_with_a_circle_under_the_pointer_and_a_click_drops_them() {
+        let mut screen = screen();
+        arrive(&mut screen, 1);
+        let area = screen.map_area();
+        let (x, y) = area.centre();
+        screen.placing_pointer(x, y);
+        assert!(screen.pin().is_empty(), "not placing");
+        assert!(!screen.drop_person(x, y));
+        screen.zoom_stepped(Step::Walk);
+        assert!(screen.placing());
+        assert_eq!(
+            screen.scale_wanted().map(|(says, _)| says.person),
+            Some(true)
+        );
+        screen.placing_pointer(x, y);
+        let pin = screen.pin();
+        assert!(!pin.is_empty());
+        // a pin's size on the screen: its ring projects to about its radius in pixels
+        let camera = screen.camera.expect("a camera");
+        let under = screen.ground_point_at(x, y).expect("ground");
+        let rim = pin
+            .iter()
+            .filter_map(|vertex| {
+                camera.project(f64::from(vertex.position[0]), f64::from(vertex.position[1]))
+            })
+            .map(|at| (at.x - x).hypot(at.y - y))
+            .fold(0.0, f64::max);
+        let radius = crate::pin::RADIUS_LOGICAL_PIXELS * 2.0;
+        assert!(rim > radius * 0.7 && rim < radius * 1.5, "{rim} pixels");
+        // Escape stops it; pressed again and clicked, the person stands where the circle was
+        screen.placing_cancelled();
+        assert!(!screen.placing() && screen.pin().is_empty());
+        screen.zoom_stepped(Step::Walk);
+        assert!(screen.drop_person(x, y));
+        let standing = screen.camera_view().expect("a camera");
+        assert!(standing.walking && !screen.placing());
+        assert!(
+            (standing.east - under[0]).abs() < 1e-6 && (standing.north - under[1]).abs() < 1e-6
+        );
+        // the button again is the map
+        screen.zoom_stepped(Step::Walk);
+        assert!(!screen.walking() && !screen.placing());
+    }
+
+    #[test]
+    fn the_person_walks_with_the_arrows_held_and_the_t_key_brings_the_map_back() {
+        use crate::walk::{Arrow, WALKING_METRES_PER_SECOND};
+        let mut screen = screen();
+        arrive(&mut screen, 1);
+        let before = screen.camera_view().expect("a camera");
+        assert!(
+            !screen.walk_arrow(Arrow::Forward, true, false),
+            "not walking"
+        );
+        screen.walk_toggled(None);
+        let standing = screen.camera_view().expect("a camera");
+        assert!(standing.walking);
+        assert_eq!((standing.east, standing.north), (before.east, before.north));
+        assert_eq!(standing.turn_degrees, before.turn_degrees);
+        assert_eq!(
+            screen
+                .scale_wanted()
+                .map(|(says, _)| (says.label, says.person)),
+            Some((scale_bar::WALKING_LABEL.to_string(), true))
+        );
+        // a second of the up arrow, in frames of a sixtieth, is a walker's second along the view
+        assert!(screen.walk_arrow(Arrow::Forward, true, false));
+        assert!(screen.animating());
+        for frame in 0..=60 {
+            screen.walk_on(Duration::from_secs_f64(frame as f64 / 60.0));
+        }
+        assert!(screen.walk_arrow(Arrow::Forward, false, false));
+        assert!(!screen.walk_on(Duration::from_secs(2)));
+        let walked = screen.camera_view().expect("a camera");
+        let (sine, cosine) = before.turn_degrees.to_radians().sin_cos();
+        let gone = (walked.east - standing.east, walked.north - standing.north);
+        assert!(
+            (gone.0 - WALKING_METRES_PER_SECOND * sine).abs() < 1e-6,
+            "{gone:?}"
+        );
+        assert!(
+            (gone.1 - WALKING_METRES_PER_SECOND * cosine).abs() < 1e-6,
+            "{gone:?}"
+        );
+        // the wheel walks, and the zoom's steps do not move the person
+        screen.wheeled(2.0);
+        let wheeled = screen.camera_view().expect("a camera");
+        assert!((wheeled.east - walked.east).hypot(wheeled.north - walked.north) > 1.9);
+        screen.zoom_stepped(Step::In);
+        assert_eq!(screen.camera_view(), Some(wheeled));
+        // `T` is the map again, round where the person stood
+        screen.tilt_toggled();
+        let map = screen.camera_view().expect("a camera");
+        assert!(!map.walking);
+        assert_eq!((map.east, map.north), (wheeled.east, wheeled.north));
+        assert_eq!(map.tilt_degrees, TILTED_DEGREES);
     }
 
     #[test]

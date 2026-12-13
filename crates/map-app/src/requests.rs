@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use atrium_tiles::{Place, Start, TileKind};
 
+use crate::camera::{CameraView, TILTED_DEGREES, WALK_TILT_DEGREES};
 use crate::debug_view::DebugView;
 use crate::palette::Choice;
 use crate::wind::Wind;
@@ -26,6 +27,8 @@ pub struct ViewRequest {
     pub east: f64,
     pub north: f64,
     pub metres_across: f64,
+    /// A person standing at `east`, `north` (`--walk`): `metres_across` is then not said.
+    pub walking: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -44,6 +47,8 @@ pub struct PictureRequest {
     pub tilt: Option<f64>,
     pub turn: Option<f64>,
     pub pointer: Option<(f64, f64)>,
+    /// The person's circle lies at the pointer, as while their button places them (`--placing`).
+    pub placing: bool,
     pub paints: Vec<Paint>,
     pub choice: Choice,
     pub unrefreshed: bool,
@@ -67,6 +72,25 @@ pub struct PictureRequest {
     pub trees: bool,
     /// The hour of the day the light is the sun's of (`sun.rs`); the drawing's own light without.
     pub hour: Option<f64>,
+}
+
+impl PictureRequest {
+    /// The camera the picture is from, if one is asked for: from the tilt a view or a walk starts
+    /// at unless `--tilt` says another.
+    pub fn camera_view(&self) -> Option<CameraView> {
+        self.view.as_ref().map(|view| CameraView {
+            east: view.east,
+            north: view.north,
+            metres_across: view.metres_across,
+            tilt_degrees: self.tilt.unwrap_or(if view.walking {
+                WALK_TILT_DEGREES
+            } else {
+                TILTED_DEGREES
+            }),
+            turn_degrees: self.turn.unwrap_or(0.0),
+            walking: view.walking,
+        })
+    }
 }
 
 pub fn pair<T: std::str::FromStr>(

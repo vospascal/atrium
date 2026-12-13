@@ -20,6 +20,8 @@ struct CameraArguments {
     metres: f64,
     tilt: f64,
     turn: f64,
+    #[serde(default)]
+    walk: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -61,6 +63,7 @@ pub(super) fn request_of(
                 metres_across: camera.metres,
                 tilt_degrees: camera.tilt,
                 turn_degrees: camera.turn,
+                walking: camera.walk,
             };
             valid(view).map(|()| view)
         })

@@ -52,6 +52,34 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   Over the + and the - is a button of its own that shows the whole map again (the map app's stack, Pascal
   2026-12-13): the page fitted from the tilt and the turn the camera has, the way back after a walk across it;
   the `0` key does the same, as it does in the bench.
+- **Walking** (Pascal 2026-12-13, from Google Maps' Street View): the camera can be a person standing on the
+  map, the eyes 1.9 m over the ground there (`Camera::walking`), looking level (tilt 90) or up to 30 degrees
+  over it, and seeing 3 km. It is the same camera with the eye put at the standing point instead of a distance
+  back from it, so everything that draws from a camera draws it; the depth of field is off, as it is a
+  model's on a table. Set from `view {"walk": true}` (a walk starts 5 degrees below level, a view from it
+  comes back at the lowest tilt), `screenshot {"camera": {..., "walk": true}}` and `--walk <east>,<north>`.
+  In the window the person is the top button of the stack (Pascal, 2026-12-13: dropped like a map app's pin). Pressed,
+  it goes dark and a small circle follows the pointer over the ground (`pin.rs`, a pin's 18 logical pixels whatever
+  the zoom, drawn over the grass); a click on the map, or letting the button go there after dragging it off, stands
+  the person on that spot; Escape or the button again does not. `--placing` with `--pointer` draws the circle in a
+  picture. The `E` key stands them under the pointer at once. The button again, `E` or `T` is the map round where
+  they stand. Walking, the arrows walk at 6 m/s, about
+  four times a person's pace (1.4 m/s, Bohannon 1997), which was far too slow across the map (Pascal), and turn at 60 degrees a second, with Shift three times as fast (`walk.rs`,
+  moved every frame by the time since the last); a drag looks round with the world held under the pointer, the
+  wheel, a pinch and two fingers walk; the eyes follow the ground. The panel says the eye height in place of a
+  scale, which from eye height there is none of. Over the horizon is a drawn sky (`sky.rs`): bands of window
+  triangles behind the world, from a pale haze at the horizon to a soft blue from 45 degrees up, by the elevation of
+  the camera's ray through each band (`frame.look`'s `sky_horizon` and `sky_zenith`, live with `world {"look"}`).
+  Below the horizon, past the edge of the land, the haze goes on. Only walking: from above the map lies on its paper.
+  The sky follows the hour (Pascal, 2026-12-13): four pairs of colours in `frame.look`, the day's, the low sun's,
+  the dusk's and the night's, mixed by the sun's elevation, with the night from the end of nautical twilight (-12
+  degrees, as the light's) and the others by eye inside civil twilight and the golden hour. The light's tint, which
+  darkens the land as the eye adapts, is taken off the sky in the passes' compose (where nothing was drawn): a
+  sunset's sky is far brighter than the land under it, and tinted it came out grey. The far land fades into the
+  horizon's colour by Koschmieder's law, keeping exp(-3.912 d / V) of its own, with V the visibility
+  (`haze_visibility`, 10 km, a hazy summer day: 21 % haze at 600 m, 44 % at 1.5 km); a walk always runs the passes
+  for it. Known: the island is 600 m across, so its far edge keeps most of its colour and is still a line against
+  the haze; real land past the edge would hide it.
   `view` takes `zoom: "in" | "out" | "whole"` and its answer has `scale` (`says`, `metres`, `pixels`). The buttons
   and the panel with the number are one picture, drawn again only when the number changes (a millisecond,
   on the window's thread); the line is three rectangles of the frame. Both are drawn **over the finished

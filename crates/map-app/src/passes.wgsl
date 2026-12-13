@@ -39,6 +39,10 @@ struct Params {
     sun: vec4<f32>,
     // what a colour in a shadow is multiplied by (`sun::Light::shade`)
     shade: vec4<f32>,
+    // walking, the haze far land fades into: its colour, and how far one can see in metres (0 is no haze)
+    haze: vec4<f32>,
+    // walking, the light's tint the sky is freed of, and 1
+    sky: vec4<f32>,
     look: array<vec4<f32>, FRAME_LOOK_VECS>,
 }
 
@@ -306,6 +310,10 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         return base;
     }
     let z = depth_at(at);
+    // the sky, where nothing was drawn: its own colour for the hour, not darkened with the land
+    if (z >= FAR_FROM && params.sky.w > 0.5) {
+        return vec4<f32>(min(base.rgb / max(params.sky.rgb, vec3<f32>(1.0e-3)), vec3<f32>(1.0)), base.a);
+    }
     var term = 1.0;
     if (z < FAR_FROM && params.ao.w > 0.5) {
         term = blurred_occlusion(at, z);
@@ -317,6 +325,13 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     if (params.sun.w > 0.5) {
         let shadowed = textureLoad(shadow_mask, at, 0).x;
         colour = colour * mix(vec3<f32>(1.0), params.shade.rgb, shadowed);
+    }
+    // Koschmieder's law: what is d away keeps exp(-3.912 d / V) of its own colour and is the air's for the rest,
+    // V the visibility, at which a black thing has 2 % of its contrast left. The sky is drawn, not faded.
+    if (params.haze.w > 0.0 && z < FAR_FROM) {
+        let distance = length(world_at(at, z) - params.position.xyz);
+        let kept = exp(-3.912 * distance / params.haze.w);
+        colour = mix(params.haze.rgb, colour, kept);
     }
     return vec4<f32>(colour, base.a);
 }

@@ -1,5 +1,5 @@
-//! The scale's picture as an SVG text, drawn by resvg like the palette: the two buttons and the
-//! panel with the number. The line under the number is not in it: its length changes with every
+//! The scale's picture as an SVG text, drawn by resvg like the palette: the stack of buttons and
+//! the panel with the number. The line under the number is not in it: its length changes with every
 //! step of a wheel, and it is three rectangles the frame draws over the panel (`scene.rs`), so the
 //! picture is drawn again only when the number changes.
 
@@ -8,7 +8,9 @@ use std::fmt::Write;
 use crate::image::Image;
 use crate::rasterise;
 use crate::renderer::Renderer;
-use crate::scale_bar::{self, BUTTON, HEIGHT, PADDING, PANEL_HEIGHT, PANEL_TOP, WIDTH, ZOOM_TOP};
+use crate::scale_bar::{
+    self, Says, BUTTON, HEIGHT, PADDING, PANEL_HEIGHT, PANEL_TOP, WHOLE_TOP, WIDTH, ZOOM_TOP,
+};
 use crate::scene::Slot;
 use crate::screen::Screen;
 
@@ -17,7 +19,10 @@ const PAPER: &str = "#f4f1ea";
 const TEXT: &str = "#2b2b26";
 const OUTLINE: &str = "#00000033";
 
-pub fn write(label: &str) -> String {
+/// The picture saying `says`: the panel's words, and the person's button dark or not.
+pub fn write(says: &Says) -> String {
+    let label = &says.label;
+    let walking = says.person;
     let mut svg = String::new();
     let _ = writeln!(
         svg,
@@ -25,15 +30,37 @@ pub fn write(label: &str) -> String {
     );
     let left = scale_bar::buttons_left();
     let middle = left + BUTTON / 2.0;
-    // the button of the whole map: a box of its own, a ring with a dot and four ticks
+    // the person: a head and a body, dark while placed or walking, as a chosen layer is
+    let (fill, ink) = if walking {
+        (TEXT, PAPER)
+    } else {
+        (PAPER, TEXT)
+    };
     let _ = writeln!(
         svg,
-        "<rect x=\"{}\" y=\"0.5\" width=\"{}\" height=\"{}\" rx=\"6\" fill=\"{PAPER}\" stroke=\"{OUTLINE}\"/>",
+        "<rect x=\"{}\" y=\"0.5\" width=\"{}\" height=\"{}\" rx=\"6\" fill=\"{fill}\" stroke=\"{OUTLINE}\"/>",
         left + 0.5,
         BUTTON - 1.0,
         BUTTON - 1.0
     );
-    let centre = BUTTON / 2.0;
+    let _ = writeln!(
+        svg,
+        "<circle cx=\"{middle}\" cy=\"8.5\" r=\"3.2\" fill=\"{ink}\"/><path d=\"M {} 24 L {} 15.5 Q {middle} 12.5 {} 15.5 L {} 24 Z\" fill=\"{ink}\"/>",
+        middle - 5.0,
+        middle - 4.5,
+        middle + 4.5,
+        middle + 5.0
+    );
+    // the button of the whole map: a box of its own, a ring with a dot and four ticks
+    let _ = writeln!(
+        svg,
+        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"6\" fill=\"{PAPER}\" stroke=\"{OUTLINE}\"/>",
+        left + 0.5,
+        WHOLE_TOP + 0.5,
+        BUTTON - 1.0,
+        BUTTON - 1.0
+    );
+    let centre = WHOLE_TOP + BUTTON / 2.0;
     let _ = writeln!(
         svg,
         "<circle cx=\"{middle}\" cy=\"{centre}\" r=\"6\" fill=\"none\" stroke=\"{TEXT}\" stroke-width=\"1.8\"/><circle cx=\"{middle}\" cy=\"{centre}\" r=\"2\" fill=\"{TEXT}\"/>"
@@ -101,17 +128,17 @@ pub fn write(label: &str) -> String {
     svg
 }
 
-/// The picture of the scale that says `label`, at the screen's scale.
-fn picture(label: &str, scale_factor: f64) -> Result<Image, String> {
-    rasterise::draw_svg(&write(label), scale_factor)
+/// The picture of the scale that says `says`, at the screen's scale.
+fn picture(says: &Says, scale_factor: f64) -> Result<Image, String> {
+    rasterise::draw_svg(&write(says), scale_factor)
 }
 
 /// Draws the scale's picture again and gives it to the renderer if the one it has does not say what
 /// the screen's line says now (`Screen::scale_wanted`): before a frame, in the window and offscreen.
 pub fn keep_current(screen: &mut Screen, renderer: &mut Renderer) -> Result<(), String> {
-    if let Some((label, scale_factor)) = screen.scale_wanted() {
-        let image = picture(&label, scale_factor)?;
-        screen.scale_drawn(label, scale_factor, image.width, image.height);
+    if let Some((says, scale_factor)) = screen.scale_wanted() {
+        let image = picture(&says, scale_factor)?;
+        screen.scale_drawn(says, scale_factor, image.width, image.height);
         renderer.set_image(Slot::Scale, &[image]);
     }
     Ok(())
@@ -121,9 +148,16 @@ pub fn keep_current(screen: &mut Screen, renderer: &mut Renderer) -> Result<(), 
 mod tests {
     use super::*;
 
+    fn says(label: &str, person: bool) -> Says {
+        Says {
+            label: label.to_string(),
+            person,
+        }
+    }
+
     #[test]
     fn the_text_is_an_svg_of_the_pictures_size_that_says_the_number_once() {
-        let svg = write("100 m");
+        let svg = write(&says("100 m", false));
         assert!(svg.starts_with("<svg "));
         assert!(svg.contains(&format!("width=\"{WIDTH}\" height=\"{HEIGHT}\"")));
         assert_eq!(svg.matches(">100 m</text>").count(), 1);
@@ -131,8 +165,17 @@ mod tests {
     }
 
     #[test]
+    fn walking_the_person_is_dark_and_the_panel_says_the_eye_height() {
+        let label = scale_bar::WALKING_LABEL;
+        let svg = write(&says(label, true));
+        assert!(svg.contains(&format!(">{label}</text>")));
+        assert!(svg.contains(&format!("fill=\"{TEXT}\" stroke")));
+        assert!(!write(&says("5 m", false)).contains(&format!("fill=\"{TEXT}\" stroke")));
+    }
+
+    #[test]
     fn the_whole_map_has_four_ticks_the_plus_two_strokes_and_the_minus_one() {
-        let svg = write("5 m");
+        let svg = write(&says("5 m", false));
         // the whole map's four ticks, the divider, the plus's two and the minus's one
         assert_eq!(svg.matches("<line ").count(), 8);
         assert_eq!(svg.matches("stroke-linecap").count(), 7);

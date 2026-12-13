@@ -73,7 +73,9 @@ pub fn description(tool: Tool) -> &'static str {
             east and north are the ground point looked at, in metres; metres is the ground across the map area there; \
             tilt is 0 (straight down) to 70; turn is 0 looking north, 90 east. zoom is `in` or `out`: one step, as the + \
             and the - in the window's bottom right corner make it (half or twice the ground across), or `whole`: the whole \
-            map in view again from the tilt and turn the camera has, as the button over them does. The answer has the \
+            map in view again from the tilt and turn the camera has, as the button over them does. walk true is a \
+            person standing at east, north with their eyes 1.9 m above the ground, looking along turn; tilt 90 is \
+            then level and goes to 120 (30 degrees up); a walk starts at 85. The answer has the \
             scale the screen shows: the round number of metres its line stands for and the line's length in logical \
             pixels; and `drawn`: of the trees standing on the map, how many a frame of this view draws in each form \
             (full, middle, simple), with a trunk and a shadow, and the triangles of it, and from what size in metres a \
@@ -120,8 +122,9 @@ fn camera_schema() -> Value {
             "east": {"type": "number", "description": "metres east of the origin"},
             "north": {"type": "number", "description": "metres north of the origin"},
             "metres": {"type": "number", "exclusiveMinimum": 0, "description": "metres of ground across the map area at the point looked at"},
-            "tilt": {"type": "number", "minimum": 0, "maximum": 70, "description": "degrees: 0 looks straight down"},
+            "tilt": {"type": "number", "minimum": 0, "maximum": 120, "description": "degrees: 0 looks straight down; at most 70, or walking 90 is level and 120 the most up"},
             "turn": {"type": "number", "description": "degrees round the vertical: 0 looks north, 90 east"},
+            "walk": {"type": "boolean", "description": "a person standing at east, north, the eyes 1.9 m above the ground"},
         },
         "additionalProperties": false,
     })

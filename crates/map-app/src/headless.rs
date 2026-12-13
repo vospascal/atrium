@@ -243,13 +243,7 @@ impl World for Headless {
 
     fn set_camera(&mut self, view: CameraView) -> Result<(), String> {
         self.lay_out();
-        if self.screen.look_at(
-            view.east,
-            view.north,
-            view.metres_across,
-            view.tilt_degrees,
-            view.turn_degrees,
-        ) {
+        if self.screen.show(view) {
             Ok(())
         } else {
             Err("the map is not laid out yet".into())
@@ -401,13 +395,7 @@ impl World for Headless {
                 .resized(f64::from(width), f64::from(height), scale_factor);
         }
         if let Some(view) = request.camera {
-            self.screen.look_at(
-                view.east,
-                view.north,
-                view.metres_across,
-                view.tilt_degrees,
-                view.turn_degrees,
-            );
+            self.screen.show(view);
         }
         let drawn = self.draw_now();
         let camera = self.screen.camera_view();
@@ -699,6 +687,7 @@ mod tests {
                 metres_across: 1000.0,
                 tilt_degrees: 0.0,
                 turn_degrees: 0.0,
+                walking: false,
             })
             .unwrap();
         world
@@ -888,6 +877,7 @@ mod tests {
                         metres_across: 360.0,
                         tilt_degrees: 0.0,
                         turn_degrees: 0.0,
+                        walking: false,
                     })
                     .unwrap();
                 let phase = seen(&mut world, DebugView::Phase);
@@ -1118,6 +1108,7 @@ mod tests {
                         metres_across: 2.4 * REACH_EACH_WAY,
                         tilt_degrees: 0.0,
                         turn_degrees: 0.0,
+                        walking: false,
                     })
                     .unwrap();
                 let seen = seen(&mut world, DebugView::Off);

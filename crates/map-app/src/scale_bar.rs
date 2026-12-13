@@ -1,6 +1,6 @@
 //! The scale in the bottom right corner of the map: a line with the metres of ground it stands for,
-//! and above it a stack of buttons, as a map app has: one that shows the whole map again, then the +
-//! and the - that step the zoom. This file is the arithmetic the drawing
+//! and above it a stack of buttons, as a map app has: a person who walks on the map (and back), one
+//! that shows the whole map again, then the + and the - that step the zoom. This file is the arithmetic the drawing
 //! (`scale_bar_svg.rs`, `scene.rs`) and a click agree on; sizes are logical pixels.
 //!
 //! The line is as long as a round number of metres is on the screen (1, 2 or 5 times a power of
@@ -26,8 +26,22 @@ pub const BUTTON: f64 = 30.0;
 /// Space between the button of the whole map, the zoom's two and the panel.
 const GAP: f64 = 8.0;
 
+/// Where the button of the whole map is, from the picture's top: under the person's.
+pub const WHOLE_TOP: f64 = BUTTON + GAP;
+
 /// Where the + is, from the picture's top: under the button of the whole map.
-pub const ZOOM_TOP: f64 = BUTTON + GAP;
+pub const ZOOM_TOP: f64 = WHOLE_TOP + BUTTON + GAP;
+
+/// What the panel says walking, in place of a scale: from eye height there is none.
+pub const WALKING_LABEL: &str = "eye height 1.9 m";
+
+/// What the scale's picture shows: the panel's words, and whether the person's button is dark (they
+/// are being placed or walk).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Says {
+    pub label: String,
+    pub person: bool,
+}
 
 /// How tall the panel with the number and the line is.
 pub const PANEL_HEIGHT: f64 = 34.0;
@@ -106,6 +120,8 @@ pub enum Step {
     /// The whole map in view again, from the tilt and the turn the camera has: the way back after
     /// a walk across it.
     Whole,
+    /// A person standing at the point looked at, or, walking, back to the map.
+    Walk,
 }
 
 impl Step {
@@ -114,7 +130,7 @@ impl Step {
         match self {
             Step::In => Some(ZOOM_PER_STEP),
             Step::Out => Some(1.0 / ZOOM_PER_STEP),
-            Step::Whole => None,
+            Step::Whole | Step::Walk => None,
         }
     }
 
@@ -142,13 +158,15 @@ pub fn buttons_left() -> f64 {
     WIDTH - BUTTON
 }
 
-/// What a click on a point of the picture does: the button of the whole map is at the picture's top
-/// right, and under it the + over the -.
+/// What a click on a point of the picture does: the person is at the picture's top right, under it
+/// the button of the whole map, and under that the + over the -.
 pub fn step_at(x: f64, y: f64) -> Option<Step> {
     if !(buttons_left()..WIDTH).contains(&x) {
         return None;
     }
     if (0.0..BUTTON).contains(&y) {
+        Some(Step::Walk)
+    } else if (WHOLE_TOP..WHOLE_TOP + BUTTON).contains(&y) {
         Some(Step::Whole)
     } else if (ZOOM_TOP..ZOOM_TOP + BUTTON).contains(&y) {
         Some(Step::In)
@@ -246,8 +264,9 @@ mod tests {
     #[test]
     fn a_click_on_the_plus_comes_nearer_and_on_the_minus_goes_further_and_elsewhere_does_nothing() {
         let middle = buttons_left() + BUTTON / 2.0;
-        assert_eq!(step_at(middle, 5.0), Some(Step::Whole));
+        assert_eq!(step_at(middle, 5.0), Some(Step::Walk));
         assert_eq!(step_at(middle, BUTTON + GAP / 2.0), None, "the gap");
+        assert_eq!(step_at(middle, WHOLE_TOP + 5.0), Some(Step::Whole));
         assert_eq!(step_at(middle, ZOOM_TOP + 5.0), Some(Step::In));
         assert_eq!(step_at(middle, ZOOM_TOP + BUTTON + 5.0), Some(Step::Out));
         assert_eq!(step_at(middle, PANEL_TOP + 5.0), None);

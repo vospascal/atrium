@@ -22,8 +22,8 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                                                                  one tool from a shell, the result as JSON
        atrium-map --bench... (the shader bench: atrium-map --bench-help)
        atrium-map --picture <out.png> [--size <width>x<height>] [--scale <factor>]
-                  [--view <east>,<north>,<metres across>] [--tilt <degrees>] [--turn <degrees>]
-                  [--pointer <east>,<north>]
+                  [--view <east>,<north>,<metres across> | --walk <east>,<north>] [--tilt <degrees>] [--turn <degrees>]
+                  [--pointer <east>,<north> [--placing]]
                   [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
@@ -77,10 +77,13 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
   --scale      the screen's scale factor the picture is drawn for (default 1)
   --view       the point the camera looks at, in metres east and north, and how many metres of
                ground are across the map area at that point
-  --tilt       the camera's angle: 0 looks straight down (the old top view), at most 70
-               (default 50, as the window starts)
+  --walk       in place of --view: a person standing at a point, in metres east and north, the eyes
+               1.9 m above the ground there
+  --tilt       the camera's angle: 0 looks straight down (the old top view), at most 70; walking 90
+               is level and 120 the most up (default 50, as the window starts; walking 85)
   --turn       the camera's turn round the vertical in degrees: 0 looks north, 90 east (default 0)
   --pointer    where the pointer is, as a point of the ground, for the spot under it
+  --placing    with --pointer: the person's circle lies there, as while their button places them
   --paint      before drawing, apply a kind or a tool (raise, lower, level, erase) to a tile
   --choose     the chosen row of the palette (default pasture)
   --unrefreshed  with --paint: draw the flat hexagons over the old blueprint, as at the
@@ -110,6 +113,11 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high
   0             the whole map in view again, from the tilt and turn the camera has (the button over the + and -)
+  the person    the top button of the stack: a circle follows the pointer over the ground, and a click there (or
+                letting the button go there) stands a person on it; Escape or the button again does not
+  E             a person standing on the ground under the pointer at once, or back to the map
+  arrows        walking: up and down walk, left and right turn, with Shift held run; a drag looks round, the
+                wheel and a pinch walk, two fingers walk as the ground is pulled, T is the map again
   P             a snapshot: a picture of the window, its camera, wind and time, written under the write
                 root, and the command that draws it again printed
   Cmd+Z, Cmd+Shift+Z, Cmd+S  undo, redo, save (with --file)";
@@ -166,6 +174,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut tilt = None;
     let mut turn = None;
     let mut pointer = None;
+    let mut placing = false;
     let mut blank = None;
     let mut start_given = false;
     let mut paints = Vec::new();
@@ -245,17 +254,28 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 picture_option_seen = Some("--view");
                 view = Some(view_request(&value("--view")?)?);
             }
+            "--walk" => {
+                picture_option_seen = Some("--walk");
+                let (east, north) = pair(&value("--walk")?, ',', "--walk", "<east>,<north>")?;
+                view = Some(ViewRequest {
+                    east,
+                    north,
+                    metres_across: 1.0,
+                    walking: true,
+                });
+            }
             "--tilt" => {
                 picture_option_seen = Some("--tilt");
                 let text = value("--tilt")?;
                 tilt = Some(
                     text.parse::<f64>()
                         .ok()
-                        .filter(|degrees| (0.0..=camera::MOST_TILT_DEGREES).contains(degrees))
+                        .filter(|degrees| (0.0..=camera::MOST_WALK_TILT_DEGREES).contains(degrees))
                         .ok_or_else(|| {
                             format!(
-                                "--tilt wants degrees from 0 to {}, not `{text}`",
-                                camera::MOST_TILT_DEGREES
+                                "--tilt wants degrees from 0 to {} ({} walking), not `{text}`",
+                                camera::MOST_TILT_DEGREES,
+                                camera::MOST_WALK_TILT_DEGREES
                             )
                         })?,
                 );
@@ -269,6 +289,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                         .filter(|degrees| degrees.is_finite())
                         .ok_or_else(|| format!("--turn wants degrees, not `{text}`"))?,
                 );
+            }
+            "--placing" => {
+                picture_option_seen = Some("--placing");
+                placing = true;
             }
             "--pointer" => {
                 picture_option_seen = Some("--pointer");
@@ -485,6 +509,16 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             "{option} goes with the window, not with --picture\n\n{USAGE}"
         ));
     }
+    if placing && pointer.is_none() {
+        return Err("--placing wants --pointer, the point the circle lies at".into());
+    }
+    let walking = view.as_ref().is_some_and(|view| view.walking);
+    if let Some(degrees) = tilt.filter(|degrees| !walking && *degrees > camera::MOST_TILT_DEGREES) {
+        return Err(format!(
+            "--tilt goes past {} only with --walk, not {degrees}",
+            camera::MOST_TILT_DEGREES
+        ));
+    }
     match output {
         Some(output) => Ok(Command::Picture {
             source,
@@ -497,6 +531,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 tilt,
                 turn,
                 pointer,
+                placing,
                 paints,
                 choice,
                 unrefreshed,
@@ -541,6 +576,7 @@ fn view_request(text: &str) -> Result<ViewRequest, String> {
             east,
             north,
             metres_across,
+            walking: false,
         }),
         _ => Err(wrong()),
     }
@@ -837,7 +873,8 @@ mod tests {
             Some(ViewRequest {
                 east: 120.5,
                 north: -40.0,
-                metres_across: 60.0
+                metres_across: 60.0,
+                walking: false,
             })
         );
         assert_eq!(
@@ -928,8 +965,29 @@ mod tests {
         assert_eq!(picture.tilt, Some(60.0));
         assert_eq!(picture.turn, Some(-40.0));
         assert_eq!(picture.pointer, Some((10.5, -3.0)));
+        // walking the tilt goes past level, and a walk starts a little below it
+        let Ok(Command::Picture { picture, .. }) =
+            parse_words(&["--picture", "o.png", "--walk", "12,-3", "--tilt", "100"])
+        else {
+            panic!("a picture");
+        };
+        let view = picture.camera_view().expect("a camera");
+        assert!(view.walking && (view.east, view.north, view.tilt_degrees) == (12.0, -3.0, 100.0));
+        let Ok(Command::Picture { picture, .. }) =
+            parse_words(&["--picture", "o.png", "--walk", "12,-3"])
+        else {
+            panic!("a picture");
+        };
+        assert_eq!(
+            picture.camera_view().expect("a camera").tilt_degrees,
+            camera::WALK_TILT_DEGREES
+        );
         for (words, expected) in [
-            (&["--picture", "o.png", "--tilt", "80"][..], "--tilt wants"),
+            (
+                &["--picture", "o.png", "--tilt", "80"][..],
+                "only with --walk",
+            ),
+            (&["--picture", "o.png", "--tilt", "130"][..], "--tilt wants"),
             (&["--picture", "o.png", "--tilt", "-1"][..], "--tilt wants"),
             (&["--picture", "o.png", "--turn", "x"][..], "--turn wants"),
             (&["--tilt", "50"][..], "--tilt goes with --picture"),

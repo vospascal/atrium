@@ -539,6 +539,11 @@ after a move.
 The map's controls (Pascal 2026-12-13, from Google Maps' corner): a **Layers** button in the bottom left of the map
 opens a panel of the look, the drawing and every debug view (`layers.rs`, `layers_svg.rs`; `world {"layer"}`,
 `--layer`). The zoom's buttons are a stack with one over them that shows the whole map again (`Step::Whole`, the
-`0` key, `view {"zoom": "whole"}`). Next, asked: a walk
-view, a person dropped on the map seeing it from eye height (tried in two pictures with the tilt limit lifted: it
-holds up; needs the camera to look level, a sky, seeing further, and walking keys).
+`0` key, `view {"zoom": "whole"}`). The walk view, asked: round 1 done, a camera that is a person standing on
+the map with the eyes 1.9 m up, looking level and seeing 3 km (`view {"walk": true}`, `--walk`). Round 2 done: walking in the
+window (the person button places them with a circle on the ground like a map app's pin, `pin.rs`, or `E` drops them
+under the pointer; the arrows walk at 6 m/s, Pascal's pace, and turn; a drag looks round; a 60 degree lens and eyes at
+1.9 m, Pascal's; `walk.rs`). Round 3 done: a drawn sky over the horizon while walking (`sky.rs`), which follows the hour
+(day, low sun, dusk, night, by the sun's elevation; the light's tint taken off it), and the far land fading into its
+haze by Koschmieder's law (`haze_visibility` in `frame.look`). Not done: the island's far edge is still a line
+against the haze, as there is no land past it.
