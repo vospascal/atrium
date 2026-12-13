@@ -1763,6 +1763,59 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   - *Known gaps.* The join is 30 m and symmetric; a mouth narrower than 60 m has the beds mixed over the whole of it
     and the depth there is the sea's and lake's mix at once; a river that joins the sea not at a straight border but round
     a spit has several mouth chains, each joined the same way (no map has one yet).
+- **A river keeps a channel through its mouth to the sea (2026-12-13).** The beds are made for high water, and across a
+  mouth the bed is the two kinds' mixed, read from the land on either side: on seed 1 it is 0.9 m deep across the middle
+  of the mouth with a bar of 0 m on the river's side, and the sea's bed stays under the tide's 1.4 m range for 100 m out.
+  So when the app's tide went out, the mouth fell dry and the river stopped at a wall of sand (Pascal: "this is weird
+  river stops ?"). A real river keeps its water running to the sea in a channel (a geul) it scours deeper than the flats
+  round it; natural mouths with no ships to dredge for are 2 to 10 m deep, with deep channels beside banks that fall dry
+  at low water (Pascal's note).
+  - *The rule: the water shapes its bed, in rounds* (`layout/height/scour.rs`; Pascal: "erosion and calculate flow of
+    water", "we know the m3/s", "build the loop"). The sea's bed is mixed into the river's for `RIVER_JOIN` 150 m up
+    (`bed.rs`), and the tide reaches `TIDE_REACH` 250 m up, its share falling to nothing along a smoothstep. On a grid of
+    4 m round the mouth, five rounds: the lake's flow is solved at low water on the bed as it is, and each cell of the
+    river the tide reaches moves half way to its depth for that flow, below low water by its flow per metre of width over
+    1 m/s, the speed at which a tidal channel in sand neither grows nor fills (Escoffier 1940; O'Brien 1969). Where the
+    water carries under 0.05 to 0.2 m2/s it does not dig, and the sand settles to a flat a quarter of the tide's fall
+    above low water, which dries. The change is smoothed once over the cells round each, and the row of the sea along
+    the border is given the river's depth beside it. Then out over the sea's sand (`drainage.rs`): the river's water,
+    where its low-water flow crosses the border, with the ebb of the tide's prism up the river (pi times the prism over
+    the M2 period, 12.42 h), each stream's discharge, and each cell of sand's own ebb run down the bed to the sea along a
+    priority flood (Barnes, Lehman and Mulla 2014), and each channel is as big as what it carries at 1 m/s, eight times as
+    wide as deep, with sides of 1 in 5. On seed 1 the river brings 35 m3/s and the tide 1 m3/s; one channel about 17 m
+    across its floor comes out of the river round the north of the big bank into the sea, and the rest of the mouth
+    dries to flats at low water.
+  - *Decisions that look wrong and are right.*
+    - *The flow that shapes the bed is solved at low water, with friction; the map's flow at high water, without.* At
+      high water the drawn river is far wider than its water needs, and the flow fills it as an even sheet: it shaped
+      nothing (tried first, by rounds of up to 15, until the river side silted dry or went blocky). At low water most of
+      the bed is above the water, and the river must go through it.
+    - *A dry cell carries a film that thins the higher it lies* (`lakes::film`, a softplus of 0.1 m), not a fixed 5 cm.
+      With every dry cell alike the river was pushed through all of them, scoured them all to the low-water line, and
+      left a 4 cm sheet across the whole mouth. With the film the river keeps to the lowest of the bed as made (its
+      thalweg), and that grows into its channel. With the bed holding shallow water back (Manning 1891, speed as the
+      depth to the two thirds; `lakes/solve.rs`) a deeper cell draws more flow, which is what makes a channel grow.
+    - *Digging is gated by the flow per metre, not by speed.* A film runs fast and carries nothing; gated by speed every
+      film dug down to the low-water line.
+    - *A hollow that the water does not run through keeps its water at low tide.* That is a mui (Pascal), not a fault;
+      two are left on the start map, by the shore south-east of the big bank and beside the marsh creek's groove.
+    - *A channel over the sea's sand is no deeper below the sand than its water is deep.* The marsh creek's channel was
+      cut down past low water, a straight trench 20 m wide across the surf that bent the waves' rows (the surf phase
+      test found it); now it is a groove.
+    - *No slope limit on the shaped bed.* Slumping each cell to at most 1 in 5 of its neighbours widened every channel by
+      15 m a side and flooded the flats north of the banks; the smoothing over one ring of cells is enough. The bed's
+      sides reach about 1 in 2 at the worst of the start maps (the tests allow that, gentler than the 30 degrees sand
+      stands at under water).
+    - *The ebb is sized from the prism, the river from its solved flow; the sea side gets them from the low-water solve.*
+      The flow is conserved, so the low-water solve's crossing is the river's discharge; using the high-water solve for
+      it meant solving the map's flow before the sea's channels were carved, and the flow and the bed disagreed by 20 %
+      across the bars.
+  - *What it cost.* About 246 ms a layout (seven solves of the lakes, about 24 ms each, and the carving), on every layout
+    that changes the water; a drawn way does not run it. Tests that held the beds to their profiles leave the shaped bed
+    out by name (`Surface::in_a_channel`, `Surface::scoured`), with the slopes they allow and the measured worst written
+    in. The drawing of the start map changed (the depth tint and contours), with its new fingerprint and this reason.
+  - *Known gaps.* The rounds are five of half the way, by eye. The shaped bed is on 4 m cells, coarse for a channel 17 m
+    across. A stream's groove over the sand is dry at low water, its water not shown running in it.
 - **The sea's bed is a sandy coast's, not a ramp of 1 in 12.5 (2026-12-10).** The bed was 0.08 m of depth for each metre
   from the shore down to 2.5 m: that is 31 m from the shore, and all the rest of a sea 180 m across was a flat floor.
   The app's sea shader takes the wave from the wind and breaks it by depth, so on that bed a calm-day wave broke in the

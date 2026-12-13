@@ -220,6 +220,7 @@ mod tests {
             hour: Some(19.5),
             tide: 3.0,
             tide_fall: crate::tide::fall(3.0),
+            day: crate::daytime::Day::default(),
             frames: None,
         };
         let camera = CameraView {

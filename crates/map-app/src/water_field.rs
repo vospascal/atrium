@@ -61,6 +61,8 @@ struct Sample {
     /// Whether there is water here, and how much of it the sea.
     wet: bool,
     sea_share: f32,
+    /// How much of the tide's fall reaches it.
+    tide: f32,
     /// Whether the sample is past the rim of the map, where there is neither land nor water.
     off_the_map: bool,
 }
@@ -70,6 +72,7 @@ const DRY_SAMPLE: Sample = Sample {
     flow: [0.0; 2],
     wet: false,
     sea_share: 0.0,
+    tide: 0.0,
     off_the_map: false,
 };
 
@@ -100,6 +103,9 @@ impl Body {
 pub struct WaterField {
     /// Row by row from the north side, `WaterField::ACROSS` a row, `CHANNELS` half floats each.
     texels: Vec<[u16; CHANNELS]>,
+    /// How much of the tide's fall reaches each texel, a half float each, in the same order: a
+    /// texture of its own, the four channels of `texels` being full.
+    tides: Vec<u16>,
     wet: Option<MetreRect>,
 }
 
@@ -110,6 +116,8 @@ pub struct GridWater {
     pub depth: f32,
     /// Metres a second, east and north.
     pub flow: [f32; 2],
+    /// How much of the tide's fall reaches it, from 0 to 1 (`atrium_tiles::Water::tide`).
+    pub tide: f32,
 }
 
 /// Where the water of a field comes from: a sample for each whole metre of the world, indexed by
@@ -178,6 +186,7 @@ impl WaterGrid for GeneratorWater<'_> {
             kind,
             depth: water.depth(own_column, own_row),
             flow: [east, north],
+            tide: water.tide(own_column, own_row),
         })
     }
 
@@ -253,6 +262,7 @@ impl WaterField {
                     flow: water.flow,
                     wet: true,
                     sea_share: *share,
+                    tide: water.tide,
                     off_the_map: false,
                 },
                 None => Sample {
@@ -271,10 +281,12 @@ impl WaterField {
         let mut filled_padded = filled(&padded, side, FILL_METRES);
         carried_past_the_rim(&mut filled_padded, side, CARRIED_METRES);
         let mut texels = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
+        let mut tides = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
         let first = reach - MARGIN_METRES;
         for row in 0..Self::ACROSS {
             for column in 0..Self::ACROSS {
                 let sample = filled_padded[(row + first) * side + column + first];
+                tides.push(half_bits(sample.tide));
                 texels.push([
                     half_bits(sample.depth),
                     half_bits(sample.flow[0]),
@@ -287,12 +299,17 @@ impl WaterField {
                 ]);
             }
         }
-        Some(WaterField { texels, wet })
+        Some(WaterField { texels, tides, wet })
     }
 
     /// The texels as bytes for a texture of `WaterField::ACROSS` squared.
     pub fn bytes(&self) -> &[u8] {
         bytemuck::cast_slice(&self.texels)
+    }
+
+    /// The tide's share of each texel as bytes, for a texture of one channel of the same size.
+    pub fn tide_bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.tides)
     }
 
     /// The ground that has water in it that moves, or `None` if no sample has: the water
@@ -439,6 +456,7 @@ fn filled(samples: &[Sample], across: usize, radius: usize) -> Vec<Sample> {
                 flow: samples[other].flow,
                 wet: true,
                 sea_share: samples[other].sea_share,
+                tide: samples[other].tide,
                 off_the_map: false,
             };
         }
@@ -524,6 +542,7 @@ fn carried_past_the_rim(samples: &mut [Sample], across: usize, reach: usize) {
                 flow: samples[from].flow,
                 wet: true,
                 sea_share: samples[from].sea_share,
+                tide: samples[from].tide,
                 off_the_map: true,
             };
             source[index] = Some(from);
@@ -599,6 +618,7 @@ mod tests {
             flow: [flow, 0.0],
             wet: true,
             sea_share,
+            tide: sea_share,
             off_the_map: false,
         }
     }
@@ -899,6 +919,7 @@ mod tests {
     fn the_seas_floor_and_slope_are_what_the_waves_are_made_from() {
         let pieces = large_pieces();
         let mut deepest = 0.0f32;
+        let mut at_the_floor = 0;
         let mut face_slopes = Vec::new();
         let mut outer_slopes = Vec::new();
         for (piece, _) in pieces.fingerprints() {
@@ -914,6 +935,9 @@ mod tests {
                     }
                     let depth = water.depth(column, row);
                     deepest = deepest.max(depth);
+                    if (f64::from(depth) - waves::SEA_FLOOR_METRES).abs() < 1e-3 {
+                        at_the_floor += 1;
+                    }
                     // a step on the face (not the last metres, not the knee) or on the outer slope (not the floor)
                     if let Some(before) = previous {
                         let step = (before - depth).abs();
@@ -928,8 +952,12 @@ mod tests {
                 }
             }
         }
+        // the open sea lies on the floor; only the channels the water carves over the sea's sand are
+        // deeper, the river's 3.66 m below high water on the start map where it comes out of the
+        // mouth (`atrium_tiles`'s `height/drainage.rs`), which the waves take as the floor
+        assert!(at_the_floor > 20, "{at_the_floor}");
         assert!(
-            (f64::from(deepest) - waves::SEA_FLOOR_METRES).abs() < 1e-3,
+            f64::from(deepest) >= waves::SEA_FLOOR_METRES - 1e-3 && deepest <= 3.7,
             "{deepest}"
         );
         assert!(face_slopes.len() > 200 && outer_slopes.len() > 100);

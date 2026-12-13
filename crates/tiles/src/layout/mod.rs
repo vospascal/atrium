@@ -359,8 +359,15 @@ impl Layout {
             Rises { hills, bars },
         );
         clock.step("surface");
-        let lakes = Lakes::new(&regions, &lines, &surface, &hex_list, seed);
-        clock.step("lakes");
+        // the lakes' flow, and through a river's mouth the bed it shapes in rounds, solved again each
+        // round (`height/scour.rs`)
+        let (surface, lakes) = surface.shaped(
+            bounds,
+            &lines,
+            |surface, low_water| Lakes::new(&regions, &lines, surface, &hex_list, seed, low_water),
+            Lakes::velocity,
+        );
+        clock.step("lakes and the bed they shape");
         let scattered = scatter::build(
             &scatter::World {
                 regions: &regions,

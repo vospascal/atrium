@@ -241,13 +241,20 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // a fill and a beach edge, with the depth tint and the contours round it that the shallows make. The
     // map's drawing without its legend differs in 12 of its 6173 lines and has eight more. And once
     // more when the walking path was smoothed (`smoothing.rs`; it was 0x32ca_b678_f0d6_0702): the
-    // path's line and casing, and the trees and reeds kept off it.
+    // path's line and casing, and the trees and reeds kept off it. And once more when the river's
+    // mouth got the channels its water carves, and the sea's bed mixed into the river's for 150 m up
+    // (`height/drainage.rs`, `height/bed.rs`; it was 0xac10_4c80_39bd_50f4): the depth tint and the
+    // contours round them. And once more when the water shaped the river's bed in rounds, scouring
+    // where it runs at low water and filling to flats where it stands (`height/scour.rs`; it was
+    // 0x193a_7288_8790_fb7f): the depth tint and the contours.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0xac10_4c80_39bd_50f4);
+    assert_eq!(hash_of_texts(&pieces), 0x6424_2d5f_03ad_4373);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
-    // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre.)
-    assert_eq!(whole.len(), 4_295_914);
+    // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;
+    // 4_295_914 before the water carved its channels through the river's mouth, 4_318_280 before it
+    // shaped the river's bed in rounds.)
+    assert_eq!(whole.len(), 4_308_193);
 }
 
 #[test]

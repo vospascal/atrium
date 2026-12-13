@@ -1215,8 +1215,10 @@ mod tests {
                 map.painted(Place::new(8, -1), TileKind::Heath),
                 // It was 2 pieces, with a ceiling of 4, before the sea's bed was 175 m long: the west
                 // coast this heath moves a little is now read out to 175 m, and not 31, by the sea
-                // beside it, and all ten pieces that changed are sea along that coast.
-                12,
+                // beside it, and all ten pieces that changed are sea along that coast. It is 13 since
+                // the water carves its channels through the mouth (`layout/height/drainage.rs`): the
+                // coast it moves is the flats the tide leaves, and their water runs down the channels.
+                16,
             ),
             (
                 "erase row 0, column 10",

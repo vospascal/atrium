@@ -56,6 +56,8 @@ pub enum Slot {
     Scale,
     /// The layers' button and panel (`layers_svg.rs`).
     Layers,
+    /// The day's panel: its clock, the time and the tide (`day_panel_svg.rs`).
+    DayPanel,
 }
 
 /// A picture of a chunk's ground.
@@ -199,6 +201,8 @@ pub struct Frame<'a> {
     pub scale: Option<ScaleBar>,
     /// Where the layers control's picture is, in physical pixels, once it is drawn.
     pub layers: Option<PixelRect>,
+    /// Where the day's panel's picture is, in physical pixels, once it is drawn.
+    pub day_panel: Option<PixelRect>,
     /// The living water, or `None` for the drawing's water.
     pub water: Option<LivingWater>,
     /// The passes over the finished frame, if any is on (`passes.rs`).
@@ -362,6 +366,7 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
     }
     // the controls are drawn over the finished frame, once its passes have run
     if frame.layers.is_some()
+        || frame.day_panel.is_some()
         || frame
             .scale
             .as_ref()
@@ -372,6 +377,12 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
     if let Some(rect) = frame.layers {
         draws.push(Draw::Quad {
             slot: Slot::Layers,
+            rect,
+        });
+    }
+    if let Some(rect) = frame.day_panel {
+        draws.push(Draw::Quad {
+            slot: Slot::DayPanel,
             rect,
         });
     }
@@ -720,6 +731,7 @@ mod tests {
             palette_width: 440.0,
             scale: None,
             layers: None,
+            day_panel: None,
             steps: Steps::ALL_IN_FULL,
             plants: true,
             trees: true,

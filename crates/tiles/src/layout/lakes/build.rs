@@ -45,14 +45,17 @@ pub(crate) struct Lakes {
 }
 
 impl Lakes {
-    /// The lakes among `regions`, with the water that runs through them. `lines` have their flow
-    /// decided already.
+    /// The lakes among `regions`, with the water that runs through them: at high water, ideal (the
+    /// water the map shows), or with `low_water` its surface that many metres below high water at a
+    /// point and held back by the bed (the water that shapes it, `height/scour.rs`). `lines` have
+    /// their flow decided already.
     pub(crate) fn new(
         regions: &[Region],
         lines: &[Line],
         surface: &Surface,
         hexes: &[Hex],
         seed: u64,
+        low_water: Option<&dyn Fn(Point) -> f64>,
     ) -> Lakes {
         let rim = Rim::new(hexes);
         let sea_rings: Vec<&Vec<Point>> = regions
@@ -65,7 +68,14 @@ impl Lakes {
             .enumerate()
             .filter(|(_, region)| bed_of(region).is_some_and(|bed| !bed.sea))
             .filter_map(|(index, region)| {
-                field_of(index, region, lines, &sea_rings, surface, &rim, seed)
+                let around = Around {
+                    lines,
+                    sea_rings: &sea_rings,
+                    surface,
+                    rim: &rim,
+                    seed,
+                };
+                field_of(index, region, &around, low_water)
             })
             .collect();
         Lakes { fields }
@@ -88,18 +98,34 @@ fn bed_of(region: &Region) -> Option<crate::kinds::Bed> {
     }
 }
 
+/// What every lake of a map is solved among: the lines that end in it, the sea's rings, the
+/// surface, the rim of the map and the map's seed.
+struct Around<'a> {
+    lines: &'a [Line],
+    sea_rings: &'a [&'a Vec<Point>],
+    surface: &'a Surface,
+    rim: &'a Rim,
+    seed: u64,
+}
+
 /// The field of the lake that is `region`, `None` when it stands still.
 fn field_of(
     index: usize,
     region: &Region,
-    lines: &[Line],
-    sea_rings: &[&Vec<Point>],
-    surface: &Surface,
-    rim: &Rim,
-    seed: u64,
+    around: &Around,
+    low_water: Option<&dyn Fn(Point) -> f64>,
 ) -> Option<Field> {
+    let Around {
+        lines,
+        sea_rings,
+        surface,
+        rim,
+        seed,
+    } = *around;
     let bed = bed_of(region)?;
-    let basin = Basin::new(region, surface, rim);
+    let basin = Basin::new(region, surface, rim, &|point| {
+        low_water.map_or(0.0, |level| level(point))
+    });
     if basin.cells.is_empty() {
         return None;
     }
@@ -195,7 +221,7 @@ fn field_of(
             }
         })
         .collect();
-    let solved = solve(&cells, SIDE)?;
+    let solved = solve(&cells, SIDE, low_water.is_some())?;
     Some(Field::new(&basin.cells, &solved))
 }
 

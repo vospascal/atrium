@@ -7,22 +7,19 @@
 //! the drawing's, as it was before there was a tide.
 //!
 //! The tide is the principal lunar half-day tide alone (M2, 12.42 hours), whose height is a cosine of the
-//! time since high water. The range is the coast's: the North Sea's tide turns round an amphidromic point
-//! off the Dutch coast, and near Den Helder and Texel, where the sketches are, its range is the smallest
-//! of the Dutch coast. 1.4 m is a rounded figure for there, **not measured here**: Rijkswaterstaat's tables
-//! were not readable when this was written, and a day's forecast for Texel in June had ranges of 1.1 to
-//! 1.3 m. Spring and neap tides (the sun's half-day tide, a fortnight's beat) are left out.
+//! time since high water. The range is the generator's (`atrium_tiles::TIDE_RANGE_METRES`, which says where
+//! its 1.4 m comes from), as the channel a river keeps through its mouth is cut for it. Spring and neap
+//! tides (the sun's half-day tide, a fortnight's beat) are left out.
 
 use std::f64::consts::TAU;
 
 /// The time from one high water to the next, in hours: the period of the moon's half-day tide (M2).
 pub const PERIOD_HOURS: f64 = 12.42;
-/// From high water to low water, in metres: a rounded figure for the coast at Texel (above).
-pub const RANGE_METRES: f64 = 1.4;
+use atrium_tiles::TIDE_RANGE_METRES;
 
 /// How far the sea stands below high water, in metres, `hours` after high water.
 pub fn fall(hours: f64) -> f64 {
-    RANGE_METRES * 0.5 * (1.0 - (TAU * hours / PERIOD_HOURS).cos())
+    TIDE_RANGE_METRES * 0.5 * (1.0 - (TAU * hours / PERIOD_HOURS).cos())
 }
 
 /// The tide an hour later, from high water; past low water it rises again, and after a whole tide it
@@ -50,17 +47,17 @@ mod tests {
     #[test]
     fn the_sea_is_at_high_water_at_hour_0_and_the_range_below_it_half_a_tide_later() {
         assert_eq!(fall(0.0), 0.0);
-        assert!((fall(PERIOD_HOURS / 2.0) - RANGE_METRES).abs() < 1e-12);
-        assert!((fall(PERIOD_HOURS / 4.0) - RANGE_METRES / 2.0).abs() < 1e-12);
+        assert!((fall(PERIOD_HOURS / 2.0) - TIDE_RANGE_METRES).abs() < 1e-12);
+        assert!((fall(PERIOD_HOURS / 4.0) - TIDE_RANGE_METRES / 2.0).abs() < 1e-12);
         assert!(fall(PERIOD_HOURS).abs() < 1e-12);
         // the sea falls fastest at half tide: the rule of twelfths' 1, 2, 3, 3, 2, 1 (in twelfths of the
         // range for each sixth of the fall) is this cosine to within a fiftieth of the range
         let sixth = PERIOD_HOURS / 12.0;
         for (step, twelfths) in [1.0, 3.0, 6.0, 9.0, 11.0, 12.0].into_iter().enumerate() {
-            let by_rule = RANGE_METRES * twelfths / 12.0;
+            let by_rule = TIDE_RANGE_METRES * twelfths / 12.0;
             let here = fall(sixth * (step + 1) as f64);
             assert!(
-                (here - by_rule).abs() < RANGE_METRES / 50.0,
+                (here - by_rule).abs() < TIDE_RANGE_METRES / 50.0,
                 "{step}: {here} {by_rule}"
             );
         }

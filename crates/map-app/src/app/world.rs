@@ -134,6 +134,7 @@ impl World for App {
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
+            day: self.screen.day(),
             frames: self.frame_counter.reading(),
         }
     }
@@ -147,6 +148,12 @@ impl World for App {
             return Err(why);
         }
         if let Some(why) = change.tide.and_then(crate::tide::refusal) {
+            return Err(why);
+        }
+        if let Some(why) = change.advance.and_then(crate::daytime::advance_refusal) {
+            return Err(why);
+        }
+        if let Some(why) = change.day_speed.and_then(crate::daytime::speed_refusal) {
             return Err(why);
         }
         let looks = change
@@ -191,6 +198,16 @@ impl World for App {
         if let Some(tide) = change.tide {
             self.screen.set_tide(tide);
         }
+        if let Some(hours) = change.advance {
+            self.screen.advance_day(hours);
+        }
+        if change.day_playing.is_some() || change.day_speed.is_some() {
+            let day = self.screen.day();
+            self.screen.set_day(crate::daytime::Day {
+                playing: change.day_playing.unwrap_or(day.playing),
+                speed: change.day_speed.unwrap_or(day.speed),
+            });
+        }
         if change.dof.is_some() || change.ao.is_some() {
             let now = self.screen.passes();
             self.screen.set_passes(crate::passes::Passes {
@@ -206,7 +223,7 @@ impl World for App {
     fn pixel_to_ground(&mut self, x: f64, y: f64) -> Option<(f64, f64)> {
         match self.screen.region_at(x, y) {
             Region::Map => self.screen.metres_at(x, y),
-            Region::Palette { .. } | Region::Zoom(_) | Region::Layers(_) => None,
+            Region::Palette { .. } | Region::Zoom(_) | Region::Layers(_) | Region::Day(_) => None,
         }
     }
 

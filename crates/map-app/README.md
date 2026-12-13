@@ -115,8 +115,9 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   the switches the keys and the `world` tool have, not a mode of its own: choosing one sets them (`Layer::change`), and
   the button shows what they read back as (`Layer::of`), so `G` turning the grass off is seen in it too. The same from
   the tool (`world {"layer": "drawing"}`, whose answer says the layer) and with `--picture` (`--layer flow`). `G` turns the grass and its flowers on and off ("Grass and flowers"),
-  `H` lights the map by the sun an hour later, from noon, and shift-`H` gives the drawing's own light back
-  ("Day and night"). `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
+  `H` moves the day's clock to the next whole hour, the sun and the tide together, from noon, and shift-`H`
+  gives the drawing's own light back; `T` runs or stands the clock and shift-`T` steps its speed ("The day's
+  clock", below). `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
@@ -618,8 +619,9 @@ How it is made, in the order the data goes:
   walks every pixel pair of two 360 m windows of the start map's west coast in the `phase` view (0.4 m a pixel; the
   straight coast, and the creek's mouth with the headland) and counts a step of more than a fifth of a cycle (counted
   round the cycle, and leaving out the pixels on a crest's fall, which is resampled and a mix of its sides). On the start
-  map: no step over 0.35 and 24 pixels over 0.2, all in a patch 11 m by 3 m at the creek's mouth, where the creek's cut
-  has a steep rim; a seam is hundreds of pixels. It was **not** run against the old shader to see it fail (the old code
+  map: no step over 0.35 and 78 pixels over 0.2, all round the creek's mouth, where the groove its water runs down the
+  beach in and the pool at its foot (the generator's `height/drainage.rs`) have rims (24 in a patch 11 m by 3 m while the
+  creek's cut was the only one); a seam is hundreds of pixels. It was **not** run against the old shader to see it fail (the old code
   is not built any more), so that it finds a seam of the old kind is argued, not shown. The tables: `waves::tests` (the
   phase table is the integral on the two slopes; the foam lines per wind on the two beaches, with the by-hand figures)
   and `water_field::tests` (the generator's two slopes read back from the layout).
@@ -1984,17 +1986,47 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
   (`smooth_beach_depth`) has none, as the wash of the waves planes it smooth. All by eye.
 - **The crests wander by at most 0.6 of a ripple** (`RIPPLE_WANDER`). At more, the crests turned every
   way within a metre and showed blotches under a low sun.
+- **Wave ripples are drawn on sixteen fixed ways, the two nearest blended** (`ripple_light_turning`), not
+  on the way across the bed's slope itself. A ripple's phase is the point's distance along its way, and the
+  point is hundreds of metres from the world's origin: at 400 m a turn of 0.03 degrees moves a 13 cm crest by
+  a whole ripple, and the slope of the field's 1 m texels turns that much at every texel, so on the start map's
+  tidal flat the crests broke into a checkerboard of the texels (Pascal, 2026-12-13). The bench never showed
+  it: its faked beach is straight and near the origin. Wind ripples need no such thing; the wind's way is the
+  same everywhere.
 
 ### Known gaps
 
 - The sea surface at the shore is still drawn at high-water height; the creeks stop at the old waterline.
-- No spring or neap tides, and no clock that moves the tide and the sun together (Pascal asked for a
-  panel for it).
+- No spring or neap tides.
 - No water is left behind as the tide goes out: no troughs (mui), channels (geul) or inlets (zwin) that
   drain slowly. The generator's beach has none to hold it.
 - The drawing's shoreline stroke still lies at the high-water line across the uncovered bed.
 - The bench's live reload does not rebuild the ground pipeline, so a ripple change needs a restart.
 - The generator's beach is 1:10 over 12 m above high water and was not widened.
+
+## The day's clock (2026-12-13)
+
+One clock moves the sun's hour and the tide together (`daytime.rs`), and a panel at the top of the map
+shows it (`day_panel.rs` where everything is, `day_panel_svg.rs` its picture): a button that runs or
+stands the clock, a slider of the day's hours coloured by whether the sun is up, the time and the tide in
+words, and the speed (a minute, ten minutes or an hour a second). Pascal asked for it: "a way to move
+time and also then tide with an gui".
+
+- **Command first**: `world {"advance": hours}` moves the clock, `{"day_playing": true}` runs it and
+  `{"day_speed": 600}` sets its speed; the keys (`H`, `T`, shift-`T`) and the panel call the same change.
+  A headless world keeps the clock standing: a picture is one moment.
+- **Hour and tide stay two numbers, and the clock moves both by the same hours.** Which tide comes at
+  which hour is chosen once (`V`, `world {"tide"}`) and then follows. A tide is 12.42 hours, so high water
+  comes 50.4 minutes later each day (a test holds it) without that being written anywhere.
+- **The panel is drawn again only when what it shows changes** (`day_panel_svg::Shown`): the hour to five
+  minutes and the tide to a tenth of a metre, so a clock at an hour a second redraws it 12 times a second,
+  not every frame. Measured in the window walking on the beach at an hour a second: 112 to 120 fps.
+
+### Decisions that look wrong and are right
+
+- **The slider is one day, and dragging it back over midnight moves the tide back by most of a day.** The
+  sun and the tide move together whichever way the clock goes; a slider that wrapped would need a date.
+- **From the drawing's own light the clock starts at noon**, the nearest to the drawing's high light.
 
 ## Debug views of the water: what the shader is given (2026-12-10)
 

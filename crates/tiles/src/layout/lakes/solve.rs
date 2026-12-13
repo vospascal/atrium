@@ -74,8 +74,21 @@ fn between(one: f64, other: f64) -> f64 {
     2.0 * one * other / (one + other)
 }
 
-/// Solves the basin of cells of `side` metres. `None` when the water has no outlet or none is put in.
-pub(super) fn solve(cells: &[Cell], side: f64) -> Option<Solved> {
+/// How much faster than the potential's slope the water runs at a face `depth` metres deep: 1 for
+/// ideal water, and with the bed's `friction` the depth to the two thirds (Manning 1891), so that
+/// shallow water is held back and the flow gathers where the water is deep. A constant factor would
+/// not change the speeds, which the volume put in decides, so the depth is taken in metres.
+fn running(depth: f64, friction: bool) -> f64 {
+    if friction {
+        depth.powf(2.0 / 3.0)
+    } else {
+        1.0
+    }
+}
+
+/// Solves the basin of cells of `side` metres, of ideal water or with the bed's `friction`. `None`
+/// when the water has no outlet or none is put in.
+pub(super) fn solve(cells: &[Cell], side: f64, friction: bool) -> Option<Solved> {
     let count = cells.len();
     // What is put in each cell, in cubic metres a second.
     let put_in: Vec<f64> = cells
@@ -106,8 +119,11 @@ pub(super) fn solve(cells: &[Cell], side: f64) -> Option<Solved> {
         .iter()
         .map(|cell| {
             cell.beyond.map(|beyond| match beyond {
-                Beyond::Cell(other) => between(cell.depth, cells[other].depth),
-                Beyond::Outlet => 2.0 * cell.depth,
+                Beyond::Cell(other) => {
+                    let depth = between(cell.depth, cells[other].depth);
+                    depth * running(depth, friction)
+                }
+                Beyond::Outlet => 2.0 * cell.depth * running(cell.depth, friction),
                 Beyond::Bank | Beyond::Inflow(_) => 0.0,
             })
         })
@@ -216,8 +232,13 @@ pub(super) fn solve(cells: &[Cell], side: f64) -> Option<Solved> {
                     -1.0
                 };
                 let leaving = match beyond {
-                    Beyond::Cell(other) => (potential[index] - potential[*other]) / side,
-                    Beyond::Outlet => potential[index] / (side / 2.0),
+                    Beyond::Cell(other) => {
+                        let depth = between(cell.depth, cells[*other].depth);
+                        running(depth, friction) * (potential[index] - potential[*other]) / side
+                    }
+                    Beyond::Outlet => {
+                        running(cell.depth, friction) * potential[index] / (side / 2.0)
+                    }
                     Beyond::Bank => 0.0,
                     // The water comes in: against the way the face looks.
                     Beyond::Inflow(speed) => -speed,
@@ -276,7 +297,7 @@ mod tests {
     #[test]
     fn a_straight_channel_runs_at_the_speed_it_is_fed_at_from_end_to_end_and_not_at_its_banks() {
         let cells = channel(30, 5, 2.0, 0.5);
-        let solved = solve(&cells, 4.0).expect("a channel with an inflow and an outlet");
+        let solved = solve(&cells, 4.0, false).expect("a channel with an inflow and an outlet");
         for (cell, faces) in cells.iter().zip(&solved.faces) {
             // East at every east face, and nothing through the banks.
             assert!((faces[EAST] - 0.5).abs() < 1e-6, "{faces:?}");
@@ -343,7 +364,7 @@ mod tests {
                 cells[index].beyond = [side(1, 0), side(0, 1), side(-1, 0), side(0, -1)];
             }
         }
-        let solved = solve(&cells, 4.0).expect("solved");
+        let solved = solve(&cells, 4.0, false).expect("solved");
         let speed_in = |column: i64| -> f64 {
             // The mean of the east faces' speed over the cross-section at this column.
             let speeds: Vec<f64> = (0..wide as i64)
@@ -362,7 +383,7 @@ mod tests {
     #[test]
     fn what_goes_in_comes_out_whatever_the_shape() {
         let cells = channel(20, 4, 1.5, 0.4);
-        let solved = solve(&cells, 4.0).unwrap();
+        let solved = solve(&cells, 4.0, false).unwrap();
         // The discharge through the west end and the east end: speed times depth times the side.
         let (mut incoming, mut outgoing) = (0.0, 0.0);
         for (cell, faces) in cells.iter().zip(&solved.faces) {
@@ -390,9 +411,9 @@ mod tests {
                 }
             }
         }
-        assert!(solve(&closed, 4.0).is_none());
+        assert!(solve(&closed, 4.0, false).is_none());
         let dry = channel(10, 3, 1.0, 0.0);
-        assert!(solve(&dry, 4.0).is_none());
+        assert!(solve(&dry, 4.0, false).is_none());
     }
 
     #[test]
@@ -418,12 +439,12 @@ mod tests {
                 held: true,
             },
         ];
-        let solved = solve(&cells, 4.0).unwrap();
+        let solved = solve(&cells, 4.0, false).unwrap();
         // 0.5 m3/s through a face 4 m wide and 1 m deep is 0.125 m/s.
         assert!((solved.faces[0][EAST] - 0.125).abs() < 1e-9);
         assert!((solved.faces[1][EAST] - 0.125).abs() < 1e-9);
         // Nothing held and no outlet: it stands still.
         cells[2].held = false;
-        assert!(solve(&cells, 4.0).is_none());
+        assert!(solve(&cells, 4.0, false).is_none());
     }
 }

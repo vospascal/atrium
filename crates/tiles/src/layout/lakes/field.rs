@@ -153,7 +153,7 @@ mod tests {
                 }
             })
             .collect();
-        let solved = solve(&cells, SIDE).expect("a river with an outlet");
+        let solved = solve(&cells, SIDE, false).expect("a river with an outlet");
         let field = Field::new(&grid, &solved);
         (grid, field)
     }

@@ -17,6 +17,7 @@ mod rim;
 mod solve;
 mod stretches;
 
+pub(crate) use basin::film;
 pub(crate) use build::Lakes;
 
 #[cfg(test)]

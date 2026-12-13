@@ -171,3 +171,9 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-13 `willows-lane-close-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
 - 2026-12-13 `beach-at-low-tide-faked@0.png`: the tide at low water: the uncovered bed is wet sand, darker at the water, and the surf has gone out
 - 2026-12-13 `sand-ripples-wet-and-dry-close-faked@0.png`: wave ripples only near the eye and in patches, none on the planed upper beach face
+- 2026-12-13 `lake-meets-sea-tiles@0.png`: a river's mouth keeps a channel to the sea, 15 m wide and 3 m below high water with 1-in-5 sides (tiles height/channel.rs; Pascal: the river stopped dead on the sand at low tide)
+- 2026-12-13 `river-mouth-headland-tiles-8ms@0.png`: a river's mouth keeps a channel to the sea, 15 m wide and 3 m below high water with 1-in-5 sides (tiles height/channel.rs; Pascal: the river stopped dead on the sand at low tide)
+- 2026-12-13 `sandbanks-tiles@0.png`: a river's mouth keeps a channel to the sea, 15 m wide and 3 m below high water with 1-in-5 sides (tiles height/channel.rs; Pascal: the river stopped dead on the sand at low tide)
+- 2026-12-13 `lake-meets-sea-tiles@0.png`: the water shapes the river's bed in rounds (tiles height/scour.rs): this lake has no river through it, so the bed is the one made, without the hole the earlier routing dug at the border
+- 2026-12-13 `sandbanks-tiles@0.png`: the water shapes the river's bed in rounds (tiles height/scour.rs): the river keeps a channel between the banks at low water, the flats beside it shallower
+- 2026-12-13 `river-mouth-headland-tiles-8ms@0.png`: the water shapes the river's bed in rounds (tiles height/scour.rs) and the sea-side channel is sized from what the river brings at low water (height/drainage.rs)

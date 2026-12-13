@@ -188,6 +188,7 @@ impl Headless {
         if let Some(renderer) = self.renderer.as_mut() {
             scale_bar_svg::keep_current(&mut self.screen, renderer)?;
             crate::layers_svg::keep_current(&mut self.screen, renderer)?;
+            crate::day_panel_svg::keep_current(&mut self.screen, renderer)?;
         }
         self.screen.set_seconds(self.clock.seconds(0.0) as f32);
         let flat_hexes = self.session.flat_hexes();
@@ -301,6 +302,7 @@ impl World for Headless {
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
+            day: self.screen.day(),
             frames: None,
         }
     }
@@ -314,6 +316,12 @@ impl World for Headless {
             return Err(why);
         }
         if let Some(why) = change.tide.and_then(crate::tide::refusal) {
+            return Err(why);
+        }
+        if let Some(why) = change.advance.and_then(crate::daytime::advance_refusal) {
+            return Err(why);
+        }
+        if let Some(why) = change.day_speed.and_then(crate::daytime::speed_refusal) {
             return Err(why);
         }
         let looks = change
@@ -356,6 +364,16 @@ impl World for Headless {
         }
         if let Some(tide) = change.tide {
             self.screen.set_tide(tide);
+        }
+        if let Some(hours) = change.advance {
+            self.screen.advance_day(hours);
+        }
+        if change.day_playing.is_some() || change.day_speed.is_some() {
+            let day = self.screen.day();
+            self.screen.set_day(crate::daytime::Day {
+                playing: change.day_playing.unwrap_or(day.playing),
+                speed: change.day_speed.unwrap_or(day.speed),
+            });
         }
         if change.dof.is_some() || change.ao.is_some() {
             let now = self.screen.passes();
@@ -891,10 +909,11 @@ mod tests {
             }
             const MOST_CYCLES_A_PIXEL: f64 = 0.2;
             // a seam is a line of them (a chunk's edge across a window is hundreds of pixels). What is measured on the start
-            // map is 24 pixels of 0.2 to 0.31 in a patch 11 m by 3 m at the mouth of the creek (172 to 183 east, 322 south),
-            // where the creek's cut in the beach has a steep rim whose depth the rows follow: no seam, and left to be
-            // seen with the phase view
-            const MOST_PIXELS_OVER: usize = 40;
+            // map is 78 pixels of 0.2 to 0.33 round the mouth of the creek (165 to 185 east, 315 to 325 south), where the
+            // groove its water runs down the beach in and the pool at its foot (`atrium_tiles`'s `height/drainage.rs`) have
+            // rims whose depth the rows follow: no seam, and left to be seen with the phase view (it was 24 in a patch
+            // 11 m by 3 m when the creek's cut was the only one)
+            const MOST_PIXELS_OVER: usize = 90;
             const NO_STEP_OVER: f64 = 0.35;
             let mut world = world();
             let mut walked = 0usize;

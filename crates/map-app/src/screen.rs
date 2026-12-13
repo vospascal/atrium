@@ -101,6 +101,8 @@ pub enum Region {
     Zoom(Step),
     /// The layers control in the bottom left corner of the map (`layers.rs`).
     Layers(layers::Hit),
+    /// The day's panel beside it (`day_panel.rs`).
+    Day(crate::day_panel::Hit),
     Map,
 }
 
@@ -143,6 +145,9 @@ pub struct Screen {
     /// The layers control's picture that is in the renderer: open or not, the layer it shows, at which
     /// scale of the screen, and its size in physical pixels.
     layers_picture: Option<(bool, Layer, f64, (f64, f64))>,
+    /// The day's panel's picture that is in the renderer: what it shows, at which scale, and its size in
+    /// physical pixels.
+    day_panel_picture: Option<(crate::day_panel_svg::Shown, f64, (f64, f64))>,
     /// The chunks that have water, each with the ground its moving water is on, if it has any.
     waters: BTreeMap<Piece, Option<MetreRect>>,
     /// Where the sea's waves get to under the wind, from the chunks that have arrived (`shelter.rs`).
@@ -157,6 +162,8 @@ pub struct Screen {
     hour: Option<f64>,
     /// The tide in hours after high water: 0, high water, is the drawing's sea.
     tide: f64,
+    /// The day's clock, which moves `hour` and `tide` together (`daytime.rs`).
+    day: crate::daytime::Day,
     /// The living water's time, in seconds.
     seconds: f32,
     /// The wind of the world, which the water is made from.
@@ -196,6 +203,7 @@ impl Screen {
             scale_picture: None,
             layers_open: false,
             layers_picture: None,
+            day_panel_picture: None,
             waters: BTreeMap::new(),
             sheltered: Sheltered::default(),
             living: true,
@@ -203,6 +211,7 @@ impl Screen {
             trees: true,
             hour: None,
             tide: 0.0,
+            day: crate::daytime::Day::default(),
             seconds: 0.0,
             wind: Wind::default(),
             debug: DebugView::Off,
@@ -310,6 +319,22 @@ impl Screen {
 
     pub fn tide(&self) -> f64 {
         self.tide
+    }
+
+    /// Whether the day's clock runs and how fast (`daytime.rs`).
+    pub fn day(&self) -> crate::daytime::Day {
+        self.day
+    }
+
+    pub fn set_day(&mut self, day: crate::daytime::Day) {
+        self.day = day;
+    }
+
+    /// The day's clock `hours` on: the sun's hour and the tide together (`daytime::advanced`).
+    pub fn advance_day(&mut self, hours: f64) {
+        let (hour, tide) = crate::daytime::advanced(self.hour, self.tide, hours);
+        self.hour = Some(hour);
+        self.tide = tide;
     }
 
     pub fn set_hour(&mut self, hour: Option<f64>) {
@@ -430,6 +455,12 @@ impl Screen {
         if let Some(hit) = layer {
             return Region::Layers(hit);
         }
+        let day = self.day_panel_corner().and_then(|(left, top)| {
+            crate::day_panel::hit(x / self.scale_factor - left, y / self.scale_factor - top)
+        });
+        if let Some(hit) = day {
+            return Region::Day(hit);
+        }
         let step = self.scale_corner().and_then(|(left, top)| {
             scale_bar::step_at(x / self.scale_factor - left, y / self.scale_factor - top)
         });
@@ -444,6 +475,58 @@ impl Screen {
                 self.window_height / self.scale_factor,
                 self.layers_open,
             )
+        })
+    }
+
+    /// Where the day's panel's picture is, in logical pixels, if the controls are shown.
+    fn day_panel_corner(&self) -> Option<(f64, f64)> {
+        self.controls_shown.then(|| {
+            crate::day_panel::corner(
+                self.palette_width() / self.scale_factor,
+                (self.window_width - self.palette_width()) / self.scale_factor,
+            )
+        })
+    }
+
+    /// The hour under a point of the window on the day's panel's slider, wherever the point is up or
+    /// down: a drag of the slider keeps it as the pointer strays off the track.
+    pub fn day_slider_hour(&self, x: f64) -> Option<f64> {
+        let (left, _) = self.day_panel_corner()?;
+        Some(crate::day_panel::hour_at(x / self.scale_factor - left))
+    }
+
+    /// What the day's panel's picture is to show and at which scale, if the one in the renderer is not
+    /// that (`day_panel_svg::keep_current`).
+    pub fn day_panel_wanted(&self) -> Option<(crate::day_panel_svg::Shown, f64)> {
+        self.day_panel_corner()?;
+        let shown = crate::day_panel_svg::Shown::of(self.hour, self.tide, self.day);
+        let held = self
+            .day_panel_picture
+            .as_ref()
+            .is_some_and(|(held, scale, _)| *held == shown && *scale == self.scale_factor);
+        (!held).then_some((shown, self.scale_factor))
+    }
+
+    /// The day's panel's picture of `shown` at `scale_factor`, of this many pixels, is in the renderer.
+    pub fn day_panel_drawn(
+        &mut self,
+        shown: crate::day_panel_svg::Shown,
+        scale_factor: f64,
+        width: u32,
+        height: u32,
+    ) {
+        self.day_panel_picture = Some((shown, scale_factor, (f64::from(width), f64::from(height))));
+    }
+
+    /// Where the day's panel's picture is drawn, in physical pixels, once it is drawn.
+    fn day_panel_drawing(&self) -> Option<PixelRect> {
+        let (left, top) = self.day_panel_corner()?;
+        let (_, _, (width, height)) = self.day_panel_picture.as_ref()?;
+        Some(PixelRect {
+            left: (left * self.scale_factor).round(),
+            top: (top * self.scale_factor).round(),
+            width: *width,
+            height: *height,
         })
     }
 
@@ -1205,6 +1288,7 @@ impl Screen {
             palette_width: self.palette_width(),
             scale: self.scale_drawing(),
             layers: self.layers_drawing(),
+            day_panel: self.day_panel_drawing(),
             steps: self.steps,
             plants: self.plants,
             trees: self.trees,

@@ -22,6 +22,8 @@
 @group(2) @binding(1) var water_data: texture_2d<f32>;
 @group(2) @binding(2) var water_cover_sampler: sampler;
 @group(2) @binding(3) var water_data_sampler: sampler;
+// how much of the tide's fall reaches each metre of the field, from 0 to 1
+@group(2) @binding(4) var water_tide: texture_2d<f32>;
 
 // What the wind makes of the water, in the order `water_shader::world` writes it.
 struct WaterWorld {
@@ -253,6 +255,11 @@ fn mark_velocity(flow: vec2<f32>, wave: vec2<f32>, wind_current: vec2<f32>) -> v
 
 fn field_at(uv: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(water_data, water_data_sampler, uv, 0.0);
+}
+
+// How much of the tide's fall reaches the water here, from 0 to 1.
+fn tide_at(uv: vec2<f32>) -> f32 {
+    return textureSampleLevel(water_tide, water_data_sampler, uv, 0.0).x;
 }
 
 // How much of the water here is the sea, from 0 to 1.
@@ -508,15 +515,16 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let field = field_at(uv_data);
     // how much of this water is the sea: a river is none and the sea all, and a mouth is between
     let sea_share = saturate(field.w - 1.0);
-    // the field's depth is at high water; the tide takes the sea down from it (`tide.rs`), and a river not.
-    // On the field's last metre of sea its wetness is blended with the land's and passes through a river's
-    // (1), so the sea's share for the tide is the most of it within a metre: else that metre stays water.
+    // the field's depth is at high water; the tide takes the water down from it (`tide.rs`) by its share
+    // of the tide's fall: all of it in the sea, in a river up from its mouth less the farther up (the
+    // generator's `Water::tide`). On the field's last metre the tide's share is blended with the land's
+    // (none), so it is the most of it within a metre: else that metre stays water.
     let texel = 1.0 / f32(DATA_ACROSS);
-    let sea_near = max(
-        max(sea_share, max(share_at(uv_data + vec2<f32>(texel, 0.0)), share_at(uv_data - vec2<f32>(texel, 0.0)))),
-        max(share_at(uv_data + vec2<f32>(0.0, texel)), share_at(uv_data - vec2<f32>(0.0, texel))),
+    let tide_near = max(
+        max(tide_at(uv_data), max(tide_at(uv_data + vec2<f32>(texel, 0.0)), tide_at(uv_data - vec2<f32>(texel, 0.0)))),
+        max(tide_at(uv_data + vec2<f32>(0.0, texel)), tide_at(uv_data - vec2<f32>(0.0, texel))),
     );
-    let fall = view.water.z * sea_near;
+    let fall = view.water.z * tide_near;
     let raw_depth = field.x - fall;
     let depth = max(raw_depth, look_depth_floor());
     let flow = field.yz;
@@ -605,7 +613,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         let across = select(toward, normalize(slope), length(slope) > 0.0005);
         let amount = smoothstep(look_smooth_beach_depth(), 2.0 * look_smooth_beach_depth(), field.x)
             * ripple_patch(point, 53u);
-        let shade = ripple_light(point, across, WAVE_RIPPLE_LENGTH, WAVE_RIPPLE_HEIGHT, 0.5, amount, 51u, footprint);
+        let shade = ripple_light_turning(point, across, WAVE_RIPPLE_LENGTH, WAVE_RIPPLE_HEIGHT, 0.5, amount, 51u, footprint);
         colour = mix(colour, wet_sand(-raw_depth) * shade, uncovered);
     }
     // how much of it to draw whole: the uncovered bed up to the high-water line, where the field's depth
@@ -632,6 +640,32 @@ fn ripple_patch(point: vec2<f32>, salt: u32) -> f32 {
 // How far a ripple's crest strays from straight, in ripples: by eye. At more than about half of one the
 // crests turn every way over a metre and a low sun shows blotches, not ripples.
 const RIPPLE_WANDER: f32 = 0.6;
+
+// Ripples whose way `across` turns from place to place (the waves', across the bed's slope): drawn on the two
+// nearest of RIPPLE_WAYS fixed ways and blended. A ripple's phase is the point's distance along `across` in
+// ripples, and the point is hundreds of metres from the world's origin, so a turn of `across` by a few
+// hundredths of a degree, which the slope of the field's 1 m texels makes at every texel, moved the crests by a
+// whole ripple: they broke up into a checkerboard of the texels (Pascal, 2026-12-13: "these sand wrinkles are not
+// nice"). On a fixed way the phase does not move; only the blend does, and it is smooth.
+const RIPPLE_WAYS: f32 = 16.0;
+
+fn ripple_light_turning(point: vec2<f32>, across: vec2<f32>, length: f32, height: f32, stoss: f32, amount: f32, salt: u32, footprint: f32) -> f32 {
+    let way = atan2(across.y, across.x) / TAU * RIPPLE_WAYS;
+    let first = floor(way);
+    // mostly one way, blended over the middle half between two (by eye: a wide blend reads as crossed ripples)
+    let second_share = smoothstep(0.25, 0.75, way - first);
+    var shade = 1.0;
+    if (second_share < 1.0) {
+        let angle = first / RIPPLE_WAYS * TAU;
+        shade = ripple_light(point, vec2<f32>(cos(angle), sin(angle)), length, height, stoss, amount, salt, footprint);
+    }
+    if (second_share > 0.0) {
+        let angle = (first + 1.0) / RIPPLE_WAYS * TAU;
+        let second = ripple_light(point, vec2<f32>(cos(angle), sin(angle)), length, height, stoss, amount, salt, footprint);
+        shade = mix(shade, second, second_share);
+    }
+    return shade;
+}
 
 fn ripple_light(point: vec2<f32>, across: vec2<f32>, length: f32, height: f32, stoss: f32, amount: f32, salt: u32, footprint: f32) -> f32 {
     // the detail's size is a share of a ripple (`ripple_detail`): a ripple is drawn only where it is many

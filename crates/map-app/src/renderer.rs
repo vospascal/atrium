@@ -37,7 +37,13 @@ pub const PICTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// a nearer point is the greater (see `shader.wgsl`).
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-const SLOTS: [Slot; 4] = [Slot::SinglePiece, Slot::Palette, Slot::Scale, Slot::Layers];
+const SLOTS: [Slot; 5] = [
+    Slot::SinglePiece,
+    Slot::Palette,
+    Slot::Scale,
+    Slot::Layers,
+    Slot::DayPanel,
+];
 
 /// A vertex in window pixels, as the CPU has made its clip position.
 #[repr(C)]
@@ -157,6 +163,9 @@ struct GpuCover {
 struct GpuWater {
     field: wgpu::TextureView,
     _field_texture: wgpu::Texture,
+    /// How much of the tide's fall reaches each texel of the field.
+    tide: wgpu::TextureView,
+    _tide_texture: wgpu::Texture,
     base: GpuCover,
     detail: Option<GpuCover>,
 }
@@ -698,6 +707,16 @@ impl Renderer {
                     binding: 3,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -1383,45 +1402,26 @@ impl Renderer {
             self.waters.remove(&key);
             return;
         };
-        let across = WaterField::ACROSS as u32;
-        let size = wgpu::Extent3d {
-            width: across,
-            height: across,
-            depth_or_array_layers: 1,
-        };
-        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("water field"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        self.gpu.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
+        let (texture, view) = self.field_texture(
+            "water field",
+            wgpu::TextureFormat::Rgba16Float,
+            8,
             field.bytes(),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(across * 8),
-                rows_per_image: Some(across),
-            },
-            size,
         );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let base = self.cover(&view, cover);
+        let (tide_texture, tide) = self.field_texture(
+            "water tide",
+            wgpu::TextureFormat::R16Float,
+            2,
+            field.tide_bytes(),
+        );
+        let base = self.cover(&view, &tide, cover);
         self.waters.insert(
             key,
             GpuWater {
                 field: view,
                 _field_texture: texture,
+                tide,
+                _tide_texture: tide_texture,
                 base,
                 detail: None,
             },
@@ -1434,14 +1434,63 @@ impl Renderer {
         let Some(water) = self.waters.get(&key) else {
             return;
         };
-        let detail = self.cover(&water.field, cover);
+        let detail = self.cover(&water.field, &water.tide, cover);
         if let Some(water) = self.waters.get_mut(&key) {
             water.detail = Some(detail);
         }
     }
 
-    /// The picture of where water is painted, held together with a chunk's field.
-    fn cover(&self, field: &wgpu::TextureView, levels: &[Image]) -> GpuCover {
+    /// A texture of `WaterField::ACROSS` squared texels of `format`, `texel_bytes` each, from `bytes`.
+    fn field_texture(
+        &self,
+        label: &str,
+        format: wgpu::TextureFormat,
+        texel_bytes: u32,
+        bytes: &[u8],
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        let across = WaterField::ACROSS as u32;
+        let size = wgpu::Extent3d {
+            width: across,
+            height: across,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        self.gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(across * texel_bytes),
+                rows_per_image: Some(across),
+            },
+            size,
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        (texture, view)
+    }
+
+    /// The picture of where water is painted, held together with a chunk's field and tide.
+    fn cover(
+        &self,
+        field: &wgpu::TextureView,
+        tide: &wgpu::TextureView,
+        levels: &[Image],
+    ) -> GpuCover {
         let texture = self.upload_levels(levels, "water picture");
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = self
@@ -1467,6 +1516,10 @@ impl Renderer {
                         binding: 3,
                         resource: wgpu::BindingResource::Sampler(&self.field_sampler),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(tide),
+                    },
                 ],
             });
         GpuCover {
@@ -1479,7 +1532,8 @@ impl Renderer {
     /// The memory the chunks' water takes of the GPU's, in bytes: the chunks' own pictures and
     /// fields, and the sharper pictures of the detail.
     pub fn water_bytes(&self) -> (u64, u64) {
-        let field = (WaterField::ACROSS * WaterField::ACROSS * 8) as u64;
+        // the field's four half floats and the tide's one, a texel
+        let field = (WaterField::ACROSS * WaterField::ACROSS * (8 + 2)) as u64;
         (
             self.waters
                 .values()

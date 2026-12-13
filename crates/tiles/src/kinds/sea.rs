@@ -2,6 +2,13 @@
 
 use super::definition::{Bed, KindRules, Pattern, Role};
 
+/// From high water to low water, in metres. The sea's level in a layout is high water; the tide only
+/// falls from it. The North Sea's tide turns round an amphidromic point off the Dutch coast, and near
+/// Den Helder and Texel, where the sketches are, its range is the smallest of the Dutch coast: 1.4 m is
+/// a rounded figure for there, **not measured** (Rijkswaterstaat's tables were not readable when this
+/// was written; a day's forecast for Texel in June had ranges of 1.1 to 1.3 m).
+pub const TIDE_RANGE_METRES: f64 = 1.4;
+
 pub(super) const RULES: KindRules = KindRules {
     name: "sea",
     code: "se",

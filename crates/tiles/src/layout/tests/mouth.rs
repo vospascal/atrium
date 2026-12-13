@@ -140,12 +140,14 @@ fn along_the_middle_of_a_mouth_the_depth_runs_on_from_the_river_to_the_sea_and_n
                 here >= floor_here - 0.05,
                 "seed {seed}: {here} at {offset} m, the beds are {floor_here} there"
             );
-            // No step either way: a metre on, the depth has moved by less than the beds' steepest
-            // slope allows (the sea is the shallower bed here, so it rises towards the river).
-            // Not within 8 m of a sandbank's shore, where the bed falls away at its own slope.
+            // No step either way: a metre on, the depth has moved by less than the steepest side
+            // the water shapes in the bed, which the line may cross where a channel bends: about 1
+            // in 4 at the worst of the start maps (seed 6, 0.23), and 1 in 3 allowed, gentler than
+            // sand stands under water (about 30 degrees, a slope of 0.58; `height/scour.rs`). Not
+            // within 8 m of a sandbank's shore, where the bed falls away at its own slope.
             if let Some(last) = previous.filter(|_| near >= 8.0) {
                 assert!(
-                    (here - last).abs() < 0.1,
+                    (here - last).abs() < 0.34,
                     "seed {seed}: {last} then {here} at {offset} m"
                 );
             }
@@ -159,18 +161,27 @@ fn along_the_middle_of_a_mouth_the_depth_runs_on_from_the_river_to_the_sea_and_n
             depth(layout, centre - into * 5.0),
             depth(layout, centre + into * 5.0),
         );
+        // It may be deeper: the river's water scours deepest where it is narrowest, which may be the
+        // border (seed 11: 4.23 m there against 3.72 inside and 3.49 out, `height/scour.rs`).
         assert!(
-            on_the_border >= lake_side.min(sea_side) - 0.03
-                && on_the_border <= lake_side.max(sea_side) + 0.03,
+            on_the_border >= lake_side.min(sea_side) - 0.03,
             "seed {seed}: {sea_side} {on_the_border} {lake_side}"
         );
-        // Half of each bed on the border, each read at the distance to land there.
+        // Half of each bed on the border, each read at the distance to land there, or deeper in the
+        // channel the water shaped (`height/scour.rs`, `height/drainage.rs`).
         let from_land = land_distance(layout, centre);
         let half = 0.5 * (lake.depth_at(from_land) + sea.depth_at(from_land));
-        assert!(
-            (on_the_border - half).abs() < 0.02,
-            "seed {seed}: {on_the_border} is not {half}"
-        );
+        if layout.surface.in_a_channel(centre) {
+            assert!(
+                on_the_border >= half - 0.02,
+                "seed {seed}: {on_the_border} under {half}"
+            );
+        } else {
+            assert!(
+                (on_the_border - half).abs() < 0.02,
+                "seed {seed}: {on_the_border} is not {half}"
+            );
+        }
     }
     assert!(seeds as u64 == START_SEEDS, "{seeds} seeds");
 }
@@ -224,9 +235,12 @@ fn the_depth_has_no_step_across_the_border_of_a_mouth() {
             for step in 0..4 {
                 let point = pair[0] + along * (f64::from(step) / 4.0);
                 let (one, other) = (depth(layout, point + normal), depth(layout, point - normal));
-                // 0.2 m at a slope of 0.2 at most is 0.04.
+                // Across the border the river's channel comes out into the sea's, and its side is
+                // the steepest the water shapes: the worst of the start maps is 0.091 over the
+                // 0.2 m (seed 12), a slope of 0.46, still gentler than sand stands under water
+                // (about 30 degrees, 0.58, which is 0.115 here; `height/scour.rs`).
                 assert!(
-                    (one - other).abs() < 0.05,
+                    (one - other).abs() < 0.115,
                     "seed {seed}: {one} against {other} at {point:?}"
                 );
                 checked += 1;
@@ -545,17 +559,23 @@ fn across_the_mouth_of_the_canal_the_water_in_front_of_it_is_as_deep_as_the_cana
             depth(layout, *point)
         );
     }
-    // 10 m either side of the mouth along the bank, a little out into the water: the bed it was. On
-    // the side where the bank runs straight on (south-east here) it is shallow; on the other the
-    // shore bends away from the mouth and the lake is at its deepest 2 m out, as it was.
+    // 10 m either side of the mouth along the bank, a little out into the water: no deeper than the bed
+    // it was, so the canal's depth does not spread along the bank. (It was exactly that bed until the
+    // river's mouth mixed the sea's gentler bed into the river's for 150 m up, `height/bed.rs`, which
+    // reaches the canal: 0.062 m there now, against 0.071.) Or no deeper than the water scoured it: the tide
+    // reaches the canal, and the channel the river keeps at low water runs past its mouth on the
+    // north-west side, 1.69 m deep 2 m out (`height/scour.rs`). On the side where the bank runs straight on
+    // (south-east here) it is shallow; on the other the shore bends away from the mouth and the lake is
+    // deep 2 m out.
     let along_bank = Point::new(-join.direction.y, join.direction.x);
     for side in [-10.0, 10.0] {
         for out in [1.0, 2.0, 4.0] {
             let point = join.door + along_bank * side + join.direction * out;
             assert!(is_lake_water(layout, point), "{point:?}");
             let (now, before) = (depth(layout, point), lake_bed_before(layout, point));
+            let scoured = layout.surface.scoured(point);
             assert!(
-                (now - before).abs() < 1e-6,
+                now <= before + scoured + 1e-6,
                 "{side} m, {out} out: {now} against {before}"
             );
         }

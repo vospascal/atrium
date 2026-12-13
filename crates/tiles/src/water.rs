@@ -60,6 +60,8 @@ pub struct Water {
     outside: Vec<bool>,
     /// East and north, in metres per second.
     flows: Vec<[f32; 2]>,
+    /// How much of the tide's fall reaches each sample, from 0 to 1.
+    tides: Vec<f32>,
 }
 
 impl Water {
@@ -102,6 +104,14 @@ impl Water {
         })
     }
 
+    /// How much of the tide's fall reaches a sample, from 0 to 1: all of it in the sea, in a river up
+    /// from its mouth less the farther up, to none 250 m up; none in any other water, on land and
+    /// beyond the last column or row. The water is drawn at high water: at low water the sea and the
+    /// river's mouth stand the tide's range times this lower.
+    pub fn tide(&self, column: usize, row: usize) -> f32 {
+        Self::index(column, row).map_or(0.0, |index| self.tides[index])
+    }
+
     /// Which water is at a sample, or `None` where there is none: on land,
     /// outside the map and beyond the last column or row.
     pub fn kind(&self, column: usize, row: usize) -> Option<WaterKind> {
@@ -128,6 +138,7 @@ impl Water {
             + std::mem::size_of_val(self.kinds.as_slice())
             + std::mem::size_of_val(self.outside.as_slice())
             + std::mem::size_of_val(self.flows.as_slice())
+            + std::mem::size_of_val(self.tides.as_slice())
     }
 
     /// The water over `piece`, with `svg` as its drawing and `over_svg` as what is drawn over it,
@@ -143,6 +154,7 @@ impl Water {
             kinds: vec![None; count],
             outside: vec![false; count],
             flows: vec![[0.0; 2]; count],
+            tides: vec![0.0; count],
         };
         // Water is where the bed is under the surface, at 0. The samples outside the map are
         // not water; asking is_inside first keeps the means given to those just past the rim out.
@@ -176,6 +188,12 @@ impl Water {
             water.depths[index] = depth as f32;
             water.kinds[index] = Some(kind);
             water.flows[index] = [flow[0] as f32, flow[1] as f32];
+            water.tides[index] = match kind {
+                WaterKind::Sea | WaterKind::Lake => {
+                    layout.surface.tide_share(point, kind == WaterKind::Sea) as f32
+                }
+                _ => 0.0,
+            };
         }
         water
     }
@@ -196,9 +214,12 @@ impl Water {
         let hash = self.kinds.iter().fold(hash, |hash, kind| {
             mix(hash, kind.map_or(0, |kind| kind as u64 + 1))
         });
-        self.flows.iter().flatten().fold(hash, |hash, component| {
+        let hash = self.flows.iter().flatten().fold(hash, |hash, component| {
             mix(hash, u64::from(component.to_bits()))
-        })
+        });
+        self.tides
+            .iter()
+            .fold(hash, |hash, tide| mix(hash, u64::from(tide.to_bits())))
     }
 }
 

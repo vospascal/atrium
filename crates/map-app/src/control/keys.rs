@@ -82,15 +82,57 @@ pub fn step_tide(world: &mut dyn World, back_to_high: bool) -> Result<f64, Strin
     Ok(tide)
 }
 
-/// `H`: the light of the sun an hour later, from noon when the light was the drawing's own; with
-/// shift, the drawing's own light again. Returns the hour now, if the light is the sun's.
+/// `H`: the day's clock on to the next whole hour, the sun and the tide together (`daytime.rs`), from
+/// noon when the light was the drawing's own; with shift, the drawing's own light again. Returns the
+/// hour now, if the light is the sun's.
 pub fn step_hour(world: &mut dyn World, back_to_drawn: bool) -> Result<Option<f64>, String> {
-    let hour = crate::sun::hour_after(world.state().hour, back_to_drawn);
+    let change = if back_to_drawn {
+        StateChange {
+            hour: Some(None),
+            ..StateChange::default()
+        }
+    } else {
+        let hours = world
+            .state()
+            .hour
+            .map_or(0.0, |hour| hour.floor() + 1.0 - hour);
+        StateChange {
+            advance: Some(hours),
+            ..StateChange::default()
+        }
+    };
+    world.change_state(&change)?;
+    Ok(world.state().hour)
+}
+
+/// The day's panel's slider: the day's clock moved to `hour` of the day, the tide with it by the same
+/// hours (from noon when the light was the drawing's own).
+pub fn set_day_hour(world: &mut dyn World, hour: f64) -> Result<(), String> {
+    let from = world.state().hour.unwrap_or(crate::daytime::FROM_DRAWN);
     world.change_state(&StateChange {
-        hour: Some(hour),
+        advance: Some(hour - from),
         ..StateChange::default()
-    })?;
-    Ok(hour)
+    })
+}
+
+/// `T`: the day's clock runs or stands; with shift, its next speed. Returns the clock now.
+pub fn toggle_day(world: &mut dyn World, next_speed: bool) -> Result<crate::daytime::Day, String> {
+    let day = world.state().day;
+    let change = if next_speed {
+        StateChange {
+            day_speed: Some(day.next_speed()),
+            ..StateChange::default()
+        }
+    } else {
+        StateChange {
+            day_playing: Some(!day.playing),
+            // from the drawing's own light the clock starts at noon
+            advance: Some(0.0),
+            ..StateChange::default()
+        }
+    };
+    world.change_state(&change)?;
+    Ok(world.state().day)
 }
 
 /// A layer chosen in the layers' panel (`layers.rs`): its switches, as the `world` tool sets them.

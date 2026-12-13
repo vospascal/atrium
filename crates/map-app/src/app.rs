@@ -110,11 +110,13 @@ pub fn run(
         window: None,
         pointer: (0.0, 0.0),
         person_dragged: false,
+        day_dragged: false,
         gesture: None,
         modifiers: ModifiersState::empty(),
         palette_requested: None,
         shown_title: String::new(),
         frame_counter: FrameCounter::default(),
+        day_ticked: 0.0,
         needs_redraw: false,
         failure: None,
         seen_revision: 0,
@@ -165,6 +167,8 @@ struct App {
     pointer: (f64, f64),
     /// The person's button was pressed and has not been let go: let go on the map, they stand there.
     person_dragged: bool,
+    /// Whether the day's slider is held and follows the pointer.
+    day_dragged: bool,
     /// The press on the map that is going on, if one is.
     gesture: Option<Gesture>,
     modifiers: ModifiersState,
@@ -173,6 +177,8 @@ struct App {
     shown_title: String,
     /// How fast the window draws, said in its title (`frame_rate.rs`).
     frame_counter: FrameCounter,
+    /// The window's time the day's clock last moved at.
+    day_ticked: f64,
     needs_redraw: bool,
     failure: Option<String>,
     seen_revision: u64,
@@ -278,6 +284,7 @@ impl ApplicationHandler<Event> for App {
             {
                 self.screen.placing_cancelled();
                 self.person_dragged = false;
+                self.day_dragged = false;
                 self.session.path_cancel();
                 self.after_change();
             }
@@ -320,8 +327,8 @@ impl ApplicationHandler<Event> for App {
                             println!("ambient occlusion {}", if on { "on" } else { "off" });
                         }
                     }
-                    // `G`: the grass and its flowers on and off; `H`: an hour later in the day, with
-                    // shift the drawing's own light again
+                    // `G`: the grass and its flowers on and off; `H`: the day's clock an hour on, the sun
+                    // and the tide together, with shift the drawing's own light again
                     if !command && !event.repeat && character.eq_ignore_ascii_case("g") {
                         if let Ok(on) = keys::toggle_plants(self) {
                             println!("grass and flowers: {}", if on { "on" } else { "off" });
@@ -331,9 +338,24 @@ impl ApplicationHandler<Event> for App {
                         let shift = self.modifiers.shift_key();
                         if let Ok(hour) = keys::step_hour(self, shift) {
                             match hour {
-                                Some(hour) => println!("the light of {hour}:00, by the sun"),
+                                Some(hour) => println!(
+                                    "the light of {}, by the sun; {}",
+                                    crate::daytime::clock_words(hour),
+                                    crate::daytime::tide_words(self.screen.tide())
+                                ),
                                 None => println!("the drawing's own light"),
                             }
+                        }
+                    }
+                    // `T`: the day's clock runs or stands, with shift its next speed
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("t") {
+                        let shift = self.modifiers.shift_key();
+                        if let Ok(day) = keys::toggle_day(self, shift) {
+                            println!(
+                                "the day's clock {} at {}",
+                                if day.playing { "runs" } else { "stands" },
+                                crate::daytime::speed_name(day.speed)
+                            );
                         }
                     }
                     // `V`: the tide an hour later, with shift high water again
@@ -580,6 +602,12 @@ impl App {
         // the spot under the pointer follows it, and the circle of a person being placed
         self.needs_redraw = true;
         self.screen.placing_pointer(position.x, position.y);
+        if self.day_dragged {
+            if let Some(hour) = self.screen.day_slider_hour(position.x) {
+                let _ = keys::set_day_hour(self, hour);
+            }
+            return;
+        }
         let slop = self.screen.click_slop();
         let position = (position.x, position.y);
         let kind = self
@@ -664,6 +692,19 @@ impl App {
                     self.person_dragged = step == crate::scale_bar::Step::Walk;
                 }
             }
+            Region::Day(hit) => {
+                if button == gesture::Button::Left {
+                    let _ = match hit {
+                        crate::day_panel::Hit::Play => keys::toggle_day(self, false).map(|_| ()),
+                        crate::day_panel::Hit::Speed => keys::toggle_day(self, true).map(|_| ()),
+                        crate::day_panel::Hit::Slider(hour) => {
+                            self.day_dragged = true;
+                            keys::set_day_hour(self, hour)
+                        }
+                    };
+                    self.after_change();
+                }
+            }
             Region::Layers(hit) => {
                 if button == gesture::Button::Left {
                     match hit {
@@ -706,6 +747,10 @@ impl App {
     }
 
     fn released(&mut self, button: gesture::Button) {
+        // the day's slider is let go of wherever the pointer is
+        if std::mem::take(&mut self.day_dragged) {
+            return;
+        }
         // the person dragged off their button is dropped where they are let go, if that is the map
         if std::mem::take(&mut self.person_dragged) && button == gesture::Button::Left {
             let (x, y) = self.pointer;
@@ -822,8 +867,14 @@ impl App {
 
     /// What the frame shows now: the page, the spot under the pointer, the rim.
     fn frame_draws(&mut self) -> Vec<crate::scene::Draw> {
-        self.screen
-            .set_seconds(self.clock.seconds(self.now()) as f32);
+        let now = self.now();
+        self.screen.set_seconds(self.clock.seconds(now) as f32);
+        // the day's clock moves the sun and the tide by the time since the last frame, while it runs
+        let hours = self.screen.day().hours_in(now - self.day_ticked);
+        self.day_ticked = now;
+        if hours > 0.0 {
+            self.screen.advance_day(hours);
+        }
         let pointer = match self.screen.region_at(self.pointer.0, self.pointer.1) {
             Region::Map if Gesture::shows_hover(self.gesture.as_ref()) => {
                 self.screen.metres_at(self.pointer.0, self.pointer.1)
@@ -885,9 +936,13 @@ impl App {
         // its picture is a millisecond's drawing: done here, before the frame that shows it
         if let Some(window) = &mut self.window {
             if let Err(why) =
-                crate::scale_bar_svg::keep_current(&mut self.screen, &mut window.renderer).and_then(
-                    |()| crate::layers_svg::keep_current(&mut self.screen, &mut window.renderer),
-                )
+                crate::scale_bar_svg::keep_current(&mut self.screen, &mut window.renderer)
+                    .and_then(|()| {
+                        crate::layers_svg::keep_current(&mut self.screen, &mut window.renderer)
+                    })
+                    .and_then(|()| {
+                        crate::day_panel_svg::keep_current(&mut self.screen, &mut window.renderer)
+                    })
             {
                 self.session.say(why);
             }

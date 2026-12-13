@@ -345,7 +345,16 @@ sand".
 Next, his asks, in this order unless he says otherwise:
 1. Water left behind as the tide goes out, draining slowly: a mui (trough between bars on the beach), a
    geul (channel), a zwin (inlet through the dunes). Needs the generator to shape the bed first.
-2. One clock for the sun and the tide, with a panel (slider, play, speed), command first.
+2. One clock for the sun and the tide, with a panel (slider, play, speed), command first: built
+   2026-12-13, see the README, "The day's clock".
+3. The river stopped at a wall of sand at low tide (Pascal's screenshot of the start map's mouth): built
+   2026-12-13 and looked at by Pascal, the water shaping its own bed in rounds (his "build the loop"): the
+   river's flow at low water scours its channel and the sand settles to flats, and its water and the tide's
+   ebb carve channels over the sea's sand as big as what they carry (tiles README, "A river keeps a channel
+   through its mouth to the sea"). On seed 1 one channel round the north of the big bank, the rest dry flats,
+   two muis that keep water (his word: they make sense). 246 ms a layout that changes the water. Not
+   committed. Still to do: a soft sea edge at low tide (the edge is the field's 1 m texels); a stream's groove
+   over the sand is dry at low water.
 
 ## Parked
 

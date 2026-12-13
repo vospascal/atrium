@@ -34,6 +34,7 @@ pub(crate) use definition::{
     TreeRules,
 };
 pub(crate) use dispatch::rules;
+pub use sea::TIDE_RANGE_METRES;
 
 /// What a tile is. A tile has nothing else: its look and what stands on it
 /// come from the layout.

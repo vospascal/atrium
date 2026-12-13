@@ -199,6 +199,7 @@ impl Shape {
                     kind: WaterKind::Sea,
                     depth: depth as f32,
                     flow: [0.0; 2],
+                    tide: 1.0,
                 })
             }
             Shape::Channel {
@@ -211,6 +212,8 @@ impl Shape {
                 kind,
                 depth: depth as f32,
                 flow: [speed as f32, 0.0],
+                // a faked river has no tide: the bench has no mouth of the generator's
+                tide: 0.0,
             }),
             Shape::Pond {
                 radius,
@@ -224,6 +227,8 @@ impl Shape {
                     kind,
                     depth: depth as f32,
                     flow: [0.0; 2],
+                    // a faked river has no tide: the bench has no mouth of the generator's
+                    tide: 0.0,
                 })
             }
             Shape::Mouth {
@@ -241,6 +246,8 @@ impl Shape {
                         kind: WaterKind::Lake,
                         depth: river as f32,
                         flow: [speed as f32, 0.0],
+                        // a faked river has no tide: the bench has no mouth of the generator's
+                        tide: 0.0,
                     })
                 } else {
                     // the sea: the beach, with the river's cut in it as deep as the river
@@ -252,6 +259,7 @@ impl Shape {
                             kind: WaterKind::Sea,
                             depth: beach.unwrap_or(0.0).max(cut.unwrap_or(0.0)) as f32,
                             flow: [0.0; 2],
+                            tide: 1.0,
                         }),
                     }
                 }

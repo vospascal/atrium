@@ -22,6 +22,18 @@ use super::rim::Rim;
 /// so the shallowest water, which carries almost nothing, does not choke the solve.
 const LEAST_DEPTH: f64 = 0.05;
 
+/// How thin the water over a bed above the water's surface is taken to be, in metres: the scale of
+/// `film`. By eye: a bed 0.3 m above it carries a film of 5 mm.
+const FILM: f64 = 0.1;
+
+/// How deep the water is over a bed `depth` metres below its surface, negative for a bed above it:
+/// the depth where the bed is well under, and where it is not a film that thins the higher the bed
+/// (a softplus of scale `FILM`). The water at low tide crosses a bed that is dry by the films, so its
+/// flow keeps to the lowest of it, where its channel will be, and not to every cell alike.
+pub(crate) fn film(depth: f64) -> f64 {
+    FILM * (depth / FILM).exp().ln_1p()
+}
+
 /// What lies past a face of a cell of a basin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Edge {
@@ -50,15 +62,28 @@ pub(super) struct Basin {
 }
 
 impl Basin {
-    /// The basin of `region`, which is a lake.
-    pub(super) fn new(region: &Region, surface: &Surface, rim: &Rim) -> Basin {
+    /// The basin of `region`, which is a lake, with its water `level` metres below high water at a
+    /// point: the cells of its water at high water, each as deep as the water is at that level, a
+    /// cell whose level is lower by its `film`.
+    pub(super) fn new(
+        region: &Region,
+        surface: &Surface,
+        rim: &Rim,
+        level: &dyn Fn(Point) -> f64,
+    ) -> Basin {
         let mut cells = Vec::new();
         let mut depths = Vec::new();
         for cell in cells_inside(&region.rings) {
-            if let Some(height) = surface.height(centre_of(cell)) {
+            let centre = centre_of(cell);
+            if let Some(height) = surface.height(centre) {
                 if height < -LEAST_DEPTH {
                     cells.push(cell);
-                    depths.push(-height);
+                    let level = level(centre);
+                    depths.push(if level > 0.0 {
+                        film(-height - level)
+                    } else {
+                        -height
+                    });
                 }
             }
         }

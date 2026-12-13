@@ -90,7 +90,9 @@ fn a_start_map_grown_north_and_west_is_laid_out_and_what_stood_far_from_the_new_
     assert!(trees.1 > 400, "{trees:?}");
     assert!(pools.0 * 10 >= pools.1 * 6 && pools.1 > 10, "{pools:?}");
     assert!(reeds.0 * 10 >= reeds.1 * 7 && reeds.1 > 100, "{reeds:?}");
-    // And the ground is as high as it was, to the centimetre (measured: 0.2 mm at most).
+    // And the ground is as high as it was, to the centimetre (measured: 0.2 mm at most), but in the
+    // channels the water carves through the mouth (`height/drainage.rs`): they are carved by all
+    // the water that reaches it, and a map grown where the river comes in brings it other water.
     let mut worst: f64 = 0.0;
     let mut points = 0;
     for row in 5..16 {
@@ -98,6 +100,9 @@ fn a_start_map_grown_north_and_west_is_laid_out_and_what_stood_far_from_the_new_
             let (east, north) = Place::new(row, column).centre();
             for (step_east, step_north) in [(0.0, 0.0), (7.0, 3.0), (-6.0, 8.0), (4.0, -9.0)] {
                 let point = Point::new(east + step_east, north + step_north);
+                if before.surface.in_a_channel(point) || after.surface.in_a_channel(point) {
+                    continue;
+                }
                 worst = worst.max(
                     (before.surface.height_near(point) - after.surface.height_near(point)).abs(),
                 );
@@ -105,6 +110,7 @@ fn a_start_map_grown_north_and_west_is_laid_out_and_what_stood_far_from_the_new_
             }
         }
     }
-    assert!(points > 600);
+    // 660 points, of which the bed the water shaped takes 143 (measured).
+    assert!(points > 450, "{points}");
     assert!(worst < 0.01, "the ground moved by {worst} m");
 }

@@ -120,7 +120,9 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   T             top view and 50 degrees, looking at the same point
   W             the living water on and off
   G             the grass and its flowers on and off
-  H             the light of the sun an hour later (from noon); shift-H the drawing's own light
+  H             the day's clock to the next whole hour, the sun and the tide together (from noon);
+                shift-H the drawing's own light
+  T             the day's clock runs or stands (the panel at the top); shift-T its next speed
   V             the tide an hour later, from high water to low water and back; shift-V high water
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high

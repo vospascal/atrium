@@ -460,10 +460,16 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // hex): all three maps have the path, its line and its casing are written with a point every
     // metre along the smoothed curve, and the trees and reeds kept off it moved with it. They are
     // 2,662, 2,507 and 3,240 bytes longer.
+    // Then the water carved its channels through a river's mouth (`height/drainage.rs`: the river's,
+    // the streams' and the ebbing tide's water run down the bed to the sea, each channel as big as
+    // what it carries; Pascal: the river stopped dead on the sand at low tide), and the sea's bed is
+    // mixed into the river's for 150 m up (`height/bed.rs`): the big pick, which alone has a mouth,
+    // has its depth tint and contours round them (it was 0x21a3_424d_f929_4253, 7,962 bytes shorter);
+    // the two other maps did not move.
     let drawn = [
         (0x9a22_2a5d_8e80_51c0, 136_935),
         (0x7019_cbeb_a5c8_aeeb, 143_917),
-        (0x21a3_424d_f929_4253, 495_198),
+        (0x4d23_3332_b373_ad29, 487_236),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);

@@ -5,23 +5,42 @@
 //! it, so the bed of a river does not rise to nothing where it comes to the sea.
 //!
 //! A lake and the sea have beds of their own (the lake is shallower and steeper), so
-//! across a mouth the two are joined. Within `JOIN` metres of the border, on either
-//! side, the depth is a mix of the two beds, each measured from the same shore of
-//! land: the share of the other kind's bed is 1/2 on the border and falls to nothing
-//! at `JOIN` metres along a smoothstep, which has no slope at either end. So the
-//! depth has no step at the border, and no corner either (the share is the same
-//! from both sides and does not change as the border is crossed), and from `JOIN`
-//! metres out it is the pure bed of its own kind. A map with no mouth is read as it
-//! always was, to the last bit.
+//! across a mouth the two are joined. Near the border, on either side, the depth is a
+//! mix of the two beds, each measured from the same shore of land: the share of the
+//! other kind's bed is 1/2 on the border and falls to nothing along a smoothstep, which
+//! has no slope at either end, at `JOIN` metres out to sea and `RIVER_JOIN` metres up the
+//! river. So the depth has no step at the border, and no corner either (the share is a
+//! half on both sides and does not change as the border is crossed), and from there on it
+//! is the pure bed of its own kind. A map with no mouth is read as it always was, to the
+//! last bit.
 
 use crate::kinds::{rules, Bed, Role, TileKind};
 use crate::layout::index::{Segment, SegmentIndex};
 use crate::point::{smoothstep, Point};
 
+use super::drainage::{Carved, STEEPEST_SIDE};
+use super::scour::Scour;
 use super::Surface;
 
-/// How far from the border of a mouth the two beds are mixed, in metres, on each side.
+/// How far from the border of a mouth the two beds are mixed out to sea, in metres.
 const JOIN: f64 = 30.0;
+
+/// How far up the river the sea's bed is mixed into the river's, in metres. A river's bed is steep
+/// at its banks and then flat (1 in 5 to 1.5 m), just deeper than the tide's range, so mixed over 30 m
+/// the line the water stood at at low tide was the join itself, straight across the river parallel to
+/// the border (Pascal, 2026-12-13). The banks of a river's mouth run out into flats that widen to
+/// the sea, and over 150 m the sea's gentle bed does that: at low water the river's edge runs from
+/// about 65 m off its banks on the border to a few metres off them 150 m up. By eye; no more than
+/// `TIDE_REACH`, so the flats are where the tide falls.
+const RIVER_JOIN: f64 = 150.0;
+
+/// How far up a river from the border of its mouth the tide reaches, in metres: its fall is all of
+/// the sea's on the border and none from here on. A river's tide runs kilometres inland where nothing
+/// holds it back; on a map a few hundred metres across this is by eye, long enough that the river's
+/// mouth falls with the sea as a whole (Pascal, 2026-12-13: at low water the river stood at high
+/// water's level up to a straight line across the mouth) and short enough that the river inland is a
+/// river and not a flat.
+pub(crate) const TIDE_REACH: f64 = 250.0;
 
 /// The side of a bucket of the land's shores, in metres: they are asked about from as far as a
 /// bed's reach, 175 m for the sea's.
@@ -40,6 +59,12 @@ pub(super) struct Mouth {
     /// that no land is within reach; it was half of what the heights of a big map took.)
     pub(super) land_shores: SegmentIndex,
     pub(super) borders: SegmentIndex,
+    /// The river's bed as the water has shaped it up to now (`scour.rs`): `None` before the first
+    /// round, while the lakes' flow is found on the bed as it was made.
+    pub(super) scour: Option<Scour>,
+    /// The channels the water carved over the sea's sand (`drainage.rs`), once the river's bed is
+    /// shaped.
+    pub(super) carved: Option<Carved>,
 }
 
 impl Mouth {
@@ -66,6 +91,8 @@ impl Mouth {
             reach,
             land_shores: SegmentIndex::with_buckets(bounds, land_shores, SHORE_BUCKET),
             borders: SegmentIndex::new(bounds, borders),
+            scour: None,
+            carved: None,
         }
     }
 
@@ -78,13 +105,26 @@ impl Mouth {
         }
     }
 
-    /// How much of the other bed there is at `point`: 0 from `JOIN` metres of the border on, 1/2 on it.
-    fn share_of_partner(&self, point: Point) -> f64 {
-        let from_border = self.borders.nearest(point, JOIN, |_| true);
-        if from_border >= JOIN {
+    /// How much of the tide's fall reaches `point` in open water whose bed is the sea's (`sea`) or a
+    /// lake's: all of it in the sea and on the border, and up the river less the farther from the
+    /// border, along a smoothstep, to none `TIDE_REACH` metres up.
+    pub(super) fn tide_share(&self, point: Point, sea: bool) -> f64 {
+        if sea {
+            return 1.0;
+        }
+        let from_border = self.borders.nearest(point, TIDE_REACH, |_| true);
+        1.0 - smoothstep(0.0, TIDE_REACH, from_border)
+    }
+
+    /// How much of the other bed there is at `point` in water of the sea's bed (`sea`) or the river's:
+    /// 1/2 on the border, nothing from `JOIN` metres of it on at sea and from `RIVER_JOIN` up the river.
+    fn share_of_partner(&self, point: Point, sea: bool) -> f64 {
+        let join = if sea { JOIN } else { RIVER_JOIN };
+        let from_border = self.borders.nearest(point, join, |_| true);
+        if from_border >= join {
             return 0.0;
         }
-        0.5 * (1.0 - smoothstep(0.0, JOIN, from_border))
+        0.5 * (1.0 - smoothstep(0.0, join, from_border))
     }
 }
 
@@ -101,12 +141,25 @@ fn depth_of(surface: &Surface, point: Point, ground: TileKind, bed: Bed) -> f64 
     };
     // The shores of land, whichever kind of water they are the shores of.
     let from_land = mouth.land_shores.nearest(point, mouth.reach, |_| true);
-    let share = mouth.share_of_partner(point);
+    let share = mouth.share_of_partner(point, bed.sea);
     let own = profile(bed, from_land);
-    if share == 0.0 {
-        return own;
-    }
-    (1.0 - share) * own + share * profile(mouth.partner(bed), from_land)
+    let mixed = if share == 0.0 {
+        own
+    } else {
+        (1.0 - share) * own + share * profile(mouth.partner(bed), from_land)
+    };
+    // the river's bed as the water shaped it, up the river as far as the tide reaches and on a few
+    // metres across the border
+    let shaped = mouth
+        .scour
+        .as_ref()
+        .map_or(mixed, |scour| (mixed + scour.change_at(point)).max(0.0));
+    let carved = mouth
+        .carved
+        .as_ref()
+        .map_or(0.0, |carved| carved.depth_at(point));
+    // never deeper near land than the steepest sand stands: the shore stays at the water's edge
+    shaped.max(carved).min(mixed.max(STEEPEST_SIDE * from_land))
 }
 
 pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, bed: Bed) -> f64 {
@@ -118,7 +171,7 @@ pub(super) fn deepest(surface: &Surface, point: Point, bed: Bed) -> f64 {
     let Some(mouth) = &surface.chains.mouth else {
         return bed.deepest;
     };
-    let share = mouth.share_of_partner(point);
+    let share = mouth.share_of_partner(point, bed.sea);
     (1.0 - share) * bed.deepest + share * mouth.partner(bed).deepest
 }
 

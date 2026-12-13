@@ -83,10 +83,12 @@ fn the_same_map_again_samples_nothing_and_a_tile_inland_samples_a_part() {
     let (again, cells) = sampled[0];
     assert_eq!(again, 0, "the same map samples nothing");
     // 30 by 26 tiles are 15 by 11 cells or so; one tile is sampled again with what is within
-    // reach of it, which is not the whole map.
+    // reach of it, which is not the whole map. The pasture nearest the middle is on the river's bank,
+    // and the water it adds runs down every channel it carves to the sea (`height/drainage.rs`),
+    // which are sampled again with it: 113 of the 165 cells (measured; was within 7 in 10).
     for (painted, _) in &sampled[1..] {
         assert!(
-            *painted >= 1 && *painted * 10 <= cells * 7,
+            *painted >= 1 && *painted * 10 <= cells * 8,
             "{painted} of {cells}"
         );
     }

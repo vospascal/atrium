@@ -38,6 +38,8 @@ use crate::point::Point;
 
 use super::bed::Mouth;
 use super::contours::Grid;
+use super::drainage::STEEPEST_SIDE;
+use super::scour;
 use super::{ChainField, LineField, Surface};
 
 /// The side of a cell, in samples of the grid, which are a metre apart.
@@ -132,9 +134,30 @@ impl Prints {
                 reach,
                 land_shores,
                 borders,
+                scour,
+                carved,
             } = mouth;
             noted.index(LAND_SHORE, land_shores, &chain_makes);
             noted.index(BETWEEN_WATERS, borders, &chain_makes);
+            // the water shapes the river's bed from the whole mouth, so it may change far from an
+            // edit: each cell it changed is noted over the cells it is read between
+            if let Some(scour) = scour {
+                let (grid, half) = (scour.grid, scour::CELL);
+                for (index, change) in scour.change.iter().enumerate() {
+                    if *change != 0.0 {
+                        let centre = grid.centre(index);
+                        let reach = Point::new(2.0 * half, 2.0 * half);
+                        noted.note(centre - reach, centre + reach, SCOUR, text(change));
+                    }
+                }
+            }
+            // and carves its channels over the sea's sand: each stretch is noted over all it reaches
+            for (from, to, floor, half) in carved.iter().flat_map(|carved| &carved.stretches) {
+                let reach = half + floor / STEEPEST_SIDE;
+                let low = Point::new(from.x.min(to.x) - reach, from.y.min(to.y) - reach);
+                let high = Point::new(from.x.max(to.x) + reach, from.y.max(to.y) + reach);
+                noted.note(low, high, CHANNEL, text(&(from, to, floor, half)));
+            }
             text(&(lake, sea, reach))
         });
 
@@ -241,6 +264,8 @@ const ARRIVAL: u64 = 9;
 const HILL: u64 = 10;
 const BAR: u64 = 11;
 const MIDDLE: u64 = 12;
+const CHANNEL: u64 = 13;
+const SCOUR: u64 = 14;
 
 /// The numbers of the cells as they are being made.
 struct Noted {

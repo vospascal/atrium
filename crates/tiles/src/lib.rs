@@ -53,7 +53,7 @@ static COUNTED: counted::Counted = counted::Counted;
 pub use api::{PatchSize, Picks, TileMap};
 pub use grounds::Grounds;
 pub use heights::Heights;
-pub use kinds::TileKind;
+pub use kinds::{TileKind, TIDE_RANGE_METRES};
 pub use layout::{Kept, Layout};
 pub use lift::Lift;
 pub use piece::Piece;

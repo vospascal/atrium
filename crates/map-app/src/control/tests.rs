@@ -269,7 +269,9 @@ mod tools {
         );
         let water = &answer["water"];
         assert_eq!(water["kind"], "lake");
-        assert_eq!(water["depth"], 1.5);
+        // on the flat the water left north of the big bank at high water (`atrium_tiles`'s
+        // `height/scour.rs`; it was the lake's deepest, 1.5 m, before the water shaped the mouth)
+        assert_eq!(water["depth"], 0.994140625);
         assert_eq!(water["sea_share"], 0.0);
         assert!(
             water["flow"]["east"].as_f64().unwrap() < -0.1,

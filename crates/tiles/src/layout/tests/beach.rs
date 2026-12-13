@@ -61,6 +61,9 @@ fn sea_samples(spacing: f64) -> Vec<(u64, Point, f64, f64)> {
                     && mouths
                         .iter()
                         .all(|chain| point.distance_to_line(&chain.line, false) > 60.0)
+                    // nor where the water shaped the bed through a mouth (`height/scour.rs`,
+                    // `height/drainage.rs`, their tests)
+                    && !layout.surface.in_a_channel(point)
                 {
                     let depth = -layout.surface.height(point).unwrap_or(0.0);
                     found.push((started.seed, point, land_distance(layout, point), depth));

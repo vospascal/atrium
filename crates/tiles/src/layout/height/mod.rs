@@ -37,12 +37,14 @@
 mod arrivals;
 mod bed;
 mod contours;
+mod drainage;
 mod foredune;
 mod hills;
 mod land;
 mod locate;
 mod prints;
 mod relief;
+mod scour;
 mod sections;
 mod shore;
 mod swales;
@@ -361,6 +363,72 @@ impl Surface {
         surface
     }
 
+    /// The surface with the bed the water shapes through a river's mouth, and the flow through it: the
+    /// river's bed shaped in `scour::ROUNDS` rounds, each with the flow `solve` finds on the bed as it
+    /// is (`scour.rs`), then the channels out over the sea's sand from what crosses the border and
+    /// from `lines` that end there (`drainage.rs`). `velocity` reads a flow at a point, east and north
+    /// in metres a second. A map inside `bounds` with no mouth is as it was, with the flow on it.
+    pub(crate) fn shaped<Flow>(
+        mut self,
+        bounds: (Point, Point),
+        lines: &[Line],
+        solve: impl Fn(&Surface, Option<&dyn Fn(Point) -> f64>) -> Flow,
+        velocity: impl Fn(&Flow, Point) -> [f64; 2],
+    ) -> (Surface, Flow) {
+        let Some(made) = scour::made(&self) else {
+            let flow = solve(&self, None);
+            return (self, flow);
+        };
+        if let Some(mouth) = &mut self.chains.mouth {
+            mouth.scour = Some(made);
+        }
+        // the river at low water, through the bed as it is, shapes it a round further, and then
+        // carves the channels out over the sea's sand from where it crosses the border
+        let mut at_low_water = None;
+        for round in 0..=scour::ROUNDS {
+            let scour = self
+                .chains
+                .mouth
+                .as_ref()
+                .and_then(|mouth| mouth.scour.as_ref())
+                .expect("the mouth's bed");
+            let flow = solve(&self, Some(&|point| scour.low_water_at(point)));
+            if round == scour::ROUNDS {
+                at_low_water = Some(flow);
+                break;
+            }
+            let Some(next) = scour::next(&self, scour, &|point| velocity(&flow, point)) else {
+                at_low_water = Some(flow);
+                break;
+            };
+            if let Some(mouth) = &mut self.chains.mouth {
+                mouth.scour = Some(next);
+            }
+        }
+        let at_low_water = at_low_water.expect("a round is solved");
+        let carved = self
+            .chains
+            .mouth
+            .as_ref()
+            .and_then(|mouth| mouth.scour.as_ref())
+            .and_then(|scour| {
+                drainage::carved(
+                    &self,
+                    lines,
+                    &|point| velocity(&at_low_water, point),
+                    &|point| scour.low_water_at(point),
+                    scour.prism(),
+                )
+            });
+        if let Some(mouth) = &mut self.chains.mouth {
+            mouth.carved = carved;
+        }
+        // and the flow at high water on the bed so shaped, which the map's water shows
+        let flow = solve(&self, None);
+        self.prints = Prints::of(&self, bounds);
+        (self, flow)
+    }
+
     /// What the surface is near each part of the map: what says where a later surface is the same.
     pub(crate) fn prints(&self) -> &Prints {
         &self.prints
@@ -369,6 +437,43 @@ impl Surface {
     /// The ground at `point`, or `None` outside the map.
     pub(crate) fn ground(&self, point: Point) -> Option<TileKind> {
         self.locator.ground(point)
+    }
+
+    /// How much of the tide's fall reaches `point`, from 0 to 1, in open water of the sea's bed (`sea`)
+    /// or a lake's: all of it in the sea, and in a lake only up a river from a mouth (`bed.rs`).
+    pub(crate) fn tide_share(&self, point: Point, sea: bool) -> f64 {
+        match &self.chains.mouth {
+            _ if sea => 1.0,
+            Some(mouth) => mouth.tide_share(point, false),
+            None => 0.0,
+        }
+    }
+
+    /// How much deeper the water scoured the river's bed at `point` through its mouth, in metres
+    /// (`scour.rs`); 0 where it filled it or left it.
+    #[cfg(test)]
+    pub(crate) fn scoured(&self, point: Point) -> f64 {
+        self.chains
+            .mouth
+            .as_ref()
+            .and_then(|mouth| mouth.scour.as_ref())
+            .map_or(0.0, |scour| scour.change_at(point).max(0.0))
+    }
+
+    /// Whether the water shaped the bed at `point` through a river's mouth: scoured or filled the
+    /// river's (`scour.rs`), or carved a channel over the sea's sand (`drainage.rs`).
+    #[cfg(test)]
+    pub(crate) fn in_a_channel(&self, point: Point) -> bool {
+        self.chains.mouth.as_ref().is_some_and(|mouth| {
+            mouth
+                .scour
+                .as_ref()
+                .is_some_and(|scour| scour.change_at(point) != 0.0)
+                || mouth
+                    .carved
+                    .as_ref()
+                    .is_some_and(|carved| carved.depth_at(point) > 0.0)
+        })
     }
 
     /// The height at `point` in metres above the water, or `None` outside the map.

@@ -476,11 +476,12 @@ fn the_water_does_not_flow_through_a_bar_and_a_section_across_the_bars_carries_w
             let (left, right) = (walk(-1.0), walk(1.0));
             let section = [centre - across * left, centre + across * right];
             let carried = through(&section, flow);
-            // The worst of the start maps is 7.7 % (most are within 3 %): the mouth's own line is read
+            // The worst of the start maps is 8.3 % (most are within 4 %): the mouth's own line is read
             // 3 m inside it, where the cells at the banks are coarse, and a section through a bar
-            // is only as square to the flow as the bar is long.
+            // is only as square to the flow as the bar is long. (It was 7.7 % until the water shaped
+            // a channel through the mouth, `height/scour.rs`, whose sides are coarse for the cells.)
             assert!(
-                (carried - at_the_mouth).abs() / at_the_mouth < 0.09,
+                (carried - at_the_mouth).abs() / at_the_mouth < 0.11,
                 "seed {seed}: {carried} m3/s across the bars against {at_the_mouth} at the mouth"
             );
             sections += 1;

@@ -68,6 +68,9 @@ pub struct WorldState {
     pub tide: f64,
     /// How far the sea stands below high water at that tide, in metres.
     pub tide_fall: f64,
+    /// Whether the day's clock runs and how fast (`daytime.rs`); it moves the hour and the tide
+    /// together, and only in the window.
+    pub day: crate::daytime::Day,
     /// How fast the window draws (`frame_rate.rs`): the last half second of frames it drew; left out
     /// headless and before the window has drawn half a second of them.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,6 +105,12 @@ pub struct StateChange {
     pub hour: Option<Option<f64>>,
     /// The tide in hours after high water.
     pub tide: Option<f64>,
+    /// Hours to move the day's clock, the hour and the tide together, after `hour` and `tide`.
+    pub advance: Option<f64>,
+    /// Whether the day's clock runs.
+    pub day_playing: Option<bool>,
+    /// The day's clock's speed, one of `daytime::SPEEDS`.
+    pub day_speed: Option<f64>,
 }
 
 /// A picture asked for: another size, and/or another camera than the world's own.

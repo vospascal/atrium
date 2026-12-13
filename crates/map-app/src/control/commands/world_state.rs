@@ -36,6 +36,12 @@ pub(super) struct Arguments {
     hour: Option<Value>,
     /// Hours after high water, from 0 up to a tide's 12.42.
     tide: Option<f64>,
+    /// Hours to move the day's clock: the hour and the tide together.
+    advance: Option<f64>,
+    /// Whether the day's clock runs (in the window).
+    day_playing: Option<bool>,
+    /// Seconds of the day a real second: 60, 600 or 3600.
+    day_speed: Option<f64>,
 }
 
 /// The steps of `by_size.rs` to set, in pixels; what is left out stays.
@@ -131,6 +137,12 @@ pub(super) fn change_of(
     if let Some(why) = arguments.tide.and_then(crate::tide::refusal) {
         return Err(why);
     }
+    if let Some(why) = arguments.advance.and_then(crate::daytime::advance_refusal) {
+        return Err(why);
+    }
+    if let Some(why) = arguments.day_speed.and_then(crate::daytime::speed_refusal) {
+        return Err(why);
+    }
     Ok(StateChange {
         wind,
         time: arguments.time,
@@ -146,6 +158,9 @@ pub(super) fn change_of(
         trees: arguments.trees.or(layer.trees),
         hour,
         tide: arguments.tide,
+        advance: arguments.advance,
+        day_playing: arguments.day_playing,
+        day_speed: arguments.day_speed,
     })
 }
 
