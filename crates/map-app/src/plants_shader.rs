@@ -60,7 +60,11 @@ pub fn constants() -> String {
         forms.len(),
         forms.join(", ")
     );
-    for (name, form) in [("GRASS", plants::Form::Grass), ("REED", plants::Form::Reed)] {
+    for (name, form) in [
+        ("GRASS", plants::Form::Grass),
+        ("REED", plants::Form::Reed),
+        ("RUSHY", plants::Form::Rushy),
+    ] {
         let _ = writeln!(text, "const {name}: u32 = {}u;", form as u32);
     }
     text
@@ -85,6 +89,7 @@ mod tests {
         assert!(text.contains("const TUFT_WIDTH: f32 = 0.035;"), "{text}");
         assert!(text.contains("const ROW_FORMS: array<u32, 6> = "), "{text}");
         assert!(text.contains("const REED: u32 = 1u;"), "{text}");
+        assert!(text.contains("const RUSHY: u32 = 2u;"), "{text}");
         assert!(text.contains("const CHUNK_SIDE: f32 = 128.0;"), "{text}");
         assert!(
             text.contains("const SPOT_EAST: u32 = 3242174889u;"),

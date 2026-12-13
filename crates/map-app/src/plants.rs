@@ -52,6 +52,9 @@ pub struct Growth {
 /// cut, a flower meadow between the two, damp grassland with its rushes a little under the hay,
 /// and a dike is grazed or mown short. The shares of flowers are by eye.
 ///
+/// Damp grassland has tussocks of soft rush in it, the usual sign of wet ground in a Dutch
+/// pasture; the shader places them (`Form::Rushy`).
+///
 /// A marsh is common reed (*Phragmites australis*) on 1 June: the year's green shoots about
 /// 1.5 m, half their summer height of 2 to 3 m, and among them last year's dead stems still
 /// standing, taller and buff, with their old plumes (the new ones come out in August). Its
@@ -72,7 +75,7 @@ const ROWS: [(TileKind, f64, f64, Form); 6] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Grass),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
-    (TileKind::Damp, 0.45, 0.03, Form::Grass),
+    (TileKind::Damp, 0.45, 0.03, Form::Rushy),
     (TileKind::Dike, 0.20, 0.04, Form::Grass),
     (TileKind::Marsh, 1.5, 0.12, Form::Reed),
 ];
@@ -85,6 +88,9 @@ pub enum Form {
     /// Reed: stiff upright stems, green; its flowers are last year's taller buff stems with a
     /// plume at the top, the colour of the drawing's marsh.
     Reed = 1,
+    /// Grass with tussocks of soft rush (*Juncus effusus*) standing in it here and there: dark
+    /// green, upright, about 0.8 m, its stems fanning out from the tussock's middle.
+    Rushy = 2,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is

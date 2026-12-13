@@ -134,3 +134,4 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-13 `lake-closed-tiles-12ms@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
 - 2026-12-13 `lake-closed-tiles-4ms@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
 - 2026-12-13 `river-mouth-headland-tiles-8ms@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `damp-ground-with-rushes-tiles@0.png`: Pascal approved 2026-12-13 ('nice'): tussocks of soft rush in the damp ground, a deeper green than the grass

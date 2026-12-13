@@ -1,4 +1,4 @@
-// The small plants of the ground: grass and the flowers in it, and reed (`plants.rs` has the rule and
+// The small plants of the ground: grass and the flowers in it, rush, and reed (`plants.rs` has the rule and
 // the numbers; `plants_shader.rs` writes the constants in front of this file).
 //
 // A tuft is seven triangles, a strip from its foot to its tip, and has no vertices of its own: its
@@ -75,6 +75,18 @@ const PLUME_DARK: vec3<f32> = vec3<f32>(0.5, 0.41, 0.38);
 const PLUME_FOOT: f32 = 0.75;
 const PLUME_WIDTH: f32 = 3.0;
 const PLUME_NOD: f32 = 0.22;
+// soft rush (the `RUSHY` form): tussocks about this many metres apart, this share of the places having one,
+// each this wide across at most; a rush's height in metres (30 to 150 cm, most near 0.8), its green, deeper
+// than the grass's (by eye), and
+// how far a stem at the tussock's edge leans out, as a share of its height; and how much wider a rush tuft
+// is than a grass one, since a tussock has hundreds of stems to the tufts' few dozen
+const TUSSOCK_SPACING: f32 = 3.5;
+const TUSSOCK_SHARE: f32 = 0.45;
+const TUSSOCK_WIDEST: f32 = 1.1;
+const RUSH_HEIGHT: f32 = 0.8;
+const RUSH_GREEN: vec3<f32> = vec3<f32>(0.37, 0.52, 0.24);
+const RUSH_FAN: f32 = 0.45;
+const RUSH_WIDTH: f32 = 2.5;
 // the mounds grass grows in: a smooth noise about this many metres across, a second this share of it
 // turned across the first, and how steep they are (their slopes times this)
 const MOUND: f32 = 2.0;
@@ -157,6 +169,27 @@ fn mound_at(at: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(normalize(vec3<f32>(-slope * MOUND_RELIEF, 1.0)), dry);
 }
 
+// The tussock of rush at `at` (metres east and north), if it stands in one: in xy the way out from the
+// tussock's middle, in z how far out, 0 at the middle and 1 at its edge, and in w 1 inside one, 0 outside.
+// One may stand in each cell of a lattice of `TUSSOCK_SPACING` metres, of its own size, its middle in the
+// cell's inner 60 %: at least 0.7 m from the cell's sides, more than a tussock reaches, so the cell the point is
+// in is the only one to look at.
+fn tussock_at(at: vec2<f32>) -> vec4<f32> {
+    let cell = floor(at / TUSSOCK_SPACING);
+    let seed = plant_hash(bitcast<u32>(i32(cell.x)) + plant_hash(bitcast<u32>(i32(cell.y)) + 911u));
+    if (unit(seed) >= TUSSOCK_SHARE) {
+        return vec4<f32>(0.0);
+    }
+    let middle = (cell + 0.2 + 0.6 * vec2<f32>(unit(plant_hash(seed + 1u)), unit(plant_hash(seed + 2u)))) * TUSSOCK_SPACING;
+    let radius = 0.5 * TUSSOCK_WIDEST * (0.55 + 0.45 * unit(plant_hash(seed + 3u)));
+    let out = at - middle;
+    let distance = length(out);
+    if (distance >= radius) {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(out / max(distance, 0.0001), distance / radius, 1.0);
+}
+
 // A flower's head: buttercup yellow, the white of a daisy, red clover, the pale lilac of the cuckoo flower.
 fn head_colour(pick: f32) -> vec3<f32> {
     if (pick < 0.4) {
@@ -228,11 +261,20 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
     let kept = min(1.0, scale * view.plants.y);
     var forms = ROW_FORMS;
     let reed = forms[row] == REED;
-    let flower = unit(first) < grown.z;
+    var tussock = vec4<f32>(0.0);
+    if (forms[row] == RUSHY) {
+        tussock = tussock_at(foot.xy);
+    }
+    let rush = tussock.w > 0.5;
+    let flower = unit(first) < grown.z && !rush;
     let band = band_at(foot.xy);
     var height = grown.y * (0.85 + 0.3 * unit(second)) * mix(BAND_LOW, BAND_HIGH, band);
     if (reed && flower) {
         height = height * OLD_REED_TALLER;
+    }
+    if (rush) {
+        // shorter towards the tussock's edge, as the stems there lean out
+        height = RUSH_HEIGHT * (0.8 + 0.4 * unit(second)) * (1.0 - 0.25 * tussock.z);
     }
     if (f32(number) >= kept * f32(TUFTS_IN_A_BLOCK) || height * scale < view.plants.z) {
         return fragment;
@@ -247,6 +289,9 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
     var across = width * (1.0 - 0.9 * along * along);
     if (reed) {
         across = width * (1.0 - 0.9 * REED_TAPER * along * along);
+    }
+    if (rush) {
+        across = width * RUSH_WIDTH * (1.0 - 0.9 * along * along);
     }
     if (reed && flower) {
         var places = array<f32, 5>(0.0, 0.45, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
@@ -283,6 +328,10 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
             lean = lean + vec2<f32>(cos(nod_turn), sin(nod_turn)) * PLUME_NOD;
         }
     }
+    if (rush) {
+        // a stiff stem fanning out from the tussock's middle, more the further out it stands
+        lean = lean * REED_LEAN + tussock.xy * tussock.z * RUSH_FAN;
+    }
     // it turns its width to the camera, as a tuft, which is round, does
     let right = normalize(vec3<f32>(view.row_x.xy, 0.0) + vec3<f32>(0.00001, 0.0, 0.0));
     let place = foot
@@ -303,6 +352,9 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
     }
     let shade = (unit(third) - 0.5) * 2.0 * OWN_SHADE + (unit(plant_hash(patch_seed + 2u)) - 0.5) * 2.0 * OWN_SHADE;
     fragment.own = colour * (1.0 + shade) * mix(BAND_SHORT_TONE, BAND_TALL_TONE, band);
+    if (rush) {
+        fragment.own = RUSH_GREEN * (1.0 + shade);
+    }
     // its mound stands on the ground as it slopes here: metres up per metre east and per metre north (the
     // field's rows go south), from the cell's four heights
     let up_east = mix(north_east.x - north_west.x, south_east.x - south_west.x, within.y);
@@ -312,7 +364,7 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
     let mound = mound_at(foot.xy);
     let on_ground = normalize(mound.x * along_east + mound.y * along_north + mound.z * normalize(cross(along_east, along_north)));
     fragment.lit = 0.5 + 0.5 * dot(on_ground, view.light.xyz);
-    if (mound.w > DRY_FROM) {
+    if (mound.w > DRY_FROM && !rush) {
         // drier grass, gone a little to straw
         fragment.own = mix(fragment.own, DRY, DRY_MIX);
     }

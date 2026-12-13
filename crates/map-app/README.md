@@ -1574,6 +1574,15 @@ heath, a marsh and a bog can follow as rows.
   them made the bed's top look still (Pascal). From afar the drawing's buff marsh is what is left. The
   colours, the share and how far a plume nods are by eye; the heights are the usual ones of common reed.
   A marsh round a pond seen from beside it costs 5.5 ms a frame in the bench, the meadow 3.8.
+- **Damp grassland has tussocks of soft rush** (2026-12-13, `plants::Form::Rushy`), the usual sign of wet
+  ground in a Dutch pasture: one may stand in each cell of a lattice 3.5 m across (45 % of them do), up to
+  1.1 m wide, and a tuft in one is rush, a deeper green than the grass (darker, it read as nearly black:
+  Pascal), about 0.8 m (soft rush stands 30 to 150 cm), stiff, its
+  stems fanning out from the middle and shorter towards the edge. A rush tuft is 2.5 times as wide as a
+  grass one, since a tussock has hundreds of stems to the tufts' few dozen: thinner, a tussock read as a
+  dark tuft of grass. Placed in the shader (`tussock_at`), by eye; a tussock never reaches out of its cell,
+  so one cell is looked at. It costs nothing measured (`damp-ground-with-rushes-tiles` 7 ms a frame with or
+  without it).
 - **Reed grows along the water where the generator puts its clumps of reeds** (`Pieces::reeds`, 2026-12-13):
   every sample within `plants::REED_CLUMP_RADIUS`, 1.2 m by eye, of a clump grows the marsh's reed over what
   its ground grows (`plants::round_the_reeds`, pure). So a ditch, a canal and a pond have reed in clumps
