@@ -502,10 +502,14 @@ sheet.
 Reed along the water (2026-12-13): the generator's clumps of reeds (both sides of every water line, round
 every pond, along a shore of reeds) are now said per piece (`Pieces::reeds`), and every sample within 1.2 m of
 one grows the marsh's reed, so ditches, canals and ponds have reed in clumps with gaps, as the pond sketch has.
-It costs nothing measured. The 15 pictures with water beside land approved by Pascal 2026-12-13. Not done: the
-banks' tall grass, the damp ground's rushes; then heather, cotton grass, marram, the crops and the bulbs.
+It costs nothing measured. The 15 pictures with water beside land approved by Pascal 2026-12-13.
 
 The bench's window has the map window's camera controls (2026-12-13): it had its own and could not move
 along the ground, and a trackpad's two fingers zoomed there (Pascal). Now one implementation for both,
 `camera_input.rs`, tested; not yet tried by hand.
+
+Soft rush in the damp ground (2026-12-13): tussocks up to 1.1 m wide in a lattice 3.5 m across, 45 % of
+its places, stems a deeper green than the grass, about 0.8 m, fanning out from the middle, a rush tuft 2.5 times a grass one's
+width so a tussock reads as one mass (`damp-ground-with-rushes-tiles`). Costs nothing measured. Approved by
+Pascal 2026-12-13. Not done: the banks' tall grass; then heather, cotton grass, marram, the crops and the bulbs.
 

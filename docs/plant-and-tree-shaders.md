@@ -44,7 +44,7 @@ flat tones in `shader.wgsl`).
 | 5 | Pasture (`pa`) | Grazed grass, 10 cm | tuft | row |
 | 6 | Meadow (`me`) | Grass 40 cm with buttercup, daisy, clover, cuckoo flower | tuft | row |
 | 7 | Hay (`ha`) | Grass 60 cm with seed heads | tuft | row |
-| 8 | Damp (`da`) | Wet grass 45 cm with dark upright tussocks of soft rush | tuft | row, no rush |
+| 8 | Damp (`da`) | Wet grass 45 cm with dark upright tussocks of soft rush | tuft | row; the rush built 2026-12-13: tussocks placed in the shader, stems a deeper green than the grass fanning out, 0.8 m |
 | 9 | Dike (`dk`) | Grass 20 cm | tuft | row |
 | 10 | Marsh (`ma`) | Reed 1.5 to 2.5 m with brown-purple plumes | tuft | built 2026-12-13: the year's green shoots 1.5 m, last year's buff stems taller with old pale plumes nodding (the new brown-purple ones come in August) |
 | 11 | Heath (`he`) | Heather 30 to 50 cm in cushions (in flower, mauve, only from August), sand between | tuft (cushion) | nothing |
