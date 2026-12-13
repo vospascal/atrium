@@ -497,6 +497,15 @@ they bend by their lean.
 The reed (2026-12-13): a marsh is a row of its own form, stiff stems that go with the wind, the year's green
 shoots 1.5 m and one in eight last year's taller buff stems with an old plume nodding over, each plume its own
 shade, lit, darker at its foot (`reed-marsh-by-a-pond-tiles`), approved by Pascal 2026-12-13 with the swatch
-sheet. Not done: the banks of ditches and canals (reed along the water), the damp ground's rushes; then
-heather, cotton grass, marram, the crops and the bulbs.
+sheet.
+
+Reed along the water (2026-12-13): the generator's clumps of reeds (both sides of every water line, round
+every pond, along a shore of reeds) are now said per piece (`Pieces::reeds`), and every sample within 1.2 m of
+one grows the marsh's reed, so ditches, canals and ponds have reed in clumps with gaps, as the pond sketch has.
+It costs nothing measured. The 15 pictures with water beside land approved by Pascal 2026-12-13. Not done: the
+banks' tall grass, the damp ground's rushes; then heather, cotton grass, marram, the crops and the bulbs.
+
+The bench's window has the map window's camera controls (2026-12-13): it had its own and could not move
+along the ground, and a trackpad's two fingers zoomed there (Pascal). Now one implementation for both,
+`camera_input.rs`, tested; not yet tried by hand.
 

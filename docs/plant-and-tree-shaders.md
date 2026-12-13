@@ -52,7 +52,7 @@ flat tones in `shader.wgsl`).
 | 13 | Sand (`sa`) | Marram grass on dunes, blue-grey stiff clumps 0.5 to 1 m | tuft | nothing |
 | 14 | Crop (`cr`) | Wheat 80 cm, still green on 1 June, in rows; poppies at the edges | tuft (rows) | nothing |
 | 15 | Bulbs (`bu`) | The tulips are topped by 1 June: rows of green leaves | tuft (rows) | nothing |
-| 16 | Banks of ditches and canals | Tall grass and reed along the water, as in the sketches | tuft | nothing |
+| 16 | Banks of ditches and canals | Tall grass and reed along the water, as in the sketches | tuft | reed built 2026-12-13: the marsh's reed round each of the generator's clumps of reeds along the water; the tall grass not yet |
 | 17 | Pines on the heath (`he`) | Scots pines: a tall bare leaning trunk, a few flat pads of dark needles at its top (sketches "Heide", "Stuifzand") | crown | built 2026-12-12: a tall bare trunk forking high into flat pads of the crown's rosettes |
 | 18 | Birches on the bog (`bo`) | A few slender birches, white trunks, small light crowns (sketch "Hoogveen") | crown | built 2026-12-12: a slim white trunk with dark marks to near the top, small clumps along its upper part; the bog's trees made 6 to 9 m |
 
