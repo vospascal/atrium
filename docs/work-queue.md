@@ -538,6 +538,7 @@ after a move.
 
 The map's controls (Pascal 2026-12-13, from Google Maps' corner): a **Layers** button in the bottom left of the map
 opens a panel of the look, the drawing and every debug view (`layers.rs`, `layers_svg.rs`; `world {"layer"}`,
-`--layer`). Next, asked: the zoom buttons in a stack with one that brings the map back to the middle; then a walk
+`--layer`). The zoom's buttons are a stack with one over them that shows the whole map again (`Step::Whole`, the
+`0` key, `view {"zoom": "whole"}`). Next, asked: a walk
 view, a person dropped on the map seeing it from eye height (tried in two pictures with the tilt limit lifted: it
 holds up; needs the camera to look level, a sky, seeing further, and walking keys).
