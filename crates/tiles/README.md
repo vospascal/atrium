@@ -429,7 +429,7 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
     and falls smoothly (smoothstep) from half the speed at the bank to nothing 1.5 m past it. With two lines in reach
     the nearer centre line wins, so a junction does not blend two directions. Nothing moves in the model: the flow is
     recorded for a shader, and later the sound, to read.
-  - *the paths*, one part `path` for each path (the generated one and every way): a ribbon as wide as its path (1.4 m for the generated path and a footpath, 3 m for a track), cut every 0.5 m, whose two edge points of each cross
+  - *the paths*, one part `path` for each path (the generated one and every way): a ribbon as wide as its path (1.4 m for the generated path and a footpath, 3 m for a track; a known gap: the drawing draws a track as its two ruts, the model still as one ribbon), cut every 0.5 m, whose two edge points of each cross
     section are half a width either side of the line across its direction, so it is its width to rounding even in a
     bend, each 0.04 m over the ground under it and with the ground's normal. Where the ground under the middle is
     under the water, and for 2 m past it either side, the ribbon holds the level of the banks (linear between the last
@@ -964,6 +964,13 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 
 ## Decisions that look wrong and are right
 
+- **Two drawn ways that meet end to end are one way** (`TileMap::with_way`, `Way::joined`, Pascal 2026-12-13): where an
+  end of a new way is within 0.15 m of an end of a drawn way of its kind (an end snapped to another is that end to the
+  decimetre), the two are joined and the line is smoothed again within 9 m of the joint (`smoothing::smoothed_around`,
+  three bell curves' widths; beyond, every point is where it was), so a path drawn from the left and one from the right
+  bend smoothly through where they met; a way between two ends joins both. Kept apart, each was smooth on its own and
+  they met in a corner. A way that ends on another's side is a junction and stays its own, and a footpath does not join
+  a track. Should the smoothed joint go into water, the way is added as drawn, not joined.
 - **The walking path is smoothed, except where it walks on a dike** (`smoothing.rs`, Pascal 2026-12-13: he pointed at its
   kinks). The line through the hexes' centres and doors turns by up to 60 degrees within a few metres where it changes hex;
   it is averaged over a bell curve 3 m wide along it, as a drawn path is (`smoothed_line`, which the app calls for a drag:

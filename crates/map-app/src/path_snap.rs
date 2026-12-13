@@ -31,7 +31,9 @@ pub fn near(pieces: &Pieces, point: Point, reach: f64) -> Vec<Stretch> {
     let mut stretches: Vec<Stretch> = Vec::new();
     for piece in held {
         for stretch in pieces.paths(piece) {
-            if !stretches.contains(stretch) && distance_to(point, stretch).0 <= reach {
+            if !stretches.contains(stretch)
+                && distance_to(point, stretch.from, stretch.to).0 <= reach
+            {
                 stretches.push(*stretch);
             }
         }
@@ -63,21 +65,14 @@ pub fn snapped(point: Point, stretches: &[Stretch]) -> Point {
 pub fn nearest_point(point: Point, stretches: &[Stretch]) -> Option<(f64, Point)> {
     stretches
         .iter()
-        .map(|stretch| distance_to(point, stretch))
+        .map(|stretch| distance_to(point, stretch.from, stretch.to))
         .min_by(|first, second| first.0.total_cmp(&second.0))
 }
 
 /// How far `point` is from the line through `line`'s points, if it has two or more.
 pub fn distance_to_line(point: Point, line: &[Point]) -> Option<f64> {
     line.windows(2)
-        .map(|pair| {
-            let stretch = Stretch {
-                from: pair[0],
-                to: pair[1],
-                width: 0.0,
-            };
-            distance_to(point, &stretch).0
-        })
+        .map(|pair| distance_to(point, pair[0], pair[1]).0)
         .min_by(f64::total_cmp)
 }
 
@@ -100,8 +95,8 @@ fn ends(stretches: &[Stretch]) -> Vec<Point> {
 }
 
 /// How far `point` is from the line of `stretch`, and the nearest point of it.
-fn distance_to(point: Point, stretch: &Stretch) -> (f64, Point) {
-    let (from, to) = (stretch.from, stretch.to);
+/// How far `point` is from the straight piece from `from` to `to`, and the nearest point of it.
+fn distance_to(point: Point, from: Point, to: Point) -> (f64, Point) {
     let (along_east, along_north) = (to.0 - from.0, to.1 - from.1);
     let squared = along_east * along_east + along_north * along_north;
     let along = if squared == 0.0 {
@@ -126,7 +121,7 @@ mod tests {
         Stretch {
             from,
             to,
-            width: 1.4,
+            kind: atrium_tiles::WayKind::Footpath,
         }
     }
 

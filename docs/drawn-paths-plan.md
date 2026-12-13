@@ -64,7 +64,7 @@ tile is painted under it later; the share code does not hold ways (see `crates/t
 
 ## Not decided (Pascal)
 
-- **Which kinds?** A footpath and a farm track are proposed. A shell path (white, of crushed shells, as on Texel) or
+- **Which kinds?** A footpath and a farm track are built; a track is two ruts with grass between (Pascal 2026-12-13). A shell path (white, of crushed shells, as on Texel) or
   a brick lane would be more.
 - **Does a path cut into a slope?** A real path on a dune flattens the ground across it. Proposed: not at first; the
   way lies on the ground as it is.

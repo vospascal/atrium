@@ -1772,10 +1772,17 @@ heath, a marsh and a bog can follow as rows.
   path. No new form or shader: a clump is the marsh's row on those samples. A clump is a little square, the
   row being the nearest sample's. It costs nothing measured (a ditch and a canal 2 ms a frame either way).
 - **Every path is bare** (`Pieces::paths`, Pascal 2026-12-13: the grass covered it): nothing grows on a sample
-  within half a path's width and its drawn edge (`plants::PATH_EDGE_WIDTH`, the generator's 0.35 m outline) of
-  its line, by that path's own width (1.4 m for the generated path and a footpath, 3 m for a track), so the
-  drawing's dry earth shows where it draws the path (`plants::on_the_path`, pure). The grass's edge along it is
-  the samples' metre steps, as a clump of reed is a little square. Trees and reeds keep off by the layout.
+  within half a footpath's width and its drawn edge (`plants::PATH_EDGE_WIDTH`, the generator's 0.35 m outline) of
+  its line, so the drawing's dry earth shows where it draws the path (`plants::on_the_path`, pure). The grass's
+  edge along it is the samples' metre steps, as a clump of reed is a little square. Trees and reeds keep off by
+  the layout.
+- **A track is two ruts with grass between them** (`WayKind::ruts`, Pascal 2026-12-13): the drawing draws two
+  ruts of bare earth 0.5 m wide with a 0.12 m edge, their middles 1.6 m apart (a tractor's wheels), and not a band
+  of the track's 3 m; the ground between them and along them is the field's, drawn. The grass keeps off to the
+  outer edge of the ruts, 1.17 m from the line, and off the strip between them too: half a metre is too narrow for
+  the plant field's sample a metre, so the middle is the field's drawn ground, read as short grass, with tall
+  tufts up to the ruts' outer edges either side. The preview while a track is drawn is its two ruts. The 3 m is the
+  width trees and reeds keep off and the bridges are made for.
 - **A flower's head** is one of four colours, of flowers a Dutch meadow has: the yellow of a buttercup, the
   white of a daisy, the pink of red clover, the lilac of the cuckoo flower (the colours by eye).
 - **Seen and set three ways**: `G` in the window and in the bench, `--no-plants` with `--picture`,
@@ -2062,7 +2069,10 @@ points (Pascal 2026-12-13: "some smoothing"). Releasing commits it as one
 `Session::draw_way` step, and a drag shorter than 2 m commits nothing. A click without a drag sets a start and the next
 click commits a straight way from it (Escape, or choosing another row, forgets the start; the preview follows the
 pointer while a start is set). The end of a new way within 3 m of an end of another path snaps to it, else to its line
-(`path_snap.rs`; the generated path counts, the stretches come from the pieces the window holds). While drawing, a
+(`path_snap.rs`; the generated path counts, the stretches come from the pieces the window holds). A way whose end
+snapped to the end of a drawn way of its kind becomes one with it, smoothed again for 9 m either side of where they
+met (`TileMap::with_way`, Pascal 2026-12-13: two paths drawn from left and right should run into each other smoothly);
+one that ends on another's side is a junction and stays a way of its own. While drawing, a
 ribbon of the way's width lies on the ground, earth coloured and half see-through, red where `TileMap::with_way` would
 refuse (over a lake, a pond, the sea or off the map); the refusal is the window title and the release or the click then
 commits nothing and keeps the start (`path_preview.rs`; the colours and the opacity are `path_preview_*` in

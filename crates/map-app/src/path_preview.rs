@@ -1,7 +1,10 @@
 //! A path as it will be drawn, shown while it is drawn: a ribbon of the path's width lying on the
-//! ground in the colour of its earth, half see-through, red where the map would refuse it. Pure
+//! ground in the colour of its earth, or a track's two ruts, half see-through, red where the map would
+//! refuse it. Pure
 //! geometry, as `pin.rs` is; the frame draws it as see-through triangles over the world
 //! (`Draw::Overlay`).
+
+use atrium_tiles::WayKind;
 
 use crate::pin::premultiplied;
 use crate::terrain::WorldVertex;
@@ -20,20 +23,21 @@ const MOST_MITRE: f64 = 2.0;
 
 type Point = (f64, f64);
 
-/// A path to show: its line, how wide it is, and why the map would refuse it if it would.
+/// A path to show: its line, what sort of path it is, and why the map would refuse it if it would.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preview {
     /// East and north in metres, from one end to the other.
     pub points: Vec<Point>,
-    /// How wide the path is, in metres.
-    pub width: f64,
+    /// What sort of path it is: how wide, and whether it is a track's two ruts.
+    pub kind: WayKind,
     /// The map's reason for refusing the path, as the tiles crate wrote it.
     pub refusal: Option<String>,
 }
 
 /// The triangles of the ribbon of `preview`: its line draped on the ground (`height_at` is the
 /// ground's height at a point), in `earth` where the path can be drawn and `refused` where the map
-/// would refuse it, `alpha` of 255 being opaque.
+/// would refuse it, `alpha` of 255 being opaque. A footpath is one ribbon of its width, a track two of
+/// its ruts' width either side of its line, as the drawing will draw them.
 pub fn ribbon(
     preview: &Preview,
     height_at: impl Fn(f64, f64) -> f64,
@@ -50,17 +54,22 @@ pub fn ribbon(
         alpha,
     );
     let line = cut(&preview.points);
-    let half = preview.width / 2.0;
-    let edges: Vec<(Point, Point)> = (0..line.len())
-        .map(|index| {
-            let (across_east, across_north, reach) = across(&line, index);
-            let offset = (across_east * half * reach, across_north * half * reach);
-            (
-                (line[index].0 + offset.0, line[index].1 + offset.1),
-                (line[index].0 - offset.0, line[index].1 - offset.1),
-            )
-        })
-        .collect();
+    let acrosses: Vec<(f64, f64, f64)> =
+        (0..line.len()).map(|index| across(&line, index)).collect();
+    // each strip from one distance to the left of the line to another
+    let strips: Vec<(f64, f64)> = match preview.kind.ruts() {
+        Some(ruts) => {
+            let (middle, half) = (ruts.apart / 2.0, ruts.width / 2.0);
+            vec![
+                (middle + half, middle - half),
+                (-middle + half, -middle - half),
+            ]
+        }
+        None => {
+            let half = preview.kind.width() / 2.0;
+            vec![(half, -half)]
+        }
+    };
     let vertex = |(east, north): Point| WorldVertex {
         position: [
             east as f32,
@@ -69,11 +78,26 @@ pub fn ribbon(
         ],
         colour,
     };
-    let mut triangles = Vec::with_capacity(edges.len().saturating_sub(1) * 6);
-    for pair in edges.windows(2) {
-        let ((left, right), (next_left, next_right)) = (pair[0], pair[1]);
-        for corner in [left, right, next_left, right, next_right, next_left] {
-            triangles.push(vertex(corner));
+    let mut triangles = Vec::with_capacity(line.len().saturating_sub(1) * 6 * strips.len());
+    for (left_of, right_of) in strips {
+        let edges: Vec<(Point, Point)> = line
+            .iter()
+            .zip(&acrosses)
+            .map(|(point, (across_east, across_north, reach))| {
+                let at = |distance: f64| {
+                    (
+                        point.0 + across_east * distance * reach,
+                        point.1 + across_north * distance * reach,
+                    )
+                };
+                (at(left_of), at(right_of))
+            })
+            .collect();
+        for pair in edges.windows(2) {
+            let ((left, right), (next_left, next_right)) = (pair[0], pair[1]);
+            for corner in [left, right, next_left, right, next_right, next_left] {
+                triangles.push(vertex(corner));
+            }
         }
     }
     triangles
@@ -138,10 +162,10 @@ mod tests {
     const EARTH: [u8; 3] = [217, 201, 160];
     const RED: [u8; 3] = [217, 51, 46];
 
-    fn preview(points: &[Point], width: f64, refusal: Option<&str>) -> Preview {
+    fn preview(points: &[Point], kind: WayKind, refusal: Option<&str>) -> Preview {
         Preview {
             points: points.to_vec(),
-            width,
+            kind,
             refusal: refusal.map(str::to_owned),
         }
     }
@@ -149,7 +173,7 @@ mod tests {
     #[test]
     fn a_straight_path_is_a_ribbon_of_its_width_cut_every_metre() {
         let triangles = ribbon(
-            &preview(&[(0.0, 0.0), (10.0, 0.0)], 1.4, None),
+            &preview(&[(0.0, 0.0), (10.0, 0.0)], WayKind::Footpath, None),
             |_, _| 0.0,
             EARTH,
             RED,
@@ -168,7 +192,7 @@ mod tests {
     fn the_ribbon_lies_on_the_ground_a_little_over_it() {
         let slope = |east: f64, _north: f64| east * 0.2;
         let triangles = ribbon(
-            &preview(&[(0.0, 0.0), (6.0, 0.0)], 3.0, None),
+            &preview(&[(0.0, 0.0), (6.0, 0.0)], WayKind::Track, None),
             slope,
             EARTH,
             RED,
@@ -184,7 +208,7 @@ mod tests {
     fn the_ribbon_is_the_earths_colour_half_see_through_and_red_where_it_is_refused() {
         let drawn = |refusal| {
             ribbon(
-                &preview(&[(0.0, 0.0), (4.0, 0.0)], 1.4, refusal),
+                &preview(&[(0.0, 0.0), (4.0, 0.0)], WayKind::Footpath, refusal),
                 |_, _| 0.0,
                 EARTH,
                 RED,
@@ -205,7 +229,7 @@ mod tests {
 
     #[test]
     fn a_right_angle_keeps_the_ribbons_width_and_a_hairpin_does_not_spike() {
-        let width = 2.0;
+        let width = WayKind::Footpath;
         let corner = ribbon(
             &preview(&[(0.0, 0.0), (5.0, 0.0), (5.0, 5.0)], width, None),
             |_, _| 0.0,
@@ -213,12 +237,12 @@ mod tests {
             RED,
             140,
         );
-        // the outer edge's corner is pushed out to the mitre, a metre beyond the line each way
+        // the outer edge's corner is pushed out to the mitre, half the width beyond the line each way
         let furthest_east = corner
             .iter()
             .map(|vertex| vertex.position[0])
             .fold(f32::MIN, f32::max);
-        assert!((furthest_east - 6.0).abs() < 1e-4, "{furthest_east}");
+        assert!((furthest_east - 5.7).abs() < 1e-4, "{furthest_east}");
         let hairpin = ribbon(
             &preview(&[(0.0, 0.0), (5.0, 0.0), (0.0, 0.1)], width, None),
             |_, _| 0.0,
@@ -227,21 +251,51 @@ mod tests {
             140,
         );
         for vertex in &hairpin {
-            assert!(vertex.position[0] < 5.0 + 2.0 + 1e-3);
-            assert!(vertex.position[1].abs() < 2.0 + 1e-3);
+            assert!(vertex.position[0] < 5.0 + 1.4 + 1e-3);
+            assert!(vertex.position[1].abs() < 1.4 + 1e-3);
         }
+    }
+
+    #[test]
+    fn a_track_is_its_two_ruts_and_nothing_between_them() {
+        let triangles = ribbon(
+            &preview(&[(0.0, 0.0), (10.0, 0.0)], WayKind::Track, None),
+            |_, _| 0.0,
+            EARTH,
+            RED,
+            140,
+        );
+        // two ribbons of ten stretches each
+        assert_eq!(triangles.len(), 2 * 10 * 6);
+        // each rut half a metre wide with its middle 0.8 m off the line: from 0.55 to 1.05 m either side
+        for vertex in &triangles {
+            let off = vertex.position[1].abs();
+            assert!(
+                (off - 0.55).abs() < 1e-5 || (off - 1.05).abs() < 1e-5,
+                "{off}"
+            );
+        }
+        assert!(triangles.iter().any(|vertex| vertex.position[1] > 0.0));
+        assert!(triangles.iter().any(|vertex| vertex.position[1] < 0.0));
     }
 
     #[test]
     fn a_point_is_no_ribbon() {
         assert!(ribbon(
-            &preview(&[(1.0, 1.0)], 1.4, None),
+            &preview(&[(1.0, 1.0)], WayKind::Footpath, None),
             |_, _| 0.0,
             EARTH,
             RED,
             140
         )
         .is_empty());
-        assert!(ribbon(&preview(&[], 1.4, None), |_, _| 0.0, EARTH, RED, 140).is_empty());
+        assert!(ribbon(
+            &preview(&[], WayKind::Footpath, None),
+            |_, _| 0.0,
+            EARTH,
+            RED,
+            140
+        )
+        .is_empty());
     }
 }

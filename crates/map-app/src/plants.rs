@@ -130,17 +130,23 @@ pub fn round_the_reeds(clumps: &[(f64, f64)], corner: (f64, f64)) -> Vec<bool> {
 /// on each side, which the drawing draws in a darker earth.
 pub const PATH_EDGE_WIDTH: f64 = 0.35;
 
-/// Which samples of a piece whose north-west corner is `corner` (metres east, metres north) are within
-/// half a path's width and its drawn edge (`PATH_EDGE_WIDTH`) of the stretches of the paths that reach it
-/// (`Pieces::paths`), each by its own width, so the grass stops where the drawing's earth does: row by
-/// row from the north side, as a field's. A tuft takes its kind from the nearest sample of the field, so
-/// the bare strip's edge is the samples' metre steps.
+/// Which samples of a piece whose north-west corner is `corner` (metres east, metres north) are on the
+/// paths that reach it (`Pieces::paths`), so the grass stops where the drawing's earth does: row by row
+/// from the north side, as a field's. A footpath is bare within half its width and its drawn edge
+/// (`PATH_EDGE_WIDTH`). A track is bare to the outer edge of its ruts: the strip between them is half a
+/// metre wide and the field has a sample a metre, too coarse to grow tufts in it, so it shows the field's
+/// drawn ground, as short grass (Pascal 2026-12-13, the ruts' look). A tuft takes its kind from the
+/// nearest sample of the field, so the bare strip's edge is the samples' metre steps.
 pub fn on_the_path(stretches: &[Stretch], corner: (f64, f64)) -> Vec<bool> {
     let across = PlantField::ACROSS;
     let mut bare = vec![false; across * across];
     let (west, north) = corner;
-    for Stretch { from, to, width } in stretches {
-        let reach = width / 2.0 + PATH_EDGE_WIDTH;
+    for stretch in stretches {
+        let (from, to) = (stretch.from, stretch.to);
+        let reach = match stretch.kind.ruts() {
+            Some(ruts) => ruts.apart / 2.0 + ruts.width / 2.0 + ruts.edge,
+            None => stretch.width() / 2.0 + PATH_EDGE_WIDTH,
+        };
         // in the field's columns and rows
         let (from, to) = ((from.0 - west, north - from.1), (to.0 - west, north - to.1));
         let (along_column, along_row) = (to.0 - from.0, to.1 - from.1);
@@ -361,6 +367,7 @@ fn blocks_of(sample: usize, cells: usize) -> impl Iterator<Item = usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atrium_tiles::WayKind;
 
     #[test]
     fn nothing_grows_within_the_paths_drawn_width_and_its_edge_and_it_grows_just_past_it() {
@@ -369,7 +376,7 @@ mod tests {
         let path = [Stretch {
             from: (-5.0, -10.0),
             to: (200.0, -10.0),
-            width: 1.4,
+            kind: WayKind::Footpath,
         }];
         let bare = on_the_path(&path, corner);
         let at = |column: usize, row: usize| bare[row * PlantField::ACROSS + column];
@@ -383,7 +390,7 @@ mod tests {
         let stretch = |from: (f64, f64), to: (f64, f64)| Stretch {
             from,
             to,
-            width: 1.4,
+            kind: WayKind::Footpath,
         };
         assert!(
             on_the_path(&[stretch((500.0, -10.0), (600.0, -10.0))], corner)
@@ -395,45 +402,37 @@ mod tests {
     }
 
     #[test]
-    fn a_track_is_bare_by_its_own_width_and_the_widest_path_where_two_meet() {
+    fn a_track_is_bare_to_the_outer_edge_of_its_ruts_and_where_two_paths_meet_either_keeps_it_bare()
+    {
         // a track (3 m) along the line half a metre past the 10th row, so the samples are 0.5, 1.5, 2.5 m
         // off it; and across it a footpath (1.4 m) down the 40th column
         let corner = (0.0, 0.0);
         let along = Stretch {
             from: (-5.0, -10.5),
             to: (200.0, -10.5),
-            width: 3.0,
+            kind: WayKind::Track,
         };
         let across = Stretch {
             from: (40.0, 5.0),
             to: (40.0, -60.0),
-            width: 1.4,
+            kind: WayKind::Footpath,
         };
         let at = |bare: &[bool], column: usize, row: usize| bare[row * PlantField::ACROSS + column];
         let track = on_the_path(&[along], corner);
-        // half the width and the edge is 1.85 m: 1.5 m off is bare, 2.5 m off is not
+        // the outer edge of a rut is 0.8 + 0.25 + 0.12 = 1.17 m off: 0.5 m off is bare, 1.5 m off grows,
+        // nearer than a footpath's verge would (1.05 m) by a sixth of a metre and far nearer than the
+        // track's whole width (1.5 m and its edge)
         for column in [0, 20, 100] {
             assert!(at(&track, column, 10) && at(&track, column, 11));
-            assert!(at(&track, column, 9) && at(&track, column, 12), "1.5 m off");
             assert!(
-                !at(&track, column, 8) && !at(&track, column, 13),
-                "2.5 m off"
+                !at(&track, column, 9) && !at(&track, column, 12),
+                "1.5 m off"
             );
         }
-        // a footpath on the same line is bare to 1.05 m only
-        let footpath = on_the_path(
-            &[Stretch {
-                width: 1.4,
-                ..along
-            }],
-            corner,
-        );
-        assert!(at(&footpath, 20, 10) && at(&footpath, 20, 11));
-        assert!(!at(&footpath, 20, 9) && !at(&footpath, 20, 12));
         // both: where they meet, what either keeps bare
         let both = on_the_path(&[along, across], corner);
         assert!(at(&both, 40, 30) && at(&both, 41, 30) && !at(&both, 42, 30));
-        assert!(at(&both, 20, 9) && !at(&both, 20, 8));
+        assert!(at(&both, 20, 10) && !at(&both, 20, 9));
     }
 
     #[test]

@@ -134,7 +134,7 @@ pub fn on_generated_path(point: Point, stretches: &[Stretch], drawn: &[Way]) -> 
         .iter()
         .filter_map(|stretch| {
             let (far, at) = path_snap::nearest_point(point, std::slice::from_ref(stretch))?;
-            (far <= stretch.width / 2.0 + CLICK_MARGIN_METRES).then_some((far, at))
+            (far <= stretch.width() / 2.0 + CLICK_MARGIN_METRES).then_some((far, at))
         })
         .min_by(|first, second| first.0.total_cmp(&second.0));
     let Some((_, at)) = nearest else {
@@ -150,8 +150,8 @@ mod tests {
     use super::*;
     use atrium_tiles::WayKind;
 
-    fn stretch(from: Point, to: Point, width: f64) -> Stretch {
-        Stretch { from, to, width }
+    fn stretch(from: Point, to: Point, kind: WayKind) -> Stretch {
+        Stretch { from, to, kind }
     }
 
     fn nothing_near(_: Point) -> Vec<Stretch> {
@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn the_ends_of_a_drag_snap_to_the_paths_near_them_and_the_middle_does_not() {
-        let road = stretch((0.0, 2.0), (0.0, 30.0), 1.4);
+        let road = stretch((0.0, 2.0), (0.0, 30.0), WayKind::Footpath);
         let near = |point: Point| {
             if point.0.abs() < 20.0 {
                 vec![road]
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn a_straight_way_is_two_snapped_points_and_two_that_land_together_are_none() {
-        let road = stretch((0.0, 0.0), (0.0, 20.0), 1.4);
+        let road = stretch((0.0, 0.0), (0.0, 20.0), WayKind::Footpath);
         let near = |_: Point| vec![road];
         assert_eq!(
             straight_line((10.0, 10.0), (1.0, 12.0), &near),
@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_click_is_on_the_generated_path_within_its_half_width_and_a_metre() {
-        let generated = stretch((0.0, 0.0), (20.0, 0.0), 1.4);
+        let generated = stretch((0.0, 0.0), (20.0, 0.0), WayKind::Footpath);
         // 1.69 m off a line 1.4 m wide is within 0.7 + 1
         assert!(on_generated_path((10.0, 1.69), &[generated], &[]));
         assert!(!on_generated_path((10.0, 1.8), &[generated], &[]));
@@ -251,9 +251,9 @@ mod tests {
     #[test]
     fn a_click_on_a_drawn_way_is_not_on_the_generated_path_and_one_beside_it_is() {
         // the generated path east along the axis, and a track drawn over the same ground to its north
-        let generated = stretch((0.0, 0.0), (30.0, 0.0), 1.4);
+        let generated = stretch((0.0, 0.0), (30.0, 0.0), WayKind::Footpath);
         let track = Way::new(WayKind::Track, &[(0.0, 5.0), (30.0, 5.0)]).unwrap();
-        let drawn = stretch((0.0, 5.0), (30.0, 5.0), 3.0);
+        let drawn = stretch((0.0, 5.0), (30.0, 5.0), WayKind::Track);
         let both = [generated, drawn];
         assert!(!on_generated_path(
             (15.0, 5.5),
@@ -268,7 +268,7 @@ mod tests {
         // a drawn way laid over the generated path is what a click there is on: erase it, then the
         // generated path under it can be clicked
         let over = Way::new(WayKind::Footpath, &[(0.0, 0.0), (30.0, 0.0)]).unwrap();
-        let along = stretch((0.0, 0.0), (30.0, 0.0), 1.4);
+        let along = stretch((0.0, 0.0), (30.0, 0.0), WayKind::Footpath);
         assert!(!on_generated_path(
             (15.0, 0.0),
             &[generated, along],

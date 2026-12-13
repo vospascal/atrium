@@ -1378,7 +1378,7 @@ pub(crate) mod tests {
         assert!(overlays(&screen).is_empty(), "no path, no ribbon");
         let preview = |refusal: Option<&str>| Preview {
             points: vec![(40.0, -40.0), (60.0, -45.0)],
-            width: 1.4,
+            kind: atrium_tiles::WayKind::Footpath,
             refusal: refusal.map(str::to_owned),
         };
         screen.set_path_preview(Some(preview(None)));

@@ -404,7 +404,7 @@ impl Session {
             let way = Way::new(kind, &line).ok()?;
             Some(Preview {
                 points: way.points(),
-                width: kind.width(),
+                kind,
                 refusal: self.map.with_way(way).err().map(|why| why.to_string()),
             })
         });
@@ -1036,7 +1036,7 @@ mod tests {
             session.path_drag_to(*point, &nothing_near);
         }
         let preview = session.path_preview().expect("a way to show");
-        assert_eq!(preview.width, 1.4);
+        assert_eq!(preview.kind, atrium_tiles::WayKind::Footpath);
         assert_eq!(preview.refusal, None);
         assert!(preview.points.len() > 25, "{}", preview.points.len());
         // not committed until it is let go
@@ -1244,7 +1244,7 @@ mod tests {
         let generated = atrium_tiles::Stretch {
             from: (east - 30.0, north + 30.0),
             to: (east + 30.0, north + 30.0),
-            width: 1.4,
+            kind: atrium_tiles::WayKind::Footpath,
         };
         let near_generated = move |_: (f64, f64)| vec![generated];
         session.path_press((east, north + 30.5));

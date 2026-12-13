@@ -169,7 +169,7 @@ fn crossed_stretches(world: &World) -> Vec<Crossed> {
                 .collect();
             if !inside.is_empty() {
                 stretches.push(Crossed {
-                    width: path.width,
+                    width: path.width(),
                     points: inside,
                 });
             }

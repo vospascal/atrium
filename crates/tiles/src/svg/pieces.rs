@@ -241,7 +241,7 @@ pub(super) fn cut(
                         .push(Stretch {
                             from: (from.x, from.y),
                             to: (to.x, to.y),
-                            width: walking.width,
+                            kind: walking.kind,
                         });
                 }
             }
@@ -1281,7 +1281,7 @@ mod tests {
                 after
                     .paths(**piece)
                     .iter()
-                    .any(|stretch| stretch.width == 3.0)
+                    .any(|stretch| stretch.kind == crate::WayKind::Track)
             })
             .copied()
             .collect();
@@ -1294,20 +1294,22 @@ mod tests {
         assert!(!carrying.is_empty());
         assert_eq!(carrying, changed);
         assert!(carrying.len() < after_prints.len());
-        // What a piece carries of the way is its stretches, with the width of its kind, after
-        // those of the generated path, which keep their 1.4 m.
+        // What a piece carries of the way is its stretches, of its kind, after those of the
+        // generated path, which is a footpath.
         for piece in &carrying {
             let stretches = after.paths(*piece);
             let ours: Vec<&Stretch> = stretches
                 .iter()
-                .filter(|stretch| stretch.width == 3.0)
+                .filter(|stretch| stretch.kind == crate::WayKind::Track)
                 .collect();
             assert_eq!(ours.len(), 1);
             assert_eq!(ours[0].from, way.points()[0]);
             assert_eq!(ours[0].to, way.points()[1]);
-            assert!(stretches
-                .iter()
-                .all(|stretch| [1.4, 3.0].contains(&stretch.width)));
+            assert!(stretches.iter().all(|stretch| [
+                crate::WayKind::Footpath,
+                crate::WayKind::Track
+            ]
+            .contains(&stretch.kind)));
             assert_eq!(stretches.last(), Some(ours[0]));
         }
         // A track is not a footpath: the same line as another kind is another print.

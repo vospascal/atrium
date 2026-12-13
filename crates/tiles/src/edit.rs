@@ -120,7 +120,36 @@ impl TileMap {
     /// no tile under it) or in a tile of open water: a lake, the sea or a pond. A water line (a
     /// ditch, a canal, a stream) is no reason: the way crosses it on a bridge. The error says
     /// where the way goes wrong.
+    ///
+    /// Where an end of the way is at an end of a drawn way of its kind, the two become one, smoothed
+    /// through where they met (Pascal 2026-12-13: two paths drawn from left and right that meet
+    /// should run smoothly into each other); both ends can join, three ways becoming one. A way
+    /// that meets another along its side, a junction, stays a way of its own.
     pub fn with_way(&self, way: Way) -> Result<TileMap, TilesError> {
+        self.refusal(&way)?;
+        let mut ways = self.ways().to_vec();
+        let mut joined = way.clone();
+        while let Some((index, longer)) = ways
+            .iter()
+            .enumerate()
+            .find_map(|(index, other)| joined.joined(other).map(|longer| (index, longer)))
+        {
+            ways.remove(index);
+            joined = longer;
+        }
+        // smoothing the joint moves the line by a metre at most; should that take it into water, the
+        // way is added as it was drawn, meeting the other without being joined to it
+        if self.refusal(&joined).is_ok() {
+            ways.push(joined);
+        } else {
+            ways = self.ways().to_vec();
+            ways.push(way);
+        }
+        Ok(self.with_ways(ways))
+    }
+
+    /// Why `way` cannot be drawn on this map, if it cannot (`with_way`).
+    fn refusal(&self, way: &Way) -> Result<(), TilesError> {
         for point in way.sampled() {
             match self.kind_at(Hex::containing(point)) {
                 None => {
@@ -140,9 +169,7 @@ impl TileMap {
                 Some(_) => {}
             }
         }
-        let mut ways = self.ways().to_vec();
-        ways.push(way);
-        Ok(self.with_ways(ways))
+        Ok(())
     }
 
     /// The map without the parts of its drawn ways that are within `radius` metres of the point
@@ -473,6 +500,81 @@ mod tests {
             assert_eq!(after.ways(), std::slice::from_ref(&drawn));
             assert!(!after.has_generated_path());
         }
+    }
+
+    const FIELDS: &str =
+        "pa pa pa pa pa\n pa pa pa pa pa\npa pa pa pa pa\n pa pa pa pa pa\npa pa pa pa pa\n";
+
+    /// The ends of `way`, as metres.
+    fn ends(way: &Way) -> ((f64, f64), (f64, f64)) {
+        let points = way.points();
+        (points[0], points[points.len() - 1])
+    }
+
+    fn rounded(point: (f64, f64)) -> (f64, f64) {
+        (
+            (point.0 * 10.0).round() / 10.0,
+            (point.1 * 10.0).round() / 10.0,
+        )
+    }
+
+    #[test]
+    fn two_ways_drawn_towards_each_other_become_one_that_bends_smoothly_where_they_met() {
+        let fields = map(FIELDS);
+        let joint = centre(2, 2);
+        // one from the west to the middle, then one from the north to the middle: a right angle
+        let from_the_west = way(WayKind::Footpath, &[centre(2, 0), joint]);
+        let from_the_north = way(WayKind::Footpath, &[centre(0, 2), joint]);
+        let joined = fields
+            .with_way(from_the_west)
+            .unwrap()
+            .with_way(from_the_north)
+            .unwrap();
+        let [one] = joined.ways() else {
+            panic!("one way: {:?}", joined.ways());
+        };
+        assert_eq!(ends(one), (rounded(centre(0, 2)), rounded(centre(2, 0))));
+        // the corner is rounded: the way passes well inside it
+        let nearest = one
+            .points()
+            .iter()
+            .map(|point| (point.0 - joint.0).hypot(point.1 - joint.1))
+            .fold(f64::MAX, f64::min);
+        assert!(nearest > 1.0, "{nearest} m from the corner");
+        // it reads back from its text as it is
+        assert_eq!(map(&joined.to_string()), joined);
+    }
+
+    #[test]
+    fn a_way_between_two_ends_joins_both_and_a_junction_or_another_kind_stays_apart() {
+        let fields = map(FIELDS);
+        let west = way(WayKind::Track, &[centre(2, 0), centre(2, 1)]);
+        let east = way(WayKind::Track, &[centre(2, 4), centre(2, 3)]);
+        let between = way(WayKind::Track, &[centre(2, 1), centre(2, 3)]);
+        let three = fields
+            .with_way(west)
+            .unwrap()
+            .with_way(east)
+            .unwrap()
+            .with_way(between)
+            .unwrap();
+        let [one] = three.ways() else {
+            panic!("one way: {:?}", three.ways());
+        };
+        let (first, last) = ends(one);
+        let mut both = [first, last];
+        both.sort_by(|one, other| one.0.total_cmp(&other.0));
+        assert_eq!(both, [rounded(centre(2, 0)), rounded(centre(2, 4))]);
+        // a way that ends on its side is a junction: two ways
+        let side = way(WayKind::Track, &[centre(0, 2), centre(2, 2)]);
+        assert_eq!(three.with_way(side).unwrap().ways().len(), 2);
+        // a footpath that ends where a track ends is not the track
+        let lone = fields
+            .with_way(way(WayKind::Track, &[centre(2, 0), centre(2, 2)]))
+            .unwrap()
+            .with_way(way(WayKind::Footpath, &[centre(0, 2), centre(2, 2)]))
+            .unwrap();
+        assert_eq!(lone.ways().len(), 2);
     }
 
     #[test]

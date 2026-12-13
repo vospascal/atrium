@@ -53,13 +53,47 @@ pub(crate) struct Crossing {
 
 #[derive(Debug)]
 pub(crate) struct Path {
-    /// How wide the path is, in metres.
-    pub(crate) width: f64,
+    /// What sort of path it is, which says how wide it is and how it is drawn.
+    pub(crate) kind: WayKind,
     /// The hexes the path goes through, from start to end.
     pub(crate) hexes: Vec<Hex>,
     /// The line: the generated path's warped line, a drawn way's points as they were given.
     pub(crate) line: Vec<Point>,
     pub(crate) crossings: Vec<Crossing>,
+}
+
+impl Path {
+    /// How wide the path is, in metres, without its edge.
+    pub(crate) fn width(&self) -> f64 {
+        self.kind.width()
+    }
+
+    /// The lines of a track's two ruts, each half their spacing to one side of the path's line, or none
+    /// for a path that is bare across its width.
+    pub(crate) fn ruts(&self) -> Option<[Vec<Point>; 2]> {
+        let half = self.kind.ruts()?.apart / 2.0;
+        Some([beside(&self.line, half), beside(&self.line, -half)])
+    }
+}
+
+/// The line `offset` metres to the left of `line` (to the right for a negative offset), each point moved
+/// square to the line's way there. A path's line is smooth and bends over metres, far more than a rut is
+/// off it, so the moved line does not fold over itself.
+fn beside(line: &[Point], offset: f64) -> Vec<Point> {
+    (0..line.len())
+        .map(|index| {
+            let (before, after) = (
+                line[index.saturating_sub(1)],
+                line[(index + 1).min(line.len() - 1)],
+            );
+            let along = after - before;
+            let length = along.length();
+            if length == 0.0 {
+                return line[index];
+            }
+            line[index] + Point::new(-along.y, along.x) * (offset / length)
+        })
+        .collect()
 }
 
 pub(crate) fn build(
@@ -186,7 +220,7 @@ pub(crate) fn build(
     let line = smoothing::smoothed_through(&line, &held);
 
     Some(Path {
-        width: WayKind::Footpath.width(),
+        kind: WayKind::Footpath,
         hexes,
         line,
         crossings,

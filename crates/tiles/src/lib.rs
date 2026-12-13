@@ -66,7 +66,7 @@ pub use steps::StepTimes;
 pub use stretch::Stretch;
 pub use svg::{Pieces, View};
 pub use water::{Water, WaterKind};
-pub use way::{Way, WayKind};
+pub use way::{Ruts, Way, WayKind};
 
 use std::fmt;
 

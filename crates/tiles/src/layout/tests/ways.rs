@@ -137,12 +137,12 @@ fn every_way_is_a_path_with_its_own_width_its_own_line_and_the_hexes_it_goes_thr
     let generated_count = generated.paths.len();
     for (path, before) in layout.paths.iter().zip(&generated.paths) {
         assert_eq!(path.line, before.line);
-        assert_eq!(path.width, 1.4);
+        assert_eq!(path.width(), 1.4);
     }
     let [first, second] = &layout.paths[generated_count..] else {
         panic!("two ways")
     };
-    assert_eq!((first.width, second.width), (1.4, 3.0));
+    assert_eq!((first.width(), second.width()), (1.4, 3.0));
     // The line is the way's points, as given: no warp.
     assert_eq!(first.line, footpath.line());
     assert_eq!(second.line, track.line());
@@ -220,7 +220,7 @@ fn trees_keep_off_every_way_by_its_own_width() {
 }
 
 #[test]
-fn the_drawing_draws_every_way_as_wide_as_it_is_with_its_edge_under_the_fills() {
+fn the_drawing_draws_a_footpath_across_its_width_and_a_track_as_two_ruts_edges_under_the_fills() {
     use crate::svg::PATH_FILL;
     let text = "pa pa pa pa\n pa pa pa pa\n";
     let track = drawn(WayKind::Track, &[centre(0, 0), centre(0, 3)]);
@@ -230,11 +230,23 @@ fn the_drawing_draws_every_way_as_wide_as_it_is_with_its_edge_under_the_fills() 
         1,
     );
     let svg = layout.map_svg(View::Top);
-    // The edge is as wide as the path and an edge of 0.35 m on each side.
+    // A footpath's edge is its width and 0.35 m each side; a track is two ruts of 0.5 m with an edge
+    // of 0.12 m each side, and nothing of 3 m.
+    let count = |needle: &str| svg.matches(needle).count();
+    assert_eq!(count("stroke-width=\"0.74\""), 2, "the two ruts' edges");
+    assert_eq!(
+        count(&format!("stroke=\"{PATH_FILL}\" stroke-width=\"0.50\"")),
+        2
+    );
+    assert_eq!(
+        count("stroke-width=\"3.00\""),
+        0,
+        "no band of the track's whole width"
+    );
     let positions: Vec<usize> = [
-        "stroke-width=\"3.70\"".to_owned(),
+        "stroke-width=\"0.74\"".to_owned(),
         "stroke-width=\"2.10\"".to_owned(),
-        format!("stroke=\"{PATH_FILL}\" stroke-width=\"3.00\""),
+        format!("stroke=\"{PATH_FILL}\" stroke-width=\"0.50\""),
         format!("stroke=\"{PATH_FILL}\" stroke-width=\"1.40\""),
     ]
     .iter()

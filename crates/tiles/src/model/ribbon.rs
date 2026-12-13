@@ -89,8 +89,8 @@ pub(super) fn ribbon(
         let direction = direction * (1.0 / length);
         let left = Point::new(-direction.y, direction.x);
         // The right edge first, so that `u` runs across from right to left.
-        for (side, across) in [(-1.0, 0.0), (1.0, path.width)] {
-            let edge = *centre + left * (side * path.width / 2.0);
+        for (side, across) in [(-1.0, 0.0), (1.0, path.width())] {
+            let edge = *centre + left * (side * path.width() / 2.0);
             let (height, normal) = height_and_normal(&layout.surface, edge);
             let on_ground = ground_at(edge, height) + LIFT;
             let (level, normal) = if dry[index].is_none() && levels[index] > on_ground {

@@ -18,7 +18,7 @@ const HEX_STEP: f64 = 0.5;
 pub(in crate::layout) fn drawn(way: &Way, lines: &[Line], chains: &[Chain]) -> Path {
     let line = way.line();
     Path {
-        width: way.kind().width(),
+        kind: way.kind(),
         hexes: hexes_along(&line),
         crossings: crossings::along_line(&line, lines, chains),
         line,

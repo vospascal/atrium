@@ -560,5 +560,7 @@ plan is `docs/drawn-paths-plan.md`, with questions for Pascal): steps 1 to 5 are
 command first (`way`, `erase_way`, `--way`, `--no-generated-path`; the generated path can be erased) and now drawn in
 the window (palette rows `footpath`, `track`, `erase path`; `choose` and `drag` drive it over MCP); a drag is smoothed over a
 bell curve 3 m wide, and so is the generated path (Pascal pointed at its kinks), held at its bridges and gates and along
-dikes (`atrium_tiles::smoothed_line`). Next is step 6, what a drawn way costs from release to screen, and Pascal's look
-at the tool.
+dikes (`atrium_tiles::smoothed_line`). A track is drawn as its two ruts, 0.5 m wide
+and 1.6 m apart, with the field's ground between them, in the drawing and in the preview (`WayKind::ruts`); the 3D
+model's ribbon is still one 3 m band. Two drawn ways of a kind that meet end to end become one, smoothed through the
+joint. Next is step 6, what a drawn way costs from release to screen.

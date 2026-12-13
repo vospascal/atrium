@@ -39,7 +39,7 @@ impl<'a> Nearby<'a> {
                 world
                     .paths
                     .iter()
-                    .map(|path| (path.line.as_slice(), path.width)),
+                    .map(|path| (path.line.as_slice(), path.width())),
             ),
             line_segments: SegmentIndex::new(world.bounds, line_segments),
             widest_half: world

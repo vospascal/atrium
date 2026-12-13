@@ -78,6 +78,51 @@ pub(crate) fn smoothed_through(line: &[Point], held: &[Vec<Point>]) -> Vec<Point
     result
 }
 
+/// How far either side of a joint between two paths, in metres along the line, the joined path is
+/// smoothed again: three bell curves' widths, past which a point moves by less than a centimetre.
+const JOINT_REACH_METRES: f64 = 3.0 * SMOOTHING_METRES;
+
+/// `line` smoothed again within `JOINT_REACH_METRES` of its point `joint`, where two paths were joined,
+/// and as it was beyond: the corner where they met is rounded and the rest of each is left alone. The
+/// smoothed piece keeps its ends and their headings, so it meets the rest without a bend.
+pub(crate) fn smoothed_around(line: &[Point], joint: usize) -> Vec<Point> {
+    if joint >= line.len() {
+        return line.to_vec();
+    }
+    let mut along = vec![0.0];
+    for pair in line.windows(2) {
+        along.push(along[along.len() - 1] + pair[0].distance(pair[1]));
+    }
+    let total = along[along.len() - 1];
+    let (start, end) = (
+        (along[joint] - JOINT_REACH_METRES).max(0.0),
+        (along[joint] + JOINT_REACH_METRES).min(total),
+    );
+    // the point `metres` along the line, and the index of the first point of the line past it
+    let point_at = |metres: f64| -> (Point, usize) {
+        let next = along
+            .iter()
+            .position(|at| *at > metres)
+            .unwrap_or(line.len());
+        if next == 0 || next == line.len() {
+            return (line[next.min(line.len() - 1)], next);
+        }
+        let (from, to) = (line[next - 1], line[next]);
+        let share = (metres - along[next - 1]) / (along[next] - along[next - 1]);
+        (from + (to - from) * share, next)
+    };
+    let (start_point, after_start) = point_at(start);
+    let (end_point, after_end) = point_at(end);
+    // the line up to the start of the reach, the reach smoothed, and the line on from its end
+    let mut result = line[..after_start].to_vec();
+    let mut reach = vec![start_point];
+    reach.extend_from_slice(&line[after_start..after_end.max(after_start)]);
+    reach.push(end_point);
+    joined(&mut result, &smoothed(&reach));
+    joined(&mut result, &line[after_end.min(line.len())..]);
+    result
+}
+
 /// `points` added to the end of `line`, the first of them left out where it is the line's last point.
 fn joined(line: &mut Vec<Point>, points: &[Point]) {
     let skip = usize::from(line.last().is_some() && line.last() == points.first());
@@ -267,6 +312,29 @@ mod tests {
             .collect();
         let line: Vec<(f64, f64)> = zigzag.iter().map(|point| (point.x, point.y)).collect();
         assert_eq!(plain, smoothed_line(&line));
+    }
+
+    #[test]
+    fn a_joint_is_rounded_and_the_line_away_from_it_is_left_as_it_was() {
+        // two straight paths meeting at a right angle at (30, 0): east along the axis, then north
+        let mut line: Vec<Point> = (0..=30)
+            .map(|east| Point::new(f64::from(east), 0.0))
+            .collect();
+        line.extend((1..=30).map(|north| Point::new(30.0, f64::from(north))));
+        let smooth = smoothed_around(&line, 30);
+        // the corner is cut: the nearest the line gets to it is well off it
+        let nearest = smooth
+            .iter()
+            .map(|point| point.distance(Point::new(30.0, 0.0)))
+            .fold(f64::MAX, f64::min);
+        assert!(nearest > 1.0, "{nearest}");
+        // further than the reach from the joint, every point is where it was
+        assert_eq!(&smooth[..15], &line[..15]);
+        assert_eq!(&smooth[smooth.len() - 15..], &line[line.len() - 15..]);
+        // and the line is not broken where the smoothed piece meets the rest
+        for pair in smooth.windows(2) {
+            assert!(pair[0].distance(pair[1]) < 1.6);
+        }
     }
 
     #[test]

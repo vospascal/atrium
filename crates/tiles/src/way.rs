@@ -21,6 +21,10 @@ const SAMPLE_STEP: f64 = 1.0;
 /// of decimetres of it fits in an `i32`.
 const MOST_METRES: f64 = 1.0e6;
 
+/// How near two ends of ways are, in metres, to be one place where the ways join: an end snapped to
+/// another (`path_snap` in the app) is that end to the decimetre the points are kept to.
+const JOINED_WITHIN: f64 = 0.15;
+
 /// A piece of a way shorter than this, in metres, is not kept when a part of the way is erased.
 const SHORTEST_PIECE: f64 = 1.0;
 
@@ -45,6 +49,20 @@ impl WayKind {
         }
     }
 
+    /// A track's two ruts, where the wheels run, or `None` for a path trodden bare across its whole width.
+    /// A farm track is two bare ruts with grass between them and along them (Pascal 2026-12-13): the
+    /// wheels of a tractor are about 1.6 m apart, centre to centre, on tyres about half a metre wide.
+    pub fn ruts(self) -> Option<Ruts> {
+        match self {
+            WayKind::Footpath => None,
+            WayKind::Track => Some(Ruts {
+                apart: 1.6,
+                width: 0.5,
+                edge: 0.12,
+            }),
+        }
+    }
+
     /// The word that writes the kind in the text form: `footpath` or `track`.
     pub fn name(self) -> &'static str {
         match self {
@@ -57,6 +75,18 @@ impl WayKind {
     pub fn from_name(name: &str) -> Option<WayKind> {
         WayKind::ALL.into_iter().find(|kind| kind.name() == name)
     }
+}
+
+/// The two ruts of a track, either side of its line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ruts {
+    /// How far apart the ruts' middles are, in metres.
+    pub apart: f64,
+    /// How wide each rut is, in metres, without its edge.
+    pub width: f64,
+    /// How wide the darker edge either side of a rut is drawn, in metres: thinner than a path's, as the
+    /// edge of a rut is a lip of earth and not a worn verge. By eye.
+    pub edge: f64,
 }
 
 /// A path drawn on the map: its kind and the points of its line, from one end to the other.
@@ -128,6 +158,41 @@ impl Way {
             }
         }
         samples
+    }
+
+    /// This way and `other` as one, if they are of a kind and an end of one is where an end of the other
+    /// is (within `JOINED_WITHIN`), with the corner where they meet smoothed as a path's line is: two
+    /// paths drawn towards each other become one path that bends smoothly through where they met.
+    /// The joined way runs from this way's far end, so this way's points come first unless it was
+    /// joined at its start.
+    pub(crate) fn joined(&self, other: &Way) -> Option<Way> {
+        if self.kind != other.kind {
+            return None;
+        }
+        let (mine, theirs) = (self.line(), other.line());
+        let meet = |one: Point, two: Point| one.distance(two) <= JOINED_WITHIN;
+        let (mine_first, mine_last) = (mine[0], mine[mine.len() - 1]);
+        let (theirs_first, theirs_last) = (theirs[0], theirs[theirs.len() - 1]);
+        let reversed = |line: &[Point]| line.iter().rev().copied().collect::<Vec<Point>>();
+        let (first, second) = if meet(mine_last, theirs_first) {
+            (mine.clone(), theirs)
+        } else if meet(mine_last, theirs_last) {
+            (mine.clone(), reversed(&theirs))
+        } else if meet(mine_first, theirs_last) {
+            (theirs, mine.clone())
+        } else if meet(mine_first, theirs_first) {
+            (reversed(&theirs), mine.clone())
+        } else {
+            return None;
+        };
+        let joint = first.len() - 1;
+        let mut line = first;
+        line.extend_from_slice(&second[1..]);
+        let points: Vec<(f64, f64)> = crate::smoothing::smoothed_around(&line, joint)
+            .into_iter()
+            .map(|point| (point.x, point.y))
+            .collect();
+        Way::new(self.kind, &points).ok()
     }
 
     /// What is left of the way when everything within `radius` metres of `centre` is taken away:

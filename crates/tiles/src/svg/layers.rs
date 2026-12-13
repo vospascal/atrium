@@ -555,22 +555,33 @@ pub(super) fn reeds(drawing: &Drawing) -> Option<Group> {
 /// first and the fills over them, so that where two paths meet the edge of neither shows across
 /// the other.
 pub(super) fn path(drawing: &Drawing) -> Option<Group> {
-    let lines: Vec<(f64, Vec<Point>)> = drawing
-        .layout
-        .paths
-        .iter()
-        .map(|path| (path.width, drawing.line_on_ground(&path.line, false, 0.0)))
-        .collect();
-    let edges = lines.iter().map(|(width, points)| {
+    // a footpath is bare earth across its width; a track is its two ruts, the ground between them and
+    // along them its field's, with a thinner edge than a path's
+    let mut lines: Vec<(f64, f64, Vec<Point>)> = Vec::new();
+    for path in &drawing.layout.paths {
+        match (path.kind.ruts(), path.ruts()) {
+            (Some(ruts), Some(lines_of_ruts)) => {
+                for rut in lines_of_ruts {
+                    let points = drawing.line_on_ground(&rut, false, 0.0);
+                    lines.push((ruts.width, ruts.edge, points));
+                }
+            }
+            _ => {
+                let points = drawing.line_on_ground(&path.line, false, 0.0);
+                lines.push((path.width(), OUTLINE_WIDTH, points));
+            }
+        }
+    }
+    let edges = lines.iter().map(|(width, edge, points)| {
         round_stroke(
             PATH_EDGE,
-            width + 2.0 * OUTLINE_WIDTH,
+            width + 2.0 * edge,
             Part::line(points.clone(), false),
         )
     });
-    let fills = lines
-        .iter()
-        .map(|(width, points)| round_stroke(PATH_FILL, *width, Part::line(points.clone(), false)));
+    let fills = lines.iter().map(|(width, _, points)| {
+        round_stroke(PATH_FILL, *width, Part::line(points.clone(), false))
+    });
     Group::clipped(edges.chain(fills).collect())
 }
 

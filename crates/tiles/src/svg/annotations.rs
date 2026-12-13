@@ -216,7 +216,7 @@ fn number_the_index_lines(drawing: &Drawing, relief: &Relief, labels: &mut Vec<L
         layout
             .paths
             .iter()
-            .map(|path| (path.line.as_slice(), path.width)),
+            .map(|path| (path.line.as_slice(), path.width())),
         layout
             .trees
             .iter()
