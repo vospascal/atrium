@@ -513,3 +513,22 @@ its places, stems a deeper green than the grass, about 0.8 m, fanning out from t
 width so a tussock reads as one mass (`damp-ground-with-rushes-tiles`). Costs nothing measured. Approved by
 Pascal 2026-12-13. Not done: the banks' tall grass; then heather, cotton grass, marram, the crops and the bulbs.
 
+What a frame costs (2026-12-13, Pascal: "fps is going down a lot"): `--bench-profile` and the MCP `bench`
+tool's `profile` draw a scenario many times, whole and without each part, at any size. It found the trees
+seen near were nearly the whole frame (16 of 17 ms in a wood): the species' table was a `var<private>`, copied
+by every vertex. Now a `const`: the trees cost a tenth (16.4 to 1.6 ms, 26 to 0.6), pictures the same to the
+pixel, and a test refuses a private table in any shader. Then a tuft drawn as a strip of 9
+points instead of 21 (plants 12 to 7.5 ms), and the occlusion texture keeping each texel's depth so its blur
+reads 49 texels a pixel instead of 245 (passes 8.9 to 3.1 ms); the profiles list each pass's GPU time
+(`pass_timer.rs`). On the whole start map at 2880x1800 (`--picture --timings` profiles it too): the opening
+view 8 ms, close tilted views 12 to 14 ms where they were 58 to 95. Every approved picture the same to the
+pixel. The window's title now says its frame rate (`frame_rate.rs`, also
+`frames` in the `world` tool): 120 fps on the opening view (the display's rate), 84 to 100 in close views,
+the worst frame 17 to 26 ms just after a move. Then a far tuft is one triangle (the idea from Bittner's grass
+series, part 4): under 24 pixels tall (`Steps::plant`, `world` `sizes.plant`), drawn as one non-instanced list,
+since as instances of three points they were slower than the strips. The plants cost half (close views 8 to 10
+ms a frame); the whole map's pictures the same to the eye. Then the trees' far form: fewer, larger leaves under 128 pixels across
+(`Steps::leaves`), 2.5 to 2.2 ms in a wood, since half of the trees' cost is pixels the overlapping
+rosettes paint. Both far forms are now a setting, `by_size::Quality` (Pascal, 2026-12-13: low, medium and high,
+low as the app starts): `Q`, `--quality`, `world {"quality"}`; the bench draws at high, so its approved pictures are
+unchanged, and one new scenario at low, approved by Pascal. Not done: the frame just after a move.
