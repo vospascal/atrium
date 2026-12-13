@@ -40,6 +40,7 @@ pub struct Show {
     /// The hour the person set (`H`), kept the same way: a scenario that says its own hour is lit by
     /// it while it is shown and does not leave it to the next.
     hour: Option<f64>,
+    tide: f64,
 }
 
 impl Show {
@@ -65,6 +66,7 @@ impl Show {
             // a look is judged as the approved pictures are drawn, without a pass, until `F` or `O` is pressed
             passes: Passes::NONE,
             hour: None,
+            tide: 0.0,
         };
         show.screen.without_controls();
         show
@@ -110,6 +112,8 @@ impl Show {
         self.screen.set_plants(plants);
         // a scenario that says its hour is judged by it; one that says none keeps the person's
         self.screen.set_hour(scenario.hour.or(self.hour));
+        // the same for the tide: a scenario that says none keeps the person's
+        self.screen.set_tide(scenario.tide.unwrap_or(self.tide));
         self.screen.set_wind(wind);
         self.screen.set_debug(debug);
         self.screen.set_look(look);
@@ -178,6 +182,17 @@ impl Show {
         let next = Quality::of(&self.screen.steps()).map_or(Quality::Low, Quality::next);
         self.screen.set_steps(next.steps());
         next
+    }
+
+    /// `V`: the tide an hour later, or high water again. Returns the tide now, in hours after high water.
+    pub fn tide_stepped(&mut self, back_to_high: bool) -> f64 {
+        self.tide = if back_to_high {
+            0.0
+        } else {
+            crate::tide::hour_after(self.screen.tide())
+        };
+        self.screen.set_tide(self.tide);
+        self.tide
     }
 
     /// `H`: the light of the sun an hour later, from noon when the light was the drawing's own;

@@ -155,6 +155,8 @@ pub struct Screen {
     trees: bool,
     /// The hour of the day the light is the sun's of; the drawing's own light when `None`.
     hour: Option<f64>,
+    /// The tide in hours after high water: 0, high water, is the drawing's sea.
+    tide: f64,
     /// The living water's time, in seconds.
     seconds: f32,
     /// The wind of the world, which the water is made from.
@@ -200,6 +202,7 @@ impl Screen {
             plants: true,
             trees: true,
             hour: None,
+            tide: 0.0,
             seconds: 0.0,
             wind: Wind::default(),
             debug: DebugView::Off,
@@ -300,6 +303,15 @@ impl Screen {
     }
 
     /// The light is the sun's at `hour` of the day (`sun.rs`), or the drawing's own again.
+    /// The tide, in hours after high water (`tide.rs`).
+    pub fn set_tide(&mut self, hours: f64) {
+        self.tide = hours;
+    }
+
+    pub fn tide(&self) -> f64 {
+        self.tide
+    }
+
     pub fn set_hour(&mut self, hour: Option<f64>) {
         self.hour = hour;
     }
@@ -1215,6 +1227,7 @@ impl Screen {
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
                 seconds: self.seconds,
+                tide_fall: crate::tide::fall(self.tide) as f32,
                 wind: self.wind,
                 debug: self.debug.for_water(),
                 look: self.look.clone(),

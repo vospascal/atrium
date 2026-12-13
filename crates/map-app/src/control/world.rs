@@ -64,6 +64,10 @@ pub struct WorldState {
     /// The hour of the day the light is the sun's of (`sun.rs`), local solar time; `null` is the
     /// drawing's own light.
     pub hour: Option<f64>,
+    /// The tide, in hours after high water (`tide.rs`): 0 is high water, the drawing's sea.
+    pub tide: f64,
+    /// How far the sea stands below high water at that tide, in metres.
+    pub tide_fall: f64,
     /// How fast the window draws (`frame_rate.rs`): the last half second of frames it drew; left out
     /// headless and before the window has drawn half a second of them.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,6 +100,8 @@ pub struct StateChange {
     pub trees: Option<bool>,
     /// An hour to light the map by, or `Some(None)` for the drawing's own light again.
     pub hour: Option<Option<f64>>,
+    /// The tide in hours after high water.
+    pub tide: Option<f64>,
 }
 
 /// A picture asked for: another size, and/or another camera than the world's own.

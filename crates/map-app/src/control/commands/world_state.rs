@@ -34,6 +34,8 @@ pub(super) struct Arguments {
     trees: Option<bool>,
     /// An hour from 0 up to 24, or `"drawn"` for the drawing's own light.
     hour: Option<Value>,
+    /// Hours after high water, from 0 up to a tide's 12.42.
+    tide: Option<f64>,
 }
 
 /// The steps of `by_size.rs` to set, in pixels; what is left out stays.
@@ -126,6 +128,9 @@ pub(super) fn change_of(
             crate::sun::refusal(hour).map_or(Ok(Some(Some(hour))), Err)?
         }
     };
+    if let Some(why) = arguments.tide.and_then(crate::tide::refusal) {
+        return Err(why);
+    }
     Ok(StateChange {
         wind,
         time: arguments.time,
@@ -140,6 +145,7 @@ pub(super) fn change_of(
         plants: arguments.plants.or(layer.plants),
         trees: arguments.trees.or(layer.trees),
         hour,
+        tide: arguments.tide,
     })
 }
 

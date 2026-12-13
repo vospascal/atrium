@@ -103,6 +103,8 @@ pub enum Draw {
     /// drawing's alone.
     Water {
         seconds: f32,
+        /// How far the sea stands below high water, in metres (`tide.rs`).
+        tide_fall: f32,
         wind: Wind,
         debug: DebugView,
         /// The look's numbers (`look.rs`).
@@ -225,6 +227,7 @@ pub struct ScaleBar {
 #[derive(Debug, Clone)]
 pub struct LivingWater {
     pub seconds: f32,
+    pub tide_fall: f32,
     pub wind: Wind,
     pub debug: DebugView,
     pub look: Arc<Look>,
@@ -244,6 +247,7 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         if let Some(water) = frame.water.clone() {
             draws.push(Draw::Water {
                 seconds: water.seconds,
+                tide_fall: water.tide_fall,
                 wind: water.wind,
                 debug: water.debug,
                 look: water.look,
@@ -873,6 +877,7 @@ mod tests {
         let shelter = Arc::new(Shelter::open());
         with.water = Some(LivingWater {
             seconds: 2.5,
+            tide_fall: 0.7,
             wind,
             debug: DebugView::Depth,
             look: look.clone(),
@@ -884,6 +889,7 @@ mod tests {
             draws[1],
             Draw::Water {
                 seconds: 2.5,
+                tide_fall: 0.7,
                 wind,
                 debug: DebugView::Depth,
                 look,

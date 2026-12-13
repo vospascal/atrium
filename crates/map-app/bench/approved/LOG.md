@@ -169,3 +169,5 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-13 `sea-generator-beach-4ms@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
 - 2026-12-13 `swatches-every-kind-of-land-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
 - 2026-12-13 `willows-lane-close-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `beach-at-low-tide-faked@0.png`: the tide at low water: the uncovered bed is wet sand, darker at the water, and the surf has gone out
+- 2026-12-13 `sand-ripples-wet-and-dry-close-faked@0.png`: wave ripples only near the eye and in patches, none on the planed upper beach face

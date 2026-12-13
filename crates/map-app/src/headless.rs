@@ -299,6 +299,8 @@ impl World for Headless {
             plants: self.screen.plants(),
             trees: self.screen.trees(),
             hour: self.screen.hour(),
+            tide: self.screen.tide(),
+            tide_fall: crate::tide::fall(self.screen.tide()),
             frames: None,
         }
     }
@@ -309,6 +311,9 @@ impl World for Headless {
             return Err(why);
         }
         if let Some(why) = change.hour.flatten().and_then(crate::sun::refusal) {
+            return Err(why);
+        }
+        if let Some(why) = change.tide.and_then(crate::tide::refusal) {
             return Err(why);
         }
         let looks = change
@@ -348,6 +353,9 @@ impl World for Headless {
         }
         if let Some(hour) = change.hour {
             self.screen.set_hour(hour);
+        }
+        if let Some(tide) = change.tide {
+            self.screen.set_tide(tide);
         }
         if change.dof.is_some() || change.ao.is_some() {
             let now = self.screen.passes();

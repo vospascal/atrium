@@ -76,6 +76,8 @@ pub struct PictureRequest {
     pub trees: bool,
     /// The hour of the day the light is the sun's of (`sun.rs`); the drawing's own light without.
     pub hour: Option<f64>,
+    /// The tide in hours after high water (`tide.rs`).
+    pub tide: f64,
 }
 
 impl PictureRequest {

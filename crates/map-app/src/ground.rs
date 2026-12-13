@@ -1,6 +1,8 @@
 //! The height of the ground of a chunk, a sample every metre, as the map's drawing code holds it.
 //! The generator's `Heights` read into it (`Ground::of`), and a scene made without the generator
 //! (`bench/faked.rs`) writes its own: both reach the mesh, the pointer and the trees the same way.
+//! With the heights, which samples are bare dry sand, for the ripples the wind makes there (`sand.rs`):
+//! the mesh carries it to the shader in its vertices' colour, which the ground has no other use for.
 
 use atrium_tiles::Heights;
 
@@ -9,6 +11,8 @@ use atrium_tiles::Heights;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ground {
     samples: Vec<f32>,
+    /// Whether each sample is bare dry sand, in the same order.
+    bare_sand: Vec<bool>,
 }
 
 impl Ground {
@@ -25,7 +29,25 @@ impl Ground {
                 samples.push(height(column, row));
             }
         }
-        Ground { samples }
+        let bare_sand = vec![false; samples.len()];
+        Ground { samples, bare_sand }
+    }
+
+    /// The ground with the samples where `bare(column, row)` is true as bare dry sand.
+    pub fn with_bare_sand(mut self, bare: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.bare_sand[row * Heights::ACROSS + column] = bare(column, row);
+            }
+        }
+        self
+    }
+
+    /// Whether the sample at (`column`, `row`) is bare dry sand.
+    pub fn bare_sand(&self, column: usize, row: usize) -> bool {
+        column < Heights::ACROSS
+            && row < Heights::ACROSS
+            && self.bare_sand[row * Heights::ACROSS + column]
     }
 
     /// The height at the sample `column` from the west side and `row` from the north side, in

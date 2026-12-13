@@ -1949,6 +1949,53 @@ an hour is the same bytes.
 - **Pascal's word (2026-12-11), after stepping round the day in his window: "day/night looks oke to me at lease
   for now".** So the numbers by eye stand until one of the gaps above is taken.
 
+## The tide and ripples in sand (2026-12-13)
+
+The drawing's sea is high water. The tide takes it down (`tide.rs`): the fall is half the range times
+1 − cos(2π·h/12.42) hours after high water, with a range of 1.4 m, a round figure for Texel and **not
+measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"tide": H}`, key `V`
+(shift: back to high water) and the bench's `tide:` all set the same hours.
+
+- **The shader is given the fall, not the hour**: `view.water.z`. Only the sea falls: the fall is scaled
+  by the sea's share (a river keeps its level), taken as the most within a metre, because the field
+  blends the sea's last metre with the land's and passes through a river's share there.
+- **The uncovered bed is wet sand**, from Lekner and Dorf (1988): wet sand gives back about half to two
+  thirds of the light of dry sand. The values (`wet_sand_light`, `damp_sand_light`, `damp_sand_height`)
+  are by eye, in `water.look`. It is drawn up to the high-water line where the field's depth comes to
+  nothing (smooth at a metre), not as far as the drawing's cover, whose outer 2 m texels drew the line as
+  a stair, and whose thin water showed through as a band.
+- **Ripples are real sizes** (`sand.rs`): wave ripples 535 × D50 long (Wiberg and Harris 1994; D50 0.25
+  mm gives 13.4 cm) and a sixth as high, symmetric, with their crests along the shore. Wind ripples on dry
+  sand are 10 cm long with a ripple index of 18 (Sharp 1963) and their windward side two thirds of them,
+  with their crests across the wind and none under a wind of 0.5 m/s. Their light is the cosine on their
+  slope over flat ground's, under the sun with its sky share (`sun::sky_share`), so a low sun shows them
+  and a high one hardly does.
+- **The dry sand is marked in the mesh**: a vertex's colour `r` is 1 on bare sand (sand ground, no water,
+  no path, no reed; `Ground::with_bare_sand`), which both ground pipelines read. `ground_main` moved to
+  `water.wgsl` for this, and the ground pipeline is built from the joined water module.
+
+### Decisions that look wrong and are right
+
+- **Ripples are drawn only near**. Their detail size is a quarter of a ripple (`ripple_detail`), so they
+  fade out where a ripple is about eight pixels. Drawn as far as the frame's rule of detail allows they
+  aliased into rings, and (Pascal) many ripples in view at once read as an artefact of the picture.
+- **Not everywhere**: they lie in patches (`ripple_patch_size` 9 m, `ripple_patch_share` a half), their
+  crests fade and begin again a few ripples on, and the upper beach face under 0.3 to 0.6 m of high water
+  (`smooth_beach_depth`) has none, as the wash of the waves planes it smooth. All by eye.
+- **The crests wander by at most 0.6 of a ripple** (`RIPPLE_WANDER`). At more, the crests turned every
+  way within a metre and showed blotches under a low sun.
+
+### Known gaps
+
+- The sea surface at the shore is still drawn at high-water height; the creeks stop at the old waterline.
+- No spring or neap tides, and no clock that moves the tide and the sun together (Pascal asked for a
+  panel for it).
+- No water is left behind as the tide goes out: no troughs (mui), channels (geul) or inlets (zwin) that
+  drain slowly. The generator's beach has none to hold it.
+- The drawing's shoreline stroke still lies at the high-water line across the uncovered bed.
+- The bench's live reload does not rebuild the ground pipeline, so a ripple change needs a restart.
+- The generator's beach is 1:10 over 12 m above high water and was not widened.
+
 ## Debug views of the water: what the shader is given (2026-12-10)
 
 Twice a generator bug looked like a shader bug because nothing showed that the depth was zero across a river

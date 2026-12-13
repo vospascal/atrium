@@ -74,6 +74,8 @@ pub struct Scenario {
     pub wind: Wind,
     /// The hour of the day it is lit by the sun of (`hour:`, `sun.rs`); the drawing's own light without.
     pub hour: Option<f64>,
+    /// The tide in hours after high water (`tide:`, `tide.rs`); high water without.
+    pub tide: Option<f64>,
     /// The times it is drawn at, in seconds: the first is the one on the sheet.
     pub times: Vec<f32>,
     pub sketch: Option<Sketch>,
@@ -101,6 +103,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut camera = None;
     let mut wind = None;
     let mut hour = None;
+    let mut tide = None;
     let mut times = None;
     let mut sketch = None;
     let mut passes = None;
@@ -185,6 +188,16 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                 }
                 hour = Some(asked);
             }
+            "tide" => {
+                once(tide.is_some())?;
+                let asked: f64 = value.parse().map_err(|_| {
+                    fail(line_number, format!("a tide is a number of hours after high water, not `{value}`"))
+                })?;
+                if let Some(why) = crate::tide::refusal(asked) {
+                    return Err(fail(line_number, why));
+                }
+                tide = Some(asked);
+            }
             "times" => {
                 once(times.is_some())?;
                 let mut list = Vec::new();
@@ -216,7 +229,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, camera, wind, hour, times, passes, quality, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, camera, wind, hour, tide, times, passes, quality, sketch)"),
                 ))
             }
         }
@@ -268,6 +281,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         camera: camera.ok_or_else(|| missing("camera"))?,
         wind: wind.unwrap_or_default(),
         hour,
+        tide,
         times,
         sketch,
         passes: passes.unwrap_or(Passes::NONE),

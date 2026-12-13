@@ -62,11 +62,15 @@ impl FakedWater<'_> {
             .fold(0.0, f64::max)
     }
 
-    fn dry_colour(&self, east: f64, north: f64) -> [f32; 3] {
-        let sandy = self
-            .shapes
+    /// Whether the land at a point is sand: it is drawn as sand and the wind ripples it.
+    fn sandy(&self, east: f64, north: f64) -> bool {
+        self.shapes
             .iter()
-            .any(|shape| shape.sandy() && shape.ground(east, north) > 0.0);
+            .any(|shape| shape.sandy() && shape.ground(east, north) > 0.0)
+    }
+
+    fn dry_colour(&self, east: f64, north: f64) -> [f32; 3] {
+        let sandy = self.sandy(east, north);
         if self.shapes.is_empty() {
             FLOOR
         } else if sandy {
@@ -172,6 +176,9 @@ fn chunk(source: &FakedWater, piece: Piece, trees: &[StandingTree]) -> Drawn {
     });
     let heights = Ground::from_fn(|column, row| {
         source.ground(corner_east + column as f64, corner_north - row as f64) as f32
+    })
+    .with_bare_sand(|column, row| {
+        source.sandy(corner_east + column as f64, corner_north - row as f64)
     });
     Drawn {
         levels: chunk_picture.with_levels(detail::mip_levels(AT_ONCE)),

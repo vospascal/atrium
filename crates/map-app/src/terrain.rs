@@ -285,6 +285,8 @@ pub struct WorldVertex {
 pub struct MeshVertex {
     pub position: [f32; 3],
     pub uv: [f32; 2],
+    /// Whether the ground here is bare dry sand (`Ground::bare_sand`).
+    pub bare_sand: bool,
 }
 
 /// The mesh a chunk's ground is drawn as: a vertex at every sample, in rows from
@@ -352,6 +354,7 @@ impl GroundMesh {
                         INNER_UV[0] + (INNER_UV[2] - INNER_UV[0]) * across,
                         INNER_UV[1] + (INNER_UV[3] - INNER_UV[1]) * down,
                     ],
+                    bare_sand: heights.bare_sand(column, row),
                 });
             }
         }

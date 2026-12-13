@@ -190,3 +190,41 @@ far_tone = 0.05
 # The wave height, in metres, from which the swell's tones are at their full (a lower wave has less).
 # range: 0.05 to 2
 full_tone_height = 0.3
+
+# ---- the bed a falling tide uncovers
+
+# How much light wet sand gives back of what the same sand gives back dry, as light and not as the
+# colour's numbers: water in the pores sends less light back out (Lekner and Dorf 1988). Measured
+# wet sand is about half to two thirds as bright as dry; the value within that is by eye.
+# range: 0.3 to 1
+wet_sand_light = 0.6
+
+# How much light the sand gives back of what it gives dry where it has drained, high on the uncovered
+# beach: the sand the tide left first has had longest to drain and is damp, not wet. By eye.
+# range: 0.3 to 1
+damp_sand_light = 0.8
+
+# How high over the water, in metres, the uncovered sand has drained to damp (`damp_sand_light`). By eye.
+# range: 0.05 to 1.4
+damp_sand_height = 0.5
+
+# ---- ripples in sand
+
+# How much of a ripple has to be a few pixels wide for ripples to be drawn: the size given to the
+# frame's rule of detail, as a share of a ripple. Smaller draws them only nearer: many ripples in view
+# at once read as a fault of the picture. By eye.
+# range: 0.05 to 1
+ripple_detail = 0.25
+
+# How wide the fields of ripples and the smooth sand between them are, in metres. By eye.
+# range: 1 to 50
+ripple_patch_size = 9
+
+# How much of the sand has ripples, from none to all. By eye.
+# range: 0 to 1
+ripple_patch_share = 0.5
+
+# The upper beach face, as deep under high water as this in metres, is planed smooth by the wash of the
+# waves and has no ripples; they come in over as much again below it. By eye.
+# range: 0 to 1.4
+smooth_beach_depth = 0.3

@@ -60,6 +60,9 @@ struct View {
     // the colour of the direct light, which what is lit is mixed with where the drawing mixes with
     // white, and in w whether anything is lit: white and 1 for the drawing's own light
     sun: vec4<f32>,
+    // for the bare ground's own relief (ripples in sand): in x the sky's share of the light on level
+    // ground (`sun::sky_share`), which is what still lights a face turned from the sun
+    ground: vec4<f32>,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
@@ -108,19 +111,6 @@ fn vertex_world(vertex: WorldVertex) -> Fragment {
 @fragment
 fn picture_main(fragment: Fragment) -> @location(0) vec4<f32> {
     return textureSample(picture, picture_sampler, fragment.uv);
-}
-
-// The ground: the picture is transparent outside the map's outline, and what is
-// transparent must not hide what is behind it, so how much of it is there decides
-// how many of a pixel's samples it covers (alpha to coverage), and the colour,
-// which the picture holds multiplied by its alpha, is given back as it was.
-@fragment
-fn ground_main(fragment: Fragment) -> @location(0) vec4<f32> {
-    let texel = textureSample(picture, picture_sampler, fragment.uv);
-    if (texel.a <= 0.0) {
-        discard;
-    }
-    return vec4<f32>(texel.rgb / texel.a, texel.a);
 }
 
 @fragment

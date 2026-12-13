@@ -81,6 +81,8 @@ struct ViewUniform {
     /// The colour of the direct light, which what is lit is mixed with, and in w whether anything
     /// is lit: white and 1 for the drawing's own light, the sun's at its hour (`sun.rs`).
     sun: [f32; 4],
+    /// For the bare ground's relief: the sky's share of the light on level ground (`sun::sky_share`).
+    ground: [f32; 4],
 }
 
 /// A chunk's mesh on the GPU.
@@ -126,8 +128,13 @@ struct GpuImage {
 }
 
 /// The view uniform's `water` words: the time in seconds and the number of the debug view (`water.wgsl`).
-fn water_words(seconds: f32, debug: DebugView) -> [f32; 4] {
-    [seconds, debug.index() as f32, 0.0, 0.0]
+/// How high the drawing's own light stands, in radians (`trees::light_direction`).
+fn drawn_light_elevation() -> f64 {
+    f64::from(trees::light_direction()[2]).asin()
+}
+
+fn water_words(seconds: f32, debug: DebugView, tide_fall: f32) -> [f32; 4] {
+    [seconds, debug.index() as f32, tide_fall, 0.0]
 }
 
 /// The view uniform's `wind` words: the speed in m/s and the way the wind goes, east and north.
@@ -871,7 +878,7 @@ impl Renderer {
         let ground_pipeline = pipeline(
             "ground",
             &ground_layout,
-            "vertex_world",
+            "vertex_ground",
             &[Some(world_vertices.clone())],
             "ground_main",
             None,
@@ -1167,7 +1174,8 @@ impl Renderer {
             .map(|vertex| WorldGpuVertex {
                 position: vertex.position,
                 uv: vertex.uv,
-                colour: [255; 4],
+                // the ground's colour is not drawn: its red says whether it is bare dry sand
+                colour: [if vertex.bare_sand { 255 } else { 0 }, 255, 255, 255],
             })
             .collect();
         let buffer = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
@@ -2130,6 +2138,12 @@ impl Renderer {
                         wind: [0.0; 4],
                         plants: plants::words(camera.pixels_per_metre_at(1.0), steps),
                         sun: [1.0; 4],
+                        ground: [
+                            crate::sun::sky_share(drawn_light_elevation()) as f32,
+                            0.0,
+                            0.0,
+                            0.0,
+                        ],
                     });
                 }
                 Draw::Quad { slot, rect } => {
@@ -2165,13 +2179,14 @@ impl Renderer {
                 Draw::Over => runs.push(Run::Over),
                 Draw::Water {
                     seconds,
+                    tide_fall,
                     wind,
                     debug,
                     ..
                 } => {
                     living = true;
                     if let Some(view) = &mut view {
-                        view.water = water_words(*seconds, *debug);
+                        view.water = water_words(*seconds, *debug, *tide_fall);
                         view.wind = wind_words(*wind);
                     }
                 }
@@ -2190,11 +2205,13 @@ impl Renderer {
                             Some([east, north, up]) => {
                                 view.light = [east, north, up, trees::lit_cosine()];
                                 view.sun = [red, green, blue, 1.0];
+                                view.ground = [light.sky_share, 0.0, 0.0, 0.0];
                             }
                             // the sun is down: no normal is as near to it as that
                             None => {
                                 view.light = [0.0, 0.0, 1.0, 2.0];
                                 view.sun = [red, green, blue, 0.0];
+                                view.ground = [1.0, 0.0, 0.0, 0.0];
                             }
                         }
                     }
@@ -2350,12 +2367,12 @@ mod tests {
     #[test]
     fn the_debug_view_reaches_the_view_uniform_next_to_the_time() {
         for view in DebugView::ALL {
-            let words = water_words(2.5, view);
+            let words = water_words(2.5, view, 0.0);
             assert_eq!(words[0], 2.5);
             assert_eq!(words[1], view.index() as f32);
         }
         assert_eq!(
-            water_words(0.0, DebugView::Off)[1],
+            water_words(0.0, DebugView::Off, 0.0)[1],
             0.0,
             "off is the zero the shader tests for"
         );

@@ -66,6 +66,8 @@ struct GroundFragment {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) world: vec2<f32>,
+    // how much of the ground here is bare dry sand, from the mesh (`Ground::bare_sand`)
+    @location(2) bare_sand: f32,
 }
 
 // The chunk's mesh with its world position carried to the fragment.
@@ -75,6 +77,7 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.clip = project(vertex.position);
     fragment.uv = vertex.uv;
     fragment.world = vertex.position.xy;
+    fragment.bare_sand = vertex.colour.r;
     return fragment;
 }
 
@@ -497,15 +500,26 @@ fn bed_steepness(uv_data: vec2<f32>) -> f32 {
 }
 
 // The water: `water` is its colour from the picture, with the generator's tint.
-fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f32) -> vec3<f32> {
+// Returns the colour, and in w how much of the bed here the tide has uncovered (which is drawn whole,
+// whatever the drawing's water cover says there).
+fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f32) -> vec4<f32> {
     let time = view.water.x;
     let uv_data = data_uv(uv);
     let field = field_at(uv_data);
-    let raw_depth = field.x;
-    let depth = max(raw_depth, look_depth_floor());
-    let flow = field.yz;
     // how much of this water is the sea: a river is none and the sea all, and a mouth is between
     let sea_share = saturate(field.w - 1.0);
+    // the field's depth is at high water; the tide takes the sea down from it (`tide.rs`), and a river not.
+    // On the field's last metre of sea its wetness is blended with the land's and passes through a river's
+    // (1), so the sea's share for the tide is the most of it within a metre: else that metre stays water.
+    let texel = 1.0 / f32(DATA_ACROSS);
+    let sea_near = max(
+        max(sea_share, max(share_at(uv_data + vec2<f32>(texel, 0.0)), share_at(uv_data - vec2<f32>(texel, 0.0)))),
+        max(share_at(uv_data + vec2<f32>(0.0, texel)), share_at(uv_data - vec2<f32>(0.0, texel))),
+    );
+    let fall = view.water.z * sea_near;
+    let raw_depth = field.x - fall;
+    let depth = max(raw_depth, look_depth_floor());
+    let flow = field.yz;
     let toward = world.wind.yz;
 
     var colour = water;
@@ -538,7 +552,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
 
     var foam = 0.0;
     if (sea_share > 0.01) {
-        let moving = swell(point, max(smoothed_depth(uv_data), look_depth_floor()), raw_depth, bed_steepness(uv_data), time, footprint);
+        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, bed_steepness(uv_data), time, footprint);
         colour = colour * (1.0 + sea_share * moving.x);
         foam = sea_share * moving.y;
     }
@@ -580,7 +594,85 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     colour = mix(colour, look_mark_colour(), saturate(light));
     colour = mix(colour, look_swash_colour(), look_swash_mix() * sea_share * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
     colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(foam));
-    return colour;
+    // the bed the tide has uncovered: wet sand, from the water's edge on (a centimetre of bed is enough
+    // for the edge to be a line and not a step of the field's texels)
+    let uncovered = 1.0 - smoothstep(-0.01, 0.0, raw_depth);
+    if (uncovered > 0.0) {
+        // the waves' ripples, their crests along the shore: across the way the bed slopes. Not on the upper
+        // beach face, which the wash of the waves planes smooth (`smooth_beach_depth` under high water), and
+        // in patches below it
+        let slope = depth_slope(uv_data);
+        let across = select(toward, normalize(slope), length(slope) > 0.0005);
+        let amount = smoothstep(look_smooth_beach_depth(), 2.0 * look_smooth_beach_depth(), field.x)
+            * ripple_patch(point, 53u);
+        let shade = ripple_light(point, across, WAVE_RIPPLE_LENGTH, WAVE_RIPPLE_HEIGHT, 0.5, amount, 51u, footprint);
+        colour = mix(colour, wet_sand(-raw_depth) * shade, uncovered);
+    }
+    // how much of it to draw whole: the uncovered bed up to the high-water line, where the field's depth
+    // (at high water, smooth at a metre) comes to nothing; beyond it the field's wetness reaches onto the land
+    return vec4<f32>(colour, uncovered * smoothstep(0.0, 0.03, field.x));
+}
+
+// How much of the sand at `point` has ripples, from 0 to 1: a smooth noise `ripple_patch_size` across, cut
+// so that `ripple_patch_share` of the sand has them. Ripples lie in fields with smooth sand between, not
+// evenly over a whole beach.
+fn ripple_patch(point: vec2<f32>, salt: u32) -> f32 {
+    let noise = value_noise3(vec3<f32>(point / look_ripple_patch_size(), 0.0), salt);
+    let edge = 1.0 - look_ripple_patch_share();
+    return smoothstep(edge - 0.08, edge + 0.08, noise);
+}
+
+// How much light ripples in sand give back at `point`, over what flat sand gives back: from the slope of
+// the ripple there, under the light of the view (the sun's, or the drawing's own from the north west), so a
+// low sun shows them and a high one hardly. `across` is the way the ripples go from crest to crest (the way
+// the flow that made them went), `length` and `height` their size in metres (`sand.rs`), `stoss` the share of
+// the length the side facing the flow takes. Each side is half a sine, so the slope has no corner. The crests
+// wander: the phase is moved by two smooth noises, eight and three ripples across, by at most RIPPLE_WANDER of
+// a ripple, so a crest bends gently over a few of its neighbours' lengths as real ones do. Seen from farther than the ripples are long it is 1, their average, and nothing is made.
+// How far a ripple's crest strays from straight, in ripples: by eye. At more than about half of one the
+// crests turn every way over a metre and a low sun shows blotches, not ripples.
+const RIPPLE_WANDER: f32 = 0.6;
+
+fn ripple_light(point: vec2<f32>, across: vec2<f32>, length: f32, height: f32, stoss: f32, amount: f32, salt: u32, footprint: f32) -> f32 {
+    // the detail's size is a share of a ripple (`ripple_detail`): a ripple is drawn only where it is many
+    // pixels wide. With the whole ripple as its size it was half drawn at under the two pixels a repeat needs
+    // and aliased into rings, and many of them in view at once read as a fault of the picture
+    let seen = detail_seen(look_ripple_detail() * length, footprint) * amount;
+    if (seen <= 0.0) {
+        return 1.0;
+    }
+    let wander = RIPPLE_WANDER * (value_noise3(vec3<f32>(point / (8.0 * length), 0.0), salt) - 0.5)
+        + 0.3 * RIPPLE_WANDER * (value_noise3(vec3<f32>(point / (3.0 * length), 0.0), salt + 1u) - 0.5);
+    let phase = fract(dot(point, across) / length + wander);
+    // where on the half sine of its side the point is, and how fast that side climbs per metre
+    var side_phase: f32;
+    var side_length: f32;
+    if (phase < stoss) {
+        side_phase = phase / stoss - 0.5;
+        side_length = stoss * length;
+    } else {
+        side_phase = (phase - stoss) / (1.0 - stoss) + 0.5;
+        side_length = (1.0 - stoss) * length;
+    }
+    // a crest is not as high all along: it fades out and begins again a few ripples on, which is what
+    // makes the ends and forks of real ones (by eye: from a third of its height to all of it)
+    let crest = mix(0.35, 1.0, smoothstep(0.3, 0.65, value_noise3(vec3<f32>(point / (5.0 * length), 0.0), salt + 2u)));
+    // the height is height / 2 * sin(pi * side_phase): its slope along `across`
+    let slope = crest * 0.25 * height * TAU * cos(0.5 * TAU * side_phase) / side_length;
+    // the beam's light on the face, over the beam's on level ground; the sky lights both alike
+    let light = view.light.xyz;
+    let beam = max(light.z - slope * dot(light.xy, across), 0.0) / sqrt(1.0 + slope * slope) / max(light.z, 0.01);
+    let sky = view.ground.x;
+    // a share of light, as the share of an encoded colour (the picture's colours are encoded)
+    return mix(1.0, pow(sky + (1.0 - sky) * beam, 1.0 / 2.2), seen);
+}
+
+// Sand as the drawing colours it, wet: its light, not its numbers, taken down, most at the water and less
+// as high over it as the sand has drained (`wet_sand_light`, `damp_sand_light`, `damp_sand_height`).
+fn wet_sand(above_water: f32) -> vec3<f32> {
+    let drained = smoothstep(0.0, look_damp_sand_height(), above_water);
+    let light = mix(look_wet_sand_light(), look_damp_sand_light(), drained);
+    return pow(pow(SAND_COLOUR, vec3<f32>(2.2)) * light, vec3<f32>(1.0 / 2.2));
 }
 
 // A colour from an angle: red at east, going through green-yellow at north and cyan at west to violet at south.
@@ -700,6 +792,33 @@ fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, point: vec2<
     return colour;
 }
 
+// The ripples the wind makes in bare dry sand, over the picture's colour: their crests across the wind
+// (`view.wind`, the way it goes), the gentle side facing it. With the living water off the wind is not
+// given and the ground is the drawing's.
+fn dry_sand(colour: vec3<f32>, point: vec2<f32>, bare_sand: f32, footprint: f32) -> vec3<f32> {
+    let wind = view.wind.yz;
+    if (bare_sand <= 0.0 || dot(wind, wind) < 0.25) {
+        return colour;
+    }
+    let shade = ripple_light(point, normalize(wind), DRY_RIPPLE_LENGTH, DRY_RIPPLE_HEIGHT, DRY_RIPPLE_STOSS, bare_sand * ripple_patch(point, 63u), 61u, footprint);
+    return colour * shade;
+}
+
+// The ground of a chunk with no water: the picture is transparent outside the map's outline, and what is
+// transparent must not hide what is behind it, so how much of it is there decides how many of a pixel's
+// samples it covers (alpha to coverage), and the colour, which the picture holds multiplied by its alpha, is
+// given back as it was, with the ripples of its bare sand.
+@fragment
+fn ground_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
+    let texel = textureSample(picture, picture_sampler, fragment.uv);
+    let footprint = max(length(dpdx(fragment.world)), length(dpdy(fragment.world)));
+    if (texel.a <= 0.0) {
+        discard;
+    }
+    let colour = dry_sand(texel.rgb / texel.a, fragment.world, fragment.bare_sand, footprint);
+    return vec4<f32>(colour, texel.a);
+}
+
 // The ground with the water of its chunk painted over the picture.
 @fragment
 fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
@@ -716,9 +835,16 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     if (view_index != 0u) {
         return vec4<f32>(debug_colour(view_index, colour, fragment.uv, fragment.world, cover, footprint), texel.a);
     }
-    if (cover.a > 0.004) {
-        let living = living_water(fragment.world, fragment.uv, cover.rgb / cover.a, footprint);
-        colour = mix(colour, living, cover.a);
+    colour = dry_sand(colour, fragment.world, fragment.bare_sand, footprint);
+    // with the tide out the bed it uncovered reaches as far as the field's water, which is smooth at a
+    // metre, and not only as far as the drawing's cover, whose outer 2 m texels drew the old waterline as a
+    // stair
+    let tide_out = view.water.z > 0.0 && field_at(data_uv(fragment.uv)).w > 0.05;
+    if (cover.a > 0.004 || tide_out) {
+        let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint);
+        // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
+        // wet sand, or the drawing's water shows through it as a band along the old waterline
+        colour = mix(colour, living.rgb, max(cover.a, living.a));
     }
     return vec4<f32>(colour, texel.a);
 }

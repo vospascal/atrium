@@ -24,12 +24,18 @@ pub struct Land {
 impl Land {
     /// The land of a piece, or `None` if the pieces say nothing of its ground.
     pub fn of(pieces: &Pieces, piece: Piece) -> Option<Land> {
-        let heights = Ground::of(pieces.heights(piece)?);
         // what the kind of ground grows, reed round the generator's clumps of reeds along the water,
         // and nothing where the generator has water or the walking path
         let (grounds, water) = (pieces.grounds(piece), pieces.water(piece));
         let reed = plants::round_the_reeds(pieces.reeds(piece), piece.corner());
         let path = plants::on_the_path(pieces.paths(piece), piece.corner());
+        // sand with no water on it and no path over it is bare: the wind ripples it
+        let heights = Ground::of(pieces.heights(piece)?).with_bare_sand(|column, row| {
+            grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sand)
+                && water.is_none_or(|water| water.kind(column, row).is_none())
+                && !path[row * PlantField::ACROSS + column]
+                && !reed[row * PlantField::ACROSS + column]
+        });
         let plants = PlantField::of(&heights, |column, row| {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {
                 return None;

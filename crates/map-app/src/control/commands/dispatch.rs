@@ -253,6 +253,7 @@ pub fn schema(tool: Tool) -> Value {
                 "plants": {"type": "boolean", "description": "the grass and its flowers on the ground"},
                 "trees": {"type": "boolean", "description": "the trees and their shadows"},
                 "hour": {"description": "the hour of the day the light is the sun's of, from 0 up to 24, or \"drawn\" for the drawing's own light", "anyOf": [{"type": "number", "minimum": 0, "exclusiveMaximum": 24}, {"type": "string", "enum": ["drawn"]}]},
+                "tide": {"type": "number", "minimum": 0, "exclusiveMaximum": crate::tide::PERIOD_HOURS, "description": "the tide, in hours after high water: 0 is high water, where the drawing has the sea, and half a tide (6.21) low water, 1.4 m lower, with the bed it uncovers wet sand; the answer's tide_fall says how far below high water the sea is"},
                 "look": {"type": "object", "description": "keys of the water's look to set, to try one without touching water.look: {\"shallow_amount\": 0.3, \"foam_colour\": [1, 1, 1]}; the answer has every key with its value", "additionalProperties": {"anyOf": [{"type": "number"}, {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}]}},
                 "debug": {"type": "string", "enum": DebugView::ALL.map(DebugView::name)},
                 "dof": {"type": "string", "enum": DepthOfField::ALL.map(DepthOfField::name), "description": "depth of field over the finished frame: off, mild, or tilt (a strong tilt-shift); it is none from straight above or with the whole map in view"},

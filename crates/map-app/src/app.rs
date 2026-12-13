@@ -336,6 +336,16 @@ impl ApplicationHandler<Event> for App {
                             }
                         }
                     }
+                    // `V`: the tide an hour later, with shift high water again
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("v") {
+                        let shift = self.modifiers.shift_key();
+                        if let Ok(tide) = keys::step_tide(self, shift) {
+                            println!(
+                                "the tide {tide} hours after high water, {:.2} m below it",
+                                crate::tide::fall(tide)
+                            );
+                        }
+                    }
                     // `L`: the levels by size on the screen, and everything in full
                     if !command && !event.repeat && character.eq_ignore_ascii_case("l") {
                         if let Ok(on) = keys::toggle_by_size(self) {

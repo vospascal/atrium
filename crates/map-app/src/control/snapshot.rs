@@ -100,6 +100,9 @@ pub fn redraw_command(
     if let Some(hour) = state.hour {
         command.push_str(&format!(" --hour {hour}"));
     }
+    if state.tide != 0.0 {
+        command.push_str(&format!(" --tide {}", state.tide));
+    }
     if let Some(quality) = Quality::of(&state.sizes) {
         if state.sizes != Steps::USUAL {
             command.push_str(&format!(" --quality {}", quality.name()));
@@ -215,6 +218,8 @@ mod tests {
             plants: false,
             trees: false,
             hour: Some(19.5),
+            tide: 3.0,
+            tide_fall: crate::tide::fall(3.0),
             frames: None,
         };
         let camera = CameraView {

@@ -28,7 +28,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--no-generated-path] [--way <kind>=<east>,<north>:<east>,<north>[:...]]...
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
-                  [--quality low|medium|high] [--no-plants] [--no-trees] [--layer <name>] [--hour <0 to 24>]
+                  [--quality low|medium|high] [--no-plants] [--no-trees] [--layer <name>] [--hour <0 to 24>] [--tide <hours>]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
   --blank      begin from one tile of a kind (default pasture) at row 0, column 0, laid out with
@@ -74,6 +74,8 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                trees or the occlusion), or a debug view by its name (as --debug)
   --hour       with --picture: the hour of the day the light is the sun's of, local solar time (12 is
                the sun due south); without it the light is the drawing's own
+  --tide       with --picture: the tide, in hours after high water (0, the drawing's sea, up to 12.42); at
+               6.21 the sea is at low water, 1.4 m lower, and the bed it uncovers is wet sand
   --time       with --picture: the living water's time in seconds (default 0)
   --picture    draw one frame offscreen to a PNG instead of opening a window
   --size       the picture's size in pixels, the palette included (default 1440x900)
@@ -119,6 +121,7 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   W             the living water on and off
   G             the grass and its flowers on and off
   H             the light of the sun an hour later (from noon); shift-H the drawing's own light
+  V             the tide an hour later, from high water to low water and back; shift-V high water
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high
   0             the whole map in view again, from the tilt and turn the camera has (the button over the + and -)
@@ -202,6 +205,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut plants = true;
     let mut trees = true;
     let mut hour = None;
+    let mut tide = 0.0;
     let mut threads = parallel::default_threads();
     let mut picture_option_seen = None;
     let mut control = ControlOptions::default();
@@ -422,6 +426,17 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 }
                 hour = Some(asked);
             }
+            "--tide" => {
+                picture_option_seen = Some("--tide");
+                let text = value("--tide")?;
+                let asked: f64 = text.parse().map_err(|_| {
+                    format!("--tide is a number of hours after high water, not `{text}`")
+                })?;
+                if let Some(why) = crate::tide::refusal(asked) {
+                    return Err(format!("--tide: {why}"));
+                }
+                tide = asked;
+            }
             "--quality" => {
                 picture_option_seen = Some("--quality");
                 let name = value("--quality")?;
@@ -567,6 +582,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 plants,
                 trees,
                 hour,
+                tide,
             },
             timings,
             threads,

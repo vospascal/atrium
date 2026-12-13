@@ -333,6 +333,20 @@ pieces' shading, heights, notes and sheet text are unchanged, and the layout's o
 whole still; the four carriers are bounded when they are what is left. (6) lift the 5000 hexes and make the
 shelter map in tiles.
 
+## Sand: the tide and ripples (2026-12-13, built, not committed)
+
+Pascal chose sand, then "Beach and ripples", tides, "Ripples next" and "Dry ripples first". Built: the tide
+(`tide.rs`, `--tide`, key `V`, `world {"tide"}`), the uncovered bed as wet sand, wave ripples on it and
+wind ripples on dry sand (`sand.rs`), drawn only near the eye and in patches (his notes: "rendered in
+detail and there not always everywhere", "if you see much of them you get artifact look"). Scenarios
+`beach-at-low-tide-faked`, `sand-ripples-wet-and-dry-close-faked`. See the README, "The tide and ripples in
+sand".
+
+Next, his asks, in this order unless he says otherwise:
+1. Water left behind as the tide goes out, draining slowly: a mui (trough between bars on the beach), a
+   geul (channel), a zwin (inlet through the dunes). Needs the generator to shape the bed first.
+2. One clock for the sun and the tide, with a panel (slider, play, speed), command first.
+
 ## Parked
 
 - Raising land more than once (a cap of three levels was proposed).

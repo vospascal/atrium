@@ -52,12 +52,32 @@ pub fn constants() -> String {
     // where the chunk's picture has the chunk and where its field has its first sample
     constant("INNER_MIN", f64::from(INNER_UV[0]));
     constant("INNER_SPAN", f64::from(INNER_UV[2] - INNER_UV[0]));
+    // the ripples the waves leave in the sand of the beach (`sand.rs`)
+    let ripple = crate::sand::wave_ripple();
+    constant("WAVE_RIPPLE_LENGTH", ripple.length);
+    constant("WAVE_RIPPLE_HEIGHT", ripple.height);
+    // and the ripples the wind makes in dry sand
+    let ripple = crate::sand::wind_ripple();
+    constant("DRY_RIPPLE_LENGTH", ripple.length);
+    constant("DRY_RIPPLE_HEIGHT", ripple.height);
+    constant("DRY_RIPPLE_STOSS", ripple.stoss);
     let _ = writeln!(text, "const TABLE_STEPS: i32 = {TABLE_STEPS};");
     let _ = writeln!(text, "const RIPPLE_STEPS: i32 = {RIPPLE_STEPS};");
     // the field: its texels a side, the chunk's metres a side, and the margin of the neighbours' round them
     let _ = writeln!(text, "const DATA_ACROSS: i32 = {};", WaterField::ACROSS);
     let _ = writeln!(text, "const DATA_CELLS: i32 = {};", Heights::ACROSS - 1);
     let _ = writeln!(text, "const DATA_MARGIN: i32 = {MARGIN_METRES};");
+    // the colour of sand in the drawing, which the bed a falling tide uncovers is drawn in, wet (`tide.rs`)
+    let [red, green, blue] = atrium_tiles::TileKind::Sand
+        .colour()
+        .map(|channel| f64::from(channel) / 255.0);
+    let _ = writeln!(
+        text,
+        "const SAND_COLOUR: vec3<f32> = vec3<f32>({}, {}, {});",
+        float(red),
+        float(green),
+        float(blue)
+    );
     // the look: how many numbers, and a function for each (`look.rs`)
     text.push_str(&crate::look::WATER.wgsl());
     text
@@ -156,6 +176,12 @@ mod tests {
         )));
         assert!(text.contains("const TABLE_STEPS: i32 = 64;"));
         assert!(text.contains("const RIPPLE_STEPS: i32 = 16;"));
+        // the ripples in sand are the sizes of `sand.rs`
+        assert!(text.contains(&format!(
+            "const WAVE_RIPPLE_LENGTH: f32 = {};",
+            float(crate::sand::wave_ripple().length)
+        )));
+        assert!(text.contains("const DRY_RIPPLE_LENGTH: f32 = 0.1;"));
         // nothing about the wind is written into the text: it is a uniform
         for name in ["WIND", "SWELL", "MARK_DRIFT", "PERIOD"] {
             assert!(!text.contains(name), "{name}");

@@ -67,6 +67,21 @@ pub fn toggle_plants(world: &mut dyn World) -> Result<bool, String> {
     Ok(on)
 }
 
+/// `V`: the tide an hour later, from high water to low water and back; with shift, high water again.
+/// Returns the tide now, in hours after high water.
+pub fn step_tide(world: &mut dyn World, back_to_high: bool) -> Result<f64, String> {
+    let tide = if back_to_high {
+        0.0
+    } else {
+        crate::tide::hour_after(world.state().tide)
+    };
+    world.change_state(&StateChange {
+        tide: Some(tide),
+        ..StateChange::default()
+    })?;
+    Ok(tide)
+}
+
 /// `H`: the light of the sun an hour later, from noon when the light was the drawing's own; with
 /// shift, the drawing's own light again. Returns the hour now, if the light is the sun's.
 pub fn step_hour(world: &mut dyn World, back_to_drawn: bool) -> Result<Option<f64>, String> {

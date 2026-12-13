@@ -136,6 +136,13 @@ pub fn in_shade(elevation: f64) -> [f64; 3] {
     })
 }
 
+/// The sky's share of the light on level ground, as one number: its green's (`in_shade`). A face of the
+/// ground turned from the sun keeps this much of level ground's light, and one turned to it gets the
+/// sky's and more of the beam's.
+pub fn sky_share(elevation: f64) -> f64 {
+    in_shade(elevation)[1]
+}
+
 /// The direct beam's light on level ground, and the sky's, for red, green and blue (`on_the_ground`).
 fn beam_and_sky(elevation: f64) -> ([f64; 3], [f64; 3]) {
     if elevation <= 0.0 {
@@ -207,6 +214,8 @@ pub struct Light {
     /// What a colour in the shadow of a thing is multiplied by, for red, green and blue, or `None`
     /// when there are no shadows to see (the sun down, or too low for them to show).
     pub shade: Option<[f32; 3]>,
+    /// The sky's share of the light on level ground (`sky_share`): 1 when the sun is down.
+    pub sky_share: f32,
 }
 
 impl Light {
@@ -247,6 +256,7 @@ impl Light {
             direct: direct.map(|share| share as f32),
             tint: colour.map(|share| (share * shown) as f32),
             shade: (sun.elevation > 0.0 && seen).then(|| shade.map(|share| share as f32)),
+            sky_share: sky_share(sun.elevation) as f32,
         }
     }
 }

@@ -1,0 +1,9 @@
+shows:  Ripples in sand at low water under an evening sun, seen from a few metres: the waves' on the wet beach (13 cm, crests along the shore) and the wind's on the dry sand above it (10 cm, crests across the south-west wind)
+scene:  faked
+area:   -384,-128,128,128
+shape:  beach shore=0 land=20
+camera: view=-25,0,9 tilt=55 turn=90
+wind:   4,225
+hour:   18
+tide:   6.21
+times:  0

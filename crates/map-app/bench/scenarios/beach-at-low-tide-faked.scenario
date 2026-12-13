@@ -1,0 +1,8 @@
+shows:  The generator's beach at low water, 1.4 m under the drawing's high water: the bed the tide uncovers is wet sand, darkest at the water and paler where it has drained, and the surf has gone out with the sea
+scene:  faked
+area:   -384,-128,128,128
+shape:  beach shore=0 land=20
+camera: view=-40,0,170 tilt=50 turn=90
+wind:   4,225
+tide:   6.21
+times:  0
