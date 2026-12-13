@@ -35,12 +35,15 @@ mod place;
 mod point;
 mod random;
 mod share;
+mod smoothing;
 mod species;
 mod standing;
 mod start;
 mod steps;
+mod stretch;
 mod svg;
 mod water;
+mod way;
 
 /// The tests' program counts the bytes it holds when a measurement asks (`counted`).
 #[cfg(test)]
@@ -55,12 +58,15 @@ pub use layout::{Kept, Layout};
 pub use lift::Lift;
 pub use piece::Piece;
 pub use place::Place;
+pub use smoothing::{smoothed_line, SMOOTHING_METRES};
 pub use species::Species;
 pub use standing::{Growth, StandingTree};
 pub use start::Start;
 pub use steps::StepTimes;
+pub use stretch::Stretch;
 pub use svg::{Pieces, View};
 pub use water::{Water, WaterKind};
+pub use way::{Way, WayKind};
 
 use std::fmt;
 

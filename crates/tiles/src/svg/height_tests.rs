@@ -960,7 +960,7 @@ fn no_number_stands_within_2_m_of_the_path_or_within_a_crown_and_a_metre_of_a_tr
     let mut numbers_checked = 0;
     for seed in 1..=4 {
         let layout = fixtures::laid_out(HILLS, seed);
-        let path = &layout.path.as_ref().expect("the hills have a path").line;
+        let path = &layout.paths.first().expect("the hills have a path").line;
         for view in [View::Top, View::Tilted] {
             let notes = Annotations::new(&Drawing::new(layout, view));
             for label in line_numbers(&notes) {

@@ -7,13 +7,17 @@
 //! each. The tests hold every schema to its example.
 
 mod bench;
+mod choose;
 mod dispatch;
+mod drag;
+mod erase_way;
 mod map;
 mod paint;
 mod pointer;
 mod probe;
 mod screenshot;
 mod view;
+mod way;
 mod world_state;
 
 use serde::de::DeserializeOwned;
@@ -33,12 +37,16 @@ pub enum Tool {
     Map,
     Paint,
     Undo,
+    Way,
+    EraseWay,
+    Choose,
+    Drag,
     Bench,
 }
 
 impl Tool {
     /// In the order `tools/list` gives them.
-    pub const ALL: [Tool; 9] = [
+    pub const ALL: [Tool; 13] = [
         Tool::View,
         Tool::Screenshot,
         Tool::Probe,
@@ -47,6 +55,10 @@ impl Tool {
         Tool::Map,
         Tool::Paint,
         Tool::Undo,
+        Tool::Way,
+        Tool::EraseWay,
+        Tool::Choose,
+        Tool::Drag,
         Tool::Bench,
     ];
 

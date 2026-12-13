@@ -33,7 +33,8 @@ pub(crate) struct World<'a> {
     pub(crate) chains: &'a [Chain],
     pub(crate) lines: &'a [Line],
     pub(crate) ponds: &'a [Pool],
-    pub(crate) path: Option<&'a Path>,
+    /// Every path: the generated one and the drawn ways.
+    pub(crate) paths: &'a [Path],
     pub(crate) warp: &'a Warp,
     pub(crate) surface: &'a Surface,
     pub(crate) seed: u64,

@@ -497,7 +497,7 @@ impl ApplicationHandler for Bench {
                     _ => return,
                 };
                 match state {
-                    // the bench paints nothing, so no key makes a press a stroke or a pick
+                    // the bench paints nothing, so no key makes a press a stroke or a pick, and no tool draws
                     ElementState::Pressed if self.press.is_none() => {
                         if let Some(show) = &mut self.show {
                             let keys = gesture::Keys::default();
@@ -506,6 +506,7 @@ impl ApplicationHandler for Bench {
                                 button,
                                 keys,
                                 self.pointer,
+                                false,
                             ));
                         }
                     }

@@ -143,3 +143,29 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-13 `grass-at-a-wood-under-the-passes-tiles@0.png`: the walking path is bare earth: no grass within its drawn width
 - 2026-12-13 `meadow-hay-and-pasture-tiles@0.png`: the walking path is bare earth: no grass within its drawn width
 - 2026-12-13 `willows-lane-close-tiles@0.png`: the walking path is bare earth: no grass within its drawn width
+- 2026-12-13 `a-wood-and-a-meadow-at-low-quality-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `alders-in-a-carr-close-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `ao-trees-on-a-dike-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `birches-on-a-bog-close-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `canal-into-lake-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `canal-with-a-bridge-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `crowns-wood-and-orchard-close-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `damp-ground-with-rushes-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `ditch-into-canal-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `ditch-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `dof-close-and-tilted-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `evening-sun-on-a-wood-and-a-meadow-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `grass-at-a-wood-under-the-passes-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `lake-closed-tiles-0ms@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `lake-closed-tiles-12ms@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `lake-closed-tiles-4ms@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `meadow-hay-and-pasture-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `pines-on-a-heath-close-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `pond-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `river-mouth-headland-tiles-8ms@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `sandbanks-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `sea-bay-tiles-4ms@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `sea-bay-tiles-8ms@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `sea-generator-beach-4ms@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `swatches-every-kind-of-land-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes
+- 2026-12-13 `willows-lane-close-tiles@0.png`: the walking path smoothed as a drawn path is, held at bridges, gates and along dikes

@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use atrium_tiles::{Place, Start, TileKind};
+use atrium_tiles::{Place, Start, TileKind, Way, WayKind};
 
 use crate::camera;
 use crate::debug_view::DebugView;
@@ -25,6 +25,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--view <east>,<north>,<metres across> | --walk <east>,<north>] [--tilt <degrees>] [--turn <degrees>]
                   [--pointer <east>,<north> [--placing]]
                   [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
+                  [--no-generated-path] [--way <kind>=<east>,<north>:<east>,<north>[:...]]...
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
                   [--quality low|medium|high] [--no-plants] [--no-trees] [--layer <name>] [--hour <0 to 24>]
@@ -87,6 +88,12 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
   --pointer    where the pointer is, as a point of the ground, for the spot under it
   --placing    with --pointer: the person's circle lies there, as while their button places them
   --paint      before drawing, apply a kind or a tool (raise, lower, level, erase) to a tile
+  --no-generated-path  with --picture: erase the path the generator makes (after the paints, before the ways)
+  --way        with --picture: draw a path after the paints, as the `way` tool does: a kind (footpath, 1.4 m wide,
+               or track, 3 m) and its points, each east,north in metres and joined by `:`, as in
+               --way footpath=12.3,-30.5:18.2,-34.0:25,-40; refused where it goes into a lake, a pond or
+               the sea or off the map. It crosses a ditch, a canal or a stream on a bridge and a fence or a
+               hedge through a gate. Any number of --way, drawn in order
   --choose     the chosen row of the palette (default pasture)
   --unrefreshed  with --paint: draw the flat hexagons over the old blueprint, as at the
                moment of the click, instead of the blueprint laid out again
@@ -180,6 +187,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut blank = None;
     let mut start_given = false;
     let mut paints = Vec::new();
+    let mut ways = Vec::new();
+    let mut generated_path = true;
     let mut choice = Choice::Kind(atrium_tiles::TileKind::Pasture);
     let mut unrefreshed = false;
     let mut patched = false;
@@ -308,6 +317,14 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             "--paint" => {
                 picture_option_seen = Some("--paint");
                 paints.push(paint(&value("--paint")?)?);
+            }
+            "--way" => {
+                picture_option_seen = Some("--way");
+                ways.push(way(&value("--way")?)?);
+            }
+            "--no-generated-path" => {
+                picture_option_seen = Some("--no-generated-path");
+                generated_path = false;
             }
             "--choose" => {
                 picture_option_seen = Some("--choose");
@@ -535,6 +552,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 pointer,
                 placing,
                 paints,
+                ways,
+                generated_path,
                 choice,
                 unrefreshed,
                 patched,
@@ -594,6 +613,25 @@ fn paint(text: &str) -> Result<Paint, String> {
         place: Place::new(row, column),
         choice,
     })
+}
+
+/// `--way`: a kind, then its points east,north joined by colons.
+fn way(text: &str) -> Result<Way, String> {
+    let wrong = || {
+        format!("--way wants <kind>=<east>,<north>:<east>,<north>[:...], as in footpath=12.3,-30.5:18.2,-34.0, not `{text}`")
+    };
+    let (name, points) = text.split_once('=').ok_or_else(wrong)?;
+    let kind = WayKind::from_name(name.trim()).ok_or_else(|| {
+        format!(
+            "--way: `{}` is not a kind of way: footpath or track",
+            name.trim()
+        )
+    })?;
+    let points: Vec<(f64, f64)> = points
+        .split(':')
+        .map(|point| pair(point, ',', "--way", "<east>,<north>").map_err(|_| wrong()))
+        .collect::<Result<_, _>>()?;
+    Way::new(kind, &points).map_err(|why| format!("--way: {why}"))
 }
 
 #[cfg(test)]
@@ -997,5 +1035,52 @@ mod tests {
             let error = parse_words(words).unwrap_err();
             assert!(error.contains(expected), "{words:?}: {error}");
         }
+    }
+
+    #[test]
+    fn ways_are_a_kind_and_points_for_a_picture_and_the_generated_path_can_be_left_out() {
+        let picture = |words: &[&str]| match parse_words(words) {
+            Ok(Command::Picture { picture, .. }) => picture,
+            other => panic!("a picture, not {other:?}"),
+        };
+        let none = picture(&["--picture", "a.png"]);
+        assert!(none.ways.is_empty() && none.generated_path);
+        let drawn = picture(&[
+            "--picture",
+            "a.png",
+            "--no-generated-path",
+            "--way",
+            "footpath=12.3,-30.5:18.2,-34.0",
+            "--way",
+            "track=0,0:10,0:10,10",
+        ]);
+        assert!(!drawn.generated_path);
+        assert_eq!(drawn.ways.len(), 2);
+        assert_eq!(drawn.ways[0].kind(), WayKind::Footpath);
+        assert_eq!(drawn.ways[0].points(), [(12.3, -30.5), (18.2, -34.0)]);
+        assert_eq!(drawn.ways[1].kind(), WayKind::Track);
+        assert_eq!(drawn.ways[1].points().len(), 3);
+        for wrong in [
+            "footpath",
+            "footpath=",
+            "footpath=1,2",
+            "road=1,2:3,4",
+            "footpath=1,2:3",
+            "footpath=1,2:x,4",
+            "footpath=1,2:1.04,2.01",
+        ] {
+            assert!(
+                parse_words(&["--picture", "a.png", "--way", wrong]).is_err(),
+                "{wrong}"
+            );
+        }
+        assert!(
+            parse_words(&["--way", "footpath=1,2:3,4"]).is_err(),
+            "for pictures"
+        );
+        assert!(
+            parse_words(&["--no-generated-path"]).is_err(),
+            "for pictures"
+        );
     }
 }

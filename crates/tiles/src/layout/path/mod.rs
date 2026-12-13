@@ -1,6 +1,6 @@
-//! The walking path: one way across the map from a rim hex to another, over
-//! the cheapest ground, with a gate where it goes through a fence or a hedge
-//! and a bridge where it crosses a water line.
+//! The paths: the walking path the generator makes, one way across the map from a rim hex to
+//! another over the cheapest ground, and the ways a person drew (`drawn`). Each has a gate where
+//! it goes through a fence or a hedge and a bridge where it crosses a water line.
 //!
 //! The path is a line of hexes first: it enters a hex, goes through its centre
 //! and leaves by a door. A gate belongs to a door between two grounds, found
@@ -12,12 +12,13 @@
 //! see `terrain`.
 
 pub(super) mod crossings;
+mod drawn;
 mod ends;
 mod search;
 mod terrain;
 
 use crate::hex::{door_point, most_opposite, Hex};
-use crate::kinds::{rules, Role};
+use crate::kinds::{rules, Role, TileKind};
 use crate::layout::chains::Chain;
 use crate::layout::curve;
 use crate::layout::ground::Grounds;
@@ -25,11 +26,12 @@ use crate::layout::lines::{passes_through_centre, Line};
 use crate::layout::links::Links;
 use crate::layout::warp::Warp;
 use crate::point::Point;
+use crate::smoothing;
+use crate::way::WayKind;
 
 use terrain::Terrain;
 
-/// How wide the path is, in metres.
-pub(crate) const PATH_WIDTH: f64 = 1.4;
+pub(super) use drawn::drawn;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum CrossingKind {
@@ -51,9 +53,11 @@ pub(crate) struct Crossing {
 
 #[derive(Debug)]
 pub(crate) struct Path {
+    /// How wide the path is, in metres.
+    pub(crate) width: f64,
     /// The hexes the path goes through, from start to end.
     pub(crate) hexes: Vec<Hex>,
-    /// The warped line.
+    /// The line: the generated path's warped line, a drawn way's points as they were given.
     pub(crate) line: Vec<Point>,
     pub(crate) crossings: Vec<Crossing>,
 }
@@ -106,14 +110,25 @@ pub(crate) fn build(
             direction * (1.0 / length)
         }
     };
-    let line: Vec<Point> = curve::sample(&control, false)
+    let sampled = curve::sample(&control, false);
+    let line: Vec<Point> = sampled
         .points
         .into_iter()
         .map(|point| warp.apply(point))
         .collect();
 
     let mut crossings = Vec::new();
+    // where the smoothed line is held, in order along it: at its bridges and gates, and along every
+    // dike it walks on from door to door, so it stays on the dike's line and is not pulled off it
+    let mut held: Vec<Vec<Point>> = Vec::new();
     for (index, hex) in hexes.iter().enumerate() {
+        if grounds.kind(*hex) == Some(TileKind::Dike) {
+            let (entry, exit) = (
+                sampled.at_control[2 * index],
+                sampled.at_control[2 * index + 2],
+            );
+            held.push(line[entry..=exit].to_vec());
+        }
         if let (true, Some(Role::Line(water))) = (
             terrain.is_water_line(*hex),
             grounds.kind(*hex).map(|kind| rules(kind).role),
@@ -145,6 +160,7 @@ pub(crate) fn build(
                 point,
                 direction,
             });
+            held.push(vec![point]);
         }
         if let Some(next) = hexes.get(index + 1) {
             let door = toward(*hex, *next);
@@ -160,11 +176,17 @@ pub(crate) fn build(
                     point,
                     direction,
                 });
+                held.push(vec![point]);
             }
         }
     }
 
+    // the line through the centres and doors turns within a few metres where it changes hexes; smoothed
+    // as every path is, and held where it must not move
+    let line = smoothing::smoothed_through(&line, &held);
+
     Some(Path {
+        width: WayKind::Footpath.width(),
         hexes,
         line,
         crossings,

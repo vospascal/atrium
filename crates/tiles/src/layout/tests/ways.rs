@@ -1,0 +1,246 @@
+//! The ways a person drew: each is a path of the layout with its own width, bridged where it
+//! crosses a water line, gated where it crosses a fence or a hedge, and the generated path may
+//! be erased.
+
+use super::*;
+use crate::kinds::{rules, Role};
+use crate::layout::path::Crossing;
+use crate::meet::Border;
+use crate::place::Place;
+use crate::{Way, WayKind};
+
+fn centre(row: i32, column: i32) -> (f64, f64) {
+    Place::new(row, column).centre()
+}
+
+fn drawn(kind: WayKind, points: &[(f64, f64)]) -> Way {
+    Way::new(kind, points).expect("a way")
+}
+
+fn map_with(text: &str, ways: &[Way]) -> TileMap {
+    ways.iter().fold(TileMap::parse(text).unwrap(), |map, way| {
+        map.with_way(way.clone()).expect("a way that fits the map")
+    })
+}
+
+fn bridges(path: &Path) -> Vec<&Crossing> {
+    path.crossings
+        .iter()
+        .filter(|crossing| matches!(crossing.kind, CrossingKind::Bridge { .. }))
+        .collect()
+}
+
+fn gates(path: &Path) -> Vec<&Crossing> {
+    path.crossings
+        .iter()
+        .filter(|crossing| crossing.kind == CrossingKind::Gate)
+        .collect()
+}
+
+const DITCH: &str = "pa pa di pa pa\n pa pa di pa pa\npa pa di pa pa\n pa pa di pa pa\n";
+
+#[test]
+fn a_way_across_a_ditch_has_a_bridge_where_it_crosses_the_line() {
+    let Role::Line(ditch) = rules(TileKind::Ditch).role else {
+        panic!("a ditch is a line")
+    };
+    let ditch_width = ditch.width;
+    let way = drawn(WayKind::Footpath, &[centre(1, 0), centre(1, 4)]);
+    for seed in 1..=3 {
+        let layout = Layout::new(&map_with(DITCH, std::slice::from_ref(&way)), seed);
+        let path = layout
+            .paths
+            .iter()
+            .find(|path| path.line == way.line())
+            .expect("the way is a path of the layout");
+        let found = bridges(path);
+        assert_eq!(found.len(), 1, "seed {seed}");
+        let bridge = found[0];
+        assert_eq!(
+            bridge.kind,
+            CrossingKind::Bridge { width: ditch_width },
+            "seed {seed}"
+        );
+        // On the way and on the ditch, running along the way.
+        assert!(bridge.point.distance_to_line(&path.line, false) < 1e-6);
+        assert!(layout.lines.iter().any(|line| {
+            line.kind == TileKind::Ditch
+                && bridge.point.distance_to_line(&line.points, line.closed) < 1e-6
+        }));
+        assert!((bridge.direction.x - 1.0).abs() < 1e-9 && bridge.direction.y.abs() < 1e-9);
+        assert!(gates(path).is_empty(), "seed {seed}");
+    }
+}
+
+#[test]
+fn a_way_through_a_fence_or_a_hedge_has_a_gate_in_it() {
+    for (text, border) in [
+        ("pa pa pa ha ha ha\n pa pa pa ha ha ha\n", Border::Fence),
+        ("pa pa pa wo wo wo\n pa pa pa wo wo wo\n", Border::Hedge),
+    ] {
+        let way = drawn(WayKind::Track, &[centre(1, 0), centre(1, 5)]);
+        let layout = Layout::new(&map_with(text, std::slice::from_ref(&way)), 1);
+        assert!(
+            layout
+                .chains
+                .iter()
+                .any(|chain| chain.border == Some(border)),
+            "{border:?}"
+        );
+        let path = layout
+            .paths
+            .iter()
+            .find(|path| path.line == way.line())
+            .expect("the way is a path of the layout");
+        let found = gates(path);
+        assert_eq!(found.len(), 1, "{border:?}");
+        let gate = found[0];
+        assert!(gate.point.distance_to_line(&path.line, false) < 1e-6);
+        assert!(layout.chains.iter().any(|chain| {
+            chain.border == Some(border)
+                && gate.point.distance_to_line(&chain.line, chain.closed) < 1e-6
+        }));
+        assert!(bridges(path).is_empty());
+    }
+}
+
+#[test]
+fn a_way_that_stays_in_one_ground_has_no_gate_and_no_bridge() {
+    let way = drawn(WayKind::Footpath, &[centre(0, 0), centre(0, 1)]);
+    let layout = Layout::new(
+        &map_with("pa pa pa\n pa pa pa\n", std::slice::from_ref(&way)),
+        1,
+    );
+    let path = layout.paths.last().unwrap();
+    assert_eq!(path.line, way.line());
+    assert!(path.crossings.is_empty());
+}
+
+#[test]
+fn every_way_is_a_path_with_its_own_width_its_own_line_and_the_hexes_it_goes_through() {
+    let footpath = drawn(
+        WayKind::Footpath,
+        &[centre(0, 0), centre(0, 2), centre(1, 2)],
+    );
+    let track = drawn(WayKind::Track, &[centre(2, 0), centre(2, 2)]);
+    let map = map_with(
+        "pa pa pa\n pa pa pa\npa pa pa\n",
+        &[footpath.clone(), track.clone()],
+    );
+    let layout = Layout::new(&map, 1);
+    let generated = Layout::new(
+        &TileMap::parse("pa pa pa\n pa pa pa\npa pa pa\n").unwrap(),
+        1,
+    );
+    // The generated path first, as it was, then the ways in the order drawn.
+    assert_eq!(layout.paths.len(), generated.paths.len() + 2);
+    let generated_count = generated.paths.len();
+    for (path, before) in layout.paths.iter().zip(&generated.paths) {
+        assert_eq!(path.line, before.line);
+        assert_eq!(path.width, 1.4);
+    }
+    let [first, second] = &layout.paths[generated_count..] else {
+        panic!("two ways")
+    };
+    assert_eq!((first.width, second.width), (1.4, 3.0));
+    // The line is the way's points, as given: no warp.
+    assert_eq!(first.line, footpath.line());
+    assert_eq!(second.line, track.line());
+    // The hexes are those the line passes through, in order, from the first to the last.
+    let hex = |row: i32, column: i32| Place::new(row, column).hex();
+    assert_eq!(first.hexes.first(), Some(&hex(0, 0)));
+    assert_eq!(first.hexes.last(), Some(&hex(1, 2)));
+    assert!(first.hexes.contains(&hex(0, 1)));
+    assert!(first
+        .hexes
+        .windows(2)
+        .all(|pair| pair[0].distance(pair[1]) == 1));
+    assert_eq!(second.hexes, [hex(2, 0), hex(2, 1), hex(2, 2)]);
+}
+
+#[test]
+fn a_map_without_the_generated_path_has_none_and_keeps_its_ways() {
+    let text = "pa pa pa pa pa\n pa pa pa pa pa\npa pa pa pa pa\n pa pa pa pa pa\n";
+    let with = Layout::new(&TileMap::parse(text).unwrap(), 1);
+    assert_eq!(with.paths.len(), 1);
+    let erased = TileMap::parse(text).unwrap().without_generated_path();
+    assert!(Layout::new(&erased, 1).paths.is_empty());
+    let way = drawn(WayKind::Footpath, &[centre(1, 0), centre(1, 3)]);
+    let layout = Layout::new(&erased.with_way(way.clone()).unwrap(), 1);
+    assert_eq!(layout.paths.len(), 1);
+    assert_eq!(layout.paths[0].line, way.line());
+    assert!(
+        layout.summary().contains("path: yes"),
+        "{}",
+        layout.summary()
+    );
+    assert!(Layout::new(&erased, 1).summary().contains("path: no"));
+}
+
+#[test]
+fn a_map_with_a_way_changes_nothing_that_is_not_the_way_or_what_keeps_off_it() {
+    // The regions, lines and borders do not know the ways.
+    let text = "pa pa pa pa pa\n pa he pa pa pa\npa pa di pa pa\n pa pa pa pa pa\n";
+    let plain = Layout::new(&TileMap::parse(text).unwrap(), 1);
+    let way = drawn(WayKind::Track, &[centre(0, 0), centre(3, 4)]);
+    let drawn_on = Layout::new(&map_with(text, &[way]), 1);
+    assert_eq!(plain.paths[0].line, drawn_on.paths[0].line);
+    assert_eq!(plain.regions.len(), drawn_on.regions.len());
+    assert_eq!(plain.lines.len(), drawn_on.lines.len());
+    assert_eq!(plain.chains.len(), drawn_on.chains.len());
+}
+
+#[test]
+fn trees_keep_off_every_way_by_its_own_width() {
+    let text = "wo wo wo wo wo\n wo wo wo wo wo\nwo wo wo wo wo\n wo wo wo wo wo\n";
+    let map = TileMap::parse(text).unwrap();
+    let (west, north) = centre(1, 0);
+    let (east, _) = centre(1, 4);
+    let track = drawn(WayKind::Track, &[(west, north), (east, north)]);
+    let line = track.line();
+    let near = |layout: &Layout, reach: f64| {
+        layout
+            .trees
+            .iter()
+            .filter(|tree| tree.point.distance_to_line(&line, false) <= reach)
+            .count()
+    };
+    let before = Layout::new(&map, 1);
+    // The wood stands at the track's place, to the very edge: a test that finds no trees
+    // there would find nothing in the layout with the way either.
+    assert!(
+        near(&before, 3.0) > 0,
+        "no trees near the place of the track"
+    );
+    let after = Layout::new(&map.with_way(track).unwrap(), 1);
+    // A tree keeps 2.5 m or more from the edge of a footpath, and a track's edge is 0.8 m nearer
+    // its line than a footpath's.
+    assert_eq!(near(&after, 2.5 + 0.8 - 1e-6), 0);
+    assert!(after.trees.len() < before.trees.len());
+}
+
+#[test]
+fn the_drawing_draws_every_way_as_wide_as_it_is_with_its_edge_under_the_fills() {
+    use crate::svg::PATH_FILL;
+    let text = "pa pa pa pa\n pa pa pa pa\n";
+    let track = drawn(WayKind::Track, &[centre(0, 0), centre(0, 3)]);
+    let footpath = drawn(WayKind::Footpath, &[centre(1, 0), centre(1, 3)]);
+    let layout = Layout::new(
+        &map_with(text, &[track, footpath]).without_generated_path(),
+        1,
+    );
+    let svg = layout.map_svg(View::Top);
+    // The edge is as wide as the path and an edge of 0.35 m on each side.
+    let positions: Vec<usize> = [
+        "stroke-width=\"3.70\"".to_owned(),
+        "stroke-width=\"2.10\"".to_owned(),
+        format!("stroke=\"{PATH_FILL}\" stroke-width=\"3.00\""),
+        format!("stroke=\"{PATH_FILL}\" stroke-width=\"1.40\""),
+    ]
+    .iter()
+    .map(|needle| svg.find(needle).unwrap_or_else(|| panic!("no {needle}")))
+    .collect();
+    assert!(
+        positions[0] < positions[1] && positions[1] < positions[2] && positions[2] < positions[3]
+    );
+}

@@ -58,14 +58,16 @@ pub fn keyed(screen: &mut Screen, character: &str) -> bool {
 }
 
 /// A button went down at `at` on the map with `keys` held: the press it is, with the ground
-/// under the pointer held if it is a grab.
+/// under the pointer held if it is a grab. `left_draws` is whether a path tool is chosen, whose
+/// left drag draws and does not turn (the bench has none).
 pub fn pressed(
     screen: &mut Screen,
     button: gesture::Button,
     keys: gesture::Keys,
     at: (f64, f64),
+    left_draws: bool,
 ) -> gesture::Gesture {
-    let press = gesture::Gesture::pressed(button, keys, at);
+    let press = gesture::Gesture::pressed(button, keys, at, left_draws);
     if press.kind() == gesture::Kind::Grab {
         screen.grab_started(at.0, at.1);
     }
@@ -94,7 +96,11 @@ pub fn followed(
     match kind {
         gesture::Kind::Turn => screen.orbited_by_pixels(delta_x, delta_y),
         gesture::Kind::Grab => screen.grab_moved(position.0, position.1, delta_x, delta_y),
-        gesture::Kind::ClickOrTurn | gesture::Kind::Pick | gesture::Kind::Stroke => return false,
+        gesture::Kind::ClickOrTurn
+        | gesture::Kind::ClickOrDraw
+        | gesture::Kind::Draw
+        | gesture::Kind::Pick
+        | gesture::Kind::Stroke => return false,
     }
     true
 }
@@ -160,12 +166,37 @@ mod tests {
     }
 
     #[test]
+    fn a_left_drag_with_a_path_tool_does_not_move_the_camera() {
+        let mut screen = shown();
+        let slop = screen.click_slop();
+        let start = view(&screen);
+        let mut press = pressed(
+            &mut screen,
+            gesture::Button::Left,
+            gesture::Keys::default(),
+            (700.0, 450.0),
+            true,
+        );
+        let kind = press.moved((780.0, 500.0), slop);
+        assert_eq!(kind, gesture::Kind::Draw);
+        assert!(!followed(&mut screen, kind, (700.0, 450.0), (780.0, 500.0)));
+        assert_eq!(view(&screen), start);
+        assert_eq!(released(&mut screen, press), gesture::Release::EndDraw);
+    }
+
+    #[test]
     fn a_left_drag_turns_and_a_right_drag_moves_along_the_ground_and_lets_it_go() {
         let mut screen = shown();
         let slop = screen.click_slop();
         let keys = gesture::Keys::default();
         let start = view(&screen);
-        let mut press = pressed(&mut screen, gesture::Button::Left, keys, (700.0, 450.0));
+        let mut press = pressed(
+            &mut screen,
+            gesture::Button::Left,
+            keys,
+            (700.0, 450.0),
+            false,
+        );
         // within the slop it may still be a click, and the camera stays
         let kind = press.moved((701.0, 450.0), slop);
         assert!(!followed(&mut screen, kind, (700.0, 450.0), (701.0, 450.0)));
@@ -175,7 +206,13 @@ mod tests {
         assert_ne!(turned.turn_degrees, start.turn_degrees);
         assert_eq!(released(&mut screen, press), gesture::Release::Nothing);
 
-        let mut press = pressed(&mut screen, gesture::Button::Right, keys, (700.0, 450.0));
+        let mut press = pressed(
+            &mut screen,
+            gesture::Button::Right,
+            keys,
+            (700.0, 450.0),
+            false,
+        );
         let kind = press.moved((700.0, 520.0), slop);
         assert!(followed(&mut screen, kind, (700.0, 450.0), (700.0, 520.0)));
         let moved = view(&screen);

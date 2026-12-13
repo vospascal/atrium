@@ -14,8 +14,8 @@
 //! where a Gaussian is under a thousandth of its height.
 
 use crate::kinds::{rules, Role, TileKind};
-use crate::layout::PATH_WIDTH;
 use crate::meet::Border;
+use crate::way::WayKind;
 
 use super::border::{border_drawing, BorderDrawing};
 use super::palette::{
@@ -46,10 +46,14 @@ const BORDERS: [Border; 11] = [
 
 /// The widest stroke the top view draws, in metres: a water line with its
 /// casing (the widest line a kind has, or a creek's trunk, and a thin outline
-/// on both sides), a border's stroke, the path with its edge, or any of the
+/// on both sides), a border's stroke, the widest way with its edge, or any of the
 /// thin lines.
 pub(super) fn widest_stroke() -> f64 {
     let casing = 2.0 * OUTLINE_WIDTH;
+    let widest_way = WayKind::ALL
+        .into_iter()
+        .map(WayKind::width)
+        .fold(0.0, f64::max);
     let mut widest = [
         OUTLINE_WIDTH,
         CONTOUR_WIDTH,
@@ -57,7 +61,7 @@ pub(super) fn widest_stroke() -> f64 {
         TICK_WIDTH,
         FLOW_ARROW_WIDTH,
         DIKE_CREST_WIDTH,
-        PATH_WIDTH + casing,
+        widest_way + casing,
     ]
     .into_iter()
     .fold(0.0, f64::max);

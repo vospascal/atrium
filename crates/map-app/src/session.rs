@@ -10,10 +10,12 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use atrium_tiles::{Lift, Place, Start, TileKind, TileMap};
+use atrium_tiles::{Lift, Place, Start, TileKind, TileMap, Way};
 
 use crate::history::{History, Step};
 use crate::palette::Choice;
+use crate::path_preview::Preview;
+use crate::path_tool::{self, Others, PathTool, ERASE_RADIUS_METRES};
 use crate::rim::{self, Side};
 use crate::scene::{FlatHex, BACKGROUND};
 use crate::spots;
@@ -42,6 +44,13 @@ struct Stroke {
     last_point: (f64, f64),
 }
 
+/// A drag of the path eraser: the map as it was before it, which the drag is one step of the history
+/// from, and where the pointer was last.
+struct WayErasing {
+    before: TileMap,
+    last_point: (f64, f64),
+}
+
 /// A map to draw as a page picture.
 #[derive(Debug, PartialEq)]
 pub struct Refresh {
@@ -61,6 +70,11 @@ pub struct Session {
     /// Changes the shown blueprint does not include yet, with the revision each made.
     unshown: Vec<(u64, Vec<Place>)>,
     stroke: Option<Stroke>,
+    /// The path tools' start of a straight way and drag (`path_tool.rs`).
+    path_tool: PathTool,
+    /// The way being drawn as it would be drawn, with the reason the map would refuse it.
+    path_preview: Option<Preview>,
+    way_erasing: Option<WayErasing>,
     note: Option<String>,
     share_code: Option<String>,
     /// The places a tile can be added, worked out once for each revision of the map.
@@ -85,6 +99,9 @@ impl Session {
             revision: 0,
             unshown: Vec::new(),
             stroke: None,
+            path_tool: PathTool::default(),
+            path_preview: None,
+            way_erasing: None,
             note: None,
             share_code,
             refresh_requested: None,
@@ -96,18 +113,36 @@ impl Session {
         self.choice
     }
 
+    /// Chooses a row of the palette. A start of a straight way is forgotten, as a drag is not
+    /// carried from one tool to another.
     pub fn choose(&mut self, choice: Choice) {
         self.choice = choice;
         self.note = None;
+        self.path_tool.forget();
+        self.path_preview = None;
+    }
+
+    /// Applies `choice` once at `place` as a click does, and leaves the choice and the path being
+    /// drawn as they were: what the `paint` tool does.
+    pub fn paint_once(&mut self, place: Place, choice: Choice) {
+        let chosen = std::mem::replace(&mut self.choice, choice);
+        self.press(place.centre(), false);
+        self.release();
+        self.choice = chosen;
     }
 
     pub fn map(&self) -> &TileMap {
         &self.map
     }
 
-    /// What the title says after the choice and the code, if anything: the last thing the session said.
+    /// What the title says after the choice and the code, if anything: the last thing the session
+    /// said, or while a path is being drawn the reason the map would refuse it.
     pub fn note(&self) -> Option<&str> {
-        self.note.as_deref()
+        self.note.as_deref().or_else(|| {
+            self.path_preview
+                .as_ref()
+                .and_then(|preview| preview.refusal.as_deref())
+        })
     }
 
     pub fn map_text(&self) -> String {
@@ -125,7 +160,7 @@ impl Session {
             title.push_str(", ");
             title.push_str(code);
         }
-        if let Some(note) = &self.note {
+        if let Some(note) = self.note() {
             title.push_str(" \u{2014} ");
             title.push_str(note);
         }
@@ -177,7 +212,7 @@ impl Session {
     }
 
     pub fn undo(&mut self) {
-        if self.stroke.is_some() {
+        if self.is_gesturing() {
             return;
         }
         let step = self.history.undo(&self.map);
@@ -185,11 +220,246 @@ impl Session {
     }
 
     pub fn redo(&mut self) {
-        if self.stroke.is_some() {
+        if self.is_gesturing() {
             return;
         }
         let step = self.history.redo(&self.map);
         self.restore(step, "nothing to redo");
+    }
+
+    /// Draws `way` on the map: one step of the history. Refused, and the map as it was, where the way
+    /// goes into open water or off the map.
+    pub fn draw_way(&mut self, way: Way) -> Result<(), String> {
+        let map = self.map.with_way(way).map_err(|why| why.to_string())?;
+        self.replaced_by_hand(map)
+    }
+
+    /// Takes away the parts of the drawn ways within `radius` metres of `at` (east, north): one step of
+    /// the history. The map as it was, and a note saying so, when no way comes that near.
+    pub fn erase_ways_near(&mut self, at: (f64, f64), radius: f64) -> Result<(), String> {
+        let map = self.map.without_ways_near(at, radius);
+        if map == self.map {
+            self.note = Some(format!("no way within {radius} m of there"));
+            return Ok(());
+        }
+        self.replaced_by_hand(map)
+    }
+
+    /// Takes away the path the generator makes: one step of the history. The map as it was, and a note
+    /// saying so, when it is gone already.
+    pub fn erase_generated_path(&mut self) -> Result<(), String> {
+        if !self.map.has_generated_path() {
+            self.note = Some("the generated path is erased already".into());
+            return Ok(());
+        }
+        self.replaced_by_hand(self.map.without_generated_path())
+    }
+
+    /// `map` in place of the map by an edit that changes no tile: one step of the history.
+    fn replaced_by_hand(&mut self, map: TileMap) -> Result<(), String> {
+        if self.is_gesturing() {
+            return Err("a stroke is being drawn: let the button go first".into());
+        }
+        self.note = None;
+        self.history.record(self.map.clone(), Vec::new());
+        self.changed(map, Vec::new());
+        Ok(())
+    }
+
+    /// Whether a tile stroke or a drag of the path eraser is going on, which is one step of the
+    /// history when it ends and so lets nothing else change the map.
+    fn is_gesturing(&self) -> bool {
+        self.stroke.is_some() || self.way_erasing.is_some()
+    }
+
+    /// The pointer went down on the map at `point` with a path tool chosen: a drag of a way
+    /// begins there, or a drag of the eraser, which may still turn out to be a click.
+    pub fn path_press(&mut self, point: (f64, f64)) {
+        if self.is_gesturing() {
+            return;
+        }
+        self.note = None;
+        match self.choice {
+            Choice::ErasePath => {
+                self.way_erasing = Some(WayErasing {
+                    before: self.map.clone(),
+                    last_point: point,
+                });
+            }
+            Choice::Footpath | Choice::Track => self.path_tool.begin_drag(point),
+            _ => {}
+        }
+    }
+
+    /// The pointer moved to `point` with the button down: the way being drawn follows it, or the
+    /// eraser takes away what lies between the last point and this one.
+    pub fn path_drag_to(&mut self, point: (f64, f64), others: Others) {
+        match self.choice {
+            Choice::ErasePath => self.erase_ways_along(point),
+            Choice::Footpath | Choice::Track => {
+                self.path_tool.drag_to(point);
+                let line = self
+                    .path_tool
+                    .dragged()
+                    .and_then(|ground| path_tool::freehand_line(ground, others));
+                self.show_path(line);
+            }
+            _ => {}
+        }
+    }
+
+    /// The pointer moved to `point` with no drag going on: with a start set, the straight way from
+    /// it to the pointer is shown.
+    pub fn path_hover(&mut self, point: (f64, f64), others: Others) {
+        if !matches!(self.choice, Choice::Footpath | Choice::Track) || self.way_erasing.is_some() {
+            return;
+        }
+        let line = self
+            .path_tool
+            .start()
+            .and_then(|start| path_tool::straight_line(start, point, others));
+        self.show_path(line);
+    }
+
+    /// The press of a path tool came up where it went down, at `point`: a click. The first click
+    /// of a footpath or a track sets the start of a straight way and the next ends it; the eraser
+    /// takes away the drawn ways within `ERASE_RADIUS_METRES` of it, and the generated path where
+    /// it was clicked on.
+    pub fn path_click(&mut self, point: (f64, f64), others: Others) {
+        match self.choice {
+            Choice::ErasePath => self.erase_paths_at(point, others),
+            Choice::Footpath | Choice::Track => {
+                self.path_tool.finish_drag();
+                match self.path_tool.start() {
+                    None => self.path_tool.set_start(point),
+                    Some(start) => {
+                        let Some(line) = path_tool::straight_line(start, point, others) else {
+                            return;
+                        };
+                        // refused: the start stays, so that another click can end it elsewhere
+                        if self.commit_way(&line) {
+                            self.path_tool.forget_start();
+                        }
+                    }
+                }
+                self.show_path(None);
+            }
+            _ => {}
+        }
+    }
+
+    /// The press of a path tool, a drag that has gone somewhere, came up: the way is drawn, or the
+    /// eraser's drag is one step of the history.
+    pub fn path_release(&mut self, others: Others) {
+        match self.choice {
+            Choice::ErasePath => self.end_way_erasing(),
+            Choice::Footpath | Choice::Track => {
+                let dragged = self.path_tool.finish_drag();
+                self.show_path(None);
+                let Some(line) =
+                    dragged.and_then(|ground| path_tool::freehand_line(&ground, others))
+                else {
+                    return;
+                };
+                self.path_tool.forget_start();
+                self.commit_way(&line);
+            }
+            _ => {}
+        }
+    }
+
+    /// Escape: the start of a straight way and the way being drawn are forgotten.
+    pub fn path_cancel(&mut self) {
+        self.path_tool.forget();
+        self.path_preview = None;
+    }
+
+    /// The way being drawn as it would be drawn, and why the map would refuse it if it would.
+    pub fn path_preview(&self) -> Option<&Preview> {
+        self.path_preview.as_ref()
+    }
+
+    /// Draws the chosen kind of way along `line`. Whether it was drawn: a way the map refuses is
+    /// said in the title and changes nothing.
+    fn commit_way(&mut self, line: &[(f64, f64)]) -> bool {
+        let Some(kind) = self.choice.way_kind() else {
+            return false;
+        };
+        let drawn = Way::new(kind, line)
+            .map_err(|why| why.to_string())
+            .and_then(|way| self.draw_way(way));
+        match drawn {
+            Ok(()) => true,
+            Err(why) => {
+                self.note = Some(why);
+                false
+            }
+        }
+    }
+
+    /// Shows `line` as the way being drawn, red when the map would refuse it; nothing for none.
+    fn show_path(&mut self, line: Option<Vec<(f64, f64)>>) {
+        self.path_preview = line.and_then(|line| {
+            let kind = self.choice.way_kind()?;
+            let way = Way::new(kind, &line).ok()?;
+            Some(Preview {
+                points: way.points(),
+                width: kind.width(),
+                refusal: self.map.with_way(way).err().map(|why| why.to_string()),
+            })
+        });
+    }
+
+    /// The eraser went from where it was to `point`: every drawn way within the eraser's radius of
+    /// the line between them is cut there, shown at once; the whole drag is one step when it ends.
+    fn erase_ways_along(&mut self, point: (f64, f64)) {
+        let Some(erasing) = &mut self.way_erasing else {
+            return;
+        };
+        let from = std::mem::replace(&mut erasing.last_point, point);
+        let length = (point.0 - from.0).hypot(point.1 - from.1);
+        // circles a metre apart, each 2 m across: no gap a way could go through
+        let parts = length.ceil().max(1.0) as usize;
+        let mut map = self.map.clone();
+        for part in 0..=parts {
+            let along = part as f64 / parts as f64;
+            let at = (
+                from.0 + (point.0 - from.0) * along,
+                from.1 + (point.1 - from.1) * along,
+            );
+            map = map.without_ways_near(at, ERASE_RADIUS_METRES);
+        }
+        if map != self.map {
+            self.changed(map, Vec::new());
+        }
+    }
+
+    /// A click of the eraser at `point`, which is the whole of its step: the drawn ways within the
+    /// eraser's radius, and the generated path if the click is on it.
+    fn erase_paths_at(&mut self, point: (f64, f64), others: Others) {
+        let generated = self.map.has_generated_path()
+            && path_tool::on_generated_path(point, &others(point), self.map.ways());
+        let mut map = self.map.without_ways_near(point, ERASE_RADIUS_METRES);
+        if generated {
+            map = map.without_generated_path();
+        }
+        if map == self.map {
+            self.note = Some(format!(
+                "no path within {ERASE_RADIUS_METRES} m of there to erase"
+            ));
+        } else {
+            self.changed(map, Vec::new());
+        }
+        self.end_way_erasing();
+    }
+
+    /// The eraser's drag is over: if it took anything away it is one step of the history.
+    fn end_way_erasing(&mut self) {
+        if let Some(erasing) = self.way_erasing.take() {
+            if erasing.before != self.map {
+                self.history.record(erasing.before, Vec::new());
+            }
+        }
     }
 
     fn restore(&mut self, step: Option<Step>, nothing: &str) {
@@ -412,6 +682,65 @@ mod tests {
     }
 
     #[test]
+    fn a_way_is_a_step_of_the_history_and_its_erasing_is_another() {
+        use atrium_tiles::WayKind;
+        let mut session = session("pa pa pa pa");
+        let (west, north) = centre(0, 0);
+        let (east, _) = centre(0, 3);
+        let way = Way::new(WayKind::Footpath, &[(west, north), (east, north)]).unwrap();
+        let first = session.revision();
+        session.draw_way(way.clone()).unwrap();
+        assert_eq!(session.map.ways(), std::slice::from_ref(&way));
+        assert!(session.revision() > first);
+        // a way changes no tile: no hexagon stands in for the blueprint
+        assert!(session.flat_hexes().is_empty());
+        let middle = ((west + east) / 2.0, north);
+        session.erase_ways_near(middle, 10.0).unwrap();
+        assert_eq!(session.map.ways().len(), 2);
+        session.erase_generated_path().unwrap();
+        assert!(!session.map.has_generated_path());
+        session.undo();
+        assert!(session.map.has_generated_path());
+        session.undo();
+        assert_eq!(session.map.ways(), std::slice::from_ref(&way));
+        session.redo();
+        assert_eq!(session.map.ways().len(), 2);
+        session.undo();
+        session.undo();
+        assert!(session.map.ways().is_empty());
+        assert_eq!(session.map, TileMap::parse("pa pa pa pa").unwrap());
+        // the map as text keeps them
+        session.redo();
+        assert_eq!(
+            TileMap::parse(&session.map_text()).unwrap().ways(),
+            session.map.ways()
+        );
+    }
+
+    #[test]
+    fn a_way_that_is_refused_and_an_erasing_of_nothing_are_no_step() {
+        use atrium_tiles::WayKind;
+        let mut session = session("pa la");
+        let before = session.revision();
+        let (east, north) = centre(0, 0);
+        let (lake_east, _) = centre(0, 1);
+        let refusal = session
+            .draw_way(Way::new(WayKind::Track, &[(east, north), (lake_east, north)]).unwrap())
+            .unwrap_err();
+        assert!(refusal.contains("the lake"), "{refusal}");
+        session.erase_ways_near((east, north), 5.0).unwrap();
+        assert!(session.note().unwrap().contains("no way within"));
+        session.erase_generated_path().unwrap();
+        session.erase_generated_path().unwrap();
+        assert!(session.note().unwrap().contains("erased already"));
+        // only the one erasing of the generated path was a step
+        assert_eq!(session.revision(), before + 1);
+        session.undo();
+        session.undo();
+        assert_eq!(session.note(), Some("nothing to undo"));
+    }
+
+    #[test]
     fn a_gesture_that_changed_nothing_is_not_a_step() {
         let mut session = session("wo wo");
         session.press(centre(0, 0), false);
@@ -631,5 +960,315 @@ mod tests {
                 "{choice:?}"
             );
         }
+    }
+
+    fn nothing_near(_: (f64, f64)) -> Vec<atrium_tiles::Stretch> {
+        Vec::new()
+    }
+
+    /// A drag of the footpath tool over `points`, as the window reports it: the press at the first,
+    /// the others as the pointer moves, then the release.
+    fn drag_path(session: &mut Session, points: &[(f64, f64)]) {
+        session.path_press(points[0]);
+        for point in &points[1..] {
+            session.path_drag_to(*point, &nothing_near);
+        }
+        session.path_release(&nothing_near);
+    }
+
+    /// Points along a gentle wave from `from` east for `metres`, a point every metre.
+    fn wave(from: (f64, f64), metres: usize) -> Vec<(f64, f64)> {
+        (0..=metres)
+            .map(|step| {
+                let along = step as f64;
+                (from.0 + along, from.1 + (along * 0.9).sin() * 0.4)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_freehand_drag_draws_one_smoothed_way_of_the_chosen_kind_and_is_one_step() {
+        let mut session = session("pa pa pa pa");
+        session.choose(Choice::Track);
+        let from = centre(0, 0);
+        let drag = wave(from, 40);
+        drag_path(&mut session, &drag);
+        let [way] = session.map.ways() else {
+            panic!("one way: {:?}", session.map.ways());
+        };
+        assert_eq!(way.kind(), atrium_tiles::WayKind::Track);
+        let points = way.points();
+        // the ends are where the hand began and ended, to the decimetre it is kept to
+        let (first, last) = (points[0], points[points.len() - 1]);
+        assert!((first.0 - drag[0].0).hypot(first.1 - drag[0].1) < 0.1);
+        assert!((last.0 - drag[40].0).hypot(last.1 - drag[40].1) < 0.1);
+        // smoothed and kept about every metre: forty metres is about forty points
+        assert!(points.len() > 35 && points.len() < 50, "{}", points.len());
+        assert!(session.path_preview().is_none());
+        session.undo();
+        assert!(session.map.ways().is_empty());
+        session.redo();
+        assert_eq!(session.map.ways().len(), 1);
+    }
+
+    #[test]
+    fn a_drag_of_under_two_metres_draws_nothing_and_is_no_step() {
+        let mut session = session("pa pa pa pa");
+        session.choose(Choice::Footpath);
+        let before = session.revision();
+        drag_path(&mut session, &wave(centre(0, 0), 1));
+        assert!(session.map.ways().is_empty());
+        assert_eq!(session.revision(), before);
+        assert!(session.path_preview().is_none());
+        session.undo();
+        assert_eq!(session.note(), Some("nothing to undo"));
+    }
+
+    #[test]
+    fn a_way_being_dragged_is_previewed_as_it_will_be_drawn() {
+        let mut session = session("pa pa pa pa");
+        session.choose(Choice::Footpath);
+        let drag = wave(centre(0, 0), 30);
+        session.path_press(drag[0]);
+        session.path_drag_to(drag[1], &nothing_near);
+        assert!(session.path_preview().is_none(), "under 2 m is no way yet");
+        for point in &drag[2..] {
+            session.path_drag_to(*point, &nothing_near);
+        }
+        let preview = session.path_preview().expect("a way to show");
+        assert_eq!(preview.width, 1.4);
+        assert_eq!(preview.refusal, None);
+        assert!(preview.points.len() > 25, "{}", preview.points.len());
+        // not committed until it is let go
+        assert!(session.map.ways().is_empty());
+    }
+
+    #[test]
+    fn a_click_starts_a_straight_way_the_next_ends_and_the_preview_follows_the_pointer() {
+        let mut session = session("pa pa pa pa");
+        session.choose(Choice::Footpath);
+        let (start, end) = (centre(0, 0), centre(0, 3));
+        session.path_click(start, &nothing_near);
+        assert_eq!(session.path_tool.start(), Some(start));
+        assert!(session.map.ways().is_empty());
+        assert!(session.path_preview().is_none());
+        session.path_hover(centre(0, 2), &nothing_near);
+        let preview = session
+            .path_preview()
+            .expect("the way as far as the pointer");
+        assert_eq!(preview.points.len(), 2);
+        assert!((preview.points[0].0 - start.0).abs() < 0.1);
+        assert!((preview.points[1].0 - centre(0, 2).0).abs() < 0.1);
+        session.path_click(end, &nothing_near);
+        let [way] = session.map.ways() else {
+            panic!("one straight way");
+        };
+        assert_eq!(way.points().len(), 2);
+        // the start is forgotten with the click that used it; a third click starts another
+        assert_eq!(session.path_tool.start(), None);
+        assert!(session.path_preview().is_none());
+        session.path_click(start, &nothing_near);
+        assert_eq!(session.path_tool.start(), Some(start));
+        assert_eq!(session.map.ways().len(), 1);
+        session.undo();
+        assert!(session.map.ways().is_empty());
+    }
+
+    #[test]
+    fn escape_and_choosing_a_tool_forget_the_start_and_the_pointer_without_one_shows_nothing() {
+        let mut session = session("pa pa pa pa");
+        session.choose(Choice::Footpath);
+        session.path_hover(centre(0, 1), &nothing_near);
+        assert!(session.path_preview().is_none(), "no start, no preview");
+        session.path_click(centre(0, 0), &nothing_near);
+        session.path_cancel();
+        assert_eq!(session.path_tool.start(), None);
+        session.path_hover(centre(0, 1), &nothing_near);
+        assert!(session.path_preview().is_none());
+        for other in [Choice::Track, Choice::Raise, Choice::Footpath] {
+            session.choose(Choice::Footpath);
+            session.path_click(centre(0, 0), &nothing_near);
+            session.choose(other);
+            assert_eq!(session.path_tool.start(), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn painting_a_tile_with_the_paint_tool_leaves_the_start_and_the_choice_as_they_were() {
+        let mut session = session("pa pa pa pa");
+        session.choose(Choice::Footpath);
+        session.path_click(centre(0, 0), &nothing_near);
+        session.paint_once(Place::new(0, 2), Choice::Kind(TileKind::Wood));
+        assert_eq!(session.map.kind(Place::new(0, 2)), Some(TileKind::Wood));
+        assert_eq!(session.choice(), Choice::Footpath);
+        assert_eq!(session.path_tool.start(), Some(centre(0, 0)));
+    }
+
+    #[test]
+    fn a_way_the_map_refuses_is_previewed_red_says_why_in_the_title_and_commits_nothing() {
+        let mut session = session("pa la pa");
+        session.choose(Choice::Footpath);
+        let before = session.revision();
+        session.path_click(centre(0, 0), &nothing_near);
+        // the pointer over the lake: the preview is red, with the tiles crate's reason
+        session.path_hover(centre(0, 1), &nothing_near);
+        let preview = session.path_preview().expect("a preview, red");
+        let why = preview.refusal.clone().expect("refused");
+        assert!(why.contains("the lake"), "{why}");
+        assert!(session.title().ends_with(&why), "{}", session.title());
+        // a click ends it there: nothing is drawn, the title says why, and the start is kept
+        session.path_click(centre(0, 1), &nothing_near);
+        assert!(session.map.ways().is_empty());
+        assert_eq!(session.revision(), before);
+        assert_eq!(session.note(), Some(why.as_str()));
+        assert_eq!(session.path_tool.start(), Some(centre(0, 0)));
+        // the pointer back over land: no longer red, and the title is clear again once the note is
+        session.choose(Choice::Footpath);
+        session.path_click(centre(0, 0), &nothing_near);
+        let (east, north) = centre(0, 0);
+        session.path_hover((east + 5.0, north), &nothing_near);
+        assert_eq!(session.path_preview().unwrap().refusal, None);
+        assert_eq!(session.note(), None);
+    }
+
+    #[test]
+    fn a_freehand_way_into_the_lake_is_refused_on_release_and_changes_nothing() {
+        let mut session = session("pa la");
+        session.choose(Choice::Track);
+        let before = session.revision();
+        let (east, north) = centre(0, 0);
+        let (lake_east, _) = centre(0, 1);
+        let across: Vec<(f64, f64)> = (0..)
+            .map(|step| (east + f64::from(step), north))
+            .take_while(|point| point.0 <= lake_east)
+            .collect();
+        session.path_press(across[0]);
+        for point in &across[1..] {
+            session.path_drag_to(*point, &nothing_near);
+        }
+        assert!(
+            session.path_preview().unwrap().refusal.is_some(),
+            "red while drawn"
+        );
+        session.path_release(&nothing_near);
+        assert!(session.map.ways().is_empty());
+        assert_eq!(session.revision(), before);
+        assert!(session.note().unwrap().contains("the lake"));
+        assert!(session.path_preview().is_none());
+    }
+
+    /// Five rows of four tiles, room for paths across the middle of it.
+    const FIELD: &str = "pa pa pa pa\n pa pa pa pa\npa pa pa pa\n pa pa pa pa\npa pa pa pa";
+
+    /// Three footpaths drawn across the middle of the field, each 10 m south of the one before it;
+    /// the middle one is at the point returned.
+    fn striped(session: &mut Session) -> (f64, f64) {
+        let (east, north) = centre(2, 1);
+        for stripe in 0..3 {
+            let across = north + (f64::from(stripe) - 1.0) * 10.0;
+            let way = Way::new(
+                atrium_tiles::WayKind::Footpath,
+                &[(east - 20.0, across), (east + 20.0, across)],
+            )
+            .unwrap();
+            session.draw_way(way).unwrap();
+        }
+        (east, north)
+    }
+
+    #[test]
+    fn an_erase_drag_over_several_ways_is_one_step_of_the_history() {
+        let mut session = session(FIELD);
+        let (east, north) = striped(&mut session);
+        session.choose(Choice::ErasePath);
+        let revision = session.revision();
+        // down across all three stripes in a few reports of the pointer, as the hand makes them
+        session.path_press((east, north - 13.0));
+        for step in 1..=5 {
+            session.path_drag_to((east, north - 13.0 + f64::from(step) * 7.0), &nothing_near);
+        }
+        // each report changed the map at once, and the stripes are cut where it went through
+        assert!(session.revision() > revision);
+        assert_eq!(session.map.ways().len(), 6, "each cut in two");
+        session.path_release(&nothing_near);
+        assert_eq!(session.map.ways().len(), 6);
+        // one undo gives back all three, whole
+        session.undo();
+        assert_eq!(session.map.ways().len(), 3);
+        session.redo();
+        assert_eq!(session.map.ways().len(), 6);
+        // the three stripes were three steps before it
+        for _ in 0..4 {
+            session.undo();
+        }
+        assert!(session.map.ways().is_empty());
+        session.undo();
+        assert_eq!(session.note(), Some("nothing to undo"));
+    }
+
+    #[test]
+    fn an_erase_drag_that_touches_nothing_is_no_step_and_leaves_what_is_drawn() {
+        let mut session = session(FIELD);
+        let (east, north) = striped(&mut session);
+        session.choose(Choice::ErasePath);
+        session.path_press((east, north + 50.0));
+        session.path_drag_to((east + 15.0, north + 50.0), &nothing_near);
+        session.path_release(&nothing_near);
+        assert_eq!(session.map.ways().len(), 3);
+        session.undo();
+        assert_eq!(
+            session.map.ways().len(),
+            2,
+            "that undid the last way, not an erasing"
+        );
+    }
+
+    #[test]
+    fn a_click_of_the_eraser_takes_a_way_within_two_metres_and_the_generated_path_where_it_is() {
+        let mut session = session(FIELD);
+        let (east, north) = striped(&mut session);
+        session.choose(Choice::ErasePath);
+        // 1.5 m from the first stripe: it is cut at the click, two ways, and one step
+        session.path_press((east, north + 1.5));
+        session.path_click((east, north + 1.5), &nothing_near);
+        assert_eq!(session.map.ways().len(), 4);
+        session.undo();
+        assert_eq!(session.map.ways().len(), 3);
+        // 5 m from any: nothing, and it says so
+        let before = session.revision();
+        session.path_press((east, north + 5.0));
+        session.path_click((east, north + 5.0), &nothing_near);
+        assert_eq!(session.revision(), before);
+        assert!(session.note().unwrap().contains("no path within"));
+        // on the generated path, whose stretch the pieces would give: it goes, in the same one step
+        let generated = atrium_tiles::Stretch {
+            from: (east - 30.0, north + 30.0),
+            to: (east + 30.0, north + 30.0),
+            width: 1.4,
+        };
+        let near_generated = move |_: (f64, f64)| vec![generated];
+        session.path_press((east, north + 30.5));
+        session.path_click((east, north + 30.5), &near_generated);
+        assert!(!session.map.has_generated_path());
+        assert_eq!(session.map.ways().len(), 3);
+        session.undo();
+        assert!(session.map.has_generated_path());
+    }
+
+    #[test]
+    fn nothing_changes_the_map_while_the_eraser_is_down() {
+        let mut session = session(FIELD);
+        let (east, north) = striped(&mut session);
+        session.choose(Choice::ErasePath);
+        session.path_press((east, north));
+        let way = Way::new(
+            atrium_tiles::WayKind::Track,
+            &[(east - 5.0, north + 5.0), (east + 5.0, north + 5.0)],
+        )
+        .unwrap();
+        assert!(session.draw_way(way).is_err());
+        session.undo();
+        session.path_release(&nothing_near);
+        assert_eq!(session.map.ways().len(), 3);
     }
 }

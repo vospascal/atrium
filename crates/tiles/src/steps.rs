@@ -342,11 +342,11 @@ mod tests {
                 }
                 let ends = |layout: &Layout| {
                     layout
-                        .path
-                        .as_ref()
+                        .paths
+                        .first()
                         .map(|path| (path.hexes[0], path.hexes[path.hexes.len() - 1]))
                 };
-                let hexes = |layout: &Layout| layout.path.as_ref().map(|path| path.hexes.clone());
+                let hexes = |layout: &Layout| layout.paths.first().map(|path| path.hexes.clone());
                 let path = if ends(&laid_before) != ends(&laid_after) {
                     "the path has other ends"
                 } else if hexes(&laid_before) != hexes(&laid_after) {
@@ -379,7 +379,7 @@ mod tests {
                     }),
                     both(&|layout| layout.trees.iter().map(|tree| tree.point).collect()),
                     both(&|layout| layout.reeds.clone()),
-                    both(&|layout| layout.path.iter().flat_map(|path| path.line.clone()).collect()),
+                    both(&|layout| layout.paths.iter().flat_map(|path| path.line.clone()).collect()),
                     reach_of_heights(tile, &laid_before, &laid_after),
                     both(&|layout| {
                         layout

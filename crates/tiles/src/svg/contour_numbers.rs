@@ -12,7 +12,7 @@
 //! (`Taken::is_free`): a stretch that is not free is not one, and the next
 //! straightest in the section is taken. A line with no free place has no number.
 
-use crate::layout::{measured_segments, spot, SegmentIndex};
+use crate::layout::{spot, PathIndex, SegmentIndex};
 use crate::point::Point;
 
 use super::line_walk::{length, resample};
@@ -48,7 +48,7 @@ pub(super) fn how_many(length: f64) -> usize {
 /// every place of every line about all of them made the numbers of a map of a hundred thousand
 /// tiles take 78 s.)
 pub(super) struct Taken {
-    path: SegmentIndex,
+    paths: PathIndex,
     /// A tree is a segment with no length, and its owner is its place in `crowns`.
     trees: SegmentIndex,
     crowns: Vec<(Point, f64)>,
@@ -56,26 +56,30 @@ pub(super) struct Taken {
 }
 
 impl Taken {
-    /// The `path` (a line, empty for a map with none) and the `trees`, given as a middle and a
-    /// radius, of a map inside `bounds`.
-    pub(super) fn new(bounds: (Point, Point), path: &[Point], trees: Vec<(Point, f64)>) -> Taken {
+    /// The `paths` (each a line and its width in metres, none for a map with none) and the `trees`,
+    /// given as a middle and a radius, of a map inside `bounds`.
+    pub(super) fn new<'a>(
+        bounds: (Point, Point),
+        paths: impl Iterator<Item = (&'a [Point], f64)>,
+        trees: Vec<(Point, f64)>,
+    ) -> Taken {
         let standing = trees
             .iter()
             .enumerate()
             .map(|(owner, (middle, _))| spot(*middle, owner))
             .collect();
         Taken {
-            path: SegmentIndex::new(bounds, measured_segments(path, false, 0)),
+            paths: PathIndex::new(bounds, paths),
             trees: SegmentIndex::new(bounds, standing),
             widest_crown: trees.iter().map(|(_, radius)| *radius).fold(0.0, f64::max),
             crowns: trees,
         }
     }
 
-    /// Whether a number may stand at `point`: at least `PATH_CLEARANCE` from the path and at
-    /// least `TREE_CLEARANCE` beyond the crown of each tree.
+    /// Whether a number may stand at `point`: at least `PATH_CLEARANCE` from the edge of every path
+    /// (as a footpath's edge is, `PathIndex`) and at least `TREE_CLEARANCE` beyond the crown of each tree.
     pub(super) fn is_free(&self, point: Point) -> bool {
-        if !self.path.clear_by(point, PATH_CLEARANCE) {
+        if !self.paths.clear_by(point, PATH_CLEARANCE) {
             return false;
         }
         let mut free = true;
@@ -293,19 +297,19 @@ mod tests {
         let trees = vec![(Point::new(20.0, 0.0), 3.0)];
         // 2 m from the path is free, a little less is not; beyond its end it is
         // the end that counts.
-        let by_the_path = Taken::new(bounds, &path, Vec::new());
+        let by_the_path = Taken::new(bounds, [(&path[..], 1.4)].into_iter(), Vec::new());
         assert!(by_the_path.is_free(Point::new(5.0, 2.0)));
         assert!(!by_the_path.is_free(Point::new(5.0, 1.99)));
         assert!(!by_the_path.is_free(Point::new(5.0, -1.0)));
         assert!(by_the_path.is_free(Point::new(12.0, 0.0)));
         assert!(!by_the_path.is_free(Point::new(11.9, 0.0)));
         // A crown of 3 m: free at 4 m from the tree's middle, not at 3.99.
-        let by_a_tree = Taken::new(bounds, &[], trees);
+        let by_a_tree = Taken::new(bounds, std::iter::empty(), trees);
         assert!(by_a_tree.is_free(Point::new(20.0, 4.0)));
         assert!(!by_a_tree.is_free(Point::new(20.0, 3.99)));
         assert!(!by_a_tree.is_free(Point::new(20.0, 0.0)));
         // No path and no trees: free everywhere.
-        assert!(Taken::new(bounds, &[], Vec::new()).is_free(Point::new(0.0, 0.0)));
+        assert!(Taken::new(bounds, std::iter::empty(), Vec::new()).is_free(Point::new(0.0, 0.0)));
     }
 
     #[test]
@@ -325,7 +329,7 @@ mod tests {
                 )
             })
             .collect();
-        let taken = Taken::new(bounds, &path, trees.clone());
+        let taken = Taken::new(bounds, [(&path[..], 1.4)].into_iter(), trees.clone());
         let mut free_places = 0;
         for step in 0..=1600 {
             let point = Point::new(f64::from(step) * 0.25, 190.0 + f64::from(step % 80) * 0.5);

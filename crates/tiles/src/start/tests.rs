@@ -951,7 +951,7 @@ fn the_layout_of_every_start_map_has_thin_dike_lines_one_canal_line_per_canal_a_
             "{columns}x{rows} seed {seed}"
         );
         assert!(
-            layout.path.is_some(),
+            !layout.paths.is_empty(),
             "{columns}x{rows} seed {seed}: no path"
         );
         // The marsh grows creeks, that run to the sea.

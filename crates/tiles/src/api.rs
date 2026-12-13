@@ -7,6 +7,7 @@ use std::fmt;
 use crate::hex::Hex;
 use crate::kinds::{rules, TileKind};
 use crate::lift::Lift;
+use crate::way::{Way, WAY_WORD};
 use crate::TilesError;
 
 /// What one hex of a map is: its kind and, for land and the raised and planted
@@ -29,10 +30,16 @@ impl Tile {
 /// first row is row 0, its first column column 0), and a change by hand
 /// leaves every other tile where it was, so a map can grow to the north and
 /// the west of its corner and its tiles there have negative rows and columns.
-/// Two maps are equal when they have the same tiles at the same places.
+/// A map also holds the paths a person drew (`ways`) and whether it has the path the generator
+/// makes. Two maps are equal when they have the same tiles at the same places, the same ways
+/// and the same say about the generated path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TileMap {
     tiles: BTreeMap<Hex, Tile>,
+    /// The paths drawn on the map, in the order they were drawn.
+    ways: Vec<Way>,
+    /// Whether the map has the path the generator makes: true until a person erases it.
+    generated_path: bool,
 }
 
 /// The column of a hex in the text form ("odd-r": odd rows sit half a hex to the right).
@@ -57,15 +64,52 @@ impl TileMap {
     /// A map that does not lie in its corner says where it lies in a line
     /// before its first row: `at <row> <column>`, the place of the first
     /// token of the first row (`at -2 -1`). Without that line the map is
-    /// moved to its corner.
+    /// moved to its corner, unless it has ways: their points are metres on the grid, so a
+    /// map with ways stays where it is read.
+    ///
+    /// After the rows come the lines about the paths: one line for each way drawn on the map,
+    /// `way footpath 12.3,-30.5 18.2,-34.0` (a kind, then points east,north in metres), and
+    /// the line `path off` when the path the generator makes was erased.
     pub fn parse(text: &str) -> Result<TileMap, TilesError> {
         let mut tiles = BTreeMap::new();
+        let mut ways = Vec::new();
+        let mut generated_path = true;
         let mut row = 0;
         let mut origin: Option<(i32, i32)> = None;
+        let mut after_rows = false;
         for (line_index, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
+            }
+            let first_word = line.split_whitespace().next();
+            if first_word == Some(WAY_WORD) || first_word == Some(PATH_WORD) {
+                if row == 0 {
+                    return Err(TilesError::new(format!(
+                        "line {}: `{line}` comes before the first row: write the paths after the rows",
+                        line_index + 1
+                    )));
+                }
+                after_rows = true;
+                if first_word == Some(WAY_WORD) {
+                    ways.push(Way::read(line).map_err(|why| {
+                        TilesError::new(format!("line {}: {why}", line_index + 1))
+                    })?);
+                } else if line == PATH_OFF {
+                    generated_path = false;
+                } else {
+                    return Err(TilesError::new(format!(
+                        "line {}: `{line}` is not a line about the path: the only one is `{PATH_OFF}`",
+                        line_index + 1
+                    )));
+                }
+                continue;
+            }
+            if after_rows {
+                return Err(TilesError::new(format!(
+                    "line {}: `{line}` comes after a line about the paths: write the rows first",
+                    line_index + 1
+                )));
             }
             if row == 0 && origin.is_none() {
                 if let Some(place) = read_origin(line) {
@@ -100,16 +144,65 @@ impl TileMap {
                 known_codes()
             )));
         }
-        Ok(match origin {
-            Some(_) => TileMap::at_their_places(tiles),
-            None => TileMap::from_tiles(tiles),
+        let map = if origin.is_some() || !ways.is_empty() {
+            TileMap::at_their_places(tiles)
+        } else {
+            TileMap::from_tiles(tiles)
+        };
+        Ok(TileMap {
+            ways,
+            generated_path,
+            ..map
         })
     }
 
-    /// A map of tiles that stay where they are on the grid: what a change by
-    /// hand gives, and a text that says where it lies. There must be at least one.
+    /// A map of tiles that stay where they are on the grid, with no ways and the generated
+    /// path: a text that says where it lies. There must be at least one tile.
     pub(crate) fn at_their_places(tiles: BTreeMap<Hex, Tile>) -> TileMap {
-        TileMap { tiles }
+        TileMap {
+            tiles,
+            ways: Vec::new(),
+            generated_path: true,
+        }
+    }
+
+    /// This map with `tiles` in place of its own, its ways and its say about the generated path
+    /// kept: what a change of a tile by hand gives. There must be at least one tile.
+    pub(crate) fn with_tiles(&self, tiles: BTreeMap<Hex, Tile>) -> TileMap {
+        TileMap {
+            tiles,
+            ways: self.ways.clone(),
+            generated_path: self.generated_path,
+        }
+    }
+
+    /// This map with `ways` in place of its own.
+    pub(crate) fn with_ways(&self, ways: Vec<Way>) -> TileMap {
+        TileMap {
+            tiles: self.tiles.clone(),
+            ways,
+            generated_path: self.generated_path,
+        }
+    }
+
+    /// The map without the path the generator makes. Its text says so (`path off`), so the path
+    /// does not come back when the map is read again.
+    pub fn without_generated_path(&self) -> TileMap {
+        TileMap {
+            generated_path: false,
+            ..self.clone()
+        }
+    }
+
+    /// The paths drawn on the map, in the order they were drawn.
+    pub fn ways(&self) -> &[Way] {
+        &self.ways
+    }
+
+    /// Whether the map has the path the generator makes. It does until it is erased
+    /// (`without_generated_path`).
+    pub fn has_generated_path(&self) -> bool {
+        self.generated_path
     }
 
     /// A map from tiles anywhere on the grid, moved to its corner. There must be at least one.
@@ -124,12 +217,12 @@ impl TileMap {
             .map(|(hex, _)| column_of(*hex))
             .min()
             .unwrap_or(0);
-        TileMap {
-            tiles: moved_rows
+        TileMap::at_their_places(
+            moved_rows
                 .into_iter()
                 .map(|(hex, tile)| (Hex::new(hex.q - first_column, hex.r), tile))
                 .collect(),
-        }
+        )
     }
 
     pub(crate) fn kind_at(&self, hex: Hex) -> Option<TileKind> {
@@ -167,6 +260,10 @@ impl TileMap {
 const NO_HEX: &str = "..";
 /// The word that starts the line saying where a map lies. No kind has this code (a test holds that).
 pub(crate) const ORIGIN_WORD: &str = "at";
+/// The word that starts the line about the path the generator makes, and the whole line that says it was
+/// erased. No kind has this code either.
+const PATH_WORD: &str = "path";
+const PATH_OFF: &str = "path off";
 
 /// Where the line says the map lies, if it is such a line: `at <row> <column>`.
 /// `None` for any other line; an error for a line that starts with the word
@@ -237,7 +334,8 @@ impl fmt::Display for TileMap {
     /// The text form: `parse` of it gives an equal map. A map with a raised or
     /// lowered tile is written with every column three characters wide, so the
     /// marks line up and a person can edit it; one without is written as it
-    /// always was.
+    /// always was. The ways follow the rows, a line each, then `path off` if the
+    /// generated path was erased.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let rows = self.tiles.keys().map(|hex| hex.r);
         let (first_row, last_row) = (rows.clone().min().unwrap_or(0), rows.max().unwrap_or(0));
@@ -246,8 +344,9 @@ impl fmt::Display for TileMap {
             columns.clone().min().unwrap_or(0),
             columns.max().unwrap_or(0),
         );
-        // A map in its corner is written as it always was; one that is not says where it lies.
-        if (first_row, first_column) != (0, 0) {
+        // A map in its corner is written as it always was; one that is not says where it lies, and
+        // so does one with ways, whose points are metres on the grid.
+        if (first_row, first_column) != (0, 0) || !self.ways.is_empty() {
             writeln!(formatter, "{ORIGIN_WORD} {first_row} {first_column}")?;
         }
         let marked = self.lifted().next().is_some();
@@ -273,6 +372,12 @@ impl fmt::Display for TileMap {
             }
             formatter.write_str(line.trim_end())?;
             formatter.write_str("\n")?;
+        }
+        for way in &self.ways {
+            writeln!(formatter, "{way}")?;
+        }
+        if !self.generated_path {
+            writeln!(formatter, "{PATH_OFF}")?;
         }
         Ok(())
     }

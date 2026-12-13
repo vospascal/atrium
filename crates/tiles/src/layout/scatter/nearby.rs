@@ -1,4 +1,4 @@
-//! What a pool, a tree or a clump of reeds keeps clear of, in grids of buckets: the path, the
+//! What a pool, a tree or a clump of reeds keeps clear of, in grids of buckets: the paths, the
 //! lines, the ponds and the regions. A place is asked about what is near it, and each answer is
 //! the one that asking every line, pond and region of the map gives: a line is measured segment by
 //! segment with the same arithmetic, and only what cannot be near is left out.
@@ -6,7 +6,7 @@
 //! (Asking every tree's place about every line and every pool made the scatter of a map of a
 //! hundred thousand tiles take 74 s; a map of 780 does it in 55 ms either way.)
 
-use crate::layout::index::{measured_segments, Discs, SegmentIndex, SLACK};
+use crate::layout::index::{measured_segments, Discs, PathIndex, SegmentIndex, SLACK};
 use crate::layout::lines::Line;
 use crate::layout::regions::Region;
 use crate::point::Point;
@@ -15,7 +15,7 @@ use super::World;
 
 pub(super) struct Nearby<'a> {
     lines: &'a [Line],
-    path: SegmentIndex,
+    paths: PathIndex,
     /// The segments of every line, each owned by its line's place in `lines`.
     line_segments: SegmentIndex,
     widest_half: f64,
@@ -26,10 +26,6 @@ pub(super) struct Nearby<'a> {
 
 impl<'a> Nearby<'a> {
     pub(super) fn new(world: &'a World) -> Nearby<'a> {
-        let path = world
-            .path
-            .map(|path| measured_segments(&path.line, false, 0))
-            .unwrap_or_default();
         let line_segments = world
             .lines
             .iter()
@@ -38,7 +34,13 @@ impl<'a> Nearby<'a> {
             .collect();
         Nearby {
             lines: world.lines,
-            path: SegmentIndex::new(world.bounds, path),
+            paths: PathIndex::new(
+                world.bounds,
+                world
+                    .paths
+                    .iter()
+                    .map(|path| (path.line.as_slice(), path.width)),
+            ),
             line_segments: SegmentIndex::new(world.bounds, line_segments),
             widest_half: world
                 .lines
@@ -53,15 +55,17 @@ impl<'a> Nearby<'a> {
         }
     }
 
-    /// Whether the path comes within `reach` of `point`, `reach` itself included. A map with no
-    /// path has none near.
+    /// Whether a path comes within `reach` of `point`, `reach` itself included: `reach` is what
+    /// is kept from the edge of a footpath, and a wider path's edge is nearer its line by the
+    /// difference. A map with no path has none near.
     pub(super) fn path_within(&self, point: Point, reach: f64) -> bool {
-        self.path.reaches(point, reach)
+        self.paths.reaches(point, reach)
     }
 
-    /// Whether the path is at least `reach` from `point`. A map with no path is clear everywhere.
+    /// Whether every path is at least `reach` from `point`, measured as `path_within` does. A map
+    /// with no path is clear everywhere.
     pub(super) fn path_clear_by(&self, point: Point, reach: f64) -> bool {
-        self.path.clear_by(point, reach)
+        self.paths.clear_by(point, reach)
     }
 
     /// Calls `visit` with a line and the distance from `point` to one of its segments, for every

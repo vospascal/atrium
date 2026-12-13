@@ -55,7 +55,7 @@ fn check_path(map: &TileMap, seed: u64) -> Option<Found> {
     let links = Links::new(map, seed);
     let grounds = Grounds::new(map, &links);
     let warp = warp_of(map, seed);
-    let path = layout.path.as_ref()?;
+    let path = layout.paths.first()?;
     assert!(path.hexes.len() >= 2);
     for end in [path.hexes[0], *path.hexes.last().unwrap()] {
         assert!(
@@ -265,7 +265,7 @@ fn a_bridge_over_a_canal_stores_the_width_it_spans() {
     let map = TileMap::parse("pa pa cn pa pa\n pa pa cn pa pa\npa pa cn pa pa\n pa pa cn pa pa\n")
         .unwrap();
     let layout = Layout::new(&map, 3);
-    let path = layout.path.as_ref().unwrap();
+    let path = layout.paths.first().unwrap();
     let widths: Vec<f64> = path
         .crossings
         .iter()
@@ -284,7 +284,7 @@ fn a_row_of_dikes_from_rim_to_rim_is_the_path() {
     assert_eq!(row.len(), 5);
     for seed in 1..=10 {
         let layout = Layout::new(&map, seed);
-        let path = layout.path.as_ref().unwrap();
+        let path = layout.paths.first().unwrap();
         let mut walked = path.hexes.clone();
         walked.sort();
         assert_eq!(walked, row, "seed {seed}");
@@ -293,7 +293,8 @@ fn a_row_of_dikes_from_rim_to_rim_is_the_path() {
             .iter()
             .all(|crossing| crossing.kind == CrossingKind::Gate));
         // The path lies on the dike: both pass through the same centres, so
-        // every centre of the row is on both lines after the same warp.
+        // every centre of the row is on both lines after the same warp; the path's
+        // line is smoothed (`smoothing.rs`) but held along a dike, so it is the dike's line.
         let dike = layout
             .lines
             .iter()
@@ -303,8 +304,21 @@ fn a_row_of_dikes_from_rim_to_rim_is_the_path() {
         for hex in &row {
             let centre = warp.apply(hex.centre());
             assert!(dike.points.contains(&centre), "seed {seed}");
-            assert!(path.line.contains(&centre), "seed {seed}");
+            let off = centre.distance_to_line(&path.line, false);
+            assert!(
+                off < 1e-9,
+                "seed {seed}: the path is {off} m off the dike's centre"
+            );
         }
+        let furthest = dike
+            .points
+            .iter()
+            .map(|point| point.distance_to_line(&path.line, false))
+            .fold(0.0, f64::max);
+        assert!(
+            furthest < 1e-9,
+            "seed {seed}: the path is {furthest} m off the dike it walks along"
+        );
         check_path(&map, seed);
     }
 }
@@ -326,14 +340,14 @@ fn a_dike_may_be_crossed_and_no_crossing_object_is_made() {
 fn no_pair_of_rim_hexes_to_join_means_no_path() {
     // One hex: no pair.
     assert!(Layout::new(&TileMap::parse("pa\n").unwrap(), 1)
-        .path
-        .is_none());
+        .paths
+        .is_empty());
     // Only a lake and a pond: nothing is passable.
     assert!(Layout::new(&TileMap::parse("la la\n po\n").unwrap(), 1)
-        .path
-        .is_none());
+        .paths
+        .is_empty());
     // Marsh is never entered.
     assert!(Layout::new(&TileMap::parse("ma ma ma\n").unwrap(), 1)
-        .path
-        .is_none());
+        .paths
+        .is_empty());
 }

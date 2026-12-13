@@ -66,7 +66,7 @@ fn every_kind_of_odd_map_lays_out_and_keeps_its_area() {
             !layout.svg(View::Top).contains("NaN"),
             "map {index}:\n{map}"
         );
-        if let Some(path) = &layout.path {
+        if let Some(path) = layout.paths.first() {
             assert!(path.line.iter().all(finite));
         }
     });

@@ -31,6 +31,12 @@ pub fn apply(choice: Choice, map: &TileMap, place: Place) -> Outcome {
         Choice::Lower => map.marked(place, Some(Lift::Lowered)),
         Choice::Level => map.marked(place, None),
         Choice::Erase => map.erased(place),
+        Choice::Footpath | Choice::Track | Choice::ErasePath => {
+            return Outcome::Refused(
+                "a path is drawn over the map and not on one tile: drag with the path tool in the window, or use the way and erase_way tools"
+                    .into(),
+            );
+        }
     };
     match result {
         Ok(changed) if &changed == map => Outcome::Unchanged,
@@ -125,6 +131,17 @@ mod tests {
                 .unwrap_err()
                 .to_string()
         );
+    }
+
+    #[test]
+    fn a_path_tool_is_not_a_tile_edit() {
+        let before = map("pa pa");
+        for choice in [Choice::Footpath, Choice::Track, Choice::ErasePath] {
+            let Outcome::Refused(why) = apply(choice, &before, Place::new(0, 0)) else {
+                panic!("{choice:?} is not applied to a tile");
+            };
+            assert!(why.contains("path"), "{why}");
+        }
     }
 
     #[test]

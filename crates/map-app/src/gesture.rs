@@ -10,6 +10,11 @@
 //! the tool is applied when it comes up. Shift makes the press a stroke at once
 //! and Alt picks the kind under the pointer at once: both are decided by the
 //! keys at the press, and a stroke is a drag that paints.
+//!
+//! With a path tool chosen (`Choice::draws_paths`) the left drag is the tool's too, as a city
+//! builder's road tool is: a drag draws (or erases) and does not turn the camera, and a press
+//! that goes nowhere is a click, which the tool uses as well (the start or the end of a straight
+//! way). The camera is still moved by the middle and right buttons and the wheel.
 
 /// How far, in logical pixels, the pointer may move with the left button down
 /// and the press still be a click. A hand on a mouse or a trackpad moves a pixel
@@ -39,6 +44,12 @@ pub enum Kind {
     Stroke,
     /// The left button, not yet known to be either: a click if it comes up where it went down.
     ClickOrTurn,
+    /// The left button with a path tool chosen, not yet known to be either: a click if it comes
+    /// up where it went down.
+    ClickOrDraw,
+    /// The left button with a path tool, after the pointer has gone past the slop: draws or
+    /// erases along the pointer's way and does not move the camera.
+    Draw,
     /// The left button after the pointer has gone past the slop: turns and tilts the camera.
     Turn,
     /// The middle or right button: moves along the ground.
@@ -52,6 +63,8 @@ pub enum Release {
     Click,
     /// The stroke is over.
     EndStroke,
+    /// The drag of a path tool is over.
+    EndDraw,
     /// The ground is let go.
     EndGrab,
     Nothing,
@@ -65,11 +78,13 @@ pub struct Gesture {
 }
 
 impl Gesture {
-    /// A button went down at `at` (physical pixels).
-    pub fn pressed(button: Button, keys: Keys, at: (f64, f64)) -> Gesture {
+    /// A button went down at `at` (physical pixels). `left_draws` is whether the tool chosen is
+    /// a path tool, whose left drag draws.
+    pub fn pressed(button: Button, keys: Keys, at: (f64, f64), left_draws: bool) -> Gesture {
         let kind = match button {
             Button::Middle | Button::Right => Kind::Grab,
             Button::Left if keys.alt => Kind::Pick,
+            Button::Left if left_draws => Kind::ClickOrDraw,
             Button::Left if keys.shift => Kind::Stroke,
             Button::Left => Kind::ClickOrTurn,
         };
@@ -92,9 +107,12 @@ impl Gesture {
     /// pointer is more than `slop` pixels from where it went down, and stays one
     /// if the pointer comes back. Says what the press is now.
     pub fn moved(&mut self, to: (f64, f64), slop: f64) -> Kind {
-        if self.kind == Kind::ClickOrTurn && (to.0 - self.start.0).hypot(to.1 - self.start.1) > slop
-        {
-            self.kind = Kind::Turn;
+        if (to.0 - self.start.0).hypot(to.1 - self.start.1) > slop {
+            match self.kind {
+                Kind::ClickOrTurn => self.kind = Kind::Turn,
+                Kind::ClickOrDraw => self.kind = Kind::Draw,
+                _ => {}
+            }
         }
         self.kind
     }
@@ -102,8 +120,9 @@ impl Gesture {
     /// The button came up.
     pub fn released(self) -> Release {
         match self.kind {
-            Kind::ClickOrTurn => Release::Click,
+            Kind::ClickOrTurn | Kind::ClickOrDraw => Release::Click,
             Kind::Stroke => Release::EndStroke,
+            Kind::Draw => Release::EndDraw,
             Kind::Grab => Release::EndGrab,
             Kind::Pick | Kind::Turn => Release::Nothing,
         }
@@ -123,7 +142,12 @@ mod tests {
     const SLOP: f64 = 8.0;
 
     fn left(keys: Keys) -> Gesture {
-        Gesture::pressed(Button::Left, keys, (100.0, 100.0))
+        Gesture::pressed(Button::Left, keys, (100.0, 100.0), false)
+    }
+
+    /// The left button with a path tool chosen.
+    fn left_with_a_path_tool() -> Gesture {
+        Gesture::pressed(Button::Left, Keys::default(), (100.0, 100.0), true)
     }
 
     #[test]
@@ -167,7 +191,7 @@ mod tests {
                 },
             ] {
                 assert_eq!(
-                    Gesture::pressed(button, keys, (1.0, 2.0)).kind(),
+                    Gesture::pressed(button, keys, (1.0, 2.0), true).kind(),
                     Kind::Grab
                 );
             }
@@ -233,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_grab_moves_and_applies_nothing() {
-        let mut grab = Gesture::pressed(Button::Middle, Keys::default(), (5.0, 5.0));
+        let mut grab = Gesture::pressed(Button::Middle, Keys::default(), (5.0, 5.0), false);
         assert_eq!(grab.moved((500.0, 500.0), SLOP), Kind::Grab);
         assert_eq!(grab.released(), Release::EndGrab);
     }
@@ -249,7 +273,68 @@ mod tests {
         let mut turn = left(Keys::default());
         turn.moved((300.0, 300.0), SLOP);
         assert!(!Gesture::shows_hover(Some(&turn)));
-        let grab = Gesture::pressed(Button::Right, Keys::default(), (0.0, 0.0));
+        let grab = Gesture::pressed(Button::Right, Keys::default(), (0.0, 0.0), false);
         assert!(!Gesture::shows_hover(Some(&grab)));
+    }
+
+    #[test]
+    fn a_left_drag_with_a_path_tool_draws_and_with_any_other_tool_turns() {
+        for (left_draws, expected) in [(true, Kind::Draw), (false, Kind::Turn)] {
+            let mut gesture =
+                Gesture::pressed(Button::Left, Keys::default(), (100.0, 100.0), left_draws);
+            assert_eq!(gesture.moved((100.0, 100.0), SLOP), {
+                if left_draws {
+                    Kind::ClickOrDraw
+                } else {
+                    Kind::ClickOrTurn
+                }
+            });
+            assert_eq!(gesture.moved((100.0, 120.0), SLOP), expected);
+        }
+        let mut drawing = left_with_a_path_tool();
+        drawing.moved((100.0, 120.0), SLOP);
+        assert_eq!(drawing.released(), Release::EndDraw);
+        let mut turning = left(Keys::default());
+        turning.moved((100.0, 120.0), SLOP);
+        assert_eq!(turning.released(), Release::Nothing);
+    }
+
+    #[test]
+    fn with_a_path_tool_a_press_that_goes_nowhere_is_a_click_and_a_drawing_stays_one() {
+        let mut click = left_with_a_path_tool();
+        assert_eq!(click.moved((103.0, 102.0), SLOP), Kind::ClickOrDraw);
+        assert_eq!(click.released(), Release::Click);
+        // once a drawing, always a drawing, even if the pointer comes back
+        let mut drawing = left_with_a_path_tool();
+        drawing.moved((200.0, 100.0), SLOP);
+        assert_eq!(drawing.moved((100.0, 100.0), SLOP), Kind::Draw);
+        assert_eq!(drawing.released(), Release::EndDraw);
+    }
+
+    #[test]
+    fn a_path_tool_leaves_the_other_buttons_and_the_pick_as_they_were() {
+        for button in [Button::Middle, Button::Right] {
+            assert_eq!(
+                Gesture::pressed(button, Keys::default(), (1.0, 1.0), true).kind(),
+                Kind::Grab
+            );
+        }
+        let alt = Keys {
+            shift: false,
+            alt: true,
+        };
+        assert_eq!(
+            Gesture::pressed(Button::Left, alt, (1.0, 1.0), true).kind(),
+            Kind::Pick
+        );
+        // shift does not make a stroke of a path tool's press: it draws
+        let shift = Keys {
+            shift: true,
+            alt: false,
+        };
+        assert_eq!(
+            Gesture::pressed(Button::Left, shift, (1.0, 1.0), true).kind(),
+            Kind::ClickOrDraw
+        );
     }
 }

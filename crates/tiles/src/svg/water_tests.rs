@@ -239,12 +239,15 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // got its sandbanks (`layout/bars`; it was 0xfad1_21a6_88a4_c4b0, and the whole drawing
     // 4_247_389 bytes, now 40_623 longer): this river's mouth is 143 m wide and has two, one behind the other, each drawn as
     // a fill and a beach edge, with the depth tint and the contours round it that the shallows make. The
-    // map's drawing without its legend differs in 12 of its 6173 lines and has eight more.
+    // map's drawing without its legend differs in 12 of its 6173 lines and has eight more. And once
+    // more when the walking path was smoothed (`smoothing.rs`; it was 0x32ca_b678_f0d6_0702): the
+    // path's line and casing, and the trees and reeds kept off it.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0x32ca_b678_f0d6_0702);
+    assert_eq!(hash_of_texts(&pieces), 0xac10_4c80_39bd_50f4);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
-    assert_eq!(whole.len(), 4_288_012);
+    // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre.)
+    assert_eq!(whole.len(), 4_295_914);
 }
 
 #[test]
@@ -621,12 +624,9 @@ fn the_fingerprint_of_a_piece_covers_its_water() {
                 super::pieces::mix_point(hash, *east, *north)
             });
         let with_trees = pieces
-            .path(piece)
+            .paths(piece)
             .iter()
-            .flatten()
-            .fold(with_trees, |hash, (east, north)| {
-                super::pieces::mix_point(hash, *east, *north)
-            });
+            .fold(with_trees, |hash, stretch| stretch.mixed_into(hash));
         assert_eq!(print, water.mixed_into(with_trees), "{piece:?}");
         assert_ne!(print, with_trees);
         checked += 1;
@@ -691,7 +691,7 @@ fn what_the_drawing_draws_over_the_water_is_in_the_piece_as_the_drawing_has_it()
             (east..east + Piece::SIDE).contains(&point.x)
                 && (north - Piece::SIDE..north).contains(&point.y)
         };
-        if let Some(path) = &layout.path {
+        if let Some(path) = layout.paths.first() {
             for crossing in path
                 .crossings
                 .iter()
@@ -758,7 +758,9 @@ fn the_over_drawing_of_a_piece_with_a_bridge_over_a_ditch_holds_the_bridge() {
     let mut checked = 0;
     for seed in 1..=10 {
         let layout = Layout::new(&crate::TileMap::parse(text).unwrap(), seed);
-        let Some(path) = &layout.path else { continue };
+        let Some(path) = layout.paths.first() else {
+            continue;
+        };
         let pieces = layout.pieces();
         for crossing in &path.crossings {
             if !matches!(crossing.kind, CrossingKind::Bridge { .. }) {

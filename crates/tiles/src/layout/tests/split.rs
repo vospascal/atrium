@@ -572,7 +572,9 @@ fn a_path_over_the_demo_ditch_has_a_bridge_and_no_gate_in_the_ditch_hex() {
     let mut crossed = 0;
     for seed in 1..=12 {
         let (map, layout) = demo_layout(seed);
-        let Some(path) = &layout.path else { continue };
+        let Some(path) = layout.paths.first() else {
+            continue;
+        };
         let ditch = hexes_of(&map, TileKind::Ditch);
         let warp = warp_of(&map, seed);
         for hex in path.hexes.iter().filter(|hex| ditch.contains(hex)) {

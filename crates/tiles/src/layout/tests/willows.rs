@@ -187,7 +187,7 @@ fn a_row_tree_is_left_out_where_the_path_crosses_the_lane() {
     for seed in 1..=12 {
         let layout = Layout::new(&map, seed);
         let links = Links::new(&map, seed);
-        let path = layout.path.as_ref().expect("a path");
+        let path = layout.paths.first().expect("a path");
         let lane = &layout.lines[0];
         let length: f64 = lane
             .points
@@ -293,7 +293,7 @@ fn the_path_follows_a_lane_when_that_is_cheaper() {
     assert_eq!(lane_hexes.len(), rows);
     for seed in 1..=6 {
         let layout = Layout::new(&map, seed);
-        let path = layout.path.as_ref().expect("a path");
+        let path = layout.paths.first().expect("a path");
         // The longest stretch of the path that is on the lane: the ends of the
         // path are on the rim, which may be in the wood beside it.
         let (mut longest, mut run) = (0, 0);

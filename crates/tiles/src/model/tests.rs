@@ -12,8 +12,9 @@ use crate::fixtures;
 use crate::flow;
 use crate::hex::{Hex, RADIUS};
 use crate::kinds::{rules, TileKind};
-use crate::layout::{CrossingKind, PATH_WIDTH};
+use crate::layout::CrossingKind;
 use crate::point::Point;
+use crate::WayKind;
 
 const HILLS: &str = "\
 he  he+ he+ he  wo  wo  pa
@@ -431,7 +432,10 @@ fn the_path_ribbon_is_exactly_as_wide_as_the_path_and_never_under_the_ground() {
         assert_eq!(path.indices.len(), (pairs.len() - 1) * 6);
         for (right, left) in &pairs {
             let across = Point::new(left[0] - right[0], left[1] - right[1]).length();
-            assert!((across - PATH_WIDTH).abs() < 1e-9, "{across}");
+            assert!(
+                (across - WayKind::Footpath.width()).abs() < 1e-9,
+                "{across}"
+            );
             for edge in [right, left] {
                 let ground = layout.surface.height_near(Point::new(edge[0], edge[1]));
                 assert!(edge[2] >= ground + 0.03, "{} under {}", edge[2], ground);
@@ -446,7 +450,7 @@ fn the_path_ribbon_is_exactly_as_wide_as_the_path_and_never_under_the_ground() {
             }
         }
         // The line is cut every half metre: the ribbon is about the line's length.
-        let line = &layout.path.as_ref().unwrap().line;
+        let line = &layout.paths[0].line;
         let length: f64 = line.windows(2).map(|pair| pair[0].distance(pair[1])).sum();
         assert!(((pairs.len() - 1) as f64 * 0.5 - length).abs() < 0.5 + 1e-9);
         let vertices = &model.vertex_sets[path.vertices];
@@ -473,7 +477,7 @@ fn over_a_ditch_the_path_stays_at_or_above_the_banks() {
     ]
     .into_iter()
     .find(|(text, seed)| {
-        layout_of(text, *seed).path.as_ref().is_some_and(|path| {
+        layout_of(text, *seed).paths.first().is_some_and(|path| {
             path.crossings
                 .iter()
                 .any(|crossing| matches!(crossing.kind, CrossingKind::Bridge { .. }))

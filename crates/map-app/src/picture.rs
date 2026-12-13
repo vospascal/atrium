@@ -82,6 +82,14 @@ pub fn run(
         }
         eprintln!("{}", state.session.title());
     }
+    if !request.generated_path {
+        state.session.erase_generated_path()?;
+        eprintln!("{}", state.session.title());
+    }
+    for way in &request.ways {
+        state.session.draw_way(way.clone())?;
+        eprintln!("{}", state.session.title());
+    }
     state.session.choose(request.choice);
     if !request.unrefreshed {
         let refreshed = refresh(&mut state, request.patched, request.patched, timings)?;

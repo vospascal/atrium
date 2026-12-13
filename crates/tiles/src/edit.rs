@@ -8,11 +8,17 @@
 //! from end to end for that one tile. A changed map is therefore not moved to
 //! its corner: it grows to the north and the west into negative rows and
 //! columns, and its text says where it lies (`api.rs`).
+//!
+//! The ways drawn on a map and the path the generator makes are edited here too, and a change
+//! of a tile keeps them as they are.
 
 use crate::api::{Tile, TileMap};
-use crate::kinds::TileKind;
+use crate::hex::Hex;
+use crate::kinds::{rules, TileKind};
 use crate::lift::Lift;
 use crate::place::Place;
+use crate::point::Point;
+use crate::way::Way;
 use crate::TilesError;
 
 impl TileMap {
@@ -40,7 +46,7 @@ impl TileMap {
             .filter(|_| Lift::refused_on(kind).is_none());
         let mut tiles = self.tile_table();
         tiles.insert(place.hex(), Tile { kind, lift });
-        TileMap::at_their_places(tiles)
+        self.with_tiles(tiles)
     }
 
     /// The map with the tile at `place` raised (`Some(Lift::Raised)`), lowered
@@ -90,7 +96,7 @@ impl TileMap {
                 lift,
             },
         );
-        Ok(TileMap::at_their_places(tiles))
+        Ok(self.with_tiles(tiles))
     }
 
     /// The map without the tile at `place`. The other tiles stay where they
@@ -105,7 +111,53 @@ impl TileMap {
         if tiles.is_empty() {
             return Err(TilesError::new("the last tile of a map cannot be erased"));
         }
-        Ok(TileMap::at_their_places(tiles))
+        Ok(self.with_tiles(tiles))
+    }
+
+    /// The map with `way` added to the paths drawn on it.
+    ///
+    /// Refused when any place of the way, a point every metre along it, is off the map (there is
+    /// no tile under it) or in a tile of open water: a lake, the sea or a pond. A water line (a
+    /// ditch, a canal, a stream) is no reason: the way crosses it on a bridge. The error says
+    /// where the way goes wrong.
+    pub fn with_way(&self, way: Way) -> Result<TileMap, TilesError> {
+        for point in way.sampled() {
+            match self.kind_at(Hex::containing(point)) {
+                None => {
+                    return Err(TilesError::new(format!(
+                        "the way leaves the map at {:.1} m east, {:.1} m north: there is no tile there",
+                        point.x, point.y
+                    )));
+                }
+                Some(kind) if rules(kind).role.is_still_water() => {
+                    return Err(TilesError::new(format!(
+                        "the way goes into the {} at {:.1} m east, {:.1} m north: a way crosses a ditch, a canal or a stream on a bridge, but not a lake, a pond or the sea",
+                        kind.name(),
+                        point.x,
+                        point.y
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+        let mut ways = self.ways().to_vec();
+        ways.push(way);
+        Ok(self.with_ways(ways))
+    }
+
+    /// The map without the parts of its drawn ways that are within `radius` metres of the point
+    /// `at` (east and north in metres). A way whose middle is taken away becomes two, a way
+    /// with an end taken is shorter, and a piece left shorter than a metre goes too. The map
+    /// itself when no way comes that near. The path the generator makes is not touched
+    /// (`without_generated_path`).
+    pub fn without_ways_near(&self, at: (f64, f64), radius: f64) -> TileMap {
+        let centre = Point::new(at.0, at.1);
+        let ways = self
+            .ways()
+            .iter()
+            .flat_map(|way| way.without_near(centre, radius))
+            .collect();
+        self.with_ways(ways)
     }
 }
 
@@ -120,6 +172,7 @@ fn no_tile(place: Place) -> TilesError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::way::WayKind;
 
     fn map(text: &str) -> TileMap {
         TileMap::parse(text).expect("a map that reads")
@@ -332,5 +385,206 @@ mod tests {
 
         let last = map("pa\n").erased(Place::new(0, 0)).unwrap_err();
         assert!(last.to_string().contains("last tile of a map"), "{last}");
+    }
+
+    // Ways and the generated path.
+
+    /// Five columns and four rows of pasture with a lake, a pond and the sea among them.
+    const MEADOW: &str = "pa pa pa pa pa\n pa pa la pa pa\npa pa pa po pa\n pa pa pa pa se\n";
+
+    fn centre(row: i32, column: i32) -> (f64, f64) {
+        Place::new(row, column).centre()
+    }
+
+    fn way(kind: WayKind, points: &[(f64, f64)]) -> Way {
+        Way::new(kind, points).expect("a way")
+    }
+
+    #[test]
+    fn a_way_is_part_of_its_map_and_is_written_after_the_rows_and_read_back() {
+        let before = map(MEADOW);
+        let drawn = way(WayKind::Footpath, &[centre(0, 0), centre(0, 3)]);
+        let after = before.with_way(drawn.clone()).unwrap();
+        assert!(before.ways().is_empty());
+        assert_eq!(after.ways(), std::slice::from_ref(&drawn));
+        assert_ne!(after, before);
+        assert!(after.has_generated_path());
+        let text = after.to_string();
+        // The map says where it lies, also in its corner: the points are metres on the grid.
+        assert!(text.starts_with("at 0 0\npa "), "{text}");
+        assert!(text.ends_with(&format!("{drawn}\n")), "{text}");
+        assert_eq!(map(&text), after);
+        assert_eq!(map(&text).to_string(), text);
+        // A second way follows the first, in the order drawn.
+        let track = way(WayKind::Track, &[centre(2, 0), centre(3, 2)]);
+        let both = after.with_way(track.clone()).unwrap();
+        assert_eq!(both.ways(), [drawn, track]);
+        assert_eq!(map(&both.to_string()), both);
+    }
+
+    #[test]
+    fn a_text_with_ways_keeps_its_tiles_where_it_reads_them_and_one_without_is_moved_as_before() {
+        let placed = map(".. pa\n .. wo\nway footpath 40.0,-20.0 60.5,-30.0\n");
+        assert_eq!(placed.kind(Place::new(0, 1)), Some(TileKind::Pasture));
+        assert_eq!(placed.kind(Place::new(1, 1)), Some(TileKind::Wood));
+        assert_eq!(map(&placed.to_string()), placed);
+        assert!(placed.to_string().starts_with("at 0 1\n"));
+        // Without ways the text is moved to its corner, as it always was.
+        assert_eq!(map(".. pa\n .. wo\n"), map("pa\n wo\n"));
+        assert_eq!(map("pa\n wo\n").to_string(), "pa\n wo\n");
+    }
+
+    #[test]
+    fn erasing_the_generated_path_is_written_as_path_off_and_stays_erased() {
+        let before = map(MEADOW);
+        let erased = before.without_generated_path();
+        assert!(before.has_generated_path() && !erased.has_generated_path());
+        assert_ne!(erased, before);
+        assert_eq!(erased.without_generated_path(), erased);
+        let text = erased.to_string();
+        assert_eq!(text, format!("{}path off\n", before));
+        assert_eq!(map(&text), erased);
+        // With a way, the line follows the ways.
+        let drawn = erased
+            .with_way(way(WayKind::Footpath, &[centre(0, 0), centre(0, 2)]))
+            .unwrap();
+        assert!(drawn.to_string().ends_with("\npath off\n"));
+        assert_eq!(map(&drawn.to_string()), drawn);
+        // The word `path` is a line about the path and nothing else.
+        let error = TileMap::parse("pa\npath on\n").unwrap_err().to_string();
+        assert!(
+            error.contains("line 2") && error.contains("path off"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_change_of_a_tile_keeps_the_ways_and_the_erased_path() {
+        let drawn = way(WayKind::Track, &[centre(0, 0), centre(0, 2)]);
+        let before = map(MEADOW)
+            .with_way(drawn.clone())
+            .unwrap()
+            .without_generated_path();
+        for after in [
+            before.painted(Place::new(3, 0), TileKind::Wood),
+            before.marked(Place::new(3, 0), Some(Lift::Raised)).unwrap(),
+            before.erased(Place::new(3, 0)).unwrap(),
+        ] {
+            assert_eq!(after.ways(), std::slice::from_ref(&drawn));
+            assert!(!after.has_generated_path());
+        }
+    }
+
+    #[test]
+    fn a_way_is_refused_where_it_goes_into_open_water_or_off_the_map_and_the_error_says_where() {
+        let before = map(MEADOW);
+        // The lake is at row 1, column 2, the pond at row 2, column 3, the sea at row 3, column 4.
+        for (place, name) in [((1, 2), "lake"), ((2, 3), "pond"), ((3, 4), "sea")] {
+            let (east, north) = centre(place.0, place.1);
+            let refusal = before
+                .with_way(way(
+                    WayKind::Footpath,
+                    &[(east - 30.0, north), (east, north)],
+                ))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refusal.starts_with(&format!("the way goes into the {name} at ")),
+                "{refusal}"
+            );
+            assert!(refusal.contains("m east,"), "{refusal}");
+        }
+        // The error names the first place that is wrong, a metre at a time: the way walks
+        // from the pasture into the lake.
+        let (east, north) = centre(1, 2);
+        let message = before
+            .with_way(way(
+                WayKind::Footpath,
+                &[(east - 40.0, north), (east, north)],
+            ))
+            .unwrap_err()
+            .to_string();
+        let at: f64 = message
+            .split(" at ")
+            .nth(1)
+            .and_then(|rest| rest.split(" m east").next())
+            .and_then(|number| number.parse().ok())
+            .expect("a place in the message");
+        assert!((east - 40.0..east).contains(&at), "{message}");
+        // Off the map: north of row 0 there is no tile.
+        let (east, north) = centre(0, 1);
+        let off = before
+            .with_way(way(
+                WayKind::Footpath,
+                &[(east, north), (east, north + 60.0)],
+            ))
+            .unwrap_err()
+            .to_string();
+        assert!(off.starts_with("the way leaves the map at "), "{off}");
+        // Nothing was added by the refusals.
+        assert!(before.ways().is_empty());
+    }
+
+    #[test]
+    fn a_way_may_cross_a_water_line_because_it_is_bridged() {
+        let before = map("pa di pa\n pa di pa\npa di pa\n");
+        let across = way(WayKind::Footpath, &[centre(1, 0), centre(1, 2)]);
+        assert!(before.with_way(across).is_ok());
+    }
+
+    #[test]
+    fn erasing_the_middle_of_a_way_splits_it_and_the_end_of_a_way_shortens_it() {
+        let (west, north) = centre(1, 0);
+        let (east, _) = centre(1, 3);
+        let (_, south) = centre(2, 0);
+        let map = map("pa pa pa pa\n pa pa pa pa\npa pa pa pa\n")
+            .with_way(way(WayKind::Track, &[(west, north), (east, north)]))
+            .unwrap()
+            .with_way(way(WayKind::Footpath, &[(west, south), (east, south)]))
+            .unwrap();
+        let middle = (west + (east - west) / 2.0, north + 1.0);
+        let split = map.without_ways_near(middle, 8.0);
+        let kinds: Vec<WayKind> = split.ways().iter().map(Way::kind).collect();
+        // The track became two, the footpath a row south is out of reach and is the same.
+        assert_eq!(kinds, [WayKind::Track, WayKind::Track, WayKind::Footpath]);
+        assert_eq!(split.ways()[2], map.ways()[1]);
+        let near_the_middle = |way: &Way| {
+            way.points()
+                .iter()
+                .any(|point| (point.0 - middle.0).hypot(point.1 - middle.1) < 7.9)
+        };
+        assert!(!split.ways().iter().any(near_the_middle));
+        // The text of the result reads back.
+        assert_eq!(TileMap::parse(&split.to_string()).unwrap(), split);
+        // An end taken off leaves one way, shorter.
+        let shorter = map.without_ways_near((west, north), 10.0);
+        assert_eq!(shorter.ways().len(), 2);
+        assert!(shorter.ways()[0].points()[0].0 > west + 9.0);
+        // Nowhere near a way: the same map.
+        assert_eq!(map.without_ways_near((west, north + 200.0), 10.0), map);
+        // Taking all of a way takes the way; the generated path is not a way.
+        let none = map.without_ways_near((west + 20.0, north), 500.0);
+        assert!(none.ways().is_empty() && none.has_generated_path());
+    }
+
+    #[test]
+    fn the_lines_about_the_paths_are_read_strictly_and_say_which_line() {
+        for (text, message) in [
+            ("way footpath 1,2 3,4\npa\n", "line 1"),
+            ("pa\nway footpath 1,2\n", "at least two points"),
+            ("pa\nway road 1,2 3,4\n", "`road` is not a kind of way"),
+            ("pa\nway footpath 1,2 3;4\n", "`3;4` is not a point"),
+            (
+                "pa\nway footpath 1,2 3,4\npa\n",
+                "comes after a line about the paths",
+            ),
+        ] {
+            let error = TileMap::parse(text).unwrap_err().to_string();
+            assert!(error.contains(message), "{text}: {error}");
+        }
+        assert!(TileMap::parse("pa\n# a note\nway footpath 1,2 3,4\n\npath off\n").is_ok());
+        assert!(!TileKind::ALL
+            .into_iter()
+            .any(|kind| ["way", "path"].contains(&crate::kinds::rules(kind).code)));
     }
 }

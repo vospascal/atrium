@@ -68,7 +68,7 @@ fn trees_of_a_case_keep_off_water(case: &Case) -> Result<usize, String> {
                 case.name, tree.class, tree.radius, tree.point
             ));
         }
-        if let Some(path) = &layout.path {
+        if let Some(path) = layout.paths.first() {
             let from_path = tree.point.distance_to_line(&path.line, false);
             if from_path < TRUNK_FROM_PATH {
                 return Err(format!(
@@ -174,5 +174,6 @@ fn a_pond_in_a_wood_takes_trees_only_from_round_the_pond() {
 }
 
 /// The trees of the wood above before crowns kept off water: counted with the
-/// previous rule, seed 5.
-const WOOD_TREES: usize = 689;
+/// previous rule, seed 5. One fewer since the walking path through it was smoothed
+/// (`smoothing.rs`): where it no longer kinks it passes over the place of one tree.
+const WOOD_TREES: usize = 688;

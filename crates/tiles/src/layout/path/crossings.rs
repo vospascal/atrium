@@ -1,4 +1,4 @@
-//! Where the path crosses a water line, and where a gate stands.
+//! Where a path crosses a water line, and where a gate stands.
 //!
 //! A gate is decided by the grounds on the two sides of the door the path goes
 //! through; a door that is a line direction of either hex has none, because the
@@ -13,14 +13,20 @@
 //! `lines::passes_through_centre`), so the warped path and the line meet
 //! somewhere near the centre and only intersecting the two finds exactly where.
 
+use super::{Crossing, CrossingKind};
 use crate::hex::{opposite, Hex, SPACING};
 use crate::layout::chains::Chain;
 use crate::layout::ground::Grounds;
-use crate::layout::lines::Line;
+use crate::layout::index::segments_of;
+use crate::layout::lines::{Line, Origin};
 use crate::layout::links::Links;
 use crate::layout::sixths::Segment;
 use crate::meet::meet;
 use crate::point::Point;
+
+/// Two crossings of one kind closer than this, in metres, are one: the path went through a point
+/// where two of its segments, or two of the line's, meet.
+const SAME_CROSSING: f64 = 0.05;
 
 /// Whether the path needs a gate to go from `hex` through its door in
 /// `direction` into the hex beyond: the grounds at the door differ and what
@@ -153,6 +159,76 @@ pub(super) fn bridge_on_line<'a>(
         }
     }
     best.map(|(_, point, direction)| (point, direction))
+}
+
+/// The gates and bridges of a path that is only a line, as a way drawn by hand is: a bridge
+/// where it crosses a water line the tiles laid (a creek is waded), a gate where it crosses a
+/// border that is a fence or a hedge. In the order along the path, each with the way the path
+/// runs there.
+pub(super) fn along_line(path_line: &[Point], lines: &[Line], chains: &[Chain]) -> Vec<Crossing> {
+    let water = lines
+        .iter()
+        .filter(|line| line.origin == Origin::Tiles && line.family.is_water())
+        .map(|line| {
+            (
+                CrossingKind::Bridge { width: line.width },
+                &line.points,
+                line.closed,
+            )
+        });
+    let borders = chains
+        .iter()
+        .filter(|chain| chain.border.is_some_and(|border| border.needs_gate()))
+        .map(|chain| (CrossingKind::Gate, &chain.line, chain.closed));
+    let crossable: Vec<(CrossingKind, Vec<(Point, Point)>)> = water
+        .chain(borders)
+        .map(|(kind, points, closed)| {
+            let segments = segments_of(points, closed, 0);
+            (
+                kind,
+                segments
+                    .iter()
+                    .map(|segment| (segment.start, segment.end))
+                    .collect(),
+            )
+        })
+        .collect();
+
+    let mut found: Vec<(f64, Crossing)> = Vec::new();
+    let mut before = 0.0;
+    for pair in path_line.windows(2) {
+        let length = pair[0].distance(pair[1]);
+        if length == 0.0 {
+            continue;
+        }
+        let direction = (pair[1] - pair[0]) * (1.0 / length);
+        for (kind, segments) in &crossable {
+            for segment in segments {
+                if let Some(point) = intersection(*segment, (pair[0], pair[1])) {
+                    found.push((
+                        before + pair[0].distance(point),
+                        Crossing {
+                            kind: *kind,
+                            point,
+                            direction,
+                        },
+                    ));
+                }
+            }
+        }
+        before += length;
+    }
+    found.sort_by(|first, second| first.0.total_cmp(&second.0));
+    let mut crossings: Vec<Crossing> = Vec::new();
+    for (_, crossing) in found {
+        let repeats = crossings.iter().any(|earlier| {
+            earlier.kind == crossing.kind && earlier.point.distance(crossing.point) < SAME_CROSSING
+        });
+        if !repeats {
+            crossings.push(crossing);
+        }
+    }
+    crossings
 }
 
 #[cfg(test)]

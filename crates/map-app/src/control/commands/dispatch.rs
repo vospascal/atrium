@@ -3,7 +3,9 @@
 
 use serde_json::{json, Value};
 
-use super::{bench, map, paint, pointer, probe, screenshot, view, world_state};
+use super::{
+    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, view, way, world_state,
+};
 use super::{Tool, ToolError};
 use crate::by_size::Quality;
 use crate::control::roots::Roots;
@@ -11,6 +13,7 @@ use crate::control::world::World;
 use crate::debug_view::DebugView;
 use crate::layers::Layer;
 use crate::passes::DepthOfField;
+use atrium_tiles::WayKind;
 
 pub(super) fn call(
     tool: Tool,
@@ -33,6 +36,10 @@ pub(super) fn call(
         Tool::Map => map::run(world, arguments),
         Tool::Paint => paint::run(world, arguments),
         Tool::Undo => paint::undo(world, arguments),
+        Tool::Way => way::run(world, arguments),
+        Tool::EraseWay => erase_way::run(world, arguments),
+        Tool::Choose => choose::run(world, arguments),
+        Tool::Drag => drag::run(world, arguments),
         Tool::Bench => unreachable!("handled above"),
     }
 }
@@ -48,6 +55,10 @@ impl Tool {
             Tool::Map => "map",
             Tool::Paint => "paint",
             Tool::Undo => "undo",
+            Tool::Way => "way",
+            Tool::EraseWay => "erase_way",
+            Tool::Choose => "choose",
+            Tool::Drag => "drag",
             Tool::Bench => "bench",
         }
     }
@@ -63,6 +74,10 @@ pub fn title(tool: Tool) -> &'static str {
         Tool::Map => "The map and its water",
         Tool::Paint => "Paint a tile",
         Tool::Undo => "Undo",
+        Tool::Way => "Draw a path",
+        Tool::EraseWay => "Erase a path",
+        Tool::Choose => "Choose a tool",
+        Tool::Drag => "Drag the pointer",
         Tool::Bench => "The shader bench",
     }
 }
@@ -102,12 +117,34 @@ pub fn description(tool: Tool) -> &'static str {
             form's outline may be off) are drawn, and between how many pixels a shader's detail goes from its average to all \
             of it (`detail_from`, `detail_full`); all at 0 draws everything in full. `view` counts what that draws of the \
             trees, and the debug view `detail` shows the smallest detail drawn in full at each place.",
-        Tool::Map => "The map: size, seed, file, the number of tiles of each kind, and a list of water features with \
+        Tool::Map => "The map: size, seed, file, the number of tiles of each kind, the ways drawn on it and whether it has the \
+            path the generator makes, and a list of water features with \
             their positions (each mouth, each place a line meets open water, a pond or another line, each closed lake, \
             each pond), and what the generator's public surface did not let it find.",
         Tool::Paint => "Apply a palette tool or a kind (raise, lower, level, erase, pasture, lake, ...) at a tile, as a \
             click does, given as row and column or as east and north. In a window the person sees it happen.",
         Tool::Undo => "Undo the last edit of the map.",
+        Tool::Way => "Draw a path on the map: a kind (footpath, 1.4 m wide, or track, 3 m) and points, each [east, north] in \
+            metres, from one end to the other, at least two. The way lies on the ground as it is, with a bridge where \
+            it crosses a ditch, a canal or a stream and a gate where it crosses a fence or a hedge; no grass grows \
+            on it and no tree or reed stands on it. Refused, and the map as it was, where the way goes into a lake, a \
+            pond or the sea or off the map; the error says where. One step of the undo history, as a paint is.",
+        Tool::EraseWay => "Erase paths: the parts of the drawn ways within `radius` metres of `at` [east, north] (a way whose \
+            middle is taken becomes two, and a piece left under a metre goes), or with `generated` true the path the \
+            generator makes, which the map then does not have again (its text says `path off`). One step of the undo \
+            history. The answer says how many drawn ways are left and whether the generated path is.",
+        Tool::Choose => "Choose a row of the palette as a click on it does: a tool (raise, lower, level, erase, footpath, track, \
+            erase path) or a kind of tile (pasture, wood, lake, ...). With footpath or track a left drag over the map draws a \
+            path, free and smoothed, and a click starts a straight one that the next click ends; with erase path a left drag \
+            erases the drawn paths it passes over and a click on the generated path erases that. Choosing again forgets the \
+            start of a straight path.",
+        Tool::Drag => "Press a mouse button at the first of `pixels`, move the pointer over the others and let go at the last, through \
+            the window's own input code, so a drag does what a person's does: with the left button and no path tool it turns and \
+            tilts the camera, with a kind of tile it is a click (or with shift a stroke that paints), with footpath, track or erase \
+            path it draws or erases; the middle and right buttons move along the ground. Pixels are the window's own, physical, from \
+            the top left (a screenshot's). A drag of under 4 logical pixels is a click. Without a button the pointer only moves, which \
+            shows the preview of a straight path from its start; release false leaves the button down for a screenshot of the preview \
+            of a path being drawn, and a drag with the same button goes on with it. Only a window has a pointer.",
         Tool::Bench => "The shader bench, in this process: action list (the scenarios), draw (one scenario as a picture \
             under the write root), check (compare scenarios with their approved pictures; writes nothing) or sheet \
             (the sheet of scenarios as pictures). Approving a picture is a deliberate command-line act with a reason, \
@@ -167,6 +204,43 @@ pub fn schema(tool: Tool) -> Value {
         Tool::Pointer | Tool::Undo => {
             json!({"type": "object", "properties": {}, "additionalProperties": false})
         }
+        Tool::Way => json!({
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": WayKind::ALL.map(WayKind::name), "description": "footpath (1.4 m wide) or track (3 m)"},
+                "points": {"type": "array", "minItems": 2, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "the line of the way, each point [east, north] in metres, rounded to 0.1 m"},
+            },
+            "required": ["kind", "points"],
+            "additionalProperties": false,
+        }),
+        Tool::EraseWay => json!({
+            "type": "object",
+            "properties": {
+                "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "the point to erase round, [east, north] in metres; with radius"},
+                "radius": {"type": "number", "exclusiveMinimum": 0, "description": "metres from `at` within which the drawn ways are erased"},
+                "generated": {"type": "boolean", "description": "true: erase the path the generator makes, in place of at and radius"},
+            },
+            "additionalProperties": false,
+        }),
+        Tool::Choose => json!({
+            "type": "object",
+            "properties": {
+                "choice": {"type": "string", "description": "raise, lower, level, erase, footpath, track, erase path, or a kind of tile: pasture, wood, lake, sea, canal, ..."},
+            },
+            "required": ["choice"],
+            "additionalProperties": false,
+        }),
+        Tool::Drag => json!({
+            "type": "object",
+            "properties": {
+                "button": {"type": "string", "enum": ["left", "middle", "right"], "description": "pressed at the first pixel; left out, the pointer only moves over the pixels"},
+                "pixels": {"type": "array", "minItems": 1, "maxItems": 10000, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "the window's pixels the pointer goes over, each [x, y], physical, from the top left"},
+                "shift": {"type": "boolean", "description": "Shift held (default false)"},
+                "release": {"type": "boolean", "description": "the button comes up at the last pixel (default true); false leaves it down"},
+            },
+            "required": ["pixels"],
+            "additionalProperties": false,
+        }),
         Tool::World => json!({
             "type": "object",
             "properties": {
@@ -248,6 +322,12 @@ pub fn example(tool: Tool) -> Value {
         }
         Tool::Map => json!({"water_features": true}),
         Tool::Paint => json!({"tool": "wood", "row": 3, "column": 4}),
+        Tool::Way => {
+            json!({"kind": "footpath", "points": [[300, -340], [320, -335], [340, -338]]})
+        }
+        Tool::EraseWay => json!({"at": [320, -335], "radius": 4}),
+        Tool::Choose => json!({"choice": "footpath"}),
+        Tool::Drag => json!({"button": "left", "pixels": [[400, 300], [460, 320], [520, 310]]}),
         Tool::Bench => json!({"action": "draw", "scenario": "pond-tiles", "time": 0}),
     }
 }

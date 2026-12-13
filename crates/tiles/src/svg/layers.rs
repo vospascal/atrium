@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::hex::Hex;
 use crate::kinds::{rules, Role, TileKind};
-use crate::layout::{Chain, CrossingKind, Line, PATH_WIDTH, REED_HEIGHT};
+use crate::layout::{Chain, CrossingKind, Line, REED_HEIGHT};
 use crate::meet::Border;
 use crate::point::Point;
 
@@ -551,25 +551,34 @@ pub(super) fn reeds(drawing: &Drawing) -> Option<Group> {
     Group::clipped(shapes)
 }
 
+/// Every path, the generated one and the drawn ways, each as wide as it is: the edges of all of them
+/// first and the fills over them, so that where two paths meet the edge of neither shows across
+/// the other.
 pub(super) fn path(drawing: &Drawing) -> Option<Group> {
-    let path = drawing.layout.path.as_ref()?;
-    let points = drawing.line_on_ground(&path.line, false, 0.0);
-    let shapes = [
-        (PATH_EDGE, PATH_WIDTH + 2.0 * OUTLINE_WIDTH),
-        (PATH_FILL, PATH_WIDTH),
-    ]
-    .into_iter()
-    .map(|(colour, width)| round_stroke(colour, width, Part::line(points.clone(), false)))
-    .collect();
-    Group::clipped(shapes)
+    let lines: Vec<(f64, Vec<Point>)> = drawing
+        .layout
+        .paths
+        .iter()
+        .map(|path| (path.width, drawing.line_on_ground(&path.line, false, 0.0)))
+        .collect();
+    let edges = lines.iter().map(|(width, points)| {
+        round_stroke(
+            PATH_EDGE,
+            width + 2.0 * OUTLINE_WIDTH,
+            Part::line(points.clone(), false),
+        )
+    });
+    let fills = lines
+        .iter()
+        .map(|(width, points)| round_stroke(PATH_FILL, *width, Part::line(points.clone(), false)));
+    Group::clipped(edges.chain(fills).collect())
 }
 
 /// Gates and bridges: a bar along the path, turned to its direction and
 /// flattened with the ground.
 pub(super) fn crossings(drawing: &Drawing) -> Option<Group> {
-    let path = drawing.layout.path.as_ref()?;
     let mut shapes = Vec::new();
-    for crossing in &path.crossings {
+    for crossing in drawing.layout.paths.iter().flat_map(|path| &path.crossings) {
         let (long, short, fill) = match crossing.kind {
             CrossingKind::Gate => (0.6, 3.0, GATE_FILL),
             CrossingKind::Bridge { width } => (width + BRIDGE_OVERHANG, BRIDGE_ACROSS, BRIDGE_FILL),

@@ -554,6 +554,11 @@ under the pointer; the arrows walk at 6 m/s, Pascal's pace, and turn; a drag loo
 haze by Koschmieder's law (`haze_visibility` in `frame.look`). Round 4: past the map's edge the land and the sea go
 on to 3 km in flat tones (`surroundings.rs`), falling from the edge to 0 m within 150 m; the spare hexagons are not
 drawn while walking. To be judged by Pascal. And the walking path is bare earth (Pascal: the grass covered it): the
-pieces carry the path's line (`Pieces::path`), and nothing grows within half its drawn width and its edge
-(`plants::on_the_path`), so the drawing's dry-earth colour shows. Next, asked: drawing your own paths, as in a city
-builder: the plan is `docs/drawn-paths-plan.md`, with three questions for Pascal.
+pieces carry the paths' lines (`Pieces::paths`), and nothing grows within half its drawn width and its edge
+(`plants::on_the_path`), so the drawing's dry-earth colour shows. Drawing your own paths, as in a city builder (the
+plan is `docs/drawn-paths-plan.md`, with questions for Pascal): steps 1 to 5 are built, a way is part of the map, a
+command first (`way`, `erase_way`, `--way`, `--no-generated-path`; the generated path can be erased) and now drawn in
+the window (palette rows `footpath`, `track`, `erase path`; `choose` and `drag` drive it over MCP); a drag is smoothed over a
+bell curve 3 m wide, and so is the generated path (Pascal pointed at its kinks), held at its bridges and gates and along
+dikes (`atrium_tiles::smoothed_line`). Next is step 6, what a drawn way costs from release to screen, and Pascal's look
+at the tool.

@@ -22,6 +22,7 @@ use crate::layers::{self, Layer};
 use crate::look::{self, Look};
 use crate::palette;
 use crate::passes::{self, Passes};
+use crate::path_preview::{self, Preview};
 use crate::requests::MapSource;
 use crate::rim::Side;
 use crate::scale_bar::{self, Bar, Step};
@@ -123,6 +124,8 @@ pub struct Screen {
     /// pointer where they would stand.
     placing: bool,
     placing_over: Option<[f64; 3]>,
+    /// The path being drawn, shown as a ribbon on the ground (`path_preview.rs`).
+    path_preview: Option<Preview>,
     /// The arrows held for walking, and when the person last moved by them.
     walk_held: walk::Held,
     walked_at: Option<Duration>,
@@ -180,6 +183,7 @@ impl Screen {
             held: None,
             placing: false,
             placing_over: None,
+            path_preview: None,
             walk_held: walk::Held::default(),
             walked_at: None,
             terrain: Terrain::new(),
@@ -875,6 +879,27 @@ impl Screen {
         crate::sky::colours(&self.frame_look, elevation)
     }
 
+    /// The path being drawn is shown as `preview`, or no path is (`None`).
+    pub fn set_path_preview(&mut self, preview: Option<Preview>) {
+        self.path_preview = preview;
+    }
+
+    /// The ribbon of the path being drawn, on the ground under it, in the look's colours.
+    fn path_ribbon(&self) -> Vec<crate::terrain::WorldVertex> {
+        let Some(preview) = &self.path_preview else {
+            return Vec::new();
+        };
+        let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let colour = |name: &str| self.frame_look.colour(name).map(byte);
+        path_preview::ribbon(
+            preview,
+            |east, north| self.terrain.height_or_paper(east, north),
+            colour("path_preview_earth"),
+            colour("path_preview_refused"),
+            byte(self.frame_look.scalar("path_preview_alpha")),
+        )
+    }
+
     /// The circle where the person would stand, at a pin's size on the screen.
     fn pin(&self) -> Vec<crate::terrain::WorldVertex> {
         let (Some([east, north, height]), Some(camera)) = (self.placing_over, &self.camera) else {
@@ -1172,6 +1197,7 @@ impl Screen {
             plants: self.plants,
             trees: self.trees,
             pin: self.pin(),
+            path_preview: self.path_ribbon(),
             sky: self.camera.as_ref().map_or_else(Vec::new, |camera| {
                 crate::sky::triangles(camera, self.map_area(), self.sky_colours())
             }),
@@ -1333,6 +1359,45 @@ pub(crate) mod tests {
         // the button again is the map
         screen.zoom_stepped(Step::Walk);
         assert!(!screen.walking() && !screen.placing());
+    }
+
+    #[test]
+    fn a_path_being_drawn_is_a_ribbon_in_the_looks_colours_over_the_world_and_red_when_refused() {
+        let mut screen = screen();
+        arrive(&mut screen, 1);
+        let overlays = |screen: &Screen| -> Vec<Vec<crate::terrain::WorldVertex>> {
+            screen
+                .draws(&[], &[], &[], None)
+                .into_iter()
+                .filter_map(|draw| match draw {
+                    Draw::Overlay(vertices) => Some(vertices),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(overlays(&screen).is_empty(), "no path, no ribbon");
+        let preview = |refusal: Option<&str>| Preview {
+            points: vec![(40.0, -40.0), (60.0, -45.0)],
+            width: 1.4,
+            refusal: refusal.map(str::to_owned),
+        };
+        screen.set_path_preview(Some(preview(None)));
+        let [fine] = overlays(&screen)
+            .try_into()
+            .expect("one overlay: the ribbon");
+        assert!(!fine.is_empty());
+        let look = screen.frame_look().clone();
+        let alpha = (look.scalar("path_preview_alpha") * 255.0).round() as u8;
+        assert!(fine.iter().all(|vertex| vertex.colour[3] == alpha));
+        screen.set_path_preview(Some(preview(Some("into the lake"))));
+        let [refused] = overlays(&screen).try_into().expect("one overlay");
+        assert_eq!(fine.len(), refused.len());
+        // red is more red and less green than the earth, whatever the look's numbers are
+        let [earth_red, earth_green, _, _] = fine[0].colour;
+        let [red, green, _, _] = refused[0].colour;
+        assert!(red as i32 - green as i32 > earth_red as i32 - earth_green as i32);
+        screen.set_path_preview(None);
+        assert!(overlays(&screen).is_empty());
     }
 
     #[test]

@@ -9,14 +9,14 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atrium_tiles::{Layout, Piece, Place, TileMap};
+use atrium_tiles::{Layout, Piece, Place, TileMap, Way};
 
 use crate::camera::CameraView;
 use crate::clock::Clock;
 use crate::control::survey::Survey;
 use crate::control::world::{
-    EditOutcome, PointerInfo, Shot, ShotRequest, StateChange, TimeState, WindState, World,
-    WorldState,
+    Drag, EditOutcome, PointerInfo, Shot, ShotRequest, StateChange, TimeState, WayErase, WindState,
+    World, WorldState,
 };
 use crate::detail::{Next, Want, REST};
 use crate::extent;
@@ -371,17 +371,41 @@ impl World for Headless {
 
     fn paint(&mut self, place: Place, choice: Choice) -> Result<EditOutcome, String> {
         let before = self.session.revision();
-        let chosen = self.session.choice();
-        self.session.choose(choice);
-        self.session.press(place.centre(), false);
-        self.session.release();
-        self.session.choose(chosen);
+        self.session.paint_once(place, choice);
         Ok(self.outcome(before))
     }
 
     fn undo(&mut self) -> Result<EditOutcome, String> {
         let before = self.session.revision();
         self.session.undo();
+        Ok(self.outcome(before))
+    }
+
+    fn choose(&mut self, choice: Choice) -> Result<(), String> {
+        self.session.choose(choice);
+        Ok(())
+    }
+
+    fn choice(&self) -> Choice {
+        self.session.choice()
+    }
+
+    fn drag(&mut self, _: &Drag) -> Result<EditOutcome, String> {
+        Err("a headless world has no pointer to drag: use a window (--control), or way and erase_way".into())
+    }
+
+    fn draw_way(&mut self, way: Way) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        self.session.draw_way(way)?;
+        Ok(self.outcome(before))
+    }
+
+    fn erase_way(&mut self, erase: WayErase) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        match erase {
+            WayErase::Near { at, radius } => self.session.erase_ways_near(at, radius)?,
+            WayErase::Generated => self.session.erase_generated_path()?,
+        }
         Ok(self.outcome(before))
     }
 

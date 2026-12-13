@@ -25,6 +25,7 @@ use crate::piece::Piece;
 use crate::point::Point;
 use crate::standing::StandingTree;
 use crate::steps::Clock;
+use crate::stretch::Stretch;
 use crate::water::Water;
 
 use super::by_piece::ByPiece;
@@ -61,9 +62,9 @@ struct Entry {
     trees: Vec<StandingTree>,
     /// The clumps of reeds within `Pieces::REED_MARGIN` of the piece's square, in the layout's order.
     reeds: Vec<(f64, f64)>,
-    /// The stretches of the walking path that come within `Pieces::PATH_MARGIN` of the piece's square,
-    /// from start to end.
-    path: Vec<[(f64, f64); 2]>,
+    /// The stretches of every path that come within `Pieces::PATH_MARGIN` of the piece's square: those
+    /// of the generated path first, then those of each drawn way, each from start to end.
+    paths: Vec<Stretch>,
     /// The piece's water, or `None` for a piece with no water in it.
     water: Option<Water>,
     fingerprint: u64,
@@ -74,12 +75,9 @@ impl Pieces {
     /// so a consumer that grows something round a clump, less wide than this, needs no other piece.
     pub const REED_MARGIN: f64 = 3.0;
 
-    /// How wide the walking path is, in metres: a footpath's 1.4 m, as the drawing draws it (its fill;
-    /// the drawn edge is outside it).
-    pub const PATH_WIDTH: f64 = crate::layout::PATH_WIDTH;
-
-    /// How far outside a piece's square a stretch of the path is still one of its `path`, in metres: more
-    /// than half its width, so a consumer that keeps something off the path needs no other piece.
+    /// How far outside a piece's square a stretch of a path is still one of its `paths`, in metres: more
+    /// than half the width of the widest way (a track's 3 m) and its drawn edge, so a consumer that
+    /// keeps something off a path needs no other piece.
     pub const PATH_MARGIN: f64 = 2.0;
 
     /// Every piece the drawing reaches into, in order (row, then column), with its
@@ -153,13 +151,14 @@ impl Pieces {
             .map_or(&[], |index| &self.entries[index].reeds)
     }
 
-    /// The walking path where it comes within `PATH_MARGIN` of a piece's square: its stretches, each from
-    /// one point of the line to the next (metres east and north), from the path's start to its end. The
-    /// drawing draws it `PATH_WIDTH` wide, in the colour of dry earth.
-    pub fn path(&self, piece: Piece) -> &[[(f64, f64); 2]] {
+    /// The paths where they come within `PATH_MARGIN` of a piece's square: the stretches of the path the
+    /// generator makes, then those of each way drawn on the map, each from one point of the line to the
+    /// next (metres east and north) from the path's start to its end, with the width the drawing gives
+    /// the path, in the colour of dry earth.
+    pub fn paths(&self, piece: Piece) -> &[Stretch] {
         self.entries
             .binary_search_by_key(&piece, |entry| entry.piece)
-            .map_or(&[], |index| &self.entries[index].path)
+            .map_or(&[], |index| &self.entries[index].paths)
     }
 
     /// How many bytes the pieces hold: their drawings' text, their heights and grounds, their
@@ -173,7 +172,7 @@ impl Pieces {
                     + entry.grounds.held_bytes()
                     + std::mem::size_of_val(entry.trees.as_slice())
                     + std::mem::size_of_val(entry.reeds.as_slice())
-                    + std::mem::size_of_val(entry.path.as_slice())
+                    + std::mem::size_of_val(entry.paths.as_slice())
                     + entry.water.as_ref().map_or(0, Water::held_bytes)
             })
             .sum::<usize>() as u64
@@ -225,8 +224,8 @@ pub(super) fn cut(
             reeds.entry(piece).or_default().push((reed.x, reed.y));
         }
     }
-    let mut path: BTreeMap<Piece, Vec<[(f64, f64); 2]>> = BTreeMap::new();
-    if let Some(walking) = &layout.path {
+    let mut paths: BTreeMap<Piece, Vec<Stretch>> = BTreeMap::new();
+    for walking in &layout.paths {
         for pair in walking.line.windows(2) {
             let (from, to) = (pair[0], pair[1]);
             let reach = Pieces::PATH_MARGIN;
@@ -236,15 +235,20 @@ pub(super) fn cut(
             let (south_west, north_east) = (Piece::at(west, south), Piece::at(east, north));
             for row in north_east.row()..=south_west.row() {
                 for column in south_west.column()..=north_east.column() {
-                    path.entry(Piece::new(column, row))
+                    paths
+                        .entry(Piece::new(column, row))
                         .or_default()
-                        .push([(from.x, from.y), (to.x, to.y)]);
+                        .push(Stretch {
+                            from: (from.x, from.y),
+                            to: (to.x, to.y),
+                            width: walking.width,
+                        });
                 }
             }
         }
     }
     let candidates = candidates(sheet, margin);
-    clock.step("trees, reeds and the path per piece");
+    clock.step("trees, reeds and the paths per piece");
     let reaching = Reaching::of(sheet, rings, &candidates, margin);
     let water_reaching = Reaching::of(water_sheet, rings, &candidates, margin);
     clock.step("what reaches each piece");
@@ -266,7 +270,7 @@ pub(super) fn cut(
                 let heights = Heights::over(*piece, samples);
                 let trees = standing.remove(piece).unwrap_or_default();
                 let reeds = reeds.remove(piece).unwrap_or_default();
-                let path = path.remove(piece).unwrap_or_default();
+                let paths = paths.remove(piece).unwrap_or_default();
                 let with_trees = trees.iter().fold(
                     grounds.mixed_into(heights.mixed_into(fingerprint(&svg))),
                     |hash, tree| tree.mixed_into(hash),
@@ -274,12 +278,9 @@ pub(super) fn cut(
                 let with_trees = reeds.iter().fold(with_trees, |hash, (east, north)| {
                     mix_point(hash, *east, *north)
                 });
-                let with_trees = path
+                let with_trees = paths
                     .iter()
-                    .flatten()
-                    .fold(with_trees, |hash, (east, north)| {
-                        mix_point(hash, *east, *north)
-                    });
+                    .fold(with_trees, |hash, stretch| stretch.mixed_into(hash));
                 let fingerprint = water
                     .as_ref()
                     .map_or(with_trees, |water| water.mixed_into(with_trees));
@@ -291,7 +292,7 @@ pub(super) fn cut(
                     grounds,
                     trees,
                     reeds,
-                    path,
+                    paths,
                     water,
                 }
             })
@@ -676,8 +677,7 @@ fn rings_in(rings: &[&Vec<Point>], grown: &Window) -> Vec<Vec<Point>> {
         .collect()
 }
 
-/// `hash` with a point at `east`, `north` mixed in, a clump of reeds or a point of the path (FNV-1a over its bits,
-/// as the rest is).
+/// `hash` with a point at `east`, `north` mixed in, a clump of reeds (FNV-1a over its bits, as the rest is).
 pub(super) fn mix_point(hash: u64, east: f64, north: f64) -> u64 {
     [east, north]
         .into_iter()
@@ -782,12 +782,9 @@ mod tests {
                     mix_point(hash, *east, *north)
                 });
             let with_trees = pieces
-                .path(*piece)
+                .paths(*piece)
                 .iter()
-                .flatten()
-                .fold(with_trees, |hash, (east, north)| {
-                    mix_point(hash, *east, *north)
-                });
+                .fold(with_trees, |hash, stretch| stretch.mixed_into(hash));
             let with_water = pieces
                 .water(*piece)
                 .map_or(with_trees, |water| water.mixed_into(with_trees));
@@ -1257,6 +1254,68 @@ mod tests {
             unreachable!()
         };
         path
+    }
+
+    #[test]
+    fn a_drawn_way_is_carried_with_its_width_by_the_pieces_it_reaches_and_by_no_other() {
+        let row = "pa pa pa pa pa pa pa pa pa pa pa pa\n";
+        let text = format!("{row} {row}{row}");
+        let plain = TileMap::parse(&text).unwrap();
+        let (west, north) = Place::new(1, 1).centre();
+        let way = crate::Way::new(
+            crate::WayKind::Track,
+            &[(west, north), (west + 25.0, north + 4.0)],
+        )
+        .unwrap();
+        let drawn = plain.with_way(way.clone()).unwrap();
+        let (before, after) = (pieces_of(&plain), pieces_of(&drawn));
+        let prints = |pieces: &Pieces| -> BTreeMap<Piece, u64> { pieces.fingerprints().collect() };
+        let (before_prints, after_prints) = (prints(&before), prints(&after));
+        assert_eq!(
+            before_prints.keys().collect::<Vec<_>>(),
+            after_prints.keys().collect::<Vec<_>>()
+        );
+        let carrying: Vec<Piece> = after_prints
+            .keys()
+            .filter(|piece| {
+                after
+                    .paths(**piece)
+                    .iter()
+                    .any(|stretch| stretch.width == 3.0)
+            })
+            .copied()
+            .collect();
+        let changed: Vec<Piece> = after_prints
+            .iter()
+            .filter(|(piece, print)| before_prints[*piece] != **print)
+            .map(|(piece, _)| *piece)
+            .collect();
+        // The pieces that carry the way are the pieces that changed, and they are not all of them.
+        assert!(!carrying.is_empty());
+        assert_eq!(carrying, changed);
+        assert!(carrying.len() < after_prints.len());
+        // What a piece carries of the way is its stretches, with the width of its kind, after
+        // those of the generated path, which keep their 1.4 m.
+        for piece in &carrying {
+            let stretches = after.paths(*piece);
+            let ours: Vec<&Stretch> = stretches
+                .iter()
+                .filter(|stretch| stretch.width == 3.0)
+                .collect();
+            assert_eq!(ours.len(), 1);
+            assert_eq!(ours[0].from, way.points()[0]);
+            assert_eq!(ours[0].to, way.points()[1]);
+            assert!(stretches
+                .iter()
+                .all(|stretch| [1.4, 3.0].contains(&stretch.width)));
+            assert_eq!(stretches.last(), Some(ours[0]));
+        }
+        // A track is not a footpath: the same line as another kind is another print.
+        let footpath = crate::Way::new(crate::WayKind::Footpath, &way.points()).unwrap();
+        let narrow = prints(&pieces_of(&plain.with_way(footpath).unwrap()));
+        assert!(carrying
+            .iter()
+            .all(|piece| narrow[piece] != after_prints[piece]));
     }
 
     #[test]

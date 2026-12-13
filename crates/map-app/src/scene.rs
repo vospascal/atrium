@@ -203,6 +203,8 @@ pub struct Frame<'a> {
     pub passes: Option<PassPlan>,
     /// The circle where a person will stand, while one is being placed (`pin.rs`).
     pub pin: Vec<WorldVertex>,
+    /// The path being drawn, as a ribbon on the ground (`path_preview.rs`).
+    pub path_preview: Vec<WorldVertex>,
     /// The sky behind the world, from eye height (`sky.rs`); none from above.
     pub sky: Vec<Vertex>,
     /// The sea and the land past the map's edge, from eye height (`surroundings.rs`); none from above.
@@ -325,6 +327,9 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         // the person's circle over the grass, which would hide it
         if !frame.pin.is_empty() {
             draws.push(Draw::Overlay(frame.pin.clone()));
+        }
+        if !frame.path_preview.is_empty() {
+            draws.push(Draw::Overlay(frame.path_preview.clone()));
         }
     }
     if let (Some(light), true) = (frame.light, frame.camera.is_some()) {
@@ -718,6 +723,7 @@ mod tests {
             water: None,
             passes: None,
             pin: Vec::new(),
+            path_preview: Vec::new(),
             sky: Vec::new(),
             surroundings: Vec::new(),
         }

@@ -5,13 +5,14 @@
 
 use std::sync::Arc;
 
-use atrium_tiles::{Place, TileMap};
+use atrium_tiles::{Place, TileMap, Way};
 use serde::Serialize;
 
 use crate::by_size::Steps;
 use crate::camera::CameraView;
 use crate::control::survey::Survey;
 use crate::debug_view::DebugView;
+use crate::gesture::Button;
 use crate::image::Image;
 use crate::palette::Choice;
 use crate::passes::DepthOfField;
@@ -134,6 +135,29 @@ pub struct EditOutcome {
     pub note: Option<String>,
 }
 
+/// What `erase_way` takes away.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WayErase {
+    /// The parts of the drawn ways within `radius` metres of the point `at` (east, north).
+    Near { at: (f64, f64), radius: f64 },
+    /// The path the generator makes.
+    Generated,
+}
+
+/// A press, a way across the window and a release of a mouse button, as a person's hand makes them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drag {
+    /// The button pressed at the first pixel; with none, the pointer only moves over the pixels.
+    pub button: Option<Button>,
+    /// The window's pixels, physical, from the top left, in the order the pointer goes over them.
+    pub pixels: Vec<(f64, f64)>,
+    /// Whether Shift is held.
+    pub shift: bool,
+    /// Whether the button comes up at the last pixel; if not it stays down, and the next drag with
+    /// the same button goes on with it.
+    pub release: bool,
+}
+
 pub trait World {
     /// `"window"` or `"headless"`.
     fn kind(&self) -> &'static str;
@@ -177,5 +201,17 @@ pub trait World {
     /// Applies a kind or a tool of the palette to the tile at `place`, as a click does, and says what it did.
     fn paint(&mut self, place: Place, choice: Choice) -> Result<EditOutcome, String>;
     fn undo(&mut self) -> Result<EditOutcome, String>;
+    /// Chooses a row of the palette as a click on it does: a tool or a kind of tile.
+    fn choose(&mut self, choice: Choice) -> Result<(), String>;
+    /// The row of the palette that is chosen.
+    fn choice(&self) -> Choice;
+    /// Moves the pointer over `drag`'s pixels with its button pressed through the window's own input
+    /// code, as a person's hand does, and says what it did to the map. A headless world has no
+    /// pointer and refuses.
+    fn drag(&mut self, drag: &Drag) -> Result<EditOutcome, String>;
+    /// Draws a way on the map, as a drawing tool does, or says why it cannot be drawn.
+    fn draw_way(&mut self, way: Way) -> Result<EditOutcome, String>;
+    /// Erases ways, or the generated path, and says what it did.
+    fn erase_way(&mut self, erase: WayErase) -> Result<EditOutcome, String>;
     fn screenshot(&mut self, request: &ShotRequest) -> Result<Shot, String>;
 }

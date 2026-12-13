@@ -187,8 +187,8 @@ fn the_same_map_and_seed_give_the_same_layout() {
             assert_eq!(one.points, other.points);
         }
         assert_eq!(
-            first.path.as_ref().map(|path| path.line.clone()),
-            second.path.as_ref().map(|path| path.line.clone())
+            first.paths.first().map(|path| path.line.clone()),
+            second.paths.first().map(|path| path.line.clone())
         );
         assert_eq!(first.svg(View::Top), second.svg(View::Top));
         assert_ne!(

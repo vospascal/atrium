@@ -128,7 +128,7 @@ mod protocol {
     }
 
     #[test]
-    fn the_tool_list_is_the_nine_tools_each_with_a_schema() {
+    fn the_tool_list_is_the_thirteen_tools_each_with_a_schema() {
         let replies = talk(&[r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#]);
         let tools = replies[0]["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools
@@ -146,6 +146,10 @@ mod protocol {
                 "map",
                 "paint",
                 "undo",
+                "way",
+                "erase_way",
+                "choose",
+                "drag",
                 "bench"
             ]
         );
@@ -656,6 +660,156 @@ mod tools {
         );
     }
 
+    /// A headless world on one tile of pasture at row 0, column 0, with a lake painted east of it.
+    fn pasture_and_lake_context(name: &str) -> Context {
+        let write_root = scratch(name);
+        let roots = Roots::new(None, Some(&write_root)).unwrap();
+        let source = MapSource {
+            blank: Some(TileKind::Pasture),
+            ..start_map()
+        };
+        let world = Headless::new(
+            &source,
+            (640, 400),
+            1.0,
+            Choice::Kind(TileKind::Pasture),
+            false,
+            2,
+        )
+        .unwrap();
+        let mut context = Context::headless(roots, Box::new(world));
+        for (row, column, kind) in [(0, 1, "lake"), (0, 2, "pasture")] {
+            ask(
+                &mut context,
+                Tool::Paint,
+                json!({"tool": kind, "row": row, "column": column}),
+            );
+        }
+        context
+    }
+
+    #[test]
+    fn a_way_is_drawn_and_erased_as_one_step_each_and_undo_takes_them_back() {
+        let mut context = pasture_and_lake_context("way");
+        let (east, north) = atrium_tiles::Place::new(0, 0).centre();
+        let drawn = ask(
+            &mut context,
+            Tool::Way,
+            json!({"kind": "track", "points": [[east - 10.0, north], [east + 10.0, north + 3.0]]}),
+        );
+        assert_eq!(drawn["changed"], true, "{drawn}");
+        assert_eq!(drawn["way"]["kind"], "track");
+        assert_eq!(drawn["way"]["width"], 3.0);
+        assert_eq!(drawn["ways"], 1);
+        let map = ask(&mut context, Tool::Map, json!({"water_features": false}));
+        assert_eq!(map["ways"][0]["kind"], "track");
+        assert_eq!(map["generated_path"], true);
+
+        // The middle taken away: two ways, a step of the history.
+        let erased = ask(
+            &mut context,
+            Tool::EraseWay,
+            json!({"at": [east, north + 1.5], "radius": 4}),
+        );
+        assert_eq!(
+            (erased["changed"].clone(), erased["ways"].clone()),
+            (json!(true), json!(2))
+        );
+        // Nothing near: nothing changes and the answer says so.
+        let nothing = ask(
+            &mut context,
+            Tool::EraseWay,
+            json!({"at": [east, north + 15.0], "radius": 1}),
+        );
+        assert_eq!(nothing["changed"], false);
+        assert!(nothing["note"].as_str().unwrap().contains("no way within"));
+        let generated = ask(&mut context, Tool::EraseWay, json!({"generated": true}));
+        assert_eq!(generated["generated_path"], false);
+        assert_eq!(generated["changed"], true);
+        let again = ask(&mut context, Tool::EraseWay, json!({"generated": true}));
+        assert_eq!(again["changed"], false);
+
+        // Undo takes back the path, the erased middle and the way, in that order.
+        for (ways, generated_path) in [(2, true), (1, true), (0, true)] {
+            assert_eq!(ask(&mut context, Tool::Undo, json!({}))["changed"], true);
+            let map = ask(&mut context, Tool::Map, json!({"water_features": false}));
+            assert_eq!(map["ways"].as_array().unwrap().len(), ways);
+            assert_eq!(map["generated_path"], generated_path);
+        }
+    }
+
+    #[test]
+    fn a_way_into_the_lake_or_off_the_map_is_refused_with_where_and_changes_nothing() {
+        let mut context = pasture_and_lake_context("way-refused");
+        let (east, north) = atrium_tiles::Place::new(0, 0).centre();
+        let (lake_east, _) = atrium_tiles::Place::new(0, 1).centre();
+        let before = ask(&mut context, Tool::Map, json!({"water_features": false}));
+        let refusal = context
+            .call(
+                Tool::Way,
+                json!({"kind": "footpath", "points": [[east, north], [lake_east, north]]}),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(&refusal, commands::ToolError::Failed(why) if why.starts_with("the way goes into the lake at ")),
+            "{refusal:?}"
+        );
+        let off = context
+            .call(
+                Tool::Way,
+                json!({"kind": "footpath", "points": [[east, north], [east, north + 200.0]]}),
+            )
+            .unwrap_err();
+        assert!(
+            off.message().starts_with("the way leaves the map at "),
+            "{off:?}"
+        );
+        // A kind that is not one, and half the arguments, are the caller's error.
+        for wrong in [
+            json!({"kind": "road", "points": [[0, 0], [1, 1]]}),
+            json!({"kind": "track", "points": [[0, 0]]}),
+        ] {
+            assert!(matches!(
+                context.call(Tool::Way, wrong),
+                Err(commands::ToolError::InvalidParams(_))
+            ));
+        }
+        assert!(context.call(Tool::EraseWay, json!({"radius": 3})).is_err());
+        let after = ask(&mut context, Tool::Map, json!({"water_features": false}));
+        assert_eq!(after["revision"], before["revision"]);
+        assert_eq!(after["ways"], before["ways"]);
+    }
+
+    #[test]
+    fn choose_picks_a_row_of_the_palette_paint_does_not_take_a_path_tool_and_a_headless_world_has_no_drag(
+    ) {
+        let (mut context, _) = context("choose");
+        for row in ["footpath", "track", "erase path", "erase", "wood"] {
+            let chosen = ask(&mut context, Tool::Choose, json!({"choice": row}));
+            assert_eq!(chosen["choice"], row);
+            assert_eq!(chosen["world"], "headless");
+        }
+        assert!(matches!(
+            context.call(Tool::Choose, json!({"choice": "road"})),
+            Err(commands::ToolError::InvalidParams(_))
+        ));
+        // a path tool draws over the map and is not a tile edit: paint says so and changes nothing
+        let painted = ask(
+            &mut context,
+            Tool::Paint,
+            json!({"tool": "footpath", "row": 3, "column": 4}),
+        );
+        assert_eq!(painted["changed"], false);
+        assert!(painted["note"].as_str().unwrap().contains("path"));
+        let refusal = context
+            .call(
+                Tool::Drag,
+                json!({"button": "left", "pixels": [[10, 10], [50, 50]]}),
+            )
+            .unwrap_err();
+        assert!(refusal.message().contains("no pointer"), "{refusal:?}");
+    }
+
     #[test]
     fn pointer_in_a_headless_world_says_there_is_none() {
         let (mut context, _) = context("pointer");
@@ -737,6 +891,9 @@ mod tools {
             Tool::Map,
             Tool::Paint,
             Tool::Undo,
+            Tool::Way,
+            Tool::EraseWay,
+            Tool::Choose,
         ] {
             context
                 .call(tool, commands::example(tool))

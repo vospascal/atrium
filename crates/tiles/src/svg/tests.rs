@@ -455,10 +455,15 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // and not 1.5 to 2.2 m, 6 to 9 m tall): the big pick, which alone has a bog with a tree, has
     // that one tree's disc smaller (1.49 m and not 1.76 m), its one line that differs, the same
     // length; the two other maps did not move.
+    // Then the walking path was smoothed as a drawn path is (`smoothing.rs`, a bell curve 3 m wide,
+    // held at its bridges and gates and along a dike; Pascal pointed at its kinks where it turns at a
+    // hex): all three maps have the path, its line and its casing are written with a point every
+    // metre along the smoothed curve, and the trees and reeds kept off it moved with it. They are
+    // 2,662, 2,507 and 3,240 bytes longer.
     let drawn = [
-        (0x8676_2d0a_06b6_f6ea, 134_273),
-        (0x0971_1adb_a59a_d46f, 141_410),
-        (0xb439_4331_a8ab_e87d, 491_958),
+        (0x9a22_2a5d_8e80_51c0, 136_935),
+        (0x7019_cbeb_a5c8_aeeb, 143_917),
+        (0x21a3_424d_f929_4253, 495_198),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);

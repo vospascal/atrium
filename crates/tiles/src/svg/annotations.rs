@@ -207,14 +207,16 @@ fn bounding_box(points: &[Point]) -> Rectangle {
 }
 
 /// The numbers of the index lines on land, one per section of each line that
-/// has a stretch to stand on that covers nothing placed and is free of the path
+/// has a stretch to stand on that covers nothing placed and is free of the paths
 /// and the crowns of trees.
 fn number_the_index_lines(drawing: &Drawing, relief: &Relief, labels: &mut Vec<Label>) {
     let layout = drawing.layout;
-    let path: &[Point] = layout.path.as_ref().map_or(&[], |path| &path.line);
     let taken = Taken::new(
         layout.bounds,
-        path,
+        layout
+            .paths
+            .iter()
+            .map(|path| (path.line.as_slice(), path.width)),
         layout
             .trees
             .iter()

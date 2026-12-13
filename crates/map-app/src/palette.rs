@@ -2,7 +2,7 @@
 //! row is. The strip is drawn from an SVG (`palette_svg.rs`); this file is the
 //! arithmetic both the drawing and a click on it agree on.
 
-use atrium_tiles::TileKind;
+use atrium_tiles::{TileKind, WayKind};
 
 /// The strip's width in logical pixels, whatever the screen's scale.
 pub const WIDTH: f64 = 220.0;
@@ -19,10 +19,24 @@ pub enum Choice {
     Lower,
     Level,
     Erase,
+    /// Draws a footpath (`WayKind::Footpath`) over the map.
+    Footpath,
+    /// Draws a farm track (`WayKind::Track`) over the map.
+    Track,
+    /// Erases the paths drawn over the map, and the generated one.
+    ErasePath,
     Kind(TileKind),
 }
 
-const TOOLS: [Choice; 4] = [Choice::Raise, Choice::Lower, Choice::Level, Choice::Erase];
+const TOOLS: [Choice; 7] = [
+    Choice::Raise,
+    Choice::Lower,
+    Choice::Level,
+    Choice::Erase,
+    Choice::Footpath,
+    Choice::Track,
+    Choice::ErasePath,
+];
 
 impl Choice {
     /// What the row says and the window's title says.
@@ -32,7 +46,24 @@ impl Choice {
             Choice::Lower => "lower",
             Choice::Level => "level",
             Choice::Erase => "erase",
+            Choice::Footpath => "footpath",
+            Choice::Track => "track",
+            Choice::ErasePath => "erase path",
             Choice::Kind(kind) => kind.name(),
+        }
+    }
+
+    /// Whether a left drag over the map draws with the choice (a path tool) and does not turn the camera.
+    pub fn draws_paths(self) -> bool {
+        matches!(self, Choice::Footpath | Choice::Track | Choice::ErasePath)
+    }
+
+    /// The kind of way the choice draws, if it draws one.
+    pub fn way_kind(self) -> Option<WayKind> {
+        match self {
+            Choice::Footpath => Some(WayKind::Footpath),
+            Choice::Track => Some(WayKind::Track),
+            _ => None,
         }
     }
 
@@ -96,11 +127,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_strip_has_the_four_tools_then_every_kind() {
+    fn the_strip_has_the_seven_tools_then_every_kind() {
         let choices: Vec<Choice> = rows().iter().map(|row| row.choice).collect();
-        assert_eq!(choices.len(), 4 + TileKind::ALL.len());
-        assert_eq!(choices[..4], TOOLS);
-        assert_eq!(choices[4], Choice::Kind(TileKind::ALL[0]));
+        assert_eq!(choices.len(), TOOLS.len() + TileKind::ALL.len());
+        assert_eq!(choices[..TOOLS.len()], TOOLS);
+        assert_eq!(choices[TOOLS.len()], Choice::Kind(TileKind::ALL[0]));
     }
 
     #[test]
@@ -110,7 +141,10 @@ mod tests {
             assert_eq!(choice_at(row.top + row.height - 0.5), Some(row.choice));
         }
         assert_eq!(choice_at(2.0), None);
-        assert_eq!(choice_at(TOP_MARGIN + 4.0 * ROW_HEIGHT + 3.0), None);
+        assert_eq!(
+            choice_at(TOP_MARGIN + TOOLS.len() as f64 * ROW_HEIGHT + 3.0),
+            None
+        );
         assert_eq!(choice_at(height() + 5.0), None);
         assert_eq!(choice_at(-1.0), None);
     }
@@ -132,9 +166,29 @@ mod tests {
             Choice::from_label("wood"),
             Some(Choice::Kind(TileKind::Wood))
         );
+        assert_eq!(Choice::from_label("footpath"), Some(Choice::Footpath));
+        assert_eq!(Choice::from_label("track"), Some(Choice::Track));
+        assert_eq!(Choice::from_label("erase path"), Some(Choice::ErasePath));
         assert_eq!(Choice::from_label("water"), None);
         for row in rows() {
             assert_eq!(Choice::from_label(row.choice.label()), Some(row.choice));
         }
+    }
+
+    #[test]
+    fn the_path_tools_draw_and_only_the_two_that_draw_have_a_kind_of_way() {
+        let drawing: Vec<Choice> = rows()
+            .iter()
+            .map(|row| row.choice)
+            .filter(|choice| choice.draws_paths())
+            .collect();
+        assert_eq!(
+            drawing,
+            [Choice::Footpath, Choice::Track, Choice::ErasePath]
+        );
+        assert_eq!(Choice::Footpath.way_kind(), Some(WayKind::Footpath));
+        assert_eq!(Choice::Track.way_kind(), Some(WayKind::Track));
+        assert_eq!(Choice::ErasePath.way_kind(), None);
+        assert_eq!(Choice::Erase.way_kind(), None);
     }
 }

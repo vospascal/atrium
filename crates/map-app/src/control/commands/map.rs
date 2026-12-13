@@ -56,6 +56,11 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
         "blank": source.blank.map(|kind| kind.name()),
         "revision": world.revision(),
         "counts": counts,
+        "generated_path": world.map().has_generated_path(),
+        "ways": world.map().ways().iter().map(|way| json!({
+            "kind": way.kind().name(),
+            "points": way.points(),
+        })).collect::<Vec<_>>(),
     });
     if arguments.water_features {
         let pieces = world.pieces()?;

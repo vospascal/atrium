@@ -8,6 +8,7 @@
 //! segment must be a minimum or a maximum, never a count.
 
 use crate::point::Point;
+use crate::way::WayKind;
 
 /// The side of a bucket, in metres, unless another is asked for.
 const BUCKET: f64 = 8.0;
@@ -134,16 +135,6 @@ impl SegmentIndex {
         clear
     }
 
-    /// Whether some segment is within `reach` of `point`, `reach` itself included: what "the nearest
-    /// of all of them is at most `reach` away" says, asked of the segments near the point alone.
-    pub(crate) fn reaches(&self, point: Point, reach: f64) -> bool {
-        let mut reached = false;
-        self.near(point, reach + SLACK, |segment| {
-            reached |= segment.distance(point) <= reach;
-        });
-        reached
-    }
-
     /// Calls `visit` with every segment that may be within `reach` of `point`, `reach` itself
     /// included, and with some that are farther: for a question whose distance depends on the
     /// segment's owner, where `reach` is the most any owner asks.
@@ -226,6 +217,62 @@ impl Discs {
     }
 }
 
+/// The lines of the paths, each with its width, in a grid of buckets. A distance is asked as it is
+/// kept from the edge of a footpath: a path wider than a footpath has its edge nearer its line by
+/// half the difference, so the same distance is kept farther from its line.
+pub(crate) struct PathIndex {
+    /// The segments of every path, each owned by its path's place in the paths.
+    segments: SegmentIndex,
+    /// How much wider each path is than a footpath, on each side, in metres.
+    extra: Vec<f64>,
+    widest_extra: f64,
+}
+
+impl PathIndex {
+    /// The index of `paths`, each a line and its width in metres, for a map inside `bounds`.
+    pub(crate) fn new<'a>(
+        bounds: (Point, Point),
+        paths: impl Iterator<Item = (&'a [Point], f64)>,
+    ) -> PathIndex {
+        let (segments, extra): (Vec<Vec<Segment>>, Vec<f64>) = paths
+            .enumerate()
+            .map(|(owner, (line, width))| {
+                (
+                    measured_segments(line, false, owner),
+                    ((width - WayKind::Footpath.width()) / 2.0).max(0.0),
+                )
+            })
+            .unzip();
+        PathIndex {
+            segments: SegmentIndex::new(bounds, segments.into_iter().flatten().collect()),
+            widest_extra: extra.iter().copied().fold(0.0, f64::max),
+            extra,
+        }
+    }
+
+    /// Whether the edge of some path is within `reach` of `point`, `reach` itself included, by the
+    /// measure of a footpath. No path is near when there is none.
+    pub(crate) fn reaches(&self, point: Point, reach: f64) -> bool {
+        let mut reached = false;
+        self.segments
+            .within(point, reach + self.widest_extra, |segment| {
+                reached |= segment.distance(point) <= reach + self.extra[segment.owner];
+            });
+        reached
+    }
+
+    /// Whether the edge of every path is at least `reach` from `point`, by the same measure. With no
+    /// path every place is clear.
+    pub(crate) fn clear_by(&self, point: Point, reach: f64) -> bool {
+        let mut clear = true;
+        self.segments
+            .within(point, reach + self.widest_extra, |segment| {
+                clear &= segment.distance(point) >= reach + self.extra[segment.owner];
+            });
+        clear
+    }
+}
+
 /// A point as a segment with no length: the distance to it is the distance to the point.
 pub(crate) fn spot(point: Point, owner: usize) -> Segment {
     Segment {
@@ -283,6 +330,26 @@ pub(crate) fn segments_of(points: &[Point], closed: bool, owner: usize) -> Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wider_path_is_kept_from_by_its_edge_and_not_its_line() {
+        let bounds = (Point::new(0.0, 0.0), Point::new(200.0, 200.0));
+        let line = [Point::new(10.0, 100.0), Point::new(90.0, 100.0)];
+        let footpath = PathIndex::new(bounds, [(&line[..], 1.4)].into_iter());
+        let track = PathIndex::new(bounds, [(&line[..], 3.0)].into_iter());
+        let above = |height: f64| Point::new(50.0, 100.0 + height);
+        // Two metres from the edge of a footpath is two metres from its line; of a track, 2.8.
+        assert!(footpath.clear_by(above(2.0), 2.0) && !footpath.clear_by(above(1.99), 2.0));
+        assert!(track.clear_by(above(2.81), 2.0) && !track.clear_by(above(2.79), 2.0));
+        assert!(footpath.reaches(above(2.0), 2.0) && !footpath.reaches(above(2.01), 2.0));
+        assert!(track.reaches(above(2.79), 2.0) && !track.reaches(above(2.81), 2.0));
+        // A path narrower than a footpath is no nearer than its line.
+        let thin = PathIndex::new(bounds, [(&line[..], 0.5)].into_iter());
+        assert!(thin.clear_by(above(2.0), 2.0) && !thin.clear_by(above(1.99), 2.0));
+        // No paths: clear, and nothing within reach.
+        let none = PathIndex::new(bounds, std::iter::empty());
+        assert!(none.clear_by(above(0.0), 5.0) && !none.reaches(above(0.0), 5.0));
+    }
 
     #[test]
     fn a_disc_is_met_from_as_far_as_its_radius_and_what_was_asked() {

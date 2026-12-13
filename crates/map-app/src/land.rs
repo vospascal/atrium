@@ -29,7 +29,7 @@ impl Land {
         // and nothing where the generator has water or the walking path
         let (grounds, water) = (pieces.grounds(piece), pieces.water(piece));
         let reed = plants::round_the_reeds(pieces.reeds(piece), piece.corner());
-        let path = plants::on_the_path(pieces.path(piece), piece.corner());
+        let path = plants::on_the_path(pieces.paths(piece), piece.corner());
         let plants = PlantField::of(&heights, |column, row| {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {
                 return None;

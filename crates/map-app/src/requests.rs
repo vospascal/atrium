@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use atrium_tiles::{Place, Start, TileKind};
+use atrium_tiles::{Place, Start, TileKind, Way};
 
 use crate::camera::{CameraView, TILTED_DEGREES, WALK_TILT_DEGREES};
 use crate::debug_view::DebugView;
@@ -50,6 +50,10 @@ pub struct PictureRequest {
     /// The person's circle lies at the pointer, as while their button places them (`--placing`).
     pub placing: bool,
     pub paints: Vec<Paint>,
+    /// Ways to draw after the paints, in order (`--way`).
+    pub ways: Vec<Way>,
+    /// Whether the path the generator makes is kept (`--no-generated-path` erases it, before the ways).
+    pub generated_path: bool,
     pub choice: Choice,
     pub unrefreshed: bool,
     pub patched: bool,

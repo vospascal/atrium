@@ -25,6 +25,7 @@ mod shores;
 mod split;
 mod swales;
 mod trees_by_water;
+mod ways;
 mod willows;
 
 use std::collections::BTreeMap;

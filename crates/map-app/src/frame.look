@@ -111,3 +111,16 @@ surroundings_sea = 0.50 0.65 0.66
 # hazy summer day is about 10 km, the clear air after rain 40 km and more, mist under 1 km. Only walking.
 # range: 1 to 60
 haze_visibility = 10
+
+# The preview of a path while it is drawn (`path_preview.rs`): a ribbon on the ground in the colour of the path's earth
+# (the drawing's dry earth, #d9c9a0), half see-through, and red where the map would refuse the path (into a lake, off
+# the map). By eye.
+# range: 0 to 1
+path_preview_earth = 0.85 0.79 0.63
+
+# range: 0 to 1
+path_preview_refused = 0.85 0.20 0.18
+
+# How opaque the ribbon is, 1 being solid.
+# range: 0 to 1
+path_preview_alpha = 0.55

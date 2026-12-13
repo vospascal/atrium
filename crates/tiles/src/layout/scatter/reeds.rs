@@ -72,7 +72,7 @@ pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Point> {
     let bridges = Discs::new(
         world.bounds,
         world
-            .path
+            .paths
             .iter()
             .flat_map(|path| &path.crossings)
             .filter(|crossing| matches!(crossing.kind, CrossingKind::Bridge { .. }))

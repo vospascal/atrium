@@ -18,7 +18,7 @@
 //! 5. (`crate::meet`: what stands on a border, what a path needs to cross it);
 //! 6. `ponds`, the streams, ditches, canals, dikes and willow lanes (`lines`), and `creeks`:
 //!    the tidal creeks a marsh grows;
-//! 7. `path`: the walking path, its gates and bridges;
+//! 7. `path`: the walking path the generator makes and the ways a person drew, their gates and bridges;
 //! 8. `bars`: the sandbanks of a mouth that is wide for its depth, made islands in the lake's
 //!    region before the height is taken;
 //! 9. `scatter`: pools, trees and reeds.
@@ -55,10 +55,10 @@ use crate::steps::{Clock, StepTimes};
 pub(crate) use chains::Chain;
 use height::Rises;
 pub(crate) use height::{Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP};
-pub(crate) use index::{measured_segments, spot, Segment, SegmentIndex, SLACK};
+pub(crate) use index::{spot, PathIndex, Segment, SegmentIndex, SLACK};
 pub(crate) use lakes::Lakes;
 pub(crate) use lines::{Flow, Line, Origin};
-pub(crate) use path::{CrossingKind, Path, PATH_WIDTH};
+pub(crate) use path::{CrossingKind, Path};
 pub(crate) use ponds::{Pool, PoolIndex};
 pub(crate) use regions::Region;
 pub(crate) use scatter::{Tree, TreeClass, REED_HEIGHT};
@@ -78,7 +78,9 @@ pub struct Layout {
     /// The pools of bogs and the puddles of damp meadows.
     pub(crate) pools: Vec<Pool>,
     pub(crate) lines: Vec<Line>,
-    pub(crate) path: Option<Path>,
+    /// The paths: the one the generator makes first (none when the map has it erased), then each way
+    /// drawn on the map, in the map's order.
+    pub(crate) paths: Vec<Path>,
     pub(crate) trees: Vec<Tree>,
     /// Where the clumps of reeds are.
     pub(crate) reeds: Vec<Point>,
@@ -173,7 +175,19 @@ impl Layout {
         let hex_list: Vec<Hex> = map.hexes().map(|(hex, _)| hex).collect();
         flow::decide(&mut lines, &regions, &chains, &ponds, &hex_list, seed);
         clock.step("flow");
-        let path = path::build(&grounds, &links, &lines, &chains, &warp, seed);
+        let generated = if map.has_generated_path() {
+            path::build(&grounds, &links, &lines, &chains, &warp, seed)
+        } else {
+            None
+        };
+        let paths: Vec<Path> = generated
+            .into_iter()
+            .chain(
+                map.ways()
+                    .iter()
+                    .map(|way| path::drawn(way, &lines, &chains)),
+            )
+            .collect();
         clock.step("path");
 
         // The sandbanks of a wide mouth come last: the flow of the lines and the path are decided
@@ -202,7 +216,7 @@ impl Layout {
                 chains: &chains,
                 lines: &lines,
                 ponds: &ponds,
-                path: path.as_ref(),
+                paths: &paths,
                 warp: &warp,
                 surface: &surface,
                 seed,
@@ -218,7 +232,7 @@ impl Layout {
             ponds,
             pools: scattered.pools,
             lines,
-            path,
+            paths,
             trees: scattered.trees,
             reeds: scattered.reeds,
             surface,
@@ -274,7 +288,7 @@ impl Layout {
     /// A line saying what the layout holds: hexes, how many are raised and
     /// lowered (when any are), regions, lines counted per
     /// kind present, ponds, the pools of bogs and damp meadows, tidal creeks,
-    /// whether there is a path, the lowest and highest height, and how deep the
+    /// whether there is a path (and how many, when there are several), the lowest and highest height, and how deep the
     /// deepest patches are.
     pub fn summary(&self) -> String {
         let laid = |line: &&Line| line.origin == Origin::Tiles;
@@ -328,7 +342,11 @@ impl Layout {
             self.regions.len(),
             self.ponds.len(),
             self.pools.len(),
-            if self.path.is_some() { "yes" } else { "no" },
+            match self.paths.len() {
+                0 => "no".to_owned(),
+                1 => "yes".to_owned(),
+                count => format!("yes, {count} of them"),
+            },
             relief.lowest,
             relief.highest
         )

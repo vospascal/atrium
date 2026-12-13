@@ -4,7 +4,7 @@ A hex map where each tile only has a *kind* (twenty-one of them: pasture, wood, 
 willows, marsh, ...) and, if it is land, perhaps a mark that raises or lowers it into a hill or a hollow,
 turned into a *layout*: merged regions with organic outlines, what stands on the border
 where two kinds meet, lines of water, raised ground and planted lanes that run through the tiles and
-split them into sides, tidal creeks that a marsh grows, one walking path with bridges and gates, trees, pools
+split them into sides, tidal creeks that a marsh grows, one walking path with bridges and gates and the paths a person draws (ways), trees, pools
 and reeds, and a height over all of it (lines of equal height are drawn, heavy and numbered every fourth, with dashed
 half-way lines on gentle ground, ticks that point downhill on the innermost lines and the heights of hilltops,
 and the slopes and the depth of water are shaded). The layout is drawn as a vector outline (SVG), from above or tilted: seen from the
@@ -62,6 +62,14 @@ first token of the first row (`at -2 -1`), and the map lies there. A map changed
 grid and can lie north and west of the corner ("Changing a map by hand"); it is written with that line, and a map
 in its corner is written without it, as it always was. `TileMap::parse(&map.to_string()) == map` holds for both.
 No kind has the code `at`. The code of a kind lives in that kind's rules file.
+
+After the rows come the **lines about the paths**: a line for each way drawn on the map, `way footpath 12.3,-30.5
+18.2,-34.0` (a kind, `footpath` or `track`, then points as east,north in metres, with a comma and no space), and the
+line `path off` when the path the generator makes was erased. They may come in any order and only after the rows.
+The points of a way are metres on the grid, so **a text with a way line stays where it is read** (it is not moved to
+its corner) and is written with the `at` line even when it lies in its corner. A map without ways and with its path
+reads and writes exactly as before. Points are kept as whole decimetres, so a way is `Eq` and reads back as written.
+`way` and `path` are not codes of a kind.
 
 A code may be followed, with no space, by a **mark**: `+` raises the tile and `-` lowers it, `he+` a
 raised heath tile and `pa-` a lowered pasture tile. Land can carry a mark, and so can a dike and a willow
@@ -421,8 +429,8 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
     and falls smoothly (smoothstep) from half the speed at the bank to nothing 1.5 m past it. With two lines in reach
     the nearer centre line wins, so a junction does not blend two directions. Nothing moves in the model: the flow is
     recorded for a shader, and later the sound, to read.
-  - *the path*, one part `path`: a ribbon `PATH_WIDTH` wide, cut every 0.5 m, whose two edge points of each cross
-    section are half a width either side of the line across its direction, so it is 1.4 m wide to rounding even in a
+  - *the paths*, one part `path` for each path (the generated one and every way): a ribbon as wide as its path (1.4 m for the generated path and a footpath, 3 m for a track), cut every 0.5 m, whose two edge points of each cross
+    section are half a width either side of the line across its direction, so it is its width to rounding even in a
     bend, each 0.04 m over the ground under it and with the ground's normal. Where the ground under the middle is
     under the water, and for 2 m past it either side, the ribbon holds the level of the banks (linear between the last
     dry point before and the first after) instead of dipping into the ditch, and an edge that is still over higher
@@ -480,7 +488,7 @@ grid of segments that the warp, the height and the chains' clearance checks all 
 `creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lakes` (how the water of the lakes moves: after the surface, from the directions `flow` gave; `basin`, `stretches`, `rim`, `solve`, `field`, `build`), `lifts` (the raised and lowered tiles as plain data for the height:
 a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, `arrivals` (where a line runs into water), line
 cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
-crossings; it is found right after `flow`, before the height, and does not read the surface), `scatter` (pools, trees, the rows of trees along planted lanes, reeds). `src/meet.rs` says what stands where two grounds meet
+crossings, and `drawn`, the ways a person drew; it is found right after `flow`, before the height, and does not read the surface), `scatter` (pools, trees, the rows of trees along planted lanes, reeds). `src/meet.rs` says what stands where two grounds meet
 and what a path needs to cross it. `src/svg/` draws. The relief (the 1 m samples and what they show)
 is taken the first time the drawing or the summary asks, not when the layout is made. `src/model/` makes a layout
 into geometry and `src/glb/` writes that as glTF; both are private, `Layout::glb` is the one method they add.
@@ -496,6 +504,19 @@ gives a new map and leaves the old one alone, so a list of maps is an undo histo
 fill, for showing a tile before the layout has drawn it. A refusal is a `TilesError` in plain words, written to be shown
 to the person as it is.
 
+**Ways** (`src/way.rs`; Pascal 2026-12-13, "allowing to draw your own path would be nice"): a `Way` is a `WayKind`
+(`Footpath` 1.4 m, `Track` 3 m) and a line of points in world metres. `TileMap::with_way(way)` adds one (refused,
+with where, when a point every metre along it is off the map or in a tile of open water, a lake, the sea or a pond; a
+water line is crossed on a bridge, so it is no reason), `without_ways_near((east, north), radius)` erases what is
+within the radius (a way whose middle goes becomes two, a piece under a metre goes), and `without_generated_path()`
+erases the path the generator makes, for good: the map says so in its text (`path off`). `ways()` and
+`has_generated_path()` read. A change of a tile keeps the ways and the erased path. The layout has `paths`: the
+generated path first, then each way in order, each with its width; a way's line is its points as given (no warp),
+its hexes are those the line passes through, and its bridges and gates are found by where the line crosses the water
+lines the tiles laid and the borders that are a fence or a hedge (`layout/path/drawn.rs`, `crossings::along_line`).
+`Pieces::paths(piece)` gives every path's stretches within `PATH_MARGIN` of a piece, each with its width; the stretches
+and their widths are in the piece's fingerprint, so a way redraws only the pieces it reaches.
+
 **The drawing's frame is a promise** (`Layout::svg`): the `viewBox` is in metres and in the top view a point east and
 north is at `(east, -north)`. A test holds it, because a consumer that shows the drawing finds the tile under a point
 that way. `Layout::map_svg` is the same drawing without the legend, with one margin on all four sides: the map app
@@ -503,6 +524,19 @@ has a palette for a key, and the legend's column lies west of the map, where a m
 
 **Decisions that look wrong and are right**
 
+- **A way is part of the map and is not checked against it again.** `with_way` refuses a way over open water or
+  off the map at the moment it is drawn; a tile painted under it afterwards (a lake over a footpath) is not refused
+  and the way goes on across it, drawn as it is, because painting must not be refused for something far away
+  and a text read from a file is not checked either. The layout draws what the map says.
+- **A bridge is found where the way crosses a water line the tiles laid, not a creek.** The generator's own path
+  never bridges a tidal creek (it never enters a marsh), and a way that crosses one is drawn across it with no
+  bridge; a creek is mud, not a ditch.
+- **A path wider than a footpath keeps trees, reeds, pools and the numbers off by its edge.** The distances were
+  made from a footpath's line (2.5 m for a tree), so a track keeps the same distance from its edge, which is
+  0.8 m farther from its line (`PathIndex`). The generated path is a footpath and nothing of it changed.
+- **The share code does not hold ways or the erased path.** `shared` is the tiles that differ from a start map; a
+  way is not a tile, and the code would have to grow a format (and `FORMAT_VERSION`) to say it. A map with ways shared
+  as a code comes back without them. Saving and reading the text form keeps them.
 - **A changed map is not moved to its corner.** A map from text, a seed or picks lies in its corner (first row 0, first
   column 0), and that used to be true of every map: `from_tiles` moved it there, which is what made two maps equal
   wherever they were written. The first version of painting therefore refused a tile north of row 0 or west of column 0,
@@ -929,6 +963,14 @@ help; the surprise was that three places matched on `Raised` where they meant "t
 here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 
 ## Decisions that look wrong and are right
+
+- **The walking path is smoothed, except where it walks on a dike** (`smoothing.rs`, Pascal 2026-12-13: he pointed at its
+  kinks). The line through the hexes' centres and doors turns by up to 60 degrees within a few metres where it changes hex;
+  it is averaged over a bell curve 3 m wide along it, as a drawn path is (`smoothed_line`, which the app calls for a drag:
+  one rule for both). It is held where it must not move: at every bridge and gate, which stay where they were found, and
+  along every dike hex from door to door. Smoothed there too it came up to 1.09 m off the dike's own line (ten seeds of a
+  row of dikes), which has the same turns and is not smoothed; held, it is the dike's line exactly. The drawings are
+  2.5 to 3.2 kB longer for it: the smoothed line is written with a point a metre.
 
 - **A share code numbers the kinds by its own table, and the checksum covers the padding.** `share/tile_code.rs` has a frozen list of the
   21 kinds that can be changed; the number is the place in that list, not in `TileKind::ALL`, so that adding a kind to the vocabulary
@@ -2226,8 +2268,9 @@ pools); they do not yet.
 - A contour's last metre before the rim is a constant extension of the nearest samples, not the
   true height there, and a segment of a contour (about a metre) that leaves the map and comes back
   between two vertices that are both inside is not cut: it needs a rim notch smaller than a cell.
-- Only one path, between the two rim hexes farthest apart that can reach each other, and it never
-  crosses open water or marsh. A water line is never an end of it.
+- The path the generator makes is one, between the two rim hexes farthest apart that can reach each other, and it never
+  crosses open water or marsh. A water line is never an end of it. A way a person draws is not so held: it goes where it is
+  drawn (not into open water, see `with_way`), lies on the ground as it is and does not cut into a slope.
 - One inland water level: the water is 0 everywhere, a pond, a ditch, a canal, a lake. In a real
   polder the canal stands higher than the ditches and the sea higher than the land behind its dike.
   This is why a hill makes way for water (the 12 m fade); with water at its own levels a hill could

@@ -15,6 +15,7 @@ use crate::hex::Hex;
 use crate::kinds::{rules, Role, Row};
 use crate::layout::lines::Line;
 use crate::point::Point;
+use crate::way::WayKind;
 
 use super::trees::{Tree, TreeClass};
 use super::water::Water;
@@ -26,7 +27,7 @@ const CLEARANCE: f64 = 2.5;
 
 pub(super) fn build(world: &World, water: &Water) -> Vec<Tree> {
     let mut trees = Vec::new();
-    let mut crossed: Option<Vec<Vec<Point>>> = None;
+    let mut crossed: Option<Vec<Crossed>> = None;
     for line in world.lines {
         let Some(row) = line.family.row() else {
             continue;
@@ -116,13 +117,20 @@ fn at_distance(segments: &[(Point, Point)], distance: f64) -> Option<(Point, Poi
     None
 }
 
-/// The stretches of the path inside the hexes of a planted line where the path
+/// A stretch of a path longer than this, in metres, is filled in with points `FILL_SPACING` apart.
+const LONGEST_GAP: f64 = 3.0;
+const FILL_SPACING: f64 = 1.5;
+
+/// A stretch of a path inside a hex of a planted line: the path's width and the points of its line.
+struct Crossed {
+    width: f64,
+    points: Vec<Point>,
+}
+
+/// The stretches of every path inside the hexes of a planted line where the path
 /// crosses it and does not follow it: the path goes through such a hex and
 /// uses at least one door that is not a direction of the line.
-fn crossed_stretches(world: &World) -> Vec<Vec<Point>> {
-    let Some(path) = world.path else {
-        return Vec::new();
-    };
+fn crossed_stretches(world: &World) -> Vec<Crossed> {
     let mut lane_directions: BTreeMap<Hex, Vec<usize>> = BTreeMap::new();
     for line in world
         .lines
@@ -135,41 +143,64 @@ fn crossed_stretches(world: &World) -> Vec<Vec<Point>> {
         }
     }
     let mut stretches = Vec::new();
-    for (index, hex) in path.hexes.iter().enumerate() {
-        let Some(directions) = lane_directions.get(hex) else {
-            continue;
-        };
-        // The doors the path uses in this hex: the ones towards the hexes
-        // before and after it. The ends of the path have one known.
-        let mut doors = Vec::new();
-        for neighbour in [index.checked_sub(1), Some(index + 1)]
-            .into_iter()
-            .flatten()
-            .filter_map(|other| path.hexes.get(other))
-        {
-            doors.extend((0..6).find(|door| hex.neighbour(*door) == *neighbour));
-        }
-        let follows = !doors.is_empty() && doors.iter().all(|door| directions.contains(door));
-        if follows {
-            continue;
-        }
-        let corners = [hex.corner_points().to_vec()];
-        let inside: Vec<Point> = path
-            .line
-            .iter()
-            .copied()
-            .filter(|point| point.inside(&corners))
-            .collect();
-        if !inside.is_empty() {
-            stretches.push(inside);
+    for path in world.paths {
+        for (index, hex) in path.hexes.iter().enumerate() {
+            let Some(directions) = lane_directions.get(hex) else {
+                continue;
+            };
+            // The doors the path uses in this hex: the ones towards the hexes
+            // before and after it. The ends of the path have one known.
+            let mut doors = Vec::new();
+            for neighbour in [index.checked_sub(1), Some(index + 1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|other| path.hexes.get(other))
+            {
+                doors.extend((0..6).find(|door| hex.neighbour(*door) == *neighbour));
+            }
+            let follows = !doors.is_empty() && doors.iter().all(|door| directions.contains(door));
+            if follows {
+                continue;
+            }
+            let corners = [hex.corner_points().to_vec()];
+            let inside: Vec<Point> = close_set(&path.line)
+                .into_iter()
+                .filter(|point| point.inside(&corners))
+                .collect();
+            if !inside.is_empty() {
+                stretches.push(Crossed {
+                    width: path.width,
+                    points: inside,
+                });
+            }
         }
     }
     stretches
 }
 
+/// The points of `line` with points added along any stretch longer than `LONGEST_GAP`, so that a way
+/// drawn with few points has some inside each hex it goes through. The generated path is sampled
+/// closer than that and is left as it is.
+fn close_set(line: &[Point]) -> Vec<Point> {
+    let mut points = vec![line[0]];
+    for pair in line.windows(2) {
+        let length = pair[0].distance(pair[1]);
+        let parts = if length > LONGEST_GAP {
+            (length / FILL_SPACING).ceil() as usize
+        } else {
+            1
+        };
+        for part in 1..parts {
+            points.push(pair[0] + (pair[1] - pair[0]) * (part as f64 / parts as f64));
+        }
+        points.push(pair[1]);
+    }
+    points
+}
+
 /// Whether a row tree stands at `point`: on land and not in water, clear of
 /// water lines and ponds, and clear of the path where it crosses the lane.
-fn is_kept(point: Point, world: &World, water: &Water, crossed: &[Vec<Point>]) -> bool {
+fn is_kept(point: Point, world: &World, water: &Water, crossed: &[Crossed]) -> bool {
     let on_land = world
         .surface
         .ground(point)
@@ -185,9 +216,10 @@ fn is_kept(point: Point, world: &World, water: &Water, crossed: &[Vec<Point>]) -
         point.inside(std::slice::from_ref(&pond.outline))
             || point.distance_to_line(&pond.outline, true) <= CLEARANCE
     });
-    let near_crossing = crossed
-        .iter()
-        .any(|stretch| point.distance_to_line(stretch, false) <= CLEARANCE);
+    let near_crossing = crossed.iter().any(|stretch| {
+        point.distance_to_line(&stretch.points, false)
+            <= CLEARANCE + (stretch.width - WayKind::Footpath.width()) / 2.0
+    });
     !(near_water_line || near_pond || near_crossing)
 }
 

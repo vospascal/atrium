@@ -276,7 +276,7 @@ fn every_pool_of_a_foreland_is_level_inside_its_patch_and_clear_of_the_path() {
                 }
                 let drop = (layout.surface.height_near(*point) - middle).abs();
                 assert!(drop <= 0.3 + 1e-9, "seed {seed}: {drop} m off level");
-                if let Some(path) = &layout.path {
+                if let Some(path) = layout.paths.first() {
                     assert!(
                         point.distance_to_line(&path.line, false) > 2.0,
                         "seed {seed}"
@@ -532,7 +532,7 @@ fn every_long_pool_of_the_start_maps_and_uiterwaard_is_level_in_its_trough_insid
                 "{name}: a long pool leaves its patch"
             );
             // Clear of the path, the lines, the ponds and the other pools.
-            if let Some(path) = &layout.path {
+            if let Some(path) = layout.paths.first() {
                 assert!(
                     pool.centre.distance_to_line(&path.line, false) >= 2.5 + pool.radius - 1e-9,
                     "{name}: a long pool on the path"

@@ -733,7 +733,7 @@ fn every_laid_out_border_runs_in_straight_stretches_and_has_no_more_corners_than
 fn every_gate_is_on_the_fence_or_hedge_it_goes_through() {
     let mut gates = 0;
     for case in cases() {
-        let Some(path) = &case.layout.path else {
+        let Some(path) = case.layout.paths.first() else {
             continue;
         };
         for crossing in path

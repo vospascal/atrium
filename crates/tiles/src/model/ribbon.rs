@@ -1,8 +1,8 @@
-//! The path: a ribbon `PATH_WIDTH` wide that follows the ground.
+//! A path: a ribbon as wide as the path that follows the ground, one for each path of the layout.
 //!
 //! The path's line is cut every `SPACING` metres, and at each point two edge
 //! points sit half a width either side, across the line's direction, so the
-//! ribbon is exactly `PATH_WIDTH` wide in plan wherever it bends. Each edge
+//! ribbon is exactly as wide as the path in plan wherever it bends. Each edge
 //! lies `LIFT` over the ground under it, so it is never under it, and its
 //! normal is the ground's. "The ground" is the higher of the surface and of what
 //! the ground's lattice draws there: the lattice is linear between its vertices,
@@ -13,7 +13,7 @@
 //! across the gap (`bridge`), and where an edge is still over higher ground it
 //! is lifted to that.
 
-use crate::layout::{Layout, PATH_WIDTH};
+use crate::layout::{Layout, Path};
 use crate::point::Point;
 
 use super::bridge;
@@ -33,15 +33,15 @@ pub(super) const BRIDGE_MARGIN: f64 = 2.0;
 /// How rough the path is: a track of earth.
 const ROUGHNESS: f64 = 1.0;
 
-/// The ribbon, as a part over a vertex set of its own, or `None` when the layout has no path.
+/// The ribbon of `path`, as a part over a vertex set of its own, or `None` for a path with no length.
 pub(super) fn ribbon(
+    path: &Path,
     layout: &Layout,
     lattice: &Lattice,
     ground_vertices: &Vertices,
     materials: &mut Materials,
     set: usize,
 ) -> Option<(Part, Vertices)> {
-    let path = layout.path.as_ref()?;
     let centres = resample::every(&path.line, SPACING);
     if centres.len() < 2 {
         return None;
@@ -89,8 +89,8 @@ pub(super) fn ribbon(
         let direction = direction * (1.0 / length);
         let left = Point::new(-direction.y, direction.x);
         // The right edge first, so that `u` runs across from right to left.
-        for (side, across) in [(-1.0, 0.0), (1.0, PATH_WIDTH)] {
-            let edge = *centre + left * (side * PATH_WIDTH / 2.0);
+        for (side, across) in [(-1.0, 0.0), (1.0, path.width)] {
+            let edge = *centre + left * (side * path.width / 2.0);
             let (height, normal) = height_and_normal(&layout.surface, edge);
             let on_ground = ground_at(edge, height) + LIFT;
             let (level, normal) = if dry[index].is_none() && levels[index] > on_ground {

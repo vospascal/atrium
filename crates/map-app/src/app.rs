@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atrium_tiles::Pieces;
+use atrium_tiles::{Pieces, Stretch};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -28,6 +28,7 @@ use crate::gpu::Gpu;
 use crate::map_file;
 use crate::palette::{self, Choice};
 use crate::passes::DepthOfField;
+use crate::path_snap;
 use crate::pipeline::{DrawTimes, LayoutTimes};
 use crate::renderer::Renderer;
 use crate::requests::MapSource;
@@ -277,6 +278,7 @@ impl ApplicationHandler<Event> for App {
             {
                 self.screen.placing_cancelled();
                 self.person_dragged = false;
+                self.session.path_cancel();
                 self.after_change();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -569,19 +571,53 @@ impl App {
         self.needs_redraw = true;
         self.screen.placing_pointer(position.x, position.y);
         let slop = self.screen.click_slop();
-        let Some(gesture) = &mut self.gesture else {
-            return;
-        };
-        let kind = gesture.moved((position.x, position.y), slop);
         let position = (position.x, position.y);
-        if kind == gesture::Kind::Stroke {
-            if let Some(point) = self.screen.metres_at(position.0, position.1) {
-                self.session.drag_to(point);
+        let kind = self
+            .gesture
+            .as_mut()
+            .map(|gesture| gesture.moved(position, slop));
+        match kind {
+            // no button down, or a press of a path tool that may still be a click: a straight way
+            // from its start follows the pointer
+            None | Some(gesture::Kind::ClickOrDraw) => {
+                if !self.session.choice().draws_paths() {
+                    return;
+                }
+                if let Some(point) = self.screen.metres_at(position.0, position.1) {
+                    let others = self.other_paths();
+                    self.session.path_hover(point, &others);
+                }
             }
-        } else if !camera_input::followed(&mut self.screen, kind, previous, position) {
-            return;
+            Some(gesture::Kind::Draw) => {
+                if let Some(point) = self.screen.metres_at(position.0, position.1) {
+                    let others = self.other_paths();
+                    self.session.path_drag_to(point, &others);
+                }
+            }
+            Some(gesture::Kind::Stroke) => {
+                if let Some(point) = self.screen.metres_at(position.0, position.1) {
+                    self.session.drag_to(point);
+                }
+            }
+            Some(kind) => {
+                if !camera_input::followed(&mut self.screen, kind, previous, position) {
+                    return;
+                }
+            }
         }
         self.after_change();
+    }
+
+    /// The paths near a point, from the pieces the window holds: what an end of a way being drawn
+    /// snaps to (`path_snap.rs`). Owns what it needs, so the session can be handed it while it is
+    /// changed.
+    fn other_paths(&self) -> impl Fn((f64, f64)) -> Vec<Stretch> + use<> {
+        let pieces = self.pieces.as_ref().map(|(_, pieces)| Arc::clone(pieces));
+        move |point| {
+            pieces.as_ref().map_or_else(Vec::new, |pieces| {
+                path_snap::near(pieces, point, path_snap::SNAP_METRES)
+            })
+        }
     }
 
     fn button(&mut self, state: ElementState, button: MouseButton) {
@@ -639,7 +675,14 @@ impl App {
                     shift: self.modifiers.shift_key(),
                     alt: self.modifiers.alt_key(),
                 };
-                let gesture = camera_input::pressed(&mut self.screen, button, keys, self.pointer);
+                let drawing = self.session.choice().draws_paths();
+                let gesture =
+                    camera_input::pressed(&mut self.screen, button, keys, self.pointer, drawing);
+                if gesture.kind() == gesture::Kind::ClickOrDraw {
+                    if let Some(point) = self.screen.metres_at(x, y) {
+                        self.session.path_press(point);
+                    }
+                }
                 if matches!(gesture.kind(), gesture::Kind::Pick | gesture::Kind::Stroke) {
                     let Some(point) = self.screen.metres_at(x, y) else {
                         return;
@@ -671,11 +714,25 @@ impl App {
         self.gesture = None;
         match camera_input::released(&mut self.screen, gesture) {
             gesture::Release::Click => {
-                if let Some(point) = self.screen.metres_at(self.pointer.0, self.pointer.1) {
+                let point = self.screen.metres_at(self.pointer.0, self.pointer.1);
+                if let Some(point) = point {
                     self.last_click = Some(point);
+                }
+                if self.session.choice().draws_paths() {
+                    let others = self.other_paths();
+                    match point {
+                        Some(point) => self.session.path_click(point, &others),
+                        // let go over the sky: the press ends with nothing done
+                        None => self.session.path_release(&others),
+                    }
+                } else if let Some(point) = point {
                     self.session.press(point, false);
                     self.session.release();
                 }
+            }
+            gesture::Release::EndDraw => {
+                let others = self.other_paths();
+                self.session.path_release(&others);
             }
             gesture::Release::EndStroke => self.session.release(),
             gesture::Release::EndGrab | gesture::Release::Nothing => {}
@@ -763,6 +820,8 @@ impl App {
             }
             _ => None,
         };
+        self.screen
+            .set_path_preview(self.session.path_preview().cloned());
         self.screen.draws(
             &self.session.flat_hexes(),
             &self.session.spot_hexes(pointer),

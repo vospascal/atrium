@@ -4,21 +4,36 @@
 
 use std::sync::Arc;
 
-use atrium_tiles::{Layout, Place, TileMap};
+use atrium_tiles::{Layout, Place, TileMap, Way};
+use winit::dpi::PhysicalPosition;
+use winit::event::{ElementState, MouseButton};
+use winit::keyboard::ModifiersState;
 
 use super::App;
 use crate::camera::CameraView;
 use crate::control::survey::Survey;
 use crate::control::world::{
-    EditOutcome, PointerInfo, Shot, ShotRequest, StateChange, TimeState, WindState, World,
-    WorldState,
+    Drag, EditOutcome, PointerInfo, Shot, ShotRequest, StateChange, TimeState, WayErase, WindState,
+    World, WorldState,
 };
+use crate::gesture;
 use crate::offscreen;
 use crate::palette::Choice;
 use crate::requests::MapSource;
 use crate::scale_bar::{Bar, Step};
 use crate::screen::Region;
 use crate::tree_forms::Counted;
+
+impl App {
+    /// What an edit did, given the session's revision before it.
+    fn edit_outcome(&self, before: u64) -> EditOutcome {
+        EditOutcome {
+            revision: self.session.revision(),
+            changed: self.session.revision() != before,
+            note: self.session.note().map(str::to_owned),
+        }
+    }
+}
 
 impl World for App {
     fn kind(&self) -> &'static str {
@@ -203,26 +218,67 @@ impl World for App {
 
     fn paint(&mut self, place: Place, choice: Choice) -> Result<EditOutcome, String> {
         let before = self.session.revision();
-        let chosen = self.session.choice();
+        self.session.paint_once(place, choice);
+        Ok(self.edit_outcome(before))
+    }
+
+    fn choose(&mut self, choice: Choice) -> Result<(), String> {
         self.session.choose(choice);
-        self.session.press(place.centre(), false);
-        self.session.release();
-        self.session.choose(chosen);
-        Ok(EditOutcome {
-            revision: self.session.revision(),
-            changed: self.session.revision() != before,
-            note: self.session.note().map(str::to_owned),
-        })
+        self.after_change();
+        Ok(())
+    }
+
+    fn choice(&self) -> Choice {
+        self.session.choice()
+    }
+
+    fn drag(&mut self, drag: &Drag) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        let held = std::mem::replace(
+            &mut self.modifiers,
+            if drag.shift {
+                ModifiersState::SHIFT
+            } else {
+                ModifiersState::empty()
+            },
+        );
+        let button = drag.button.map(|button| match button {
+            gesture::Button::Left => MouseButton::Left,
+            gesture::Button::Middle => MouseButton::Middle,
+            gesture::Button::Right => MouseButton::Right,
+        });
+        for (index, (x, y)) in drag.pixels.iter().enumerate() {
+            self.pointer_moved(PhysicalPosition::new(*x, *y));
+            if let (0, Some(button)) = (index, button) {
+                self.button(ElementState::Pressed, button);
+            }
+        }
+        if let (true, Some(button)) = (drag.release, button) {
+            self.button(ElementState::Released, button);
+        }
+        self.modifiers = held;
+        Ok(self.edit_outcome(before))
     }
 
     fn undo(&mut self) -> Result<EditOutcome, String> {
         let before = self.session.revision();
         self.session.undo();
-        Ok(EditOutcome {
-            revision: self.session.revision(),
-            changed: self.session.revision() != before,
-            note: self.session.note().map(str::to_owned),
-        })
+        Ok(self.edit_outcome(before))
+    }
+
+    fn draw_way(&mut self, way: Way) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        self.session.draw_way(way)?;
+        Ok(self.edit_outcome(before))
+    }
+
+    fn erase_way(&mut self, erase: WayErase) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        match erase {
+            WayErase::Near { at, radius } => self.session.erase_ways_near(at, radius)?,
+            WayErase::Generated => self.session.erase_generated_path()?,
+        }
+        Ok(self.edit_outcome(before))
     }
 
     fn screenshot(&mut self, request: &ShotRequest) -> Result<Shot, String> {

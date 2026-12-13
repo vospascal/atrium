@@ -67,8 +67,9 @@ pub fn circle(
     triangles
 }
 
-/// A colour with its alpha multiplied in, as the see-through triangles are blended.
-fn premultiplied(colour: [u8; 3], alpha: u8) -> [u8; 4] {
+/// A colour with its alpha multiplied in, as the see-through triangles are blended (the path's
+/// preview, `path_preview.rs`, blends the same way).
+pub fn premultiplied(colour: [u8; 3], alpha: u8) -> [u8; 4] {
     let times = |channel: u8| (u16::from(channel) * u16::from(alpha) / 255) as u8;
     [times(colour[0]), times(colour[1]), times(colour[2]), alpha]
 }

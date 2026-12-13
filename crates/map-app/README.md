@@ -12,6 +12,7 @@ atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--file <p
 atrium-map --picture <out.png> [--size <w>x<h>] [--scale <f>] [--view <east>,<north>,<metres across>]
            [--tilt <degrees>] [--turn <degrees>] [--pointer <east>,<north>]
            [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
+           [--no-generated-path] [--way <kind>=<east>,<north>:<east>,<north>[:...]]...
            [--unrefreshed | --patched] [--seams]
 ```
 
@@ -24,7 +25,9 @@ before the edit and draws it again after, as the window's thread does. `--seams`
 draws the frame twice, once from the chunks and once from the generator's whole drawing in one piece, and
 says how far they differ (the chunks' pixels, their gutters, the frame, and at a close view the detail),
 overall and within 2 px of a border. It draws no trees and takes the crowns out of the whole drawing (see
-"Trees that stand"). `--view` is the point looked at and the metres of ground across the
+"Trees that stand"). `--way footpath=12.3,-30.5:18.2,-34.0` draws a path after the paints (kinds `footpath`, 1.4 m,
+and `track`, 3 m; any number, in order) and `--no-generated-path` erases the path the generator makes first: the
+same as the `way` and `erase_way` tools ("Drawn paths"). `--view` is the point looked at and the metres of ground across the
 map area at that point; the window starts tilted 50 degrees, north up, with the whole map in view.
 
 ### Controls
@@ -1768,10 +1771,11 @@ heath, a marsh and a bog can follow as rows.
   with gaps between, as the pond sketch has, where the drawing has its dots, and none at a bridge or the
   path. No new form or shader: a clump is the marsh's row on those samples. A clump is a little square, the
   row being the nearest sample's. It costs nothing measured (a ditch and a canal 2 ms a frame either way).
-- **The walking path is bare** (`Pieces::path`, Pascal 2026-12-13: the grass covered it): nothing grows on a
-  sample within `plants::PATH_BARE_HALF_WIDTH` of the path's line, half the drawn 1.4 m and the drawing's
-  0.35 m edge, so the drawing's dry earth shows where it draws the path (`plants::on_the_path`, pure). The
-  grass's edge along it is the samples' metre steps, as a clump of reed is a little square.
+- **Every path is bare** (`Pieces::paths`, Pascal 2026-12-13: the grass covered it): nothing grows on a sample
+  within half a path's width and its drawn edge (`plants::PATH_EDGE_WIDTH`, the generator's 0.35 m outline) of
+  its line, by that path's own width (1.4 m for the generated path and a footpath, 3 m for a track), so the
+  drawing's dry earth shows where it draws the path (`plants::on_the_path`, pure). The grass's edge along it is
+  the samples' metre steps, as a clump of reed is a little square. Trees and reeds keep off by the layout.
 - **A flower's head** is one of four colours, of flowers a Dutch meadow has: the yellow of a buttercup, the
   white of a daisy, the pink of red clover, the lilac of the cuckoo flower (the colours by eye).
 - **Seen and set three ways**: `G` in the window and in the bench, `--no-plants` with `--picture`,
@@ -2025,7 +2029,7 @@ crate would need").
 
 ### The tools, and one implementation each
 
-`view`, `screenshot`, `probe`, `pointer`, `world`, `map`, `paint`, `undo`, `bench` (`commands/`). A tool is
+`view`, `screenshot`, `probe`, `pointer`, `world`, `map`, `paint`, `undo`, `way`, `erase_way`, `bench` (`commands/`). A tool is
 written once against `World` (`world.rs`), which the window (`app/world.rs`) and the headless world
 (`headless.rs`, the same offscreen renderer `--picture` uses) implement; the channel carries the tool's name and
 its arguments and the window runs the tool on its own thread, so the bridged and the headless answer are one
@@ -2034,6 +2038,52 @@ that did the same thing (`W`, the wind keys) call the same change as the `world`
 the window writes a picture and a text line (camera, wind, time) under the write root and prints the
 `--picture ... --view ... --tilt ... --turn ... --time ... --wind ...` command that redraws it
 (`snapshot.rs`; a test reads the command back with the real parser).
+
+### Drawn paths
+
+The generator makes one walking path. A person can add their own, **ways**, and erase the generated one (the plan is
+`docs/drawn-paths-plan.md`). A way is part of the map (`atrium_tiles::Way`,
+`TileMap::with_way`), so it is undone, saved (`--file`, Cmd+S: `way footpath 12.3,-30.5 18.2,-34.0` after the rows) and
+carried by the pieces with its width. Three ways to the one implementation (`Session::draw_way`, `erase_ways_near`,
+`erase_generated_path`, each a step of the undo history): the tools `way {"kind": "footpath"|"track", "points": [[east,
+north], ...]}` and `erase_way {"at": [east, north], "radius": metres}` or `erase_way {"generated": true}` (control channel
+and MCP; `map` answers the ways and whether the generated path is there), and `--way kind=E,N:E,N` and
+`--no-generated-path` with `--picture`. A way over a lake, a pond or the sea, or off the map, is refused and the error says
+where. It is bridged over a ditch, a canal or a stream and gated through a fence or a hedge, kept bare of grass and
+free of trees and reeds by its own width.
+
+**The tool in the window.** The palette's first group has three more rows, `footpath`, `track` and `erase path`. With
+`footpath` or `track` chosen a left drag over the map draws a way instead of turning the camera (middle and right drag,
+the wheel and the keys still move it; every other choice is as before). The drag's ground points are walked every half metre
+and each is averaged with the line round it over a bell curve 3 m wide (`atrium_tiles::smoothed_line`, 3 m by eye; the generated path is smoothed by the same rule), so a
+hand's shake goes and a field path's bend of tens of metres stays; the ends stay where they were put, the line being
+continued past each by its reflection. Cutting corners (Chaikin), tried first, kept every wobble longer than its 2 m
+points (Pascal 2026-12-13: "some smoothing"). Releasing commits it as one
+`Session::draw_way` step, and a drag shorter than 2 m commits nothing. A click without a drag sets a start and the next
+click commits a straight way from it (Escape, or choosing another row, forgets the start; the preview follows the
+pointer while a start is set). The end of a new way within 3 m of an end of another path snaps to it, else to its line
+(`path_snap.rs`; the generated path counts, the stretches come from the pieces the window holds). While drawing, a
+ribbon of the way's width lies on the ground, earth coloured and half see-through, red where `TileMap::with_way` would
+refuse (over a lake, a pond, the sea or off the map); the refusal is the window title and the release or the click then
+commits nothing and keeps the start (`path_preview.rs`; the colours and the opacity are `path_preview_*` in
+`frame.look`, by eye). `erase path`: a left drag erases the ways within 2 m of the pointer, the whole drag one step of
+the undo history; a click within half the width and 1 m of the generated path erases it (undo brings it back). The
+decisions are pure (`path_tool.rs`, tested without a window); `Session` holds the state.
+
+Two more tools of the control channel and MCP make this reachable without a hand: `choose {"choice": "footpath"}` picks
+a palette row (as a click on it; `paint` still takes tile rows only and refuses a path tool) and `drag {"button"?,
+"pixels": [[x, y], ...], "shift"?, "release"?}` presses at the first pixel, moves through the rest and releases (unless
+`"release": false`), through the window's own pointer handlers, so it is the real gesture rule that runs. A headless world
+has no pointer and refuses `drag` (use `way` and `erase_way`). The answer says whether the map changed, the revision, the
+note, the choice, the number of ways and whether the generated path is there. Seen driven in the window: a footpath
+dragged across a canal gets its bridge, a click-click track, a red preview over the lake, a footpath snapped onto the
+generated path, an erase drag that cuts a way in two (one undo restores it), and a click that erases the generated path
+(one undo restores it).
+
+Known edges: a way drawn a moment ago is not a snap target until the window's refresh has brought its pieces (about a
+second); which stretch is the generated path is not in the pieces, so a click counts as on it when the nearest stretch
+is not within 5 cm of a drawn way; a drag erases drawn ways only, never the generated path; there is no control command
+for Escape.
 
 ### Decisions that look wrong and are right
 

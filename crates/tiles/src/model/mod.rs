@@ -11,7 +11,7 @@
 //!   kind of ground, all over the same vertices;
 //! - `water`: one flat sheet that reaches past every shore, with the flow of
 //!   the water at each of its vertices (`crate::flow`);
-//! - `ribbon` (with `resample` and `bridge`): the path, following the ground
+//! - `ribbon` (with `resample` and `bridge`): each path, following the ground
 //!   and holding its level across water;
 //! - `trees` (with `solids`): placed copies of a crown and a trunk;
 //! - `materials` and `colour`: the plain colours of all of it.
@@ -82,16 +82,19 @@ impl Model {
             parts.push(part);
             vertex_sets.push(vertices);
         }
-        let path = ribbon::ribbon(
-            layout,
-            &lattice,
-            &vertex_sets[ground_set],
-            &mut materials,
-            vertex_sets.len(),
-        );
-        if let Some((part, vertices)) = path {
-            parts.push(part);
-            vertex_sets.push(vertices);
+        for path in &layout.paths {
+            let ribbon = ribbon::ribbon(
+                path,
+                layout,
+                &lattice,
+                &vertex_sets[ground_set],
+                &mut materials,
+                vertex_sets.len(),
+            );
+            if let Some((part, vertices)) = ribbon {
+                parts.push(part);
+                vertex_sets.push(vertices);
+            }
         }
 
         let mut shared = Vec::new();

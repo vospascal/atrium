@@ -101,7 +101,7 @@ fn trees_grow_only_where_the_kind_says_and_keep_clear() {
                 assert!(depth <= fringe, "seed {seed}: {tree:?} at {depth}");
             }
             // Keep-clear distances.
-            if let Some(path) = &layout.path {
+            if let Some(path) = layout.paths.first() {
                 assert!(
                     tree.point.distance_to_line(&path.line, false) > 2.5,
                     "seed {seed}: on the path"
@@ -250,7 +250,7 @@ fn every_bog_and_damp_pool_is_inside_its_kind_clear_of_the_path_and_the_trees() 
                 "seed {seed}: a {:?} pool outside its region",
                 pool.source
             );
-            if let Some(path) = &layout.path {
+            if let Some(path) = layout.paths.first() {
                 assert!(
                     pool.centre.distance_to_line(&path.line, false) >= 2.5 + pool.radius - 1e-9,
                     "seed {seed}: a pool on the path"
@@ -314,7 +314,7 @@ fn every_reed_clump_stands_by_water_and_clear_of_the_path_and_the_bridges() {
                 by_line || by_pond || by_shore,
                 "seed {seed}: {reed:?} is by no water"
             );
-            if let Some(path) = &layout.path {
+            if let Some(path) = layout.paths.first() {
                 assert!(
                     reed.distance_to_line(&path.line, false) >= 2.0,
                     "seed {seed}"

@@ -30,7 +30,7 @@ fn encode(model: &Model) -> Vec<u8> {
 impl Layout {
     /// The layout as a 3D model, the bytes of a glTF binary (`.glb`) file:
     /// the ground over every hex as one welded triangle lattice with a part for
-    /// each kind, one flat sheet of water, the path as a ribbon on the ground
+    /// each kind, one flat sheet of water, each path as a ribbon on the ground
     /// and the trees as placed copies of a crown and a trunk, each with its
     /// kind, class and size in its `extras`. Metres, y up, the water at 0. The
     /// same map and seed give the same bytes.

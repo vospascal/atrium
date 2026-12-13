@@ -205,7 +205,7 @@ fn on_twelve_start_maps_the_sea_has_a_ridge_every_map_has_a_path_and_no_pool_lie
     assert_eq!(maps.len(), 12);
     for started in maps {
         let (layout, seed) = (&started.layout, started.seed);
-        assert!(layout.path.is_some(), "seed {seed}: no path");
+        assert!(!layout.paths.is_empty(), "seed {seed}: no path");
         let lines = inland_lines(layout, TileKind::Sea, TileKind::Sand, 15.0, 10.0, 60.0);
         // Samples that have sand: sand 25 m from the shore.
         let with_sand: Vec<&Inland> = lines
@@ -245,7 +245,7 @@ fn on_twelve_start_maps_the_sea_has_a_ridge_every_map_has_a_path_and_no_pool_lie
 fn the_path_of_a_start_map_never_goes_down_into_the_sea_over_the_foredune() {
     let mut walked = 0;
     for laid in started_layouts() {
-        let Some(path) = &laid.layout.path else {
+        let Some(path) = laid.layout.paths.first() else {
             continue;
         };
         for point in &path.line {

@@ -226,6 +226,12 @@ impl Role {
         }
     }
 
+    /// Whether a hex of this role is water that nothing crosses on foot: open water or a pond.
+    /// A water line is crossed on a bridge.
+    pub(crate) fn is_still_water(self) -> bool {
+        matches!(self, Role::OpenWater(_) | Role::Pool(_))
+    }
+
     /// Whether a hex of this role has a ground of its own: land or open water.
     pub(crate) fn is_ground(self) -> bool {
         match self {
