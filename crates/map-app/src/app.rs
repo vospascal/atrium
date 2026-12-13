@@ -385,6 +385,10 @@ impl ApplicationHandler<Event> for App {
                             );
                         }
                     }
+                    // `0`: the whole map in view again, as the button over the zoom's does
+                    if !command && !event.repeat && character == "0" {
+                        self.screen.zoom_stepped(crate::scale_bar::Step::Whole);
+                    }
                     // `Q`: the next quality, low after high
                     if !command && !event.repeat && character.eq_ignore_ascii_case("q") {
                         if let Ok(quality) = keys::step_quality(self) {

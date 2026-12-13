@@ -72,7 +72,8 @@ pub fn description(tool: Tool) -> &'static str {
         Tool::View => "Get the camera, or set it (any of east, north, metres, tilt, turn; what is left out stays). \
             east and north are the ground point looked at, in metres; metres is the ground across the map area there; \
             tilt is 0 (straight down) to 70; turn is 0 looking north, 90 east. zoom is `in` or `out`: one step, as the + \
-            and the - in the window's bottom right corner make it (half or twice the ground across). The answer has the \
+            and the - in the window's bottom right corner make it (half or twice the ground across), or `whole`: the whole \
+            map in view again from the tilt and turn the camera has, as the button over them does. The answer has the \
             scale the screen shows: the round number of metres its line stands for and the line's length in logical \
             pixels; and `drawn`: of the trees standing on the map, how many a frame of this view draws in each form \
             (full, middle, simple), with a trunk and a shadow, and the triangles of it, and from what size in metres a \
@@ -130,7 +131,7 @@ pub fn schema(tool: Tool) -> Value {
     match tool {
         Tool::View => {
             let mut camera = camera_schema();
-            camera["properties"]["zoom"] = json!({"type": "string", "enum": ["in", "out"], "description": "one step nearer or further, as the scale's + and - make it"});
+            camera["properties"]["zoom"] = json!({"type": "string", "enum": ["in", "out", "whole"], "description": "one step nearer or further, as the scale's + and - make it, or the whole map in view again, as the button over them does"});
             camera
         }
         Tool::Screenshot => {

@@ -93,7 +93,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
         .as_deref()
         .map(|name| {
             Step::from_name(name).ok_or_else(|| {
-                ToolError::InvalidParams(format!("zoom is `in` or `out`, not `{name}`"))
+                ToolError::InvalidParams(format!("zoom is `in`, `out` or `whole`, not `{name}`"))
             })
         })
         .transpose()?;

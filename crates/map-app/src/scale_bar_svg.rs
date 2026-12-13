@@ -8,7 +8,7 @@ use std::fmt::Write;
 use crate::image::Image;
 use crate::rasterise;
 use crate::renderer::Renderer;
-use crate::scale_bar::{self, BUTTON, HEIGHT, PADDING, PANEL_HEIGHT, PANEL_TOP, WIDTH};
+use crate::scale_bar::{self, BUTTON, HEIGHT, PADDING, PANEL_HEIGHT, PANEL_TOP, WIDTH, ZOOM_TOP};
 use crate::scene::Slot;
 use crate::screen::Screen;
 
@@ -25,23 +25,52 @@ pub fn write(label: &str) -> String {
     );
     let left = scale_bar::buttons_left();
     let middle = left + BUTTON / 2.0;
-    // the buttons: one box, a line between the two
+    // the button of the whole map: a box of its own, a ring with a dot and four ticks
     let _ = writeln!(
         svg,
         "<rect x=\"{}\" y=\"0.5\" width=\"{}\" height=\"{}\" rx=\"6\" fill=\"{PAPER}\" stroke=\"{OUTLINE}\"/>",
         left + 0.5,
         BUTTON - 1.0,
+        BUTTON - 1.0
+    );
+    let centre = BUTTON / 2.0;
+    let _ = writeln!(
+        svg,
+        "<circle cx=\"{middle}\" cy=\"{centre}\" r=\"6\" fill=\"none\" stroke=\"{TEXT}\" stroke-width=\"1.8\"/><circle cx=\"{middle}\" cy=\"{centre}\" r=\"2\" fill=\"{TEXT}\"/>"
+    );
+    for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
+        let _ = writeln!(
+            svg,
+            "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{TEXT}\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>",
+            middle + dx * 7.5,
+            centre + dy * 7.5,
+            middle + dx * 10.0,
+            centre + dy * 10.0
+        );
+    }
+    // the zoom's buttons: one box, a line between the two
+    let _ = writeln!(
+        svg,
+        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"6\" fill=\"{PAPER}\" stroke=\"{OUTLINE}\"/>",
+        left + 0.5,
+        ZOOM_TOP + 0.5,
+        BUTTON - 1.0,
         2.0 * BUTTON - 1.0
     );
     let _ = writeln!(
         svg,
-        "<line x1=\"{}\" y1=\"{BUTTON}\" x2=\"{}\" y2=\"{BUTTON}\" stroke=\"{OUTLINE}\"/>",
+        "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{OUTLINE}\"/>",
         left + 6.0,
-        WIDTH - 6.0
+        ZOOM_TOP + BUTTON,
+        WIDTH - 6.0,
+        ZOOM_TOP + BUTTON
     );
     // a plus and a minus as strokes, so that no font decides how they sit in their boxes
     let arm = 6.0;
-    for (centre, upright) in [(BUTTON / 2.0, true), (BUTTON * 1.5, false)] {
+    for (centre, upright) in [
+        (ZOOM_TOP + BUTTON / 2.0, true),
+        (ZOOM_TOP + BUTTON * 1.5, false),
+    ] {
         let _ = writeln!(
             svg,
             "<line x1=\"{}\" y1=\"{centre}\" x2=\"{}\" y2=\"{centre}\" stroke=\"{TEXT}\" stroke-width=\"2\" stroke-linecap=\"round\"/>",
@@ -102,10 +131,10 @@ mod tests {
     }
 
     #[test]
-    fn the_plus_has_two_strokes_and_the_minus_one() {
+    fn the_whole_map_has_four_ticks_the_plus_two_strokes_and_the_minus_one() {
         let svg = write("5 m");
-        // the divider, the plus's two and the minus's one
-        assert_eq!(svg.matches("<line ").count(), 4);
-        assert_eq!(svg.matches("stroke-linecap").count(), 3);
+        // the whole map's four ticks, the divider, the plus's two and the minus's one
+        assert_eq!(svg.matches("<line ").count(), 8);
+        assert_eq!(svg.matches("stroke-linecap").count(), 7);
     }
 }

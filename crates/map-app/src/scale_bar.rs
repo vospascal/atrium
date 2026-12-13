@@ -1,5 +1,6 @@
 //! The scale in the bottom right corner of the map: a line with the metres of ground it stands for,
-//! and a + and a - above it that step the zoom. This file is the arithmetic the drawing
+//! and above it a stack of buttons, as a map app has: one that shows the whole map again, then the +
+//! and the - that step the zoom. This file is the arithmetic the drawing
 //! (`scale_bar_svg.rs`, `scene.rs`) and a click agree on; sizes are logical pixels.
 //!
 //! The line is as long as a round number of metres is on the screen (1, 2 or 5 times a power of
@@ -22,18 +23,21 @@ pub const PADDING: f64 = 8.0;
 /// The side of a button.
 pub const BUTTON: f64 = 30.0;
 
-/// Space between the buttons and the panel.
+/// Space between the button of the whole map, the zoom's two and the panel.
 const GAP: f64 = 8.0;
+
+/// Where the + is, from the picture's top: under the button of the whole map.
+pub const ZOOM_TOP: f64 = BUTTON + GAP;
 
 /// How tall the panel with the number and the line is.
 pub const PANEL_HEIGHT: f64 = 34.0;
 
-/// The picture of the control: the two buttons at its top right, the panel across its bottom.
+/// The picture of the control: the buttons in a stack at its top right, the panel across its bottom.
 pub const WIDTH: f64 = MOST_BAR + 2.0 * PADDING;
-pub const HEIGHT: f64 = 2.0 * BUTTON + GAP + PANEL_HEIGHT;
+pub const HEIGHT: f64 = PANEL_TOP + PANEL_HEIGHT;
 
 /// Where the panel begins, from the picture's top.
-pub const PANEL_TOP: f64 = 2.0 * BUTTON + GAP;
+pub const PANEL_TOP: f64 = ZOOM_TOP + 2.0 * BUTTON + GAP;
 
 /// Where the line is, from the picture's top, and how thick it and its end marks are.
 const LINE_TOP: f64 = PANEL_TOP + PANEL_HEIGHT - PADDING - LINE;
@@ -99,14 +103,18 @@ impl Bar {
 pub enum Step {
     In,
     Out,
+    /// The whole map in view again, from the tilt and the turn the camera has: the way back after
+    /// a walk across it.
+    Whole,
 }
 
 impl Step {
-    /// What the pixels to the metre are multiplied by.
-    pub fn factor(self) -> f64 {
+    /// What the pixels to the metre are multiplied by, for a step nearer or further.
+    pub fn factor(self) -> Option<f64> {
         match self {
-            Step::In => ZOOM_PER_STEP,
-            Step::Out => 1.0 / ZOOM_PER_STEP,
+            Step::In => Some(ZOOM_PER_STEP),
+            Step::Out => Some(1.0 / ZOOM_PER_STEP),
+            Step::Whole => None,
         }
     }
 
@@ -115,6 +123,7 @@ impl Step {
         match name {
             "in" => Some(Step::In),
             "out" => Some(Step::Out),
+            "whole" => Some(Step::Whole),
             _ => None,
         }
     }
@@ -133,14 +142,17 @@ pub fn buttons_left() -> f64 {
     WIDTH - BUTTON
 }
 
-/// What a click on a point of the picture does: the + is over the -, at the picture's top right.
+/// What a click on a point of the picture does: the button of the whole map is at the picture's top
+/// right, and under it the + over the -.
 pub fn step_at(x: f64, y: f64) -> Option<Step> {
     if !(buttons_left()..WIDTH).contains(&x) {
         return None;
     }
     if (0.0..BUTTON).contains(&y) {
+        Some(Step::Whole)
+    } else if (ZOOM_TOP..ZOOM_TOP + BUTTON).contains(&y) {
         Some(Step::In)
-    } else if (BUTTON..2.0 * BUTTON).contains(&y) {
+    } else if (ZOOM_TOP + BUTTON..ZOOM_TOP + 2.0 * BUTTON).contains(&y) {
         Some(Step::Out)
     } else {
         None
@@ -234,12 +246,19 @@ mod tests {
     #[test]
     fn a_click_on_the_plus_comes_nearer_and_on_the_minus_goes_further_and_elsewhere_does_nothing() {
         let middle = buttons_left() + BUTTON / 2.0;
-        assert_eq!(step_at(middle, 5.0), Some(Step::In));
-        assert_eq!(step_at(middle, BUTTON + 5.0), Some(Step::Out));
+        assert_eq!(step_at(middle, 5.0), Some(Step::Whole));
+        assert_eq!(step_at(middle, BUTTON + GAP / 2.0), None, "the gap");
+        assert_eq!(step_at(middle, ZOOM_TOP + 5.0), Some(Step::In));
+        assert_eq!(step_at(middle, ZOOM_TOP + BUTTON + 5.0), Some(Step::Out));
         assert_eq!(step_at(middle, PANEL_TOP + 5.0), None);
         assert_eq!(step_at(10.0, 5.0), None);
-        assert_eq!(Step::In.factor() * Step::Out.factor(), 1.0);
+        assert_eq!(
+            Step::In.factor().unwrap() * Step::Out.factor().unwrap(),
+            1.0
+        );
+        assert_eq!(Step::Whole.factor(), None);
         assert_eq!(Step::from_name("in"), Some(Step::In));
+        assert_eq!(Step::from_name("whole"), Some(Step::Whole));
         assert_eq!(Step::from_name("closer"), None);
     }
 

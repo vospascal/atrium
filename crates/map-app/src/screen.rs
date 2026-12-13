@@ -544,9 +544,23 @@ impl Screen {
         })
     }
 
-    /// A step of the zoom, as a button of the scale makes it: about the point looked at.
+    /// A step of the zoom, as a button of the scale makes it: nearer or further about the point
+    /// looked at, or the whole map in view from the tilt and the turn the camera has.
     pub fn zoom_stepped(&mut self, step: Step) {
-        self.zoomed(step.factor());
+        match step.factor() {
+            Some(factor) => self.zoomed(factor),
+            None => {
+                let area = self.map_area();
+                if let (Some(camera), Some(extent)) = (self.camera, self.shown.extent()) {
+                    self.camera = Some(Camera::fitted(
+                        extent,
+                        area,
+                        camera.tilt_degrees(),
+                        camera.turn_degrees(),
+                    ));
+                }
+            }
+        }
     }
 
     /// The ground at a point of the window, in metres east and north, which
@@ -941,11 +955,16 @@ pub(crate) mod tests {
         arrive(&mut screen, 1);
         // logical 720 by 450: the picture's corner, and its buttons at its top right
         let (left, top) = scale_bar::corner(720.0, 450.0);
-        let plus = (
+        let whole = (
             (left + scale_bar::buttons_left() + 15.0) * 2.0,
             (top + 15.0) * 2.0,
         );
+        let plus = (whole.0, (top + scale_bar::ZOOM_TOP + 15.0) * 2.0);
         let minus = (plus.0, plus.1 + scale_bar::BUTTON * 2.0);
+        assert_eq!(
+            screen.region_at(whole.0, whole.1),
+            Region::Zoom(Step::Whole)
+        );
         assert_eq!(screen.region_at(plus.0, plus.1), Region::Zoom(Step::In));
         assert_eq!(screen.region_at(minus.0, minus.1), Region::Zoom(Step::Out));
         // the panel with the number is the map's: a stroke may begin on it
@@ -965,6 +984,14 @@ pub(crate) mod tests {
         screen.zoom_stepped(Step::Out);
         let back = screen.scale_bar().expect("a camera");
         assert!((back.pixels - before.pixels).abs() < 1e-6 && back.metres == before.metres);
+        // nearer and turned, the button of the whole map fits it again, from the same tilt and turn
+        let fitted = screen.camera.expect("a camera");
+        screen.zoom_stepped(Step::In);
+        screen.zoom_stepped(Step::In);
+        screen.zoom_stepped(Step::Whole);
+        let whole = screen.camera.expect("a camera");
+        assert!((whole.pixels_per_metre() - fitted.pixels_per_metre()).abs() < 1e-9);
+        assert_eq!(whole.tilt_degrees(), fitted.tilt_degrees());
     }
 
     #[test]
@@ -975,7 +1002,13 @@ pub(crate) mod tests {
         let (label, scale_factor) = screen.scale_wanted().expect("the first picture");
         assert_eq!(scale_factor, 2.0);
         assert_eq!(screen.scale_drawing().expect("shown").picture, None);
-        screen.scale_drawn(label.clone(), scale_factor, 272, 204);
+        let size = |logical: f64| (logical * scale_factor) as u32;
+        screen.scale_drawn(
+            label.clone(),
+            scale_factor,
+            size(scale_bar::WIDTH),
+            size(scale_bar::HEIGHT),
+        );
         assert_eq!(screen.scale_wanted(), None);
         let drawing = screen.scale_drawing().expect("shown");
         let picture = drawing.picture.expect("drawn");

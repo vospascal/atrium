@@ -49,12 +49,15 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   longer than 120 logical pixels, so it reads 100 m with the 30x26 map whole in a 1440 wide window and 5 m
   with 60 m across. It is the scale **at the point looked at, across the screen**: a tilted view has no one
   scale, and the ground nearer than that point is larger than the line says. The same thing as a tool:
-  `view` takes `zoom: "in" | "out"` and its answer has `scale` (`says`, `metres`, `pixels`). The buttons
+  Over the + and the - is a button of its own that shows the whole map again (the map app's stack, Pascal
+  2026-12-13): the page fitted from the tilt and the turn the camera has, the way back after a walk across it;
+  the `0` key does the same, as it does in the bench.
+  `view` takes `zoom: "in" | "out" | "whole"` and its answer has `scale` (`says`, `metres`, `pixels`). The buttons
   and the panel with the number are one picture, drawn again only when the number changes (a millisecond,
   on the window's thread); the line is three rectangles of the frame. Both are drawn **over the finished
   frame** (`Draw::Over`), after the depth of field and the occlusion: drawn with the rest, a close view
   blurred the buttons, since the passes take everything in the map area for ground. The panel with the
-  number is the map's for a press (a stroke may begin on it); only the two buttons take a click. The bench
+  number is the map's for a press (a stroke may begin on it); only the three buttons take a click. The bench
   has no scale, as it has no palette. The `+` and `-` **keys** are still the wind's.
 - The left button also uses the tool. **A press that moves no more than 4 logical pixels is a click and
   applies the tool once, where the pointer is when the button comes up; past 4 it is a turn and applies

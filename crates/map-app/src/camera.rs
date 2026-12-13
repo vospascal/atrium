@@ -251,12 +251,10 @@ impl Camera {
         self.relief
     }
 
-    #[cfg(test)]
     pub fn tilt_degrees(&self) -> f64 {
         self.tilt.to_degrees()
     }
 
-    #[cfg(test)]
     pub fn turn_degrees(&self) -> f64 {
         self.turn.to_degrees()
     }

@@ -109,6 +109,7 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   H             the light of the sun an hour later (from noon); shift-H the drawing's own light
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high
+  0             the whole map in view again, from the tilt and turn the camera has (the button over the + and -)
   P             a snapshot: a picture of the window, its camera, wind and time, written under the write
                 root, and the command that draws it again printed
   Cmd+Z, Cmd+Shift+Z, Cmd+S  undo, redo, save (with --file)";
