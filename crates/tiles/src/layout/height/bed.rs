@@ -135,19 +135,27 @@ fn profile(bed: Bed, from_shore: f64) -> f64 {
 
 /// How deep the water is at `point`, in metres, where the ground is open water with the bed `bed`.
 fn depth_of(surface: &Surface, point: Point, ground: TileKind, bed: Bed) -> f64 {
+    // the sea's bed along a sandy beach has its bar and trough, and the muis through the bar
+    let with_beach = |depth: f64, from_shore: f64| match &surface.beach {
+        Some(beach) if bed.sea => beach.depth(point, depth, from_shore),
+        _ => depth,
+    };
     let Some(mouth) = &surface.chains.mouth else {
         let from_shore = surface.distance_to_shore_of(point, ground, bed.reach());
-        return profile(bed, from_shore);
+        return with_beach(profile(bed, from_shore), from_shore);
     };
     // The shores of land, whichever kind of water they are the shores of.
     let from_land = mouth.land_shores.nearest(point, mouth.reach, |_| true);
     let share = mouth.share_of_partner(point, bed.sea);
     let own = profile(bed, from_land);
-    let mixed = if share == 0.0 {
-        own
-    } else {
-        (1.0 - share) * own + share * profile(mouth.partner(bed), from_land)
-    };
+    let mixed = with_beach(
+        if share == 0.0 {
+            own
+        } else {
+            (1.0 - share) * own + share * profile(mouth.partner(bed), from_land)
+        },
+        from_land,
+    );
     // the river's bed as the water shaped it, up the river as far as the tide reaches and on a few
     // metres across the border
     let shaped = mouth

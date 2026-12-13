@@ -163,7 +163,7 @@ struct GpuCover {
 struct GpuWater {
     field: wgpu::TextureView,
     _field_texture: wgpu::Texture,
-    /// How much of the tide's fall reaches each texel of the field.
+    /// How much of the tide's fall reaches each texel of the field, and how far it falls at most.
     tide: wgpu::TextureView,
     _tide_texture: wgpu::Texture,
     base: GpuCover,
@@ -1410,8 +1410,8 @@ impl Renderer {
         );
         let (tide_texture, tide) = self.field_texture(
             "water tide",
-            wgpu::TextureFormat::R16Float,
-            2,
+            wgpu::TextureFormat::Rg16Float,
+            4,
             field.tide_bytes(),
         );
         let base = self.cover(&view, &tide, cover);
@@ -1532,8 +1532,8 @@ impl Renderer {
     /// The memory the chunks' water takes of the GPU's, in bytes: the chunks' own pictures and
     /// fields, and the sharper pictures of the detail.
     pub fn water_bytes(&self) -> (u64, u64) {
-        // the field's four half floats and the tide's one, a texel
-        let field = (WaterField::ACROSS * WaterField::ACROSS * (8 + 2)) as u64;
+        // the field's four half floats and the tide's two, a texel
+        let field = (WaterField::ACROSS * WaterField::ACROSS * (8 + 4)) as u64;
         (
             self.waters
                 .values()

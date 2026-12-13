@@ -37,7 +37,7 @@ use super::scour::{Grid, CELL, SCOURING_SPEED, TIDE_PERIOD_SECONDS};
 use super::Surface;
 
 /// The side of a cell the carved bed is kept in, in metres, read between cells.
-const CARVE_CELL: f64 = 2.0;
+const CARVE_CELL: f64 = 1.0;
 
 /// How much water the sea's own bed keeps at low tide where the water has reached the sea, in metres.
 /// By eye.
@@ -85,9 +85,46 @@ pub(super) struct Carved {
     rows: usize,
     /// How deep the bed is at least at each corner of a cell, below high water, in metres.
     depths: Vec<f32>,
-    /// Each stretch of channel carved: from, to, its floor below high water and half the width of
-    /// its floor, in metres. What the heights' prints note.
-    pub(super) stretches: Vec<(Point, Point, f64, f64)>,
+    /// How far below high water the water stands at low tide in the channel at each corner, in
+    /// metres: its floor less the depth of its own water, which runs down it however low the tide;
+    /// the tide's range where no channel is.
+    stands: Vec<f32>,
+    /// Each stretch of channel carved. What the heights' prints note.
+    pub(super) stretches: Vec<Stretch>,
+}
+
+/// A stretch of channel carved over the sand, from one cell to the next down the way its water goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Stretch {
+    pub(super) from: Point,
+    pub(super) to: Point,
+    /// How deep its floor is below high water at `from` and at `to`, in metres: it slopes from one to
+    /// the other, so that a channel down a sloping beach is no stair of level floors.
+    pub(super) floor: [f64; 2],
+    /// Half the width of its floor, in metres.
+    pub(super) half: f64,
+    /// How deep its own water stands on its floor, in metres, however low the tide.
+    pub(super) deep: f64,
+}
+
+impl Stretch {
+    /// How deep its floor is below high water across from `point`, and how far `point` is from
+    /// its line, in metres.
+    fn floor_at(&self, point: Point) -> (f64, f64) {
+        let along = self.to - self.from;
+        let length_squared = along.x * along.x + along.y * along.y;
+        let share = if length_squared > 0.0 {
+            (((point.x - self.from.x) * along.x + (point.y - self.from.y) * along.y)
+                / length_squared)
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (
+            self.floor[0] + (self.floor[1] - self.floor[0]) * share,
+            point.distance_to_segment(self.from, self.to),
+        )
+    }
 }
 
 impl Carved {
@@ -102,8 +139,30 @@ impl Carved {
         if column + 1 >= self.columns || row + 1 >= self.rows {
             return 0.0;
         }
-        let (across, up) = (x - column as f64, y - row as f64);
-        let at = |column: usize, row: usize| f64::from(self.depths[row * self.columns + column]);
+        self.read(&self.depths, column, row, x - column as f64, y - row as f64)
+    }
+
+    /// How far below high water the water stands at low tide at `point`, in metres, where a channel
+    /// carved over the sand holds its own water there: its floor less the depth of the water that
+    /// runs down it. `None` where no channel holds water.
+    pub(super) fn stand_at(&self, point: Point) -> Option<f64> {
+        let x = (point.x - self.origin.x) / CARVE_CELL;
+        let y = (point.y - self.origin.y) / CARVE_CELL;
+        if x < 0.0 || y < 0.0 {
+            return None;
+        }
+        let (column, row) = (x.floor() as usize, y.floor() as usize);
+        if column + 1 >= self.columns || row + 1 >= self.rows {
+            return None;
+        }
+        let stand = self.read(&self.stands, column, row, x - column as f64, y - row as f64);
+        (stand < TIDE_RANGE_METRES - 1e-3).then_some(stand)
+    }
+
+    /// `values` read between the four corners of the cell at `column` and `row`, `across` and `up`
+    /// of the way along it.
+    fn read(&self, values: &[f32], column: usize, row: usize, across: f64, up: f64) -> f64 {
+        let at = |column: usize, row: usize| f64::from(values[row * self.columns + column]);
         let low = at(column, row) * (1.0 - across) + at(column + 1, row) * across;
         let high = at(column, row + 1) * (1.0 - across) + at(column + 1, row + 1) * across;
         low * (1.0 - up) + high * up
@@ -311,11 +370,8 @@ pub(super) fn carved(
             to_the_sea[index] = to_the_sea[down] + centre(index).distance(centre(down));
         }
     }
-    let mut stretches = Vec::new();
-    for index in order.iter().copied().filter(|index| carries(*index)) {
-        let Some(down) = receiver[index] else {
-            continue;
-        };
+    // each carrying cell's floor below high water and how deep its water is
+    let floor_of = |index: usize| {
         let section = in_steps(flow[index]) / SCOURING_SPEED;
         let deep = (section / WIDE_FOR_DEEP).sqrt();
         // its floor rises to the sea's own bed where it comes out, as a channel shoals onto the sand
@@ -328,12 +384,27 @@ pub(super) fn carved(
             .min(below_the_sand)
             .min(shoaling)
             .min(DEEPEST);
-        let to = if carries(down) {
-            smoothed(down)
-        } else {
-            centre(down)
+        (floor, deep)
+    };
+    let mut stretches = Vec::new();
+    for index in order.iter().copied().filter(|index| carries(*index)) {
+        let Some(down) = receiver[index] else {
+            continue;
         };
-        stretches.push((smoothed(index), to, floor, 0.5 * WIDE_FOR_DEEP * deep));
+        let (floor, deep) = floor_of(index);
+        // it slopes to the floor of the cell below, or ends level where the channel ends
+        let (to, floor_down) = if carries(down) {
+            (smoothed(down), floor_of(down).0)
+        } else {
+            (centre(down), floor)
+        };
+        stretches.push(Stretch {
+            from: smoothed(index),
+            to,
+            floor: [floor, floor_down],
+            half: 0.5 * WIDE_FOR_DEEP * deep,
+            deep,
+        });
     }
 
     // each stretch carved: a flat floor across its width, sides at the steepest sand stands
@@ -341,8 +412,10 @@ pub(super) fn carved(
     let carve_columns = (columns as f64 * CELL / CARVE_CELL) as usize + 1;
     let carve_rows = (rows as f64 * CELL / CARVE_CELL) as usize + 1;
     let mut depths = vec![0.0_f32; carve_columns * carve_rows];
-    for (from, to, floor, half) in &stretches {
-        let reach = half + floor / STEEPEST_SIDE;
+    let mut stands = vec![TIDE_RANGE_METRES as f32; carve_columns * carve_rows];
+    for stretch in &stretches {
+        let (from, to, half) = (stretch.from, stretch.to, stretch.half);
+        let reach = half + stretch.floor[0].max(stretch.floor[1]) / STEEPEST_SIDE;
         let column_range = |a: f64, b: f64| {
             let least = ((a.min(b) - reach - low.x) / CARVE_CELL).floor().max(0.0) as usize;
             let most = ((a.max(b) + reach - low.x) / CARVE_CELL).ceil() as usize;
@@ -359,10 +432,15 @@ pub(super) fn carved(
                     low.x + column as f64 * CARVE_CELL,
                     low.y + row as f64 * CARVE_CELL,
                 );
-                let off = point.distance_to_segment(*from, *to);
+                let (floor, off) = stretch.floor_at(point);
                 let depth = (floor - STEEPEST_SIDE * (off - half).max(0.0)) as f32;
-                let kept = &mut depths[row * carve_columns + column];
-                *kept = kept.max(depth);
+                let index = row * carve_columns + column;
+                depths[index] = depths[index].max(depth);
+                // the water that runs down it stands this deep on its floor, however low the tide
+                let stand = (floor - stretch.deep).max(0.0) as f32;
+                if depth > stand {
+                    stands[index] = stands[index].min(stand);
+                }
             }
         }
     }
@@ -371,6 +449,7 @@ pub(super) fn carved(
         columns: carve_columns,
         rows: carve_rows,
         depths,
+        stands,
         stretches,
     })
 }

@@ -64,6 +64,9 @@ fn sea_samples(spacing: f64) -> Vec<(u64, Point, f64, f64)> {
                     // nor where the water shaped the bed through a mouth (`height/scour.rs`,
                     // `height/drainage.rs`, their tests)
                     && !layout.surface.in_a_channel(point)
+                    // nor where a sandy beach has its bar, its trough and its muis
+                    // (`height/beach.rs` and its tests)
+                    && !layout.surface.on_a_beach_bar(point)
                 {
                     let depth = -layout.surface.height(point).unwrap_or(0.0);
                     found.push((started.seed, point, land_distance(layout, point), depth));
@@ -92,7 +95,9 @@ fn the_seas_depth_at_10_50_100_and_150_m_from_the_shore_is_the_profile_and_it_is
             .iter()
             .filter(|(_, _, shore, _)| (shore - distance).abs() < 0.5)
             .collect();
-        assert!(near.len() > 100, "{distance} m: {} samples", near.len());
+        // (at 50 m only the sea off a shore that is not sand is left, 77 samples: off a beach that is
+        // where its bar is)
+        assert!(near.len() > 60, "{distance} m: {} samples", near.len());
         for (seed, point, _, depth) in near {
             assert!(
                 (depth - wanted).abs() < slack,

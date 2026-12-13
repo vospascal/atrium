@@ -246,15 +246,20 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // (`height/drainage.rs`, `height/bed.rs`; it was 0xac10_4c80_39bd_50f4): the depth tint and the
     // contours round them. And once more when the water shaped the river's bed in rounds, scouring
     // where it runs at low water and filling to flats where it stands (`height/scour.rs`; it was
-    // 0x193a_7288_8790_fb7f): the depth tint and the contours.
+    // 0x193a_7288_8790_fb7f): the depth tint and the contours. And once more when a channel's floor
+    // was made to slope from one cell to the next, kept in cells of a metre (it was
+    // 0x6424_2d5f_03ad_4373): the depth tint and the contours round the creek's groove. And once more
+    // when a sandy beach got its bar, its trough and its muis (`height/beach.rs`; it was
+    // 0x365a_b75d_8e97_2f15): the depth tint and the contours along the beach.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0x6424_2d5f_03ad_4373);
+    assert_eq!(hash_of_texts(&pieces), 0x7cf6_2dfb_bbbf_96bc);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;
     // 4_295_914 before the water carved its channels through the river's mouth, 4_318_280 before it
-    // shaped the river's bed in rounds.)
-    assert_eq!(whole.len(), 4_308_193);
+    // shaped the river's bed in rounds, 4_308_193 before a channel's floor sloped, 4_308_646 before
+    // the beach had its bar, whose contours and depth tint are the 59_984 more.)
+    assert_eq!(whole.len(), 4_368_630);
 }
 
 #[test]
@@ -458,8 +463,9 @@ fn a_stream_that_runs_into_a_lake_is_the_lake_where_it_runs_under_it() {
 }
 
 #[test]
-fn the_water_does_not_flow_in_a_pond_or_the_sea_and_flows_along_a_line_and_in_a_lake_as_the_flow_does(
+fn the_water_does_not_flow_in_a_pond_flows_in_the_sea_only_by_a_beach_and_along_a_line_and_in_a_lake_as_the_flow_does(
 ) {
+    let mut sea_runs = 0;
     for layout in [laid_out(MAP, 3), start()] {
         let pieces = layout.pieces();
         let mut flowing = BTreeSet::new();
@@ -467,8 +473,16 @@ fn the_water_does_not_flow_in_a_pond_or_the_sea_and_flows_along_a_line_and_in_a_
             let (_, flow, kind) = held(water, column, row);
             let point = point_of(piece, column, row);
             match kind {
-                None | Some(WaterKind::Sea | WaterKind::Pond) => {
+                None | Some(WaterKind::Pond) => {
                     assert_eq!(flow, (0.0, 0.0), "{kind:?} at {point:?}");
+                }
+                Some(WaterKind::Sea) => {
+                    // the sea runs only along a beach's trough to its muis and out through them
+                    // (`height/beach.rs`), and there no faster than a rip
+                    let [east, north] = layout.surface.sea_flow(point);
+                    assert_eq!(flow, (east as f32, north as f32), "{point:?}");
+                    assert!(east.hypot(north) < 0.71, "{point:?}");
+                    sea_runs += usize::from(flow != (0.0, 0.0));
                 }
                 Some(WaterKind::Lake) => {
                     // A lake has the flow of its field, whatever that is, where it carries water.
@@ -486,12 +500,14 @@ fn the_water_does_not_flow_in_a_pond_or_the_sea_and_flows_along_a_line_and_in_a_
         }
         assert!(flowing.len() >= 3, "{flowing:?}");
     }
+    assert!(sea_runs > 1000, "{sea_runs} samples of the sea run");
 }
 
 #[test]
 fn a_lake_that_carries_a_river_has_flow_on_its_samples_and_is_still_a_lake() {
     // The broad river of the start map runs from the east rim to the sea: its samples are lake
-    // samples that move, the sea's samples stay still, and the river's flow is the lake's field.
+    // samples that move, the sea's samples stay still but along the beach's trough, its muis and their
+    // plumes (`height/beach.rs`), and the river's flow is the lake's field.
     let layout = start();
     let pieces = layout.pieces();
     let (mut moving, mut standing, mut sea_still, mut sea) = (0, 0, 0, 0);
@@ -509,7 +525,10 @@ fn a_lake_that_carries_a_river_has_flow_on_its_samples_and_is_still_a_lake() {
             Some(WaterKind::Lake) => standing += 1,
             Some(WaterKind::Sea) => {
                 sea += 1;
-                sea_still += usize::from((east, north) == (0.0, 0.0));
+                let point = point_of(piece, column, row);
+                sea_still += usize::from(
+                    (east, north) == (0.0, 0.0) || layout.surface.sea_flow(point) != [0.0, 0.0],
+                );
             }
             _ => {}
         }
@@ -790,4 +809,44 @@ fn the_over_drawing_of_a_piece_with_a_bridge_over_a_ditch_holds_the_bridge() {
         }
     }
     assert!(checked > 0, "no bridge over a ditch in ten seeds");
+}
+
+#[test]
+fn the_water_a_groove_a_trough_and_a_mui_keep_when_the_tide_is_out_is_the_seas_and_shallow() {
+    // At low water the tide's range is gone from the sea, but some of its water stays: the marsh
+    // creek's own water runs down the groove it carved over the sand, and the river's down its channel
+    // (`height/drainage.rs`); a sandy beach's trough keeps a pool up to the sill of its muis, and a mui
+    // a stream out through the bar (`height/beach.rs`). There the water falls less than the range.
+    // Everywhere else it falls the whole range.
+    let pieces = start().pieces();
+    let range = crate::TIDE_RANGE_METRES as f32;
+    let (mut holding, mut most) = (0, 0.0_f32);
+    for (_, column, row, water) in samples_of(&pieces) {
+        let Some(water) = water else { continue };
+        let fall = water.fall_at_most(column, row);
+        let (depth, _, kind) = held(Some(water), column, row);
+        if fall >= range {
+            continue;
+        }
+        assert_eq!(
+            kind,
+            Some(WaterKind::Sea),
+            "only the sea's sand keeps water"
+        );
+        // above low water, where the bed is under the level it is kept at
+        if depth < range && depth > fall {
+            holding += 1;
+            most = most.max(depth - fall);
+        }
+    }
+    // measured: 8541 samples (513 before the beach had its trough and muis), at most 0.84 m deep:
+    // the river's channel where it shoals onto the sand
+    assert!(
+        holding > 6000,
+        "{holding} samples above low water hold water"
+    );
+    assert!(
+        most < 1.0,
+        "the water kept is as deep as a channel carries: {most} m at the most"
+    );
 }

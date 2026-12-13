@@ -88,6 +88,7 @@ impl Prints {
             arrivals,
             hills,
             bars,
+            beach,
             seed,
             prints: _,
         } = surface;
@@ -152,11 +153,12 @@ impl Prints {
                 }
             }
             // and carves its channels over the sea's sand: each stretch is noted over all it reaches
-            for (from, to, floor, half) in carved.iter().flat_map(|carved| &carved.stretches) {
-                let reach = half + floor / STEEPEST_SIDE;
+            for stretch in carved.iter().flat_map(|carved| &carved.stretches) {
+                let (from, to) = (stretch.from, stretch.to);
+                let reach = stretch.half + stretch.floor[0].max(stretch.floor[1]) / STEEPEST_SIDE;
                 let low = Point::new(from.x.min(to.x) - reach, from.y.min(to.y) - reach);
                 let high = Point::new(from.x.max(to.x) + reach, from.y.max(to.y) + reach);
-                noted.note(low, high, CHANNEL, text(&(from, to, floor, half)));
+                noted.note(low, high, CHANNEL, text(stretch));
             }
             text(&(lake, sea, reach))
         });
@@ -179,6 +181,17 @@ impl Prints {
         for bar in bars {
             let (low, high) = bar.bounds();
             noted.note(low, high, BAR, text(bar));
+        }
+        // a beach's bar is read from the sea's shores and the mouths near it, and its muis are placed
+        // along a whole shore, so each is noted over all it reaches
+        if let Some(beach) = beach {
+            let (shores, mouths, muis, reach) = beach.parts();
+            noted.index(BEACH_SHORE, shores, &chain_makes);
+            noted.index(BEACH_MOUTH, mouths, &chain_makes);
+            for mui in muis {
+                let around = Point::new(reach, reach);
+                noted.note(*mui - around, *mui + around, MUI, text(mui));
+            }
         }
         for row in 0..noted.rows {
             for column in 0..noted.columns {
@@ -266,6 +279,9 @@ const BAR: u64 = 11;
 const MIDDLE: u64 = 12;
 const CHANNEL: u64 = 13;
 const SCOUR: u64 = 14;
+const BEACH_SHORE: u64 = 15;
+const BEACH_MOUTH: u64 = 16;
+const MUI: u64 = 17;
 
 /// The numbers of the cells as they are being made.
 struct Noted {

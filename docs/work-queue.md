@@ -343,8 +343,12 @@ detail and there not always everywhere", "if you see much of them you get artifa
 sand".
 
 Next, his asks, in this order unless he says otherwise:
-1. Water left behind as the tide goes out, draining slowly: a mui (trough between bars on the beach), a
-   geul (channel), a zwin (inlet through the dunes). Needs the generator to shape the bed first.
+1. Water left behind as the tide goes out, draining slowly: a mui (Pascal, 2026-12-13: a deeper channel through
+   the surf, across the beach, through which the water runs back to the sea; water sometimes stays in it at low
+   tide, but it is known for its dangerous current), a geul (channel), a zwin (inlet through the dunes). The river's
+   mouth has its channels and pools, and since 2026-12-13 a sandy beach its bar, trough and muis (tiles README, "A
+   sandy beach has a bar, a trough and muis"; committed), with the rip's current (marks only). Still to do:
+   the white water where the waves break against the rip, a zwin.
 2. One clock for the sun and the tide, with a panel (slider, play, speed), command first: built
    2026-12-13, see the README, "The day's clock".
 3. The river stopped at a wall of sand at low tide (Pascal's screenshot of the start map's mouth): built
@@ -352,9 +356,11 @@ Next, his asks, in this order unless he says otherwise:
    river's flow at low water scours its channel and the sand settles to flats, and its water and the tide's
    ebb carve channels over the sea's sand as big as what they carry (tiles README, "A river keeps a channel
    through its mouth to the sea"). On seed 1 one channel round the north of the big bank, the rest dry flats,
-   two muis that keep water (his word: they make sense). 246 ms a layout that changes the water.
+   two pools that keep water (his word: they make sense; both these and muis across the beach are valid, see item 1). 246 ms a layout that changes the water.
    Committed and pushed, 0753126. A soft sea edge followed (map-app README, "The sea's edge fades into the sand"): built
-   2026-12-13, not committed. Still to do: a stream's groove over the sand is dry at low water.
+   2026-12-13, committed and pushed (149ee84). Then a stream's groove over the sand keeps its water at low tide, its
+   floor sloping instead of in level steps (tiles README, "A channel's water stays in it"): built 2026-12-13,
+   committed.
 
 ## Parked
 

@@ -1797,8 +1797,10 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
       depth to the two thirds; `lakes/solve.rs`) a deeper cell draws more flow, which is what makes a channel grow.
     - *Digging is gated by the flow per metre, not by speed.* A film runs fast and carries nothing; gated by speed every
       film dug down to the low-water line.
-    - *A hollow that the water does not run through keeps its water at low tide.* That is a mui (Pascal), not a fault;
-      two are left on the start map, by the shore south-east of the big bank and beside the marsh creek's groove.
+    - *A hollow that the water does not run through keeps its water at low tide.* Water the tide leaves behind, not a
+      fault (Pascal: it makes sense, and both kinds of mui are valid: this one, and the deeper channel through the surf,
+      across the beach, through which the water runs back to the sea, known for its dangerous current). Two are left on
+      the start map, by the shore south-east of the big bank and beside the marsh creek's groove.
     - *A channel over the sea's sand is no deeper below the sand than its water is deep.* The marsh creek's channel was
       cut down past low water, a straight trench 20 m wide across the surf that bent the waves' rows (the surf phase
       test found it); now it is a groove.
@@ -1810,12 +1812,59 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
       The flow is conserved, so the low-water solve's crossing is the river's discharge; using the high-water solve for
       it meant solving the map's flow before the sea's channels were carved, and the flow and the bed disagreed by 20 %
       across the bars.
+    - *A channel's water stays in it when the tide goes out* (Pascal, 2026-12-13: "make the stream's groove hold water
+      at low tide"). Each stretch of channel keeps how deep its own water stands on its floor, `deep`, the depth it was
+      sized by, and `Water::fall_at_most` tells the app how far below high water the water falls at most there: its
+      floor less that depth, and the tide's whole range everywhere else. Only the sea's samples get it: the river's lake
+      has its own level. On the start map 513 samples above low water hold water at low tide, from under a millimetre at
+      a groove's edge to 0.84 m in the river's channel where it shoals onto the sand.
+    - *A channel's floor slopes from one cell to the next; it is no row of level floors.* Each stretch had one floor
+      below high water, so a groove down a beach of 1 in 50 was a stair of 4 m treads 8 cm high, and its sides, cut at
+      1 in 5 into the rising sand, swelled at the top of each tread: once water stood in it, its edge was a row of beads.
+      The carved bed is kept in cells of a metre, not two, as the 2 m cells left a zigzag on a groove 3 m wide (20 ms the
+      carving, 1.6 ms more).
   - *What it cost.* About 246 ms a layout (seven solves of the lakes, about 24 ms each, and the carving), on every layout
     that changes the water; a drawn way does not run it. Tests that held the beds to their profiles leave the shaped bed
     out by name (`Surface::in_a_channel`, `Surface::scoured`), with the slopes they allow and the measured worst written
     in. The drawing of the start map changed (the depth tint and contours), with its new fingerprint and this reason.
   - *Known gaps.* The rounds are five of half the way, by eye. The shaped bed is on 4 m cells, coarse for a channel 17 m
-    across. A stream's groove over the sand is dry at low water, its water not shown running in it.
+    across. The water a groove keeps at low tide is level with its floor less its depth, not solved: it does not know
+    where the groove ends in a pool, and is not drawn running faster as the groove steepens.
+- **A sandy beach has a bar, a trough and muis (2026-12-13).** Pascal, with a photograph: "the ones that can be across
+  the beach … that's what were missing still": a mui is a deeper channel through the surf, across the beach, through
+  which the water runs back to the sea, and the trough behind the bar keeps water like a pool at low tide.
+  - *The rule* (`height/beach.rs`). On the sea's bed off a shore of sand, between high and low water, a bar along the
+    shore with its trough landward: one wave of `sin(2 pi x) sin(pi x)` from a fifth of the way to low water to just
+    short of it, scaled so the crest stands 0.75 m above the trough's bottom, the slip-face bars' 0.5 to 0.75 m
+    (Masselink, Kroon and Davidson-Arnott 2006: an intertidal bar is rarely more than a metre). The crest dries at low
+    water. Every 130 to 250 m along a shore of sand, each gap drawn from the seed and the shore's first point, a mui cuts
+    the bar: 20 m across, with sides of 8 m, its floor the depth of its water (0.15 m) below a level that is the sill's
+    (0.9 m below high water) as far as the crest and falls from there to low water (Dutch Argus studies: intertidal
+    rips 131 and 243 m apart on average, irregular). At low tide the trough keeps its water up to the sill
+    (`Water::fall_at_most`), a pool of up to about 0.25 m, and the mui a stream out through the bar; the channels the
+    water carves over the sand (`drainage.rs`) run along the trough to the mui, as a runnel does. No bar within 100 m
+    of a river's mouth, which has its own flats, and none where the nearest shore is not sand.
+  - *The current* (`Beach::flow`, the sea's flow in `Water::flow`; Pascal's photographs with arrows: the trough runs to
+    the mui from both sides and out through it). Along the trough to the nearest mui at up to 0.4 m/s (the feeder
+    currents; by eye, the reviews give no figure), faster nearer it; through the mui seaward at 0.7 m/s (rips run 0.5
+    to 1 m/s on average, Dalrymple, MacMahan, Reniers and Nelko 2011); past low water a plume that widens to two and a
+    half times the mui and slows, gone at 1.8 times the way to low water (by eye). The seaward way is the way the
+    distance to the shore grows, found from four distances. The same at every tide. Everywhere else the sea is still.
+  - *Decisions that look wrong and are right.*
+    - *How far along the shore a point is from a mui is found from two distances*, to the mui's foot on the high-water
+      line and to the shore, as the hypotenuse and a side; no normal of the shore is kept. On a curved shore it is
+      a little off, and costs nothing.
+    - *The sill is 0.5 m above low water*, not 0.4: a pool of 0.15 m showed the sand through it (the sea's clarity,
+      map-app's `clarity.rs`) and read as wet sand, not water.
+    - *The mouth keeps 100 m clear*, not 200: at 200 the start map's beach, 550 m from the map's edge to the mouth, kept
+      one mui of three.
+  - *What it cost.* 22 ms a layout (317 to 340 ms on the start map), 10 of it in carving the runnels. Each mui is noted
+    in the heights' prints over all it reaches, as it is placed along a whole shore. The sea's profile tests leave the
+    bar out by name (`Surface::on_a_beach_bar`); the drawing's fingerprint changed with this reason.
+  - *Known gaps.* The bar's size and place are the same all along a beach, and its two faces alike (a real bar's
+    landward slip face is steeper). The muis are placed by spacing, not where the water would break through. The rip's
+    current is drawn as the river's marks are; the white water where the waves break against it (the photographs) is
+    not drawn, and its speed does not change with the tide (rips run fastest near low water).
 - **The sea's bed is a sandy coast's, not a ramp of 1 in 12.5 (2026-12-10).** The bed was 0.08 m of depth for each metre
   from the shore down to 2.5 m: that is 31 m from the shore, and all the rest of a sea 180 m across was a flat floor.
   The app's sea shader takes the wave from the wind and breaks it by depth, so on that bed a calm-day wave broke in the

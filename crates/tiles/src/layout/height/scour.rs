@@ -15,7 +15,7 @@
 //! `RUNNING`) it does not dig, and the sand settles to a flat a little above low water (`FLAT`), which
 //! dries when the tide is out. A deeper cell draws more of the flow the next round, so the channels
 //! that carry it grow and the rest fills. A hollow the water does not run through keeps its water
-//! when the tide is out, as a mui on a Dutch beach does.
+//! when the tide is out, as a pool the tide leaves behind.
 //!
 //! The change is smoothed over the cells round each once, and the row of the sea along the border is
 //! given the river's depth beside it, so that the bed has no step where cells meet or at the border;

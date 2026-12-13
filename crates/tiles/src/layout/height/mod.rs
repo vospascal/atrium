@@ -35,6 +35,7 @@
 //! runs on beyond it.
 
 mod arrivals;
+mod beach;
 mod bed;
 mod contours;
 mod drainage;
@@ -50,7 +51,7 @@ mod shore;
 mod swales;
 mod water;
 
-use crate::kinds::{rules, LineFamily, Role, Swales, TileKind};
+use crate::kinds::{rules, LineFamily, Role, Swales, TileKind, TIDE_RANGE_METRES};
 use crate::layout::bars::Bar;
 use crate::layout::chains::Chain;
 use crate::layout::index::{segments_of, Segment, SegmentIndex};
@@ -191,6 +192,8 @@ pub(crate) struct Surface {
     hills: Hills,
     /// The sandbanks of a mouth: sand above the water, which have their own height.
     bars: Vec<Bar>,
+    /// The bar along a sandy beach between high and low water, and the muis through it.
+    beach: Option<beach::Beach>,
     seed: u64,
     /// What all of the above is near each part of the map, as one number a cell.
     prints: Prints,
@@ -356,6 +359,14 @@ impl Surface {
             arrivals,
             hills,
             bars,
+            beach: beach::Beach::new(
+                bounds,
+                &chains
+                    .iter()
+                    .map(|chain| (chain.line.as_slice(), chain.closed, chain.grounds))
+                    .collect::<Vec<_>>(),
+                seed,
+            ),
             seed,
             prints: Prints::none(),
         };
@@ -447,6 +458,40 @@ impl Surface {
             Some(mouth) => mouth.tide_share(point, false),
             None => 0.0,
         }
+    }
+
+    /// How far below high water the water at `point` falls at most at low tide, in metres, where its
+    /// bed is `depth` deep: the tide's range, or less in a channel carved over the sea's sand that keeps
+    /// the water running down it (`drainage.rs`), where the channel is the bed.
+    pub(crate) fn fall_at_most(&self, point: Point, depth: f64) -> f64 {
+        let carved = self
+            .chains
+            .mouth
+            .as_ref()
+            .and_then(|mouth| mouth.carved.as_ref())
+            .filter(|carved| carved.depth_at(point) >= depth - 0.02)
+            .and_then(|carved| carved.stand_at(point));
+        // and a beach's trough keeps its water up to the sill of its muis, and a mui its stream
+        let beach = self.beach.as_ref().and_then(|beach| beach.stand_at(point));
+        [carved, beach]
+            .into_iter()
+            .flatten()
+            .fold(TIDE_RANGE_METRES, f64::min)
+    }
+
+    /// How fast the sea runs at `point`, east and north in metres a second: along a beach's trough to
+    /// its muis and out through them (`beach.rs`); still everywhere else.
+    pub(crate) fn sea_flow(&self, point: Point) -> [f64; 2] {
+        self.beach
+            .as_ref()
+            .and_then(|beach| beach.flow(point))
+            .unwrap_or([0.0, 0.0])
+    }
+
+    /// Whether a sandy beach's bar, trough or mui shapes the sea's bed at `point` (`beach.rs`).
+    #[cfg(test)]
+    pub(crate) fn on_a_beach_bar(&self, point: Point) -> bool {
+        self.beach.as_ref().is_some_and(|beach| beach.shapes(point))
     }
 
     /// How much deeper the water scoured the river's bed at `point` through its mouth, in metres

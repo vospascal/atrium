@@ -16,7 +16,7 @@
 
 use crate::flow;
 use crate::heights::{grid_of, Heights};
-use crate::kinds::{rules, Role, TileKind};
+use crate::kinds::{rules, Role, TileKind, TIDE_RANGE_METRES};
 use crate::layout::{Layout, Line, Origin, Pool};
 use crate::piece::Piece;
 use crate::point::Point;
@@ -62,6 +62,8 @@ pub struct Water {
     flows: Vec<[f32; 2]>,
     /// How much of the tide's fall reaches each sample, from 0 to 1.
     tides: Vec<f32>,
+    /// How far below high water the water falls at most at each sample, in metres.
+    falls: Vec<f32>,
 }
 
 impl Water {
@@ -112,6 +114,13 @@ impl Water {
         Self::index(column, row).map_or(0.0, |index| self.tides[index])
     }
 
+    /// How far below high water the water at a sample falls at most, in metres, however low the
+    /// tide: the tide's range (`TIDE_RANGE_METRES`), or less in a groove a stream runs down over the
+    /// sea's sand, which keeps the stream's water when the tide is out.
+    pub fn fall_at_most(&self, column: usize, row: usize) -> f32 {
+        Self::index(column, row).map_or(TIDE_RANGE_METRES as f32, |index| self.falls[index])
+    }
+
     /// Which water is at a sample, or `None` where there is none: on land,
     /// outside the map and beyond the last column or row.
     pub fn kind(&self, column: usize, row: usize) -> Option<WaterKind> {
@@ -139,6 +148,7 @@ impl Water {
             + std::mem::size_of_val(self.outside.as_slice())
             + std::mem::size_of_val(self.flows.as_slice())
             + std::mem::size_of_val(self.tides.as_slice())
+            + std::mem::size_of_val(self.falls.as_slice())
     }
 
     /// The water over `piece`, with `svg` as its drawing and `over_svg` as what is drawn over it,
@@ -155,6 +165,7 @@ impl Water {
             outside: vec![false; count],
             flows: vec![[0.0; 2]; count],
             tides: vec![0.0; count],
+            falls: vec![TIDE_RANGE_METRES as f32; count],
         };
         // Water is where the bed is under the surface, at 0. The samples outside the map are
         // not water; asking is_inside first keeps the means given to those just past the rim out.
@@ -194,6 +205,10 @@ impl Water {
                 }
                 _ => 0.0,
             };
+            // a groove over the sea's sand keeps a stream's water (the river's lake has its own level)
+            if kind == WaterKind::Sea {
+                water.falls[index] = layout.surface.fall_at_most(point, depth) as f32;
+            }
         }
         water
     }
@@ -219,7 +234,8 @@ impl Water {
         });
         self.tides
             .iter()
-            .fold(hash, |hash, tide| mix(hash, u64::from(tide.to_bits())))
+            .chain(&self.falls)
+            .fold(hash, |hash, value| mix(hash, u64::from(value.to_bits())))
     }
 }
 
@@ -267,9 +283,10 @@ impl<'a> Near<'a> {
             .ground(point)
             .map(|ground| rules(ground).role)
         {
-            // The sea has no flow; a lake has the one its field gives, nothing where it stands still.
+            // The sea runs only along a beach's trough and out through its muis; a lake has the flow
+            // its field gives, nothing where it stands still.
             return Some(if bed.sea {
-                (WaterKind::Sea, [0.0, 0.0])
+                (WaterKind::Sea, layout.surface.sea_flow(point))
             } else {
                 (WaterKind::Lake, layout.lakes.velocity(point))
             });

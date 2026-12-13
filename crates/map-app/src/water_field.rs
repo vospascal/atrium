@@ -6,7 +6,7 @@
 //!
 //! It is made without a GPU and tested without one; uploading it is the renderer's.
 
-use atrium_tiles::{Heights, Piece, Pieces, Water, WaterKind};
+use atrium_tiles::{Heights, Piece, Pieces, Water, WaterKind, TIDE_RANGE_METRES};
 
 use crate::geometry::MetreRect;
 
@@ -63,6 +63,8 @@ struct Sample {
     sea_share: f32,
     /// How much of the tide's fall reaches it.
     tide: f32,
+    /// How far below high water its water falls at most, in metres.
+    fall_at_most: f32,
     /// Whether the sample is past the rim of the map, where there is neither land nor water.
     off_the_map: bool,
 }
@@ -73,6 +75,7 @@ const DRY_SAMPLE: Sample = Sample {
     wet: false,
     sea_share: 0.0,
     tide: 0.0,
+    fall_at_most: TIDE_RANGE_METRES as f32,
     off_the_map: false,
 };
 
@@ -103,9 +106,10 @@ impl Body {
 pub struct WaterField {
     /// Row by row from the north side, `WaterField::ACROSS` a row, `CHANNELS` half floats each.
     texels: Vec<[u16; CHANNELS]>,
-    /// How much of the tide's fall reaches each texel, a half float each, in the same order: a
+    /// How much of the tide's fall reaches each texel and how far its water falls at most, two half
+    /// floats each, in the same order: a
     /// texture of its own, the four channels of `texels` being full.
-    tides: Vec<u16>,
+    tides: Vec<[u16; 2]>,
     wet: Option<MetreRect>,
 }
 
@@ -118,6 +122,9 @@ pub struct GridWater {
     pub flow: [f32; 2],
     /// How much of the tide's fall reaches it, from 0 to 1 (`atrium_tiles::Water::tide`).
     pub tide: f32,
+    /// How far below high water it falls at most, in metres, however low the tide: less than the
+    /// tide's range in a groove that keeps a stream's water (`atrium_tiles::Water::fall_at_most`).
+    pub fall_at_most: f32,
 }
 
 /// Where the water of a field comes from: a sample for each whole metre of the world, indexed by
@@ -187,6 +194,7 @@ impl WaterGrid for GeneratorWater<'_> {
             depth: water.depth(own_column, own_row),
             flow: [east, north],
             tide: water.tide(own_column, own_row),
+            fall_at_most: water.fall_at_most(own_column, own_row),
         })
     }
 
@@ -263,6 +271,7 @@ impl WaterField {
                     wet: true,
                     sea_share: *share,
                     tide: water.tide,
+                    fall_at_most: water.fall_at_most,
                     off_the_map: false,
                 },
                 None => Sample {
@@ -286,7 +295,7 @@ impl WaterField {
         for row in 0..Self::ACROSS {
             for column in 0..Self::ACROSS {
                 let sample = filled_padded[(row + first) * side + column + first];
-                tides.push(half_bits(sample.tide));
+                tides.push([half_bits(sample.tide), half_bits(sample.fall_at_most)]);
                 texels.push([
                     half_bits(sample.depth),
                     half_bits(sample.flow[0]),
@@ -307,7 +316,8 @@ impl WaterField {
         bytemuck::cast_slice(&self.texels)
     }
 
-    /// The tide's share of each texel as bytes, for a texture of one channel of the same size.
+    /// The tide's share of each texel and how far its water falls at most as bytes, for a texture
+    /// of two channels of the same size.
     pub fn tide_bytes(&self) -> &[u8] {
         bytemuck::cast_slice(&self.tides)
     }
@@ -457,6 +467,7 @@ fn filled(samples: &[Sample], across: usize, radius: usize) -> Vec<Sample> {
                 wet: true,
                 sea_share: samples[other].sea_share,
                 tide: samples[other].tide,
+                fall_at_most: samples[other].fall_at_most,
                 off_the_map: false,
             };
         }
@@ -543,6 +554,7 @@ fn carried_past_the_rim(samples: &mut [Sample], across: usize, reach: usize) {
                 wet: true,
                 sea_share: samples[from].sea_share,
                 tide: samples[from].tide,
+                fall_at_most: samples[from].fall_at_most,
                 off_the_map: true,
             };
             source[index] = Some(from);
@@ -619,6 +631,7 @@ mod tests {
             wet: true,
             sea_share,
             tide: sea_share,
+            fall_at_most: TIDE_RANGE_METRES as f32,
             off_the_map: false,
         }
     }
@@ -941,7 +954,9 @@ mod tests {
                     // a step on the face (not the last metres, not the knee) or on the outer slope (not the floor)
                     if let Some(before) = previous {
                         let step = (before - depth).abs();
-                        if before > 0.2 && before < 1.4 && depth > 0.2 && depth < 1.4 {
+                        // the face landward of a beach's trough, which begins 0.28 m deep, and its bar
+                        // beyond (`atrium_tiles`'s `height/beach.rs`)
+                        if before > 0.05 && before < 0.27 && depth > 0.05 && depth < 0.27 {
                             face_slopes.push(step);
                         }
                         if before > 1.6 && before < 2.4 && depth > 1.6 && depth < 2.4 {

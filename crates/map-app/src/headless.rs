@@ -909,12 +909,16 @@ mod tests {
             }
             const MOST_CYCLES_A_PIXEL: f64 = 0.2;
             // a seam is a line of them (a chunk's edge across a window is hundreds of pixels). What is measured on the start
-            // map is 78 pixels of 0.2 to 0.33 round the mouth of the creek (165 to 185 east, 315 to 325 south), where the
+            // map is 100 pixels of 0.2 to 0.33 round the mouth of the creek (165 to 185 east, 315 to 325 south), where the
             // groove its water runs down the beach in and the pool at its foot (`atrium_tiles`'s `height/drainage.rs`) have
             // rims whose depth the rows follow: no seam, and left to be seen with the phase view (it was 24 in a patch
-            // 11 m by 3 m when the creek's cut was the only one)
-            const MOST_PIXELS_OVER: usize = 90;
-            const NO_STEP_OVER: f64 = 0.35;
+            // 11 m by 3 m when the creek's cut was the only one, and 78 before the groove's floor sloped and was kept
+            // in cells of a metre, which made its rims smooth and sharper). Since a sandy beach has its bar
+            // (`atrium_tiles`'s `height/beach.rs`) the worst step is 0.40, in the trough behind the bar, where the
+            // rows that re-form after breaking on the bar are squeezed into a strip a few pixels wide: a barred
+            // beach does that, it is no seam; it was 0.33
+            const MOST_PIXELS_OVER: usize = 110;
+            const NO_STEP_OVER: f64 = 0.45;
             let mut world = world();
             let mut walked = 0usize;
             let mut jumps = 0usize;

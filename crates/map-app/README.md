@@ -619,7 +619,7 @@ How it is made, in the order the data goes:
   walks every pixel pair of two 360 m windows of the start map's west coast in the `phase` view (0.4 m a pixel; the
   straight coast, and the creek's mouth with the headland) and counts a step of more than a fifth of a cycle (counted
   round the cycle, and leaving out the pixels on a crest's fall, which is resampled and a mix of its sides). On the start
-  map: no step over 0.35 and 78 pixels over 0.2, all round the creek's mouth, where the groove its water runs down the
+  map: no step over 0.35 and 100 pixels over 0.2, all round the creek's mouth, where the groove its water runs down the
   beach in and the pool at its foot (the generator's `height/drainage.rs`) have rims (24 in a patch 11 m by 3 m while the
   creek's cut was the only one); a seam is hundreds of pixels. It was **not** run against the old shader to see it fail (the old code
   is not built any more), so that it finds a seam of the old kind is argued, not shown. The tables: `waves::tests` (the
@@ -1974,6 +1974,13 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
   under it, 20 cm 55 %, half a metre 22 %, a metre 5 %. The wash and the foam thin out over the last
   `edge_depth` (4 cm, by eye, in `water.look`). At high water the shallows by a beach take the sand's tone
   the same way. Only the sea: a lake's bed is not sand.
+- **A stream's groove keeps its water at low tide** (Pascal, "make the stream's groove hold water at low tide"). The
+  generator says how far below high water each sample's water falls at most (`atrium_tiles::Water::fall_at_most`: the
+  tide's range, or less in a groove a stream carved over the sea's sand), carried in the tide texture's second channel
+  (`Rg16Float` now, two half floats a texel), and the shader takes the tide's fall down to no lower. That water is the
+  stream's, so the sea's swell, foam and wash are taken off it as its fall is held (`swell_share`, over the first 10 cm
+  held); it is still clear over the sand like the sea's edge. The same carries the pool a beach's trough keeps up to
+  the sill of its muis, and the stream out through a mui.
 - **Ripples are real sizes** (`sand.rs`): wave ripples 535 × D50 long (Wiberg and Harris 1994; D50 0.25
   mm gives 13.4 cm) and a sixth as high, symmetric, with their crests along the shore. Wind ripples on dry
   sand are 10 cm long with a ripple index of 18 (Sharp 1963) and their windward side two thirds of them,
@@ -2006,8 +2013,9 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
 
 - The sea surface at the shore is still drawn at high-water height; the creeks stop at the old waterline.
 - No spring or neap tides.
-- No water is left behind as the tide goes out: no troughs (mui), channels (geul) or inlets (zwin) that
-  drain slowly. The generator's beach has none to hold it.
+- A sandy beach has its bar, trough and muis (tiles README, "A sandy beach has a bar, a trough and muis"), the trough
+  and the muis keep their water at low tide, and the rip's current runs in the sea's flow, drawn as marks. The white
+  water where the waves break against the rip is not drawn. No inlets (zwin).
 - The drawing's shoreline stroke still lies at the high-water line across the uncovered bed.
 - The bench's live reload does not rebuild the ground pipeline, so a ripple change needs a restart.
 - The generator's beach is 1:10 over 12 m above high water and was not widened.

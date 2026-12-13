@@ -22,7 +22,8 @@
 @group(2) @binding(1) var water_data: texture_2d<f32>;
 @group(2) @binding(2) var water_cover_sampler: sampler;
 @group(2) @binding(3) var water_data_sampler: sampler;
-// how much of the tide's fall reaches each metre of the field, from 0 to 1
+// how much of the tide's fall reaches each metre of the field, from 0 to 1, and how far below high water
+// its water falls at most, in metres
 @group(2) @binding(4) var water_tide: texture_2d<f32>;
 
 // What the wind makes of the water, in the order `water_shader::world` writes it.
@@ -260,6 +261,12 @@ fn field_at(uv: vec2<f32>) -> vec4<f32> {
 // How much of the tide's fall reaches the water here, from 0 to 1.
 fn tide_at(uv: vec2<f32>) -> f32 {
     return textureSampleLevel(water_tide, water_data_sampler, uv, 0.0).x;
+}
+
+// How far below high water the water here falls at most, in metres: the tide's range, or less in a
+// groove a stream runs down over the sea's sand, which keeps the stream's water when the tide is out.
+fn fall_at_most(uv: vec2<f32>) -> f32 {
+    return textureSampleLevel(water_tide, water_data_sampler, uv, 0.0).y;
 }
 
 // How much of the water here is the sea, from 0 to 1.
@@ -524,8 +531,12 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         max(tide_at(uv_data), max(tide_at(uv_data + vec2<f32>(texel, 0.0)), tide_at(uv_data - vec2<f32>(texel, 0.0)))),
         max(tide_at(uv_data + vec2<f32>(0.0, texel)), tide_at(uv_data - vec2<f32>(0.0, texel))),
     );
-    let fall = view.water.z * tide_near;
+    let tide_fall = view.water.z * tide_near;
+    let fall = min(tide_fall, fall_at_most(uv_data));
     let raw_depth = field.x - fall;
+    // where a groove keeps a stream's water as the tide goes out, that water is the stream's, not the sea's:
+    // the sea's swell does not run up it over the dry sand
+    let swell_share = sea_share * (1.0 - smoothstep(0.0, 0.1, tide_fall - fall));
     let depth = max(raw_depth, look_depth_floor());
     let flow = field.yz;
     let toward = world.wind.yz;
@@ -559,10 +570,10 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     colour = colour * (1.0 - look_deep_darken() * smoothstep(look_deep_from(), SEA_FLOOR, depth));
 
     var foam = 0.0;
-    if (sea_share > 0.01) {
+    if (swell_share > 0.01) {
         let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, bed_steepness(uv_data), time, footprint);
-        colour = colour * (1.0 + sea_share * moving.x);
-        foam = sea_share * moving.y;
+        colour = colour * (1.0 + swell_share * moving.x);
+        foam = swell_share * moving.y;
     }
 
     // how much of a river it is: marks along the current, from none at a still water to all of them
@@ -607,7 +618,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     colour = mix(colour, wet_sand(0.0), sea_share * bed_seen);
     // the wash and the foam thin out over the last centimetres, where the water runs out on the sand
     let running_out = smoothstep(0.0, look_edge_depth(), raw_depth);
-    colour = mix(colour, look_swash_colour(), look_swash_mix() * sea_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
+    colour = mix(colour, look_swash_colour(), look_swash_mix() * swell_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
     colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(foam) * running_out);
     // the bed the tide has uncovered: wet sand, from the water's edge on (a centimetre of bed is enough
     // for the edge to be a line and not a step of the field's texels)

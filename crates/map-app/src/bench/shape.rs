@@ -200,6 +200,7 @@ impl Shape {
                     depth: depth as f32,
                     flow: [0.0; 2],
                     tide: 1.0,
+                    fall_at_most: atrium_tiles::TIDE_RANGE_METRES as f32,
                 })
             }
             Shape::Channel {
@@ -214,6 +215,7 @@ impl Shape {
                 flow: [speed as f32, 0.0],
                 // a faked river has no tide: the bench has no mouth of the generator's
                 tide: 0.0,
+                fall_at_most: atrium_tiles::TIDE_RANGE_METRES as f32,
             }),
             Shape::Pond {
                 radius,
@@ -229,6 +231,7 @@ impl Shape {
                     flow: [0.0; 2],
                     // a faked river has no tide: the bench has no mouth of the generator's
                     tide: 0.0,
+                    fall_at_most: atrium_tiles::TIDE_RANGE_METRES as f32,
                 })
             }
             Shape::Mouth {
@@ -248,6 +251,7 @@ impl Shape {
                         flow: [speed as f32, 0.0],
                         // a faked river has no tide: the bench has no mouth of the generator's
                         tide: 0.0,
+                        fall_at_most: atrium_tiles::TIDE_RANGE_METRES as f32,
                     })
                 } else {
                     // the sea: the beach, with the river's cut in it as deep as the river
@@ -260,6 +264,7 @@ impl Shape {
                             depth: beach.unwrap_or(0.0).max(cut.unwrap_or(0.0)) as f32,
                             flow: [0.0; 2],
                             tide: 1.0,
+                            fall_at_most: atrium_tiles::TIDE_RANGE_METRES as f32,
                         }),
                     }
                 }
