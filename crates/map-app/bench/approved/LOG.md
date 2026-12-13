@@ -119,3 +119,18 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-12 `willows-lane-close-tiles@0.png`: Pascal 2026-12-13, 'gras oke for now': the grass's mounds a smooth noise (no hexagon seams), leaning with the ground, drier patches
 - 2026-12-12 `reed-marsh-by-a-pond-tiles@0.png`: Pascal approved 2026-12-13: a marsh grows reed, green shoots and last year's taller buff stems with old plumes nodding, each its own shade, lit
 - 2026-12-12 `swatches-every-kind-of-land-tiles@0.png`: Pascal approved 2026-12-13: a marsh grows reed, green shoots and last year's taller buff stems with old plumes nodding, each its own shade, lit
+- 2026-12-13 `ao-trees-on-a-dike-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `canal-into-lake-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `canal-with-a-bridge-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `ditch-into-canal-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `ditch-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `dof-close-and-tilted-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `lake-meets-sea-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `meadow-hay-and-pasture-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `pond-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `sandbanks-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `stream-into-pond-tiles@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `lake-closed-tiles-0ms@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `lake-closed-tiles-12ms@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `lake-closed-tiles-4ms@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds
+- 2026-12-13 `river-mouth-headland-tiles-8ms@0.png`: Pascal 2026-12-13, 'looks good': reed grows along the water round the generator's clumps of reeds

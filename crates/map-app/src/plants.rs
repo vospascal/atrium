@@ -93,6 +93,33 @@ pub fn colours() -> impl Iterator<Item = [u8; 3]> {
     ROWS.iter().map(|(kind, ..)| kind.colour())
 }
 
+/// How far round each of the generator's clumps of reeds along the water (`Pieces::reeds`) reed
+/// grows, in metres: a patch of the marsh's reed, over what the ground grows. By eye: the
+/// drawing's dot is 1.4 m across, and a clump of reed stems spreads wider than a dot.
+pub const REED_CLUMP_RADIUS: f64 = 1.2;
+
+/// Which samples of a piece whose north-west corner is `corner` (metres east, metres north) are
+/// within `REED_CLUMP_RADIUS` of one of `clumps`: row by row from the north side, as a field's.
+pub fn round_the_reeds(clumps: &[(f64, f64)], corner: (f64, f64)) -> Vec<bool> {
+    let across = PlantField::ACROSS;
+    let mut reed = vec![false; across * across];
+    let (west, north) = corner;
+    for (east, at_north) in clumps {
+        let (column, row) = (east - west, north - at_north);
+        let first = |at: f64| (at - REED_CLUMP_RADIUS).ceil().max(0.0) as usize;
+        let last = |at: f64| ((at + REED_CLUMP_RADIUS).floor().max(-1.0) + 1.0) as usize;
+        for sample_row in first(row)..last(row).min(across) {
+            for sample_column in first(column)..last(column).min(across) {
+                let (along, down) = (sample_column as f64 - column, sample_row as f64 - row);
+                if along * along + down * down <= REED_CLUMP_RADIUS * REED_CLUMP_RADIUS {
+                    reed[sample_row * across + sample_column] = true;
+                }
+            }
+        }
+    }
+    reed
+}
+
 /// The form of each row, for the shader.
 pub fn forms() -> impl Iterator<Item = Form> {
     ROWS.iter().map(|(.., form)| *form)
@@ -291,6 +318,25 @@ mod tests {
         // a row's colour is its kind's in the drawing
         let hay = growth(TileKind::Hay).unwrap().row;
         assert_eq!(colours().nth(hay), Some(TileKind::Hay.colour()));
+    }
+
+    #[test]
+    fn reed_grows_round_a_clump_and_not_further_and_a_piece_holds_every_clump_that_reaches_it() {
+        const { assert!(REED_CLUMP_RADIUS < atrium_tiles::Pieces::REED_MARGIN) };
+        let across = PlantField::ACROSS;
+        let corner = (128.0, -256.0);
+        // a clump 10 m east and 20 m south of the corner, and one just west of the piece
+        let reed = round_the_reeds(&[(138.0, -276.0), (127.5, -300.0)], corner);
+        let at = |column: usize, row: usize| reed[row * across + column];
+        // within 1.2 m: the clump's sample and the four beside it, not the diagonals (1.41 m)
+        assert!(at(10, 20) && at(11, 20) && at(9, 20) && at(10, 19) && at(10, 21));
+        assert!(!at(11, 21) && !at(12, 20) && !at(10, 22));
+        // half a metre over the west side: the three nearest of the first column
+        assert!(at(0, 43) && at(0, 44) && at(0, 45) && !at(1, 44));
+        assert_eq!(reed.iter().filter(|reed| **reed).count(), 5 + 3);
+        assert!(round_the_reeds(&[(-50.0, 50.0)], corner)
+            .iter()
+            .all(|reed| !reed));
     }
 
     #[test]

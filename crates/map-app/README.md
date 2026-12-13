@@ -1568,6 +1568,12 @@ heath, a marsh and a bog can follow as rows.
   them made the bed's top look still (Pascal). From afar the drawing's buff marsh is what is left. The
   colours, the share and how far a plume nods are by eye; the heights are the usual ones of common reed.
   A marsh round a pond seen from beside it costs 5.5 ms a frame in the bench, the meadow 3.8.
+- **Reed grows along the water where the generator puts its clumps of reeds** (`Pieces::reeds`, 2026-12-13):
+  every sample within `plants::REED_CLUMP_RADIUS`, 1.2 m by eye, of a clump grows the marsh's reed over what
+  its ground grows (`plants::round_the_reeds`, pure). So a ditch, a canal and a pond have reed in clumps
+  with gaps between, as the pond sketch has, where the drawing has its dots, and none at a bridge or the
+  path. No new form or shader: a clump is the marsh's row on those samples. A clump is a little square, the
+  row being the nearest sample's. It costs nothing measured (a ditch and a canal 2 ms a frame either way).
 - **A flower's head** is one of four colours, of flowers a Dutch meadow has: the yellow of a buttercup, the
   white of a daisy, the pink of red clover, the lilac of the cuckoo flower (the colours by eye).
 - **Seen and set three ways**: `G` in the window and in the bench, `--no-plants` with `--picture`,

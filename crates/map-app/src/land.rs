@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use atrium_tiles::{Piece, Pieces, StandingTree};
+use atrium_tiles::{Piece, Pieces, StandingTree, TileKind};
 
 use crate::ground::Ground;
 use crate::plants::{self, PlantField};
@@ -25,11 +25,16 @@ impl Land {
     /// The land of a piece, or `None` if the pieces say nothing of its ground.
     pub fn of(pieces: &Pieces, piece: Piece) -> Option<Land> {
         let heights = Ground::of(pieces.heights(piece)?);
-        // what the kind of ground grows, and nothing where the generator has water
+        // what the kind of ground grows, reed round the generator's clumps of reeds along the water,
+        // and nothing where the generator has water
         let (grounds, water) = (pieces.grounds(piece), pieces.water(piece));
+        let reed = plants::round_the_reeds(pieces.reeds(piece), piece.corner());
         let plants = PlantField::of(&heights, |column, row| {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {
                 return None;
+            }
+            if reed[row * PlantField::ACROSS + column] {
+                return plants::growth(TileKind::Marsh);
             }
             grounds?.at(column, row).and_then(plants::growth)
         });
