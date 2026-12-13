@@ -26,6 +26,8 @@ mod held;
 mod history;
 mod image;
 mod land;
+mod layers;
+mod layers_svg;
 mod look;
 mod map_file;
 mod offscreen;

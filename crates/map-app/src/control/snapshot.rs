@@ -84,6 +84,9 @@ pub fn redraw_command(
     if !state.plants {
         command.push_str(" --no-plants");
     }
+    if !state.trees {
+        command.push_str(" --no-trees");
+    }
     if let Some(hour) = state.hour {
         command.push_str(&format!(" --hour {hour}"));
     }
@@ -200,6 +203,7 @@ mod tests {
                 detail_full: 4.0,
             },
             plants: false,
+            trees: false,
             hour: Some(19.5),
             frames: None,
         };

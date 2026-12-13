@@ -8,6 +8,7 @@ use super::{read, ToolError};
 use crate::by_size::{Quality, Steps};
 use crate::control::world::{StateChange, World};
 use crate::debug_view::DebugView;
+use crate::layers::Layer;
 use crate::passes::DepthOfField;
 use crate::wind::Wind;
 
@@ -24,10 +25,13 @@ pub(super) struct Arguments {
     dof: Option<String>,
     ao: Option<bool>,
     look: Option<serde_json::Map<String, Value>>,
+    /// A layer by its name (`layers.rs`): its switches, under any of them also given.
+    layer: Option<String>,
     /// `low`, `medium` or `high` (`by_size::Quality`): its steps, under any `sizes` also given.
     quality: Option<String>,
     sizes: Option<Sizes>,
     plants: Option<bool>,
+    trees: Option<bool>,
     /// An hour from 0 up to 24, or `"drawn"` for the drawing's own light.
     hour: Option<Value>,
 }
@@ -51,6 +55,15 @@ pub(super) fn change_of(
     current: Wind,
     steps: Steps,
 ) -> Result<StateChange, String> {
+    let layer = arguments
+        .layer
+        .as_deref()
+        .map(|name| {
+            Layer::from_name(name)
+                .ok_or_else(|| format!("`layer` is one of {}, not `{name}`", Layer::names()))
+        })
+        .transpose()?
+        .map_or_else(StateChange::default, Layer::change);
     let quality = arguments
         .quality
         .as_deref()
@@ -118,13 +131,14 @@ pub(super) fn change_of(
         time: arguments.time,
         paused: arguments.paused,
         rate: arguments.rate,
-        living_water: arguments.living_water,
-        debug,
+        living_water: arguments.living_water.or(layer.living_water),
+        debug: debug.or(layer.debug),
         dof,
-        ao: arguments.ao,
+        ao: arguments.ao.or(layer.ao),
         look: arguments.look.clone(),
         sizes,
-        plants: arguments.plants,
+        plants: arguments.plants.or(layer.plants),
+        trees: arguments.trees.or(layer.trees),
         hour,
     })
 }
@@ -139,7 +153,16 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     }
     let state = world.state();
     let quality = Quality::of(&state.sizes).map(Quality::name);
-    let mut answer = json!({"world": world.kind(), "state": state, "quality": quality});
+    let layer = Layer::of(
+        state.debug,
+        state.living_water,
+        state.plants,
+        state.ao,
+        state.trees,
+    )
+    .name();
+    let mut answer =
+        json!({"world": world.kind(), "state": state, "quality": quality, "layer": layer});
     if state.debug != DebugView::Off {
         answer["legend"] = json!(state.debug.legend());
     }
@@ -182,6 +205,32 @@ mod tests {
         let arguments: Arguments = read(json!({"sizes": {"line": -1}})).unwrap();
         assert!(change_of(&arguments, current, Steps::USUAL).is_err());
         assert!(read::<Arguments>(json!({"sizes": {"size": 1}})).is_err());
+    }
+
+    #[test]
+    fn a_layer_sets_its_switches_and_one_given_with_it_goes_on_top() {
+        let current = Wind::new(4.0, 225.0).unwrap();
+        let arguments: Arguments = read(json!({"layer": "drawing", "plants": true})).unwrap();
+        let change = change_of(&arguments, current, Steps::USUAL).unwrap();
+        assert_eq!(
+            (
+                change.living_water,
+                change.plants,
+                change.ao,
+                change.debug,
+                change.trees
+            ),
+            (
+                Some(false),
+                Some(true),
+                Some(false),
+                Some(DebugView::Off),
+                Some(false)
+            )
+        );
+        let arguments: Arguments = read(json!({"layer": "satellite"})).unwrap();
+        let refused = change_of(&arguments, current, Steps::USUAL).unwrap_err();
+        assert!(refused.contains("look, drawing, depth"), "{refused}");
     }
 
     #[test]

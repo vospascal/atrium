@@ -18,6 +18,7 @@ use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
 use crate::land::Land;
+use crate::layers::{self, Layer};
 use crate::look::{self, Look};
 use crate::palette;
 use crate::passes::{self, Passes};
@@ -83,6 +84,8 @@ pub enum Region {
     },
     /// A button of the scale in the bottom right corner (`scale_bar.rs`).
     Zoom(Step),
+    /// The layers control in the bottom left corner of the map (`layers.rs`).
+    Layers(layers::Hit),
     Map,
 }
 
@@ -111,6 +114,11 @@ pub struct Screen {
     /// The scale's picture that is in the renderer: what it says, at which scale of the screen,
     /// and its size in physical pixels.
     scale_picture: Option<(String, f64, (f64, f64))>,
+    /// Whether the layers' panel is open.
+    layers_open: bool,
+    /// The layers control's picture that is in the renderer: open or not, the layer it shows, at which
+    /// scale of the screen, and its size in physical pixels.
+    layers_picture: Option<(bool, Layer, f64, (f64, f64))>,
     /// The chunks that have water, each with the ground its moving water is on, if it has any.
     waters: BTreeMap<Piece, Option<MetreRect>>,
     /// Where the sea's waves get to under the wind, from the chunks that have arrived (`shelter.rs`).
@@ -119,6 +127,8 @@ pub struct Screen {
     living: bool,
     /// Whether the small plants are drawn.
     plants: bool,
+    /// Whether the trees and their shadows are drawn.
+    trees: bool,
     /// The hour of the day the light is the sun's of; the drawing's own light when `None`.
     hour: Option<f64>,
     /// The living water's time, in seconds.
@@ -153,10 +163,13 @@ impl Screen {
             detail: Detail::default(),
             palette_size: None,
             scale_picture: None,
+            layers_open: false,
+            layers_picture: None,
             waters: BTreeMap::new(),
             sheltered: Sheltered::default(),
             living: true,
             plants: true,
+            trees: true,
             hour: None,
             seconds: 0.0,
             wind: Wind::default(),
@@ -246,6 +259,15 @@ impl Screen {
 
     pub fn plants(&self) -> bool {
         self.plants
+    }
+
+    /// Whether the trees and their shadows are drawn.
+    pub fn set_trees(&mut self, trees: bool) {
+        self.trees = trees;
+    }
+
+    pub fn trees(&self) -> bool {
+        self.trees
     }
 
     /// The light is the sun's at `hour` of the day (`sun.rs`), or the drawing's own again.
@@ -356,10 +378,90 @@ impl Screen {
                 logical_y: y / self.scale_factor,
             };
         }
+        let layer = self.layers_corner().and_then(|(left, top)| {
+            layers::hit(
+                x / self.scale_factor - left,
+                y / self.scale_factor - top,
+                self.layers_open,
+            )
+        });
+        if let Some(hit) = layer {
+            return Region::Layers(hit);
+        }
         let step = self.scale_corner().and_then(|(left, top)| {
             scale_bar::step_at(x / self.scale_factor - left, y / self.scale_factor - top)
         });
         step.map_or(Region::Map, Region::Zoom)
+    }
+
+    /// Where the layers control's picture is, in logical pixels, if the controls are shown.
+    fn layers_corner(&self) -> Option<(f64, f64)> {
+        self.controls_shown.then(|| {
+            layers::corner(
+                self.palette_width() / self.scale_factor,
+                self.window_height / self.scale_factor,
+                self.layers_open,
+            )
+        })
+    }
+
+    /// The layer the map shows, read from its switches (`Layer::of`).
+    pub fn layer(&self) -> Layer {
+        Layer::of(
+            self.debug,
+            self.living,
+            self.plants,
+            self.passes.occlusion,
+            self.trees,
+        )
+    }
+
+    /// The layers' button: the panel opens, or closes.
+    pub fn layers_toggled(&mut self) {
+        self.layers_open = !self.layers_open;
+    }
+
+    /// What the layers control's picture is to show and at which scale of the screen, if the one in the
+    /// renderer is not that (`layers_svg::keep_current`).
+    pub fn layers_wanted(&self) -> Option<(bool, Layer, f64)> {
+        self.layers_corner()?;
+        let wanted = (self.layers_open, self.layer(), self.scale_factor);
+        let held = self
+            .layers_picture
+            .as_ref()
+            .is_some_and(|(open, layer, scale, _)| (*open, *layer, *scale) == wanted);
+        (!held).then_some(wanted)
+    }
+
+    /// The layers control's picture of `open` and `layer` at `scale_factor`, of this many pixels, is in
+    /// the renderer.
+    pub fn layers_drawn(
+        &mut self,
+        open: bool,
+        layer: Layer,
+        scale_factor: f64,
+        width: u32,
+        height: u32,
+    ) {
+        self.layers_picture = Some((
+            open,
+            layer,
+            scale_factor,
+            (f64::from(width), f64::from(height)),
+        ));
+    }
+
+    /// Where the layers control's picture is drawn, in physical pixels: once it is drawn, and only while it
+    /// is of the panel as it is now (open or not), since the two are of different sizes.
+    fn layers_drawing(&self) -> Option<PixelRect> {
+        let (left, top) = self.layers_corner()?;
+        let (open, _, _, (width, height)) = self.layers_picture?;
+        (open == self.layers_open).then(|| PixelRect {
+            left: (left * self.scale_factor).round(),
+            top: (top * self.scale_factor).round(),
+            width,
+            height,
+        })
     }
 
     /// Where the scale's picture is, in logical pixels, if the scale is shown.
@@ -775,8 +877,10 @@ impl Screen {
             palette_size: self.palette_size,
             palette_width: self.palette_width(),
             scale: self.scale_drawing(),
+            layers: self.layers_drawing(),
             steps: self.steps,
             plants: self.plants,
+            trees: self.trees,
             light: self.hour.map(Light::at),
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {

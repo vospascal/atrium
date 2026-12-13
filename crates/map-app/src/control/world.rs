@@ -58,6 +58,8 @@ pub struct WorldState {
     pub sizes: Steps,
     /// Whether the small plants are drawn (`plants.rs`).
     pub plants: bool,
+    /// Whether the trees and their shadows are drawn.
+    pub trees: bool,
     /// The hour of the day the light is the sun's of (`sun.rs`), local solar time; `null` is the
     /// drawing's own light.
     pub hour: Option<f64>,
@@ -90,6 +92,7 @@ pub struct StateChange {
     pub look: Option<serde_json::Map<String, serde_json::Value>>,
     pub sizes: Option<Steps>,
     pub plants: Option<bool>,
+    pub trees: Option<bool>,
     /// An hour to light the map by, or `Some(None)` for the drawing's own light again.
     pub hour: Option<Option<f64>>,
 }

@@ -54,6 +54,8 @@ pub enum Slot {
     Palette,
     /// The scale's buttons and the panel with its number (`scale_bar_svg.rs`).
     Scale,
+    /// The layers' button and panel (`layers_svg.rs`).
+    Layers,
 }
 
 /// A picture of a chunk's ground.
@@ -172,6 +174,8 @@ pub struct Frame<'a> {
     pub steps: Steps,
     /// Whether the small plants are drawn (`plants.rs`).
     pub plants: bool,
+    /// Whether the trees and their shadows are drawn.
+    pub trees: bool,
     /// The light of the sun at the hour asked for (`sun.rs`); the drawing's own light when `None`.
     pub light: Option<Light>,
     /// The sides of tiles with no tile beside them, which have a wall.
@@ -191,6 +195,8 @@ pub struct Frame<'a> {
     pub palette_width: f64,
     /// The scale in the bottom right corner, if it is shown.
     pub scale: Option<ScaleBar>,
+    /// Where the layers control's picture is, in physical pixels, once it is drawn.
+    pub layers: Option<PixelRect>,
     /// The living water, or `None` for the drawing's water.
     pub water: Option<LivingWater>,
     /// The passes over the finished frame, if any is on (`passes.rs`).
@@ -260,7 +266,11 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             // shadows are see-through and lie on every chunk's ground, so they come
             // after all of it; the trees after them, solid, hide what they stand over. By a
             // sun they are cast over the frame from the same list, and by night there are none
-            let in_sight = standing_in_sight(frame, camera);
+            let in_sight = if frame.trees {
+                standing_in_sight(frame, camera)
+            } else {
+                Vec::new()
+            };
             let shadows_seen = frame.light.is_none_or(|light| light.shade.is_some());
             draws.extend(
                 in_sight
@@ -324,10 +334,24 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             },
         });
     }
+    // the controls are drawn over the finished frame, once its passes have run
+    if frame.layers.is_some()
+        || frame
+            .scale
+            .as_ref()
+            .is_some_and(|scale| scale.picture.is_some())
+    {
+        draws.push(Draw::Over);
+    }
+    if let Some(rect) = frame.layers {
+        draws.push(Draw::Quad {
+            slot: Slot::Layers,
+            rect,
+        });
+    }
     if let Some(scale) = &frame.scale {
         // the line lies on the picture's panel, so it waits for the picture
         if let Some(rect) = scale.picture {
-            draws.push(Draw::Over);
             draws.push(Draw::Quad {
                 slot: Slot::Scale,
                 rect,
@@ -669,8 +693,10 @@ mod tests {
             palette_size: Some((440.0, 700.0)),
             palette_width: 440.0,
             scale: None,
+            layers: None,
             steps: Steps::ALL_IN_FULL,
             plants: true,
+            trees: true,
             light: None,
             water: None,
             passes: None,

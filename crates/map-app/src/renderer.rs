@@ -37,7 +37,7 @@ pub const PICTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// a nearer point is the greater (see `shader.wgsl`).
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-const SLOTS: [Slot; 3] = [Slot::SinglePiece, Slot::Palette, Slot::Scale];
+const SLOTS: [Slot; 4] = [Slot::SinglePiece, Slot::Palette, Slot::Scale, Slot::Layers];
 
 /// A vertex in window pixels, as the CPU has made its clip position.
 #[repr(C)]
@@ -256,7 +256,7 @@ pub struct Renderer {
     shelter_texture: wgpu::Texture,
     shelter: Option<Arc<Shelter>>,
     view_group: wgpu::BindGroup,
-    images: [Option<GpuImage>; 3],
+    images: [Option<GpuImage>; SLOTS.len()],
     chunks: HashMap<Piece, GpuImage>,
     /// The chunks' own sharper pictures (`detail.rs`).
     details: HashMap<Piece, GpuImage>,
@@ -1047,7 +1047,7 @@ impl Renderer {
             shelter_texture,
             shelter: None,
             view_group,
-            images: [None, None, None],
+            images: [const { None }; SLOTS.len()],
             chunks: HashMap::new(),
             details: HashMap::new(),
             grounds: HashMap::new(),

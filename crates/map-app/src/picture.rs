@@ -41,6 +41,7 @@ pub fn run(
     state.screen.set_passes(request.passes);
     state.screen.set_steps(request.steps);
     state.screen.set_plants(request.plants);
+    state.screen.set_trees(request.trees);
     state.screen.set_hour(request.hour);
     state.screen.set_wind(request.wind);
     if timings {
@@ -123,6 +124,7 @@ pub fn run(
         .set_image(Slot::Palette, &[palette]);
     if let Some(renderer) = state.renderer.as_mut() {
         crate::scale_bar_svg::keep_current(&mut state.screen, renderer)?;
+        crate::layers_svg::keep_current(&mut state.screen, renderer)?;
     }
 
     let started = Instant::now();

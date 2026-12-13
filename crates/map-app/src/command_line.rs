@@ -27,7 +27,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
-                  [--quality low|medium|high] [--no-plants] [--hour <0 to 24>]
+                  [--quality low|medium|high] [--no-plants] [--no-trees] [--layer <name>] [--hour <0 to 24>]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
   --blank      begin from one tile of a kind (default pasture) at row 0, column 0, laid out with
@@ -65,6 +65,10 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                (fewer, larger leaves) begin: low (the default, as the window starts) from furthest out, medium
                from half as far, high never (the Q key steps through them in the window)
   --no-plants  with --picture: without the grass and its flowers on the ground
+  --no-trees   with --picture: without the trees and their shadows
+  --layer      with --picture: what the map shows, as the layers' button in the window's bottom left picks it:
+               look (everything), drawing (the generator's blueprint without the living water, the grass, the
+               trees or the occlusion), or a debug view by its name (as --debug)
   --hour       with --picture: the hour of the day the light is the sun's of, local solar time (12 is
                the sun due south); without it the light is the drawing's own
   --time       with --picture: the living water's time in seconds (default 0)
@@ -175,6 +179,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut passes = crate::passes::Passes::START;
     let mut steps = crate::by_size::Steps::default();
     let mut plants = true;
+    let mut trees = true;
     let mut hour = None;
     let mut threads = parallel::default_threads();
     let mut picture_option_seen = None;
@@ -341,6 +346,27 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 picture_option_seen = Some("--no-plants");
                 plants = false;
             }
+            "--no-trees" => {
+                picture_option_seen = Some("--no-trees");
+                trees = false;
+            }
+            "--layer" => {
+                picture_option_seen = Some("--layer");
+                let name = value("--layer")?;
+                let change = crate::layers::Layer::from_name(&name)
+                    .ok_or_else(|| {
+                        format!(
+                            "--layer is one of {}, not `{name}`",
+                            crate::layers::Layer::names()
+                        )
+                    })?
+                    .change();
+                living_water = change.living_water.unwrap_or(living_water);
+                plants = change.plants.unwrap_or(plants);
+                trees = change.trees.unwrap_or(trees);
+                passes.occlusion = change.ao.unwrap_or(passes.occlusion);
+                debug = change.debug.unwrap_or(debug);
+            }
             "--hour" => {
                 picture_option_seen = Some("--hour");
                 let text = value("--hour")?;
@@ -482,6 +508,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 passes,
                 steps,
                 plants,
+                trees,
                 hour,
             },
             timings,
@@ -601,6 +628,22 @@ mod tests {
         );
         let why = parse_words(&["--picture", "a.png", "--debug", "fog"]).unwrap_err();
         assert!(why.contains("depth, flow, kind"), "{why}");
+    }
+
+    #[test]
+    fn a_layer_sets_its_switches_for_a_picture_and_a_wrong_one_is_refused() {
+        let picture = |words: &[&str]| match parse_words(words) {
+            Ok(Command::Picture { picture, .. }) => picture,
+            _ => panic!("a picture"),
+        };
+        let drawing = picture(&["--picture", "a.png", "--layer", "drawing"]);
+        assert!(
+            !drawing.living_water && !drawing.plants && !drawing.passes.occlusion && !drawing.trees
+        );
+        let flow = picture(&["--picture", "a.png", "--no-plants", "--layer", "flow"]);
+        assert_eq!(flow.debug, DebugView::Flow);
+        assert!(!flow.plants, "a debug view leaves the other switches");
+        assert!(parse_words(&["--picture", "a.png", "--layer", "satellite"]).is_err());
     }
 
     #[test]

@@ -187,6 +187,7 @@ impl Headless {
         }
         if let Some(renderer) = self.renderer.as_mut() {
             scale_bar_svg::keep_current(&mut self.screen, renderer)?;
+            crate::layers_svg::keep_current(&mut self.screen, renderer)?;
         }
         self.screen.set_seconds(self.clock.seconds(0.0) as f32);
         let flat_hexes = self.session.flat_hexes();
@@ -302,6 +303,7 @@ impl World for Headless {
             look: crate::look::merged_json(self.screen.look(), self.screen.frame_look()),
             sizes: self.screen.steps(),
             plants: self.screen.plants(),
+            trees: self.screen.trees(),
             hour: self.screen.hour(),
             frames: None,
         }
@@ -346,6 +348,9 @@ impl World for Headless {
         }
         if let Some(plants) = change.plants {
             self.screen.set_plants(plants);
+        }
+        if let Some(trees) = change.trees {
+            self.screen.set_trees(trees);
         }
         if let Some(hour) = change.hour {
             self.screen.set_hour(hour);

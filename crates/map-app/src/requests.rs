@@ -63,6 +63,8 @@ pub struct PictureRequest {
     pub steps: crate::by_size::Steps,
     /// Whether the small plants are drawn (`plants.rs`).
     pub plants: bool,
+    /// Whether the trees and their shadows are drawn.
+    pub trees: bool,
     /// The hour of the day the light is the sun's of (`sun.rs`); the drawing's own light without.
     pub hour: Option<f64>,
 }

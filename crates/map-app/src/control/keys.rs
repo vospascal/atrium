@@ -4,6 +4,7 @@
 use crate::by_size::{Quality, Steps};
 use crate::control::world::{StateChange, World};
 use crate::debug_view::DebugView;
+use crate::layers::Layer;
 use crate::passes::DepthOfField;
 use crate::wind::{Wind, WindStep};
 
@@ -75,6 +76,11 @@ pub fn step_hour(world: &mut dyn World, back_to_drawn: bool) -> Result<Option<f6
         ..StateChange::default()
     })?;
     Ok(hour)
+}
+
+/// A layer chosen in the layers' panel (`layers.rs`): its switches, as the `world` tool sets them.
+pub fn choose_layer(world: &mut dyn World, layer: Layer) -> Result<(), String> {
+    world.change_state(&layer.change())
 }
 
 /// `Q`: the next quality (`by_size::Quality`), low after high; from steps that are none of the three,

@@ -121,6 +121,7 @@ impl World for App {
             look: crate::look::merged_json(self.screen.look(), self.screen.frame_look()),
             sizes: self.screen.steps(),
             plants: self.screen.plants(),
+            trees: self.screen.trees(),
             hour: self.screen.hour(),
             frames: self.frame_counter.reading(),
         }
@@ -167,6 +168,9 @@ impl World for App {
         if let Some(plants) = change.plants {
             self.screen.set_plants(plants);
         }
+        if let Some(trees) = change.trees {
+            self.screen.set_trees(trees);
+        }
         if let Some(hour) = change.hour {
             self.screen.set_hour(hour);
         }
@@ -185,7 +189,7 @@ impl World for App {
     fn pixel_to_ground(&mut self, x: f64, y: f64) -> Option<(f64, f64)> {
         match self.screen.region_at(x, y) {
             Region::Map => self.screen.metres_at(x, y),
-            Region::Palette { .. } | Region::Zoom(_) => None,
+            Region::Palette { .. } | Region::Zoom(_) | Region::Layers(_) => None,
         }
     }
 

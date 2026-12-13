@@ -69,7 +69,12 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
 - A wheel (`LineDelta`) zooms. A trackpad's two-finger scroll (`PixelDelta`) moves along the ground; with
   Option it turns and tilts; a rotate gesture turns; a pinch zooms. `T` goes between the top view and 50
   degrees looking at the same point. `L` goes between things drawn by their size on the screen and everything in
-  full ("Drawn by size on the screen"), and `Q` steps the quality, low, medium, high ("Quality"). `G` turns the grass and its flowers on and off ("Grass and flowers"),
+  full ("Drawn by size on the screen"), and `Q` steps the quality, low, medium, high ("Quality"). The **Layers** button in the bottom left corner of the map opens a panel of
+  what the map shows, as a map app's layers are (Pascal, 2026-12-13): the look (everything), the drawing (the generator's
+  blueprint, without the living water, the grass, the trees or the occlusion) and each debug view. A layer is
+  the switches the keys and the `world` tool have, not a mode of its own: choosing one sets them (`Layer::change`), and
+  the button shows what they read back as (`Layer::of`), so `G` turning the grass off is seen in it too. The same from
+  the tool (`world {"layer": "drawing"}`, whose answer says the layer) and with `--picture` (`--layer flow`). `G` turns the grass and its flowers on and off ("Grass and flowers"),
   `H` lights the map by the sun an hour later, from noon, and shift-`H` gives the drawing's own light back
   ("Day and night"). `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
@@ -121,6 +126,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `palette.rs`, `palette_svg.rs` | the rows and the SVG they are drawn from |
 | `by_size.rs`, `tree_forms.rs` | what is drawn of a thing by its size on the screen: whether, its thin parts, which form; and the trees, the first kind: their forms, their sizes largest first, what is drawn of a chunk's |
 | `scale_bar.rs`, `scale_bar_svg.rs` | the scale in the corner: the line's round length, where its buttons are, a step of the zoom; and its picture |
+| `layers.rs`, `layers_svg.rs` | the layers' button in the bottom left corner: the layers (the look, the drawing, each debug view), what choosing one changes, where each button is; and its picture |
 | `command_line.rs`, `shortcut.rs`, `page_frame.rs` | argument parsing, key shortcuts, the frame of the whole drawing (`--seams` only) |
 | `renderer.rs`, `gpu.rs`, `offscreen.rs`, `app.rs`, `workers.rs`, `pipeline.rs`, `piece_draw.rs`, `parallel.rs`, `rasterise.rs`, `seams.rs` | carry it out |
 

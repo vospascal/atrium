@@ -551,6 +551,17 @@ impl App {
                     self.screen.zoom_stepped(step);
                 }
             }
+            Region::Layers(hit) => {
+                if button == gesture::Button::Left {
+                    match hit {
+                        crate::layers::Hit::Toggle => self.screen.layers_toggled(),
+                        crate::layers::Hit::Choose(layer) => {
+                            let _ = keys::choose_layer(self, layer);
+                        }
+                    }
+                    self.after_change();
+                }
+            }
             Region::Map => {
                 let keys = gesture::Keys {
                     shift: self.modifiers.shift_key(),
@@ -725,7 +736,9 @@ impl App {
         // its picture is a millisecond's drawing: done here, before the frame that shows it
         if let Some(window) = &mut self.window {
             if let Err(why) =
-                crate::scale_bar_svg::keep_current(&mut self.screen, &mut window.renderer)
+                crate::scale_bar_svg::keep_current(&mut self.screen, &mut window.renderer).and_then(
+                    |()| crate::layers_svg::keep_current(&mut self.screen, &mut window.renderer),
+                )
             {
                 self.session.say(why);
             }
