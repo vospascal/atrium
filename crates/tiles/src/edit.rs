@@ -148,6 +148,15 @@ impl TileMap {
         Ok(self.with_ways(ways))
     }
 
+    /// The map with `ways` in place of its own, as they are: none joined to another (they were drawn
+    /// with `with_way`, which joins). Refused as `with_way` refuses a way, for the first that cannot be.
+    pub(crate) fn with_ways_as_they_are(&self, ways: Vec<Way>) -> Result<TileMap, TilesError> {
+        for way in &ways {
+            self.refusal(way)?;
+        }
+        Ok(self.with_ways(ways))
+    }
+
     /// Why `way` cannot be drawn on this map, if it cannot (`with_way`).
     fn refusal(&self, way: &Way) -> Result<(), TilesError> {
         for point in way.sampled() {

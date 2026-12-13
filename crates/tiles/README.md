@@ -534,9 +534,8 @@ has a palette for a key, and the legend's column lies west of the map, where a m
 - **A path wider than a footpath keeps trees, reeds, pools and the numbers off by its edge.** The distances were
   made from a footpath's line (2.5 m for a tree), so a track keeps the same distance from its edge, which is
   0.8 m farther from its line (`PathIndex`). The generated path is a footpath and nothing of it changed.
-- **The share code does not hold ways or the erased path.** `shared` is the tiles that differ from a start map; a
-  way is not a tile, and the code would have to grow a format (and `FORMAT_VERSION`) to say it. A map with ways shared
-  as a code comes back without them. Saving and reading the text form keeps them.
+- **The share code holds the ways and the erased path** (format 3, 2026-12-13, Pascal: a map shared came back
+  without its paths): see "The share code".
 - **A changed map is not moved to its corner.** A map from text, a seed or picks lies in its corner (first row 0, first
   column 0), and that used to be true of every map: `from_tiles` moved it there, which is what made two maps equal
   wherever they were written. The first version of painting therefore refused a tile north of row 0 or west of column 0,
@@ -900,9 +899,18 @@ The text is Crockford base32 in lower case in groups of five with `-`; reading i
 | nine numbers: format version, start version, columns, rows, seed, reach north (how many rows north of the start's first a changed tile lies), reach west and reach east (columns west of its first and east of its last), count of changes | each a *nibble varint*: groups of 3 payload bits, low group first, each with a continue bit in front (so 0..7 costs 4 bits) |
 | per change, sorted by position (row-major, `(row + reach north) * width + (column + reach west)` with `width = reach west + columns + reach east`): the gap to the previous position | a varint |
 | per change: the tile | 5 bits kind (0 no tile; 1..21 by the frozen `KINDS` table in `tile_code.rs`) and 2 bits mark (none, raised, lowered; 3 is refused) |
+| the paths (`way_code.rs`): whether the generated path is erased, how many ways, and per way its kind (by the frozen `WAY_KINDS`, footpath 0, track 1), its points beyond two, and its points in whole decimetres: the first as it is, the second as the step from it, every later one as how much its step differs from the one before | 1 bit, then varints; a point's two numbers folded (0, -1, 1, -2 as 0, 1, 2, 3) and in groups of 1 bit |
 | zeros up to a multiple of 5 bits, then a CRC-16/CCITT (poly 0x1021, init 0xFFFF) over every bit before it, the zeros included | 16, then the group of five bits is done |
 
-This is format 2 (2026-12-09). Format 1 had one number, how far east a changed tile lay, because a map was always in its corner; a map now
+This is format 3 (2026-12-13): it holds the paths, which a map shared as format 2 lost (Pascal: "fix it"). Every
+code grew by 5 bits, a character at most. A drawn way is smoothed and has a point every metre, so a step is about the
+step before and the difference is most often nothing: written in groups of one bit, 0 costs 2 bits. Measured on 596 m
+of drawn ways on a 30x26 start: a character a metre (groups of two bits gave 1.25, the code's usual three 1.64), so a
+100 m path adds about 100 characters. Every point is kept: a map comes back exactly, joined ways and all; a way into
+open water is refused as `with_way` refuses it, and ways from a code are not joined again. Fewer characters would need
+fewer points in the map itself (a way kept as fewer points that are smoothed when drawn), which is not built.
+
+Format 2 (2026-12-09). Format 1 had one number, how far east a changed tile lay, because a map was always in its corner; a map now
 keeps its place and grows north and west too, so there are three. A code of format 1 is refused as "an older version of the share format".
 
 Measured: the unchanged start map is 12 characters for a seed under 8 and 13 for one under 64 (it was 12 for both in format 1; the two

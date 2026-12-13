@@ -2,13 +2,15 @@
 //! so that the map does not depend on the code, the way `TileMap::started`
 //! lives in `start/entry.rs`.
 
+use super::way_code::Paths;
 use super::{diff, format};
 use crate::api::TileMap;
 use crate::start::{Start, START_VERSION};
 use crate::TilesError;
 
 impl TileMap {
-    /// The map as a short code: the start it was crafted from and the tiles that differ from it.
+    /// The map as a short code: the start it was crafted from, the tiles that differ from it, and
+    /// the paths: whether the generated one is erased, and every way drawn, exactly.
     ///
     /// `start` and `seed` are what `TileMap::started` was given for the start map this map was
     /// crafted from. A map that has nothing to do with it can be shared too, it only costs more:
@@ -26,6 +28,10 @@ impl TileMap {
             seed,
             reach: diff::reach(&changes, start.columns()),
             changes,
+            paths: Paths {
+                generated_erased: !self.has_generated_path(),
+                ways: self.ways().to_vec(),
+            },
         })
     }
 
@@ -40,6 +46,12 @@ impl TileMap {
             usize::try_from(code.rows).unwrap_or(usize::MAX),
         )
         .map_err(|error| TilesError::new(format!("the start map of the code: {error}")))?;
-        diff::apply(&TileMap::started(&start, code.seed), &code.changes)
+        let tiles = diff::apply(&TileMap::started(&start, code.seed), &code.changes)?;
+        let tiles = if code.paths.generated_erased {
+            tiles.without_generated_path()
+        } else {
+            tiles
+        };
+        tiles.with_ways_as_they_are(code.paths.ways)
     }
 }

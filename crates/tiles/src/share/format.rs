@@ -12,6 +12,7 @@
 //! | reach east: how many columns east of the start's last | number |
 //! | number of changes | number |
 //! | each change: the gap from the one before, and the tile there | number, tile |
+//! | the paths: the generated path erased, and the ways drawn (`way_code`) | bit, numbers |
 //! | zeros up to a whole number of characters | 0 to 4 |
 //! | checksum of everything above | 16 |
 //!
@@ -25,6 +26,7 @@
 use super::bits::{BitReader, BitWriter};
 use super::checksum::{checksum, CHECKSUM_BITS};
 use super::tile_code;
+use super::way_code::{self, Paths};
 use crate::api::Tile;
 use crate::start::START_VERSION;
 use crate::TilesError;
@@ -32,14 +34,15 @@ use crate::TilesError;
 use super::base32::{self, CHARACTER_BITS};
 
 /// The version of this layout of bits. A code made by another one is refused.
-pub(super) const FORMAT_VERSION: u64 = 2;
+pub(super) const FORMAT_VERSION: u64 = 3;
 
 /// The most rows or columns a position can have: far beyond any map a person edits by hand, and
 /// what keeps a position's arithmetic far from overflowing.
 pub(super) const MOST_ROWS_OR_COLUMNS: u64 = 1 << 24;
 
-/// The fewest bits of a code: the nine numbers of the header at their smallest, and the checksum.
-const FEWEST_BITS: usize = 9 * 4 + CHECKSUM_BITS as usize;
+/// The fewest bits of a code: the nine numbers of the header at their smallest, the paths at their
+/// fewest (a bit and a number), and the checksum.
+const FEWEST_BITS: usize = 9 * 4 + 1 + 4 + CHECKSUM_BITS as usize;
 
 /// A tile that differs from the start's: where it is, and what stands there (`None`: no tile).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +73,7 @@ pub(super) struct Code {
     pub(super) reach: Reach,
     /// In the order of their positions, no two at one.
     pub(super) changes: Vec<Change>,
+    pub(super) paths: Paths,
 }
 
 impl Code {
@@ -107,6 +111,7 @@ pub(super) fn encode(code: &Code) -> String {
         tile_code::write(&mut writer, change.tile);
         next = position + 1;
     }
+    way_code::write(&mut writer, &code.paths);
     seal(writer)
 }
 
@@ -170,6 +175,7 @@ pub(super) fn decode(text: &str) -> Result<Code, TilesError> {
             east: reader.read_number()?,
         },
         changes: Vec::new(),
+        paths: Paths::default(),
     };
     if [code.reach.north, code.reach.west, code.reach.east]
         .iter()
@@ -195,6 +201,7 @@ pub(super) fn decode(text: &str) -> Result<Code, TilesError> {
         });
         next = position + 1;
     }
+    code.paths = way_code::read(&mut reader)?;
     let left = reader.rest();
     if left.len() >= CHARACTER_BITS || left.iter().any(|bit| *bit) {
         return Err(TilesError::new(

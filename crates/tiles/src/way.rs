@@ -125,6 +125,34 @@ impl Way {
         })
     }
 
+    /// A way of `kind` through `points`, east and north in whole decimetres, as `decimetres` gives
+    /// them: what a share code holds. Refused as `new` refuses.
+    pub(crate) fn from_decimetres(
+        kind: WayKind,
+        points: Vec<(i32, i32)>,
+    ) -> Result<Way, TilesError> {
+        let most = (MOST_METRES * 10.0) as i32;
+        if points
+            .iter()
+            .any(|(east, north)| east.abs() > most || north.abs() > most)
+        {
+            return Err(TilesError::new(format!(
+                "a point of the way is not a place on a map: every point is within {MOST_METRES} m of the origin"
+            )));
+        }
+        if points.len() < 2 || points.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(TilesError::new(
+                "a way needs at least two points, and no two in a row at the same place",
+            ));
+        }
+        Ok(Way { kind, points })
+    }
+
+    /// The points, east and north in whole decimetres, as the map keeps them.
+    pub(crate) fn decimetres(&self) -> &[(i32, i32)] {
+        &self.points
+    }
+
     pub fn kind(&self) -> WayKind {
         self.kind
     }

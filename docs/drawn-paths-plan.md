@@ -60,7 +60,7 @@ protractor. A click-to-click straight way is the second mode for a dike path or 
 
 Built differently from the plan: trees and reeds keep off a way by its line and its width in the scatter (not only
 the grass); a way over water is refused by `TileMap::with_way` when it is drawn, as planned, and not again when a
-tile is painted under it later; the share code does not hold ways (see `crates/tiles/README.md`).
+tile is painted under it later; the share code holds the ways since format 3 (2026-12-13, see "The share code" in `crates/tiles/README.md`).
 
 ## Decided
 

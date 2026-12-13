@@ -23,12 +23,18 @@ impl BitWriter {
     }
 
     /// A whole number, in groups.
-    pub(super) fn write_number(&mut self, mut value: u64) {
+    pub(super) fn write_number(&mut self, value: u64) {
+        self.write_number_in(value, GROUP_BITS);
+    }
+
+    /// A whole number in groups of `group_bits` bits, each with its continue bit: for numbers that
+    /// are smaller than a code's usual ones (the bends of a way, `way_code`).
+    pub(super) fn write_number_in(&mut self, mut value: u64, group_bits: u32) {
         loop {
-            let group = value & ((1 << GROUP_BITS) - 1);
-            value >>= GROUP_BITS;
+            let group = value & ((1 << group_bits) - 1);
+            value >>= group_bits;
             self.write(u64::from(value != 0), 1);
-            self.write(group, GROUP_BITS);
+            self.write(group, group_bits);
             if value == 0 {
                 break;
             }
@@ -68,11 +74,16 @@ impl<'bits> BitReader<'bits> {
 
     /// A whole number written by `write_number`.
     pub(super) fn read_number(&mut self) -> Result<u64, TilesError> {
+        self.read_number_in(GROUP_BITS)
+    }
+
+    /// A whole number written by `write_number_in` with `group_bits`.
+    pub(super) fn read_number_in(&mut self, group_bits: u32) -> Result<u64, TilesError> {
         let mut value = 0u64;
         let mut shift = 0;
         loop {
             let more = self.read(1)? == 1;
-            let group = self.read(GROUP_BITS)?;
+            let group = self.read(group_bits)?;
             let placed = group
                 .checked_shl(shift)
                 .filter(|placed| placed >> shift == group)
@@ -81,7 +92,7 @@ impl<'bits> BitReader<'bits> {
             if !more {
                 return Ok(value);
             }
-            shift += GROUP_BITS;
+            shift += group_bits;
         }
     }
 

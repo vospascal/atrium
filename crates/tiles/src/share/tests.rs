@@ -8,10 +8,12 @@ use super::base32;
 use super::bits::{BitReader, BitWriter};
 use super::format::{self, Change, Code, Reach, FORMAT_VERSION, MOST_ROWS_OR_COLUMNS};
 use super::tile_code::KINDS;
+use super::way_code::Paths;
 use crate::api::{column_of, hex_at, Tile, TileMap};
 use crate::kinds::TileKind;
 use crate::lift::Lift;
 use crate::start::START_VERSION;
+use crate::way::{Way, WayKind};
 use crate::{Place, Start};
 
 const SEEDS: u64 = 20;
@@ -107,13 +109,14 @@ fn a_start_map_shared_with_its_own_start_and_seed_is_a_short_code_that_reads_bac
         let map = TileMap::started(&start, seed);
         let code = map.shared(&start, seed);
         longest = longest.max(characters(&code));
-        // 12 characters for a seed under 8 and 13 for one under 64 (44 or 48 bits of header and the
-        // checksum, in characters of five bits): a seed under 8 is 4 bits and under 64 is 8. It was
-        // 12 for both in format 1, which had one number for how far a map reaches and not three.
+        // 13 characters for a seed under 8 and 14 for one under 64 (44 or 48 bits of header, 5 of
+        // paths and the checksum, in characters of five bits): a seed under 8 is 4 bits and under
+        // 64 is 8. It was 12 for both in format 1, which had one number for how far a map reaches
+        // and not three, and 12 and 13 in format 2, which had no paths.
         assert!(characters(&code) <= 16, "seed {seed}: {code}");
         assert_eq!(TileMap::from_shared(&code).unwrap(), map, "seed {seed}");
     }
-    assert_eq!(longest, 13);
+    assert_eq!(longest, 14);
 }
 
 #[test]
@@ -247,7 +250,7 @@ fn every_kind_with_every_mark_it_can_carry_reads_back_and_the_kind_numbers_are_t
     for kind in TileKind::ALL {
         assert!(KINDS.contains(&kind), "{kind:?} has no number in a code");
     }
-    assert_eq!(FORMAT_VERSION, 2);
+    assert_eq!(FORMAT_VERSION, 3);
     let mut text = String::new();
     for kind in KINDS {
         let code = crate::kinds::rules(kind).code;
@@ -365,6 +368,9 @@ fn forged(header: [u64; 9], body: impl FnOnce(&mut BitWriter)) -> String {
         writer.write_number(number);
     }
     body(&mut writer);
+    // no paths: the generated path is not erased and no way is drawn
+    writer.write(0, 1);
+    writer.write_number(0);
     format::seal(writer)
 }
 
@@ -385,6 +391,7 @@ fn a_code_with_another_start_version_is_refused_with_the_message_about_an_older_
         seed: 1,
         reach: Reach::default(),
         changes: Vec::new(),
+        paths: Paths::default(),
     };
     assert_eq!(TileMap::from_shared(&format::encode(&honest)).unwrap(), map);
     let older = format::encode(&Code {
@@ -474,11 +481,15 @@ fn a_start_the_start_maps_refuse_a_position_off_the_map_a_tile_that_is_no_kind_a
         }),
         "leaves the tile as the start map has it",
     );
-    // More bits than the code says.
-    refused(
-        forged(header(0), |writer| writer.write(0b1, 3)),
-        "more in it than it says",
-    );
+    // More bits than the code says, after its paths.
+    let mut writer = BitWriter::default();
+    for number in header(0) {
+        writer.write_number(number);
+    }
+    writer.write(0, 1);
+    writer.write_number(0);
+    writer.write(0b1, 3);
+    refused(format::seal(writer), "more in it than it says");
     // Every tile taken away.
     let everywhere = |writer: &mut BitWriter| {
         for _ in 0..20 * 16 {
@@ -571,8 +582,10 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     // stopped being a column of raised tiles: the second and the last group of the text changed).
     // Format 2 (2026-12-09) counts how far a map reaches to the north and the west as well as to
     // the east, so the known code has a tile two rows north and one column west of the start.
+    // Format 3 (2026-12-13) holds the paths after the tiles: the known code has the generated path
+    // erased and a track of four points.
     let code = Code {
-        format_version: 2,
+        format_version: 3,
         start_version: 4,
         columns: 30,
         rows: 26,
@@ -607,9 +620,134 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
                 tile: None,
             },
         ],
+        paths: Paths {
+            generated_erased: true,
+            ways: vec![Way::from_decimetres(
+                WayKind::Track,
+                vec![(1200, -400), (1210, -410), (1221, -419), (1231, -430)],
+            )
+            .unwrap()],
+        },
     };
     assert_eq!(format::encode(&code), KNOWN_CODE);
     assert_eq!(format::decode(KNOWN_CODE).unwrap(), code);
 }
 
-const KNOWN_CODE: &str = "4kht6-wgk81-gqga1-b8n6w-w20rb-9";
+const KNOWN_CODE: &str = "6kht6-wgk81-gqga1-b8n6w-w2124-naqvm-zztpt-wzmsj-x12ja";
+
+/// A way drawn by hand from `from` to `to`: a wavering line, smoothed as the window smooths one.
+fn drawn_way(kind: WayKind, from: (f64, f64), to: (f64, f64)) -> Way {
+    let wavering: Vec<(f64, f64)> = (0..=80)
+        .map(|step| {
+            let along = f64::from(step) / 80.0;
+            let wobble = (along * 23.0).sin() * 1.5 + (along * 5.0).cos() * 4.0;
+            (
+                from.0 + (to.0 - from.0) * along + wobble,
+                from.1 + (to.1 - from.1) * along - wobble * 0.5,
+            )
+        })
+        .collect();
+    Way::new(kind, &crate::smoothed_line(&wavering)).unwrap()
+}
+
+#[test]
+fn a_map_with_ways_drawn_on_it_and_its_generated_path_erased_reads_back_exactly() {
+    let start = start(30, 26);
+    let (centre, east) = (Place::new(13, 12).centre(), Place::new(13, 18).centre());
+    let north = Place::new(8, 15).centre();
+    let footpath = drawn_way(WayKind::Footpath, centre, east);
+    let track = drawn_way(WayKind::Track, north, Place::new(18, 15).centre());
+    // one drawn towards the footpath's end from the other side: the two become one
+    let end = footpath.decimetres().last().unwrap();
+    let joining = drawn_way(
+        WayKind::Footpath,
+        Place::new(18, 22).centre(),
+        (f64::from(end.0) / 10.0, f64::from(end.1) / 10.0),
+    );
+    let metres = |way: &Way| {
+        way.points()
+            .windows(2)
+            .map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1))
+            .sum::<f64>()
+    };
+    // the ground under them made pasture first: the code holds those tiles too
+    let seed = 1;
+    let started = (7..=19)
+        .flat_map(|row| (10..=23).map(move |column| Place::new(row, column)))
+        .fold(TileMap::started(&start, seed), |map, place| {
+            map.painted(place, TileKind::Pasture)
+        });
+    let drawn = started
+        .with_way(footpath)
+        .and_then(|map| map.with_way(track))
+        .and_then(|map| map.with_way(joining))
+        .unwrap();
+    let bare = characters(&started.shared(&start, seed));
+    assert_eq!(drawn.ways().len(), 2);
+    for map in [drawn.clone(), drawn.without_generated_path()] {
+        let code = map.shared(&start, seed);
+        assert_eq!(TileMap::from_shared(&code).unwrap(), map, "{code}");
+    }
+    let code = drawn.shared(&start, seed);
+    let length: f64 = drawn.ways().iter().map(metres).sum();
+    let per_metre = (characters(&code) - bare) as f64 / length;
+    eprintln!(
+        "{} m of ways: {} characters more than the start's {bare}, {per_metre:.2} a metre",
+        length.round(),
+        characters(&code) - bare
+    );
+    // a smoothed way has a point a metre, and a point costs about 5 bits: a character a metre
+    assert!(per_metre < 1.1, "{per_metre:.2} characters a metre");
+    // the generated path erased and no way: a bit, and the code is as long as the start's
+    assert!(characters(&started.without_generated_path().shared(&start, seed)) <= bare + 1);
+}
+
+#[test]
+fn a_code_with_a_way_into_open_water_or_of_no_kind_is_refused_in_words() {
+    let start = start(20, 16);
+    let map = TileMap::started(&start, 1);
+    let water = places(&map)
+        .into_iter()
+        .find(|(_, tile)| matches!(tile.kind, TileKind::Lake | TileKind::Sea))
+        .map(|((row, column), _)| Place::new(row, column).centre())
+        .expect("a start with open water");
+    let code = |ways: Vec<Way>| {
+        format::encode(&Code {
+            format_version: FORMAT_VERSION,
+            start_version: START_VERSION,
+            columns: 20,
+            rows: 16,
+            seed: 1,
+            reach: Reach::default(),
+            changes: Vec::new(),
+            paths: Paths {
+                generated_erased: false,
+                ways,
+            },
+        })
+    };
+    let into = Way::new(
+        WayKind::Footpath,
+        &[(water.0 - 1.0, water.1), (water.0 + 1.0, water.1)],
+    )
+    .unwrap();
+    let message = TileMap::from_shared(&code(vec![into]))
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("the way goes into the"), "{message}");
+    // a kind of way with no number
+    let mut writer = BitWriter::default();
+    for number in header(0) {
+        writer.write_number(number);
+    }
+    writer.write(0, 1);
+    writer.write_number(1);
+    writer.write_number(7);
+    let message = TileMap::from_shared(&format::seal(writer))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("is not the number of a kind of way"),
+        "{message}"
+    );
+}

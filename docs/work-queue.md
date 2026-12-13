@@ -566,4 +566,6 @@ model's ribbon is still one 3 m band. Two drawn ways of a kind that meet end to 
 joint. Step 6 is measured: a drawn way was on screen 184 to 202 ms after
 release (a tile's paint 321 to 431 ms); the layout of a map that differs only in its ways is now made from the last
 one's ground (88 ms to 10), then only the pieces a way reaches are written, with the shading and the notes of the heights taken again; a way is
-on screen in 55 to 71 ms (the layout 10, the pieces 20, a chunk redrawn 17). The drawn paths plan is done.
+on screen in 55 to 71 ms (the layout 10, the pieces 20, a chunk redrawn 17). The drawn paths plan is done. The share code holds the
+paths since format 3 (whether the generated one is erased, and every way exactly, about a character a metre of way);
+codes of format 2 are refused as older.
