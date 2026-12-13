@@ -8,6 +8,7 @@ mod by_size;
 mod camera;
 mod camera_input;
 mod chunks;
+mod clarity;
 mod clock;
 mod command_line;
 mod control;

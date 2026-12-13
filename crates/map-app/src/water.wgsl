@@ -600,8 +600,15 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         );
     }
     colour = mix(colour, look_mark_colour(), saturate(light));
-    colour = mix(colour, look_swash_colour(), look_swash_mix() * sea_share * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
-    colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(foam));
+    // the sea is clear enough near its edge to see the wet sand under it: the light down to the bed and
+    // back up is taken out the same share each metre (`clarity.rs`), so the water fades into the sand
+    // and its edge is no line
+    let bed_seen = exp(-2.0 * LIGHT_FALLS_PER_METRE * max(raw_depth, 0.0));
+    colour = mix(colour, wet_sand(0.0), sea_share * bed_seen);
+    // the wash and the foam thin out over the last centimetres, where the water runs out on the sand
+    let running_out = smoothstep(0.0, look_edge_depth(), raw_depth);
+    colour = mix(colour, look_swash_colour(), look_swash_mix() * sea_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
+    colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(foam) * running_out);
     // the bed the tide has uncovered: wet sand, from the water's edge on (a centimetre of bed is enough
     // for the edge to be a line and not a step of the field's texels)
     let uncovered = 1.0 - smoothstep(-0.01, 0.0, raw_depth);

@@ -179,6 +179,11 @@ surf_smooth = 8
 # range: 0 to 1
 swash_mix = 0.5
 
+# How deep, in metres, the water is where the wash and the foam have thinned out to nothing as it runs out on
+# the sand: the last centimetres of the sea's edge, which are clear.
+# range: 0 to 0.2
+edge_depth = 0.04
+
 # How bright the rows of waves near the shore are, at their full height.
 # range: 0 to 0.5
 near_tone = 0.12

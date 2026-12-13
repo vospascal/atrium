@@ -45,6 +45,11 @@ pub fn constants() -> String {
     constant("ONSET", waves::ONSET_METRES_PER_SECOND);
     // how far the water of the field reaches past the generator's own shore: its fill and half a texel
     constant("FIELD_MARGIN", crate::water_field::FILL_METRES as f64 + 0.5);
+    // how much light the sea takes out each metre, which decides how much of the sand shows through
+    constant(
+        "LIGHT_FALLS_PER_METRE",
+        crate::clarity::LIGHT_FALLS_PER_METRE,
+    );
     constant(
         "FLOW_FOLLOWED_AT",
         waves::FLOW_FOLLOWED_AT_METRES_PER_SECOND,

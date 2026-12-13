@@ -352,9 +352,9 @@ Next, his asks, in this order unless he says otherwise:
    river's flow at low water scours its channel and the sand settles to flats, and its water and the tide's
    ebb carve channels over the sea's sand as big as what they carry (tiles README, "A river keeps a channel
    through its mouth to the sea"). On seed 1 one channel round the north of the big bank, the rest dry flats,
-   two muis that keep water (his word: they make sense). 246 ms a layout that changes the water. Not
-   committed. Still to do: a soft sea edge at low tide (the edge is the field's 1 m texels); a stream's groove
-   over the sand is dry at low water.
+   two muis that keep water (his word: they make sense). 246 ms a layout that changes the water.
+   Committed and pushed, 0753126. A soft sea edge followed (map-app README, "The sea's edge fades into the sand"): built
+   2026-12-13, not committed. Still to do: a stream's groove over the sand is dry at low water.
 
 ## Parked
 

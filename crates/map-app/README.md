@@ -1966,6 +1966,14 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
   are by eye, in `water.look`. It is drawn up to the high-water line where the field's depth comes to
   nothing (smooth at a metre), not as far as the drawing's cover, whose outer 2 m texels drew the line as
   a stair, and whose thin water showed through as a band.
+- **The sea's edge fades into the sand** (Pascal, "build the soft sea edge"). The water used to keep its
+  whole colour and its surf to its last centimetre, and stop there at a line. Shallow sea is clear enough to
+  see the bed through: the light down to the sand and back up is taken out the same share each metre
+  (Beer and Lambert), `exp(-2 k depth)`, with `k` 1.5 a metre, the turbid end of coastal water's 0.5 to 2
+  (Kirk 2011; `clarity.rs`, which writes it into the shader). So 5 cm of water shows 86 % of the wet sand
+  under it, 20 cm 55 %, half a metre 22 %, a metre 5 %. The wash and the foam thin out over the last
+  `edge_depth` (4 cm, by eye, in `water.look`). At high water the shallows by a beach take the sand's tone
+  the same way. Only the sea: a lake's bed is not sand.
 - **Ripples are real sizes** (`sand.rs`): wave ripples 535 × D50 long (Wiberg and Harris 1994; D50 0.25
   mm gives 13.4 cm) and a sixth as high, symmetric, with their crests along the shore. Wind ripples on dry
   sand are 10 cm long with a ripple index of 18 (Sharp 1963) and their windward side two thirds of them,
