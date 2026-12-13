@@ -8,9 +8,10 @@
 //! 2. if there is a sun: the trees' shadows, a box round each tree's drawn into a mask (R8Unorm, the greatest of all);
 //! 3. if occlusion is on: the horizon-based occlusion at half resolution, with the depth of the pixel of its block it
 //!    stands for (Rg32Float), so the blur reads one texel where it worked out the block again;
-//! 4. if occlusion or shadows are: the occlusion's depth-aware blur and the shadows laid over the colour, into a second
-//!    colour texture, or into the target if depth of field is off;
-//! 5. if depth of field is on: the blur, into the target.
+//! 4. if occlusion is on: its depth-aware blur at half resolution, across into a second texture and down back again;
+//! 5. if occlusion or shadows are: the blurred occlusion, brought to each pixel against its depth, and the shadows laid
+//!    over the colour, into a second colour texture, or into the target if depth of field is off;
+//! 6. if depth of field is on: the blur, into the target.
 //!
 //! With both off none of this exists in the frame: the renderer resolves to the target as it always did, and the
 //! textures here are not made until a pass is first asked for.
@@ -28,6 +29,8 @@ struct Textures {
     shaded_view: wgpu::TextureView,
     view_depth: wgpu::TextureView,
     occlusion: wgpu::TextureView,
+    /// The occlusion blurred across, which the blur down reads.
+    occlusion_across: wgpu::TextureView,
     /// How much of each pixel is in a tree's shadow.
     shadow_mask: wgpu::TextureView,
 }
@@ -37,12 +40,15 @@ pub struct PassGpu {
     uniform: wgpu::Buffer,
     depth_layout: wgpu::BindGroupLayout,
     occlusion_layout: wgpu::BindGroupLayout,
+    occlusion_blur_layout: wgpu::BindGroupLayout,
     compose_layout: wgpu::BindGroupLayout,
     blur_layout: wgpu::BindGroupLayout,
     shadow_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
     depth_pipeline: wgpu::RenderPipeline,
     occlusion_pipeline: wgpu::RenderPipeline,
+    occlusion_across_pipeline: wgpu::RenderPipeline,
+    occlusion_down_pipeline: wgpu::RenderPipeline,
     compose_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     textures: Option<Textures>,
@@ -100,6 +106,10 @@ impl PassGpu {
         let occlusion_layout = layout(
             "pass occlusion",
             &[uniform_entry(0), texture_entry(3, false)],
+        );
+        let occlusion_blur_layout = layout(
+            "pass occlusion blur",
+            &[uniform_entry(0), texture_entry(4, false)],
         );
         let compose_layout = layout(
             "pass compose",
@@ -220,12 +230,25 @@ impl PassGpu {
                 "fs_occlusion",
                 OCCLUSION_FORMAT,
             ),
+            occlusion_across_pipeline: pipeline(
+                "pass occlusion across",
+                &occlusion_blur_layout,
+                "fs_occlusion_across",
+                OCCLUSION_FORMAT,
+            ),
+            occlusion_down_pipeline: pipeline(
+                "pass occlusion down",
+                &occlusion_blur_layout,
+                "fs_occlusion_down",
+                OCCLUSION_FORMAT,
+            ),
             compose_pipeline: pipeline("pass compose", &compose_layout, "fs_compose", format),
             blur_pipeline: pipeline("pass blur", &blur_layout, "fs_blur", format),
             shadow_pipeline,
             shadow_layout,
             depth_layout,
             occlusion_layout,
+            occlusion_blur_layout,
             compose_layout,
             blur_layout,
             textures: None,
@@ -257,12 +280,12 @@ impl PassGpu {
     }
 
     /// What the textures of the frame's size hold, in bytes: two of colour and one of depth, four
-    /// bytes a pixel each, the shadows', one, and the occlusion's, eight bytes for each of a quarter of
-    /// the pixels.
+    /// bytes a pixel each, the shadows', one, and the occlusion's two, eight bytes for each of a
+    /// quarter of the pixels.
     pub fn bytes(&self) -> u64 {
         self.textures.as_ref().map_or(0, |held| {
             let pixels = u64::from(held.size.0) * u64::from(held.size.1);
-            pixels * 13 + pixels * 2
+            pixels * 13 + pixels * 4
         })
     }
 
@@ -282,6 +305,12 @@ impl PassGpu {
                 half,
                 OCCLUSION_FORMAT,
             ));
+            let occlusion_across = view(&Self::texture(
+                device,
+                "pass occlusion across",
+                half,
+                OCCLUSION_FORMAT,
+            ));
             let shadow_mask = view(&Self::texture(device, "pass shadows", size, SHADOW_FORMAT));
             self.textures = Some(Textures {
                 size,
@@ -289,6 +318,7 @@ impl PassGpu {
                 shaded_view: view(&shaded),
                 view_depth,
                 occlusion,
+                occlusion_across,
                 shadow_mask,
             });
         }
@@ -403,6 +433,30 @@ impl PassGpu {
                 "pass occlusion",
                 &self.occlusion_pipeline,
                 &self.group(device, &self.occlusion_layout, &[(3, &textures.view_depth)]),
+                &textures.occlusion,
+            );
+            full_screen(
+                encoder,
+                timer.as_deref_mut(),
+                "pass occlusion across",
+                &self.occlusion_across_pipeline,
+                &self.group(
+                    device,
+                    &self.occlusion_blur_layout,
+                    &[(4, &textures.occlusion)],
+                ),
+                &textures.occlusion_across,
+            );
+            full_screen(
+                encoder,
+                timer.as_deref_mut(),
+                "pass occlusion down",
+                &self.occlusion_down_pipeline,
+                &self.group(
+                    device,
+                    &self.occlusion_blur_layout,
+                    &[(4, &textures.occlusion_across)],
+                ),
                 &textures.occlusion,
             );
         }

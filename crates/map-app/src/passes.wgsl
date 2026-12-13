@@ -4,11 +4,12 @@
 // the last one the window's target. The `frame_*()` functions are the look
 // (`frame.look`), written in front of this file from its schema.
 //
-// Four entry points, each a full-screen triangle:
+// Six entry points, each a full-screen triangle:
 //   fs_linear   the MSAA depth as a distance in metres along the way the camera looks (nearest sample), R32Float
-//   fs_occlusion  the horizon-based occlusion at half resolution, R8Unorm
-//   fs_compose  the occlusion blurred against the depth and the trees' shadows laid over the colour (or the occlusion
-//               shown alone)
+//   fs_occlusion  the horizon-based occlusion at half resolution, with the depth it is for, Rg32Float
+//   fs_occlusion_across, fs_occlusion_down  its blur against the depth, one direction each, at half resolution
+//   fs_compose  the blurred occlusion, brought to each pixel against its depth, and the trees' shadows laid over the
+//               colour (or the occlusion shown alone)
 //   fs_blur     the depth of field (or its circle of confusion shown alone)
 // and one drawn for each tree, a box round where its shadow can fall:
 //   vs_shadow, fs_shadow  how much of a pixel's point is in the shadow of the tree's crown or trunk, R8Unorm, the
@@ -215,44 +216,80 @@ fn fs_occlusion(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     return occlusion_texel(term, z, inside);
 }
 
-// The occlusion at a full-resolution pixel: the half-resolution texels round it, each as much as it is of the
-// same surface (its depth against this pixel's, `frame_ao_edge()`) and as near as the blur reaches, so the
-// darkening stops at the edge of a thing and does not spill over it.
-fn blurred_occlusion(at: vec2<i32>, z: f32) -> f32 {
-    let half_at = at / 2;
+// The occlusion's blur, one direction at a time at half resolution (across, then down): the texels along `way` as far
+// as the blur reaches, each as much as it is near and of the same surface as this texel (its depth against this one's,
+// `frame_ao_edge()`), so the darkening stops at the edge of a thing and does not spill over it. Two passes of
+// `2 * reach + 1` texels are the square of them read once each: a Gaussian is the product of its two directions. Read
+// from every full-resolution pixel instead, the square cost 49 texels a pixel and half the passes' time.
+fn blurred_along(texel: vec2<i32>, way: vec2<i32>) -> vec4<f32> {
+    // its term and the depth of the pixel it stands for, -1 outside the map area (`occlusion_texel`)
+    let held = textureLoad(occlusion_map, texel, 0);
+    if (held.y < 0.0) {
+        return held;
+    }
+    let z = held.y;
     let reach = i32(round(frame_ao_blur()));
     let sigma = max(frame_ao_blur() * 0.6, 0.5);
     let edge = frame_ao_edge();
-    let here = vec2<f32>(at) + vec2<f32>(0.5);
+    let texels = vec2<i32>(textureDimensions(occlusion_map));
+    var sum = 0.0;
+    var weights = 0.0;
+    for (var step = -reach; step <= reach; step = step + 1) {
+        let at = texel + way * step;
+        if (any(at < vec2<i32>(0)) || any(at >= texels)) {
+            continue;
+        }
+        let other = textureLoad(occlusion_map, at, 0);
+        if (other.y < 0.0) {
+            continue;
+        }
+        let gap = abs(other.y - z) / z;
+        let apart = f32(step);
+        let weight = exp(-(apart * apart) / (2.0 * sigma * sigma)) * exp(-(gap * gap) / (edge * edge));
+        sum = sum + other.x * weight;
+        weights = weights + weight;
+    }
+    // the texel itself is in the sum with a weight of one
+    return vec4<f32>(sum / weights, z, 0.0, 1.0);
+}
+
+@fragment
+fn fs_occlusion_across(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    return blurred_along(vec2<i32>(frag.xy), vec2<i32>(1, 0));
+}
+
+@fragment
+fn fs_occlusion_down(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    return blurred_along(vec2<i32>(frag.xy), vec2<i32>(0, 1));
+}
+
+// The blurred occlusion at a full-resolution pixel: the four half-resolution texels round its centre, each as much as
+// it is near (bilinear) and of the same surface as this pixel, or the one nearest in depth when none is.
+fn blurred_occlusion(at: vec2<i32>, z: f32) -> f32 {
+    let place = (vec2<f32>(at) + vec2<f32>(0.5)) * 0.5 - vec2<f32>(0.5);
+    let first = vec2<i32>(floor(place));
+    let fraction = place - floor(place);
+    let edge = frame_ao_edge();
+    let texels = vec2<i32>(textureDimensions(occlusion_map));
     var sum = 0.0;
     var weights = 0.0;
     var nearest_term = 1.0;
     var nearest_gap = 1.0e9;
-    let texels = vec2<i32>(textureDimensions(occlusion_map));
-    for (var y = -reach; y <= reach; y = y + 1) {
-        for (var x = -reach; x <= reach; x = x + 1) {
-            let texel = half_at + vec2<i32>(x, y);
-            if (any(texel < vec2<i32>(0)) || any(texel >= texels)) {
-                continue;
-            }
-            // its term and the depth of the pixel it stands for, -1 outside the map area (`occlusion_texel`)
-            let held = textureLoad(occlusion_map, texel, 0);
-            if (held.y < 0.0) {
-                continue;
-            }
-            let texel_z = held.y;
-            let term = held.x;
-            let gap = abs(texel_z - z) / z;
-            let apart = (vec2<f32>(texel * 2) + vec2<f32>(1.0) - here) * 0.5;
-            let near_weight = exp(-dot(apart, apart) / (2.0 * sigma * sigma));
-            let same_surface = exp(-(gap * gap) / (edge * edge));
-            let weight = near_weight * same_surface;
-            sum = sum + term * weight;
-            weights = weights + weight;
-            if (gap < nearest_gap) {
-                nearest_gap = gap;
-                nearest_term = term;
-            }
+    for (var corner = 0; corner < 4; corner = corner + 1) {
+        let offset = vec2<i32>(corner & 1, corner >> 1);
+        let texel = clamp(first + offset, vec2<i32>(0), texels - vec2<i32>(1));
+        let held = textureLoad(occlusion_map, texel, 0);
+        if (held.y < 0.0) {
+            continue;
+        }
+        let gap = abs(held.y - z) / z;
+        let near = mix(vec2<f32>(1.0) - fraction, fraction, vec2<f32>(offset));
+        let weight = near.x * near.y * exp(-(gap * gap) / (edge * edge));
+        sum = sum + held.x * weight;
+        weights = weights + weight;
+        if (gap < nearest_gap) {
+            nearest_gap = gap;
+            nearest_term = held.x;
         }
     }
     if (weights < 0.0001) {

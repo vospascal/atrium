@@ -734,7 +734,9 @@ in neither is refused with all the keys); the bench window polls `frame.look` li
 depth is discarded (`Draw::Passes` is not in the list, and the renderer then makes nothing). With one on (`passes_gpu.rs`,
 shader `passes.wgsl`): the colour resolves into a texture of its own, the MSAA depth is **stored** (it has `TEXTURE_BINDING`
 always; the store is only when a pass runs), then full-screen passes: depth to metres (R32Float, the nearest of the four
-samples), occlusion at half resolution (R8Unorm) and its depth-aware blur laid over the colour, depth of field to the target.
+samples), occlusion at half resolution (Rg32Float: the term and the depth it is for), its depth-aware blur at half
+resolution, across and then down, the blurred term brought to each pixel and laid over the colour, depth of field to the
+target.
 **The plants are not in the depth a pass reads (2026-12-12).** With grass on the fields the occlusion made a meadow
 dark olive: its term was about 0.3 over the whole open field, because every tuft was a thing in the depth, shading
 its neighbours (seen with `--debug occlusion` on `meadow-hay-and-pasture-tiles`). So the plants are the last of the
@@ -779,8 +781,8 @@ tap stays inside the map area, so the palette's strip is copied unchanged and st
 noise, 6 steps each out to `ao_radius` (4 m, in the world, so it is the same at any zoom) in screen space; from each
 direction the highest the ground rises above the surface's own tangent plane (less `ao_bias`), weaker towards the radius;
 the normal is from the depths' differences on the nearer side, so an edge is not a slope. At half resolution, the texel
-stands for the nearest pixel of its four, then a 7x7 depth-aware blur (`ao_blur`, `ao_edge`) is laid over the colour at
-full resolution. `ao_gain` multiplies the horizon, because a dike or a bank rises only a few degrees and would shade
+stands for the nearest pixel of its four, then a 7x7 depth-aware blur (`ao_blur`, `ao_edge`), in two passes of 7 at half
+resolution, and each full-resolution pixel takes the four texels round it as much as they are near and of its surface. `ao_gain` multiplies the horizon, because a dike or a bank rises only a few degrees and would shade
 nothing; a thing that stands saturates, which `ao_strength` then limits. A pixel with a neighbour farther by `ao_rim` is the
 rim of a thing and is not shaded (its foot is). Flat water, flat fields and the sea are exactly 1.
 
@@ -810,7 +812,7 @@ faint at a dike and a bank and plain only at trees.
 build); the look at other zooms and tilts than the pictures; the occlusion's cost on a far larger map; the depth of field
 with the palette on in a real window (the picture is sharp there, as the headless picture shows).
 **With a third round**: the near field's blur (a sharp thing in front of the focus does not blur into what is behind it, a
-lens does), a separable occlusion blur (the 7x7 is most of its 2.2 ms), and the strength of the occlusion at the dikes.
+lens does), and the strength of the occlusion at the dikes. (The separable occlusion blur is done: "What a frame costs".)
 
 Tests of the passes: `passes::tests` (the zoom and tilt rule walked on both axes, the modes and the key, no plan with both
 off, the blur as the mode's width by the rule and the screen's height, the shader valid in naga with its entry points),
@@ -1213,6 +1215,13 @@ changes, both with every approved picture the same to the pixel and the GPU pict
   `R8Unorm` it was). The blur in the compose pass looks at 7 by 7 texels round every full-resolution pixel
   (`ao_blur = 3`) and found, for each, the nearest of its block of four again: about 245 reads a pixel at five
   million pixels. Now 49. The passes of the close view went from 8.9 to 3.1 ms.
+- **The occlusion is blurred at half resolution, across and then down** (`fs_occlusion_across`,
+  `fs_occlusion_down`), 7 texels each, and a full-resolution pixel reads only the four texels round it, as much as
+  they are near and of its own surface (`blurred_occlusion`). The 49 reads a pixel were half the passes' time: with
+  `ao_blur = 1` (9) the passes cost 2.0 ms against 3.6. Now on the whole start map at 2880x1800 (views
+  `700,-150,150`, `260,-440,220`, `600,-300,150`, tilt 55) the passes cost 1.8, 1.5 and 1.5 ms where they cost 3.6,
+  3.7 and 3.3, the frame 7.2, 8.4 and 6.9 ms where it was 9.8, 11.1 and 8.7. The pictures are 55 to 64 dB from
+  the 7x7's, the same to the eye; one approved picture changed, 0.25 % of its pixels at the crowns' leaves.
 
 **Where a frame's GPU time goes, pass by pass.** The profiles also list the GPU's own time for each render pass
 (`pass_timer.rs`: a timestamp at the start and the end of each, while profiling only; the device asks for
