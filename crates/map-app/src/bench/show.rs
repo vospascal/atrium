@@ -235,12 +235,9 @@ impl Show {
         self.screen.wind()
     }
 
-    pub fn orbited_by_pixels(&mut self, delta_x: f64, delta_y: f64) {
-        self.screen.orbited_by_pixels(delta_x, delta_y);
-    }
-
-    pub fn wheeled(&mut self, lines: f64) {
-        self.screen.wheeled(lines);
+    /// The screen, for the camera's controls (`camera_input`), which are the map window's.
+    pub fn screen_mut(&mut self) -> &mut Screen {
+        &mut self.screen
     }
 
     /// What to draw now.

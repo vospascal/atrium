@@ -806,7 +806,7 @@ impl Screen {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::chunks::touching;
     use crate::fixtures::some_land;
@@ -828,11 +828,11 @@ mod tests {
     }
 
     /// A page of this revision with nothing changed.
-    fn arrive(screen: &mut Screen, revision: u64) -> Option<PageChange> {
+    pub(crate) fn arrive(screen: &mut Screen, revision: u64) -> Option<PageChange> {
         screen.page_arrived(revision, extent(), pieces(), &[])
     }
 
-    fn screen() -> Screen {
+    pub(crate) fn screen() -> Screen {
         Screen::new(1440.0, 900.0, 2.0)
     }
 

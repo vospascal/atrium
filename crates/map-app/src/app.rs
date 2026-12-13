@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 use atrium_tiles::Pieces;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState};
 use winit::window::{Window, WindowId};
 
+use crate::camera_input;
 use crate::clock::Clock;
 use crate::command_line::ControlOptions;
 use crate::control::channel::{port_file, ControlServer, Failure, Limits};
@@ -302,38 +303,25 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorMoved { position, .. } => self.pointer_moved(position),
             WindowEvent::MouseInput { state, button, .. } => self.button(state, button),
-            WindowEvent::MouseWheel { delta, .. } => match delta {
-                MouseScrollDelta::LineDelta(_, lines) => {
-                    self.screen.wheeled(f64::from(lines));
-                    self.after_change();
-                }
-                MouseScrollDelta::PixelDelta(PhysicalPosition { x, y }) => {
-                    // two fingers on the trackpad move the map; with Option they turn and tilt it
-                    if self.modifiers.alt_key() {
-                        self.screen.orbited_by_pixels(x, y);
-                    } else {
-                        self.screen.panned_by_pixels(x, y);
-                    }
-                    self.after_change();
-                }
-            },
+            WindowEvent::MouseWheel { delta, .. } => {
+                camera_input::scrolled(&mut self.screen, delta, self.modifiers.alt_key());
+                self.after_change();
+            }
             WindowEvent::PinchGesture { delta, phase, .. } => {
-                if phase != TouchPhase::Cancelled {
-                    self.screen.pinched(delta);
+                if camera_input::pinched(&mut self.screen, delta, phase) {
                     self.after_change();
                 }
             }
             WindowEvent::RotationGesture { delta, phase, .. } => {
-                if phase != TouchPhase::Cancelled {
-                    self.screen.rotated(f64::from(delta));
+                if camera_input::rotated(&mut self.screen, delta, phase) {
                     self.after_change();
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if let Key::Character(character) = &event.logical_key {
                     let command = self.modifiers.super_key();
-                    if !command && !event.repeat && character.eq_ignore_ascii_case("t") {
-                        self.screen.tilt_toggled();
+                    if !command && !event.repeat && camera_input::keyed(&mut self.screen, character)
+                    {
                         self.after_change();
                     }
                     // the keys that change the world are the `world` tool's changes, asked for by key
@@ -509,23 +497,14 @@ impl App {
         let Some(gesture) = &mut self.gesture else {
             return;
         };
-        match gesture.moved((position.x, position.y), slop) {
-            gesture::Kind::Turn => {
-                self.screen
-                    .orbited_by_pixels(position.x - previous.0, position.y - previous.1);
+        let kind = gesture.moved((position.x, position.y), slop);
+        let position = (position.x, position.y);
+        if kind == gesture::Kind::Stroke {
+            if let Some(point) = self.screen.metres_at(position.0, position.1) {
+                self.session.drag_to(point);
             }
-            gesture::Kind::Grab => self.screen.grab_moved(
-                position.x,
-                position.y,
-                position.x - previous.0,
-                position.y - previous.1,
-            ),
-            gesture::Kind::Stroke => {
-                if let Some(point) = self.screen.metres_at(position.x, position.y) {
-                    self.session.drag_to(point);
-                }
-            }
-            gesture::Kind::ClickOrTurn | gesture::Kind::Pick => return,
+        } else if !camera_input::followed(&mut self.screen, kind, previous, position) {
+            return;
         }
         self.after_change();
     }
@@ -567,17 +546,13 @@ impl App {
                     shift: self.modifiers.shift_key(),
                     alt: self.modifiers.alt_key(),
                 };
-                let gesture = Gesture::pressed(button, keys, self.pointer);
-                match gesture.kind() {
-                    gesture::Kind::Pick | gesture::Kind::Stroke => {
-                        let Some(point) = self.screen.metres_at(x, y) else {
-                            return;
-                        };
-                        self.session
-                            .press(point, gesture.kind() == gesture::Kind::Pick);
-                    }
-                    gesture::Kind::Grab => self.screen.grab_started(x, y),
-                    gesture::Kind::ClickOrTurn | gesture::Kind::Turn => {}
+                let gesture = camera_input::pressed(&mut self.screen, button, keys, self.pointer);
+                if matches!(gesture.kind(), gesture::Kind::Pick | gesture::Kind::Stroke) {
+                    let Some(point) = self.screen.metres_at(x, y) else {
+                        return;
+                    };
+                    self.session
+                        .press(point, gesture.kind() == gesture::Kind::Pick);
                 }
                 self.gesture = Some(gesture);
             }
@@ -593,7 +568,7 @@ impl App {
             return;
         }
         self.gesture = None;
-        match gesture.released() {
+        match camera_input::released(&mut self.screen, gesture) {
             gesture::Release::Click => {
                 if let Some(point) = self.screen.metres_at(self.pointer.0, self.pointer.1) {
                     self.last_click = Some(point);
@@ -602,8 +577,7 @@ impl App {
                 }
             }
             gesture::Release::EndStroke => self.session.release(),
-            gesture::Release::EndGrab => self.screen.grab_ended(),
-            gesture::Release::Nothing => {}
+            gesture::Release::EndGrab | gesture::Release::Nothing => {}
         }
     }
 

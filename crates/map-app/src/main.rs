@@ -6,6 +6,7 @@ mod app;
 mod bench;
 mod by_size;
 mod camera;
+mod camera_input;
 mod chunks;
 mod clock;
 mod command_line;

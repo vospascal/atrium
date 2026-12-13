@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::WindowId;
 
 use crate::app::{open_window, Window3d};
@@ -19,7 +19,9 @@ use crate::bench::reload::{LookWatch, Reloaded, Watch};
 use crate::bench::scenario::Scenario;
 use crate::bench::show::Show;
 use crate::bench::{scenarios_directory, shaders_directory};
+use crate::camera_input;
 use crate::debug_view::DebugView;
+use crate::gesture::{self, Gesture};
 use crate::passes::DepthOfField;
 use crate::shortcut::wind_key;
 
@@ -154,7 +156,8 @@ pub fn run(first: Option<&str>) -> Result<(), String> {
         last_poll: Instant::now(),
         shader_status: "shader from the source folder".into(),
         shown_title: String::new(),
-        dragging: false,
+        press: None,
+        modifiers: ModifiersState::empty(),
         pointer: (0.0, 0.0),
         failure: None,
     };
@@ -186,7 +189,9 @@ struct Bench {
     last_poll: Instant,
     shader_status: String,
     shown_title: String,
-    dragging: bool,
+    /// The mouse button held down, if one is: the camera's controls are the map window's (`camera_input`).
+    press: Option<Gesture>,
+    modifiers: ModifiersState,
     pointer: (f64, f64),
     failure: Option<String>,
 }
@@ -345,6 +350,14 @@ impl Bench {
             Key::Named(NamedKey::Escape) => event_loop.exit(),
             Key::Character(text) => {
                 let text = text.as_str();
+                let camera = !self.modifiers.super_key()
+                    && self
+                        .show
+                        .as_mut()
+                        .is_some_and(|show| camera_input::keyed(show.screen_mut(), text));
+                if camera {
+                    return;
+                }
                 if let Some(step) = wind_key(text, false) {
                     if let Some(show) = &mut self.show {
                         show.wind_stepped(step);
@@ -425,7 +438,7 @@ impl ApplicationHandler for Bench {
                 });
                 self.load();
                 eprintln!(
-                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, G the grass and its flowers, H an hour later by the sun (shift-H the drawing's light), 0 the scenario's camera, R read the shader again, Esc quits; the drag turns, the wheel zooms"
+                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, G the grass and its flowers, H an hour later by the sun (shift-H the drawing's light), 0 the scenario's camera, R read the shader again, Esc quits; the camera as in the map's window: the left drag turns and tilts, the right or middle drag and two fingers move along the ground, Option and two fingers turn and tilt, the wheel and a pinch zoom, T between straight down and tilted"
                 );
             }
             Err(why) => {
@@ -462,26 +475,60 @@ impl ApplicationHandler for Bench {
             {
                 self.key(&event.logical_key, event_loop);
             }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorMoved { position, .. } => {
-                let previous = std::mem::replace(&mut self.pointer, (position.x, position.y));
-                if self.dragging {
-                    if let Some(show) = &mut self.show {
-                        show.orbited_by_pixels(position.x - previous.0, position.y - previous.1);
-                    }
+                let position = (position.x, position.y);
+                let previous = std::mem::replace(&mut self.pointer, position);
+                if let (Some(press), Some(show)) = (&mut self.press, &mut self.show) {
+                    let screen = show.screen_mut();
+                    let kind = press.moved(position, screen.click_slop());
+                    camera_input::followed(screen, kind, previous, position);
                 }
             }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => self.dragging = state == ElementState::Pressed,
-            WindowEvent::MouseWheel { delta, .. } => {
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, lines) => f64::from(lines),
-                    MouseScrollDelta::PixelDelta(position) => position.y / 40.0,
+            WindowEvent::MouseInput { state, button, .. } => {
+                let button = match button {
+                    MouseButton::Left => gesture::Button::Left,
+                    MouseButton::Middle => gesture::Button::Middle,
+                    MouseButton::Right => gesture::Button::Right,
+                    _ => return,
                 };
+                match state {
+                    // the bench paints nothing, so no key makes a press a stroke or a pick
+                    ElementState::Pressed if self.press.is_none() => {
+                        if let Some(show) = &mut self.show {
+                            let keys = gesture::Keys::default();
+                            self.press = Some(camera_input::pressed(
+                                show.screen_mut(),
+                                button,
+                                keys,
+                                self.pointer,
+                            ));
+                        }
+                    }
+                    ElementState::Released => {
+                        if let (Some(press), Some(show)) = (self.press, &mut self.show) {
+                            if press.button() == button {
+                                self.press = None;
+                                camera_input::released(show.screen_mut(), press);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
                 if let Some(show) = &mut self.show {
-                    show.wheeled(lines);
+                    camera_input::scrolled(show.screen_mut(), delta, self.modifiers.alt_key());
+                }
+            }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                if let Some(show) = &mut self.show {
+                    camera_input::pinched(show.screen_mut(), delta, phase);
+                }
+            }
+            WindowEvent::RotationGesture { delta, phase, .. } => {
+                if let Some(show) = &mut self.show {
+                    camera_input::rotated(show.screen_mut(), delta, phase);
                 }
             }
             _ => {}

@@ -38,6 +38,11 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   pointer at the press stays under it, at any tilt and turn; above the horizon, where the ray meets no
   ground, the point looked at moves by the pointer's distance at its own scale.
 - The wheel zooms and so does a pinch, about the point looked at and not about the pointer.
+- On a trackpad two fingers move along the ground, with Option they turn and tilt, and turning the fingers
+  turns the view; `T` is between looking straight down and the tilted view.
+- **The bench's window has the same controls** (`camera_input.rs`, one implementation for both windows,
+  2026-12-13). It had its own and they drifted: a trackpad's two fingers zoomed in the bench, and it could
+  not move along the ground at all (Pascal). The bench paints nothing, so its left button is only a turn.
 - **The scale is in the bottom right corner of the map** (`scale_bar.rs`, 2026-12-11): a line with the
   metres of ground it stands for, and a `+` over a `-` that step the zoom, half or twice the ground across
   for a click. The line is the longest round number of metres (1, 2 or 5 times a power of ten) that is no
@@ -95,6 +100,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `rim.rs` | which sides of which tiles are the map's rim: the one rule the walls are made from |
 | `walls.rs` | the soil walls along the rim: triangles from the rim and the terrain |
 | `gesture.rs` | what a press is: a click, a turn, a stroke, a pick or a grab |
+| `camera_input.rs` | the camera's share of a window's input (drags, wheel, trackpad, `T`), one implementation for the map's window and the bench's |
 | `spots.rs` | the empty places that touch the map: the one rule shared by the pale hexagons and the tool |
 | `screen.rs` | what a scroll, pinch, wheel or grab means; which chunks, detail and palette are current |
 | `chunks.rs` | the page as chunks, one for each of the generator's `Piece`s: their ground, which touch a rectangle, the order to draw them, and where a piece's drawing goes in a picture of a region (`transform`, here and not in `piece_draw.rs` so that the water's picture can use it without the two modules needing each other) |
@@ -915,8 +921,8 @@ cargo test -p atrium-map -- --ignored gpu::        # the same check inside the t
 
 Window keys: `]` next scenario, `[` previous, space pause, left/right step the water's clock a quarter of a
 second (and pause), up/down halve/double its speed (an eighth to four times), `+ - , .` the wind (as in the
-app), `W` the living water, `D` the next debug view (below), `0` the scenario's camera again, `R` read the shader again, Esc quits; the drag
-turns and tilts and the wheel zooms. The title says: the scenario, the wind, the clock and what the last
+app), `W` the living water, `D` the next debug view (below), `0` the scenario's camera again, `R` read the shader again, Esc quits; the
+camera's controls are the map window's ("Controls" above: drags, wheel, trackpad, `T`). The title says: the scenario, the wind, the clock and what the last
 reload said. A shader naga refuses does not stop anything: the last good one stays on the screen and the
 error (`water.wgsl:464: expected identifier ...`) is in the title and on stderr.
 
