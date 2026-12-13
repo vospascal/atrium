@@ -533,8 +533,14 @@ rosettes paint. Both far forms are now a setting, `by_size::Quality` (Pascal, 20
 low as the app starts): `Q`, `--quality`, `world {"quality"}`; the bench draws at high, so its approved pictures are
 unchanged, and one new scenario at low, approved by Pascal. Then the occlusion's blur at half resolution,
 across and then down, instead of 49 texels for every pixel: the passes over the frame 3.3 to 3.7 ms down to 1.5
-to 1.8, the frames 7 to 8.4 ms in the close views, the pictures the same to the eye. Not done: the frame just
-after a move.
+to 1.8, the frames 7 to 8.4 ms in the close views, the pictures the same to the eye. The frame just after a move,
+measured again on 2026-12-13 with smooth pans and walks driven over the control channel (`--timings` now prints the
+frame rate, each frame over 12 ms and each event that holds the window's thread over 4 ms): pans at 250 m run at the
+display's 120 fps with the worst frame 9 to 12 ms, so the stutter after a move is gone with the faster plants, trees
+and occlusion. Walking misses about one frame in ten at 120 Hz (16.7 ms where it should be 8.3), whose list and
+recording take 1 to 3 ms: the rest is the GPU, at the edge of the 120 Hz budget. Tried and undone: the upload of
+a chunk's 4096-pixel picture (12 ms on the window's thread) moved to a thread of its own; the frames after it were
+16 to 17 ms before and after, so it was not the cause. Not done: the walk's GPU frame under 8 ms.
 
 The map's controls (Pascal 2026-12-13, from Google Maps' corner): a **Layers** button in the bottom left of the map
 opens a panel of the look, the drawing and every debug view (`layers.rs`, `layers_svg.rs`; `world {"layer"}`,

@@ -34,7 +34,9 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                --seed, instead of a start map; there is then no share code in the title
   --seed       the seed of the start map and of the layout (default 1)
   --file       a map to read if the file exists, and where Cmd+S saves
-  --timings    print how long each part of a refresh and of a detail drawing took
+  --timings    print how long each part of a refresh and of a detail drawing took; in the window also the
+               frame rate every half second, a frame over 12 ms (its list and its recording; the rest is
+               waiting for the display or the GPU) and an event that held the window's thread over 4 ms
   --threads    how many threads draw chunks side by side (default: the cores but one)
   --wind       the wind of the world, <speed in m/s at 10 m>,<degrees it comes from>, as 8,225 (default
                4,225: a light breeze from the south west). The sea, the swell and the ripples of every

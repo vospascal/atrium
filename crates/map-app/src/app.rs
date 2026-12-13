@@ -96,6 +96,7 @@ pub fn run(
         blueprint_worker: BlueprintWorker::spawn(source.seed, threads, forward(&proxy)),
         palette_worker: PaletteWorker::spawn(forward(&proxy)),
         detail_worker: DetailWorker::spawn(threads, forward(&proxy)),
+
         pieces: None,
         session,
         screen: {
@@ -210,90 +211,21 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, event: Event) {
-        match event {
-            Event::Control(request) => self.control(request),
-            Event::Page { revision, laid } => {
-                if let Some(change) =
-                    self.screen
-                        .page_arrived(revision, laid.extent, laid.on_page, &laid.draw)
-                {
-                    if let Some(window) = &mut self.window {
-                        for piece in change.dropped {
-                            window.renderer.remove_chunk(piece);
-                        }
-                        for piece in change.detail_dropped {
-                            window.renderer.remove_detail(piece);
-                        }
-                    }
-                    self.pieces = Some((revision, laid.pieces));
-                    self.refresh_layout = Some(laid.times);
-                    self.upload = Duration::ZERO;
-                }
-            }
-            Event::Chunk { piece, drawn } => {
-                let land = &drawn.land;
-                if self.screen.chunk_arrived(piece, land) {
-                    if let Some(window) = &mut self.window {
-                        let started = Instant::now();
-                        window.renderer.set_chunk(piece, &drawn.levels);
-                        window.renderer.set_ground(piece, &land.heights);
-                        window.renderer.set_plants(piece, land.plants.as_deref());
-                        window
-                            .renderer
-                            .set_water(piece, land.water.as_deref().zip(drawn.water.as_deref()));
-                        if let Some(stand) = self.screen.stand(piece) {
-                            window.renderer.set_trees(piece, &stand);
-                        }
-                        self.upload += started.elapsed();
-                    }
-                }
-            }
-            Event::Drawn { revision, times } => self.drawn(revision, times),
-            Event::Detail {
-                revision,
-                piece,
-                level,
-                levels,
-                water,
-                took,
-            } => {
-                if let Some(let_go) = self.screen.detail_arrived(revision, piece, level) {
-                    if let Some(window) = &mut self.window {
-                        let started = Instant::now();
-                        window.renderer.set_detail(piece, &levels);
-                        if let Some(cover) = &water {
-                            window.renderer.set_water_detail(piece, cover);
-                        }
-                        for piece in let_go {
-                            window.renderer.remove_detail(piece);
-                        }
-                        if self.timings {
-                            eprintln!(
-                                "detail: column {}, row {} at {level}: drawn in {:.0} ms of one thread, uploaded in {:.0} ms",
-                                piece.column(),
-                                piece.row(),
-                                milliseconds(took),
-                                milliseconds(started.elapsed())
-                            );
-                        }
-                    }
-                }
-            }
-            Event::FontsRead(took) => {
-                if self.timings {
-                    eprintln!("fonts read in {:.0} ms", milliseconds(took));
-                }
-            }
-            Event::Palette { image } => {
-                if let Some(window) = &mut self.window {
-                    self.screen.palette_drawn(image.width, image.height);
-                    window.renderer.set_image(Slot::Palette, &[image]);
-                }
-            }
-            Event::BlueprintFailed(why) => self.session.blueprint_failed(why),
-            Event::Failed(why) => self.session.say(why),
+        let began = Instant::now();
+        let kind = match &event {
+            Event::Control(_) => "a control request",
+            Event::Page { .. } => "a page",
+            Event::Drawn { .. } => "the chunks",
+            Event::Detail { .. } => "a detail",
+            _ => "another event",
+        };
+        self.handle(event);
+        if self.timings && began.elapsed() > Duration::from_millis(4) {
+            eprintln!(
+                "slow event: {kind}, {:.1} ms",
+                milliseconds(began.elapsed())
+            );
         }
-        self.after_change();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -482,6 +414,93 @@ impl ApplicationHandler<Event> for App {
 }
 
 impl App {
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Control(request) => self.control(request),
+            Event::Page { revision, laid } => {
+                if let Some(change) =
+                    self.screen
+                        .page_arrived(revision, laid.extent, laid.on_page, &laid.draw)
+                {
+                    if let Some(window) = &mut self.window {
+                        for piece in change.dropped {
+                            window.renderer.remove_chunk(piece);
+                        }
+                        for piece in change.detail_dropped {
+                            window.renderer.remove_detail(piece);
+                        }
+                    }
+                    self.pieces = Some((revision, laid.pieces));
+                    self.refresh_layout = Some(laid.times);
+                    self.upload = Duration::ZERO;
+                }
+            }
+            Event::Chunk { piece, drawn } => {
+                let land = &drawn.land;
+                if self.screen.chunk_arrived(piece, land) {
+                    if let Some(window) = &mut self.window {
+                        let started = Instant::now();
+                        window.renderer.set_chunk(piece, &drawn.levels);
+                        window.renderer.set_ground(piece, &land.heights);
+                        window.renderer.set_plants(piece, land.plants.as_deref());
+                        window
+                            .renderer
+                            .set_water(piece, land.water.as_deref().zip(drawn.water.as_deref()));
+                        if let Some(stand) = self.screen.stand(piece) {
+                            window.renderer.set_trees(piece, &stand);
+                        }
+                        self.upload += started.elapsed();
+                    }
+                }
+            }
+            Event::Drawn { revision, times } => self.drawn(revision, times),
+            Event::Detail {
+                revision,
+                piece,
+                level,
+                levels,
+                water,
+                took,
+            } => {
+                if let Some(let_go) = self.screen.detail_arrived(revision, piece, level) {
+                    if let Some(window) = &mut self.window {
+                        let started = Instant::now();
+                        window.renderer.set_detail(piece, &levels);
+                        if let Some(cover) = &water {
+                            window.renderer.set_water_detail(piece, cover);
+                        }
+                        for piece in let_go {
+                            window.renderer.remove_detail(piece);
+                        }
+                        if self.timings {
+                            eprintln!(
+                                "detail: column {}, row {} at {level}: drawn in {:.0} ms of one thread, uploaded in {:.0} ms",
+                                piece.column(),
+                                piece.row(),
+                                milliseconds(took),
+                                milliseconds(started.elapsed())
+                            );
+                        }
+                    }
+                }
+            }
+            Event::FontsRead(took) => {
+                if self.timings {
+                    eprintln!("fonts read in {:.0} ms", milliseconds(took));
+                }
+            }
+            Event::Palette { image } => {
+                if let Some(window) = &mut self.window {
+                    self.screen.palette_drawn(image.width, image.height);
+                    window.renderer.set_image(Slot::Palette, &[image]);
+                }
+            }
+            Event::BlueprintFailed(why) => self.session.blueprint_failed(why),
+            Event::Failed(why) => self.session.say(why),
+        }
+        self.after_change();
+    }
+
     /// Every chunk the edit of `revision` changed is on screen.
     fn drawn(&mut self, revision: u64, times: DrawTimes) {
         self.session.blueprint_arrived(revision);
@@ -804,7 +823,9 @@ impl App {
                 self.session.say(why);
             }
         }
+        let began = Instant::now();
         let draws = self.frame_draws();
+        let listed = began.elapsed();
         let Some(window) = &mut self.window else {
             return;
         };
@@ -815,9 +836,22 @@ impl App {
                 let view = frame
                     .texture
                     .create_view(&wgpu::TextureViewDescriptor::default());
+                let recording = Instant::now();
                 window.renderer.draw(&view, width, height, &draws);
+                let recorded = recording.elapsed();
                 window.renderer.queue().present(frame);
-                if self.frame_counter.frame(self.now()).is_some() {
+                if self.timings && began.elapsed() > Duration::from_millis(12) {
+                    eprintln!(
+                        "slow frame: {:.1} ms, the list {:.1}, recorded and submitted {:.1}",
+                        milliseconds(began.elapsed()),
+                        milliseconds(listed),
+                        milliseconds(recorded)
+                    );
+                }
+                if let Some(reading) = self.frame_counter.frame(self.now()) {
+                    if self.timings {
+                        eprintln!("frames: {reading}");
+                    }
                     self.show_title();
                 }
             }
