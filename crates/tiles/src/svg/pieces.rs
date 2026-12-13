@@ -61,6 +61,9 @@ struct Entry {
     trees: Vec<StandingTree>,
     /// The clumps of reeds within `Pieces::REED_MARGIN` of the piece's square, in the layout's order.
     reeds: Vec<(f64, f64)>,
+    /// The stretches of the walking path that come within `Pieces::PATH_MARGIN` of the piece's square,
+    /// from start to end.
+    path: Vec<[(f64, f64); 2]>,
     /// The piece's water, or `None` for a piece with no water in it.
     water: Option<Water>,
     fingerprint: u64,
@@ -70,6 +73,14 @@ impl Pieces {
     /// How far outside a piece's square a clump of reeds is still one of its `reeds`, in metres:
     /// so a consumer that grows something round a clump, less wide than this, needs no other piece.
     pub const REED_MARGIN: f64 = 3.0;
+
+    /// How wide the walking path is, in metres: a footpath's 1.4 m, as the drawing draws it (its fill;
+    /// the drawn edge is outside it).
+    pub const PATH_WIDTH: f64 = crate::layout::PATH_WIDTH;
+
+    /// How far outside a piece's square a stretch of the path is still one of its `path`, in metres: more
+    /// than half its width, so a consumer that keeps something off the path needs no other piece.
+    pub const PATH_MARGIN: f64 = 2.0;
 
     /// Every piece the drawing reaches into, in order (row, then column), with its
     /// fingerprint: two pieces with the same fingerprint are the same drawing over the
@@ -142,6 +153,15 @@ impl Pieces {
             .map_or(&[], |index| &self.entries[index].reeds)
     }
 
+    /// The walking path where it comes within `PATH_MARGIN` of a piece's square: its stretches, each from
+    /// one point of the line to the next (metres east and north), from the path's start to its end. The
+    /// drawing draws it `PATH_WIDTH` wide, in the colour of dry earth.
+    pub fn path(&self, piece: Piece) -> &[[(f64, f64); 2]] {
+        self.entries
+            .binary_search_by_key(&piece, |entry| entry.piece)
+            .map_or(&[], |index| &self.entries[index].path)
+    }
+
     /// How many bytes the pieces hold: their drawings' text, their heights and grounds, their
     /// trees, reeds and water. For a program that says where its memory is.
     pub fn held_bytes(&self) -> u64 {
@@ -153,6 +173,7 @@ impl Pieces {
                     + entry.grounds.held_bytes()
                     + std::mem::size_of_val(entry.trees.as_slice())
                     + std::mem::size_of_val(entry.reeds.as_slice())
+                    + std::mem::size_of_val(entry.path.as_slice())
                     + entry.water.as_ref().map_or(0, Water::held_bytes)
             })
             .sum::<usize>() as u64
@@ -204,8 +225,26 @@ pub(super) fn cut(
             reeds.entry(piece).or_default().push((reed.x, reed.y));
         }
     }
+    let mut path: BTreeMap<Piece, Vec<[(f64, f64); 2]>> = BTreeMap::new();
+    if let Some(walking) = &layout.path {
+        for pair in walking.line.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            let reach = Pieces::PATH_MARGIN;
+            let (west, east) = (from.x.min(to.x) - reach, from.x.max(to.x) + reach);
+            let (south, north) = (from.y.min(to.y) - reach, from.y.max(to.y) + reach);
+            // rows count southward: the north-east corner's piece has the lower row
+            let (south_west, north_east) = (Piece::at(west, south), Piece::at(east, north));
+            for row in north_east.row()..=south_west.row() {
+                for column in south_west.column()..=north_east.column() {
+                    path.entry(Piece::new(column, row))
+                        .or_default()
+                        .push([(from.x, from.y), (to.x, to.y)]);
+                }
+            }
+        }
+    }
     let candidates = candidates(sheet, margin);
-    clock.step("trees and reeds per piece");
+    clock.step("trees, reeds and the path per piece");
     let reaching = Reaching::of(sheet, rings, &candidates, margin);
     let water_reaching = Reaching::of(water_sheet, rings, &candidates, margin);
     clock.step("what reaches each piece");
@@ -227,13 +266,20 @@ pub(super) fn cut(
                 let heights = Heights::over(*piece, samples);
                 let trees = standing.remove(piece).unwrap_or_default();
                 let reeds = reeds.remove(piece).unwrap_or_default();
+                let path = path.remove(piece).unwrap_or_default();
                 let with_trees = trees.iter().fold(
                     grounds.mixed_into(heights.mixed_into(fingerprint(&svg))),
                     |hash, tree| tree.mixed_into(hash),
                 );
                 let with_trees = reeds.iter().fold(with_trees, |hash, (east, north)| {
-                    mix_reed(hash, *east, *north)
+                    mix_point(hash, *east, *north)
                 });
+                let with_trees = path
+                    .iter()
+                    .flatten()
+                    .fold(with_trees, |hash, (east, north)| {
+                        mix_point(hash, *east, *north)
+                    });
                 let fingerprint = water
                     .as_ref()
                     .map_or(with_trees, |water| water.mixed_into(with_trees));
@@ -245,6 +291,7 @@ pub(super) fn cut(
                     grounds,
                     trees,
                     reeds,
+                    path,
                     water,
                 }
             })
@@ -629,11 +676,9 @@ fn rings_in(rings: &[&Vec<Point>], grown: &Window) -> Vec<Vec<Point>> {
         .collect()
 }
 
-/// A 64-bit hash of the text (FNV-1a): the same text is always the same
-/// number, within a run and between them, and a different text is nearly always
-/// a different one.
-/// `hash` with a clump of reeds at `east`, `north` mixed in (FNV-1a over its bits, as the rest is).
-pub(super) fn mix_reed(hash: u64, east: f64, north: f64) -> u64 {
+/// `hash` with a point at `east`, `north` mixed in, a clump of reeds or a point of the path (FNV-1a over its bits,
+/// as the rest is).
+pub(super) fn mix_point(hash: u64, east: f64, north: f64) -> u64 {
     [east, north]
         .into_iter()
         .map(f64::to_bits)
@@ -642,6 +687,9 @@ pub(super) fn mix_reed(hash: u64, east: f64, north: f64) -> u64 {
         })
 }
 
+/// A 64-bit hash of the text (FNV-1a): the same text is always the same
+/// number, within a run and between them, and a different text is nearly always
+/// a different one.
 fn fingerprint(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
@@ -731,7 +779,14 @@ mod tests {
                 .reeds(*piece)
                 .iter()
                 .fold(with_trees, |hash, (east, north)| {
-                    mix_reed(hash, *east, *north)
+                    mix_point(hash, *east, *north)
+                });
+            let with_trees = pieces
+                .path(*piece)
+                .iter()
+                .flatten()
+                .fold(with_trees, |hash, (east, north)| {
+                    mix_point(hash, *east, *north)
                 });
             let with_water = pieces
                 .water(*piece)

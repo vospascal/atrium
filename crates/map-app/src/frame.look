@@ -98,6 +98,14 @@ sky_night_horizon = 0.20 0.25 0.38
 # range: 0 to 1
 sky_night_zenith = 0.08 0.11 0.22
 
+# Past the map's edge, walking (`surroundings.rs`): the land and the sea go on, in flat tones as the drawing's far
+# fields. The land's is a field's green of the drawing, the sea's the generator's sea (#7fa6a8). By eye.
+# range: 0 to 1
+surroundings_land = 0.72 0.75 0.41
+
+# range: 0 to 1
+surroundings_sea = 0.50 0.65 0.66
+
 # How far one can see, in kilometres: the far land fades into the sky's horizon colour as 1 - exp(-3.912 d / V), the
 # meteorological range of Koschmieder's law, where a black thing at V is 2 % of its contrast. Weather, not physics: a
 # hazy summer day is about 10 km, the clear air after rain 40 km and more, mist under 1 km. Only walking.

@@ -26,11 +26,16 @@ impl Land {
     pub fn of(pieces: &Pieces, piece: Piece) -> Option<Land> {
         let heights = Ground::of(pieces.heights(piece)?);
         // what the kind of ground grows, reed round the generator's clumps of reeds along the water,
-        // and nothing where the generator has water
+        // and nothing where the generator has water or the walking path
         let (grounds, water) = (pieces.grounds(piece), pieces.water(piece));
         let reed = plants::round_the_reeds(pieces.reeds(piece), piece.corner());
+        let path = plants::on_the_path(pieces.path(piece), piece.corner());
         let plants = PlantField::of(&heights, |column, row| {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {
+                return None;
+            }
+            // a path is trodden bare: its earth shows, as the drawing draws it
+            if path[row * PlantField::ACROSS + column] {
                 return None;
             }
             if reed[row * PlantField::ACROSS + column] {

@@ -31,7 +31,7 @@ const LEAST_HEIGHT: f64 = 0.01;
 /// chunk). Between two of them the surface along the side is one straight line, so a
 /// wall whose top is taken at each of them and joined by straight lines is on the
 /// surface exactly. They are at most a metre apart.
-fn bends(side: &Side) -> Vec<f64> {
+pub fn bends(side: &Side) -> Vec<f64> {
     let (east_change, north_change) = (side.to.0 - side.from.0, side.to.1 - side.from.1);
     let mut along = vec![0.0, 1.0];
     let mut crossings = |start: f64, change: f64| {

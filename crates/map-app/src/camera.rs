@@ -57,7 +57,7 @@ pub const WALK_FIELD_OF_VIEW_DEGREES: f64 = 60.0;
 const WALK_FOCUS_METRES: f64 = 20.0;
 
 /// Walking, what the camera sees ends this far away: past the far side of the start map.
-const WALK_FAR_METRES: f64 = 3000.0;
+pub const WALK_FAR_METRES: f64 = 3000.0;
 
 /// Nearer than this to the camera, in metres of depth, nothing is drawn.
 pub const NEAR_METRES: f64 = 0.5;

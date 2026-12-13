@@ -137,3 +137,9 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-13 `damp-ground-with-rushes-tiles@0.png`: Pascal approved 2026-12-13 ('nice'): tussocks of soft rush in the damp ground, a deeper green than the grass
 - 2026-12-13 `a-wood-and-a-meadow-at-low-quality-tiles@0.png`: New scenario: the far forms at low quality, the app's start (one-triangle tufts, trees with fewer leaves); approved by Pascal 2026-12-13 beside the same at high
 - 2026-12-13 `grass-at-a-wood-under-the-passes-tiles@0.png`: The occlusion blurred at half resolution, across then down, instead of 7x7 texels for every pixel: 0.25 % of pixels in the crowns; approved by Pascal 2026-12-13
+- 2026-12-13 `a-wood-and-a-meadow-at-low-quality-tiles@0.png`: the walking path is bare earth: no grass within its drawn width
+- 2026-12-13 `damp-ground-with-rushes-tiles@0.png`: the walking path is bare earth: no grass within its drawn width
+- 2026-12-13 `evening-sun-on-a-wood-and-a-meadow-tiles@0.png`: the walking path is bare earth: no grass within its drawn width
+- 2026-12-13 `grass-at-a-wood-under-the-passes-tiles@0.png`: the walking path is bare earth: no grass within its drawn width
+- 2026-12-13 `meadow-hay-and-pasture-tiles@0.png`: the walking path is bare earth: no grass within its drawn width
+- 2026-12-13 `willows-lane-close-tiles@0.png`: the walking path is bare earth: no grass within its drawn width

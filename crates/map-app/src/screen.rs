@@ -1142,6 +1142,10 @@ impl Screen {
         single_piece: Option<MetreRect>,
     ) -> Vec<Draw> {
         let sight = self.visible();
+        let walking = self.camera.as_ref().is_some_and(Camera::is_walking);
+        // the places a tile could be painted are white hexagons past the rim: from eye height they are
+        // wedges of white where the land goes on, and walking nobody paints
+        let spots = if walking { &[] } else { spots };
         scene::draw_list(&scene::Frame {
             window_height: self.window_height,
             camera: self.camera.as_ref(),
@@ -1171,6 +1175,16 @@ impl Screen {
             sky: self.camera.as_ref().map_or_else(Vec::new, |camera| {
                 crate::sky::triangles(camera, self.map_area(), self.sky_colours())
             }),
+            surroundings: if walking {
+                crate::surroundings::triangles(
+                    rim,
+                    &self.terrain,
+                    self.frame_look.colour("surroundings_land"),
+                    self.frame_look.colour("surroundings_sea"),
+                )
+            } else {
+                Vec::new()
+            },
             light: self.hour.map(Light::at),
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {

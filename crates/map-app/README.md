@@ -78,8 +78,14 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   sunset's sky is far brighter than the land under it, and tinted it came out grey. The far land fades into the
   horizon's colour by Koschmieder's law, keeping exp(-3.912 d / V) of its own, with V the visibility
   (`haze_visibility`, 10 km, a hazy summer day: 21 % haze at 600 m, 44 % at 1.5 km); a walk always runs the passes
-  for it. Known: the island is 600 m across, so its far edge keeps most of its colour and is still a line against
-  the haze; real land past the edge would hide it.
+  for it. Past the map's edge the land and the sea go on (`surroundings.rs`, Pascal 2026-12-13: the slab's edge was a
+  line round the world against the haze): from every outer side of the rim a strip falls from the surface to 0 within
+  150 m and lies flat out to 3 km past the map, its far corners carried straight out from the map's middle so that
+  neighbouring strips share them. The sea's colour where the rim is at 0, the land's elsewhere (`surroundings_sea`,
+  `surroundings_land`). The strip's near edge follows the surface at every bend along the side, as the wall's top
+  does: a straight edge between two corners floated over a dip in a dune, and the sky showed under it. A side whose way
+  out of its tile crosses the outline (a hole, a deep bay) has none. While walking the spare hexagons a tile could be
+  painted on are not drawn: from eye height they were white wedges where the land goes on.
   `view` takes `zoom: "in" | "out" | "whole"` and its answer has `scale` (`says`, `metres`, `pixels`). The buttons
   and the panel with the number are one picture, drawn again only when the number changes (a millisecond,
   on the window's thread); the line is three rectangles of the frame. Both are drawn **over the finished
@@ -1762,6 +1768,10 @@ heath, a marsh and a bog can follow as rows.
   with gaps between, as the pond sketch has, where the drawing has its dots, and none at a bridge or the
   path. No new form or shader: a clump is the marsh's row on those samples. A clump is a little square, the
   row being the nearest sample's. It costs nothing measured (a ditch and a canal 2 ms a frame either way).
+- **The walking path is bare** (`Pieces::path`, Pascal 2026-12-13: the grass covered it): nothing grows on a
+  sample within `plants::PATH_BARE_HALF_WIDTH` of the path's line, half the drawn 1.4 m and the drawing's
+  0.35 m edge, so the drawing's dry earth shows where it draws the path (`plants::on_the_path`, pure). The
+  grass's edge along it is the samples' metre steps, as a clump of reed is a little square.
 - **A flower's head** is one of four colours, of flowers a Dutch meadow has: the yellow of a buttercup, the
   white of a daisy, the pink of red clover, the lilac of the cuckoo flower (the colours by eye).
 - **Seen and set three ways**: `G` in the window and in the bench, `--no-plants` with `--picture`,

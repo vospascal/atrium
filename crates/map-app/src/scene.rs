@@ -205,6 +205,8 @@ pub struct Frame<'a> {
     pub pin: Vec<WorldVertex>,
     /// The sky behind the world, from eye height (`sky.rs`); none from above.
     pub sky: Vec<Vertex>,
+    /// The sea and the land past the map's edge, from eye height (`surroundings.rs`); none from above.
+    pub surroundings: Vec<WorldVertex>,
 }
 
 /// The scale of a frame (`scale_bar.rs`), in physical pixels of the window.
@@ -270,6 +272,9 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             let wall = walls::triangles(frame.rim, frame.terrain);
             if !wall.is_empty() {
                 draws.push(Draw::Solid(wall));
+            }
+            if !frame.surroundings.is_empty() {
+                draws.push(Draw::Solid(frame.surroundings.clone()));
             }
             // shadows are see-through and lie on every chunk's ground, so they come
             // after all of it; the trees after them, solid, hide what they stand over. By a
@@ -714,6 +719,7 @@ mod tests {
             passes: None,
             pin: Vec::new(),
             sky: Vec::new(),
+            surroundings: Vec::new(),
         }
     }
 

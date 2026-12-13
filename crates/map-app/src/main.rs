@@ -64,6 +64,7 @@ mod sky;
 mod spots;
 mod stroke;
 mod sun;
+mod surroundings;
 mod terrain;
 mod tool;
 mod tree_forms;

@@ -126,6 +126,45 @@ pub fn round_the_reeds(clumps: &[(f64, f64)], corner: (f64, f64)) -> Vec<bool> {
     reed
 }
 
+/// How far from the walking path's line nothing grows, in metres: half the drawn path's width
+/// (`Pieces::PATH_WIDTH`) and its drawn edge (the generator's 0.35 m outline), so the grass stops where the
+/// drawing's earth does. A tuft takes its kind from the nearest sample of the field, so the bare strip's
+/// edge is the samples' metre steps.
+pub const PATH_BARE_HALF_WIDTH: f64 = atrium_tiles::Pieces::PATH_WIDTH / 2.0 + 0.35;
+
+/// Which samples of a piece whose north-west corner is `corner` (metres east, metres north) are within
+/// `PATH_BARE_HALF_WIDTH` of the walking path's stretches (`Pieces::path`): row by row from the north side,
+/// as a field's.
+pub fn on_the_path(stretches: &[[(f64, f64); 2]], corner: (f64, f64)) -> Vec<bool> {
+    let across = PlantField::ACROSS;
+    let mut bare = vec![false; across * across];
+    let (west, north) = corner;
+    let reach = PATH_BARE_HALF_WIDTH;
+    for [from, to] in stretches {
+        // in the field's columns and rows
+        let (from, to) = ((from.0 - west, north - from.1), (to.0 - west, north - to.1));
+        let (along_column, along_row) = (to.0 - from.0, to.1 - from.1);
+        let length_squared = (along_column * along_column + along_row * along_row).max(1e-12);
+        let first = |a: f64, b: f64| (a.min(b) - reach).ceil().max(0.0) as usize;
+        let last = |a: f64, b: f64| ((a.max(b) + reach).floor().max(-1.0) + 1.0) as usize;
+        for row in first(from.1, to.1)..last(from.1, to.1).min(across) {
+            for column in first(from.0, to.0)..last(from.0, to.0).min(across) {
+                let (column_off, row_off) = (column as f64 - from.0, row as f64 - from.1);
+                let share = ((column_off * along_column + row_off * along_row) / length_squared)
+                    .clamp(0.0, 1.0);
+                let (across_column, across_row) = (
+                    column_off - share * along_column,
+                    row_off - share * along_row,
+                );
+                if across_column * across_column + across_row * across_row <= reach * reach {
+                    bare[row * across + column] = true;
+                }
+            }
+        }
+    }
+    bare
+}
+
 /// The form of each row, for the shader.
 pub fn forms() -> impl Iterator<Item = Form> {
     ROWS.iter().map(|(.., form)| *form)
@@ -322,6 +361,27 @@ fn blocks_of(sample: usize, cells: usize) -> impl Iterator<Item = usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_grows_within_the_paths_drawn_width_and_its_edge_and_it_grows_just_past_it() {
+        // a path running east along the piece's 10th row, from the west side to the east side
+        let corner = (0.0, 0.0);
+        let path = [[(-5.0, -10.0), (200.0, -10.0)]];
+        let bare = on_the_path(&path, corner);
+        let at = |column: usize, row: usize| bare[row * PlantField::ACROSS + column];
+        for column in 0..PlantField::ACROSS {
+            assert!(at(column, 10), "on the line at {column}");
+            // a metre off the line is within the drawn edge (0.7 + 0.35 m), two metres is not
+            assert!(at(column, 9) && at(column, 11));
+            assert!(!at(column, 8) && !at(column, 12));
+        }
+        // a stretch elsewhere leaves this piece alone, and the far end of a stretch is round
+        assert!(on_the_path(&[[(500.0, -10.0), (600.0, -10.0)]], corner)
+            .iter()
+            .all(|bare| !bare));
+        let ending = on_the_path(&[[(-5.0, -10.0), (20.0, -10.0)]], corner);
+        assert!(ending[10 * PlantField::ACROSS + 21] && !ending[10 * PlantField::ACROSS + 22]);
+    }
 
     #[test]
     fn grass_grows_on_the_grasslands_reed_in_a_marsh_and_nothing_else_yet() {

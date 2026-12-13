@@ -551,5 +551,9 @@ window (the person button places them with a circle on the ground like a map app
 under the pointer; the arrows walk at 6 m/s, Pascal's pace, and turn; a drag looks round; a 60 degree lens and eyes at
 1.9 m, Pascal's; `walk.rs`). Round 3 done: a drawn sky over the horizon while walking (`sky.rs`), which follows the hour
 (day, low sun, dusk, night, by the sun's elevation; the light's tint taken off it), and the far land fading into its
-haze by Koschmieder's law (`haze_visibility` in `frame.look`). Not done: the island's far edge is still a line
-against the haze, as there is no land past it.
+haze by Koschmieder's law (`haze_visibility` in `frame.look`). Round 4: past the map's edge the land and the sea go
+on to 3 km in flat tones (`surroundings.rs`), falling from the edge to 0 m within 150 m; the spare hexagons are not
+drawn while walking. To be judged by Pascal. And the walking path is bare earth (Pascal: the grass covered it): the
+pieces carry the path's line (`Pieces::path`), and nothing grows within half its drawn width and its edge
+(`plants::on_the_path`), so the drawing's dry-earth colour shows. Next, asked: drawing your own paths, as in a city
+builder: the plan is `docs/drawn-paths-plan.md`, with three questions for Pascal.
