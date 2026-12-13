@@ -531,4 +531,13 @@ ms a frame); the whole map's pictures the same to the eye. Then the trees' far f
 (`Steps::leaves`), 2.5 to 2.2 ms in a wood, since half of the trees' cost is pixels the overlapping
 rosettes paint. Both far forms are now a setting, `by_size::Quality` (Pascal, 2026-12-13: low, medium and high,
 low as the app starts): `Q`, `--quality`, `world {"quality"}`; the bench draws at high, so its approved pictures are
-unchanged, and one new scenario at low, approved by Pascal. Not done: the frame just after a move.
+unchanged, and one new scenario at low, approved by Pascal. Then the occlusion's blur at half resolution,
+across and then down, instead of 49 texels for every pixel: the passes over the frame 3.3 to 3.7 ms down to 1.5
+to 1.8, the frames 7 to 8.4 ms in the close views, the pictures the same to the eye. Not done: the frame just
+after a move.
+
+The map's controls (Pascal 2026-12-13, from Google Maps' corner): a **Layers** button in the bottom left of the map
+opens a panel of the look, the drawing and every debug view (`layers.rs`, `layers_svg.rs`; `world {"layer"}`,
+`--layer`). Next, asked: the zoom buttons in a stack with one that brings the map back to the middle; then a walk
+view, a person dropped on the map seeing it from eye height (tried in two pictures with the tilt limit lifted: it
+holds up; needs the camera to look level, a sky, seeing further, and walking keys).
