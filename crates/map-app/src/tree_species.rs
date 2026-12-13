@@ -475,7 +475,7 @@ pub fn wgsl() -> String {
     let count = Species::ALL.len();
     let _ = write!(
         text,
-        "var<private> SPECIES: array<Species, {count}> = array<Species, {count}>("
+        "const SPECIES: array<Species, {count}> = array<Species, {count}>("
     );
     for species in Species::ALL {
         let shape = shape(species);

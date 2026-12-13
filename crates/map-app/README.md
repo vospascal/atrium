@@ -69,13 +69,19 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
 - A wheel (`LineDelta`) zooms. A trackpad's two-finger scroll (`PixelDelta`) moves along the ground; with
   Option it turns and tilts; a rotate gesture turns; a pinch zooms. `T` goes between the top view and 50
   degrees looking at the same point. `L` goes between things drawn by their size on the screen and everything in
-  full ("Drawn by size on the screen"). `G` turns the grass and its flowers on and off ("Grass and flowers"),
+  full ("Drawn by size on the screen"), and `Q` steps the quality, low, medium, high ("Quality"). `G` turns the grass and its flowers on and off ("Grass and flowers"),
   `H` lights the map by the sun an hour later, from noon, and shift-`H` gives the drawing's own light back
   ("Day and night"). `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
   not asked. The title says the wind while the water lives.
+- **The title says how fast the window draws** (2026-12-13, `frame_rate.rs`): frames a second, the mean time
+  from one frame to the next and the worst of them, over each half second of frames, as `84 fps (11.9 ms a
+  frame, worst 25.6)`. The window draws only when something changes, or every frame while living water is in
+  sight, so a gap of more than a quarter of a second is the window resting and starts a new count; presenting
+  waits for the display, so the count is at most its rate (120 here). The `world` tool says the same reading
+  as `frames` (left out headless).
 - No spot is shown under the pointer while a drag is turning or moving.
 
 ## How it is built
@@ -96,10 +102,12 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `water_picture.rs` | where the shader paints: the generator's water drawing with what is over it taken out |
 | `shaders.rs` | **the list of shaders** (`LIST`): each one's files, the one place that joins them into the text the GPU gets, and the check that naga accepts it |
 | `water_shader.rs`, `water.wgsl` | the water's constants written from `waves.rs`, and the water's own WGSL |
-| `bench/` | the shader bench: scenarios, faked scenes, the window with live reload, the approved pictures and the sheet (see "Shaders and the bench") |
+| `bench/` | the shader bench: scenarios, faked scenes, the window with live reload, the approved pictures, the sheet and the profile of a frame (see "Shaders and the bench" and "What a frame costs") |
+| `pass_timer.rs` | the GPU's own time for each render pass of a frame, while profiling only (see "What a frame costs") |
 | `rim.rs` | which sides of which tiles are the map's rim: the one rule the walls are made from |
 | `walls.rs` | the soil walls along the rim: triangles from the rim and the terrain |
 | `gesture.rs` | what a press is: a click, a turn, a stroke, a pick or a grab |
+| `frame_rate.rs` | how fast the window draws, counted over half a second of the frames it presents, for its title and the `world` tool |
 | `camera_input.rs` | the camera's share of a window's input (drags, wheel, trackpad, `T`), one implementation for the map's window and the bench's |
 | `spots.rs` | the empty places that touch the map: the one rule shared by the pale hexagons and the tool |
 | `screen.rs` | what a scroll, pinch, wheel or grab means; which chunks, detail and palette are current |
@@ -915,6 +923,7 @@ atrium-map --bench [scenario]                      # a window; ] and [ change sc
 atrium-map --bench-sheet out.png [scenario...]     # every scenario at its first time, one picture (or out-1.png ...) + timings
 atrium-map --bench-picture scenario out.png [--time s] [--size WxH] [--wind speed,from] [--debug view]
 atrium-map --bench-check [scenario...]             # draw each scenario at each of its times, compare with bench/approved
+atrium-map --bench-profile [scenario...] [--size WxH] [--frames n]   # what a frame costs, and each part of it (below)
 atrium-map --bench-approve <scenario|all> --reason "why it is right"
 cargo test -p atrium-map -- --ignored gpu::        # the same check inside the tests (the GPU tests; the shader list's naga test is in the everyday run)
 ```
@@ -1166,6 +1175,89 @@ other over the 64 m of the sea share (32 m each side); on the full map I looked 
 line. A narrower blend was not tried, so what width is the least that hides it at that scale is not known;
 the pale streaks left in the sea on the full map (left of the middle) were not traced to a cause.
 
+## What a frame costs: the profile (2026-12-13)
+
+`--bench-profile` (and the MCP `bench` tool's `profile` action, `bench/profile.rs`) draws each scenario at its
+first time many times (15 by default), waits for the GPU after each, and takes the median; then again with
+one part left out of the draw list at a time: the plants, the trees, their shadows on the ground, the water,
+the passes over the frame. **A part's cost is what leaving it out saves.** Nothing is read back, and the size
+is chosen: the map window draws at its physical pixels, so a Retina window is `--size 2880x1800`, four
+samples each. It also says how many chunks, tufts and trees a frame draws, and how long its draw list takes
+to make (under 0.05 ms; the first one of a scenario takes about 5, once). Pascal asked for it on 2026-12-13
+("fps is going down a lot") instead of a guess at what was slow.
+
+What it found at once: **the trees seen near were nearly the whole frame** (16 of 17 ms in a wood with an
+orchard, 26 of 31 in the close tilted view), and the same at a quarter of the pixels and at four times, so the
+time was in the vertex shader, not the pixels. The species' rows of `tree_species.rs` were written as a
+`var<private>` array: a private variable is every invocation's own, so each of a near tree's 3,510 vertices
+copied the whole table before it began. As a `const` they are not copied: 16.4 ms became 1.6 and 26 became
+0.6, every approved picture the same to the pixel. `shaders::tests::no_shader_holds_a_table_in_a_private_variable`
+now refuses a table in a private variable in every shader. After it (1440x900 / 2880x1800, ms a frame):
+
+| scenario | frame | plants | trees | tree shadows | passes over the frame |
+|---|---|---|---|---|---|
+| `ao-trees-on-a-dike-tiles` | 6.8 / 17.9 | 2.9 / 6.7 | 0.5 at 2880 | 0.1 | 3.7 / 9.7 |
+| `grass-at-a-wood-under-the-passes-tiles` | 6.3 / 16.5 | 2.3 / 3.0 | 1.3 at 2880 | 0.1 | 4.4 / 11.5 |
+| `dof-close-and-tilted-tiles` | 5.0 / 10.6 | 2.3 / 5.2 | 0.7 at 2880 | 0.3 at 2880 | 0.4 / 1.2 |
+| `evening-sun-on-a-wood-and-a-meadow-tiles` | 5.0 / 11.0 | 2.4 / 3.1 | 0.4 / 0.7 | 1.2 / 6.1 | 1.2 / 6.1 |
+
+What was left grew with the pixels: at a Retina size the passes over the frame, then the plants. Two more
+changes, both with every approved picture the same to the pixel and the GPU picture tests passing:
+
+- **A tuft is drawn as a triangle strip of 9 points, not a list of 21** (`TUFT_VERTICES`). The vertex shader
+  works a tuft out from its number alone, all of it (its place, mound, band, tussock, colour), for each vertex
+  it is run for; in a list each inner point was run two or three times. The plants of the close view below went
+  from 12.0 to 7.5 ms.
+- **The occlusion texture holds, beside each half-resolution texel's term, the depth of the pixel of its block
+  it stands for** (`Rg32Float`, `occlusion_texel` in `passes.wgsl`; the term is still rounded to eight bits as the
+  `R8Unorm` it was). The blur in the compose pass looks at 7 by 7 texels round every full-resolution pixel
+  (`ao_blur = 3`) and found, for each, the nearest of its block of four again: about 245 reads a pixel at five
+  million pixels. Now 49. The passes of the close view went from 8.9 to 3.1 ms.
+
+**Where a frame's GPU time goes, pass by pass.** The profiles also list the GPU's own time for each render pass
+(`pass_timer.rs`: a timestamp at the start and the end of each, while profiling only; the device asks for
+`TIMESTAMP_QUERY` where the adapter has it). It is how the compose pass's blur was not found: on this Mac (M3
+Max, Metal) a pass that draws into the frame's own target reads 0, which the profile says as "not timed", and the
+GPU overlaps passes, so a pass's time may hold some of the next's. What leaving a part out saves is the surer
+number; the pass times say where inside a part to look.
+
+What was tried and not kept, measured on the plants (`ao-trees-on-a-dike` and `dof-close-and-tilted` at 2880x1800,
+4.5 and 4.3 ms): the `discard` in their fragment shader taken out (it turns off the GPU's hidden-surface removal),
+no gain; the mounds' noise left out, 0.7 to 0.9 ms less; the bands', 0.5 to 0.6; the whole fragment shader a flat
+colour, 1.2. The rest, about 3 ms, is drawing ten million thin triangles four samples each; the number of tufts
+follows the physical pixels, so a Retina window draws twice the tufts of the same window at scale 1 (a choice of
+look, not changed).
+
+**The whole map.** `--picture out.png --timings` profiles the frame it draws the same way (the start map, 30 by
+26 tiles, 56 chunks, as the window draws it: the same `Screen` and `Renderer`). At 2880x1800 and scale 2,
+tilted 55°, ms a frame:
+
+| view (`--view`) | tufts / trees in full | before | the trees' table | and the strip and the occlusion's depth | plants | trees | passes over the frame |
+|---|---|---|---|---|---|---|---|
+| the window's opening view | 0.54 M / 144 | not measured | 11.0 | 8.1 | 2.3 | 0.5 | 1.6 |
+| `600,-300,150` | 1.25 M / 574 | 58.2 | 23.4 | 13.4 | 7.0 | 0.3 | 3.3 |
+| `700,-150,150` | 0.80 M / 1182 | 94.7 | 19.3 | 11.8 | 4.2 | 2.4 | 3.5 |
+| `260,-440,220` | 1.01 M / 730 | 67.4 | 22.1 | 14.2 | 5.3 | 1.1 | 3.3 |
+| `450,-150,150` | 1.16 M / 644 | not measured | 20.6 | 11.8 | 6.1 | 0.5 | 3.5 |
+| `500,-450,120` | 1.05 M / 121 | not measured | 21.3 | 11.9 | 6.2 | 0.0 | 3.4 |
+
+**A far tuft as one triangle** (the step `plant`, 24 pixels tall; see "Plants"), measured on the same views
+(full strip, then 12 pixels, then 24; the plants' cost in brackets): `600,-300,150` 13.3 (7.1), 10.6 (4.5), 8.7
+(2.7); `700,-150,150` 11.6 (4.2), 10.0 (2.5), 9.2 (1.8); `260,-440,220` 14.1 (5.3), 11.6 (2.8), 10.3 (1.5);
+`450,-150,150` 11.5 (5.9), 8.9 (3.3), 7.8 (2.2). What it took to learn:
+
+- **The triangles are not instances.** Drawn as an instance of three points a tuft, as the strip is, every tuft a
+  triangle made the frame slower, 17.2 ms against 13.4: the GPU runs the vertices of one instance together, and
+  three leave most of its lanes empty. Drawn as one list of three points a tuft (`vertex_far_tuft`, the tuft is
+  the point's number over three), the same triangles cost a quarter of the strips.
+- **The strip stays an instance.** The full tuft as such a list, 21 points a tuft, was slower than the instanced
+  strip of 9 (plants 5 to 10 ms against 4 to 7): there the points worked out twice cost more than the lanes.
+
+Every view is now under 16.7 ms (60 a second) at a Retina size. **In the window itself** (its frame counter,
+read with the `world` tool after `view` moved it, living water in sight): the opening view 120 fps, the
+display's own rate (8.3 ms, worst 9.9); the five close views 84 to 100 fps (10.0 to 11.9 ms a frame), their
+worst frame 17 to 26 ms in the seconds after the move, while the sharper pictures of the new view arrive.
+
 ## Measured (release, this Mac, 14 cores, 13 draw threads unless said)
 
 30x26 start (780 tiles): a page of 56 pieces. 44x36: 108 pieces. From an edit to the changed chunks being
@@ -1231,6 +1323,8 @@ in the corner reads at the point looked at); their product is its size on the sc
 | `thing` | 1 | a thing is drawn from this many pixels across | the crown's width: crown, the line round it and the shadow |
 | `line` | 0.25 | a thin part that stands apart, from this many pixels wide | the trunk |
 | `curve` | 0.25 | a simpler form while its outline is no further than this from the full one's | the ball: 20 sides (440 triangles), 12 (168) up to 21 pixels across, 8 (80) up to 9 |
+| `plant` | 24 | a small plant is one triangle under this many pixels tall (a quality's step, below) | |
+| `leaves` | 128 | a tree seen near has fewer, larger leaves under this many pixels across its crown (a quality's step) | the near form's rosettes, 8 a clump instead of 30 |
 | `detail_from` | 1.25 | a shader's detail under this many pixels across is not drawn: its average is | (the water: below) |
 | `detail_full` | 3.33 | a shader's detail is drawn in full from this many pixels across | |
 
@@ -1251,6 +1345,33 @@ in the corner reads at the point looked at); their product is its size on the sc
 - **Seen and set three ways**: `L` in the window goes between the rule and everything in full; `--by-size
   on|off|thing,line,curve` (or five numbers, with the shaders' two) with `--picture`; `world {"sizes": {...}}`, and `view` answers with `drawn.trees`
   (standing, full, middle, simple, trunks, shadows, triangles).
+
+### Quality
+
+Two of the steps are a person's to pick, by name (`by_size::Quality`): `plant` and `leaves`, the two far
+forms that cost less and look the same only at a size the eye can argue about. The others are where a thing
+stops being seen at all, and are the same in every quality. Decided by Pascal on 2026-12-13: a setting with
+names, low as the app starts.
+
+| quality | `plant` | `leaves` | |
+|---|---|---|---|
+| low | 24 | 128 | as the app starts |
+| medium | 12 | 64 | |
+| high | 0 | 0 | every tuft its full strip, every tree every leaf |
+
+- **Set three ways**: `Q` in the window steps low, medium, high; `--quality` with `--picture`; `world
+  {"quality": "high"}`, whose answer says which quality the steps are (`null` when set by hand with
+  `sizes`, which go on top of a quality given with them). A snapshot's command says the quality by name.
+- **The bench draws at high** unless a scenario says `quality:`. Its pictures are so small that at low every
+  tree in them has the far form's leaves, and a look is judged in full. `a-wood-and-a-meadow-at-low-quality`
+  is the one picture of the far forms.
+- **Fewer leaves save little.** The far tree keeps the near form with 8 rosettes a clump, each larger by the
+  root of 30 over 8 so the clump stays covered. On the wooded view `700,-150,150` at 2880x1800 the trees
+  cost 2.5 ms with every leaf, 2.2 at 128 (711 of 1182 trees), 1.9 at 256 (all of them, where a near
+  tree's leaves are plainly larger blobs). The rest is pixels: the same trees cost 1.3 ms at 1440x900 and
+  2.2 at twice that, since the rosettes overlap and a crown's pixels are painted several times, as many
+  with fewer, larger rosettes. The ball instead of the near form costs 0.6 ms, and the eye takes it for
+  another tree.
 
 Measured at 70x70 (26 330 trees), 1440x900, against everything in full:
 
@@ -1530,7 +1651,7 @@ heath, a marsh and a bog can follow as rows.
   a tuft is 3.5 cm wide and a square metre has 48 (both by eye: one every 14 cm, a fifth of the ground
   covered seen from above, the rest of the green is the drawing's). A tuft is seven triangles, a strip from
   its foot to its tip that turns its width to the camera; a flower is the same strip with a thin stem and a
-  head.
+  head. A far one is one triangle (below).
 - **Nothing is held for a tuft.** The vertex shader makes tuft `n` from its number: its place from a
   sequence of which any first so many are spread evenly (the plastic number's, `plants::spot`, tested), its
   height, lean and shade from a hash, and what grows there from the chunk's field, a texture of 129 by 129
@@ -1541,6 +1662,12 @@ heath, a marsh and a bog can follow as rows.
   the same (`plants::kept`); a tuft shorter than that many pixels is not drawn; and its tones go through
   `detail_seen` with its height as its size, so a field from afar is the drawing's own colour, which is its
   average. With the whole 70x70 map in view no tuft is drawn.
+- **A far tuft is one triangle** (`Steps::plant`, 24 pixels tall at low quality, by eye; `plants::as_triangles`, pure): a
+  block whose tallest plant is under that where it is nearest draws each tuft as its two feet and its tip, of
+  the strip's own area (a flower's triangle stands on its point, as wide as its head at its top), so a field
+  keeps as much green and as many flowers. Its bend and taper are gone, which at that size the eye does not
+  see: the whole map's pictures beside the full strip's are the same to the eye, and the plants cost half.
+  The idea is the far blades of Bittner's grass series (hexaquo.at, part 4); the ideas only, no code.
 - **A chunk's tufts are in blocks of 16 m**, 64 a chunk, each with its own run of numbers, so a block out of
   sight, one nothing grows in and one too far draw nothing, and a far block of a chunk draws fewer than a
   near one (`scene::plants_in_sight`, pure; `plants::asked`). Without the blocks a chunk with a corner in

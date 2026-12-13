@@ -133,11 +133,11 @@ pub enum Draw {
     /// (`by_size.rs`): solid, standing on the ground.
     Trees { piece: Piece, drawn: Drawn },
     /// The small plants of a chunk (`plants.rs`), in the colours of the picture the chunk is
-    /// drawn with: of each block that draws any, the first so many of its tufts. Solid, standing
-    /// on the ground.
+    /// drawn with: of each block that draws any, the first so many of its tufts, in the full strip
+    /// or as one triangle each. Solid, standing on the ground.
     Plants {
         surface: Surface,
-        blocks: Vec<(u32, u32)>,
+        blocks: Vec<plants::Block>,
     },
     /// The light is the sun's from here on (`sun.rs`): where it is and the colour of its direct
     /// light, for what is lit. Without it the light is the drawing's own.
@@ -402,6 +402,7 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Piece, Drawn)> {
                     shadows,
                     trunks: 0,
                     full: 0,
+                    leafy: 0,
                     middle: 0,
                     crowns: 0,
                 },
@@ -421,9 +422,10 @@ fn shadow_reach(towards: [f32; 3], tallest: f64) -> (f64, f64) {
 
 /// The chunks that draw small plants, and for each the blocks of it that do with how many tufts
 /// each asks for: those kept at the scale where the block is nearest (`plants::asked`), so no
-/// tuft that is large enough anywhere on it is left out. A block out of sight, one nothing grows
-/// in and one with nothing tall enough to be seen ask for none.
-fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<(u32, u32)>)> {
+/// tuft that is large enough anywhere on it is left out, and in which form (`plants::as_triangles`).
+/// A block out of sight, one nothing grows in and one with nothing tall enough to be seen ask for
+/// none.
+fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<plants::Block>)> {
     // the ground is nearer the camera than the paper it lies over, by no more than this
     let highest = frame.terrain.tallest();
     let scale_of = |square: MetreRect| match frame.sight {
@@ -450,7 +452,7 @@ fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<(u32, u3
             if plants::asked(f64::from(tallest), scale_of(ground)?, &frame.steps) == 0 {
                 return None;
             }
-            let blocks: Vec<(u32, u32)> = field
+            let blocks: Vec<plants::Block> = field
                 .tallest()
                 .iter()
                 .enumerate()
@@ -468,8 +470,17 @@ fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<(u32, u3
                         east: west + plants::BLOCK_SIDE,
                         north,
                     };
-                    let tufts = plants::asked(f64::from(*tallest), scale_of(square)?, &frame.steps);
-                    (tufts > 0).then_some((block as u32, tufts))
+                    let scale = scale_of(square)?;
+                    let tufts = plants::asked(f64::from(*tallest), scale, &frame.steps);
+                    (tufts > 0).then_some(plants::Block {
+                        index: block as u32,
+                        tufts,
+                        as_triangles: plants::as_triangles(
+                            f64::from(*tallest),
+                            scale,
+                            &frame.steps,
+                        ),
+                    })
                 })
                 .collect();
             let surface = if chunk.detailed {
@@ -1331,7 +1342,15 @@ mod tests {
         // 1000 pixels over 100 m: a crown of four metres is 40 pixels
         let near = trees_counted(&at(100.0), Steps::USUAL);
         assert!(near.full > 0 && near.simple == 0, "{near:?}");
-        assert_eq!(near, trees_counted(&at(100.0), Steps::ALL_IN_FULL));
+        // the same trees, every one in full; under 128 pixels each has the fewer leaves at low quality
+        assert_eq!(near.few_leaves, near.full, "{near:?}");
+        assert_eq!(
+            crate::tree_forms::Counted {
+                few_leaves: 0,
+                ..near
+            },
+            trees_counted(&at(100.0), Steps::ALL_IN_FULL)
+        );
         // over 1000 m it is 4 pixels: the simple ball, and still every tree in sight
         let far = trees_counted(&at(1000.0), Steps::USUAL);
         let far_in_full = trees_counted(&at(1000.0), Steps::ALL_IN_FULL);

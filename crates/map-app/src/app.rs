@@ -22,6 +22,7 @@ use crate::control::roots::Roots;
 use crate::control::snapshot;
 use crate::debug_view::DebugView;
 use crate::detail::Next;
+use crate::frame_rate::FrameCounter;
 use crate::gesture::{self, Gesture};
 use crate::gpu::Gpu;
 use crate::map_file;
@@ -110,6 +111,7 @@ pub fn run(
         modifiers: ModifiersState::empty(),
         palette_requested: None,
         shown_title: String::new(),
+        frame_counter: FrameCounter::default(),
         needs_redraw: false,
         failure: None,
         seen_revision: 0,
@@ -164,6 +166,8 @@ struct App {
     /// The choice and scale the palette was last asked to be drawn for.
     palette_requested: Option<(Choice, f64)>,
     shown_title: String,
+    /// How fast the window draws, said in its title (`frame_rate.rs`).
+    frame_counter: FrameCounter,
     needs_redraw: bool,
     failure: Option<String>,
     seen_revision: u64,
@@ -379,6 +383,12 @@ impl ApplicationHandler<Event> for App {
                                 "drawn by size on the screen: {}",
                                 if on { "on" } else { "off, everything in full" }
                             );
+                        }
+                    }
+                    // `Q`: the next quality, low after high
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("q") {
+                        if let Ok(quality) = keys::step_quality(self) {
+                            println!("quality {}", quality.name());
                         }
                     }
                     match shortcut(character, command, self.modifiers.shift_key()) {
@@ -609,6 +619,12 @@ impl App {
             self.palette_requested = Some(wanted);
             self.palette_worker.draw(wanted.0, wanted.1);
         }
+        self.show_title();
+        self.needs_redraw = true;
+    }
+
+    /// The window's title: the tool and the share code, the wind, what is on, and how fast it draws.
+    fn show_title(&mut self) {
         let title = self.session.title();
         // the wind is said where it is of use: with the living water, which is made from it
         let title = if self.screen.living() {
@@ -629,13 +645,16 @@ impl App {
                 if occlusion { ", occlusion" } else { "" }
             ),
         };
+        let title = match self.frame_counter.reading() {
+            Some(rate) => format!("{title} | {rate}"),
+            None => title,
+        };
         if title != self.shown_title {
             if let Some(window) = &self.window {
                 window.window.set_title(&title);
             }
             self.shown_title = title;
         }
-        self.needs_redraw = true;
     }
 
     /// Real seconds since the window opened, which the clock is read against.
@@ -724,6 +743,9 @@ impl App {
                     .create_view(&wgpu::TextureViewDescriptor::default());
                 window.renderer.draw(&view, width, height, &draws);
                 window.renderer.queue().present(frame);
+                if self.frame_counter.frame(self.now()).is_some() {
+                    self.show_title();
+                }
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 window

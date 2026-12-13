@@ -179,6 +179,40 @@ pub fn run(
             each[each.len() / 2],
             each[0]
         );
+        // what each part of the frame costs, waited for and not read back (`bench/profile.rs`)
+        let draws = state.screen.draws(&flat_hexes, &spot_hexes, &rim, None);
+        let counts = crate::bench::profile::counts(&draws);
+        let lines = crate::bench::profile::parts(
+            state
+                .renderer
+                .as_mut()
+                .ok_or("the renderer is made first")?,
+            (request.width, request.height),
+            &draws,
+            15,
+        )?;
+        eprintln!(
+            "the frame, not read back ({} chunks, {} tufts of which {} as triangles, {} trees in full of which {} with fewer leaves, {} as balls), the median of 15: {}",
+            counts.chunks,
+            counts.tufts,
+            counts.tufts_as_triangles,
+            counts.trees_in_full,
+            counts.trees_with_few_leaves,
+            counts.trees_as_balls,
+            crate::bench::profile::says(&lines)
+        );
+        let passes = crate::bench::profile::pass_times(
+            state
+                .renderer
+                .as_mut()
+                .ok_or("the renderer is made first")?,
+            (request.width, request.height),
+            &draws,
+            15,
+        )?;
+        if !passes.is_empty() {
+            eprintln!("{}", crate::bench::profile::says_passes(&passes));
+        }
         // by now the system has taken back what of the uploads it takes back
         if let Some(system) = crate::held::of_the_system() {
             eprintln!("  after those the system has for the program: {system}");

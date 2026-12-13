@@ -1,0 +1,11 @@
+shows:  The quality the app starts at, low: a wood and a flower meadow from a little way off, where the far tufts are one triangle each and the trees have fewer, larger leaves; judged beside the same at high (quality: high draws every tuft and leaf in full), it looks the same
+scene:  tiles
+map:
+  wo wo me me ha ha
+   wo me me me ha ha
+  wo wo me me ha ha
+   wo me me me ha ha
+camera: view=50,-22,80 tilt=58 turn=0
+wind:   4,225
+times:  0
+quality: low

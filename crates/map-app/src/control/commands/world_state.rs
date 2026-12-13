@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{read, ToolError};
-use crate::by_size::Steps;
+use crate::by_size::{Quality, Steps};
 use crate::control::world::{StateChange, World};
 use crate::debug_view::DebugView;
 use crate::passes::DepthOfField;
@@ -24,6 +24,8 @@ pub(super) struct Arguments {
     dof: Option<String>,
     ao: Option<bool>,
     look: Option<serde_json::Map<String, Value>>,
+    /// `low`, `medium` or `high` (`by_size::Quality`): its steps, under any `sizes` also given.
+    quality: Option<String>,
     sizes: Option<Sizes>,
     plants: Option<bool>,
     /// An hour from 0 up to 24, or `"drawn"` for the drawing's own light.
@@ -37,6 +39,8 @@ struct Sizes {
     thing: Option<f64>,
     line: Option<f64>,
     curve: Option<f64>,
+    plant: Option<f64>,
+    leaves: Option<f64>,
     detail_from: Option<f64>,
     detail_full: Option<f64>,
 }
@@ -47,6 +51,15 @@ pub(super) fn change_of(
     current: Wind,
     steps: Steps,
 ) -> Result<StateChange, String> {
+    let quality = arguments
+        .quality
+        .as_deref()
+        .map(|name| {
+            Quality::from_name(name)
+                .ok_or_else(|| format!("`quality` is one of {}, not `{name}`", Quality::names()))
+        })
+        .transpose()?;
+    let steps = quality.map_or(steps, Quality::steps);
     let sizes = arguments
         .sizes
         .as_ref()
@@ -55,12 +68,15 @@ pub(super) fn change_of(
                 thing: sizes.thing.unwrap_or(steps.thing),
                 line: sizes.line.unwrap_or(steps.line),
                 curve: sizes.curve.unwrap_or(steps.curve),
+                plant: sizes.plant.unwrap_or(steps.plant),
+                leaves: sizes.leaves.unwrap_or(steps.leaves),
                 detail_from: sizes.detail_from.unwrap_or(steps.detail_from),
                 detail_full: sizes.detail_full.unwrap_or(steps.detail_full),
             };
             wanted.refusal().map_or(Ok(wanted), Err)
         })
-        .transpose()?;
+        .transpose()?
+        .or(quality.map(Quality::steps));
     let debug = arguments
         .debug
         .as_deref()
@@ -122,7 +138,8 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
         world.change_state(&change)?;
     }
     let state = world.state();
-    let mut answer = json!({"world": world.kind(), "state": state});
+    let quality = Quality::of(&state.sizes).map(Quality::name);
+    let mut answer = json!({"world": world.kind(), "state": state, "quality": quality});
     if state.debug != DebugView::Off {
         answer["legend"] = json!(state.debug.legend());
     }
@@ -165,5 +182,29 @@ mod tests {
         let arguments: Arguments = read(json!({"sizes": {"line": -1}})).unwrap();
         assert!(change_of(&arguments, current, Steps::USUAL).is_err());
         assert!(read::<Arguments>(json!({"sizes": {"size": 1}})).is_err());
+    }
+
+    #[test]
+    fn a_quality_sets_its_steps_and_sizes_given_with_it_go_on_top() {
+        let current = Wind::new(4.0, 225.0).unwrap();
+        let arguments: Arguments = read(json!({"quality": "high"})).unwrap();
+        assert_eq!(
+            change_of(&arguments, current, Steps::USUAL).unwrap().sizes,
+            Some(Quality::High.steps())
+        );
+        let arguments: Arguments =
+            read(json!({"quality": "medium", "sizes": {"thing": 3}})).unwrap();
+        assert_eq!(
+            change_of(&arguments, current, Steps::ALL_IN_FULL)
+                .unwrap()
+                .sizes,
+            Some(Steps {
+                thing: 3.0,
+                ..Quality::Medium.steps()
+            })
+        );
+        let arguments: Arguments = read(json!({"quality": "ultra"})).unwrap();
+        let refused = change_of(&arguments, current, Steps::USUAL).unwrap_err();
+        assert!(refused.contains("low, medium, high"), "{refused}");
     }
 }

@@ -202,8 +202,31 @@ fn head_colour(pick: f32) -> vec3<f32> {
     return vec3<f32>(0.78, 0.70, 0.88);
 }
 
+// a tuft in full: an instance a tuft, the strip of `TUFT_VERTICES`
 @vertex
 fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft: u32) -> TuftFragment {
+    return tuft_at(tuft, vertex, false);
+}
+
+// a far tuft, one triangle (`plants::as_triangles`): its two feet and its tip, three points a tuft
+// in one list
+@vertex
+fn vertex_far_tuft(@builtin(vertex_index) listed: u32) -> TuftFragment {
+    let corner = listed % 3u;
+    return tuft_at(listed / 3u, select(corner, 8u, corner == 2u), true);
+}
+
+// the area of a strip of a tuft one metre wide and tall, from its widths at its five levels
+fn strip_area(places: array<f32, 5>, widths: array<f32, 5>) -> f32 {
+    var area = 0.0;
+    for (var level = 0u; level < 4u; level++) {
+        area += (places[level + 1u] - places[level]) * 0.5 * (widths[level] + widths[level + 1u]);
+    }
+    return area;
+}
+
+// point `point` of the strip of tuft `tuft`, or of its one triangle if `far`
+fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     var fragment: TuftFragment;
     // no size until it is known to be seen
     fragment.clip = vec4<f32>(2.0, 2.0, 0.0, 1.0);
@@ -281,28 +304,38 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
     }
     let width = TUFT_WIDTH / kept;
 
-    // the strip: two points a level for four levels, and the tip
-    let point = vertex / 3u + vertex % 3u;
+    // the strip (drawn as one, `TUFT_VERTICES`): two points a level for four levels, and the tip
     let level = min(point / 2u, 4u);
     var side = select(-1.0, 1.0, point % 2u == 1u);
     var along = f32(level) / 4.0;
     var across = width * (1.0 - 0.9 * along * along);
+    var taper = 1.0;
     if (reed) {
+        taper = REED_TAPER;
         across = width * (1.0 - 0.9 * REED_TAPER * along * along);
     }
     if (rush) {
         across = width * RUSH_WIDTH * (1.0 - 0.9 * along * along);
     }
-    if (reed && flower) {
-        var places = array<f32, 5>(0.0, 0.45, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
-        var widths = array<f32, 5>(0.7, 0.6, 0.6, PLUME_WIDTH, 0.0);
-        along = places[level];
-        across = width * widths[level];
-    } else if (flower) {
+    // a far tuft is one triangle of the strip's area, so a field seen from far has as much in it
+    if (far) {
+        // the strip is `1 - 0.9 * taper * along²` of its foot wide, on average `1 - 0.3 * taper`
+        across = across * 2.0 * (1.0 - 0.3 * taper);
+    }
+    if (flower) {
         var places = array<f32, 5>(0.0, 0.4, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
         var widths = array<f32, 5>(STEM_WIDTH, STEM_WIDTH, STEM_WIDTH, HEAD_WIDTH, 0.0);
+        if (reed) {
+            places = array<f32, 5>(0.0, 0.45, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
+            widths = array<f32, 5>(0.7, 0.6, 0.6, PLUME_WIDTH, 0.0);
+        }
         along = places[level];
         across = width * widths[level];
+        if (far) {
+            // a head on a thin stem: the triangle stands on its point, as wide as its head at its top
+            along = select(1.0, 0.0, level == 4u);
+            across = width * 2.0 * strip_area(places, widths);
+        }
     }
     if (level == 4u) {
         side = 0.0;

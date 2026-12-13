@@ -152,26 +152,35 @@ fn nearest_of_block(texel: vec2<i32>) -> vec2<i32> {
     return best;
 }
 
+// What the occlusion texture holds for a texel: its term, as eight bits as it always was, and the depth of the pixel
+// of its block it stands for (`nearest_of_block`), or -1 outside the map area, which the blur reads instead of
+// working the block out again for each of the texels round each pixel.
+fn occlusion_texel(term: f32, z: f32, inside: bool) -> vec4<f32> {
+    return vec4<f32>(round(clamp(term, 0.0, 1.0) * 255.0) / 255.0, select(-1.0, z, inside), 0.0, 1.0);
+}
+
 @fragment
 fn fs_occlusion(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let at = nearest_of_block(vec2<i32>(frag.xy));
     let z = depth_at(at);
-    if (z > FAR_FROM || !inside_area_i(at)) {
-        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    let inside = inside_area_i(at);
+    let open = occlusion_texel(1.0, z, inside);
+    if (z > FAR_FROM || !inside) {
+        return open;
     }
     // the rim of a thing in front of what is behind it is not shaded (its own surface is not closed in by what it hides):
     // only the ground at its foot is, which is the neighbour that is nearer
     let rim = frame_ao_rim();
     if (depth_at(at + vec2<i32>(-1, 0)) > z * (1.0 + rim) || depth_at(at + vec2<i32>(1, 0)) > z * (1.0 + rim)
         || depth_at(at + vec2<i32>(0, -1)) > z * (1.0 + rim) || depth_at(at + vec2<i32>(0, 1)) > z * (1.0 + rim)) {
-        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+        return open;
     }
     let point = world_at(at, z);
     let normal = normal_at(at, z, point);
     let radius = frame_ao_radius();
     let radius_pixels = min(radius / (z * length(params.right.xyz)), LARGEST_RADIUS_PIXELS);
     if (radius_pixels < 2.0) {
-        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+        return open;
     }
     let turn = noise(vec2<f32>(at));
     let jitter = noise(vec2<f32>(at) + vec2<f32>(17.0, 43.0));
@@ -203,7 +212,7 @@ fn fs_occlusion(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         total = total + highest;
     }
     let term = 1.0 - clamp(total / f32(DIRECTIONS) * frame_ao_gain(), 0.0, 1.0);
-    return vec4<f32>(term, 0.0, 0.0, 1.0);
+    return occlusion_texel(term, z, inside);
 }
 
 // The occlusion at a full-resolution pixel: the half-resolution texels round it, each as much as it is of the
@@ -219,15 +228,20 @@ fn blurred_occlusion(at: vec2<i32>, z: f32) -> f32 {
     var weights = 0.0;
     var nearest_term = 1.0;
     var nearest_gap = 1.0e9;
+    let texels = vec2<i32>(textureDimensions(occlusion_map));
     for (var y = -reach; y <= reach; y = y + 1) {
         for (var x = -reach; x <= reach; x = x + 1) {
             let texel = half_at + vec2<i32>(x, y);
-            let full = nearest_of_block(texel);
-            if (!inside_area_i(full)) {
+            if (any(texel < vec2<i32>(0)) || any(texel >= texels)) {
                 continue;
             }
-            let texel_z = depth_at(full);
-            let term = textureLoad(occlusion_map, texel, 0).x;
+            // its term and the depth of the pixel it stands for, -1 outside the map area (`occlusion_texel`)
+            let held = textureLoad(occlusion_map, texel, 0);
+            if (held.y < 0.0) {
+                continue;
+            }
+            let texel_z = held.y;
+            let term = held.x;
             let gap = abs(texel_z - z) / z;
             let apart = (vec2<f32>(texel * 2) + vec2<f32>(1.0) - here) * 0.5;
             let near_weight = exp(-dot(apart, apart) / (2.0 * sigma * sigma));

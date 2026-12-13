@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 use super::screenshot::SIDE_LIMITS;
 use super::{read, rounded, ToolError};
 use crate::bench::{
-    approved, approved_directory, repository_directory, scenario, scenarios_directory, sheet, show,
+    approved, approved_directory, profile, repository_directory, scenario, scenarios_directory,
+    sheet, show,
 };
 use crate::control::roots::Roots;
 use crate::debug_view::DebugView;
@@ -20,6 +21,7 @@ enum Action {
     Draw,
     Check,
     Sheet,
+    Profile,
 }
 
 #[derive(Deserialize)]
@@ -34,6 +36,7 @@ pub(super) struct Arguments {
     wind_speed: Option<f64>,
     wind_from: Option<f64>,
     debug: Option<String>,
+    frames: Option<usize>,
 }
 
 /// The scenarios named, or all of them.
@@ -60,6 +63,23 @@ fn chosen(names: &[String]) -> Result<Vec<scenario::Scenario>, ToolError> {
         .collect()
 }
 
+/// The picture's size the arguments ask for (the approved pictures' by default), within the limits.
+fn size_of(arguments: &Arguments) -> Result<(u32, u32), ToolError> {
+    let size = (
+        arguments.width.unwrap_or(approved::SIZE.0),
+        arguments.height.unwrap_or(approved::SIZE.1),
+    );
+    for side in [size.0, size.1] {
+        if !(SIDE_LIMITS.0..=SIDE_LIMITS.1).contains(&side) {
+            return Err(ToolError::InvalidParams(format!(
+                "a side of a picture is from {} to {} pixels, not {side}",
+                SIDE_LIMITS.0, SIDE_LIMITS.1
+            )));
+        }
+    }
+    Ok(size)
+}
+
 pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
     let arguments: Arguments = read(arguments)?;
     match arguments.action {
@@ -79,18 +99,7 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
                 .clone()
                 .ok_or_else(|| ToolError::InvalidParams("`draw` needs `scenario`".into()))?;
             let scenario = chosen(&[name])?.remove(0);
-            let size = (
-                arguments.width.unwrap_or(approved::SIZE.0),
-                arguments.height.unwrap_or(approved::SIZE.1),
-            );
-            for side in [size.0, size.1] {
-                if !(SIDE_LIMITS.0..=SIDE_LIMITS.1).contains(&side) {
-                    return Err(ToolError::InvalidParams(format!(
-                        "a side of a picture is from {} to {} pixels, not {side}",
-                        SIDE_LIMITS.0, SIDE_LIMITS.1
-                    )));
-                }
-            }
+            let size = size_of(&arguments)?;
             let wind = match (arguments.wind_speed, arguments.wind_from) {
                 (None, None) => scenario.wind,
                 (speed, from) => Wind::new(
@@ -149,6 +158,44 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
             Ok(
                 json!({"checked": pictures.len(), "failed": failed, "pictures": pictures,
                 "note": "nothing is written; approve a picture with `atrium-map --bench-approve <name> --reason \"why\"`"}),
+            )
+        }
+        Action::Profile => {
+            let scenarios = chosen(arguments.scenarios.as_deref().unwrap_or(&[]))?;
+            let size = size_of(&arguments)?;
+            let frames = arguments.frames.unwrap_or(15);
+            if !(1..=200).contains(&frames) {
+                return Err(ToolError::InvalidParams(format!(
+                    "`frames` is from 1 to 200, not {frames}"
+                )));
+            }
+            let milliseconds = |time: std::time::Duration| rounded(time.as_secs_f64() * 1000.0);
+            let mut show = show::Show::headless(size.0, size.1)?;
+            let mut profiles = Vec::new();
+            for scenario in &scenarios {
+                show.load(scenario)?;
+                let (lines, listed, counts) = profile::profile(&mut show, scenario, frames)?;
+                let draws = show.draws();
+                let passes = profile::pass_times(&mut show.renderer, size, &draws, frames)?;
+                let whole = lines[0].frame;
+                profiles.push(json!({
+                    "scenario": scenario.name,
+                    "frame_ms": milliseconds(whole),
+                    "draw_list_ms": milliseconds(listed),
+                    "chunks": counts.chunks, "tufts": counts.tufts, "tufts_as_triangles": counts.tufts_as_triangles,
+                    "trees_in_full": counts.trees_in_full, "trees_with_few_leaves": counts.trees_with_few_leaves, "trees_as_balls": counts.trees_as_balls,
+                    "parts": lines[1..].iter().map(|line| json!({
+                        "part": line.left_out.map(profile::Part::name),
+                        "frame_without_ms": milliseconds(line.frame),
+                        "cost_ms": milliseconds(whole.saturating_sub(line.frame)),
+                    })).collect::<Vec<_>>(),
+                    "gpu_passes": passes.iter().map(|(label, time)| json!({
+                        "pass": label, "ms": milliseconds(*time),
+                    })).collect::<Vec<_>>(),
+                }));
+            }
+            Ok(
+                json!({"width": size.0, "height": size.1, "samples": 4, "frames": frames, "profiles": profiles}),
             )
         }
         Action::Sheet => {

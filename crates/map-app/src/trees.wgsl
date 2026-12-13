@@ -419,17 +419,17 @@ fn pine_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32) -> Par
         return fragment;
     }
     let leaf = quad - wood - PINE_PADS;
-    if (leaf >= PINE_PADS * LEAVES_PER_CLUMP) {
+    if (leaf >= PINE_PADS * leaves) {
         // more quads than a pine has: nothing (a triangle of no size is not drawn)
         fragment.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
         return fragment;
     }
     // a rosette on a pad, lit by its pad and by the whole crown of pads
-    let pad_index = leaf / LEAVES_PER_CLUMP;
+    let pad_index = leaf / leaves;
     let pad = pine_pad(pad_index, seed, pine);
     let crown_middle = vec3<f32>(pine.fork.xy, pine.foot.z + 0.5 * (PINE_PAD_LOWEST + PINE_TOP_PAD_AT) * pine.top);
     let crown_size = vec2<f32>(pine.radius, 0.5 * (PINE_TOP_PAD_AT - PINE_PAD_LOWEST) * pine.top + PAD_FLAT * pad.radius);
-    return rosette_part(pad, PAD_FLAT, pad_index, leaf % LEAVES_PER_CLUMP, part_hash(seed + leaf * 2654435761u + 53u), crown_middle, crown_size, corner, tree.crown);
+    return rosette_part(pad, PAD_FLAT, pad_index, leaf % leaves, part_hash(seed + leaf * 2654435761u + 53u), crown_middle, crown_size, corner, tree.crown);
 }
 
 // A birch (`Growth::Birch`), as the sketch's bog birches are ("Hoogveen"): a slim white trunk with dark
@@ -489,18 +489,18 @@ fn birch_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32) -> Pa
         return fragment;
     }
     let leaf = quad - wood;
-    if (leaf >= BIRCH_CLUMPS * LEAVES_PER_CLUMP) {
+    if (leaf >= BIRCH_CLUMPS * leaves) {
         // more quads than a birch has: nothing (a triangle of no size is not drawn)
         fragment.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
         fragment.part = vec4<f32>(0.0);
         return fragment;
     }
     // a rosette on a clump, lit by its clump and by the whole tall crown
-    let clump_index = leaf / LEAVES_PER_CLUMP;
+    let clump_index = leaf / leaves;
     let clump = birch_clump(clump_index, seed, tree);
     let crown_middle = birch_trunk(tree, seed, 0.5 * (BIRCH_CROWN_FROM + BIRCH_CROWN_TO));
     let crown_size = vec2<f32>(radius, 0.5 * (BIRCH_CROWN_TO - BIRCH_CROWN_FROM) * top);
-    return rosette_part(clump, 1.0, clump_index, leaf % LEAVES_PER_CLUMP, part_hash(seed + leaf * 2654435761u + 67u), crown_middle, crown_size, corner, tree.crown);
+    return rosette_part(clump, 1.0, clump_index, leaf % leaves, part_hash(seed + leaf * 2654435761u + 67u), crown_middle, crown_size, corner, tree.crown);
 }
 
 // An alder (`Growth::Alder`), as the sketch's carr is ("Elzenbroekbos"): a straight trunk standing on roots that
@@ -607,17 +607,17 @@ fn alder_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32) -> Pa
         return fragment;
     }
     let leaf = quad - wood;
-    if (leaf >= ALDER_LIMBS * ALDER_LEVELS * LEAVES_PER_CLUMP) {
+    if (leaf >= ALDER_LIMBS * ALDER_LEVELS * leaves) {
         // more quads than an alder has: nothing (a triangle of no size is not drawn)
         fragment.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
         return fragment;
     }
     // a rosette on a clump, lit by its clump and by the whole oval crown
-    let clump_index = leaf / LEAVES_PER_CLUMP;
+    let clump_index = leaf / leaves;
     let found = alder_clump(clump_index, seed, alder);
     let crown_middle = vec3<f32>(alder.fork.xy, alder.foot.z + 0.5 * (ALDER_FORK_AT + ALDER_TOP) * alder.top);
     let crown_size = vec2<f32>(alder.radius, 0.5 * (ALDER_TOP - ALDER_FORK_AT) * alder.top);
-    return rosette_part(found.clump, 1.0, clump_index, leaf % LEAVES_PER_CLUMP, part_hash(seed + leaf * 2654435761u + 71u), crown_middle, crown_size, corner, tree.crown);
+    return rosette_part(found.clump, 1.0, clump_index, leaf % leaves, part_hash(seed + leaf * 2654435761u + 71u), crown_middle, crown_size, corner, tree.crown);
 }
 
 // A tree of Pascal's reference sheets (`Growth::Species`), the general tree drawn from its species' row
@@ -801,7 +801,7 @@ fn species_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32, spe
     let leaf = quad - insides;
     if (species.hangs > 0.5) {
         // hanging leaves: the rosettes' quads shared out among the clumps as strands, two quads each
-        let strands = MOST_CLUMPS * LEAVES_PER_CLUMP / 2u / clumps;
+        let strands = MOST_CLUMPS * leaves / 2u / clumps;
         let strand = leaf / 2u;
         let index = strand / strands;
         if (index >= clumps) {
@@ -815,7 +815,7 @@ fn species_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32, spe
         let own = part_hash(seed + strand * 2654435761u + 41u);
         return strand_part(found.clump, strand - index * strands, strands, f32(index) * 1.7, own, (leaf % 2u) == 1u, crown_middle, crown_size, corner, fragment.colour);
     }
-    let index = leaf / LEAVES_PER_CLUMP;
+    let index = leaf / leaves;
     if (index >= clumps) {
         fragment.clip = nothing;
         fragment.part = vec4<f32>(0.0);
@@ -826,15 +826,28 @@ fn species_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32, spe
     let clump = found.clump;
     let crown_middle = vec3<f32>(general_axis(general, general.foot.z + 0.5 * (general.bottom + general.top)).xy, general.foot.z + 0.5 * (general.bottom + general.top));
     let crown_size = vec2<f32>(general.radius, 0.5 * (general.top - general.bottom));
-    var rosette = rosette_part(clump, found.flatten, index, leaf % LEAVES_PER_CLUMP, part_hash(seed + leaf * 2654435761u + 73u), crown_middle, crown_size, corner, fragment.colour);
+    var rosette = rosette_part(clump, found.flatten, index, leaf % leaves, part_hash(seed + leaf * 2654435761u + 73u), crown_middle, crown_size, corner, fragment.colour);
     // leaves of their own colour are lit in their own hue
     rosette.part.w = species.leaves.w;
     return rosette;
 }
 
+// how many rosettes a clump has: `LEAVES_PER_CLUMP`, or `FEW_LEAVES_PER_CLUMP` for a tree drawn from its
+// vertices after the first `NEAR_VERTICES` (`Steps::leaves`, a tree seen near but small); set first thing by
+// `vertex_parts`, and a scalar, not a table, so nothing is copied for it
+var<private> leaves: u32 = LEAVES_PER_CLUMP;
+
+// the quads of a crown seen near (`trees_shader::crown_quads`)
+fn crown_quads() -> u32 {
+    return TRUNK_PIECES + CLUMPS + CLUMPS + CLUMPS * leaves;
+}
+
 @vertex
-fn vertex_parts(@builtin(vertex_index) vertex: u32, tree: TreeInstance) -> PartFragment {
+fn vertex_parts(@builtin(vertex_index) index: u32, tree: TreeInstance) -> PartFragment {
     var fragment: PartFragment;
+    let few = index >= NEAR_VERTICES;
+    leaves = select(LEAVES_PER_CLUMP, FEW_LEAVES_PER_CLUMP, few);
+    let vertex = select(index, index - NEAR_VERTICES, few);
     let quad = vertex / 6u;
     var corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
@@ -872,11 +885,11 @@ fn vertex_parts(@builtin(vertex_index) vertex: u32, tree: TreeInstance) -> PartF
     fragment.part = vec4<f32>(0.0);
     fragment.colour = tree.crown;
 
-    if (apple && quad >= CROWN_QUADS && quad < CROWN_QUADS + APPLES) {
+    if (apple && quad >= crown_quads() && quad < crown_quads() + APPLES) {
         // an apple, on one of the ring's clumps, just out from its rosettes and turned to the side of it the
         // camera sees, more of them low in the clump than high, as the sketch's are
         let own = part_hash(seed + quad * 2246822519u + 61u);
-        let clump = clump_of(1u + (quad - CROWN_QUADS) % (CLUMPS - 1u), seed, middle, radius, half_height);
+        let clump = clump_of(1u + (quad - crown_quads()) % (CLUMPS - 1u), seed, middle, radius, half_height);
         let angle = part_unit(own) * 6.2831853;
         let height = mix(-0.7, 0.5, part_unit(part_hash(own + 1u)));
         let round = sqrt(max(1.0 - height * height, 0.0));
@@ -891,7 +904,7 @@ fn vertex_parts(@builtin(vertex_index) vertex: u32, tree: TreeInstance) -> PartF
         fragment.colour = vec4<f32>(APPLE_COLOUR, 1.0);
         return fragment;
     }
-    if (quad >= CROWN_QUADS) {
+    if (quad >= crown_quads()) {
         // more quads than a crown has: nothing (a triangle of no size is not drawn)
         fragment.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
         fragment.part = vec4<f32>(0.0);
@@ -931,22 +944,23 @@ fn vertex_parts(@builtin(vertex_index) vertex: u32, tree: TreeInstance) -> PartF
     }
     // a rosette of leaves on its clump's ball
     let leaf = after_wood - CLUMPS;
-    let clump_index = leaf / LEAVES_PER_CLUMP;
+    let clump_index = leaf / leaves;
     let clump = clump_of(clump_index, seed, middle, radius, half_height);
-    return rosette_part(clump, 1.0, clump_index, leaf % LEAVES_PER_CLUMP, part_hash(seed + leaf * 2654435761u + 17u), middle, vec2<f32>(radius, half_height), corner, tree.crown);
+    return rosette_part(clump, 1.0, clump_index, leaf % leaves, part_hash(seed + leaf * 2654435761u + 17u), middle, vec2<f32>(radius, half_height), corner, tree.crown);
 }
 
-// Rosette `number` of a clump's `LEAVES_PER_CLUMP`, spread over its ball (a spiral of the golden angle), the ball
+// Rosette `number` of a clump's `leaves`, spread over its ball (a spiral of the golden angle), the ball
 // `flatten` as high as it is wide, turned to the camera and by its own angle. Its light is its clump's ball's normal where it is and the whole crown's, an
 // ellipsoid round `crown_middle` of `crown_size` (radius, half height).
 fn rosette_part(clump: Clump, flatten: f32, clump_index: u32, number: u32, own: u32, crown_middle: vec3<f32>, crown_size: vec2<f32>, corner: vec2<f32>, colour: vec4<f32>) -> PartFragment {
     var fragment: PartFragment;
-    let height = 1.0 - 2.0 * (f32(number) + 0.5) / f32(LEAVES_PER_CLUMP);
+    let height = 1.0 - 2.0 * (f32(number) + 0.5) / f32(leaves);
     let round = sqrt(max(1.0 - height * height, 0.0));
     let angle = f32(number) * 2.39996323 + part_unit(own) * 0.6 + f32(clump_index) * 1.7;
     let way = vec3<f32>(cos(angle) * round, sin(angle) * round, height);
     let centre = clump.middle + way * vec3<f32>(1.0, 1.0, flatten) * clump.radius * LEAF_OUT * (0.9 + 0.2 * part_unit(part_hash(own)));
-    let size = clump.radius * LEAF_SIZE * (0.8 + 0.4 * part_unit(part_hash(own + 1u)));
+    // fewer rosettes are each as much larger as covers the clump as much
+    let size = clump.radius * LEAF_SIZE * (0.8 + 0.4 * part_unit(part_hash(own + 1u))) * sqrt(f32(LEAVES_PER_CLUMP) / f32(leaves));
     let place = centre + (camera_right() * corner.x + camera_up() * corner.y) * size;
     let turn = part_unit(part_hash(own + 2u)) * 6.2831853;
     let spin = mat2x2<f32>(cos(turn), sin(turn), -sin(turn), cos(turn));

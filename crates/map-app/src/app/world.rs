@@ -122,6 +122,7 @@ impl World for App {
             sizes: self.screen.steps(),
             plants: self.screen.plants(),
             hour: self.screen.hour(),
+            frames: self.frame_counter.reading(),
         }
     }
 

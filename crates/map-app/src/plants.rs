@@ -179,6 +179,23 @@ pub fn asked(tallest_metres: f64, pixels_per_metre: f64, steps: &Steps) -> u32 {
     (kept(pixels_per_metre, steps) * f64::from(tufts_in_a_block())).ceil() as u32
 }
 
+/// Whether a block's tufts are each drawn as one triangle and not the full strip: when its tallest
+/// plant is under `plant` pixels tall where the block is nearest, so every tuft on it is too.
+pub fn as_triangles(tallest_metres: f64, pixels_per_metre: f64, steps: &Steps) -> bool {
+    tallest_metres * pixels_per_metre < steps.plant
+}
+
+/// The tufts a frame asks of one block of a chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Block {
+    /// Which block of the chunk, row by row from the north-west.
+    pub index: u32,
+    /// Its first so many tufts.
+    pub tufts: u32,
+    /// Each as one triangle (`as_triangles`), not the full strip.
+    pub as_triangles: bool,
+}
+
 /// A tuft's width over the least it is drawn at, in metres to the pixel; with no least, a number
 /// that keeps every tuft at any scale.
 fn width_per_pixel(steps: &Steps) -> f64 {
@@ -211,6 +228,22 @@ pub struct Counted {
     pub blocks: u32,
     /// The tufts asked of the GPU: a tuft where nothing grows is given no size there.
     pub tufts: u64,
+    /// Of them, those drawn as one triangle each (`as_triangles`).
+    pub as_triangles: u64,
+}
+
+impl Counted {
+    /// Counts in the blocks of one chunk.
+    pub fn add(&mut self, blocks: &[Block]) {
+        self.chunks += 1;
+        self.blocks += blocks.len() as u32;
+        for block in blocks {
+            self.tufts += u64::from(block.tufts);
+            if block.as_triangles {
+                self.as_triangles += u64::from(block.tufts);
+            }
+        }
+    }
 }
 
 /// Where what grows in a chunk: a sample every metre, as the heights have them, of the ground's
@@ -416,6 +449,21 @@ mod tests {
             );
         }
         assert_eq!(asked(0.6, 1000.0, &steps), tufts_in_a_block());
+    }
+
+    #[test]
+    fn a_block_is_triangles_while_its_tallest_is_under_the_step_and_never_with_none() {
+        let steps = Steps {
+            plant: 12.0,
+            ..Steps::USUAL
+        };
+        // hay of 0.6 m is 12 pixels tall at 20 pixels to the metre
+        assert!(as_triangles(0.6, 19.9, &steps));
+        assert!(!as_triangles(0.6, 20.0, &steps));
+        // the block's tallest decides: a shorter tuft beside it is as far, so smaller still
+        assert!(!as_triangles(1.2, 19.9, &steps));
+        // everything in full is never a triangle
+        assert!(!as_triangles(0.1, 0.001, &Steps::ALL_IN_FULL));
     }
 
     #[test]

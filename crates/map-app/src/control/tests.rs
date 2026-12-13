@@ -442,7 +442,7 @@ mod tools {
             context
                 .call(Tool::World, json!({"sizes": {"thing": 500}}))
                 .is_err(),
-            "more than 64 pixels"
+            "more than 256 pixels"
         );
         // the small plants: none of them from over the whole map, blocks of them from near, none when off
         ask(

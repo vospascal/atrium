@@ -14,12 +14,23 @@
 //!   thing (the line round a crown, `tree_forms::Drawn`);
 //! - **which form of it is drawn**: a round thing drawn with fewer sides is that many pixels off
 //!   its true outline, and the simplest form that stays within `curve` pixels is the one drawn;
+//! - **when a small plant is one triangle** (a tuft of grass, a reed): under `plant` pixels tall.
+//!   This step is by eye, not `curve`'s: a tuft bends by a quarter of its lean off the straight,
+//!   so by `curve` the triangle would be drawn only under a pixel or two, where it saves nothing;
+//! - **when a tree seen near has fewer leaves**: under `leaves` pixels across its crown, each clump has
+//!   fewer rosettes, each larger (`trees_shader::FEW_LEAVES_PER_CLUMP`). By eye too: by `curve` a tree is
+//!   seen near from 15 pixels across, where a ball would differ in its outline, but the eye takes a ball
+//!   for a different tree at any size, so the near form stays and only its leaves get fewer;
 //! - **how much of a shader's detail is drawn** (a ripple, the lace of foam, a blade of grass):
 //!   all of it from `detail_full` pixels across, none of it under `detail_from`, and between the
 //!   two it goes over into its average, so that what is too small to see is the tone it has from
 //!   afar and not a shimmer. A shader asks `detail_seen(metres, footprint)` (`shader.wgsl`) with
 //!   the real size of the detail and the metres a pixel is across where it is drawn; that is one
 //!   line over two numbers of the view's uniform, which `Steps::detail_words` makes and tests.
+//!
+//! `plant` and `leaves` are the two steps a person picks, by name (`Quality`: low, medium, high),
+//! since their far forms cost less and look the same only at a size the eye can argue about. The
+//! others are where a thing stops being seen at all, and stay as they are.
 //!
 //! What makes this cost nothing to decide is the order: the things of a kind on a chunk are kept
 //! **largest first**, in the buffer they are drawn from, so "every thing at least this large" is
@@ -37,25 +48,100 @@ pub struct Steps {
     pub line: f64,
     /// A simpler form is drawn while its outline is no further than this from the full form's.
     pub curve: f64,
+    /// A small plant is drawn as one triangle, not its full strip, while it is under this many
+    /// pixels tall.
+    pub plant: f64,
+    /// A tree seen near has every leaf rosette from this many pixels across its crown, and fewer,
+    /// larger ones under.
+    pub leaves: f64,
     /// A shader's detail is not drawn under this many pixels across: its average is.
     pub detail_from: f64,
     /// A shader's detail is drawn in full from this many pixels across.
     pub detail_full: f64,
 }
 
+/// How much of what is seen near is drawn in full, as a person picks it: the steps of the two far
+/// forms that look the same and cost less (the small plant as one triangle, the tree with fewer
+/// leaves). Every other step is the same in all three: those are where a thing stops being seen,
+/// not a choice of cost.
+///
+/// Decided by Pascal on 2026-12-13: a setting with names, low as the app starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    /// The far forms from furthest out: the most a frame saves with no difference the eye takes
+    /// for a different plant or tree.
+    Low,
+    /// The far forms from half as far out.
+    Medium,
+    /// Every tuft its full strip and every tree every leaf, whatever its size.
+    High,
+}
+
+impl Quality {
+    pub const ALL: [Quality; 3] = [Quality::Low, Quality::Medium, Quality::High];
+
+    /// The steps it draws by.
+    pub const fn steps(self) -> Steps {
+        let (plant, leaves) = match self {
+            Quality::Low => (PLANT_PIXELS, LEAVES_PIXELS),
+            Quality::Medium => (PLANT_PIXELS / 2.0, LEAVES_PIXELS / 2.0),
+            Quality::High => (0.0, 0.0),
+        };
+        Steps {
+            thing: 1.0,
+            line: 0.25,
+            curve: 0.25,
+            plant,
+            leaves,
+            detail_from: 1.25,
+            detail_full: 10.0 / 3.0,
+        }
+    }
+
+    /// The quality `steps` are, if they are one of the three.
+    pub fn of(steps: &Steps) -> Option<Quality> {
+        Quality::ALL
+            .into_iter()
+            .find(|quality| quality.steps() == *steps)
+    }
+
+    /// The next one, high going round to low: what the key `Q` steps through.
+    pub fn next(self) -> Quality {
+        match self {
+            Quality::Low => Quality::Medium,
+            Quality::Medium => Quality::High,
+            Quality::High => Quality::Low,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Quality::Low => "low",
+            Quality::Medium => "medium",
+            Quality::High => "high",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Quality> {
+        Quality::ALL
+            .into_iter()
+            .find(|quality| quality.name() == name)
+    }
+
+    /// The names, for a message that refuses another.
+    pub fn names() -> String {
+        Quality::ALL.map(Quality::name).join(", ")
+    }
+}
+
 impl Steps {
-    /// As the app starts.
+    /// As the app starts: the default quality's.
     ///
     /// The two of the shaders' details are by eye, and older than this rule: they are where the
     /// water's marks went over into their average from the day they were drawn (a pixel of 0.3
     /// to 0.8 of a mark's cell, 2026-12-10), now said in pixels and for every detail.
-    pub const USUAL: Steps = Steps {
-        thing: 1.0,
-        line: 0.25,
-        curve: 0.25,
-        detail_from: 1.25,
-        detail_full: 10.0 / 3.0,
-    };
+    pub const USUAL: Steps = Quality::Low.steps();
 
     /// Everything is drawn, in its full form, whatever its size: to compare with. A shader's
     /// detail smaller than a pixel is then drawn as it falls on the pixels, which shimmers.
@@ -63,6 +149,8 @@ impl Steps {
         thing: 0.0,
         line: 0.0,
         curve: 0.0,
+        plant: 0.0,
+        leaves: 0.0,
         detail_from: 0.0,
         detail_full: 0.0,
     };
@@ -73,6 +161,8 @@ impl Steps {
             ("thing", self.thing),
             ("line", self.line),
             ("curve", self.curve),
+            ("plant", self.plant),
+            ("leaves", self.leaves),
             ("detail_from", self.detail_from),
             ("detail_full", self.detail_full),
         ]
@@ -139,7 +229,16 @@ pub struct DetailSizes {
 }
 
 /// The most a step may be set to: more hides things a person plainly sees.
-const MOST_PIXELS: f64 = 64.0;
+const MOST_PIXELS: f64 = 256.0;
+
+/// How tall a small plant is on the screen, in pixels, under which it is one triangle at low
+/// quality: by eye, from pictures of the whole map beside the full strip's (2026-12-13).
+const PLANT_PIXELS: f64 = 24.0;
+
+/// How wide a tree's crown is on the screen, in pixels, under which it has fewer leaves at low
+/// quality: by eye, from pictures of a wood beside every leaf's (2026-12-13). At 256 a near tree's
+/// leaves are plainly larger blobs; at 128 Pascal saw it "still mostly same".
+const LEAVES_PIXELS: f64 = 128.0;
 
 /// A pixel so many metres across that no view has it: what stands for "never" in the numbers a
 /// shader is given, and small enough to be multiplied by a detail's metres in an `f32`.
@@ -346,7 +445,40 @@ mod tests {
     }
 
     #[test]
-    fn steps_are_from_nothing_to_64_pixels() {
+    fn a_quality_changes_only_the_far_forms_and_lower_starts_them_further_out() {
+        let [low, medium, high] = Quality::ALL.map(Quality::steps);
+        assert_eq!(Steps::USUAL, low, "the app starts at low");
+        assert_eq!(
+            (high.plant, high.leaves),
+            (0.0, 0.0),
+            "high draws all in full"
+        );
+        assert!(low.plant > medium.plant && low.leaves > medium.leaves);
+        assert!(medium.plant > high.plant && medium.leaves > high.leaves);
+        for steps in [medium, high] {
+            let others = Steps {
+                plant: low.plant,
+                leaves: low.leaves,
+                ..steps
+            };
+            assert_eq!(others, low, "every other step is the same");
+        }
+        for quality in Quality::ALL {
+            assert_eq!(quality.steps().refusal(), None);
+            assert_eq!(Quality::of(&quality.steps()), Some(quality));
+            assert_eq!(Quality::from_name(quality.name()), Some(quality));
+        }
+        assert_eq!(
+            Quality::of(&Steps::ALL_IN_FULL),
+            None,
+            "not one of the three"
+        );
+        assert_eq!(Quality::from_name("ultra"), None);
+        assert_eq!(Quality::High.next(), Quality::Low);
+    }
+
+    #[test]
+    fn steps_are_from_nothing_to_256_pixels() {
         assert_eq!(Steps::USUAL.refusal(), None);
         assert_eq!(Steps::ALL_IN_FULL.refusal(), None);
         let refused = Steps {
@@ -355,7 +487,7 @@ mod tests {
         }
         .refusal()
         .unwrap();
-        assert!(refused.starts_with("line is 0 to 64 pixels"), "{refused}");
+        assert!(refused.starts_with("line is 0 to 256 pixels"), "{refused}");
         assert!(Steps {
             curve: f64::NAN,
             ..Steps::USUAL

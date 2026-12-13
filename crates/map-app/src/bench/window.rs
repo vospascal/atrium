@@ -375,6 +375,10 @@ impl Bench {
                         let on = show.plants_toggled();
                         eprintln!("grass and flowers: {}", if on { "on" } else { "off" });
                     }
+                } else if text.eq_ignore_ascii_case("q") {
+                    if let Some(show) = &mut self.show {
+                        eprintln!("quality {}", show.quality_stepped().name());
+                    }
                 } else if text.eq_ignore_ascii_case("h") {
                     // a capital, which is the key with shift, is the drawing's own light again
                     if let Some(show) = &mut self.show {
@@ -438,7 +442,7 @@ impl ApplicationHandler for Bench {
                 });
                 self.load();
                 eprintln!(
-                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, G the grass and its flowers, H an hour later by the sun (shift-H the drawing's light), 0 the scenario's camera, R read the shader again, Esc quits; the camera as in the map's window: the left drag turns and tilts, the right or middle drag and two fingers move along the ground, Option and two fingers turn and tilt, the wheel and a pinch zoom, T between straight down and tilted"
+                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, G the grass and its flowers, Q the quality (low, medium, high), H an hour later by the sun (shift-H the drawing's light), 0 the scenario's camera, R read the shader again, Esc quits; the camera as in the map's window: the left drag turns and tilts, the right or middle drag and two fingers move along the ground, Option and two fingers turn and tilt, the wheel and a pinch zoom, T between straight down and tilted"
                 );
             }
             Err(why) => {

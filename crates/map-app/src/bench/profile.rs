@@ -1,0 +1,305 @@
+//! What a frame of a scenario costs, and what each part of it costs: the frame is drawn many times
+//! and waited for, whole and with one part left out of its draw list at a time. A part's cost is
+//! what leaving it out saves. Nothing is read back, so the time is the frame's alone.
+
+use std::time::{Duration, Instant};
+
+use crate::renderer::Renderer;
+use crate::scene::Draw;
+
+use super::scenario::Scenario;
+use super::show::Show;
+
+/// A part of a frame that can be left out of its draw list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Plants,
+    Trees,
+    TreeShadows,
+    Water,
+    Passes,
+}
+
+impl Part {
+    pub const ALL: [Part; 5] = [
+        Part::Plants,
+        Part::Trees,
+        Part::TreeShadows,
+        Part::Water,
+        Part::Passes,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Plants => "plants",
+            Part::Trees => "trees",
+            Part::TreeShadows => "tree shadows",
+            Part::Water => "water",
+            Part::Passes => "passes over the frame",
+        }
+    }
+
+    /// Whether `draw` is of this part. Without its `Water` the ground is the drawing's alone, and
+    /// without its `Passes` no pass is drawn over the frame.
+    pub fn has(self, draw: &Draw) -> bool {
+        matches!(
+            (self, draw),
+            (Part::Plants, Draw::Plants { .. })
+                | (Part::Trees, Draw::Trees { .. })
+                | (Part::TreeShadows, Draw::Shadows { .. })
+                | (Part::Water, Draw::Water { .. })
+                | (Part::Passes, Draw::Passes(_))
+        )
+    }
+}
+
+/// How much a frame draws: tufts of plants, and trees by how they are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub tufts: u64,
+    /// Of the tufts, those drawn as one triangle each.
+    pub tufts_as_triangles: u64,
+    pub trees_in_full: u64,
+    /// Of the trees in full, those with fewer leaves.
+    pub trees_with_few_leaves: u64,
+    pub trees_as_balls: u64,
+    pub chunks: u64,
+}
+
+pub fn counts(draws: &[Draw]) -> Counts {
+    let mut counts = Counts::default();
+    for draw in draws {
+        match draw {
+            Draw::Plants { blocks, .. } => {
+                for block in blocks {
+                    counts.tufts += u64::from(block.tufts);
+                    if block.as_triangles {
+                        counts.tufts_as_triangles += u64::from(block.tufts);
+                    }
+                }
+            }
+            Draw::Trees { drawn, .. } => {
+                counts.trees_in_full += u64::from(drawn.full);
+                counts.trees_with_few_leaves += u64::from(drawn.full - drawn.leafy);
+                counts.trees_as_balls += u64::from(drawn.crowns.saturating_sub(drawn.full));
+            }
+            Draw::Mesh { .. } => counts.chunks += 1,
+            _ => {}
+        }
+    }
+    counts
+}
+
+/// The middle of `times`, which is not empty.
+pub fn median(mut times: Vec<Duration>) -> Duration {
+    times.sort();
+    times[times.len() / 2]
+}
+
+/// One line of a profile: what was drawn and the median of its frames.
+pub struct Line {
+    pub left_out: Option<Part>,
+    pub frame: Duration,
+}
+
+/// The scenario at its first time, drawn `frames` times whole and `frames` times without each part
+/// it has; the median frame of each, and the median time its draw list took to make.
+pub fn profile(
+    show: &mut Show,
+    scenario: &Scenario,
+    frames: usize,
+) -> Result<(Vec<Line>, Duration, Counts), String> {
+    show.set_clock(scenario.times[0], scenario.wind);
+    let mut made = Vec::with_capacity(frames);
+    for _ in 0..frames {
+        let started = Instant::now();
+        std::hint::black_box(show.draws());
+        made.push(started.elapsed());
+    }
+    let listed = median(made);
+    let draws = show.draws();
+    let size = show.size();
+    Ok((
+        parts(&mut show.renderer, size, &draws, frames)?,
+        listed,
+        counts(&draws),
+    ))
+}
+
+/// `draws` at `size` drawn `frames` times whole and `frames` times without each part they have: the
+/// median frame of each, the whole first. The scenarios' profile and the whole map's (`--picture
+/// --timings`) are this.
+pub fn parts(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    draws: &[Draw],
+    frames: usize,
+) -> Result<Vec<Line>, String> {
+    let mut lines = vec![Line {
+        left_out: None,
+        frame: frame_time(renderer, size, draws, frames)?,
+    }];
+    for part in Part::ALL {
+        if !draws.iter().any(|draw| part.has(draw)) {
+            continue;
+        }
+        let without: Vec<Draw> = draws
+            .iter()
+            .filter(|draw| !part.has(draw))
+            .cloned()
+            .collect();
+        lines.push(Line {
+            left_out: Some(part),
+            frame: frame_time(renderer, size, &without, frames)?,
+        });
+    }
+    Ok(lines)
+}
+
+/// The GPU's own time for each pass of a frame of `draws` (`pass_timer.rs`), the median of `frames`
+/// frames; none if the device cannot time them.
+pub fn pass_times(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    draws: &[Draw],
+    frames: usize,
+) -> Result<Vec<(&'static str, Duration)>, String> {
+    if !renderer.time_passes(true) {
+        return Ok(Vec::new());
+    }
+    let target = target(renderer, size);
+    let mut each: Vec<Vec<(&'static str, Duration)>> = Vec::with_capacity(frames);
+    for frame in 0..frames + 3 {
+        renderer.draw(&target, size.0, size.1, draws);
+        let times = renderer.pass_times()?;
+        if frame >= 3 {
+            each.push(times);
+        }
+    }
+    renderer.time_passes(false);
+    let passes = each.first().map_or(0, Vec::len);
+    Ok((0..passes)
+        .map(|pass| {
+            let label = each[0][pass].0;
+            (
+                label,
+                median(each.iter().map(|times| times[pass].1).collect()),
+            )
+        })
+        .collect())
+}
+
+/// The passes' times as words, one a line, and what they come to together. On this Mac (M3 Max,
+/// Metal) a pass that draws into the frame's own target reads 0, so a 0 is said as not timed; and the
+/// GPU overlaps passes, so one pass's time may hold some of the next's: what leaving a part out saves
+/// (`says`) is the surer number.
+pub fn says_passes(passes: &[(&'static str, Duration)]) -> String {
+    let milliseconds = |time: Duration| time.as_secs_f64() * 1000.0;
+    let mut text = String::from("  the GPU's time for each pass:");
+    for (label, time) in passes {
+        if time.is_zero() {
+            text.push_str(&format!("\n    {label:<20}  not timed"));
+        } else {
+            text.push_str(&format!(
+                "\n    {label:<20} {:>7.2} ms",
+                milliseconds(*time)
+            ));
+        }
+    }
+    let all: Duration = passes.iter().map(|(_, time)| *time).sum();
+    text.push_str(&format!(
+        "\n    {:<20} {:>7.2} ms",
+        "together",
+        milliseconds(all)
+    ));
+    text
+}
+
+/// A target of `size` in the renderer's format, which nothing reads.
+fn target(renderer: &Renderer, (width, height): (u32, u32)) -> wgpu::TextureView {
+    renderer
+        .device()
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("profile"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.target_format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// The lines as words: the whole frame, then what each part costs.
+pub fn says(lines: &[Line]) -> String {
+    let milliseconds = |time: Duration| time.as_secs_f64() * 1000.0;
+    let whole = lines[0].frame;
+    let mut text = format!("{:.1} ms a frame", milliseconds(whole));
+    for line in &lines[1..] {
+        let part = line.left_out.map_or("", Part::name);
+        text.push_str(&format!(
+            "\n  without {part:<22} {:>7.1} ms   the {part} cost {:>6.1} ms",
+            milliseconds(line.frame),
+            milliseconds(whole.saturating_sub(line.frame))
+        ));
+    }
+    text
+}
+
+/// The median of `frames` frames of `draws`, each waited for, after a few that are not counted.
+fn frame_time(
+    renderer: &mut Renderer,
+    (width, height): (u32, u32),
+    draws: &[Draw],
+    frames: usize,
+) -> Result<Duration, String> {
+    let target = target(renderer, (width, height));
+    let mut times = Vec::with_capacity(frames);
+    for frame in 0..frames + 3 {
+        let started = Instant::now();
+        renderer.draw(&target, width, height, draws);
+        renderer
+            .device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|why| format!("the graphics device did not finish: {why}"))?;
+        if frame >= 3 {
+            times.push(started.elapsed());
+        }
+    }
+    Ok(median(times))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_median_is_the_middle_frame_whatever_their_order() {
+        let milliseconds = |values: &[u64]| {
+            values
+                .iter()
+                .map(|value| Duration::from_millis(*value))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            median(milliseconds(&[9, 1, 5, 40, 3])),
+            Duration::from_millis(5)
+        );
+        assert_eq!(median(milliseconds(&[7])), Duration::from_millis(7));
+    }
+
+    #[test]
+    fn each_part_is_its_own_draws_and_no_other_part_has_them() {
+        let draws = [Draw::Over, Draw::Tint([1, 2, 3])];
+        for part in Part::ALL {
+            assert!(draws.iter().all(|draw| !part.has(draw)), "{}", part.name());
+        }
+    }
+}

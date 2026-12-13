@@ -10,45 +10,48 @@ use crate::tree_species;
 pub const CLUMPS: u32 = 6;
 pub const LEAVES_PER_CLUMP: u32 = 30;
 
+/// A tree seen near but small on the screen (`Steps::leaves`) has this many rosettes a clump, each as much
+/// larger as covers the clump as the full number do (by eye, 2026-12-13): the rosettes are most of a tree's
+/// quads, and so most of what a wood seen near costs.
+pub const FEW_LEAVES_PER_CLUMP: u32 = 8;
+
 /// The quads of a crown seen near: two of trunk and a branch to each clump, a dark inside to each clump,
-/// and its rosettes.
-const CROWN_QUADS: u32 = TRUNK_PIECES + CLUMPS + CLUMPS + CLUMPS * LEAVES_PER_CLUMP;
+/// and its rosettes, `leaves` a clump.
+const fn crown_quads(leaves: u32) -> u32 {
+    TRUNK_PIECES + CLUMPS + CLUMPS + CLUMPS * leaves
+}
 
 /// The quads of a willow seen near: the trunk's pieces, a branch to each clump, the inside of each, and each strand
 /// in two pieces.
 const WILLOW_QUADS: u32 =
     TRUNK_PIECES + WILLOW_CLUMPS + WILLOW_CLUMPS + 2 * WILLOW_CLUMPS * STRANDS_PER_CLUMP;
 
-/// The quads of an apple tree seen near: a crown's and its apples.
-const APPLE_QUADS: u32 = CROWN_QUADS + APPLES;
-
-/// The quads of a birch seen near: the trunk's pieces, a branch to each clump, and the clumps' rosettes.
-const BIRCH_QUADS: u32 = TRUNK_PIECES + BIRCH_CLUMPS + BIRCH_CLUMPS * LEAVES_PER_CLUMP;
-
-/// The quads of an alder seen near: its trunk, roots and limbs, a branch to each clump, and the rosettes.
-const ALDER_QUADS: u32 = TRUNK_PIECES
-    + ALDER_ROOTS
-    + ALDER_LIMBS
-    + ALDER_LIMBS * ALDER_LEVELS
-    + ALDER_LIMBS * ALDER_LEVELS * LEAVES_PER_CLUMP;
-
-/// The quads of a pine seen near: the trunk's pieces, a branch to each pad, the inside of each, and the rosettes.
-const PINE_QUADS: u32 = TRUNK_PIECES + PINE_PADS + PINE_PADS + PINE_PADS * LEAVES_PER_CLUMP;
-
-/// The quads every tree seen near is drawn with: as many as the one with the most needs; one with fewer
-/// makes the rest into nothing.
-const NEAR_QUADS: u32 = most(
-    most(most(APPLE_QUADS, WILLOW_QUADS), SPECIES_QUADS),
-    most(PINE_QUADS, most(BIRCH_QUADS, ALDER_QUADS)),
-);
-
-/// The quads of a tree of the reference sheets seen near (`tree_species`): the trunk's pieces, its limbs,
-/// a branch to each clump, the inside of each, and the rosettes, for the most limbs and clumps one has.
-const SPECIES_QUADS: u32 = TRUNK_PIECES
-    + tree_species::MOST_LIMBS
-    + tree_species::MOST_CLUMPS
-    + tree_species::MOST_CLUMPS
-    + tree_species::MOST_CLUMPS * LEAVES_PER_CLUMP;
+/// The quads every tree seen near is drawn with, with `leaves` rosettes a clump: as many as the one with
+/// the most needs; one with fewer makes the rest into nothing. An apple tree is a crown's and its apples;
+/// a birch the trunk's pieces, a branch to each clump and the rosettes; an alder its trunk, roots and
+/// limbs, a branch to each clump and the rosettes; a pine the trunk's pieces, a branch to each pad, the
+/// inside of each and the rosettes; a tree of the reference sheets (`tree_species`) the trunk's pieces,
+/// its limbs, a branch to each clump, the inside of each and the rosettes, for the most limbs and clumps
+/// one has.
+const fn near_quads(leaves: u32) -> u32 {
+    let apple = crown_quads(leaves) + APPLES;
+    let birch = TRUNK_PIECES + BIRCH_CLUMPS + BIRCH_CLUMPS * leaves;
+    let alder = TRUNK_PIECES
+        + ALDER_ROOTS
+        + ALDER_LIMBS
+        + ALDER_LIMBS * ALDER_LEVELS
+        + ALDER_LIMBS * ALDER_LEVELS * leaves;
+    let pine = TRUNK_PIECES + PINE_PADS + PINE_PADS + PINE_PADS * leaves;
+    let species = TRUNK_PIECES
+        + tree_species::MOST_LIMBS
+        + tree_species::MOST_CLUMPS
+        + tree_species::MOST_CLUMPS
+        + tree_species::MOST_CLUMPS * leaves;
+    most(
+        most(most(apple, WILLOW_QUADS), species),
+        most(pine, most(birch, alder)),
+    )
+}
 
 const fn most(one: u32, other: u32) -> u32 {
     if one > other {
@@ -59,7 +62,11 @@ const fn most(one: u32, other: u32) -> u32 {
 }
 
 /// The vertices of a tree seen near: two triangles a quad.
-pub const NEAR_VERTICES: u32 = NEAR_QUADS * 6;
+pub const NEAR_VERTICES: u32 = near_quads(LEAVES_PER_CLUMP) * 6;
+
+/// The vertices of a tree seen near with `FEW_LEAVES_PER_CLUMP`: drawn as the vertices after the first
+/// `NEAR_VERTICES`, which is how the shader knows it.
+pub const FEW_LEAVES_VERTICES: u32 = near_quads(FEW_LEAVES_PER_CLUMP) * 6;
 
 /// All by eye, read off the sketches' trees. Where the clumps are, as shares of the crown's radius and
 /// half height: the top one's size and how far up it is, the ring's out, how far up its least and most,
@@ -232,7 +239,11 @@ pub fn constants() -> String {
         "const APPLE_COLOUR: vec3<f32> = vec3<f32>({red:?}, {green:?}, {blue:?});"
     );
     let _ = writeln!(text, "const STRANDS_PER_CLUMP: u32 = {STRANDS_PER_CLUMP}u;");
-    let _ = writeln!(text, "const CROWN_QUADS: u32 = {CROWN_QUADS}u;");
+    let _ = writeln!(
+        text,
+        "const FEW_LEAVES_PER_CLUMP: u32 = {FEW_LEAVES_PER_CLUMP}u;"
+    );
+    let _ = writeln!(text, "const NEAR_VERTICES: u32 = {NEAR_VERTICES}u;");
     let _ = writeln!(text, "const TRUNK_PIECES: u32 = {TRUNK_PIECES}u;");
     let [red, green, blue] = WARM;
     let _ = writeln!(

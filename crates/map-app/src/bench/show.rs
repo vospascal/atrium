@@ -9,6 +9,7 @@ use atrium_tiles::Piece;
 
 use crate::bench::scenario::{Scenario, Scene};
 use crate::bench::{faked, tiles};
+use crate::by_size::Quality;
 use crate::debug_view::DebugView;
 use crate::gpu::Gpu;
 use crate::passes::{DepthOfField, Passes};
@@ -119,6 +120,7 @@ impl Show {
         } else {
             scenario.passes
         });
+        self.screen.set_steps(scenario.quality.steps());
         let camera = scenario.camera;
         self.screen.open_with(Opening {
             tilt_degrees: camera.tilt_degrees,
@@ -168,6 +170,14 @@ impl Show {
         let on = !self.screen.plants();
         self.screen.set_plants(on);
         on
+    }
+
+    /// `Q`: the next quality, low after high, until the next scenario, which is drawn at its own.
+    /// Returns the quality now.
+    pub fn quality_stepped(&mut self) -> Quality {
+        let next = Quality::of(&self.screen.steps()).map_or(Quality::Low, Quality::next);
+        self.screen.set_steps(next.steps());
+        next
     }
 
     /// `H`: the light of the sun an hour later, from noon when the light was the drawing's own;
@@ -238,6 +248,11 @@ impl Show {
     /// The screen, for the camera's controls (`camera_input`), which are the map window's.
     pub fn screen_mut(&mut self) -> &mut Screen {
         &mut self.screen
+    }
+
+    /// The size of its pictures, in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.size
     }
 
     /// What to draw now.

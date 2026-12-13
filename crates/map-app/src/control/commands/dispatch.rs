@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use super::{bench, map, paint, pointer, probe, screenshot, view, world_state};
 use super::{Tool, ToolError};
+use crate::by_size::Quality;
 use crate::control::roots::Roots;
 use crate::control::world::World;
 use crate::debug_view::DebugView;
@@ -90,7 +91,9 @@ pub fn description(tool: Tool) -> &'static str {
             the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `plants` switches the grass and its flowers on the ground. `hour` lights the map by the sun at that hour of the day (0 up to 24, local solar time: 12 is the sun due south; the map is at 53.1 north on the first of June), and the word drawn gives the drawing's own light back. `debug` replaces the water's look with what the shader is \
             given, in false colour (depth, flow, kind, sea, wetness, filled, detail and more; off for the look), to tell a generator bug \
             from a shader bug; the answer says what the colours mean. `dof` (off, mild, tilt) and `ao` switch the passes over the frame (depth of field, ambient occlusion); the debug views circle and occlusion show them. `look` sets numbers of the water's look (water.look) or the frame's (frame.look) in the running world \
-            without touching the file; the answer has every key and its value, which `{}` returns too. `sizes` sets from how many \
+            without touching the file; the answer has every key and its value, which `{}` returns too. `quality` (low, medium, high; \
+            low as the app starts) sets how far out the cheaper far forms of the grass and the trees begin, and the answer \
+            says which one the steps are (null when set by hand). `sizes` sets from how many \
             pixels on the screen a thing (`thing`), a thin part of it (`line`) and its full form (`curve`, how far a simpler \
             form's outline may be off) are drawn, and between how many pixels a shader's detail goes from its average to all \
             of it (`detail_from`, `detail_full`); all at 0 draws everything in full. `view` counts what that draws of the \
@@ -174,12 +177,15 @@ pub fn schema(tool: Tool) -> Value {
                 "debug": {"type": "string", "enum": DebugView::ALL.map(DebugView::name)},
                 "dof": {"type": "string", "enum": DepthOfField::ALL.map(DepthOfField::name), "description": "depth of field over the finished frame: off, mild, or tilt (a strong tilt-shift); it is none from straight above or with the whole map in view"},
                 "ao": {"type": "boolean", "description": "a mild horizon-based ambient occlusion over the finished frame"},
+                "quality": {"type": "string", "enum": Quality::ALL.map(Quality::name), "description": "how far out the far forms of the small plants (one triangle) and the trees (fewer, larger leaves) begin: low (the app's start) from furthest out, high never; any sizes given with it go on top"},
                 "sizes": {"type": "object", "description": "the steps things are drawn by, in pixels on the screen; what is left out stays, and all at 0 draws everything in full", "properties": {
-                    "thing": {"type": "number", "minimum": 0, "maximum": 64, "description": "a thing is drawn from this many pixels across (usual 1)"},
-                    "line": {"type": "number", "minimum": 0, "maximum": 64, "description": "a thin part, a trunk, from this many pixels wide (usual 0.25)"},
-                    "curve": {"type": "number", "minimum": 0, "maximum": 64, "description": "a simpler form while its outline is no further than this from the full one's (usual 0.25)"},
-                    "detail_from": {"type": "number", "minimum": 0, "maximum": 64, "description": "a shader's detail (a ripple, the foam's lace) is not drawn under this many pixels across: its average is (usual 1.25)"},
-                    "detail_full": {"type": "number", "minimum": 0, "maximum": 64, "description": "a shader's detail is drawn in full from this many pixels across (usual 3.33); no less than detail_from"},
+                    "thing": {"type": "number", "minimum": 0, "maximum": 256, "description": "a thing is drawn from this many pixels across (usual 1)"},
+                    "line": {"type": "number", "minimum": 0, "maximum": 256, "description": "a thin part, a trunk, from this many pixels wide (usual 0.25)"},
+                    "curve": {"type": "number", "minimum": 0, "maximum": 256, "description": "a simpler form while its outline is no further than this from the full one's (usual 0.25)"},
+                    "plant": {"type": "number", "minimum": 0, "maximum": 256, "description": "a small plant (a tuft of grass, a reed) is one triangle, not its full strip, under this many pixels tall (usual 24)"},
+                    "leaves": {"type": "number", "minimum": 0, "maximum": 256, "description": "a tree seen near has every leaf rosette from this many pixels across its crown, fewer and larger under (usual 128)"},
+                    "detail_from": {"type": "number", "minimum": 0, "maximum": 256, "description": "a shader's detail (a ripple, the foam's lace) is not drawn under this many pixels across: its average is (usual 1.25)"},
+                    "detail_full": {"type": "number", "minimum": 0, "maximum": 256, "description": "a shader's detail is drawn in full from this many pixels across (usual 3.33); no less than detail_from"},
                 }, "additionalProperties": false},
             },
             "additionalProperties": false,
@@ -206,9 +212,10 @@ pub fn schema(tool: Tool) -> Value {
         Tool::Bench => json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["list", "draw", "check", "sheet"]},
+                "action": {"type": "string", "enum": ["list", "draw", "check", "sheet", "profile"], "description": "profile: what a frame of each scenario costs, whole and without each of its parts (plants, trees, tree shadows, water, the passes over the frame), the median of `frames` frames each waited for; a part's cost is what leaving it out saves"},
                 "scenario": {"type": "string", "description": "draw: the scenario's name"},
-                "scenarios": {"type": "array", "items": {"type": "string"}, "description": "check and sheet: these scenarios; all if left out"},
+                "scenarios": {"type": "array", "items": {"type": "string"}, "description": "check, sheet and profile: these scenarios; all if left out"},
+                "frames": {"type": "integer", "minimum": 1, "maximum": 200, "description": "profile: how many frames each median is of (15)"},
                 "time": {"type": "number", "minimum": 0, "description": "draw: seconds of the living water's clock (the scenario's first by default)"},
                 "width": {"type": "integer", "minimum": 16, "maximum": 4096},
                 "height": {"type": "integer", "minimum": 16, "maximum": 4096},

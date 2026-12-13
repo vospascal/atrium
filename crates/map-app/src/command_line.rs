@@ -27,7 +27,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
-                  [--no-plants] [--hour <0 to 24>]
+                  [--quality low|medium|high] [--no-plants] [--hour <0 to 24>]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
   --blank      begin from one tile of a kind (default pasture) at row 0, column 0, laid out with
@@ -58,7 +58,12 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                bench)
   --by-size    with --picture: what is drawn of a thing by its size on the screen, on (the default), off
                (everything in full) or numbers of pixels: thing,line,curve, or those and the shaders'
-               detail_from,detail_full (the L key in the window)
+               detail_from,detail_full, or those and plant (a tuft is one triangle under that tall), or those and
+               leaves (a tree seen near has fewer leaves under that wide; the L key in the window); numbers left
+               out are those of --quality if it comes before, else low's
+  --quality    with --picture: how far out the cheaper far forms of the grass (one triangle) and the trees
+               (fewer, larger leaves) begin: low (the default, as the window starts) from furthest out, medium
+               from half as far, high never (the Q key steps through them in the window)
   --no-plants  with --picture: without the grass and its flowers on the ground
   --hour       with --picture: the hour of the day the light is the sun's of, local solar time (12 is
                the sun due south); without it the light is the drawing's own
@@ -99,6 +104,7 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   G             the grass and its flowers on and off
   H             the light of the sun an hour later (from noon); shift-H the drawing's own light
   L             what is drawn by its size on the screen, and everything in full, to compare
+  Q             the quality: low (as the window starts), medium, high
   P             a snapshot: a picture of the window, its camera, wind and time, written under the write
                 root, and the command that draws it again printed
   Cmd+Z, Cmd+Shift+Z, Cmd+S  undo, redo, save (with --file)";
@@ -346,6 +352,18 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 }
                 hour = Some(asked);
             }
+            "--quality" => {
+                picture_option_seen = Some("--quality");
+                let name = value("--quality")?;
+                steps = crate::by_size::Quality::from_name(&name)
+                    .ok_or_else(|| {
+                        format!(
+                            "--quality is one of {}, not `{name}`",
+                            crate::by_size::Quality::names()
+                        )
+                    })?
+                    .steps();
+            }
             "--by-size" => {
                 picture_option_seen = Some("--by-size");
                 steps = match value("--by-size")?.as_str() {
@@ -356,7 +374,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                             .split(',')
                             .map(|number| number.parse().unwrap_or(f64::NAN))
                             .collect();
-                        let usual = crate::by_size::Steps::USUAL;
+                        // what is left out is the quality's, or low's
+                        let usual = steps;
                         let steps = match *pixels.as_slice() {
                             [thing, line, curve] => crate::by_size::Steps {
                                 thing,
@@ -370,10 +389,29 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                                 curve,
                                 detail_from,
                                 detail_full,
+                                ..usual
+                            },
+                            [thing, line, curve, detail_from, detail_full, plant] => crate::by_size::Steps {
+                                thing,
+                                line,
+                                curve,
+                                plant,
+                                detail_from,
+                                detail_full,
+                                ..usual
+                            },
+                            [thing, line, curve, detail_from, detail_full, plant, leaves] => crate::by_size::Steps {
+                                thing,
+                                line,
+                                curve,
+                                plant,
+                                leaves,
+                                detail_from,
+                                detail_full,
                             },
                             _ => {
                                 return Err(format!(
-                                    "--by-size is on, off or numbers of pixels (thing,line,curve or those and detail_from,detail_full), not `{text}`"
+                                    "--by-size is on, off or numbers of pixels (thing,line,curve; those and detail_from,detail_full; those and plant; or those and leaves), not `{text}`"
                                 ))
                             }
                         };
@@ -592,6 +630,31 @@ mod tests {
                 curve: 0.1,
                 detail_from: 1.0,
                 detail_full: 4.0,
+                ..Steps::USUAL
+            })
+        );
+        assert_eq!(
+            steps("2,0.5,0.1,1,4,6"),
+            Ok(Steps {
+                thing: 2.0,
+                line: 0.5,
+                curve: 0.1,
+                plant: 6.0,
+                detail_from: 1.0,
+                detail_full: 4.0,
+                ..Steps::USUAL
+            })
+        );
+        assert_eq!(
+            steps("2,0.5,0.1,1,4,6,40"),
+            Ok(Steps {
+                thing: 2.0,
+                line: 0.5,
+                curve: 0.1,
+                plant: 6.0,
+                leaves: 40.0,
+                detail_from: 1.0,
+                detail_full: 4.0,
             })
         );
         for wrong in [
@@ -609,6 +672,33 @@ mod tests {
             panic!("a picture");
         };
         assert_eq!(picture.steps, Steps::USUAL, "on unless it says");
+        let quality = |words: &[&str]| match parse_words(words) {
+            Ok(Command::Picture { picture, .. }) => Ok(picture.steps),
+            Ok(_) => panic!("a picture"),
+            Err(why) => Err(why),
+        };
+        assert_eq!(
+            quality(&["--picture", "a.png", "--quality", "high"]),
+            Ok(crate::by_size::Quality::High.steps())
+        );
+        assert_eq!(
+            quality(&[
+                "--picture",
+                "a.png",
+                "--quality",
+                "medium",
+                "--by-size",
+                "2,0.5,0.1"
+            ]),
+            Ok(Steps {
+                thing: 2.0,
+                line: 0.5,
+                curve: 0.1,
+                ..crate::by_size::Quality::Medium.steps()
+            }),
+            "numbers left out are the quality's"
+        );
+        assert!(quality(&["--picture", "a.png", "--quality", "ultra"]).is_err());
         assert!(
             parse_words(&["--by-size", "off"]).is_err(),
             "it goes with --picture"

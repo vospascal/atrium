@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::by_size::Steps;
+use crate::by_size::{Quality, Steps};
 use crate::camera::CameraView;
 use crate::control::roots::Roots;
 use crate::control::world::{ShotRequest, World, WorldState};
@@ -87,16 +87,22 @@ pub fn redraw_command(
     if let Some(hour) = state.hour {
         command.push_str(&format!(" --hour {hour}"));
     }
-    if state.sizes != Steps::USUAL {
+    if let Some(quality) = Quality::of(&state.sizes) {
+        if state.sizes != Steps::USUAL {
+            command.push_str(&format!(" --quality {}", quality.name()));
+        }
+    } else {
         let Steps {
             thing,
             line,
             curve,
+            plant,
+            leaves,
             detail_from,
             detail_full,
         } = state.sizes;
         command.push_str(&format!(
-            " --by-size {thing},{line},{curve},{detail_from},{detail_full}"
+            " --by-size {thing},{line},{curve},{detail_from},{detail_full},{plant},{leaves}"
         ));
     }
     command.push(' ');
@@ -188,11 +194,14 @@ mod tests {
                 thing: 2.0,
                 line: 0.5,
                 curve: 0.0,
+                plant: 6.0,
+                leaves: 40.0,
                 detail_from: 1.5,
                 detail_full: 4.0,
             },
             plants: false,
             hour: Some(19.5),
+            frames: None,
         };
         let camera = CameraView {
             east: 334.0,
@@ -242,6 +251,27 @@ mod tests {
             "the view that was on is on again"
         );
         assert_eq!(picture.steps, state.sizes, "and the steps of what is drawn");
+        let high = WorldState {
+            sizes: Quality::High.steps(),
+            ..state.clone()
+        };
+        let again = redraw_command(
+            &map,
+            Path::new("again.png"),
+            (1440, 900),
+            2.0,
+            camera,
+            &high,
+        );
+        assert!(again.contains(" --quality high"), "{again}");
+        let Ok(Command::Picture {
+            picture: high_picture,
+            ..
+        }) = command_line::parse(again.split_whitespace().skip(1).map(str::to_owned))
+        else {
+            panic!("the command does not read: {again}");
+        };
+        assert_eq!(high_picture.steps, high.sizes, "a quality by its name");
         assert_eq!(
             (picture.passes.dof, picture.passes.occlusion),
             (DepthOfField::TiltShift, true),

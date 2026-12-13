@@ -12,6 +12,7 @@
 //! wind:   8,225
 //! times:  0, 1.5
 //! passes: dof=tilt ao=on
+//! quality: low
 //! sketch: docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png crop=0.52,0.53,0.95,0.66
 //! ```
 //!
@@ -26,6 +27,7 @@ use std::path::{Path, PathBuf};
 use atrium_tiles::{Growth, Species, StandingTree};
 
 use crate::bench::shape::Shape;
+use crate::by_size::Quality;
 use crate::passes::{DepthOfField, Passes};
 use crate::wind::Wind;
 
@@ -77,6 +79,10 @@ pub struct Scenario {
     pub sketch: Option<Sketch>,
     /// The passes over the frame the scenario is judged with (`passes:`), off unless it says.
     pub passes: Passes,
+    /// The quality it is drawn at (`quality:`, `by_size::Quality`), high unless it says: the bench
+    /// judges a look in full, and its pictures are so small that at low every tree in them would
+    /// have the far form's leaves.
+    pub quality: Quality,
 }
 
 /// The extension of a scenario file.
@@ -98,6 +104,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut times = None;
     let mut sketch = None;
     let mut passes = None;
+    let mut quality = None;
     let mut in_map = false;
     for (index, raw) in text.lines().enumerate() {
         let line_number = index + 1;
@@ -196,6 +203,12 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                 once(passes.is_some())?;
                 passes = Some(parse_passes(value).map_err(|why| fail(line_number, why))?);
             }
+            "quality" => {
+                once(quality.is_some())?;
+                quality = Some(Quality::from_name(value).ok_or_else(|| {
+                    fail(line_number, format!("quality is one of {}, not `{value}`", Quality::names()))
+                })?);
+            }
             "sketch" => {
                 once(sketch.is_some())?;
                 sketch = Some(parse_sketch(value).map_err(|why| fail(line_number, why))?);
@@ -203,7 +216,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, camera, wind, hour, times, passes, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, camera, wind, hour, times, passes, quality, sketch)"),
                 ))
             }
         }
@@ -258,6 +271,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         times,
         sketch,
         passes: passes.unwrap_or(Passes::NONE),
+        quality: quality.unwrap_or(Quality::High),
     })
 }
 

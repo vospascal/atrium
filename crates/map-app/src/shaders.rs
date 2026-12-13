@@ -212,6 +212,35 @@ mod tests {
         }
     }
 
+    /// A table at module scope that is `var<private>` is a copy for every invocation: each vertex of
+    /// a tree seen near copied the species' rows before it began, which was 16 of a frame's 17 ms in
+    /// a wood (2026-12-13). A table is a `const`, which is not copied.
+    #[test]
+    fn no_shader_holds_a_table_in_a_private_variable() {
+        let passes = Part {
+            name: "passes.wgsl".into(),
+            text: crate::passes::shader_text(),
+        };
+        let modules = LIST
+            .iter()
+            .map(|shader| (shader.name, check(&shader.compiled_in())))
+            .chain(std::iter::once(("passes", check(&[passes]))));
+        for (name, module) in modules {
+            let module = module.unwrap_or_else(|why| panic!("the {name} shader: {why}"));
+            for (_, variable) in module.global_variables.iter() {
+                let table = matches!(
+                    module.types[variable.ty].inner,
+                    wgpu::naga::TypeInner::Array { .. } | wgpu::naga::TypeInner::Struct { .. }
+                );
+                assert!(
+                    !(table && variable.space == wgpu::naga::AddressSpace::Private),
+                    "the {name} shader holds `{}` in a private variable: make it a const",
+                    variable.name.as_deref().unwrap_or("?")
+                );
+            }
+        }
+    }
+
     #[test]
     fn every_id_is_in_the_list_once_and_the_compiled_in_files_are_the_ones_on_disk() {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

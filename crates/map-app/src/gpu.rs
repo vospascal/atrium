@@ -19,6 +19,8 @@ impl Gpu {
         .map_err(|why| format!("no graphics adapter: {why}"))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("atrium-map"),
+            // for the pass timer (`pass_timer.rs`), where the adapter has it: a frame that is not timed writes none
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             ..wgpu::DeviceDescriptor::default()
         }))
         .map_err(|why| format!("no graphics device: {why}"))?;

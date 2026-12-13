@@ -303,6 +303,7 @@ impl World for Headless {
             sizes: self.screen.steps(),
             plants: self.screen.plants(),
             hour: self.screen.hour(),
+            frames: None,
         }
     }
 

@@ -262,12 +262,7 @@ impl Screen {
         let mut counted = crate::plants::Counted::default();
         for draw in self.draws(&[], &[], &[], None) {
             if let Draw::Plants { blocks, .. } = draw {
-                counted.chunks += 1;
-                counted.blocks += blocks.len() as u32;
-                counted.tufts += blocks
-                    .iter()
-                    .map(|(_, tufts)| u64::from(*tufts))
-                    .sum::<u64>();
+                counted.add(&blocks);
             }
         }
         counted

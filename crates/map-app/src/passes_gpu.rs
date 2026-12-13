@@ -6,7 +6,8 @@
 //!
 //! 1. the MSAA depth to a distance in metres (R32Float, the nearest of the samples), before the plants are drawn;
 //! 2. if there is a sun: the trees' shadows, a box round each tree's drawn into a mask (R8Unorm, the greatest of all);
-//! 3. if occlusion is on: the horizon-based occlusion at half resolution (R8Unorm);
+//! 3. if occlusion is on: the horizon-based occlusion at half resolution, with the depth of the pixel of its block it
+//!    stands for (Rg32Float), so the blur reads one texel where it worked out the block again;
 //! 4. if occlusion or shadows are: the occlusion's depth-aware blur and the shadows laid over the colour, into a second
 //!    colour texture, or into the target if depth of field is off;
 //! 5. if depth of field is on: the blur, into the target.
@@ -14,6 +15,7 @@
 //! With both off none of this exists in the frame: the renderer resolves to the target as it always did, and the
 //! textures here are not made until a pass is first asked for.
 
+use crate::pass_timer::PassTimer;
 use crate::passes::{self, PassPlan, PassUniform};
 use crate::trees::TreeInstance;
 
@@ -49,7 +51,7 @@ pub struct PassGpu {
 }
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
-const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -255,12 +257,12 @@ impl PassGpu {
     }
 
     /// What the textures of the frame's size hold, in bytes: two of colour and one of depth, four
-    /// bytes a pixel each, the shadows', one, and the occlusion's, one byte for each of a quarter of
+    /// bytes a pixel each, the shadows', one, and the occlusion's, eight bytes for each of a quarter of
     /// the pixels.
     pub fn bytes(&self) -> u64 {
         self.textures.as_ref().map_or(0, |held| {
             let pixels = u64::from(held.size.0) * u64::from(held.size.1);
-            pixels * 13 + pixels / 4
+            pixels * 13 + pixels * 2
         })
     }
 
@@ -327,12 +329,14 @@ impl PassGpu {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         depth: &wgpu::TextureView,
+        timer: Option<&mut PassTimer>,
     ) {
         let Some(textures) = &self.textures else {
             return;
         };
         full_screen(
             encoder,
+            timer,
             "pass depth",
             &self.depth_pipeline,
             &self.group(device, &self.depth_layout, &[(2, depth)]),
@@ -347,6 +351,7 @@ impl PassGpu {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         stands: impl Iterator<Item = (&'stand wgpu::Buffer, u32)>,
+        timer: Option<&mut PassTimer>,
     ) {
         let Some(textures) = &self.textures else {
             return;
@@ -354,6 +359,7 @@ impl PassGpu {
         let bind = self.group(device, &self.shadow_layout, &[(3, &textures.view_depth)]);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("pass shadows"),
+            timestamp_writes: timer.and_then(|timer| timer.writes("pass shadows")),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &textures.shadow_mask,
                 depth_slice: None,
@@ -383,6 +389,7 @@ impl PassGpu {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         plan: &PassPlan,
+        mut timer: Option<&mut PassTimer>,
     ) {
         let Some(textures) = &self.textures else {
             return;
@@ -392,6 +399,7 @@ impl PassGpu {
         if plan.occlusion {
             full_screen(
                 encoder,
+                timer.as_deref_mut(),
                 "pass occlusion",
                 &self.occlusion_pipeline,
                 &self.group(device, &self.occlusion_layout, &[(3, &textures.view_depth)]),
@@ -406,6 +414,7 @@ impl PassGpu {
             };
             full_screen(
                 encoder,
+                timer.as_deref_mut(),
                 "pass compose",
                 &self.compose_pipeline,
                 &self.group(
@@ -425,6 +434,7 @@ impl PassGpu {
         if plan.depth_of_field {
             full_screen(
                 encoder,
+                timer,
                 "pass blur",
                 &self.blur_pipeline,
                 &self.group(
@@ -463,13 +473,15 @@ impl PassGpu {
 /// One pass: a triangle over the whole of `into`.
 fn full_screen(
     encoder: &mut wgpu::CommandEncoder,
-    label: &str,
+    timer: Option<&mut PassTimer>,
+    label: &'static str,
     pipeline: &wgpu::RenderPipeline,
     bind: &wgpu::BindGroup,
     into: &wgpu::TextureView,
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
+        timestamp_writes: timer.and_then(|timer| timer.writes(label)),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: into,
             depth_slice: None,

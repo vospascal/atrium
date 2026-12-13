@@ -1,7 +1,7 @@
 //! What the keys do to the world, written as the changes the `world` tool makes, so that a key and the
 //! tool are one implementation: the key asks `World::change_state` for what the tool asks it for.
 
-use crate::by_size::Steps;
+use crate::by_size::{Quality, Steps};
 use crate::control::world::{StateChange, World};
 use crate::debug_view::DebugView;
 use crate::passes::DepthOfField;
@@ -75,6 +75,17 @@ pub fn step_hour(world: &mut dyn World, back_to_drawn: bool) -> Result<Option<f6
         ..StateChange::default()
     })?;
     Ok(hour)
+}
+
+/// `Q`: the next quality (`by_size::Quality`), low after high; from steps that are none of the three,
+/// low. Returns the quality now.
+pub fn step_quality(world: &mut dyn World) -> Result<Quality, String> {
+    let next = Quality::of(&world.state().sizes).map_or(Quality::Low, Quality::next);
+    world.change_state(&StateChange {
+        sizes: Some(next.steps()),
+        ..StateChange::default()
+    })?;
+    Ok(next)
 }
 
 /// `L`: what is drawn by its size on the screen (`by_size.rs`), and everything in full. Returns whether

@@ -16,6 +16,10 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    [--debug depth|flow|kind|sea|wetness|filled|shelter|slope|phase|near|circle|occlusion]
                                                    [--dof off|mild|tilt] [--ao on|off]
                                                    one scenario as a picture of any size
+  atrium-map --bench-profile [<scenario>...] [--size <w>x<h>] [--frames <n>]
+                                                   what a frame of each costs, and each part of it (plants,
+                                                   trees, their shadows, water, the passes over the frame):
+                                                   the median of n frames (15), whole and without the part
   atrium-map --bench-check [<scenario>...]         draws each scenario at each of its times and compares it
                                                    with its approved picture; fails if one differs
   atrium-map --bench-approve <scenario>|all --reason \"why it is right\"
@@ -39,6 +43,11 @@ pub enum Command {
         debug: DebugView,
         /// `None` keeps what the scenario says.
         passes: Option<crate::passes::Passes>,
+    },
+    Profile {
+        only: Vec<String>,
+        size: (u32, u32),
+        frames: usize,
     },
     Check {
         only: Vec<String>,
@@ -82,6 +91,39 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 only: only.to_vec(),
             })
         }
+        "--bench-profile" => {
+            let (mut only, mut size, mut frames) = (Vec::new(), (1440, 900), 15);
+            let mut words = rest.into_iter();
+            while let Some(word) = words.next() {
+                match word.as_str() {
+                    "--size" => {
+                        let text = words
+                            .next()
+                            .ok_or_else(|| fail("--size needs a value".into()))?;
+                        size = size_of(&text).ok_or_else(|| {
+                            fail(format!("--size wants <width>x<height>, not `{text}`"))
+                        })?;
+                    }
+                    "--frames" => {
+                        let text = words
+                            .next()
+                            .ok_or_else(|| fail("--frames needs a value".into()))?;
+                        frames = text
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|frames| *frames > 0)
+                            .ok_or_else(|| {
+                                fail(format!("--frames wants a count from 1, not `{text}`"))
+                            })?;
+                    }
+                    other if other.starts_with("--") => {
+                        return Err(fail(format!("unknown argument `{other}`")))
+                    }
+                    name => only.push(name.to_string()),
+                }
+            }
+            Ok(Command::Profile { only, size, frames })
+        }
         "--bench-check" => {
             if rest.iter().any(|word| word.starts_with("--")) {
                 return Err(fail("--bench-check takes scenario names only".into()));
@@ -123,16 +165,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                     }
                     "--size" => {
                         let text = value("--size")?;
-                        let (width, height) = text
-                            .split_once('x')
-                            .and_then(|(width, height)| {
-                                Some((width.parse::<u32>().ok()?, height.parse::<u32>().ok()?))
-                            })
-                            .filter(|(width, height)| *width > 0 && *height > 0)
-                            .ok_or_else(|| {
-                                fail(format!("--size wants <width>x<height>, not `{text}`"))
-                            })?;
-                        size = (width, height);
+                        size = size_of(&text).ok_or_else(|| {
+                            fail(format!("--size wants <width>x<height>, not `{text}`"))
+                        })?;
                     }
                     "--wind" => wind = Some(Wind::parse(&value("--wind")?).map_err(fail)?),
                     "--debug" => {
@@ -210,6 +245,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     }
 }
 
+/// `<width>x<height>`, both from 1.
+fn size_of(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text.split_once('x')?;
+    Some((width.parse::<u32>().ok()?, height.parse::<u32>().ok()?))
+        .filter(|(width, height)| *width > 0 && *height > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +277,14 @@ mod tests {
             Command::Sheet {
                 output: "out.png".into(),
                 only: vec!["a".into(), "b".into()]
+            }
+        );
+        assert_eq!(
+            parse(words("--bench-profile a b --size 2880x1800 --frames 9")).unwrap(),
+            Command::Profile {
+                only: vec!["a".into(), "b".into()],
+                size: (2880, 1800),
+                frames: 9
             }
         );
         assert_eq!(

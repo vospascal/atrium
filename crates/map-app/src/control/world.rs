@@ -61,6 +61,10 @@ pub struct WorldState {
     /// The hour of the day the light is the sun's of (`sun.rs`), local solar time; `null` is the
     /// drawing's own light.
     pub hour: Option<f64>,
+    /// How fast the window draws (`frame_rate.rs`): the last half second of frames it drew; left out
+    /// headless and before the window has drawn half a second of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frames: Option<crate::frame_rate::FrameRate>,
 }
 
 fn dof_name<S: serde::Serializer>(mode: &DepthOfField, serializer: S) -> Result<S::Ok, S::Error> {

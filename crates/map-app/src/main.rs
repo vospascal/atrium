@@ -16,6 +16,7 @@ mod detail;
 mod extent;
 #[cfg(test)]
 mod fixtures;
+mod frame_rate;
 mod geometry;
 mod gesture;
 mod gpu;
@@ -32,6 +33,7 @@ mod page_frame;
 mod palette;
 mod palette_svg;
 mod parallel;
+mod pass_timer;
 mod passes;
 mod passes_gpu;
 mod picture;

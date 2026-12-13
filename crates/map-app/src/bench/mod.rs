@@ -4,6 +4,7 @@
 pub mod approved;
 pub mod command;
 pub mod faked;
+pub mod profile;
 pub mod reload;
 pub mod scenario;
 pub mod shape;
@@ -93,6 +94,37 @@ pub fn run(command: command::Command) -> Result<(), String> {
                 wind.unwrap_or(scenario.wind),
             )?
             .write_png(&output)
+        }
+        Command::Profile { only, size, frames } => {
+            let scenarios = chosen(&only)?;
+            let mut show = show::Show::headless(size.0, size.1)?;
+            let milliseconds = |time: std::time::Duration| time.as_secs_f64() * 1000.0;
+            println!(
+                "{}x{} pixels, 4 samples each; the median of {frames} frames, each waited for",
+                size.0, size.1
+            );
+            for scenario in &scenarios {
+                show.load(scenario)?;
+                let (lines, listed, counts) = profile::profile(&mut show, scenario, frames)?;
+                let draws = show.draws();
+                let passes = profile::pass_times(&mut show.renderer, size, &draws, frames)?;
+                println!(
+                    "\n{} ({} chunks, {} tufts of which {} as triangles, {} trees in full of which {} with fewer leaves, {} as balls; the draw list made in {:.1} ms): {}",
+                    scenario.name,
+                    counts.chunks,
+                    counts.tufts,
+                    counts.tufts_as_triangles,
+                    counts.trees_in_full,
+                    counts.trees_with_few_leaves,
+                    counts.trees_as_balls,
+                    milliseconds(listed),
+                    profile::says(&lines)
+                );
+                if !passes.is_empty() {
+                    println!("{}", profile::says_passes(&passes));
+                }
+            }
+            Ok(())
         }
         Command::Check { only } => {
             let scenarios = chosen(&only)?;

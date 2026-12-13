@@ -112,6 +112,10 @@ impl StandSizes {
         };
         let full = too_large_for(Ball::Middle);
         Drawn {
+            leafy: self
+                .crowns
+                .at_least(steps.leaves, pixels_per_metre)
+                .min(full),
             shadows: crowns,
             trunks: self
                 .trunks
@@ -139,6 +143,9 @@ pub struct Drawn {
     /// Of the crowns, the first `full` are the full ball, those up to `middle` the
     /// middle one and those up to `crowns` the simple one; the rest are not drawn.
     pub full: u32,
+    /// Of the full ones, which are drawn seen near, the first `leafy` have every leaf rosette and
+    /// the rest fewer (`Steps::leaves`).
+    pub leafy: u32,
     pub middle: u32,
     pub crowns: u32,
 }
@@ -179,6 +186,8 @@ pub struct Counted {
     pub standing: u64,
     /// Those drawn, by the form of their crown.
     pub full: u64,
+    /// Of the full ones, those with fewer leaves.
+    pub few_leaves: u64,
     pub middle: u64,
     pub simple: u64,
     /// Those drawn with a trunk and with a shadow.
@@ -195,6 +204,7 @@ impl Counted {
             u64::from(trees.end - trees.start)
         };
         self.full += count(Ball::Full);
+        self.few_leaves += u64::from(drawn.full - drawn.leafy);
         self.middle += count(Ball::Middle);
         self.simple += count(Ball::Simple);
         self.trunks += u64::from(drawn.trunks);
@@ -228,6 +238,7 @@ mod tests {
                 shadows: 4,
                 trunks: 3,
                 full: 0,
+                leafy: 0,
                 middle: 0,
                 crowns: 4,
             }
@@ -239,6 +250,7 @@ mod tests {
                 shadows: 5,
                 trunks: 4,
                 full: 0,
+                leafy: 0,
                 middle: 3,
                 crowns: 5,
             }
@@ -251,9 +263,18 @@ mod tests {
                 shadows: 5,
                 trunks: 5,
                 full: 3,
+                leafy: 0,
                 middle: 4,
                 crowns: 5,
             }
+        );
+        // seen near, no crown has every leaf at low quality (under 128 pixels); at medium (64) the
+        // crown of 80 pixels has, the two of 48 have not
+        assert_eq!(
+            trees
+                .drawn(8.0, &crate::by_size::Quality::Medium.steps())
+                .leafy,
+            1
         );
         assert_eq!(Ball::ALL.map(|ball| near.of_form(ball)), [0..3, 3..4, 4..5]);
         assert_eq!(near.triangles(), 3 * 880 + 336 + 160 + 5 * 12);
@@ -268,6 +289,7 @@ mod tests {
             shadows: 5,
             trunks: 5,
             full: 5,
+            leafy: 5,
             middle: 5,
             crowns: 5,
         };

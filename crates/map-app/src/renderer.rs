@@ -13,6 +13,7 @@ use crate::gpu::Gpu;
 use crate::ground::Ground;
 use crate::image::Image;
 use crate::look::Look;
+use crate::pass_timer::PassTimer;
 use crate::passes_gpu::PassGpu;
 use crate::plants::{self, PlantField};
 use crate::scene::{Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
@@ -231,9 +232,9 @@ pub struct Renderer {
     crown_shapes: [GpuShape; 3],
     trunk_shape: GpuShape,
     stands: HashMap<Piece, GpuStand>,
-    /// The small plants (`plants.wgsl`): a pipeline of its own shader, replaced as a whole when
+    /// The small plants (`plants.wgsl`): the pipelines of its own shader, replaced as a whole when
     /// the shader's text is, and each chunk's field.
-    plants_pipeline: wgpu::RenderPipeline,
+    plants_pipelines: PlantPipelines,
     plants_pipeline_layout: wgpu::PipelineLayout,
     plants_layout: wgpu::BindGroupLayout,
     plants: HashMap<Piece, GpuPlants>,
@@ -273,6 +274,8 @@ pub struct Renderer {
     samples: Option<Samples>,
     /// The passes over the finished frame, made when the first is asked for (`passes_gpu.rs`).
     passes: Option<PassGpu>,
+    /// The GPU's time for each pass of a frame, while profiling (`time_passes`).
+    timer: Option<PassTimer>,
     target_format: wgpu::TextureFormat,
 }
 
@@ -309,6 +312,7 @@ struct Spec<'a> {
     depth: Depth,
     alpha_to_coverage: bool,
     cull_mode: Option<wgpu::Face>,
+    topology: wgpu::PrimitiveTopology,
 }
 
 fn build_pipeline(
@@ -346,6 +350,7 @@ fn build_pipeline(
         },
         primitive: wgpu::PrimitiveState {
             cull_mode: spec.cull_mode,
+            topology: spec.topology,
             ..wgpu::PrimitiveState::default()
         },
         depth_stencil,
@@ -403,35 +408,64 @@ fn build_water_pipeline(
             depth: Depth::Solid,
             alpha_to_coverage: true,
             cull_mode: None,
+            topology: wgpu::PrimitiveTopology::TriangleList,
         },
     )
 }
 
-/// The small plants, with their own shader: replaced as a whole when the shader's text is. A tuft
-/// has no vertices of its own, so the pipeline has no buffers.
-fn build_plants_pipeline(
-    device: &wgpu::Device,
-    shader: &wgpu::ShaderModule,
-    layout: &wgpu::PipelineLayout,
-    target_format: wgpu::TextureFormat,
-) -> wgpu::RenderPipeline {
-    build_pipeline(
-        device,
-        shader,
-        target_format,
-        &Spec {
-            label: "plants",
-            layout,
-            vertex_entry: "vertex_tuft",
-            buffers: &[],
-            fragment_entry: "tuft_main",
-            blend: None,
-            write_mask: wgpu::ColorWrites::COLOR,
-            depth: Depth::Solid,
-            alpha_to_coverage: false,
-            cull_mode: None,
-        },
-    )
+/// The small plants' pipelines, with their own shader: replaced as a whole when the shader's text
+/// is. A tuft has no vertices of its own, so neither has buffers.
+struct PlantPipelines {
+    /// A tuft in full: an instance a tuft, each the strip of `TUFT_VERTICES`.
+    strips: wgpu::RenderPipeline,
+    /// A far tuft, one triangle: one list of `TRIANGLE_VERTICES` a tuft, not an instance a tuft.
+    /// An instance of three points leaves most of the GPU's lanes empty: drawn so, the triangles
+    /// were slower than the strips (2026-12-13, 17.2 ms a frame against 13.4), and as a list they
+    /// cost a quarter of them.
+    triangles: wgpu::RenderPipeline,
+}
+
+impl PlantPipelines {
+    fn build(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+        target_format: wgpu::TextureFormat,
+    ) -> PlantPipelines {
+        let pipeline = |label, vertex_entry, topology| {
+            build_pipeline(
+                device,
+                shader,
+                target_format,
+                &Spec {
+                    label,
+                    layout,
+                    vertex_entry,
+                    buffers: &[],
+                    fragment_entry: "tuft_main",
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::COLOR,
+                    depth: Depth::Solid,
+                    alpha_to_coverage: false,
+                    cull_mode: None,
+                    topology,
+                },
+            )
+        };
+        PlantPipelines {
+            // a tuft is one strip: each of its points is worked out once
+            strips: pipeline(
+                "plants",
+                "vertex_tuft",
+                wgpu::PrimitiveTopology::TriangleStrip,
+            ),
+            triangles: pipeline(
+                "plants as triangles",
+                "vertex_far_tuft",
+                wgpu::PrimitiveTopology::TriangleList,
+            ),
+        }
+    }
 }
 
 /// The trees' pipelines (`trees.wgsl`): every tree is an instance of a shared shape (a form of the
@@ -496,6 +530,7 @@ impl TreePipelines {
                     depth: Depth::Solid,
                     alpha_to_coverage: false,
                     cull_mode: Some(cull),
+                    topology: wgpu::PrimitiveTopology::TriangleList,
                 },
             )
         };
@@ -536,14 +571,19 @@ impl TreePipelines {
                     depth: Depth::Solid,
                     alpha_to_coverage: true,
                     cull_mode: None,
+                    topology: wgpu::PrimitiveTopology::TriangleList,
                 },
             ),
         }
     }
 }
 
-/// The vertices of a tuft: seven triangles (`plants.wgsl`).
-const TUFT_VERTICES: u32 = 21;
+/// The vertices of a tuft: a strip of seven triangles (`plants.wgsl`), two points a level for four
+/// levels and the tip. As a list of triangles it was 21, each point worked out two or three times.
+const TUFT_VERTICES: u32 = 9;
+
+/// The vertices of a far tuft: one triangle (`vertex_far_tuft` in `plants.wgsl`).
+const TRIANGLE_VERTICES: u32 = 3;
 
 impl Renderer {
     pub fn new(gpu: Gpu, target_format: wgpu::TextureFormat) -> Renderer {
@@ -713,7 +753,7 @@ impl Renderer {
                 shaders::joined(&shaders::ShaderId::Plants.shader().compiled_in()).into(),
             ),
         });
-        let plants_pipeline = build_plants_pipeline(
+        let plants_pipelines = PlantPipelines::build(
             device,
             &plants_shader,
             &plants_pipeline_layout,
@@ -753,6 +793,7 @@ impl Renderer {
                     depth,
                     alpha_to_coverage,
                     cull_mode,
+                    topology: wgpu::PrimitiveTopology::TriangleList,
                 },
             )
         };
@@ -988,7 +1029,7 @@ impl Renderer {
             crown_shapes,
             trunk_shape,
             stands: HashMap::new(),
-            plants_pipeline,
+            plants_pipelines,
             plants_pipeline_layout,
             plants_layout,
             plants: HashMap::new(),
@@ -1001,6 +1042,7 @@ impl Renderer {
             water_world_buffer,
             water_world_wind: None,
             passes: None,
+            timer: None,
             water_look: None,
             shelter_texture,
             shelter: None,
@@ -1035,7 +1077,7 @@ impl Renderer {
         // built first and kept only if the device says nothing against them
         enum Rebuilt {
             Water(wgpu::RenderPipeline),
-            Plants(wgpu::RenderPipeline),
+            Plants(PlantPipelines),
             Trees(TreePipelines),
         }
         let rebuilt = match id {
@@ -1045,7 +1087,7 @@ impl Renderer {
                 &self.ground_water_layout,
                 self.target_format,
             )),
-            shaders::ShaderId::Plants => Rebuilt::Plants(build_plants_pipeline(
+            shaders::ShaderId::Plants => Rebuilt::Plants(PlantPipelines::build(
                 device,
                 &module,
                 &self.plants_pipeline_layout,
@@ -1063,7 +1105,7 @@ impl Renderer {
         }
         match rebuilt {
             Rebuilt::Water(pipeline) => self.ground_water_pipeline = pipeline,
-            Rebuilt::Plants(pipeline) => self.plants_pipeline = pipeline,
+            Rebuilt::Plants(pipelines) => self.plants_pipelines = pipelines,
             Rebuilt::Trees(pipelines) => self.tree_pipelines = pipelines,
         }
         Ok(())
@@ -1076,6 +1118,23 @@ impl Renderer {
 
     pub fn device(&self) -> &wgpu::Device {
         &self.gpu.device
+    }
+
+    /// Times each pass of the frames drawn from now on, or stops; whether they are timed (the device
+    /// may not be able to: `pass_timer.rs`).
+    pub fn time_passes(&mut self, on: bool) -> bool {
+        self.timer = on
+            .then(|| PassTimer::new(&self.gpu.device, &self.gpu.queue))
+            .flatten();
+        self.timer.is_some()
+    }
+
+    /// The GPU's time for each pass of the last frame drawn, when they are timed.
+    pub fn pass_times(&mut self) -> Result<Vec<(&'static str, std::time::Duration)>, String> {
+        match &mut self.timer {
+            Some(timer) => timer.read(&self.gpu.device),
+            None => Ok(Vec::new()),
+        }
     }
 
     pub fn queue(&self) -> &wgpu::Queue {
@@ -1702,8 +1761,10 @@ impl Renderer {
         let [red, green, blue] = BACKGROUND.map(|channel| f64::from(channel) / 255.0);
         for (index, part) in parts.iter().enumerate() {
             let (first, last) = (index == 0, index + 1 == parts.len());
+            let label = if index == 0 { "frame" } else { "frame: plants" };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("frame"),
+                label: Some(label),
+                timestamp_writes: self.timer.as_mut().and_then(|timer| timer.writes(label)),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &samples.colour,
                     depth_slice: None,
@@ -1866,7 +1927,21 @@ impl Renderer {
                             if !near.is_empty() {
                                 pass.set_pipeline(&self.tree_pipelines.near);
                                 pass.set_vertex_buffer(0, stand.instances.slice(..));
-                                pass.draw(0..trees_shader::NEAR_VERTICES, near);
+                                // the widest with every leaf; the rest with fewer, drawn from the
+                                // vertices after a full tree's, which is how the shader knows them
+                                let leafy = near.start..near.end.min(drawn.leafy.max(near.start));
+                                let few = leafy.end..near.end;
+                                if !leafy.is_empty() {
+                                    pass.draw(0..trees_shader::NEAR_VERTICES, leafy);
+                                }
+                                if !few.is_empty() {
+                                    pass.draw(
+                                        trees_shader::NEAR_VERTICES
+                                            ..trees_shader::NEAR_VERTICES
+                                                + trees_shader::FEW_LEAVES_VERTICES,
+                                        few,
+                                    );
+                                }
                             }
                         }
                     }
@@ -1875,16 +1950,38 @@ impl Renderer {
                             Surface::Chunk(key) => (key, self.chunks.get(&key)),
                             Surface::Detail(key) => (key, self.details.get(&key)),
                         };
-                        if let (Some(image), Some(plants)) = (image, self.plants.get(&key)) {
-                            pass.set_pipeline(&self.plants_pipeline);
+                        if let (Some(image), Some(plants), Draw::Plants { blocks, .. }) =
+                            (image, self.plants.get(&key), &draws[*draw])
+                        {
                             pass.set_bind_group(0, &image.bind_group, &[]);
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_bind_group(2, &plants.bind_group, &[]);
-                            if let Draw::Plants { blocks, .. } = &draws[*draw] {
-                                let in_a_block = plants::tufts_in_a_block();
-                                for (block, tufts) in blocks {
-                                    let first = block * in_a_block;
-                                    pass.draw(0..TUFT_VERTICES, first..first + tufts);
+                            let in_a_block = plants::tufts_in_a_block();
+                            // the strips, then the triangles: one change of pipeline a chunk
+                            for as_triangles in [false, true] {
+                                let mut chosen = false;
+                                for block in blocks
+                                    .iter()
+                                    .filter(|block| block.as_triangles == as_triangles)
+                                {
+                                    let first = block.index * in_a_block;
+                                    let last = first + block.tufts;
+                                    if !chosen {
+                                        pass.set_pipeline(if as_triangles {
+                                            &self.plants_pipelines.triangles
+                                        } else {
+                                            &self.plants_pipelines.strips
+                                        });
+                                        chosen = true;
+                                    }
+                                    if as_triangles {
+                                        pass.draw(
+                                            first * TRIANGLE_VERTICES..last * TRIANGLE_VERTICES,
+                                            0..1,
+                                        );
+                                    } else {
+                                        pass.draw(0..TUFT_VERTICES, first..last);
+                                    }
                                 }
                             }
                         }
@@ -1906,7 +2003,12 @@ impl Renderer {
             }
             drop(pass);
             if let (true, Some(plan), Some(passes)) = (first, plan, &self.passes) {
-                passes.read_depth(&self.gpu.device, &mut encoder, &samples.depth);
+                passes.read_depth(
+                    &self.gpu.device,
+                    &mut encoder,
+                    &samples.depth,
+                    self.timer.as_mut(),
+                );
                 if plan.shadows {
                     // the first so many trees of each chunk whose shadows are asked for
                     let stands = draws.iter().filter_map(|draw| match draw {
@@ -1916,16 +2018,31 @@ impl Renderer {
                             .map(|stand| (&stand.instances, (*trees).min(stand.trees))),
                         _ => None,
                     });
-                    passes.draw_shadows(&self.gpu.device, &mut encoder, stands);
+                    passes.draw_shadows(
+                        &self.gpu.device,
+                        &mut encoder,
+                        stands,
+                        self.timer.as_mut(),
+                    );
                 }
             }
         }
         if let (Some(plan), Some(passes)) = (plan, &self.passes) {
-            passes.record(&self.gpu.device, &mut encoder, target, plan);
+            passes.record(
+                &self.gpu.device,
+                &mut encoder,
+                target,
+                plan,
+                self.timer.as_mut(),
+            );
         }
         if let Some(first) = runs.iter().position(|run| matches!(run, Run::Over)) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("over the frame"),
+                timestamp_writes: self
+                    .timer
+                    .as_mut()
+                    .and_then(|timer| timer.writes("over the frame")),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target,
                     depth_slice: None,
@@ -1957,6 +2074,9 @@ impl Renderer {
                     }
                 }
             }
+        }
+        if let Some(timer) = &self.timer {
+            timer.resolve(&mut encoder);
         }
         self.gpu.queue.submit([encoder.finish()]);
     }
