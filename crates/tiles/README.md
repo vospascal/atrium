@@ -1844,13 +1844,35 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     (`Water::fall_at_most`), a pool of up to about 0.25 m, and the mui a stream out through the bar; the channels the
     water carves over the sand (`drainage.rs`) run along the trough to the mui, as a runnel does. No bar within 100 m
     of a river's mouth, which has its own flats, and none where the nearest shore is not sand.
-  - *The current* (`Beach::flow`, the sea's flow in `Water::flow`; Pascal's photographs with arrows: the trough runs to
-    the mui from both sides and out through it). Along the trough to the nearest mui at up to 0.4 m/s (the feeder
-    currents; by eye, the reviews give no figure), faster nearer it; through the mui seaward at 0.7 m/s (rips run 0.5
-    to 1 m/s on average, Dalrymple, MacMahan, Reniers and Nelko 2011); past low water a plume that widens to two and a
-    half times the mui and slows, gone at 1.8 times the way to low water (by eye). The seaward way is the way the
-    distance to the shore grows, found from four distances. The same at every tide. Everywhere else the sea is still.
+  - *The current is solved, not drawn* (`height/circulation.rs`, `Layout::sea_flow`; Pascal: the white water at a mui
+    "should be part of the simulation", after a first round that laid a current along the trough by hand). The waves
+    drive it: where they break they give up their momentum and push the water shoreward, hard over the bar and less
+    in a mui, which is deeper, so the water piles up behind the bar and goes back to sea along the trough and out
+    through the mui. The steady, depth-averaged balance of the nearshore (Longuet-Higgins 1970; Bowen 1969 for rips
+    over an uneven bed): the waves' push is their loss of energy flux over their speed, shoreward (Dingemans, Radder
+    and De Vriend 1987), their flux g H^2 c / 8 kept until the wave is 0.78 of the depth and then held at that, none
+    across dry sand; the bed holds the current back by c_f sqrt((2/pi u_m)^2 + u^2), c_f 0.01 (Longuet-Higgins's),
+    u_m the waves' orbital speed; the set-up counts in the depth (Bowen et al. 1968); no water is made or lost. Solved
+    for the set-up by conjugate gradients on cells of 4 m, five times over as the friction follows the current (the
+    speed it is taken at is the geometric mean of the last two, or it swings between too fast and too slow), out to
+    2.6 times the way to low water; the sea beyond, the map's rim and a shore that is no beach hold the set-up at 0.
+    One sea and one tide: waves of a significant height of a metre, square to the shore, at 0.2 m below high water
+    (the bar's crest is 0.4 m below on the start map). On the start map: over the bar 0.2 to 0.5 m/s shoreward, in the
+    trough 0.4 to 0.8 m/s to the mui from both sides, out through it 1 to 2 m/s, set-up 0.24 m. 104 ms a layout,
+    the first time a piece's water asks.
+  - *Each sample says how shallow the bed was upstream* (`Water::upstream`, `UPSTREAM_AGES`): the current followed back
+    from 15 to 35 and from 35 to 60 s ago, the shallowest bed at high water in each. The map app finds from it how much
+    of the waves broke there at its tide and sea, and so how much foam the current carries past the bar.
   - *Decisions that look wrong and are right.*
+    - *No water runs faster than its fall from the set-up behind it* (Bernoulli, sqrt(2 g (eta behind - eta)), eta
+      behind the highest within 60 m). The balance leaves out the water's inertia, which is what holds a narrow jet
+      back: without it the rip's neck came out at 2.9 m/s, faster than the 0.18 m fall from the trough could make it.
+      With it, 2.07 m/s at most.
+    - *The sea's edge in the solve is the map's rim*. The start map's sea is 60 m wide in front of the beach; with only
+      the domain's far edge open the water had nowhere to go, and the solve was eddies a cell wide.
+    - *The waves are passed from cell to cell, not followed along a line from each cell*. Along a line, whether a
+      step landed on the bar's crest differed from cell to cell, and the current alternated every 25 m along a bar
+      that is the same all along.
     - *How far along the shore a point is from a mui is found from two distances*, to the mui's foot on the high-water
       line and to the shore, as the hypotenuse and a side; no normal of the shore is kept. On a curved shore it is
       a little off, and costs nothing.
@@ -1862,9 +1884,11 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     in the heights' prints over all it reaches, as it is placed along a whole shore. The sea's profile tests leave the
     bar out by name (`Surface::on_a_beach_bar`); the drawing's fingerprint changed with this reason.
   - *Known gaps.* The bar's size and place are the same all along a beach, and its two faces alike (a real bar's
-    landward slip face is steeper). The muis are placed by spacing, not where the water would break through. The rip's
-    current is drawn as the river's marks are; the white water where the waves break against it (the photographs) is
-    not drawn, and its speed does not change with the tide (rips run fastest near low water).
+    landward slip face is steeper). The muis are placed by spacing, not where the water would break through. The current
+    is solved for one sea and one tide (a layout knows no wind): it does not grow with the waves nor change with the
+    tide, though rips run fastest near low water and with a bigger sea. Waves come in square to the shore (no
+    longshore current from an oblique sea). The water's inertia and its sideways mixing are left out (the rip's neck
+    is held by its fall instead).
 - **The sea's bed is a sandy coast's, not a ramp of 1 in 12.5 (2026-12-10).** The bed was 0.08 m of depth for each metre
   from the shore down to 2.5 m: that is 31 m from the shore, and all the rest of a sea 180 m across was a flat floor.
   The app's sea shader takes the wave from the wind and breaks it by depth, so on that bed a calm-day wave broke in the

@@ -347,8 +347,10 @@ Next, his asks, in this order unless he says otherwise:
    the surf, across the beach, through which the water runs back to the sea; water sometimes stays in it at low
    tide, but it is known for its dangerous current), a geul (channel), a zwin (inlet through the dunes). The river's
    mouth has its channels and pools, and since 2026-12-13 a sandy beach its bar, trough and muis (tiles README, "A
-   sandy beach has a bar, a trough and muis"; committed), with the rip's current (marks only). Still to do:
-   the white water where the waves break against the rip, a zwin.
+   sandy beach has a bar, a trough and muis"; committed). Since then (not committed): the current is solved from
+   the waves (tiles README, "The current is solved, not drawn"), the waves feel it and break on it, and it carries
+   the surf's foam (map-app README, "Waves feel the current"); Pascal approved the look. Still to do: the current with the
+   wind and the tide, a zwin.
 2. One clock for the sun and the tide, with a panel (slider, play, speed), command first: built
    2026-12-13, see the README, "The day's clock".
 3. The river stopped at a wall of sand at low tide (Pascal's screenshot of the start map's mouth): built

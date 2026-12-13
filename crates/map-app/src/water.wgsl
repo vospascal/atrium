@@ -40,6 +40,9 @@ struct WaterWorld {
     // at fetches evenly spaced in their logarithm from a metre to the reach: the wind sea's
     // height, the ripples' wavelength and group speed, how much of the water they cover
     ripples: array<vec4<f32>, 17>,
+    // how much higher the wave is where a current runs against it (`wave_current.rs`): at each depth of the
+    // tables, CURRENT_STEPS + 1 currents from still water to CURRENT_TABLE_MOST m/s, depth after depth
+    current: array<vec4<f32>, CURRENT_VECS>,
     // where the grid of the shelter is: its west and north sides in metres, one over its width and its height
     shelter: vec4<f32>,
     // the look: a vec4 for each key of `water.look`, in the file's order
@@ -213,6 +216,26 @@ fn table_at(which: i32, depth: f32) -> f32 {
     let at = table_position(depth);
     let index = i32(at.x);
     return mix(table_entry(which, index), table_entry(which, index + 1), at.y);
+}
+
+// How much higher the swell is in water `depth` deep where a current of `against` m/s runs against the
+// way it goes (below 0 with it, which lowers it a little and is read as still water): by the wave action it
+// carries, which piles up where the current slows it (`wave_current.rs`). Where the current blocks the
+// wave the table holds 4, and the wave breaks.
+fn raised_by_current(depth: f32, against: f32) -> f32 {
+    let at = table_position(depth);
+    let spot = clamp(against / CURRENT_TABLE_MOST, 0.0, 1.0) * f32(CURRENT_STEPS);
+    let current = min(floor(spot), f32(CURRENT_STEPS - 1));
+    let across = spot - current;
+    let row = i32(at.x) * (CURRENT_STEPS + 1) + i32(current);
+    let next_row = row + CURRENT_STEPS + 1;
+    let here = mix(current_entry(row), current_entry(row + 1), across);
+    let deeper = mix(current_entry(next_row), current_entry(next_row + 1), across);
+    return mix(here, deeper, at.y);
+}
+
+fn current_entry(index: i32) -> f32 {
+    return world.current[index >> 2u][index & 3];
 }
 
 // How long a wave takes to get to the shore from this depth, in seconds, up a beach of slope 1: divide
@@ -453,14 +476,18 @@ fn surf_phase(depth: f32, time: f32) -> f32 {
 // laid over each other, each as much as it holds: the waves turn from the wind's way to the shore's through
 // that stretch by one train giving way to the other, which is an approximation of refraction (the rows of the
 // beach are the shore's way at once, there is no crest that bends smoothly from one to the other).
+// Where the water runs against the waves (`flow`, a mui's rip) they are raised by it (`raised_by_current`), and
+// the same breaking rule makes them break there: nothing places the white water.
 fn swell(
     point: vec2<f32>,
     depth: f32,
     raw_depth: f32,
-    steepness: f32,
+    slope: vec2<f32>,
+    flow: vec2<f32>,
     time: f32,
     footprint: f32,
 ) -> vec2<f32> {
+    let steepness = length(slope);
     var tone = 0.0;
     var foam = 0.0;
     // the sea's height where nothing shelters it, and what of it gets here
@@ -479,9 +506,10 @@ fn swell(
         let floor_length = wavelength_at(TABLE_DEPTH);
         let far_phase = wobbled(time / period - dot(point, toward) / floor_length, point);
         let relative = heights_at(far_phase, point);
-        let floor_height = height_deep * shoaling_at(depth) * relative.y;
+        let floor_raised = raised_by_current(depth, -dot(flow, toward));
+        let floor_height = height_deep * shoaling_at(depth) * floor_raised * relative.y;
         tone = tone + far * look_far_tone() * saturate(floor_height / look_full_tone_height()) * cos(TAU * far_phase);
-        let floor_broken = smoothstep(0.8, 1.2, height_deep * shoaling_at(depth) * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
+        let floor_broken = smoothstep(0.8, 1.2, height_deep * shoaling_at(depth) * floor_raised * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
         if (floor_broken > 0.0) {
             foam = far * floor_broken * crest_foam(point, far_phase, floor_length, footprint);
         }
@@ -489,7 +517,9 @@ fn swell(
     if (near > 0.0) {
         let phase = wobbled(surf_phase(depth, time), point);
         let relative = heights_at(phase, point);
-        let grown = height_deep * shoaling_at(depth);
+        // the waves go up the slope, to the shore: water running down it runs against them
+        let raised = raised_by_current(depth, dot(flow, slope / max(steepness, 1e-5)));
+        let grown = height_deep * shoaling_at(depth) * raised;
         let height = grown * relative.y;
         // the bore: a wave that has broken is held at the breaker index of the depth
         let held = min(height, BREAKER_INDEX * depth);
@@ -505,6 +535,89 @@ fn swell(
         foam = max(foam, near * swash * smoothstep(0.35, 0.6, wash + 0.2 * swash) * 0.85);
     }
     return vec2<f32>(tone, foam);
+}
+
+// How much of the waves break at a point of the sea, `uv_data` in the field: the share of a Rayleigh sea whose
+// height is more than BREAKER_INDEX of the depth, exp(-(gamma d / H_rms)^2), H_rms the significant height over
+// the square root of two, here after the shelter, the shoaling and a current against the waves. Nothing where
+// the tide has left the bed dry.
+fn breaking_share(point: vec2<f32>, uv_data: vec2<f32>) -> f32 {
+    let here = field_at(uv_data);
+    let fall = min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
+    let depth = here.x - fall;
+    if (here.w <= 1.0 || depth <= 0.0) {
+        return 0.0;
+    }
+    let slope = depth_slope(uv_data);
+    let raised = raised_by_current(depth, dot(here.yz, slope / max(length(slope), 1e-5)));
+    return breaking_in(point, depth, raised);
+}
+
+// The share of the waves that break in water `depth` deep, raised by a current `raised` times.
+fn breaking_in(point: vec2<f32>, depth: f32, raised: f32) -> f32 {
+    if (depth <= 0.0) {
+        return 0.0;
+    }
+    let root_mean_square = world.sea.x * reached(point) * shoaling_at(depth) * raised / sqrt(2.0);
+    if (root_mean_square < 0.003) {
+        return 0.0;
+    }
+    let ratio = BREAKER_INDEX * depth / root_mean_square;
+    return exp(-ratio * ratio);
+}
+
+// The foam a current carries off the surf (a mui's rip carries it out past the bar in a plume): the water here is
+// followed back up its flow, a few seconds a step, and the foam is the most of what broke on the way, thinned by
+// how long ago (RESIDUAL_FOAM), less what breaks here: the surf draws its own foam where the waves break
+// (`swell`), and this is only what the current has carried away from it. The way back goes no farther than the field's margin, so a chunk and its
+// neighbour follow the same water and the plume has no seam. Its lace is carried with the water, two copies half
+// their time apart and faded into each other, so it moves and does not stretch.
+fn carried_foam(point: vec2<f32>, uv_data: vec2<f32>, time: f32, footprint: f32) -> f32 {
+    let flow = field_at(uv_data).yz;
+    if (length(flow) < 0.02) {
+        return 0.0;
+    }
+    let step_seconds = 2.5;
+    var place = point;
+    var place_uv = uv_data;
+    var travelled = 0.0;
+    let breaking_here = breaking_share(place, place_uv);
+    var amount = 0.0;
+    for (var step = 1; step <= 12; step = step + 1) {
+        let velocity = field_at(place_uv).yz;
+        let speed = length(velocity);
+        if (speed < 0.02 || travelled + speed * step_seconds > f32(DATA_MARGIN)) {
+            break;
+        }
+        let moved = velocity * step_seconds;
+        place = place - moved;
+        place_uv = place_uv - vec2<f32>(moved.x, -moved.y) / f32(DATA_ACROSS);
+        travelled = travelled + speed * step_seconds;
+        amount = max(amount, breaking_share(place, place_uv) * exp(-f32(step) * step_seconds / RESIDUAL_FOAM));
+    }
+    // and further back than the field reaches, the generator's word for how shallow the bed was that the
+    // water went over (`atrium_tiles::Water::upstream`), at this tide: the foam is as old as the window's start
+    let upstream = textureSampleLevel(water_tide, water_data_sampler, uv_data, 0.0).zw;
+    amount = max(amount, breaking_in(point, upstream.x - view.water.z, 1.0) * exp(-UPSTREAM_SOONEST / RESIDUAL_FOAM));
+    amount = max(amount, breaking_in(point, upstream.y - view.water.z, 1.0) * exp(-UPSTREAM_LATER / RESIDUAL_FOAM));
+    amount = amount - breaking_here;
+    if (amount < 0.01) {
+        return 0.0;
+    }
+    // the lace is not drawn out along the current: turned to follow it, a lace laid in world metres swings far
+    // where the current's way changes by a little, and is torn into hairs
+    var lace = 0.0;
+    // each copy is carried for a quarter of the foam's life: carried longer, where the current changes over a few
+    // metres (a mui's sides) the lace is sheared into hairs
+    let carried_for = 0.25 * RESIDUAL_FOAM;
+    for (var copy = 0; copy < 2; copy = copy + 1) {
+        let cycle = time / carried_for + 0.5 * f32(copy);
+        let age = fract(cycle) * carried_for;
+        let weight = 1.0 - abs(2.0 * fract(cycle) - 1.0);
+        let carried = point - flow * age;
+        lace = lace + weight * laced(vec3<f32>(carried / look_foam_lace_size(), 0.0), bitcast<u32>(i32(floor(cycle))) * 2u + u32(copy) + 31u, LACE_HOLE * look_foam_lace_size(), footprint);
+    }
+    return smoothstep(look_foam_edge_low(), look_foam_edge_low() + look_foam_edge_softness(), amount + (lace - 0.5) * look_foam_lace_amount()) * amount;
 }
 
 // How steep the bed is at a point, from the field: its slope over a few metres, whichever way it goes. It says
@@ -571,9 +684,9 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
 
     var foam = 0.0;
     if (swell_share > 0.01) {
-        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, bed_steepness(uv_data), time, footprint);
+        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, depth_slope(uv_data), field.yz, time, footprint);
         colour = colour * (1.0 + swell_share * moving.x);
-        foam = swell_share * moving.y;
+        foam = swell_share * max(moving.y, carried_foam(point, uv_data, time, footprint));
     }
 
     // how much of a river it is: marks along the current, from none at a still water to all of them
@@ -837,6 +950,23 @@ fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, point: vec2<
             colour = ramp3((decades + 0.5) / 3.0, vec3<f32>(1.0), vec3<f32>(1.0, 0.55, 0.1), vec3<f32>(0.05, 0.1, 0.45));
             if (abs(fract(decades + 0.5) - 0.5) < 0.012) {
                 colour = colour * 0.35;
+            }
+        }
+        // 14, breaking: how near the swell's mean wave is to breaking, its height over BREAKER_INDEX of the depth
+        // under it at this tide, dark blue for nothing through green to white where it breaks; red over it as much
+        // as a current against the waves raises them (full at half as high again)
+        case 14u: {
+            if (wet && field.w > 1.0) {
+                let uv_data = data_uv(uv);
+                let fall = min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
+                let depth = smoothed_depth(uv_data) - fall;
+                if (field.x - fall > 0.0) {
+                    let slope = depth_slope(uv_data);
+                    let raised = raised_by_current(max(depth, look_depth_floor()), dot(field.yz, slope / max(length(slope), 1e-5)));
+                    let ratio = world.sea.x * reached(point) * shoaling_at(max(depth, look_depth_floor())) * raised / (BREAKER_INDEX * max(depth, 0.02));
+                    colour = ramp3(saturate(ratio), vec3<f32>(0.05, 0.1, 0.4), vec3<f32>(0.2, 0.7, 0.4), vec3<f32>(1.0));
+                    colour = mix(colour, vec3<f32>(0.95, 0.1, 0.1), 0.8 * saturate((raised - 1.0) / 0.5));
+                }
             }
         }
         default: {}

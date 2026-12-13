@@ -123,6 +123,13 @@ pub const WIND_CURRENT_FRACTION: f64 = 0.03;
 /// the crest goes in that time, which on a beach is a good part of the wavelength.
 pub const FOAM_LIFETIME_SECONDS: f64 = 3.0;
 
+/// How long the foam the surf leaves behind lasts on the water, in seconds, while a current carries it:
+/// the residual foam of the surf zone, which outlasts a whitecap's. Holman, Brodie and Spore (Coastal
+/// Dynamics 2017) saw it go "on the time scale of several wave periods" and took 20 s as the time to
+/// follow the nearshore circulation by it. It depends on the breaking, the temperature and what is in the
+/// water; this is the round figure.
+pub const RESIDUAL_FOAM_SECONDS: f64 = 20.0;
+
 // --- the sea the wind raises ---
 
 /// The wind speed the Shore Protection Manual's relations are in, U_A, from the wind at 10 m

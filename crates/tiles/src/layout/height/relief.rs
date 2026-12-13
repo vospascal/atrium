@@ -113,6 +113,16 @@ impl Samples {
         slope.is_finite().then_some(slope)
     }
 
+    /// The height at `point`, bilinear between the four grid points round it. `None` outside the grid
+    /// or where a corner is more than a step outside the map.
+    pub(crate) fn height_at(&self, point: Point) -> Option<f64> {
+        let (column, row, across, up) = self.grid.cell_of(point)?;
+        let corner = |along: usize, over: usize| self.grown(column + along, row + over);
+        let height = (corner(0, 0) * (1.0 - across) + corner(1, 0) * across) * (1.0 - up)
+            + (corner(0, 1) * (1.0 - across) + corner(1, 1) * across) * up;
+        height.is_finite().then_some(height)
+    }
+
     /// The columns, and the rows, whose points lie in a box of the world.
     pub(crate) fn columns_within(&self, from: f64, to: f64) -> Range<usize> {
         self.grid.columns_within(from, to)

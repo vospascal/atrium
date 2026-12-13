@@ -85,6 +85,7 @@ mod walls;
 mod water_field;
 mod water_picture;
 mod water_shader;
+mod wave_current;
 mod waves;
 mod wind;
 mod workers;

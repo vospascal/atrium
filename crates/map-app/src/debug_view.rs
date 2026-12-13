@@ -28,11 +28,13 @@ pub enum DebugView {
     Circle,
     /// The ambient occlusion's term alone (`passes.wgsl`).
     Occlusion,
+    /// How near the swell is to breaking, and how much a current against it raises it (`wave_current.rs`).
+    Breaking,
 }
 
 impl DebugView {
     /// Every view, in the order the key goes through them.
-    pub const ALL: [DebugView; 14] = [
+    pub const ALL: [DebugView; 15] = [
         DebugView::Off,
         DebugView::Depth,
         DebugView::Flow,
@@ -47,6 +49,7 @@ impl DebugView {
         DebugView::Detail,
         DebugView::Circle,
         DebugView::Occlusion,
+        DebugView::Breaking,
     ];
 
     pub fn name(self) -> &'static str {
@@ -65,6 +68,7 @@ impl DebugView {
             DebugView::Detail => "detail",
             DebugView::Circle => "circle",
             DebugView::Occlusion => "occlusion",
+            DebugView::Breaking => "breaking",
         }
     }
 
@@ -146,6 +150,9 @@ impl DebugView {
             DebugView::Occlusion => {
                 "occlusion: the ambient occlusion's term alone, white = open, black = closed in, at full strength; the whole picture"
             }
+            DebugView::Breaking => {
+                "breaking: the swell's mean wave over the height at which it breaks there at this tide, dark blue = far from it, green half way, white = it breaks; red over it as much as a current against the waves raises them (full at half as high again); sea only"
+            }
         }
     }
 }
@@ -168,7 +175,7 @@ mod tests {
         assert_eq!(DebugView::default(), DebugView::Off);
         assert_eq!(DebugView::Off.index(), 0);
         let indices: Vec<u32> = DebugView::ALL.map(DebugView::index).to_vec();
-        assert_eq!(indices, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+        assert_eq!(indices, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     }
 
     #[test]

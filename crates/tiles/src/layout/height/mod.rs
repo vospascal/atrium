@@ -37,6 +37,7 @@
 mod arrivals;
 mod beach;
 mod bed;
+mod circulation;
 mod contours;
 mod drainage;
 mod foredune;
@@ -63,6 +64,8 @@ use crate::point::Point;
 
 use locate::Locator;
 
+pub(crate) use circulation::Circulation;
+pub use circulation::UPSTREAM_AGES;
 pub(crate) use contours::Contour;
 pub(crate) use hills::{Hill, Hills};
 pub(crate) use prints::Prints;
@@ -479,13 +482,17 @@ impl Surface {
             .fold(TIDE_RANGE_METRES, f64::min)
     }
 
-    /// How fast the sea runs at `point`, east and north in metres a second: along a beach's trough to
-    /// its muis and out through them (`beach.rs`); still everywhere else.
-    pub(crate) fn sea_flow(&self, point: Point) -> [f64; 2] {
+    /// The current the waves drive along the sandy beaches, on the bed of `samples` (`circulation.rs`).
+    pub(crate) fn circulation(&self, samples: &Samples) -> Option<Circulation> {
+        Circulation::solve(self.beach.as_ref()?, samples)
+    }
+
+    /// The beach's muis, where each meets the high-water line (`beach.rs`).
+    #[cfg(test)]
+    pub(crate) fn beach_muis(&self) -> Vec<Point> {
         self.beach
             .as_ref()
-            .and_then(|beach| beach.flow(point))
-            .unwrap_or([0.0, 0.0])
+            .map_or(Vec::new(), |beach| beach.muis.clone())
     }
 
     /// Whether a sandy beach's bar, trough or mui shapes the sea's bed at `point` (`beach.rs`).

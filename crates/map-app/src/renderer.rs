@@ -1410,8 +1410,8 @@ impl Renderer {
         );
         let (tide_texture, tide) = self.field_texture(
             "water tide",
-            wgpu::TextureFormat::Rg16Float,
-            4,
+            wgpu::TextureFormat::Rgba16Float,
+            8,
             field.tide_bytes(),
         );
         let base = self.cover(&view, &tide, cover);
@@ -1533,7 +1533,7 @@ impl Renderer {
     /// fields, and the sharper pictures of the detail.
     pub fn water_bytes(&self) -> (u64, u64) {
         // the field's four half floats and the tide's two, a texel
-        let field = (WaterField::ACROSS * WaterField::ACROSS * (8 + 4)) as u64;
+        let field = (WaterField::ACROSS * WaterField::ACROSS * (8 + 8)) as u64;
         (
             self.waters
                 .values()

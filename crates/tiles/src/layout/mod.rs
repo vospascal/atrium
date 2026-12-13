@@ -54,6 +54,7 @@ use crate::steps::{Clock, StepTimes};
 
 pub(crate) use chains::Chain;
 use height::Rises;
+pub use height::UPSTREAM_AGES;
 pub(crate) use height::{Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP};
 pub(crate) use index::{spot, PathIndex, Segment, SegmentIndex, SLACK};
 pub(crate) use lakes::Lakes;
@@ -92,6 +93,8 @@ pub struct Layout {
     raised_tiles: usize,
     lowered_tiles: usize,
     relief: OnceLock<Relief>,
+    /// The current the waves drive along the beaches, solved on the relief when first asked for.
+    currents: OnceLock<Option<height::Circulation>>,
     /// What the scatter and a drawn way are laid with, and every pool that may be made whatever
     /// the paths, kept for the next layout of the same ground with other ways (`Kept`).
     warp: warp::Warp,
@@ -257,6 +260,7 @@ impl Layout {
             raised_tiles,
             lowered_tiles,
             relief,
+            currents: OnceLock::new(),
             warp,
             pool_candidates: scattered.candidates,
             ground: ground_map,
@@ -405,6 +409,7 @@ impl Layout {
                 .filter(|(_, lift)| *lift == Lift::Lowered)
                 .count(),
             relief: OnceLock::new(),
+            currents: OnceLock::new(),
             warp,
             pool_candidates: scattered.candidates,
             ground,
@@ -424,6 +429,27 @@ impl Layout {
     /// made: a layout nobody draws never pays for it.
     pub(crate) fn relief(&self) -> &Relief {
         self.relief_after(None)
+    }
+
+    /// How fast the sea runs at `point`, east and north in metres a second: the current the waves drive
+    /// along a sandy beach, along its trough to its muis and out through them (`height/circulation.rs`);
+    /// still everywhere else.
+    pub(crate) fn sea_flow(&self, point: Point) -> [f64; 2] {
+        self.currents()
+            .map_or([0.0, 0.0], |currents| currents.flow(point))
+    }
+
+    /// How shallow the bed was that the sea's water at `point` went over, between each two of
+    /// `UPSTREAM_AGES` seconds ago, as `height::Circulation::upstream` says.
+    pub(crate) fn sea_upstream(&self, point: Point) -> [Option<f64>; 2] {
+        self.currents()
+            .map_or([None; 2], |currents| currents.upstream(point))
+    }
+
+    fn currents(&self) -> Option<&height::Circulation> {
+        self.currents
+            .get_or_init(|| self.surface.circulation(&self.relief().samples))
+            .as_ref()
     }
 
     /// The relief, as `relief` gives it, taken with what was `kept` of an earlier layout: where

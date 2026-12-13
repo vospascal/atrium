@@ -41,8 +41,16 @@ pub fn constants() -> String {
     constant("MOUTH_BLEND", crate::water_field::MOUTH_BLEND_METRES as f64);
     constant("BREAKER_INDEX", waves::BREAKER_INDEX);
     constant("FOAM_LIFETIME", waves::FOAM_LIFETIME_SECONDS);
+    constant("RESIDUAL_FOAM", waves::RESIDUAL_FOAM_SECONDS);
+    // the windows of time back up the current the generator says how shallow the bed was in
+    constant("UPSTREAM_SOONEST", atrium_tiles::UPSTREAM_AGES[0]);
+    constant("UPSTREAM_LATER", atrium_tiles::UPSTREAM_AGES[1]);
     constant("RIPPLE_REACH", waves::RIPPLE_REACH_METRES);
     constant("ONSET", waves::ONSET_METRES_PER_SECOND);
+    constant(
+        "CURRENT_TABLE_MOST",
+        crate::wave_current::CURRENT_TABLE_MOST,
+    );
     // how far the water of the field reaches past the generator's own shore: its fill and half a texel
     constant("FIELD_MARGIN", crate::water_field::FILL_METRES as f64 + 0.5);
     // how much light the sea takes out each metre, which decides how much of the sand shows through
@@ -68,6 +76,13 @@ pub fn constants() -> String {
     constant("DRY_RIPPLE_STOSS", ripple.stoss);
     let _ = writeln!(text, "const TABLE_STEPS: i32 = {TABLE_STEPS};");
     let _ = writeln!(text, "const RIPPLE_STEPS: i32 = {RIPPLE_STEPS};");
+    // the table of how much a current against the waves raises them (`wave_current.rs`)
+    let _ = writeln!(
+        text,
+        "const CURRENT_STEPS: i32 = {};",
+        crate::wave_current::CURRENT_STEPS
+    );
+    let _ = writeln!(text, "const CURRENT_VECS: i32 = {CURRENT_VECS};");
     // the field: its texels a side, the chunk's metres a side, and the margin of the neighbours' round them
     let _ = writeln!(text, "const DATA_ACROSS: i32 = {};", WaterField::ACROSS);
     let _ = writeln!(text, "const DATA_CELLS: i32 = {};", Heights::ACROSS - 1);
@@ -89,8 +104,14 @@ pub fn constants() -> String {
 }
 
 /// How many `vec4`s of numbers the shader reads of the wind: the wind itself, the sea it
-/// raises, and the four tables (each `TABLE_STEPS + 1` numbers, so 17 `vec4`s with a spare slot).
-pub const WIND_VECS: usize = 2 + 4 * TABLE_VECS;
+/// raises, the four tables (each `TABLE_STEPS + 1` numbers, so 17 `vec4`s with a spare slot) and
+/// the table of the waves on a current.
+pub const WIND_VECS: usize = 2 + 4 * TABLE_VECS + CURRENT_VECS;
+
+/// The `vec4`s the table of the waves on a current takes: `CURRENT_STEPS + 1` currents at each of the
+/// `TABLE_STEPS + 1` depths.
+const CURRENT_VECS: usize =
+    ((TABLE_STEPS + 1) * (crate::wave_current::CURRENT_STEPS + 1)).div_ceil(4);
 
 /// The `vec4`s of the world before the look: the wind's, then one that says where the grid of the
 /// shelter is (`Shelter::place`), which the renderer writes when it uploads a shelter.
@@ -114,7 +135,9 @@ const TABLE_VECS: usize = (TABLE_STEPS + 1).div_ceil(4);
 ///   direction, the length of a stretch of its crests that break together, and the fetch;
 /// - the travel time of that wave to the shore up a beach of slope 1, its wavelength and its
 ///   shoaling coefficient at the depths of the tables (to `TABLE_DEPTH_METRES`), and the ripples at the fetches of the ripple table (height,
-///   wavelength, group speed, cover).
+///   wavelength, group speed, cover);
+/// - how much higher the wave is on a current against it, at those depths and the currents of
+///   `wave_current.rs`, depth after depth.
 pub fn world(wind: Wind) -> Vec<[f32; 4]> {
     let speed = wind.speed();
     let [east, north] = wind.towards();
@@ -152,6 +175,14 @@ pub fn world(wind: Wind) -> Vec<[f32; 4]> {
             ripples.group_speed as f32,
             ripples.cover as f32,
         ]);
+    }
+    let raised = crate::wave_current::height_table(TABLE_STEPS, sea.period);
+    for chunk in raised.chunks(4) {
+        let mut word = [0.0f32; 4];
+        for (slot, value) in word.iter_mut().zip(chunk) {
+            *slot = *value as f32;
+        }
+        words.push(word);
     }
     debug_assert_eq!(words.len(), WIND_VECS);
     words
@@ -250,6 +281,8 @@ mod tests {
         assert_eq!(calm[1][0], 0.0);
         assert!(gale[1][0] > 1.0);
         // and glassy: no ripple covers the water
-        assert!(calm[2 + 3 * TABLE_VECS..].iter().all(|word| word[3] == 0.0));
+        assert!(calm[2 + 3 * TABLE_VECS..2 + 4 * TABLE_VECS]
+            .iter()
+            .all(|word| word[3] == 0.0));
     }
 }

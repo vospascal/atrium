@@ -49,20 +49,6 @@ const MUI_SPACING: (f64, f64) = (130.0, 250.0);
 /// map's beach, 550 m between the map's edge and the mouth, kept one mui of three.
 const MOUTH_CLEAR: (f64, f64) = (40.0, 100.0);
 
-/// How fast a mui's rip current runs out through the bar, in metres a second: rips run 0.5 to 1 m/s on
-/// average (Dalrymple, MacMahan, Reniers and Nelko, *Rip currents*, Annual Review of Fluid Mechanics 43,
-/// 2011, from field measurements).
-pub(super) const RIP_SPEED: f64 = 0.7;
-
-/// How fast the water in the trough runs along the beach to the mui at most, in metres a second: the
-/// feeder currents that converge on a rip. By eye; the reviews give no figure.
-const FEEDER_SPEED: f64 = 0.4;
-
-/// How far out the rip's plume reaches, as a share of the way from the high-water line to the
-/// low-water line (from 1 at low water): it spreads to two and a half times the mui's width and slows
-/// as it does, and is gone 55 m past low water on the start map's beach. By eye, from the photographs.
-const PLUME_END: f64 = 1.8;
-
 /// A beach's bar and muis along the sea's shores of sand.
 #[derive(Debug)]
 pub(super) struct Beach {
@@ -76,6 +62,8 @@ pub(super) struct Beach {
     pub(super) muis: Vec<Point>,
     /// How far out from the high-water line the low-water line is on the sea's bed, in metres.
     low_water_out: f64,
+    /// The box round the shores of sand, west and south then east and north.
+    sandy_box: Option<(Point, Point)>,
 }
 
 impl Beach {
@@ -99,6 +87,7 @@ impl Beach {
         let mut mouths = Vec::new();
         let mut sandy = vec![false; chains.len()];
         let mut muis = Vec::new();
+        let mut sandy_box: Option<(Point, Point)> = None;
         for (owner, (line, closed, (first, second))) in chains.iter().enumerate() {
             if !is_sea(*first) && !is_sea(*second) {
                 continue;
@@ -111,6 +100,14 @@ impl Beach {
             sandy[owner] = *first == TileKind::Sand || *second == TileKind::Sand;
             if sandy[owner] {
                 muis.extend(placed(&segments, seed));
+                for point in segments
+                    .iter()
+                    .flat_map(|segment| [segment.start, segment.end])
+                {
+                    let (low, high) = sandy_box.get_or_insert((point, point));
+                    *low = Point::new(low.x.min(point.x), low.y.min(point.y));
+                    *high = Point::new(high.x.max(point.x), high.y.max(point.y));
+                }
             }
             shores.extend(segments);
         }
@@ -125,7 +122,23 @@ impl Beach {
             mouths,
             muis,
             low_water_out: TIDE_RANGE_METRES / sea.slope,
+            sandy_box,
         })
+    }
+
+    /// The box round the shores of sand, west and south then east and north: `None` with none.
+    pub(super) fn sandy_box(&self) -> Option<(Point, Point)> {
+        self.sandy_box
+    }
+
+    /// How far out from the high-water line the low-water line is, in metres.
+    pub(super) fn low_water_out(&self) -> f64 {
+        self.low_water_out
+    }
+
+    /// How far `point` is from the sea's nearest shore of land, in metres, up to `cap`.
+    pub(super) fn distance_to_land(&self, point: Point, cap: f64) -> f64 {
+        self.shores.nearest(point, cap, |_| true)
     }
 
     /// Where `point` lies on the beach: how far from the high-water line, and how much of the bar
@@ -142,7 +155,7 @@ impl Beach {
 
     /// How much of the bar there is at `point`, `from_land` metres from the sea's nearest shore:
     /// none where the nearest shore is not sand or near a river's mouth.
-    fn bar_at(&self, point: Point, from_land: f64, cap: f64) -> f64 {
+    pub(super) fn bar_at(&self, point: Point, from_land: f64, cap: f64) -> f64 {
         let from_sand = self
             .shores
             .nearest(point, cap + 10.0, |owner| self.sandy[owner]);
@@ -264,79 +277,6 @@ impl Beach {
             return Some(SILL);
         }
         (self.in_a_mui(point, from_land) > 0.5).then(|| self.stand(share))
-    }
-
-    /// How fast the water runs at `point`, east and north in metres a second, where a beach's muis
-    /// make it run: along the trough to the nearest mui from both sides, faster nearer it, then out
-    /// through the mui as a rip and past the bar in a plume that spreads and slows (Pascal's
-    /// photographs, 2026-12-13). `None` where the beach makes no current. The same at every tide.
-    pub(super) fn flow(&self, point: Point) -> Option<[f64; 2]> {
-        let reach = PLUME_END * self.low_water_out;
-        let from_land = self.shores.nearest(point, reach, |_| true);
-        if from_land >= reach || from_land < FROM * self.low_water_out {
-            return None;
-        }
-        let bar = self.bar_at(point, from_land, reach);
-        if bar == 0.0 {
-            return None;
-        }
-        let share = self.share(from_land);
-        // seaward: the way the distance to the shore grows; along the shore, square to it
-        let distance = |east: f64, north: f64| {
-            self.shores.nearest(
-                Point::new(point.x + east, point.y + north),
-                reach + 2.0,
-                |_| true,
-            )
-        };
-        let (east, north) = (
-            distance(1.0, 0.0) - distance(-1.0, 0.0),
-            distance(0.0, 1.0) - distance(0.0, -1.0),
-        );
-        let length = east.hypot(north);
-        if length < 1e-6 {
-            return None;
-        }
-        let seaward = (east / length, north / length);
-        let alongshore = (-seaward.1, seaward.0);
-        // the nearest mui, how far along the shore it is, and which way
-        let (mui, along) = self
-            .muis
-            .iter()
-            .map(|mui| {
-                let away = point.distance(*mui);
-                (*mui, (away * away - from_land * from_land).max(0.0).sqrt())
-            })
-            .min_by(|first, second| first.1.total_cmp(&second.1))?;
-        let toward = ((mui.x - point.x) * alongshore.0 + (mui.y - point.y) * alongshore.1).signum();
-        // the feeders, in the trough landward of the crest
-        let crest = self.crest();
-        let in_trough = if share <= crest {
-            (std::f64::consts::PI * (share - FROM) / (crest - FROM))
-                .sin()
-                .max(0.0)
-        } else {
-            0.0
-        };
-        let nearer = 1.0 - smoothstep(0.0, MUI_SPACING.1 / 2.0, along);
-        let feeder = FEEDER_SPEED * in_trough * (0.3 + 0.7 * nearer);
-        // the rip, from the trough's bottom out; past low water its plume widens and slows
-        let trough_bottom = FROM + TROUGH * (TO - FROM);
-        let past = ((share - 1.0) / (PLUME_END - 1.0)).clamp(0.0, 1.0);
-        let half = MUI_HALF_WIDTH * (1.0 + 1.5 * past);
-        let across = 1.0 - smoothstep(half - MUI_SIDE, half + MUI_SIDE, along);
-        let rip = RIP_SPEED
-            * across
-            * smoothstep(trough_bottom - 0.05, trough_bottom + 0.05, share)
-            * (MUI_HALF_WIDTH / half)
-            * (1.0 - smoothstep(1.0, PLUME_END, share));
-        let along_speed = toward * feeder * (1.0 - across) * bar;
-        let out_speed = rip * bar;
-        let flow = [
-            alongshore.0 * along_speed + seaward.0 * out_speed,
-            alongshore.1 * along_speed + seaward.1 * out_speed,
-        ];
-        (flow[0].hypot(flow[1]) > 1e-4).then_some(flow)
     }
 
     /// Whether the bar, its trough or a mui shapes the bed at `point`.
@@ -484,37 +424,6 @@ mod tests {
             let stand = beach.stand_at(point).unwrap_or(TIDE_RANGE_METRES);
             assert!(floor > stand, "at {share}: floor {floor}, water at {stand}");
         }
-    }
-
-    #[test]
-    fn the_trough_runs_to_the_mui_from_both_sides_and_out_through_it_as_a_rip() {
-        let beach = straight();
-        let out = |share: f64| share * beach.low_water_out;
-        let trough = FROM + TROUGH * (TO - FROM);
-        // the sea is to the south: along the trough west of the mui the water runs east, east of it west
-        let [east, _] = beach
-            .flow(Point::new(-60.0, -out(trough)))
-            .expect("a feeder");
-        assert!(east > 0.1, "{east}");
-        let [east, _] = beach
-            .flow(Point::new(60.0, -out(trough)))
-            .expect("a feeder");
-        assert!(east < -0.1, "{east}");
-        // through the mui it runs out to sea at the rip's speed
-        let [east, north] = beach.flow(Point::new(0.0, -out(0.95))).expect("a rip");
-        assert!(
-            east.abs() < 1e-6 && (north + RIP_SPEED).abs() < 0.01,
-            "{east} {north}"
-        );
-        // its plume slows past low water, and is gone by its end
-        let [_, north] = beach.flow(Point::new(0.0, -out(1.4))).expect("a plume");
-        assert!(north < 0.0 && -north < 0.5 * RIP_SPEED, "{north}");
-        assert!(beach
-            .flow(Point::new(0.0, -out(PLUME_END + 0.05)))
-            .is_none());
-        // and on the bar's seaward face away from the mui, and on the dry beach, the sea stands still
-        assert!(beach.flow(Point::new(100.0, -out(0.9))).is_none());
-        assert!(beach.flow(Point::new(100.0, -out(0.1))).is_none());
     }
 
     #[test]

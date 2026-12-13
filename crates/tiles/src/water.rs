@@ -64,6 +64,10 @@ pub struct Water {
     tides: Vec<f32>,
     /// How far below high water the water falls at most at each sample, in metres.
     falls: Vec<f32>,
+    /// How shallow the bed was that the sea's water went over between each two of `UPSTREAM_AGES`
+    /// seconds ago, in metres at high water; infinite where it did not come over the beach then (not NaN,
+    /// which would make a water unequal to itself).
+    upstream: Vec<[f32; 2]>,
 }
 
 impl Water {
@@ -121,6 +125,16 @@ impl Water {
         Self::index(column, row).map_or(TIDE_RANGE_METRES as f32, |index| self.falls[index])
     }
 
+    /// How shallow the bed was, at its shallowest, that the sea's water at a sample went over between
+    /// each two of `UPSTREAM_AGES` seconds ago, in metres below high water, following the current a
+    /// beach's waves drive back (`None` for a window it did not come over the beach in, and for every
+    /// other water). Where the bed was shallow the waves broke, and the current carries their foam.
+    pub fn upstream(&self, column: usize, row: usize) -> [Option<f32>; 2] {
+        Self::index(column, row).map_or([None; 2], |index| {
+            self.upstream[index].map(|depth| depth.is_finite().then_some(depth))
+        })
+    }
+
     /// Which water is at a sample, or `None` where there is none: on land,
     /// outside the map and beyond the last column or row.
     pub fn kind(&self, column: usize, row: usize) -> Option<WaterKind> {
@@ -149,6 +163,7 @@ impl Water {
             + std::mem::size_of_val(self.flows.as_slice())
             + std::mem::size_of_val(self.tides.as_slice())
             + std::mem::size_of_val(self.falls.as_slice())
+            + std::mem::size_of_val(self.upstream.as_slice())
     }
 
     /// The water over `piece`, with `svg` as its drawing and `over_svg` as what is drawn over it,
@@ -166,6 +181,7 @@ impl Water {
             flows: vec![[0.0; 2]; count],
             tides: vec![0.0; count],
             falls: vec![TIDE_RANGE_METRES as f32; count],
+            upstream: vec![[f32::INFINITY; 2]; count],
         };
         // Water is where the bed is under the surface, at 0. The samples outside the map are
         // not water; asking is_inside first keeps the means given to those just past the rim out.
@@ -208,6 +224,11 @@ impl Water {
             // a groove over the sea's sand keeps a stream's water (the river's lake has its own level)
             if kind == WaterKind::Sea {
                 water.falls[index] = layout.surface.fall_at_most(point, depth) as f32;
+                if flow != [0.0, 0.0] {
+                    water.upstream[index] = layout
+                        .sea_upstream(point)
+                        .map(|depth| depth.map_or(f32::INFINITY, |depth| depth as f32));
+                }
             }
         }
         water
@@ -235,6 +256,7 @@ impl Water {
         self.tides
             .iter()
             .chain(&self.falls)
+            .chain(self.upstream.iter().flatten())
             .fold(hash, |hash, value| mix(hash, u64::from(value.to_bits())))
     }
 }
@@ -286,7 +308,7 @@ impl<'a> Near<'a> {
             // The sea runs only along a beach's trough and out through its muis; a lake has the flow
             // its field gives, nothing where it stands still.
             return Some(if bed.sea {
-                (WaterKind::Sea, layout.surface.sea_flow(point))
+                (WaterKind::Sea, layout.sea_flow(point))
             } else {
                 (WaterKind::Lake, layout.lakes.velocity(point))
             });

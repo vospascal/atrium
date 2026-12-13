@@ -54,7 +54,7 @@ pub use api::{PatchSize, Picks, TileMap};
 pub use grounds::Grounds;
 pub use heights::Heights;
 pub use kinds::{TileKind, TIDE_RANGE_METRES};
-pub use layout::{Kept, Layout};
+pub use layout::{Kept, Layout, UPSTREAM_AGES};
 pub use lift::Lift;
 pub use piece::Piece;
 pub use place::Place;

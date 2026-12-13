@@ -1977,10 +1977,27 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
 - **A stream's groove keeps its water at low tide** (Pascal, "make the stream's groove hold water at low tide"). The
   generator says how far below high water each sample's water falls at most (`atrium_tiles::Water::fall_at_most`: the
   tide's range, or less in a groove a stream carved over the sea's sand), carried in the tide texture's second channel
-  (`Rg16Float` now, two half floats a texel), and the shader takes the tide's fall down to no lower. That water is the
+  (a channel of the tide texture, `Rgba16Float`), and the shader takes the tide's fall down to no lower. That water is the
   stream's, so the sea's swell, foam and wash are taken off it as its fall is held (`swell_share`, over the first 10 cm
   held); it is still clear over the sand like the sea's edge. The same carries the pool a beach's trough keeps up to
   the sill of its muis, and the stream out through a mui.
+- **Waves feel the current** (`wave_current.rs`; Pascal: the white water at a mui "should be part of the simulation").
+  A wave running into a current against it is slowed and shortened, and the energy coming from behind piles up in
+  it: the wave action E (c_g + U) / sigma is kept, not the energy flux (Longuet-Higgins and Stewart 1961; Jonsson
+  1990), with the Doppler-shifted dispersion relation. Where c_g + U comes to nothing the current blocks the wave
+  (in deep water at a quarter of its speed, which the tests check). The shader reads how much higher the swell is
+  from a table of depths and currents against the wave (`raised_by_current`), against the shore's way on a beach
+  and the wind's on the floor, and the breaking rule does the rest: nothing places the white water. On a windy day
+  the outer breaker line bulges out at a mui; on a calm one a rip raises the waves by up to 1.4 and they stay whole.
+- **The current carries the surf's foam** (`carried_foam`): the foam of the waves that broke upstream, the share of a
+  Rayleigh sea higher than 0.78 of the depth there, thinned by how long ago, over the 20 s surf foam lasts (Holman,
+  Brodie and Spore 2017: "several wave periods"; `waves::RESIDUAL_FOAM_SECONDS`), less what breaks here (the surf
+  draws its own). The first 16 m back up the current the shader follows itself, as far as the field reaches (a
+  chunk and its neighbour follow the same water, so there is no seam); further back, to a minute, the generator says
+  how shallow the bed was (`atrium_tiles::Water::upstream`, the tide texture's third and fourth channels, now
+  `Rgba16Float`). The lace is carried with the current, a quarter of the foam's life at a time, and is round:
+  turned to follow the current, a lace laid in world metres swung far where the current's way changed a little and
+  was torn into hairs.
 - **Ripples are real sizes** (`sand.rs`): wave ripples 535 × D50 long (Wiberg and Harris 1994; D50 0.25
   mm gives 13.4 cm) and a sixth as high, symmetric, with their crests along the shore. Wind ripples on dry
   sand are 10 cm long with a ripple index of 18 (Sharp 1963) and their windward side two thirds of them,
@@ -2014,8 +2031,9 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
 - The sea surface at the shore is still drawn at high-water height; the creeks stop at the old waterline.
 - No spring or neap tides.
 - A sandy beach has its bar, trough and muis (tiles README, "A sandy beach has a bar, a trough and muis"), the trough
-  and the muis keep their water at low tide, and the rip's current runs in the sea's flow, drawn as marks. The white
-  water where the waves break against the rip is not drawn. No inlets (zwin).
+  and the muis keep their water at low tide, and the current the waves drive is solved for one sea and one tide: it
+  does not follow the wind or the tide. The carried foam's lace has hard edges. A wave's phase does not shorten on a
+  current (only its height grows). No inlets (zwin).
 - The drawing's shoreline stroke still lies at the high-water line across the uncovered bed.
 - The bench's live reload does not rebuild the ground pipeline, so a ripple change needs a restart.
 - The generator's beach is 1:10 over 12 m above high water and was not widened.
@@ -2048,7 +2066,7 @@ time and also then tide with an gui".
 
 Twice a generator bug looked like a shader bug because nothing showed that the depth was zero across a river
 mouth. A debug view replaces the water's look with one of the things the shader is given, in false colour. `D`
-steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, shelter, slope, phase, near, detail, circle, occlusion, off), the
+steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, shelter, slope, phase, near, detail, circle, occlusion, breaking, off), the
 legend is printed once as a view is chosen and is in the title; `world {"debug": "flow"}` over MCP and `call`
 sets one (the answer carries the legend); `--debug <view>` is for `--picture` and `--bench-picture`, and the `bench`
 tool's `draw` takes `debug`. It is one number in the view's uniform (`view.water.y`, `debug_view.rs`), so a
@@ -2069,6 +2087,7 @@ change rebuilds nothing; a debug view is drawn whether the living water is on or
 | `detail` | the smallest detail a shader draws in full at each place ("A shader's detail goes by the same rule"): white = 3 cm, orange = 1 m, dark blue = 30 m and more, a dark line at 10 cm, 1 m and 10 m |
 | `circle` | not the water's: the depth of field's circle of confusion, black sharp, orange in front of the focus, blue behind; the mild mode's when the mode is off |
 | `occlusion` | not the water's: the ambient occlusion's term alone, white open to black closed in (the water draws as the look) |
+| `breaking` | the swell's mean wave over the height it breaks at there at this tide, dark blue far from it, green half way, white where it breaks; red over it as much as a current against the waves raises them (full at 1.5); sea only |
 
 On the river mouth of the start map (`--picture p.png --size 900x600 --view 213,-421,330 --tilt 0 --debug <view>`)
 the views showed, for the first time at a glance: the depth continuous from the river into the sea (no step to

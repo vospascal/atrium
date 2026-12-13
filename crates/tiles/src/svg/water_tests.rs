@@ -479,9 +479,9 @@ fn the_water_does_not_flow_in_a_pond_flows_in_the_sea_only_by_a_beach_and_along_
                 Some(WaterKind::Sea) => {
                     // the sea runs only along a beach's trough to its muis and out through them
                     // (`height/beach.rs`), and there no faster than a rip
-                    let [east, north] = layout.surface.sea_flow(point);
+                    let [east, north] = layout.sea_flow(point);
                     assert_eq!(flow, (east as f32, north as f32), "{point:?}");
-                    assert!(east.hypot(north) < 0.71, "{point:?}");
+                    assert!(east.hypot(north) < 2.2, "{point:?}");
                     sea_runs += usize::from(flow != (0.0, 0.0));
                 }
                 Some(WaterKind::Lake) => {
@@ -527,7 +527,7 @@ fn a_lake_that_carries_a_river_has_flow_on_its_samples_and_is_still_a_lake() {
                 sea += 1;
                 let point = point_of(piece, column, row);
                 sea_still += usize::from(
-                    (east, north) == (0.0, 0.0) || layout.surface.sea_flow(point) != [0.0, 0.0],
+                    (east, north) == (0.0, 0.0) || layout.sea_flow(point) != [0.0, 0.0],
                 );
             }
             _ => {}

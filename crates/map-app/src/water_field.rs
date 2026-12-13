@@ -65,6 +65,8 @@ struct Sample {
     tide: f32,
     /// How far below high water its water falls at most, in metres.
     fall_at_most: f32,
+    /// How shallow the bed was that its water went over, in two windows of time back up the current.
+    upstream: [f32; 2],
     /// Whether the sample is past the rim of the map, where there is neither land nor water.
     off_the_map: bool,
 }
@@ -76,8 +78,13 @@ const DRY_SAMPLE: Sample = Sample {
     sea_share: 0.0,
     tide: 0.0,
     fall_at_most: TIDE_RANGE_METRES as f32,
+    upstream: [NOTHING_UPSTREAM; 2],
     off_the_map: false,
 };
+
+/// What a sample says of the bed upstream where its water did not come over a beach: a depth no wave
+/// breaks in, so the drawing finds no foam carried there.
+pub const NOTHING_UPSTREAM: f32 = 99.0;
 
 /// What a sample of the generator's water is, for the blending of the sea and the rivers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,10 +113,10 @@ impl Body {
 pub struct WaterField {
     /// Row by row from the north side, `WaterField::ACROSS` a row, `CHANNELS` half floats each.
     texels: Vec<[u16; CHANNELS]>,
-    /// How much of the tide's fall reaches each texel and how far its water falls at most, two half
-    /// floats each, in the same order: a
-    /// texture of its own, the four channels of `texels` being full.
-    tides: Vec<[u16; 2]>,
+    /// How much of the tide's fall reaches each texel, how far its water falls at most, and how shallow
+    /// the bed was upstream in the two windows of `atrium_tiles::UPSTREAM_AGES`: four half floats each, in
+    /// the same order, a texture of its own, the four channels of `texels` being full.
+    tides: Vec<[u16; 4]>,
     wet: Option<MetreRect>,
 }
 
@@ -125,6 +132,10 @@ pub struct GridWater {
     /// How far below high water it falls at most, in metres, however low the tide: less than the
     /// tide's range in a groove that keeps a stream's water (`atrium_tiles::Water::fall_at_most`).
     pub fall_at_most: f32,
+    /// How shallow the bed was, in metres below high water, that the water went over in each window
+    /// of `atrium_tiles::UPSTREAM_AGES` back up the current (`atrium_tiles::Water::upstream`);
+    /// `NOTHING_UPSTREAM` where it did not come over a beach.
+    pub upstream: [f32; 2],
 }
 
 /// Where the water of a field comes from: a sample for each whole metre of the world, indexed by
@@ -195,6 +206,9 @@ impl WaterGrid for GeneratorWater<'_> {
             flow: [east, north],
             tide: water.tide(own_column, own_row),
             fall_at_most: water.fall_at_most(own_column, own_row),
+            upstream: water
+                .upstream(own_column, own_row)
+                .map(|depth| depth.unwrap_or(NOTHING_UPSTREAM)),
         })
     }
 
@@ -272,6 +286,7 @@ impl WaterField {
                     sea_share: *share,
                     tide: water.tide,
                     fall_at_most: water.fall_at_most,
+                    upstream: water.upstream,
                     off_the_map: false,
                 },
                 None => Sample {
@@ -295,7 +310,12 @@ impl WaterField {
         for row in 0..Self::ACROSS {
             for column in 0..Self::ACROSS {
                 let sample = filled_padded[(row + first) * side + column + first];
-                tides.push([half_bits(sample.tide), half_bits(sample.fall_at_most)]);
+                tides.push([
+                    half_bits(sample.tide),
+                    half_bits(sample.fall_at_most),
+                    half_bits(sample.upstream[0]),
+                    half_bits(sample.upstream[1]),
+                ]);
                 texels.push([
                     half_bits(sample.depth),
                     half_bits(sample.flow[0]),
@@ -316,8 +336,8 @@ impl WaterField {
         bytemuck::cast_slice(&self.texels)
     }
 
-    /// The tide's share of each texel and how far its water falls at most as bytes, for a texture
-    /// of two channels of the same size.
+    /// The tide's share of each texel, how far its water falls at most and how shallow the bed was
+    /// upstream, as bytes for a texture of four channels of the same size.
     pub fn tide_bytes(&self) -> &[u8] {
         bytemuck::cast_slice(&self.tides)
     }
@@ -468,6 +488,7 @@ fn filled(samples: &[Sample], across: usize, radius: usize) -> Vec<Sample> {
                 sea_share: samples[other].sea_share,
                 tide: samples[other].tide,
                 fall_at_most: samples[other].fall_at_most,
+                upstream: samples[other].upstream,
                 off_the_map: false,
             };
         }
@@ -555,6 +576,7 @@ fn carried_past_the_rim(samples: &mut [Sample], across: usize, reach: usize) {
                 sea_share: samples[from].sea_share,
                 tide: samples[from].tide,
                 fall_at_most: samples[from].fall_at_most,
+                upstream: samples[from].upstream,
                 off_the_map: true,
             };
             source[index] = Some(from);
@@ -632,6 +654,7 @@ mod tests {
             sea_share,
             tide: sea_share,
             fall_at_most: TIDE_RANGE_METRES as f32,
+            upstream: [NOTHING_UPSTREAM; 2],
             off_the_map: false,
         }
     }
