@@ -259,10 +259,21 @@ fn the_drawing_draws_a_footpath_across_its_width_and_a_track_as_two_ruts_edges_u
 
 #[test]
 fn a_layout_made_after_one_of_the_same_ground_with_other_ways_is_the_layout_made_whole() {
+    use crate::svg::Pieces;
     use std::collections::BTreeMap;
-    let summary = |layout: &Layout| {
-        let prints: BTreeMap<_, _> = layout.pieces().fingerprints().collect();
-        (layout.map_svg(View::Top), prints, layout.summary())
+    // everything a piece holds, by piece
+    let all_of = |pieces: &Pieces| {
+        pieces
+            .fingerprints()
+            .map(|(piece, print)| {
+                let svg = pieces.svg(piece).map(str::to_owned);
+                // as text: a height outside the map is NaN, which is not equal to itself
+                let heights = format!("{:?}", pieces.heights(piece));
+                let grounds = format!("{:?}", pieces.grounds(piece));
+                let water = format!("{:?}", pieces.water(piece));
+                (piece, (print, svg, heights, grounds, water))
+            })
+            .collect::<BTreeMap<_, _>>()
     };
     let text = "pa pa wo pa pa\n pa bo di pa pa\npa pa di wo pa\n pa pa di pa pa\n";
     let first = drawn(WayKind::Footpath, &[centre(0, 0), centre(0, 4)]);
@@ -279,24 +290,53 @@ fn a_layout_made_after_one_of_the_same_ground_with_other_ways_is_the_layout_made
         map_with(text, std::slice::from_ref(&first)).without_generated_path(),
         map_with(text, &[]).without_generated_path(),
     ];
-    let mut kept = None;
-    let mut reused = 0;
+    let (mut kept, mut earlier) = (None, None::<Pieces>);
+    let (mut reused, mut taken) = (0, Vec::new());
     for (index, map) in maps.iter().enumerate() {
         let (after, steps) = Layout::timed_after(map, 3, kept.as_mut());
         if !steps.to_string().contains("chains") {
             reused += 1;
         }
+        let whole = Layout::new(map, 3);
         assert!(
-            summary(&after) == summary(&Layout::new(map, 3)),
+            (after.map_svg(View::Top), after.summary())
+                == (whole.map_svg(View::Top), whole.summary()),
             "map {index}: the layout after the one before is not the layout made whole"
         );
+        let (pieces, _) = after.pieces_timed_after(kept.as_ref(), earlier.as_ref());
+        taken.push((pieces.taken, pieces.fingerprints().count()));
+        let pieces_whole = whole.pieces();
+        let (cut, cut_whole) = (all_of(&pieces), all_of(&pieces_whole));
+        assert_eq!(
+            cut.keys().collect::<Vec<_>>(),
+            cut_whole.keys().collect::<Vec<_>>()
+        );
+        for (piece, held) in &cut {
+            assert!(
+                *held == cut_whole[piece],
+                "map {index}: the piece at column {}, row {} cut after the pieces before is not the one cut whole",
+                piece.column(),
+                piece.row()
+            );
+        }
         kept = Some(after.kept());
+        earlier = Some(pieces);
     }
     // the four maps after the first differ from the one before only in their ways; the last but
     // one erases the generated path, and the last's ground is that one's
     assert_eq!(reused, 5);
+    // the pieces a way does not reach are taken from the pieces before and the others written (a
+    // way may reach all six of this small map); none are taken after a map laid out whole
+    for (index, (taken, all)) in taken.iter().enumerate() {
+        match index {
+            0 | 5 => assert_eq!(*taken, 0, "map {index}"),
+            _ => assert!(taken < all, "map {index}: {taken} of {all} taken"),
+        }
+    }
+    let taken_in_all: usize = taken.iter().map(|(taken, _)| taken).sum();
+    assert!(taken_in_all >= 6, "{taken:?}");
     // another seed is another layout
     let (other, steps) = Layout::timed_after(&maps[0], 4, kept.as_mut());
     assert!(steps.to_string().contains("chains"));
-    assert!(summary(&other) == summary(&Layout::new(&maps[0], 4)));
+    assert!(other.map_svg(View::Top) == Layout::new(&maps[0], 4).map_svg(View::Top));
 }

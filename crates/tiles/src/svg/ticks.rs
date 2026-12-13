@@ -59,7 +59,7 @@ pub(super) struct Tick {
 }
 
 /// The ticks of one line, and which side of it is down.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct LineTicks {
     /// Which contour of the relief this is, and the level it is at.
     pub(super) contour: usize,

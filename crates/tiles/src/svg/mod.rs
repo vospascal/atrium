@@ -82,6 +82,7 @@ use legend::ContourKey;
 use palette::{BACKGROUND, LEGEND_LINE, LEGEND_WIDTH, MARGIN, SCALE};
 use shading::Shading;
 
+use pieces::Carried;
 pub use pieces::Pieces;
 pub use view::View;
 
@@ -124,23 +125,42 @@ impl Layout {
 
     /// The pieces, as `pieces` makes them, and how long each step of making them took.
     pub fn pieces_timed(&self) -> (Pieces, StepTimes) {
-        self.pieces_timed_after(None)
+        self.pieces_timed_after(None, None)
     }
 
     /// The pieces, as `pieces_timed` makes them, with what was `kept` of the layout the map had
-    /// before an edit (`Layout::kept`): what the edit does not reach is taken from there and
-    /// not made again. The pieces are the same with it and without, to the bit.
-    pub fn pieces_timed_after(&self, kept: Option<&Kept>) -> (Pieces, StepTimes) {
+    /// before an edit (`Layout::kept`) and the pieces cut of it, `earlier`: what the edit does not
+    /// reach is taken from there and not made again. A piece of `earlier` is taken as it is when
+    /// this layout is on the same ground (`Layout::timed_after`, a map that differs only in its
+    /// ways) and what the drawing gives the piece is what it gave it then. The pieces are the same
+    /// with them and without, to the bit.
+    pub fn pieces_timed_after(
+        &self,
+        kept: Option<&Kept>,
+        earlier: Option<&Pieces>,
+    ) -> (Pieces, StepTimes) {
         let mut clock = Clock::new();
         self.relief_after(kept);
         clock.step("relief");
         let drawing = Drawing::new(self, View::Top);
         clock.step("drawing");
-        let notes = Annotations::new(&drawing);
+        // The notes of the heights alone, and the shading, are the earlier pieces' when they were cut
+        // of the same ground.
+        let notes = Annotations::on(
+            &drawing,
+            earlier.and_then(|earlier| earlier.notes(self.ground_id()).cloned()),
+        );
+        let of_ground = notes.of_ground();
         clock.step("notes");
-        let shading = Shading::new(&drawing);
+        // The shading is of the heights, the ponds and the pools: the earlier pieces' when they were
+        // cut of the same ground (`Layout::timed_after`) with the same pools.
+        let pools = pieces::pools_print(&self.pools);
+        let shading = match earlier.and_then(|earlier| earlier.shading(self.ground_id(), pools)) {
+            Some(layers) => layers.clone(),
+            None => Shading::new(&drawing).layers(&drawing),
+        };
         clock.step("shading");
-        let assembled = assemble(&drawing, &notes, shading, Trees::LeftOut);
+        let assembled = assemble(&drawing, &notes, &shading, Trees::LeftOut);
         // The sheet has its own parts of the notes, and the pieces are cut without them.
         drop(notes);
         clock.step("sheet");
@@ -152,6 +172,13 @@ impl Layout {
             &rings,
             margin::margin(),
             self,
+            (
+                earlier,
+                Carried {
+                    shading: (pools, shading),
+                    notes: of_ground,
+                },
+            ),
             &mut clock,
         );
         (pieces, clock.done())
@@ -175,7 +202,8 @@ impl Layout {
 
         let shading = Shading::new(&drawing);
         let blur = shading.definitions();
-        let assembled = assemble(&drawing, &notes, shading, Trees::Drawn);
+        let layers = shading.layers(&drawing);
+        let assembled = assemble(&drawing, &notes, &layers, Trees::Drawn);
         let map = whole::map_text(&assembled.sheet);
         let flowing = assembled.flowing;
 

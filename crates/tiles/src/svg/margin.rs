@@ -177,7 +177,7 @@ mod tests {
         let assembled = super::super::assemble::assemble(
             &drawing,
             &notes,
-            shading,
+            &shading.layers(&drawing),
             super::super::assemble::Trees::Drawn,
         );
         assembled

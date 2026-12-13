@@ -2199,9 +2199,28 @@ the scatter; any other edit lays the map out whole, as before.
   taken away, and the generated path erased.
 
 Measured in the window (`--timings`, four drags): the layout 9 to 11 ms (it was 87 to 90), a way on screen 105 to
-129 ms (it was 184 to 202). What is left is the pieces, 75 to 79 ms (the notes 15, the shading 17 to 20, the sheet
-5, the pieces written 22, their heights and fingerprints 14), made of the whole map for any edit; cutting only the
-pieces a way reaches is what would bring it near 20 ms. Kept costs the heights twice, whole and as samples.
+129 ms (it was 184 to 202). Kept costs the heights twice, whole and as samples.
+
+**Then only the pieces a way reaches are written** (`pieces_timed_after(kept, earlier)`, the pieces cut before). The
+pieces carry what the next pieces of the same ground (`Layout::ground_id`) take again:
+
+- *Each piece's print of what it was given* (`given` in `svg/pieces.rs`): the parts of the drawing and of its water
+  that reach into it, with their groups, shapes and points, and the outline's rings near it. A piece is written from
+  these alone, so a piece given the same on the same ground is taken as it was, its drawing, water, grounds, heights
+  and the fingerprint of its drawing; only its trees, reeds and paths are mixed in again. Where a shape is in its group
+  is left out of the print: a drawing is not written from it, and with it one label more early in the labels made
+  every later piece look changed (24 of 56 pieces were written again for a way that reached one).
+- *The shading*, kept with a print of the pools (`pools_print`): taken again when the pools are the same, and its
+  groups printed as what made them (the ground's number, the pools) and not point by point, it being most of a
+  drawing's points.
+- *The notes of the heights alone* (`OfGround`: the half-way lines, the ticks, the spot heights); the labels keep
+  clear of the paths and trees and are placed again.
+
+The same test holds every piece (its fingerprint, drawing, heights, grounds and water) against pieces cut whole, and
+that pieces are taken. Measured: the pieces 18 to 22 ms (they were 75 to 79: the notes 2, the sheet 4, the pieces
+written 5, their fingerprints 6), a way on screen in 55 to 71 ms, of which the chunk the window draws again from the
+piece is 17 ms a chunk and the layout 9 to 12 (its trees 7). The pieces hold the shading for the next cut
+(`Pieces::held_bytes` counts it).
 
 ### After an edit the heights are sampled only where the surface differs (2026-12-10)
 
@@ -2210,7 +2229,7 @@ of them come out the same. So a layout can be handed what was kept of the one be
 
 ```rust
 let (layout, steps) = Layout::timed_after(&map, seed, kept.as_mut()); // `None` the first time
-let (pieces, times) = layout.pieces_timed_after(kept.as_ref());
+let (pieces, times) = layout.pieces_timed_after(kept.as_ref(), earlier.as_ref()); // the pieces cut before
 let kept = Some(layout.kept());                                         // for the layout after the next edit
 ```
 

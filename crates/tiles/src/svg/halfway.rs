@@ -39,7 +39,7 @@ pub(super) fn gentle_below(interval: f64) -> f64 {
 }
 
 /// A half-way line and the stretches of it that are drawn.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Halfway {
     /// Which contour of the relief this is.
     pub(super) contour: usize,

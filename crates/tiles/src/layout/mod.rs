@@ -99,7 +99,14 @@ pub struct Layout {
     /// The map without its ways, and the seed: what the layout is of, but for the ways.
     ground: TileMap,
     seed: u64,
+    /// A number for the ground this layout was laid out on, the same for every layout made on it
+    /// from what was kept (`timed_after`) and another for every layout made whole: pieces cut of
+    /// layouts with the same number have the same heights, grounds and water under the same drawing.
+    ground_id: u64,
 }
+
+/// The number of the next ground laid out whole (`Layout::ground_id`).
+static NEXT_GROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// What is kept of a layout for the next layout of nearly the same map (`Layout::kept`). It
 /// holds the heights sampled every metre twice, 16 bytes a square metre of the map's box: as the
@@ -147,6 +154,7 @@ struct Ground {
     candidates: Vec<scatter::Candidate>,
     /// The heights sampled every metre, when they were taken: the same for the same ground.
     relief: OnceLock<Relief>,
+    id: u64,
 }
 
 impl Layout {
@@ -198,6 +206,7 @@ impl Layout {
             warp,
             candidates,
             relief,
+            id,
         } = ground;
         // the heights are the ground's: taken over whole, nothing sampled for this layout
         #[cfg(test)]
@@ -252,6 +261,7 @@ impl Layout {
             pool_candidates: scattered.candidates,
             ground: ground_map,
             seed,
+            ground_id: id,
         };
         (layout, clock.done())
     }
@@ -392,8 +402,14 @@ impl Layout {
             pool_candidates: scattered.candidates,
             ground,
             seed,
+            ground_id: NEXT_GROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         };
         (layout, clock.done())
+    }
+
+    /// The number of the ground this layout was laid out on (`ground_id`).
+    pub(crate) fn ground_id(&self) -> u64 {
+        self.ground_id
     }
 
     /// What sampling the height on a 1 m grid shows. It is taken when first
@@ -439,6 +455,7 @@ impl Layout {
             pool_candidates,
             ground,
             seed,
+            ground_id,
             ..
         } = self;
         let earlier = relief
@@ -467,6 +484,7 @@ impl Layout {
                 warp,
                 candidates: pool_candidates,
                 relief,
+                id: ground_id,
             }),
         }
     }

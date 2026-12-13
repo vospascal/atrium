@@ -35,6 +35,7 @@
 //! `water_overlay`, which read numbers and nothing else.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::hex::Hex;
 use crate::kinds::{rules, Role};
@@ -132,6 +133,9 @@ struct Strip {
     overlay: Overlay,
     outline: Vec<Point>,
 }
+
+/// The shading's three layers as groups of the sheet: the land, the open water and the ponds.
+pub(super) type Layers = [Option<Arc<Group>>; 3];
 
 /// The shading of a layout, in its three layers.
 #[derive(Debug, Default)]
@@ -337,8 +341,9 @@ impl Shading {
     /// The three layers, which take the strips: the shading of the land, to lie over the land
     /// regions, the tint of the open water, to lie over its regions, and the tint of the ponds,
     /// to lie over their fills.
-    pub(super) fn layers(self, drawing: &Drawing) -> [Option<Group>; 3] {
-        [self.land, self.open_water, self.ponds].map(|strips| softened(strips, drawing))
+    pub(super) fn layers(self, drawing: &Drawing) -> Layers {
+        [self.land, self.open_water, self.ponds]
+            .map(|strips| softened(strips, drawing).map(Arc::new))
     }
 
     /// The definition of the blur the layers use, or nothing when there is

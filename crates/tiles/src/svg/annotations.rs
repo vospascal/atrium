@@ -43,25 +43,52 @@ pub(super) struct Annotations {
     pub(super) labels: Vec<Label>,
 }
 
+/// What of the notes is of the heights alone: the half-way lines, the ticks and the spot heights.
+/// The same for the same ground; the labels keep clear of the paths and trees and are placed again.
+#[derive(Debug, Clone)]
+pub(super) struct OfGround {
+    halfway: Vec<Halfway>,
+    lines: Vec<LineTicks>,
+    spots: Vec<Spot>,
+}
+
 impl Annotations {
     pub(super) fn new(drawing: &Drawing) -> Annotations {
+        Annotations::on(drawing, None)
+    }
+
+    /// The notes of `drawing`, with what is of its ground taken from `ground` when it is given: the
+    /// notes of a drawing of the same ground (`Layout::ground_id`).
+    pub(super) fn on(drawing: &Drawing, ground: Option<OfGround>) -> Annotations {
         let layout = drawing.layout;
         let relief = layout.relief();
-        let halfway = halfway::drawn(&relief.contours, relief.interval, |point| {
-            relief.samples.slope_at(point)
+        let OfGround {
+            halfway,
+            lines,
+            spots,
+        } = ground.unwrap_or_else(|| {
+            let halfway = halfway::drawn(&relief.contours, relief.interval, |point| {
+                relief.samples.slope_at(point)
+            });
+            let lines = ticks::all(&relief.contours, &halfway, |point| {
+                layout.surface.height(point)
+            });
+            // A top is a spot height when it is the top of a ring that is a hilltop
+            // (a hill the rim cuts has no top that is known) and stands out of its surroundings.
+            let tops: Vec<Spot> = lines
+                .iter()
+                .filter(|line| line.hilltop && relief.contours[line.contour].closed)
+                .filter_map(|line| top_of(&relief.contours[line.contour].points, &relief.samples))
+                .filter(|top| {
+                    is_prominent(top.height, top.point, |point| layout.surface.height(point))
+                })
+                .collect();
+            OfGround {
+                halfway,
+                lines,
+                spots: choose(tops),
+            }
         });
-        let lines = ticks::all(&relief.contours, &halfway, |point| {
-            layout.surface.height(point)
-        });
-        // A top is a spot height when it is the top of a ring that is a hilltop
-        // (a hill the rim cuts has no top that is known) and stands out of its surroundings.
-        let tops: Vec<Spot> = lines
-            .iter()
-            .filter(|line| line.hilltop && relief.contours[line.contour].closed)
-            .filter_map(|line| top_of(&relief.contours[line.contour].points, &relief.samples))
-            .filter(|top| is_prominent(top.height, top.point, |point| layout.surface.height(point)))
-            .collect();
-        let spots = choose(tops);
         let mut labels: Vec<Label> = Vec::new();
         for spot in &spots {
             if let Some(label) = spot_label(drawing, spot, &labels) {
@@ -74,6 +101,15 @@ impl Annotations {
             lines,
             spots,
             labels,
+        }
+    }
+
+    /// What of these notes is of the ground alone, for the notes of a drawing of the same ground.
+    pub(super) fn of_ground(&self) -> OfGround {
+        OfGround {
+            halfway: self.halfway.clone(),
+            lines: self.lines.clone(),
+            spots: self.spots.clone(),
         }
     }
 

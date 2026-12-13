@@ -565,5 +565,5 @@ and 1.6 m apart, with the field's ground between them, in the drawing and in the
 model's ribbon is still one 3 m band. Two drawn ways of a kind that meet end to end become one, smoothed through the
 joint. Step 6 is measured: a drawn way was on screen 184 to 202 ms after
 release (a tile's paint 321 to 431 ms); the layout of a map that differs only in its ways is now made from the last
-one's ground (88 ms to 10), and a way is on screen in 105 to 129 ms. Left: the pieces, 75 to 79 ms of the whole map,
-which only cutting the pieces a way reaches would take down. The drawn paths plan is done.
+one's ground (88 ms to 10), then only the pieces a way reaches are written, with the shading and the notes of the heights taken again; a way is
+on screen in 55 to 71 ms (the layout 10, the pieces 20, a chunk redrawn 17). The drawn paths plan is done.

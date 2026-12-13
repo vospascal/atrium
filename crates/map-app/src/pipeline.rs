@@ -160,7 +160,7 @@ impl Pipeline {
         mut deliver: impl FnMut(Piece, Drawn),
     ) -> Result<DrawTimes, String> {
         let (layout, layout_steps) = Layout::timed_after(map, self.seed, self.kept.as_mut());
-        let (pieces, piece_steps) = layout.pieces_timed_after(self.kept.as_ref());
+        let (pieces, piece_steps) = layout.pieces_timed_after(self.kept.as_ref(), self.pieces());
         self.kept = Some(layout.kept());
         let pieces = Arc::new(pieces);
         let fingerprints: Fingerprints = pieces.fingerprints().collect();

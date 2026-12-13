@@ -99,7 +99,7 @@ fn the_pieces_cut_after_an_earlier_layout_are_the_pieces_cut_whole() {
     before.pieces();
     let kept = before.kept();
     let lake = map.painted(Place::new(13, 15), TileKind::Lake);
-    let (after, _) = Layout::new(&lake, 1).pieces_timed_after(Some(&kept));
+    let (after, _) = Layout::new(&lake, 1).pieces_timed_after(Some(&kept), None);
     let whole = Layout::new(&lake, 1).pieces();
     let prints = after.fingerprints().collect::<Vec<_>>();
     assert!(!prints.is_empty());

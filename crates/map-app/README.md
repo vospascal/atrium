@@ -680,8 +680,9 @@ How it is made, in the order the data goes:
   The layout and the pieces were done again whole though a way changes none of the water. Since then (the same
   drags, same day) the layout of a map that differs only in its ways is made from the last one's ground
   (`Layout::timed_after`, tiles README, "After a drawn way only the paths ..."): the layout 9 to 11 ms, a way on
-  screen in 105 to 129 ms. The pieces, 75 to 79 ms of the map whole, are what is left; cutting only those a way
-  reaches is not built. The sharper picture of the close view comes after, 415 ms of one
+  screen in 105 to 129 ms; then only the pieces a way reaches are written, the shading and the notes of the heights
+  taken again (`Layout::pieces_timed_after` with the pieces before): the pieces 18 to 22 ms, a way on screen in 55
+  to 71 ms, of which redrawing the chunk it reaches is 17 ms a chunk. The sharper picture of the close view comes after, 415 ms of one
   thread at 2048 pixels, as after any edit.
 - **Frame time** (one frame again, drawn and read back, ms; the readback is in all of them). `on` = living
   water, `off` = `--no-water`, `before` = a9b01ae. Whole map at 500 m across and the sea at 60 m:
