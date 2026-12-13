@@ -570,6 +570,12 @@ drawing over ground that rises. Four things about it are deliberate:
   it changed. Two pieces that share a side hold the same samples along it, because the grid is whole metres of the
   world and so are a piece's sides.
 
+**A piece also says where its clumps of reeds are** (2026-12-13): `pieces.reeds(piece)`, each clump the layout's
+scatter puts along the water (both sides of a water line, round a pond, along a shore of reeds), metres east and
+north, for a consumer that grows reed there. A clump within `Pieces::REED_MARGIN` (3 m) of a piece's square is one of
+that piece's too, so a consumer that grows less wide than that round a clump needs no other piece; the clumps are in
+the piece's fingerprint. The drawing still draws each as its dot.
+
 **A piece also says which trees stand on it, and does not draw them** (`src/standing.rs`, 2026-12-10):
 `pieces.trees(piece)` are `StandingTree`s, each with its foot, the radius of its crown, its height and its colours, for
 a consumer that stands the trees on the ground. Deliberate:

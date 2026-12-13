@@ -59,12 +59,18 @@ struct Entry {
     grounds: Grounds,
     /// The trees whose foot is on the piece, in the layout's order.
     trees: Vec<StandingTree>,
+    /// The clumps of reeds within `Pieces::REED_MARGIN` of the piece's square, in the layout's order.
+    reeds: Vec<(f64, f64)>,
     /// The piece's water, or `None` for a piece with no water in it.
     water: Option<Water>,
     fingerprint: u64,
 }
 
 impl Pieces {
+    /// How far outside a piece's square a clump of reeds is still one of its `reeds`, in metres:
+    /// so a consumer that grows something round a clump, less wide than this, needs no other piece.
+    pub const REED_MARGIN: f64 = 3.0;
+
     /// Every piece the drawing reaches into, in order (row, then column), with its
     /// fingerprint: two pieces with the same fingerprint are the same drawing over the
     /// same heights and grounds with the same trees and the same water on it.
@@ -126,8 +132,18 @@ impl Pieces {
             .map_or(&[], |index| &self.entries[index].trees)
     }
 
+    /// The clumps of reeds along the water (both sides of a water line, round a pond, along a
+    /// shore of reeds) within `REED_MARGIN` of a piece's square, so a clump near a side is one of
+    /// both pieces': where each stands, metres east and metres north. The drawing draws each as a
+    /// dot, `REED_HEIGHT` tall in a view that shows height.
+    pub fn reeds(&self, piece: Piece) -> &[(f64, f64)] {
+        self.entries
+            .binary_search_by_key(&piece, |entry| entry.piece)
+            .map_or(&[], |index| &self.entries[index].reeds)
+    }
+
     /// How many bytes the pieces hold: their drawings' text, their heights and grounds, their
-    /// trees and their water. For a program that says where its memory is.
+    /// trees, reeds and water. For a program that says where its memory is.
     pub fn held_bytes(&self) -> u64 {
         self.entries
             .iter()
@@ -136,6 +152,7 @@ impl Pieces {
                     + entry.heights.held_bytes()
                     + entry.grounds.held_bytes()
                     + std::mem::size_of_val(entry.trees.as_slice())
+                    + std::mem::size_of_val(entry.reeds.as_slice())
                     + entry.water.as_ref().map_or(0, Water::held_bytes)
             })
             .sum::<usize>() as u64
@@ -169,8 +186,26 @@ pub(super) fn cut(
                 rgb(TRUNK),
             ));
     }
+    let mut reeds: BTreeMap<Piece, Vec<(f64, f64)>> = BTreeMap::new();
+    for reed in &layout.reeds {
+        let reach = Pieces::REED_MARGIN;
+        let mut reached: Vec<Piece> = [
+            (-reach, -reach),
+            (reach, -reach),
+            (-reach, reach),
+            (reach, reach),
+        ]
+        .into_iter()
+        .map(|(east, north)| Piece::at(reed.x + east, reed.y + north))
+        .collect();
+        reached.sort();
+        reached.dedup();
+        for piece in reached {
+            reeds.entry(piece).or_default().push((reed.x, reed.y));
+        }
+    }
     let candidates = candidates(sheet, margin);
-    clock.step("trees per piece");
+    clock.step("trees and reeds per piece");
     let reaching = Reaching::of(sheet, rings, &candidates, margin);
     let water_reaching = Reaching::of(water_sheet, rings, &candidates, margin);
     clock.step("what reaches each piece");
@@ -191,10 +226,14 @@ pub(super) fn cut(
             written.map(|(svg, water, grounds)| {
                 let heights = Heights::over(*piece, samples);
                 let trees = standing.remove(piece).unwrap_or_default();
+                let reeds = reeds.remove(piece).unwrap_or_default();
                 let with_trees = trees.iter().fold(
                     grounds.mixed_into(heights.mixed_into(fingerprint(&svg))),
                     |hash, tree| tree.mixed_into(hash),
                 );
+                let with_trees = reeds.iter().fold(with_trees, |hash, (east, north)| {
+                    mix_reed(hash, *east, *north)
+                });
                 let fingerprint = water
                     .as_ref()
                     .map_or(with_trees, |water| water.mixed_into(with_trees));
@@ -205,6 +244,7 @@ pub(super) fn cut(
                     heights,
                     grounds,
                     trees,
+                    reeds,
                     water,
                 }
             })
@@ -592,6 +632,16 @@ fn rings_in(rings: &[&Vec<Point>], grown: &Window) -> Vec<Vec<Point>> {
 /// A 64-bit hash of the text (FNV-1a): the same text is always the same
 /// number, within a run and between them, and a different text is nearly always
 /// a different one.
+/// `hash` with a clump of reeds at `east`, `north` mixed in (FNV-1a over its bits, as the rest is).
+pub(super) fn mix_reed(hash: u64, east: f64, north: f64) -> u64 {
+    [east, north]
+        .into_iter()
+        .map(f64::to_bits)
+        .fold(hash, |hash, bits| {
+            (hash ^ bits).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+}
+
 fn fingerprint(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
@@ -677,6 +727,12 @@ mod tests {
                 grounds.mixed_into(heights.mixed_into(fingerprint(svg))),
                 |hash, tree| tree.mixed_into(hash),
             );
+            let with_trees = pieces
+                .reeds(*piece)
+                .iter()
+                .fold(with_trees, |hash, (east, north)| {
+                    mix_reed(hash, *east, *north)
+                });
             let with_water = pieces
                 .water(*piece)
                 .map_or(with_trees, |water| water.mixed_into(with_trees));
@@ -879,6 +935,46 @@ mod tests {
         let whole = layout.map_svg(View::Top);
         assert!(whole.contains(&format!("fill=\"{TREE_FILL}\" fill-opacity=\"0.85\"")));
         assert!(pieces.trees(Piece::new(1000, 1000)).is_empty());
+    }
+
+    #[test]
+    fn a_piece_has_every_clump_of_reeds_within_its_margin_and_none_further() {
+        let (_, layout) = start();
+        let pieces = layout.pieces();
+        let margin = Pieces::REED_MARGIN;
+        let mut held = 0;
+        for (piece, _) in pieces.fingerprints() {
+            let (west, north) = piece.corner();
+            let near = |east: f64, at_north: f64| {
+                east >= west - margin
+                    && east <= west + Piece::SIDE + margin
+                    && at_north <= north + margin
+                    && at_north >= north - Piece::SIDE - margin
+            };
+            for (east, at_north) in pieces.reeds(piece) {
+                assert!(
+                    near(*east, *at_north),
+                    "{piece:?} holds a clump {east}, {at_north}"
+                );
+            }
+            let wanted = layout
+                .reeds
+                .iter()
+                .filter(|reed| {
+                    // a clump a little inside the margin, so the corners of its reach decide it alone
+                    let inside = margin - 0.01;
+                    reed.x >= west - inside
+                        && reed.x < west + Piece::SIDE + inside
+                        && reed.y <= north + inside
+                        && reed.y > north - Piece::SIDE - inside
+                })
+                .count();
+            assert!(pieces.reeds(piece).len() >= wanted, "{piece:?}");
+            held += pieces.reeds(piece).len();
+        }
+        assert!(layout.reeds.len() > 1000, "{} clumps", layout.reeds.len());
+        assert!(held >= layout.reeds.len());
+        assert!(pieces.reeds(Piece::new(1000, 1000)).is_empty());
     }
 
     /// Everything that reaches into a piece is in it, and nothing that does not.
