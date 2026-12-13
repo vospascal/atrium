@@ -256,3 +256,47 @@ fn the_drawing_draws_a_footpath_across_its_width_and_a_track_as_two_ruts_edges_u
         positions[0] < positions[1] && positions[1] < positions[2] && positions[2] < positions[3]
     );
 }
+
+#[test]
+fn a_layout_made_after_one_of_the_same_ground_with_other_ways_is_the_layout_made_whole() {
+    use std::collections::BTreeMap;
+    let summary = |layout: &Layout| {
+        let prints: BTreeMap<_, _> = layout.pieces().fingerprints().collect();
+        (layout.map_svg(View::Top), prints, layout.summary())
+    };
+    let text = "pa pa wo pa pa\n pa bo di pa pa\npa pa di wo pa\n pa pa di pa pa\n";
+    let first = drawn(WayKind::Footpath, &[centre(0, 0), centre(0, 4)]);
+    let second = drawn(WayKind::Track, &[centre(3, 0), centre(1, 4)]);
+    let joining = drawn(WayKind::Footpath, &[centre(0, 4), centre(3, 4)]);
+    let without = TileMap::parse(text).unwrap();
+    let maps = [
+        without.clone(),
+        map_with(text, std::slice::from_ref(&first)),
+        map_with(text, &[first.clone(), second.clone()]),
+        map_with(text, &[first.clone(), second.clone(), joining]),
+        map_with(text, &[second]),
+        // not only its ways: the next is made whole, and so is the one after it
+        map_with(text, std::slice::from_ref(&first)).without_generated_path(),
+        map_with(text, &[]).without_generated_path(),
+    ];
+    let mut kept = None;
+    let mut reused = 0;
+    for (index, map) in maps.iter().enumerate() {
+        let (after, steps) = Layout::timed_after(map, 3, kept.as_mut());
+        if !steps.to_string().contains("chains") {
+            reused += 1;
+        }
+        assert!(
+            summary(&after) == summary(&Layout::new(map, 3)),
+            "map {index}: the layout after the one before is not the layout made whole"
+        );
+        kept = Some(after.kept());
+    }
+    // the four maps after the first differ from the one before only in their ways; the last but
+    // one erases the generated path, and the last's ground is that one's
+    assert_eq!(reused, 5);
+    // another seed is another layout
+    let (other, steps) = Layout::timed_after(&maps[0], 4, kept.as_mut());
+    assert!(steps.to_string().contains("chains"));
+    assert!(summary(&other) == summary(&Layout::new(&maps[0], 4)));
+}

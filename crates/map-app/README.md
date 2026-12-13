@@ -672,6 +672,17 @@ How it is made, in the order the data goes:
   water's picture with the chunk's, so the budget holds by construction.
 - **Edit to screen for one tile** (`--patched --paint 3,1=wood`, 2 chunks): 33 ms of chunk work against 30 ms
   before; the water's 4 ms of thread time.
+- **Edit to screen for a drawn way** (2026-12-13, the window with `--timings`, ways drawn by `drag` over the control
+  channel at 120 m across; "since the edit" in the log): 184 to 202 ms from release to screen for five ways (a short and
+  a long footpath, a track, one joined to another, one at 30 m across), against 321 to 431 ms for painting one tile
+  (`paint` row 3, column 4, three times). Of a way's: the layout 87 to 90 ms (the water chains 41 to 42, the pools 18,
+  the lakes 9), the pieces 75 to 81 ms, the chunk work 17 ms for one chunk and 33 ms for three, the upload 1 to 2 ms.
+  The layout and the pieces were done again whole though a way changes none of the water. Since then (the same
+  drags, same day) the layout of a map that differs only in its ways is made from the last one's ground
+  (`Layout::timed_after`, tiles README, "After a drawn way only the paths ..."): the layout 9 to 11 ms, a way on
+  screen in 105 to 129 ms. The pieces, 75 to 79 ms of the map whole, are what is left; cutting only those a way
+  reaches is not built. The sharper picture of the close view comes after, 415 ms of one
+  thread at 2048 pixels, as after any edit.
 - **Frame time** (one frame again, drawn and read back, ms; the readback is in all of them). `on` = living
   water, `off` = `--no-water`, `before` = a9b01ae. Whole map at 500 m across and the sea at 60 m:
 

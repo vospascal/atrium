@@ -48,8 +48,41 @@ const LONGEST_RATIO: f64 = 4.5;
 /// that bends more than this where the pool would lie (across a bay, round a spit) has no pool.
 const MOST_TURN: f64 = 15.0;
 
-pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Pool> {
+/// A pool that may be made, found without the paths: it is made when it is clear of them, and
+/// one along a trough also when it is `gap` metres clear of the pools of its kind made before it.
+/// The candidates do not change with the ways drawn, so a layout keeps them for the next one.
+#[derive(Debug, Clone)]
+pub(crate) struct Candidate {
+    pool: Pool,
+    gap: Option<f64>,
+}
+
+/// The pools: of the `candidates` (`candidates`), in their order, those clear of the paths, and
+/// along a trough also clear of the pools made before them.
+pub(super) fn build(candidates: &[Candidate], nearby: &Nearby) -> Vec<Pool> {
     let mut pools: Vec<Pool> = Vec::new();
+    for candidate in candidates {
+        let pool = &candidate.pool;
+        if !nearby.path_clear_by(pool.centre, PATH_CLEARANCE + pool.radius) {
+            continue;
+        }
+        if let Some(gap) = candidate.gap {
+            let clear_of_pools = pools.iter().all(|other| {
+                other.source != pool.source
+                    || other.centre.distance(pool.centre) >= other.radius + pool.radius + gap
+            });
+            if !clear_of_pools {
+                continue;
+            }
+        }
+        pools.push(pool.clone());
+    }
+    pools
+}
+
+/// Every pool that may be made, in the order they are made, as if there were no path.
+pub(super) fn candidates(world: &World, nearby: &Nearby) -> Vec<Candidate> {
+    let mut pools: Vec<Candidate> = Vec::new();
     for kind in TileKind::ALL {
         let Some(pool_rules) = rules(kind).pools else {
             continue;
@@ -88,7 +121,7 @@ pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Pool> {
                 }
             }
             if is_level(&pool, world.surface) {
-                pools.push(pool);
+                pools.push(Candidate { pool, gap: None });
             }
         }
         if let Some((troughs, swales)) = troughs {
@@ -105,17 +138,14 @@ pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Pool> {
                 let thin = width(world.seed, across, up, troughs.width);
                 let length = size(world.seed, across, up, troughs.length).max(LONGEST_RATIO * thin);
                 let pool = long(kind, trough.middle, length, thin, trough.along, world.warp);
-                let clear_of_pools = pools.iter().all(|other| {
-                    other.source != kind
-                        || other.centre.distance(pool.centre)
-                            >= other.radius + pool.radius + troughs.gap
-                });
-                if clear_of_pools
-                    && is_placeable(&pool, kind, nearby)
+                if is_placeable(&pool, kind, nearby)
                     && is_inside_patch(&pool, kind, nearby)
                     && is_level(&pool, world.surface)
                 {
-                    pools.push(pool);
+                    pools.push(Candidate {
+                        pool,
+                        gap: Some(troughs.gap),
+                    });
                 }
             }
         }
@@ -150,11 +180,10 @@ fn is_level(pool: &Pool, surface: &Surface) -> bool {
         .all(|point| (surface.height_near(*point) - middle).abs() <= LEVEL)
 }
 
-/// Whether `pool` lies inside a region of `kind`, clear of the path, the lines and the ponds.
+/// Whether `pool` lies inside a region of `kind`, clear of the lines and the ponds (and the paths
+/// are looked at in `build`).
 fn is_placeable(pool: &Pool, kind: TileKind, nearby: &Nearby) -> bool {
-    if !is_in_patch(pool.centre, kind, nearby)
-        || !nearby.path_clear_by(pool.centre, PATH_CLEARANCE + pool.radius)
-    {
+    if !is_in_patch(pool.centre, kind, nearby) {
         return false;
     }
     let mut clear = true;

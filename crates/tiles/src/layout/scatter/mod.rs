@@ -24,6 +24,7 @@ use crate::layout::warp::Warp;
 use crate::point::Point;
 use crate::steps::Clock;
 
+pub(crate) use pools::Candidate;
 pub(crate) use reeds::REED_HEIGHT;
 pub(crate) use trees::{Tree, TreeClass};
 
@@ -44,15 +45,24 @@ pub(crate) struct World<'a> {
 
 #[derive(Debug)]
 pub(crate) struct Scatter {
+    /// Every pool that may be made, kept for a layout of the same ground with other ways.
+    pub(crate) candidates: Vec<pools::Candidate>,
     pub(crate) pools: Vec<Pool>,
     pub(crate) trees: Vec<Tree>,
     /// Where the clumps of reeds are.
     pub(crate) reeds: Vec<Point>,
 }
 
-pub(crate) fn build(world: &World, clock: &mut Clock) -> Scatter {
+/// The pools, trees and reeds of `world`; the pools from `candidates` when they are given, found
+/// for this world's ground with other paths (`Scatter::candidates`), else found again.
+pub(crate) fn build(
+    world: &World,
+    candidates: Option<Vec<pools::Candidate>>,
+    clock: &mut Clock,
+) -> Scatter {
     let nearby = nearby::Nearby::new(world);
-    let pools = pools::build(world, &nearby);
+    let candidates = candidates.unwrap_or_else(|| pools::candidates(world, &nearby));
+    let pools = pools::build(&candidates, &nearby);
     clock.step("pools");
     let water = water::Water::new(world, &pools);
     let mut trees = trees::build(world, &nearby, &pools, &water);
@@ -62,6 +72,7 @@ pub(crate) fn build(world: &World, clock: &mut Clock) -> Scatter {
     let reeds = reeds::build(world, &nearby);
     clock.step("reeds");
     Scatter {
+        candidates,
         pools,
         trees,
         reeds,

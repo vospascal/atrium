@@ -92,20 +92,61 @@ pub struct Layout {
     raised_tiles: usize,
     lowered_tiles: usize,
     relief: OnceLock<Relief>,
+    /// What the scatter and a drawn way are laid with, and every pool that may be made whatever
+    /// the paths, kept for the next layout of the same ground with other ways (`Kept`).
+    warp: warp::Warp,
+    pool_candidates: Vec<scatter::Candidate>,
+    /// The map without its ways, and the seed: what the layout is of, but for the ways.
+    ground: TileMap,
+    seed: u64,
 }
 
 /// What is kept of a layout for the next layout of nearly the same map (`Layout::kept`). It
-/// holds the heights sampled every metre, 8 bytes a square metre of the map's box.
+/// holds the heights sampled every metre twice, 16 bytes a square metre of the map's box: as the
+/// samples a next layout takes again only where its surface differs, and whole, with the layout
+/// but for its paths and what keeps clear of them, for a next map that differs only in its ways.
 #[derive(Debug)]
 pub struct Kept {
     relief: Option<Earlier>,
+    ground: Option<Ground>,
 }
 
 impl Kept {
-    /// How many bytes are kept. For a program that says where its memory is.
+    /// How many bytes are kept of the heights, both times. For a program that says where its memory is.
     pub fn held_bytes(&self) -> u64 {
-        self.relief.as_ref().map_or(0, Earlier::held_bytes) as u64
+        let earlier = self.relief.as_ref().map_or(0, Earlier::held_bytes);
+        let whole = self
+            .ground
+            .as_ref()
+            .and_then(|ground| ground.relief.get())
+            .map_or(0, |relief| {
+                relief.samples.columns() * relief.samples.rows() * std::mem::size_of::<f64>()
+            });
+        (earlier + whole) as u64
     }
+}
+
+/// A layout without its paths, trees, reeds and pools: what a drawn way does not change, since a
+/// way is laid on the water and the ground and only the scatter keeps clear of it.
+#[derive(Debug)]
+struct Ground {
+    map: TileMap,
+    seed: u64,
+    hexes: Vec<(Hex, TileKind)>,
+    bounds: (Point, Point),
+    regions: Vec<Region>,
+    chains: Vec<Chain>,
+    ponds: Vec<Pool>,
+    lines: Vec<Line>,
+    generated: Option<Path>,
+    surface: Surface,
+    lakes: Lakes,
+    raised_tiles: usize,
+    lowered_tiles: usize,
+    warp: warp::Warp,
+    candidates: Vec<scatter::Candidate>,
+    /// The heights sampled every metre, when they were taken: the same for the same ground.
+    relief: OnceLock<Relief>,
 }
 
 impl Layout {
@@ -117,6 +158,106 @@ impl Layout {
 
     /// The layout of `map` for `seed`, as `new` makes it, and how long each of its steps took.
     pub fn timed(map: &TileMap, seed: u64) -> (Layout, StepTimes) {
+        Layout::timed_after(map, seed, None)
+    }
+
+    /// The layout of `map` for `seed`, as `timed` makes it, with what was `kept` of the layout
+    /// before: when the map differs from that one only in its ways, its water, ground and heights
+    /// are taken from it and only the paths and the scatter (the pools, trees and reeds, which keep
+    /// clear of the paths) are made again (Pascal 2026-12-13: a drawn path took 190 ms to the
+    /// screen, 88 of them the layout made whole again). The layout is the same either way.
+    pub fn timed_after(map: &TileMap, seed: u64, kept: Option<&mut Kept>) -> (Layout, StepTimes) {
+        let ground_map = map.with_ways(Vec::new());
+        let earlier = kept
+            .and_then(|kept| kept.ground.take())
+            .filter(|ground| ground.seed == seed && ground.map == ground_map);
+        match earlier {
+            Some(ground) => Layout::with_ways_on(map, ground),
+            None => Layout::made_whole(map, seed, ground_map),
+        }
+    }
+
+    /// The layout of `map` on `ground`, the layout of the same map without ways: its paths and
+    /// what keeps clear of them made again.
+    fn with_ways_on(map: &TileMap, ground: Ground) -> (Layout, StepTimes) {
+        let mut clock = Clock::new();
+        let Ground {
+            map: ground_map,
+            seed,
+            hexes,
+            bounds,
+            regions,
+            chains,
+            ponds,
+            lines,
+            generated,
+            surface,
+            lakes,
+            raised_tiles,
+            lowered_tiles,
+            warp,
+            candidates,
+            relief,
+        } = ground;
+        // the heights are the ground's: taken over whole, nothing sampled for this layout
+        #[cfg(test)]
+        let relief = {
+            let mut relief = relief;
+            if let Some(taken) = relief.get_mut() {
+                taken.cells_sampled.0 = 0;
+            }
+            relief
+        };
+        let paths: Vec<Path> = generated
+            .into_iter()
+            .chain(
+                map.ways()
+                    .iter()
+                    .map(|way| path::drawn(way, &lines, &chains)),
+            )
+            .collect();
+        clock.step("path");
+        let scattered = scatter::build(
+            &scatter::World {
+                regions: &regions,
+                chains: &chains,
+                lines: &lines,
+                ponds: &ponds,
+                paths: &paths,
+                warp: &warp,
+                surface: &surface,
+                seed,
+                bounds,
+            },
+            Some(candidates),
+            &mut clock,
+        );
+        let layout = Layout {
+            hexes,
+            bounds,
+            regions,
+            chains,
+            ponds,
+            pools: scattered.pools,
+            lines,
+            paths,
+            trees: scattered.trees,
+            reeds: scattered.reeds,
+            surface,
+            lakes,
+            raised_tiles,
+            lowered_tiles,
+            relief,
+            warp,
+            pool_candidates: scattered.candidates,
+            ground: ground_map,
+            seed,
+        };
+        (layout, clock.done())
+    }
+
+    /// The layout of `map` made from the start; `ground` is the map without its ways.
+    fn made_whole(map: &TileMap, seed: u64, ground: TileMap) -> (Layout, StepTimes) {
         let mut clock = Clock::new();
         let links = links::Links::new(map, seed);
         clock.step("links");
@@ -222,6 +363,7 @@ impl Layout {
                 seed,
                 bounds,
             },
+            None,
             &mut clock,
         );
         let layout = Layout {
@@ -246,6 +388,10 @@ impl Layout {
                 .filter(|(_, lift)| *lift == Lift::Lowered)
                 .count(),
             relief: OnceLock::new(),
+            warp,
+            pool_candidates: scattered.candidates,
+            ground,
+            seed,
         };
         (layout, clock.done())
     }
@@ -270,18 +416,58 @@ impl Layout {
         })
     }
 
-    /// What is kept of this layout for the next one of nearly the same map, after an edit:
-    /// hand it to `pieces_timed_after` of that layout, which then makes again only what the
-    /// edit reaches (today: the heights sampled every metre; the rest is made whole). Nothing is
-    /// kept of a layout whose pieces were never cut.
+    /// What is kept of this layout for the next one of nearly the same map, after an edit: hand
+    /// it to `timed_after` and then to `pieces_timed_after` of that layout, which then make again
+    /// only what the edit reaches: the heights sampled every metre where the surface changed (none
+    /// are kept of a layout whose pieces were never cut), and of a map that differs only in its
+    /// ways, nothing but the paths and the scatter, the heights taken over whole.
     pub fn kept(self) -> Kept {
         let Layout {
-            relief, surface, ..
+            hexes,
+            bounds,
+            regions,
+            chains,
+            ponds,
+            lines,
+            paths,
+            surface,
+            lakes,
+            raised_tiles,
+            lowered_tiles,
+            relief,
+            warp,
+            pool_candidates,
+            ground,
+            seed,
+            ..
         } = self;
+        let earlier = relief
+            .get()
+            .map(|relief| relief.kept(surface.prints().clone()));
+        let generated = ground
+            .has_generated_path()
+            .then(|| paths.into_iter().next())
+            .flatten();
         Kept {
-            relief: relief
-                .into_inner()
-                .map(|relief| relief.kept(surface.into_prints())),
+            relief: earlier,
+            ground: Some(Ground {
+                map: ground,
+                seed,
+                hexes,
+                bounds,
+                regions,
+                chains,
+                ponds,
+                lines,
+                generated,
+                surface,
+                lakes,
+                raised_tiles,
+                lowered_tiles,
+                warp,
+                candidates: pool_candidates,
+                relief,
+            }),
         }
     }
 

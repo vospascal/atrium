@@ -266,25 +266,31 @@ impl Relief {
     }
 
     /// The samples, kept for the relief of a later layout, with the `prints` of the surface they
-    /// were taken of.
-    pub(crate) fn kept(self, prints: Prints) -> Earlier {
+    /// were taken of. The relief itself stays, for a later layout of the same ground.
+    pub(crate) fn kept(&self, prints: Prints) -> Earlier {
         // The heights as they were sampled: nothing outside the map.
         let Samples {
             grid,
-            grown: mut heights,
+            grown: heights,
             inside,
-        } = self.samples;
-        for (place, height) in heights.iter_mut().enumerate() {
-            if !inside.holds(place) {
-                *height = f64::NAN;
-            }
-        }
+        } = &self.samples;
+        let heights = heights
+            .iter()
+            .enumerate()
+            .map(|(place, height)| {
+                if inside.holds(place) {
+                    *height
+                } else {
+                    f64::NAN
+                }
+            })
+            .collect();
         Earlier {
             prints,
             columns: grid.columns,
             rows: grid.rows,
             heights,
-            summaries: self.summaries,
+            summaries: self.summaries.clone(),
         }
     }
 }

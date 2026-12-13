@@ -563,4 +563,7 @@ bell curve 3 m wide, and so is the generated path (Pascal pointed at its kinks),
 dikes (`atrium_tiles::smoothed_line`). A track is drawn as its two ruts, 0.5 m wide
 and 1.6 m apart, with the field's ground between them, in the drawing and in the preview (`WayKind::ruts`); the 3D
 model's ribbon is still one 3 m band. Two drawn ways of a kind that meet end to end become one, smoothed through the
-joint. Next is step 6, what a drawn way costs from release to screen.
+joint. Step 6 is measured: a drawn way was on screen 184 to 202 ms after
+release (a tile's paint 321 to 431 ms); the layout of a map that differs only in its ways is now made from the last
+one's ground (88 ms to 10), and a way is on screen in 105 to 129 ms. Left: the pieces, 75 to 79 ms of the whole map,
+which only cutting the pieces a way reaches would take down. The drawn paths plan is done.

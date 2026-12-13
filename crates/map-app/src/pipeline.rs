@@ -111,7 +111,8 @@ pub struct Pipeline {
     /// The pieces of the newest map laid out.
     newest: Option<Newest>,
     /// What is kept of the newest layout for the next one: after an edit the generator makes
-    /// again only what the edit reaches (the heights, sampled every metre).
+    /// again only what the edit reaches (the heights, sampled every metre, and for a drawn way
+    /// all but the paths and the scatter).
     kept: Option<Kept>,
     /// The fingerprint of the piece each chunk handed over was drawn from.
     produced: Fingerprints,
@@ -158,7 +159,7 @@ impl Pipeline {
         laid_out: impl FnOnce(&Laid),
         mut deliver: impl FnMut(Piece, Drawn),
     ) -> Result<DrawTimes, String> {
-        let (layout, layout_steps) = Layout::timed(map, self.seed);
+        let (layout, layout_steps) = Layout::timed_after(map, self.seed, self.kept.as_mut());
         let (pieces, piece_steps) = layout.pieces_timed_after(self.kept.as_ref());
         self.kept = Some(layout.kept());
         let pieces = Arc::new(pieces);

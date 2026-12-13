@@ -366,11 +366,6 @@ impl Surface {
         &self.prints
     }
 
-    /// The prints alone, when the surface is done with.
-    pub(crate) fn into_prints(self) -> Prints {
-        self.prints
-    }
-
     /// The ground at `point`, or `None` outside the map.
     pub(crate) fn ground(&self, point: Point) -> Option<TileKind> {
         self.locator.ground(point)

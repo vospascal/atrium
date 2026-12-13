@@ -18,7 +18,7 @@ pub(crate) const POND_RADIUS: f64 = 9.0;
 /// The fewest points on the outline of a pool, so that a puddle still looks round.
 const FEWEST_POINTS: usize = 10;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Pool {
     /// The kind that made it: a pond, or the bog or damp ground it lies in.
     pub(crate) source: TileKind,

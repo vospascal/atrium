@@ -49,8 +49,13 @@ protractor. A click-to-click straight way is the second mode for a dike path or 
    click draws straight (not Shift as planned: Shift is the stroke's), an end within 3 m of another path's end, then its
    line, snaps. The preview is a half see-through ribbon, red where the map refuses it. The eraser's drag is one undo
    step; a click on the generated path erases it. MCP first: `choose` and `drag` drive it in the real window.
-6. **Measured**: what a drawn way costs from release to screen (the pieces it reaches, as a tile's paint is
-   measured), with the aim of the 33 ms a tile costs.
+6. **Measured** 2026-12-13 (`crates/map-app/README.md`, "Edit to screen for a drawn way"): 184 to 202 ms from release
+   to screen on the start map, against 321 to 431 ms for painting one tile the same way. Its chunk work is 17 ms
+   (one chunk) to 33 ms (three), within the aim of the 33 ms a tile's two chunks cost; the rest is the whole
+   layout again (88 ms, of which the water chains 42 and the pools 18) and the pieces (76 to 81 ms), which a way
+   does not change. Then the layout of a map that differs only in its ways was made from the last one's ground: 9 to 11 ms, a way on
+   screen in 105 to 129 ms. The pieces (75 to 79 ms, the whole map's) are what is left; cutting only those a way reaches
+   would bring it near 20 ms; not built.
 
 
 Built differently from the plan: trees and reeds keep off a way by its line and its width in the scatter (not only

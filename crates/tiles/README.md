@@ -2178,18 +2178,44 @@ and drawing the changed pieces 8 ms a piece: 0.06 s for the usual tile, 0.9 s fo
 work was therefore made faster first (the sheet and the hills, above: 1.6 s to 1.2 s). The carriers matter
 again when only what an edit reaches is laid out and cut: they are what makes that reach long.
 
+### After a drawn way only the paths and what keeps clear of them are laid out again (2026-12-13)
+
+A drawn way took 190 ms from release to screen, 88 ms of it the layout of the whole map made again, the water
+chains (42 ms), the pools (18) and the lakes (9) first, though a way changes none of them (Pascal: "make it faster").
+`Layout::kept` now also keeps the layout without its paths, trees, reeds and pools (`Ground`): the map without its
+ways, the seed, the regions, chains, ponds, lines, the generated path, the surface, the lakes, the warp, the heights
+sampled every metre whole, and every pool that may be made (`scatter::pools::Candidate`). `Layout::timed_after`
+takes it when the new map is that map with other ways and the same seed, and makes again only the drawn paths and
+the scatter; any other edit lays the map out whole, as before.
+
+- **The pools are found without the paths and chosen with them.** A pool keeps clear of the paths, so the pools
+  changed with a way, and finding them was 22 of the 30 ms left. Every check but the paths' is made once (the
+  candidates, in the order they were made); `pools::build` then keeps, in that order, those clear of the paths, and
+  of a trough's those clear of the pools of their kind kept before them, which is what the one pass did, to the bit.
+- **The shading is made again** though it is of the heights: it shades a cell in a pool as water, and the pools move
+  with the paths.
+- **The same, to the bit**: `a_layout_made_after_one_of_the_same_ground_with_other_ways_is_the_layout_made_whole`
+  holds the drawing, every piece's fingerprint and the summary against a layout made whole, for ways drawn, joined,
+  taken away, and the generated path erased.
+
+Measured in the window (`--timings`, four drags): the layout 9 to 11 ms (it was 87 to 90), a way on screen 105 to
+129 ms (it was 184 to 202). What is left is the pieces, 75 to 79 ms (the notes 15, the shading 17 to 20, the sheet
+5, the pieces written 22, their heights and fingerprints 14), made of the whole map for any edit; cutting only the
+pieces a way reaches is what would bring it near 20 ms. Kept costs the heights twice, whole and as samples.
+
 ### After an edit the heights are sampled only where the surface differs (2026-12-10)
 
 The heights sampled every metre were the largest step of an edit (350 ms of 1.2 s at 70x70), and nearly all
 of them come out the same. So a layout can be handed what was kept of the one before:
 
 ```rust
-let (pieces, times) = layout.pieces_timed_after(kept.as_ref()); // `None` the first time
-let kept = layout.kept();                                       // for the layout after the next edit
+let (layout, steps) = Layout::timed_after(&map, seed, kept.as_mut()); // `None` the first time
+let (pieces, times) = layout.pieces_timed_after(kept.as_ref());
+let kept = Some(layout.kept());                                         // for the layout after the next edit
 ```
 
 The pieces are the same with it and without, to the bit. What is kept is the samples (8 bytes a square metre
-of the map's box, about 30 MB at 70x70) and one number for every 64 m cell of the grid that says what the surface
+of the map's box, about 30 MB at 70x70; twice that since 2026-12-13, see below) and one number for every 64 m cell of the grid that says what the surface
 held near that cell (`layout/height/prints.rs`): the edges the ground is found from, the segments of the
 borders and of the lines with what they are, ponds, the ends of lines in open water, hills, sandbanks, all in
 the order the surface holds them. A cell is sampled again when its number or that of a cell within 192 m
