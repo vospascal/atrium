@@ -78,6 +78,16 @@ const BAR_SHARE: f64 = 0.7;
 /// at 50 m a bar's end read as cut off square.
 const PLAIN_FADE: f64 = 120.0;
 
+/// How far apart the main beach posts (hoofdstrandpalen) stand along a sandy shore, in metres: a
+/// kilometre, numbered along the coast (Rijkswaterstaat's maps of Texel and Ameland, from Pascal). Smaller
+/// posts stand every 250 m between them (Rijkswaterstaat, Kustlijnkaarten 2024); they are not placed:
+/// Pascal's model is a main post, and how the others look is not known here.
+const POST_SPACING: f64 = 1000.0;
+
+/// How far up the beach from the high-water line a post stands, in metres. By eye: on the dry beach, short
+/// of the dune's foot.
+const POST_INLAND: f64 = 12.0;
+
 /// A stretch of plain beach, with no bar, along a shore of sand.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Plain {
@@ -114,6 +124,8 @@ pub(super) struct Beach {
     pub(super) muis: Vec<Mui>,
     /// The stretches of plain beach, with no bar.
     pub(super) plains: Vec<Plain>,
+    /// Where the beach posts stand.
+    pub(super) posts: Vec<Point>,
     /// How far out from the high-water line the low-water line is on the sea's bed, in metres.
     low_water_out: f64,
     /// The box round the shores of sand, west and south then east and north.
@@ -142,6 +154,7 @@ impl Beach {
         let mut sandy = vec![false; chains.len()];
         let mut muis = Vec::new();
         let mut plains = Vec::new();
+        let mut posts = Vec::new();
         let mut sandy_box: Option<(Point, Point)> = None;
         for (owner, (line, closed, (first, second))) in chains.iter().enumerate() {
             if !is_sea(*first) && !is_sea(*second) {
@@ -162,6 +175,7 @@ impl Beach {
                 let (placed_muis, placed_plains) = placed(&segments, seed);
                 muis.extend(placed_muis);
                 plains.extend(placed_plains);
+                posts.extend(posted(&segments, *closed, is_sea(*first), seed));
                 for point in segments
                     .iter()
                     .flat_map(|segment| [segment.start, segment.end])
@@ -178,12 +192,14 @@ impl Beach {
         }
         let mouths = SegmentIndex::new(bounds, mouths);
         muis.retain(|mui: &Mui| mouths.nearest(mui.at, MOUTH_CLEAR.1, |_| true) >= MOUTH_CLEAR.1);
+        posts.retain(|post| mouths.nearest(*post, MOUTH_CLEAR.1, |_| true) >= MOUTH_CLEAR.1);
         Some(Beach {
             shores: SegmentIndex::new(bounds, shores),
             sandy,
             mouths,
             muis,
             plains,
+            posts,
             low_water_out: TIDE_RANGE_METRES / sea.slope,
             sandy_box,
         })
@@ -396,6 +412,51 @@ impl Beach {
 const TROUGH: f64 = 0.3041;
 const CREST: f64 = 1.0 - TROUGH;
 
+/// The beach posts along one shore of sand: from a place a hash of the seed and the shore's first point
+/// picks, one every `POST_SPACING` metres, `POST_INLAND` metres up the beach from the high-water line; round
+/// a closed shore (an island) as many as fit, evenly, so the last is not near the first.
+/// `sea_on_left`: whether the sea is on the left of the shore walked along its line.
+fn posted(segments: &[Segment], closed: bool, sea_on_left: bool, seed: u64) -> Vec<Point> {
+    let Some(first) = segments.first() else {
+        return Vec::new();
+    };
+    let mut random = Random::new(crate::random::cell_hash(
+        seed,
+        first.start.x.round() as i64,
+        first.start.y.round() as i64,
+        0x0070_6f73,
+    ));
+    let total: f64 = segments
+        .iter()
+        .map(|segment| segment.start.distance(segment.end))
+        .sum();
+    let spacing = if closed {
+        total / (total / POST_SPACING).round().max(1.0)
+    } else {
+        POST_SPACING
+    };
+    let mut next = spacing * random.unit();
+    let mut walked = 0.0;
+    let mut posts = Vec::new();
+    for segment in segments {
+        let along = segment.end - segment.start;
+        let length = along.length();
+        if length < 1e-9 {
+            continue;
+        }
+        // the way up the beach: to the right of the line where the sea is on its left
+        let side = if sea_on_left { 1.0 } else { -1.0 };
+        let landward = Point::new(along.y, -along.x) * (side / length);
+        while walked + length >= next {
+            let at = segment.start + along * ((next - walked) / length);
+            posts.push(at + landward * POST_INLAND);
+            next += spacing;
+        }
+        walked += length;
+    }
+    posts
+}
+
 /// The bar and its muis along one shore of sand. From a place a hash of the seed and the shore's first point
 /// picks, the shore is walked in stretches with a bar and stretches of plain beach (`BAR_STRETCH`,
 /// `PLAIN_STRETCH`); along a stretch with a bar is a place every `MUI_SPACING` metres, each gap its own,
@@ -496,6 +557,7 @@ mod tests {
             open: 1.0,
         }];
         beach.plains = Vec::new();
+        beach.posts = Vec::new();
         beach
     }
 
@@ -601,6 +663,41 @@ mod tests {
         // about a fifth as many filled as open; measured 0.20
         let share = filled as f64 / open as f64;
         assert!((0.12..=0.3).contains(&share), "{share}");
+    }
+
+    #[test]
+    fn the_posts_stand_every_kilometre_up_the_beach_from_the_high_water_line() {
+        // a straight beach along y = 0 walked east, the sea to the south: on its right
+        let line: Vec<Point> = (0..=80)
+            .map(|step| Point::new(step as f64 * 100.0, 0.0))
+            .collect();
+        let segments = crate::layout::index::segments_of(&line, false, 0);
+        let posts = posted(&segments, false, false, 3);
+        assert_eq!(posts.len(), 8, "{posts:?}");
+        for pair in posts.windows(2) {
+            assert!((pair[1].x - pair[0].x - POST_SPACING).abs() < 1e-6);
+        }
+        // up the beach is north, away from the sea
+        assert!(posts.iter().all(|post| (post.y - POST_INLAND).abs() < 1e-9));
+        // walked the other way, the sea on its left, still north
+        let back: Vec<Point> = line.iter().rev().copied().collect();
+        let segments = crate::layout::index::segments_of(&back, false, 0);
+        assert!(posted(&segments, false, true, 3)
+            .iter()
+            .all(|post| (post.y - POST_INLAND).abs() < 1e-9));
+        // round an island 2.2 km about, two posts 1.1 km apart along it
+        let ring: Vec<Point> = (0..220)
+            .map(|step| {
+                let angle = step as f64 / 220.0 * std::f64::consts::TAU;
+                let radius = 2200.0 / std::f64::consts::TAU;
+                Point::new(radius * angle.cos(), radius * angle.sin())
+            })
+            .collect();
+        let segments = crate::layout::index::segments_of(&ring, true, 0);
+        let posts = posted(&segments, true, false, 3);
+        assert_eq!(posts.len(), 2, "{posts:?}");
+        let radius = 2200.0 / std::f64::consts::TAU;
+        assert!(posts[0].distance(posts[1]) > 1.9 * radius, "{posts:?}");
     }
 
     #[test]

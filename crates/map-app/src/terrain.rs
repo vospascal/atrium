@@ -49,6 +49,8 @@ pub struct Terrain {
 struct Grid {
     heights: Arc<Ground>,
     trees: Arc<[StandingTree]>,
+    /// Where the beach posts stand whose foot is on the chunk.
+    posts: Arc<[(f64, f64)]>,
     /// The highest sample of the ground.
     highest: f64,
     /// The highest top of a crown over the paper, or 0 if there are no trees.
@@ -97,6 +99,7 @@ impl Terrain {
         let mut grid = Grid {
             heights: Arc::clone(&land.heights),
             trees: Arc::clone(&land.trees),
+            posts: Arc::clone(&land.posts),
             highest,
             tallest: highest,
             widest: land
@@ -165,6 +168,13 @@ impl Terrain {
             .get(&piece)
             .filter(|grid| !grid.trees.is_empty())
             .map(|grid| &grid.tree_sizes)
+    }
+
+    /// Where the beach posts stand on the held chunks, metres east and north.
+    pub fn posts(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.grids
+            .values()
+            .flat_map(|grid| grid.posts.iter().copied())
     }
 
     /// The trees whose feet are on a chunk, if it is held.

@@ -15,6 +15,8 @@ use crate::water_field::WaterField;
 pub struct Land {
     pub heights: Arc<Ground>,
     pub trees: Arc<[StandingTree]>,
+    /// Where the beach posts stand whose foot is on it, metres east and north (`posts.rs`).
+    pub posts: Arc<[(f64, f64)]>,
     /// What the shader of the living water reads of its water, if it has any.
     pub water: Option<Arc<WaterField>>,
     /// Where what grows on it (`plants.rs`), if anything does.
@@ -52,6 +54,7 @@ impl Land {
         Some(Land {
             heights: Arc::new(heights),
             trees: pieces.trees(piece).into(),
+            posts: pieces.posts(piece).into(),
             water: WaterField::of(pieces, piece).map(Arc::new),
             plants: plants.map(Arc::new),
         })

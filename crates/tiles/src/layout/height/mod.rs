@@ -487,6 +487,19 @@ impl Surface {
         Circulation::solve(self.beach.as_ref()?, samples)
     }
 
+    /// Where the beach posts stand along the sandy beaches (`beach.rs`), those on the ground of `samples`
+    /// above high water: a post that would stand in the water of a narrow beach is left out.
+    pub(crate) fn beach_posts(&self, samples: &relief::Samples) -> Vec<Point> {
+        self.beach.as_ref().map_or(Vec::new(), |beach| {
+            beach
+                .posts
+                .iter()
+                .copied()
+                .filter(|post| samples.height_at(*post).is_some_and(|height| height > 0.2))
+                .collect()
+        })
+    }
+
     /// The beach's open muis, where each meets the high-water line (`beach.rs`).
     #[cfg(test)]
     pub(crate) fn beach_muis(&self) -> Vec<Point> {

@@ -81,6 +81,8 @@ struct Entry {
     trees: Vec<StandingTree>,
     /// The clumps of reeds within `Pieces::REED_MARGIN` of the piece's square, in the layout's order.
     reeds: Vec<(f64, f64)>,
+    /// The beach posts whose foot is on the piece.
+    posts: Vec<(f64, f64)>,
     /// The stretches of every path that come within `Pieces::PATH_MARGIN` of the piece's square: those
     /// of the generated path first, then those of each drawn way, each from start to end.
     paths: Vec<Stretch>,
@@ -197,6 +199,15 @@ impl Pieces {
             .map_or(&[], |index| &self.entries[index].reeds)
     }
 
+    /// The beach posts (strandpalen) whose foot is on a piece, metres east and north, so every post of
+    /// the map is in one piece: a main post every kilometre along a sandy beach, up the beach from the
+    /// high-water line. The piece's drawing does not show them.
+    pub fn posts(&self, piece: Piece) -> &[(f64, f64)] {
+        self.entries
+            .binary_search_by_key(&piece, |entry| entry.piece)
+            .map_or(&[], |index| &self.entries[index].posts)
+    }
+
     /// The paths where they come within `PATH_MARGIN` of a piece's square: the stretches of the path the
     /// generator makes, then those of each way drawn on the map, each from one point of the line to the
     /// next (metres east and north) from the path's start to its end, with the width the drawing gives
@@ -219,6 +230,7 @@ impl Pieces {
                     + entry.grounds.held_bytes()
                     + std::mem::size_of_val(entry.trees.as_slice())
                     + std::mem::size_of_val(entry.reeds.as_slice())
+                    + std::mem::size_of_val(entry.posts.as_slice())
                     + std::mem::size_of_val(entry.paths.as_slice())
                     + entry.water.as_ref().map_or(0, Water::held_bytes)
             })
@@ -298,6 +310,13 @@ pub(super) fn cut(
             reeds.entry(piece).or_default().push((reed.x, reed.y));
         }
     }
+    let mut posts: BTreeMap<Piece, Vec<(f64, f64)>> = BTreeMap::new();
+    for post in layout.surface.beach_posts(samples) {
+        posts
+            .entry(Piece::at(post.x, post.y))
+            .or_default()
+            .push((post.x, post.y));
+    }
     let mut paths: BTreeMap<Piece, Vec<Stretch>> = BTreeMap::new();
     for walking in &layout.paths {
         for pair in walking.line.windows(2) {
@@ -322,7 +341,7 @@ pub(super) fn cut(
         }
     }
     let candidates = candidates(sheet, margin);
-    clock.step("trees, reeds and the paths per piece");
+    clock.step("trees, reeds, posts and the paths per piece");
     let reaching = Reaching::of(sheet, rings, &candidates, margin);
     let water_reaching = Reaching::of(water_sheet, rings, &candidates, margin);
     clock.step("what reaches each piece");
@@ -386,9 +405,13 @@ pub(super) fn cut(
                 });
                 let trees = standing.remove(piece).unwrap_or_default();
                 let reeds = reeds.remove(piece).unwrap_or_default();
+                let posts = posts.remove(piece).unwrap_or_default();
                 let paths = paths.remove(piece).unwrap_or_default();
                 let with_trees = trees.iter().fold(drawn, |hash, tree| tree.mixed_into(hash));
                 let with_trees = reeds.iter().fold(with_trees, |hash, (east, north)| {
+                    mix_point(hash, *east, *north)
+                });
+                let with_trees = posts.iter().fold(with_trees, |hash, (east, north)| {
                     mix_point(hash, *east, *north)
                 });
                 let with_trees = paths
@@ -405,6 +428,7 @@ pub(super) fn cut(
                     grounds,
                     trees,
                     reeds,
+                    posts,
                     paths,
                     water,
                     given,
@@ -1059,6 +1083,12 @@ mod tests {
             );
             let with_trees = pieces
                 .reeds(*piece)
+                .iter()
+                .fold(with_trees, |hash, (east, north)| {
+                    mix_point(hash, *east, *north)
+                });
+            let with_trees = pieces
+                .posts(*piece)
                 .iter()
                 .fold(with_trees, |hash, (east, north)| {
                     mix_point(hash, *east, *north)

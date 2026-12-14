@@ -52,6 +52,7 @@ mod pipeline;
 mod plan;
 mod plants;
 mod plants_shader;
+mod posts;
 mod rasterise;
 mod renderer;
 mod requests;

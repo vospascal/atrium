@@ -437,6 +437,19 @@ The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app
   as the pieces have trees (checked at run time and by a test). The chunked frame of `--seams` is drawn
   without trees too. The residual numbers are in "Measured".
 
+### Beach posts that stand (2026-12-14)
+
+A beach post (strandpaal) is a square post 2.2 m over the sand and 0.25 m wide, going 0.3 m into it. A real one
+is 4 to 5 m long and 20 to 25 cm square and stands 1 to 2.5 m out of the sand, which shifts round it (Pascal);
+the height within that is the proportion of his model (`docs/sketches/strandpaal.glb`, 1.90 to 0.22), painted as the
+model is: a red head, a thin black and a thin red band, a black band, and the weathered wood below
+(`posts.rs`). The model itself is not loaded: it is 14 MB of textures for what is, in the drawing's look, five
+flat bands. Its sides take the crowns' tones, a sixth whiter towards the drawing's light and 0.7 of it away, so
+it reads as standing. It is built each frame as solid triangles in the world, as the map's walls are (126
+vertices a post, a post a kilometre), from where the generator says it stands (`Pieces::posts`) and the drawn
+ground's height there. Known gaps: no shadow of its own, no number on its head, no outline; seen from a map's
+width it is under a pixel, as a real post is.
+
 ## Living water (2026-12-10)
 
 Water the shaders paint over the generator's drawing, a look for each kind. The drawing stays underneath

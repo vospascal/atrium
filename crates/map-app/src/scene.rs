@@ -283,6 +283,10 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             if !wall.is_empty() {
                 draws.push(Draw::Solid(wall));
             }
+            let posts = crate::posts::triangles(frame.terrain);
+            if !posts.is_empty() {
+                draws.push(Draw::Solid(posts));
+            }
             if !frame.surroundings.is_empty() {
                 draws.push(Draw::Solid(frame.surroundings.clone()));
             }
