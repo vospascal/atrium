@@ -439,16 +439,30 @@ The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app
 
 ### Beach posts that stand (2026-12-14)
 
-A beach post (strandpaal) is a square post 2.2 m over the sand and 0.25 m wide, going 0.3 m into it. A real one
-is 4 to 5 m long and 20 to 25 cm square and stands 1 to 2.5 m out of the sand, which shifts round it (Pascal);
-the height within that is the proportion of his model (`docs/sketches/strandpaal.glb`, 1.90 to 0.22), painted as the
-model is: a red head, a thin black and a thin red band, a black band, and the weathered wood below
-(`posts.rs`). The model itself is not loaded: it is 14 MB of textures for what is, in the drawing's look, five
-flat bands. Its sides take the crowns' tones, a sixth whiter towards the drawing's light and 0.7 of it away, so
-it reads as standing. It is built each frame as solid triangles in the world, as the map's walls are (126
-vertices a post, a post every 250 m), from where the generator says it stands (`Pieces::posts`) and the drawn
-ground's height there. Known gaps: no shadow of its own, no number on its head, no outline; seen from a map's
-width it is under a pixel, as a real post is.
+A beach post (strandpaal) is Pascal's model of one, 2.2 m over the sand and 0.25 m wide, going 0.15 m into it.
+A real one is 4 to 5 m long and 20 to 25 cm square and stands 1 to 2.5 m out of the sand, which shifts round it
+(Pascal); the height within that is near the model's own proportion (1.90 to 0.22), stretched a little to it
+(`posts.rs`).
+
+The model is a light copy of `docs/sketches/strandpaal.glb`, made in Blender by `scripts/optimize-model.py`
+(`art/map/models/strandpaal.glb`, 460 KB from 14 MB): decimated to 600 triangles from 210 000, its colour picture
+scaled to 512 pixels from 2048 and written as a PNG, its metal-roughness and normal pictures dropped. Side by side
+with the original in Blender the two look the same. The app reads it with its own small reader of binary glTF
+(`model.rs`: the first mesh's positions, normals, texture coordinates and colour picture; no crate for it) and
+holds it in the program (`include_bytes!`), so a build without the file does not build.
+
+It is drawn with its picture by its own pipeline, `modelled_main` in `shader.wgsl`: the picture's colour, lit as
+the map lights a thing that stands, the crowns' tones, a sixth whiter towards the drawing's light and 0.7 of it
+away, worked out per point from the model's normals on the CPU and carried in the vertex colour. Its triangles are
+built each frame in the world, as the map's walls are (1800 vertices a post, a post every 250 m), from where the
+generator says it stands (`Pieces::posts`) and the drawn ground's height there; the picture goes to the GPU once
+(the renderer's `held` lists it). The JPEG of the first light copy was 73 KB, but the app reads PNG only (its
+pictures all are) and no JPEG decoder was worth adding for one model.
+
+Known gaps: every post has the number 31 of the model, and all face the same way; no shadow of its own, no
+outline; seen from a map's width it is under a pixel, as a real post is. The posts are the first model from a
+file in the app: the next one (the Eierland lighthouse) is a second `MODEL` and picture, and with it a list of
+models instead of one.
 
 ## Living water (2026-12-10)
 

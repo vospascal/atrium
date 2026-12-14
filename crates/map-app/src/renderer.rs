@@ -196,6 +196,10 @@ enum Run {
     Overlay {
         vertices: Range<u32>,
     },
+    /// The beach posts, with their model's picture.
+    Modelled {
+        vertices: Range<u32>,
+    },
     Shadows {
         piece: Piece,
         vertices: u32,
@@ -240,6 +244,9 @@ pub struct Renderer {
     /// Opaque and see-through triangles in the world.
     solid_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
+    modelled_pipeline: wgpu::RenderPipeline,
+    /// The picture of the beach post's model (`posts.rs`).
+    post_picture: GpuImage,
     /// Crowns, the line round them (their inside, made larger) and trunks (`trees.wgsl`), replaced as
     /// a whole when the shader's text is.
     tree_pipelines: TreePipelines,
@@ -400,6 +407,78 @@ fn world_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &WORLD_ATTRIBUTES,
     }
+}
+
+/// A picture and its levels on the GPU, bound with the sampler for pictures.
+fn upload_picture(
+    gpu: &Gpu,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    levels: &[Image],
+) -> GpuImage {
+    let texture = upload_levels(gpu, levels, "picture");
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("picture"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    });
+    GpuImage {
+        bind_group,
+        _texture: texture,
+        bytes: levels.iter().map(|image| image.pixels.len() as u64).sum(),
+    }
+}
+
+/// A picture's levels as a texture on the GPU.
+fn upload_levels(gpu: &Gpu, levels: &[Image], label: &str) -> wgpu::Texture {
+    let base = &levels[0];
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: base.width,
+            height: base.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: PICTURE_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    for (level, image) in levels.iter().enumerate() {
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &image.pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(image.width * 4),
+                rows_per_image: Some(image.height),
+            },
+            wgpu::Extent3d {
+                width: image.width,
+                height: image.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    texture
 }
 
 /// The ground with the living water's shader: replaced as a whole when the shader's text is.
@@ -932,6 +1011,19 @@ impl Renderer {
             false,
             None,
         );
+        // a model painted with its own picture, lit as a solid thing is
+        let modelled_pipeline = pipeline(
+            "world modelled",
+            &ground_layout,
+            "vertex_world",
+            &[Some(world_vertices.clone())],
+            "modelled_main",
+            None,
+            wgpu::ColorWrites::COLOR,
+            Depth::Solid,
+            false,
+            None,
+        );
         let trees_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("trees shader"),
             source: wgpu::ShaderSource::Wgsl(
@@ -1039,6 +1131,12 @@ impl Renderer {
         });
         gpu.queue
             .write_buffer(&shared_indices, 0, bytemuck::cast_slice(&indices));
+        let post_picture = upload_picture(
+            &gpu,
+            &picture_layout,
+            &sampler,
+            &crate::posts::model().colour.clone().with_levels(usize::MAX),
+        );
         Renderer {
             screen_picture_pipeline,
             screen_flat_pipeline,
@@ -1050,6 +1148,8 @@ impl Renderer {
             ground_water_layout,
             solid_pipeline,
             overlay_pipeline,
+            modelled_pipeline,
+            post_picture,
             tree_pipelines,
             tree_pipeline_layout: world_flat_layout,
             crown_shapes,
@@ -1547,30 +1647,7 @@ impl Renderer {
     }
 
     fn upload_picture(&self, levels: &[Image]) -> GpuImage {
-        let texture = self.upload_levels(levels, "picture");
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = self
-            .gpu
-            .device
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("picture"),
-                layout: &self.picture_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            });
-        GpuImage {
-            bind_group,
-            _texture: texture,
-            bytes: levels.iter().map(|image| image.pixels.len() as u64).sum(),
-        }
+        upload_picture(&self.gpu, &self.picture_layout, &self.sampler, levels)
     }
 
     /// What the renderer holds of the GPU's memory, by holder, in bytes: what it made itself and
@@ -1590,6 +1667,7 @@ impl Renderer {
             ("their sharper pictures", pictures(&self.details)),
             ("the meshes", self.ground_bytes()),
             ("the trees", self.tree_bytes().0),
+            ("the beach post's picture", self.post_picture.bytes),
             (
                 "the plants' fields",
                 self.plants.values().map(|plants| plants.bytes).sum(),
@@ -1618,44 +1696,7 @@ impl Renderer {
 
     /// A texture of a picture and its smaller levels.
     fn upload_levels(&self, levels: &[Image], label: &str) -> wgpu::Texture {
-        let base = &levels[0];
-        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width: base.width,
-                height: base.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: levels.len() as u32,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: PICTURE_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        for (level, image) in levels.iter().enumerate() {
-            self.gpu.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: level as u32,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &image.pixels,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(image.width * 4),
-                    rows_per_image: Some(image.height),
-                },
-                wgpu::Extent3d {
-                    width: image.width,
-                    height: image.height,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-        texture
+        upload_levels(&self.gpu, levels, label)
     }
 
     /// Draws the list into `target`, which is `width` by `height` pixels.
@@ -2048,6 +2089,15 @@ impl Renderer {
                             }
                         }
                     }
+                    Run::Modelled { vertices } => {
+                        if let Some((buffer, _)) = &self.world_buffer {
+                            pass.set_pipeline(&self.modelled_pipeline);
+                            pass.set_bind_group(0, &self.post_picture.bind_group, &[]);
+                            pass.set_bind_group(1, &self.view_group, &[]);
+                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            pass.draw(vertices.clone(), 0..1);
+                        }
+                    }
                     Run::Solid { vertices } | Run::Overlay { vertices } => {
                         let pipeline = if matches!(run, Run::Solid { .. }) {
                             &self.solid_pipeline
@@ -2329,6 +2379,16 @@ impl Renderer {
                 Draw::Overlay(triangles) => {
                     world.extend(triangles.iter().map(world_vertex));
                     runs.push(Run::Overlay {
+                        vertices: first_world..world.len() as u32,
+                    });
+                }
+                Draw::Modelled(triangles) => {
+                    world.extend(triangles.iter().map(|vertex| WorldGpuVertex {
+                        position: vertex.position,
+                        uv: vertex.uv,
+                        colour: vertex.colour,
+                    }));
+                    runs.push(Run::Modelled {
                         vertices: first_world..world.len() as u32,
                     });
                 }

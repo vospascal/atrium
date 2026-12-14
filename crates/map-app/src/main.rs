@@ -34,6 +34,7 @@ mod layers;
 mod layers_svg;
 mod look;
 mod map_file;
+mod model;
 mod offscreen;
 mod page_frame;
 mod palette;

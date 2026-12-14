@@ -117,3 +117,11 @@ fn picture_main(fragment: Fragment) -> @location(0) vec4<f32> {
 fn flat_main(fragment: Fragment) -> @location(0) vec4<f32> {
     return fragment.colour;
 }
+
+// A model painted with its picture (the beach posts, `posts.rs`): the colour says how it is lit, in red
+// the share of the picture's colour it keeps and in green how much it is mixed with white.
+@fragment
+fn modelled_main(fragment: Fragment) -> @location(0) vec4<f32> {
+    let painted = textureSample(picture, picture_sampler, fragment.uv).rgb;
+    return vec4<f32>(mix(painted * fragment.colour.r, vec3<f32>(1.0), fragment.colour.g), 1.0);
+}

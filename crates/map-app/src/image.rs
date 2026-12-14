@@ -119,10 +119,15 @@ impl Image {
 
     /// Reads a PNG file of any colour type and depth the `png` crate expands to 8 bits.
     pub fn read_png(path: &std::path::Path) -> Result<Image, String> {
-        let wrong =
-            |why: &dyn std::fmt::Display| format!("{} does not read: {why}", path.display());
-        let file = std::fs::File::open(path).map_err(|why| wrong(&why))?;
-        let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+        let bytes = std::fs::read(path)
+            .map_err(|why| format!("{} does not read: {why}", path.display()))?;
+        Image::from_png(&bytes).map_err(|why| format!("{} does not read: {why}", path.display()))
+    }
+
+    /// Reads a PNG held in memory, of any colour type and depth the `png` crate expands to 8 bits.
+    pub fn from_png(bytes: &[u8]) -> Result<Image, String> {
+        let wrong = |why: &dyn std::fmt::Display| why.to_string();
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = decoder.read_info().map_err(|why| wrong(&why))?;
         let mut buffer = vec![

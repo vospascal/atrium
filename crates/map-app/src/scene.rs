@@ -13,6 +13,7 @@ use crate::chunks;
 use crate::debug_view::DebugView;
 use crate::geometry::{MetreRect, PixelRect};
 use crate::look::Look;
+use crate::model::ModelledVertex;
 use crate::passes::PassPlan;
 use crate::plants;
 use crate::rim::Side;
@@ -132,6 +133,8 @@ pub enum Draw {
     Solid(Vec<WorldVertex>),
     /// See-through triangles standing in the world, over what is solid.
     Overlay(Vec<WorldVertex>),
+    /// Opaque triangles of the beach posts' model, painted with its picture (`posts.rs`).
+    Modelled(Vec<ModelledVertex>),
     /// The shadows on the ground of the first so many of a chunk's trees, the widest
     /// first: see-through, over the ground.
     Shadows { piece: Piece, trees: u32 },
@@ -285,7 +288,7 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             }
             let posts = crate::posts::triangles(frame.terrain);
             if !posts.is_empty() {
-                draws.push(Draw::Solid(posts));
+                draws.push(Draw::Modelled(posts));
             }
             if !frame.surroundings.is_empty() {
                 draws.push(Draw::Solid(frame.surroundings.clone()));
@@ -777,7 +780,7 @@ mod tests {
                 Draw::Quad { slot, .. } | Draw::Ground { slot, .. } => Thing::Picture(*slot),
                 Draw::Mesh { .. } => Thing::Chunk,
                 Draw::Triangles(_) => Thing::Flat,
-                Draw::Solid(_) => Thing::Wall,
+                Draw::Solid(_) | Draw::Modelled(_) => Thing::Wall,
                 Draw::Overlay(_) => Thing::Overlay,
                 Draw::Shadows { .. } => Thing::Shadows,
                 Draw::Trees { .. } => Thing::Trees,

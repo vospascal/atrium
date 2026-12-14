@@ -355,10 +355,11 @@ Next, his asks, in this order unless he says otherwise:
    zwin (Pascal); the zwin below meant an inlet through the dunes. Still to do: the current
    with the wind and the tide, how many muis are open after calm or storm, muis beside groynes (strekdammen,
    where a beach has them: regular, often one by each; Pascal 2026-12-14, from nl.wikipedia "Muistroom"), a zwin.
-   Pascal 2026-12-14: the beach posts stand: one every 250 m, all as the main post (hoofdstrandpaal), drawn in
-   code with the bands of `docs/sketches/strandpaal.glb` (map-app README, "Beach posts that stand"). Still to do:
-   the smaller posts' own look if they differ, numbers, a shadow; the Eierland lighthouse
-   (`eierland-lighthouse.glb`, 30 MB, not optimized yet).
+   Pascal 2026-12-14: the beach posts stand: one every 250 m, all as the main post (hoofdstrandpaal), drawn from a
+   light copy of `docs/sketches/strandpaal.glb` made in Blender (`scripts/optimize-model.py`, 460 KB from 14 MB;
+   map-app README, "Beach posts that stand"). Still to do: the smaller posts' own look if they differ, their own
+   numbers (all show 31), which way they face, a shadow; the Eierland lighthouse
+   (`eierland-lighthouse.glb`, 30 MB, to be made light the same way).
 2. One clock for the sun and the tide, with a panel (slider, play, speed), command first: built
    2026-12-13, see the README, "The day's clock".
 3. The river stopped at a wall of sand at low tide (Pascal's screenshot of the start map's mouth): built
