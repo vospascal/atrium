@@ -446,7 +446,7 @@ model is: a red head, a thin black and a thin red band, a black band, and the we
 (`posts.rs`). The model itself is not loaded: it is 14 MB of textures for what is, in the drawing's look, five
 flat bands. Its sides take the crowns' tones, a sixth whiter towards the drawing's light and 0.7 of it away, so
 it reads as standing. It is built each frame as solid triangles in the world, as the map's walls are (126
-vertices a post, a post a kilometre), from where the generator says it stands (`Pieces::posts`) and the drawn
+vertices a post, a post every 250 m), from where the generator says it stands (`Pieces::posts`) and the drawn
 ground's height there. Known gaps: no shadow of its own, no number on its head, no outline; seen from a map's
 width it is under a pixel, as a real post is.
 

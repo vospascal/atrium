@@ -1878,12 +1878,15 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     from 15 to 35 and from 35 to 60 s ago, the shallowest bed at high water in each. The map app finds from it how much
     of the waves broke there at its tide and sea, and so how much foam the current carries past the bar.
   - *The beach posts* (`Pieces::posts`; Pascal: "can we add the strandpalen?", with Rijkswaterstaat's maps of the
-    numbered posts on Texel and Ameland). A main post (hoofdstrandpaal) every kilometre along a beach of sand, from a
-    place the seed and the shore's first point pick, 12 m up the beach from the high-water line (by eye: on the dry
+    numbered posts on Texel and Ameland). A post about every 250 m along a beach of sand, the spacing of
+    the posts between the main ones a kilometre apart (Rijkswaterstaat, Kustlijnkaarten 2024), all drawn as the main
+    one: a post a kilometre was one or two on a map of a few kilometres, and every 250 m is not wrong (Pascal). As
+    many as a shore's length is 250 m, rounded, evenly along it (a map's beach is cut into shores by a river's
+    mouth and the map's edge, and a post a kilometre from a place the seed picked left the 70 by 70 start map's
+    584 m shore with none), 12 m up the beach from the high-water line (by eye: on the dry
     beach, short of the dune's foot), none within 100 m of a river's mouth, none where the ground there is not 0.2 m
-    above high water (a narrow beach), and none round a small island. Round a closed shore as many as fit, evenly:
-    spaced from a start, the last stood 120 m from the first. The smaller posts every 250 m between them
-    (Rijkswaterstaat, Kustlijnkaarten 2024) are not placed, and the posts are not numbered. The `map` tool lists
+    above high water (a narrow beach), and none round a small island. Round a closed shore from a place the seed
+    picks: spaced from a start without rounding, the last stood 120 m from the first. The posts are not numbered. The `map` tool lists
     where each stands (`beach_posts`).
   - *Decisions that look wrong and are right.*
     - *No water runs faster than its fall from the set-up behind it* (Bernoulli, sqrt(2 g (eta behind - eta)), eta

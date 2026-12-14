@@ -200,7 +200,7 @@ impl Pieces {
     }
 
     /// The beach posts (strandpalen) whose foot is on a piece, metres east and north, so every post of
-    /// the map is in one piece: a main post every kilometre along a sandy beach, up the beach from the
+    /// the map is in one piece: a post every 250 m along a sandy beach, up the beach from the
     /// high-water line. The piece's drawing does not show them.
     pub fn posts(&self, piece: Piece) -> &[(f64, f64)] {
         self.entries
