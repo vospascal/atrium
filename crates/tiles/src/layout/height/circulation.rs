@@ -600,26 +600,37 @@ fn balance(
 mod tests {
     use crate::point::Point;
 
-    /// The start map's beach faces west: the sea is to the west of its muis.
-    fn start() -> &'static crate::layout::Layout {
-        &crate::fixtures::started_layouts()
-            .iter()
-            .find(|started| (started.columns, started.rows, started.seed) == (30, 26, 1))
-            .expect("the start map of 30 by 26 at seed 1")
-            .layout
+    /// A straight beach a kilometre long facing west, the sand east of the sea, and of the seeds that
+    /// lay it out the first with an open mui well away from the map's ends: where the muis are is the
+    /// seed's chance (`beach.rs`), so the test looks for one rather than pinning a map that has one.
+    fn beach_with_a_mui() -> (crate::layout::Layout, Point) {
+        let row: Vec<&str> = (0..14)
+            .map(|column| if column < 7 { "se" } else { "sa" })
+            .collect();
+        let map =
+            crate::TileMap::parse(&vec![row.join(" "); 40].join("\n")).expect("a map that reads");
+        (1..60)
+            .find_map(|seed| {
+                let layout = crate::layout::Layout::new(&map, seed);
+                let mui = layout
+                    .surface
+                    .beach_muis()
+                    .into_iter()
+                    .find(|mui| (-800.0..=-200.0).contains(&mui.y))?;
+                Some((layout, mui))
+            })
+            .expect("a seed with an open mui on the straight")
     }
 
     #[test]
     fn the_waves_drive_the_trough_to_the_mui_from_both_sides_and_out_through_it() {
-        let layout = start();
+        let (layout, mui) = beach_with_a_mui();
         let circulation = layout
             .surface
             .circulation(&layout.relief().samples)
-            .expect("the start map has a beach of sand");
-        // its first mui, at 110 m east; the trough lies 32 m out from the high-water line, the bar's
-        // crest 52 m, and the sea is to the west
-        let mui = layout.surface.beach_muis()[0];
-        assert!((mui.x - 110.0).abs() < 1.0, "{mui:?}");
+            .expect("the map has a beach of sand");
+        // the trough lies 32 m out from the high-water line, the bar's crest 52 m, and the sea is to the
+        // west
         let flow = |out: f64, along: f64| circulation.flow(Point::new(mui.x - out, mui.y + along));
         // in the trough the water runs to the mui: north from the south of it, south from the north
         let [_, north] = flow(32.0, -30.0);

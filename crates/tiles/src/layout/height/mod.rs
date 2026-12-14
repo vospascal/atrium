@@ -487,12 +487,17 @@ impl Surface {
         Circulation::solve(self.beach.as_ref()?, samples)
     }
 
-    /// The beach's muis, where each meets the high-water line (`beach.rs`).
+    /// The beach's open muis, where each meets the high-water line (`beach.rs`).
     #[cfg(test)]
     pub(crate) fn beach_muis(&self) -> Vec<Point> {
-        self.beach
-            .as_ref()
-            .map_or(Vec::new(), |beach| beach.muis.clone())
+        self.beach.as_ref().map_or(Vec::new(), |beach| {
+            beach
+                .muis
+                .iter()
+                .filter(|mui| mui.open == 1.0)
+                .map(|mui| mui.at)
+                .collect()
+        })
     }
 
     /// Whether a sandy beach's bar, trough or mui shapes the sea's bed at `point` (`beach.rs`).

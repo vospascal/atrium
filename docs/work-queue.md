@@ -349,8 +349,14 @@ Next, his asks, in this order unless he says otherwise:
    mouth has its channels and pools, and since 2026-12-13 a sandy beach its bar, trough and muis (tiles README, "A
    sandy beach has a bar, a trough and muis"; committed). Since then (not committed): the current is solved from
    the waves (tiles README, "The current is solved, not drawn"), the waves feel it and break on it, and it carries
-   the surf's foam (map-app README, "Waves feel the current"); Pascal approved the look. Still to do: the current with the
-   wind and the tide, a zwin.
+   the surf's foam (map-app README, "Waves feel the current"); Pascal approved the look. Then (not committed) not every place gets an
+   open mui: the bar comes in stretches with plain beach between, an open mui
+   about every 600 m, some filled, by the seed, and a small island no bar. Note: the trough along the beach is the
+   zwin (Pascal); the zwin below meant an inlet through the dunes. Still to do: the current
+   with the wind and the tide, how many muis are open after calm or storm, muis beside groynes (strekdammen,
+   where a beach has them: regular, often one by each; Pascal 2026-12-14, from nl.wikipedia "Muistroom"), a zwin.
+   Pascal 2026-12-14: a strandpaal (beach marker pole, one every 250 m) and the Eierland lighthouse can go on the beach; their
+   models are `docs/sketches/strandpaal.glb` (14 MB) and `eierland-lighthouse.glb` (30 MB), not optimized yet.
 2. One clock for the sun and the tide, with a panel (slider, play, speed), command first: built
    2026-12-13, see the README, "The day's clock".
 3. The river stopped at a wall of sand at low tide (Pascal's screenshot of the start map's mouth): built

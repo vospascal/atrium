@@ -250,16 +250,20 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // was made to slope from one cell to the next, kept in cells of a metre (it was
     // 0x6424_2d5f_03ad_4373): the depth tint and the contours round the creek's groove. And once more
     // when a sandy beach got its bar, its trough and its muis (`height/beach.rs`; it was
-    // 0x365a_b75d_8e97_2f15): the depth tint and the contours along the beach.
+    // 0x365a_b75d_8e97_2f15): the depth tint and the contours along the beach. And once more when
+    // a beach's bar came in stretches with plain beach between, and not every place along it got an
+    // open mui, some a filled one and some none (it was 0x7cf6_2dfb_bbbf_96bc): the depth tint and the
+    // contours along the bar.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0x7cf6_2dfb_bbbf_96bc);
+    assert_eq!(hash_of_texts(&pieces), 0x1684_5138_9e23_60d2);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;
     // 4_295_914 before the water carved its channels through the river's mouth, 4_318_280 before it
     // shaped the river's bed in rounds, 4_308_193 before a channel's floor sloped, 4_308_646 before
-    // the beach had its bar, whose contours and depth tint are the 59_984 more.)
-    assert_eq!(whole.len(), 4_368_630);
+    // the beach had its bar, whose contours and depth tint are the 59_984 more; 4_368_630 before its bar
+    // came in stretches and not every place along it had an open mui.)
+    assert_eq!(whole.len(), 4_362_983);
 }
 
 #[test]

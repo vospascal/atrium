@@ -1837,13 +1837,27 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     shore with its trough landward: one wave of `sin(2 pi x) sin(pi x)` from a fifth of the way to low water to just
     short of it, scaled so the crest stands 0.75 m above the trough's bottom, the slip-face bars' 0.5 to 0.75 m
     (Masselink, Kroon and Davidson-Arnott 2006: an intertidal bar is rarely more than a metre). The crest dries at low
-    water. Every 130 to 250 m along a shore of sand, each gap drawn from the seed and the shore's first point, a mui cuts
-    the bar: 20 m across, with sides of 8 m, its floor the depth of its water (0.15 m) below a level that is the sill's
+    water. The trough is what a Dutch beach calls a zwin: it runs along the shore, and a mui runs square to it, out to
+    sea (Pascal). A beach is not barred all along: the shore is walked in stretches with a bar, 300 to 1200 m, and
+    stretches of plain beach with none, 150 to 500 m, the bar fading over 120 m at their ends (`BAR_STRETCH`,
+    `PLAIN_STRETCH`, by eye; about 70 % of a long beach has a bar). Along a stretch with a bar, every 120 to 300 m,
+    each gap drawn from the seed, is a place a mui may be, and the seed says what is there (`MUI_CHANCES`, by eye: no
+    study gives a share): an open mui seven times in ten, a filled one in seven times in fifty (a shallow dip across
+    the bar, 0.2 of the channel, too high for the trough's water to run out at low tide), and none in the rest. So an
+    open mui comes about every 600 m of beach, irregularly, and every 250 to 300 m where there is a bar. Pascal: a mui
+    at every place, every 90 to 210 m along a bar all along, read as "too many muis", "there should be parts that are
+    just beach"; and from a summary he gave (no source named), 10 to 30 muis of 15 to 30 m on 10 km, every 200 to 500
+    m on average, with long stretches with none. The Argus studies found them closer, 243 m on average at Noordwijk
+    over 15 months, irregular, most open and some filling as the tide fell (Quartel 2009), and 131 m (Joosse 2021).
+    An open mui cuts the bar: 20 m across, with sides of 8 m, its floor the depth of its water (0.15 m) below a level that is the sill's
     (0.9 m below high water) as far as the crest and falls from there to low water (Dutch Argus studies: intertidal
-    rips 131 and 243 m apart on average, irregular). At low tide the trough keeps its water up to the sill
+    rips 131 and 243 m apart on average, irregular). At low tide the trough keeps its water up to the sill, or, where the bar fades out,
+    up to its crest, which sinks with it, so the pool ends of itself
     (`Water::fall_at_most`), a pool of up to about 0.25 m, and the mui a stream out through the bar; the channels the
     water carves over the sand (`drainage.rs`) run along the trough to the mui, as a runnel does. No bar within 100 m
-    of a river's mouth, which has its own flats, and none where the nearest shore is not sand.
+    of a river's mouth, which has its own flats, none where the nearest shore is not sand, and none round an island
+    whose shore is under 2 km (about 600 m across; by eye): a bar and its rips are a long beach's, and round a small
+    island the waves bend in and meet behind it (Pascal, with a picture of an islet ringed by a bar and a mui).
   - *The current is solved, not drawn* (`height/circulation.rs`, `Layout::sea_flow`; Pascal: the white water at a mui
     "should be part of the simulation", after a first round that laid a current along the trough by hand). The waves
     drive it: where they break they give up their momentum and push the water shoreward, hard over the bar and less
@@ -1884,7 +1898,8 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     in the heights' prints over all it reaches, as it is placed along a whole shore. The sea's profile tests leave the
     bar out by name (`Surface::on_a_beach_bar`); the drawing's fingerprint changed with this reason.
   - *Known gaps.* The bar's size and place are the same all along a beach, and its two faces alike (a real bar's
-    landward slip face is steeper). The muis are placed by spacing, not where the water would break through. The current
+    landward slip face is steeper). The muis are placed by chance, not where the water would break through, and how many are
+    open does not follow the waves of the days before (more after a storm, Quartel 2009). The current
     is solved for one sea and one tide (a layout knows no wind): it does not grow with the waves nor change with the
     tide, though rips run fastest near low water and with a bigger sea. Waves come in square to the shore (no
     longshore current from an oblique sea). The water's inertia and its sideways mixing are left out (the rip's neck

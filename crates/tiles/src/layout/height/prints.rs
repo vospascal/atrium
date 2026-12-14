@@ -185,12 +185,16 @@ impl Prints {
         // a beach's bar is read from the sea's shores and the mouths near it, and its muis are placed
         // along a whole shore, so each is noted over all it reaches
         if let Some(beach) = beach {
-            let (shores, mouths, muis, reach) = beach.parts();
+            let (shores, mouths, muis, plains, reach) = beach.parts();
             noted.index(BEACH_SHORE, shores, &chain_makes);
             noted.index(BEACH_MOUTH, mouths, &chain_makes);
             for mui in muis {
                 let around = Point::new(reach, reach);
-                noted.note(*mui - around, *mui + around, MUI, text(mui));
+                noted.note(mui.at - around, mui.at + around, MUI, text(mui));
+            }
+            for plain in plains {
+                let around = Point::new(reach + plain.half, reach + plain.half);
+                noted.note(plain.at - around, plain.at + around, MUI, text(plain));
             }
         }
         for row in 0..noted.rows {
