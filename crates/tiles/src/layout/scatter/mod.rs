@@ -8,6 +8,7 @@
 //! first and trees keep clear of them, and of every other water. Reeds follow the water.
 
 mod drifts;
+mod dune_grass;
 mod grid;
 mod heather;
 mod marram;
@@ -56,8 +57,8 @@ pub(crate) struct Scatter {
     pub(crate) trees: Vec<Tree>,
     /// Where the clumps of reeds are.
     pub(crate) reeds: Vec<Point>,
-    /// Where the heather grows on the heaths and the marram on the dunes: the heather's drifts, then the
-    /// marram's.
+    /// Where the heather grows on the heaths, the marram on the dunes and the grey dune grass behind them: the
+    /// heather's drifts, then the marram's, then the dune grass's.
     pub(crate) drifts: Vec<Drift>,
 }
 
@@ -83,6 +84,8 @@ pub(crate) fn build(
     clock.step("heather");
     drifts.extend(marram::build(world, &nearby));
     clock.step("marram");
+    drifts.extend(dune_grass::build(world, &nearby));
+    clock.step("dune grass");
     Scatter {
         candidates,
         pools,

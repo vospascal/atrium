@@ -1303,12 +1303,12 @@ impl Renderer {
                 uv: vertex.uv,
                 // the ground's colour is not drawn: its red says whether it is bare dry sand, its green how
                 // much of it is grown over with grass the drawing does not have, its blue how much of it is a
-                // landmark's concrete footing
+                // landmark's concrete footing, its alpha how far a crop's tramline is, as a share of what is told
                 colour: [
                     if vertex.bare_sand { 255 } else { 0 },
                     (vertex.grass * 255.0).round() as u8,
                     (vertex.footing * 255.0).round() as u8,
-                    255,
+                    (vertex.tramline * 255.0).round() as u8,
                 ],
             })
             .collect();

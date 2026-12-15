@@ -1,0 +1,12 @@
+shows:  The dunes seen wide on real tiles, from the sea inland: marram thickest on the foredune and rarer behind it, where grey dune grass covers the sand in patches; the lighthouse on its dune
+scene:  tiles
+map:
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+camera: view=250,-90,320 tilt=50 turn=270
+wind:   4,225
+times:  0

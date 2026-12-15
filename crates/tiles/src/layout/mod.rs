@@ -27,6 +27,7 @@ mod bars;
 mod chains;
 mod creeks;
 mod curve;
+mod fields;
 mod flow;
 mod ground;
 mod height;
@@ -53,6 +54,7 @@ use crate::point::Point;
 use crate::steps::{Clock, StepTimes};
 
 pub(crate) use chains::Chain;
+pub(crate) use fields::TOLD as TRAMLINE_TOLD;
 use height::Rises;
 pub use height::UPSTREAM_AGES;
 pub(crate) use height::{Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP};
@@ -95,6 +97,8 @@ pub struct Layout {
     raised_tiles: usize,
     lowered_tiles: usize,
     relief: OnceLock<Relief>,
+    /// The fields of the crop and their tramlines, found when first asked for: they end at the paths too.
+    fields: OnceLock<fields::Fields>,
     /// The current the waves drive along the beaches, solved on the relief when first asked for.
     currents: OnceLock<Option<height::Circulation>>,
     /// What the scatter and a drawn way are laid with, and every pool that may be made whatever
@@ -263,6 +267,7 @@ impl Layout {
             raised_tiles,
             lowered_tiles,
             relief,
+            fields: OnceLock::new(),
             currents: OnceLock::new(),
             warp,
             pool_candidates: scattered.candidates,
@@ -413,6 +418,7 @@ impl Layout {
                 .filter(|(_, lift)| *lift == Lift::Lowered)
                 .count(),
             relief: OnceLock::new(),
+            fields: OnceLock::new(),
             currents: OnceLock::new(),
             warp,
             pool_candidates: scattered.candidates,
@@ -426,6 +432,13 @@ impl Layout {
     /// The number of the ground this layout was laid out on (`ground_id`).
     pub(crate) fn ground_id(&self) -> u64 {
         self.ground_id
+    }
+
+    /// The fields of the crop, cut by its water and paths, and the tramlines in them (`fields.rs`), found
+    /// when first asked for.
+    pub(crate) fn fields(&self) -> &fields::Fields {
+        self.fields
+            .get_or_init(|| fields::Fields::new(&self.regions, &self.lines, &self.paths))
     }
 
     /// What sampling the height on a 1 m grid shows. It is taken when first

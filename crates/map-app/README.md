@@ -1811,7 +1811,7 @@ heath, a marsh and a bog can follow as rows.
   that are flowers. Pasture 10 cm and 1 %, a flower meadow 40 cm and 8 %, a hay field 60 cm and 3 %, damp
   grassland 45 cm and 3 %, a dike 20 cm and 4 %. The heights are the real ones (a grazed pasture is kept at
   a hand's width, hay stands knee to thigh high before it is cut); the shares of flowers are by eye. A kind
-  with no row grows nothing here, and a crop and the bulbs are the drawing's own rows.
+  with no row grows nothing here, and the bulbs are the drawing's own rows.
 - **The generator says the kind of ground at every metre** (`atrium_tiles::Grounds`, `Pieces::grounds`,
   from `Surface::ground`), on the samples of the heights, and it is in a piece's fingerprint: a hex painted
   from pasture to meadow redraws its chunks' fields. Nothing grows where the generator has water.
@@ -1924,8 +1924,43 @@ heath, a marsh and a bog can follow as rows.
   - **Numbers:** all by eye (`TUFT_*`, `BLADE_*`, `MARRAM_*`, `SPIKE*` in `plants.wgsl`). Plants 1.2 ms of
     a 2.1 ms frame on the scenario.
   - **Scenario:** `marram-on-a-dune-close-tiles`.
-  - **Gaps:** the same density on every dune; the sketch has it thickest on the foredune, turning to grass
-    behind.
+  - **Behind the foredune** the generator's marram drifts grow rarer and its drifts of grey dune grass take over
+    (tiles README, "Marram is thickest on the foredune"): in the same row, short grey-green grass 0.25 m
+    (`plants::GREY_DUNE_HEIGHT`) where they are, with bare patches; the shader tells it from marram by the row's
+    height (`GREY_DUNE_BELOW`). It holds the sand from rippling as marram does. Seen far, only the drawing's grey
+    patch shows: grass that short is under the size a tuft is drawn at, as a pasture's is.
+  - **Scenarios:** also `dunes-from-the-sea-inland-wide-tiles`, the whole strip from the sea inland. Plants 1.4 ms
+    of a 3.0 ms frame there.
+- **A crop grows ripe wheat, with a margin of wild flowers and the farmer's tramlines** (`Form::Wheat`,
+  2026-12-15, Pascal: "wheat in rows, with poppies at the edges", then his photographs of ripe wheat, of veldzomen
+  and of a field seen from above, a drawing of how its tracks lie, and Fendt's pages on guidance lines).
+  - **Wheat:** close straw stems 0.85 m, each a leafy lower part, a bare stem and an ear between pale and deep gold,
+    stiff in the wind as reed is, the top lit level with no mounds. Ripe by choice: on 1 June it is still green,
+    but Pascal's photographs and the sketch are gold.
+  - **The margin (veldzoom):** the 3 m of the field along its edge (`plants::MARGIN_WIDTH`, `near_the_edge`) are not
+    wheat but hay-high grass with far more flowers (`MARGIN_FLOWERS`), in the colours of his photographs: poppy,
+    chamomile and yarrow white, cornflower, corn marigold, phacelia (`margin_colour`). Along water the margin
+    reaches 5 m from it (`WATER_MARGIN_WIDTH`), and its first 2 m, and 2 m round the bank's reed, are plain grass
+    (`BANK_GRASS_WIDTH`), so no poppy stands in the reed. Pascal: "the water itself should have bigger margin",
+    "veldzoom is not directly on the reeds", "no keep reed".
+  - **Tramlines:** the sprayer's two wheel tracks, 1.9 m apart, each 0.45 m wide (`plants::TRAMLINE_TRACKS`,
+    `TRACK_WIDTH`), grow nothing, the stems beside them are shaded, and the ground's shader paints them bare soil in
+    the footpath's earth colour (`plants::SOIL_COLOUR`, carried in the ground mesh's vertex alpha; Pascal: "bare
+    soil", then of a darker brown "bit too dark, probably more like the foot tracks").
+    *The distance is signed, which looks needless and is not:* a distance that only rises from the tramline's
+    middle is a crease there, and the mesh's triangles and the plant field's texels, a metre apart, round it off,
+    which broke one track of each pair into dashes. Where the nearer line changes, the signed distance jumps from
+    far one way to far the other; the ground's shader draws no track where it changes faster than 3 m a metre,
+    the plants' where its four samples spread more than 3 m. Where they run is the
+    generator's (tiles README, "A crop's fields and their tramlines"): round each field's headland and back and
+    forth across it in U-turns, in from the farm track that reaches the field (none without one), given as the
+    wheat row's share of flowers, the metres to a tramline's middle. Where the way in crosses the margin the soil
+    is painted but the margin's plants still stand on it.
+    The drawing's own crop stripes keep their one angle (Pascal: "drawing stripes is fine as is").
+  - **Numbers:** by eye but for the boom and the wheels (`WHEAT_*`, `EAR_*`, `TRAMLINE_*`, `TRACK_*` in
+    `plants.wgsl`). Plants 3.2 ms of a 3.8 ms frame on `wheat-fields-wide-tiles`, the screen all wheat.
+  - **Scenarios:** `wheat-by-a-ditch-close-tiles` (with the sketch), `wheat-fields-wide-tiles`, each with a farm
+    track drawn along the ditch.
 - **Reed grows along the water where the generator puts its clumps of reeds** (`Pieces::reeds`, 2026-12-13):
   every sample within `plants::REED_CLUMP_RADIUS`, 1.2 m by eye, of a clump grows the marsh's reed over what
   its ground grows (`plants::round_the_reeds`, pure). So a ditch, a canal and a pond have reed in clumps

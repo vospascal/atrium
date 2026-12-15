@@ -45,7 +45,7 @@ pub struct Growth {
 }
 
 /// What grows on `kind`, or `None` for a ground with no small plants here (yet: a bog has its
-/// own to come; a crop and the bulbs are the drawing's rows).
+/// own to come; the bulbs are the drawing's rows).
 ///
 /// The heights are the usual ones of Dutch grassland, not measured for this map: a grazed
 /// pasture is kept at about a hand's width, a hay field stands knee to thigh high before it is
@@ -84,9 +84,13 @@ pub fn growth(kind: TileKind) -> Option<Growth> {
     })
 }
 
+/// How tall the grey dune's grass stands behind the foredune, in metres: buntgras and sand sedge, 10 to 30 cm
+/// (Heukels' Flora). The shader tells it from marram, 0.8 m, by its height (`GREY_DUNE_BELOW`).
+pub const GREY_DUNE_HEIGHT: f64 = 0.25;
+
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64, Form); 8] = [
+const ROWS: [(TileKind, f64, f64, Form); 9] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Grass),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
@@ -95,6 +99,7 @@ const ROWS: [(TileKind, f64, f64, Form); 8] = [
     (TileKind::Marsh, 1.5, 0.12, Form::Reed),
     (TileKind::Heath, 0.4, 0.0, Form::Heather),
     (TileKind::Sand, 0.8, 0.0, Form::Marram),
+    (TileKind::Crop, 0.85, 0.0, Form::Wheat),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -114,13 +119,62 @@ pub enum Form {
     Heather = 3,
     /// Marram: tussocks of long, rolled, grey-green blades arching out from one foot, in the generator's
     /// drifts on the dunes (the field's share of flowers is how far in one a sample is); bare sand between.
+    /// Behind the foredune the same row is short grey dune grass where the generator's drifts of it are
+    /// (`GREY_DUNE_HEIGHT`; the shader tells the two apart by the height).
     Marram = 4,
+    /// Wheat, ripe (drawn so by choice, as Pascal's sketch and photographs have it; on 1 June it would still
+    /// be green): straw stems standing close, each with its ear, with the paired wheel tracks of the
+    /// tramlines where the generator lays them in each field (`Grounds::tramline`, given as the share of
+    /// flowers). It stops at the field's margin, a strip of grass and wild flowers
+    /// (`near_the_edge`).
+    Wheat = 5,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
 /// the colour the drawing has it, whatever mark of the drawing a tuft stands on.
 pub fn colours() -> impl Iterator<Item = [u8; 3]> {
     ROWS.iter().map(|(kind, ..)| kind.colour())
+}
+
+/// How wide the margin of a crop field is, in samples (metres): a strip of grass and wild flowers along its edge
+/// (the veldzoom, akkerrand), where the crop does not reach to the ditch, the path or the next ground (Pascal
+/// 2026-12-15: "they have not these crops to the edge", "so small strip and not to the waters edge"). The share of
+/// its tufts that are a flower, far more than a meadow's, which tells the shader to give them the margin's
+/// flowers (`MARGIN_FLOWERS` in `plants.wgsl`'s constants): poppy, chamomile and yarrow, cornflower, corn
+/// marigold, phacelia; it grows as tall as hay, 60 to 90 cm in Pascal's photographs. By eye.
+pub const MARGIN_WIDTH: usize = 3;
+pub const MARGIN_FLOWERS: f64 = 0.3;
+/// Along water the margin is not on the bank: first plain grass this many samples (metres) from the water and
+/// from the bank's reed, the ditch's mown bank, then the margin out to that many from the water (Pascal 2026-12-15: "the water it self should
+/// have bigger margin like 3 meters or so", "so veldzoom is not directly on the reeds").
+pub const BANK_GRASS_WIDTH: usize = 2;
+pub const WATER_MARGIN_WIDTH: usize = 5;
+/// A tramline is the sprayer's two wheel tracks, this many metres apart, each this wide (1.8 to 2 m between the
+/// wheels is the usual; the width by eye). Nothing grows in a track: it is bare soil, in the colour the drawing
+/// has a footpath's dry earth in (the tiles' `PATH_FILL`, `#d9c9a0`; Pascal 2026-12-15: "bare soil", then of a
+/// darker brown "bit too dark, probably more like the foot tracks").
+pub const TRAMLINE_TRACKS: f64 = 1.9;
+pub const TRACK_WIDTH: f64 = 0.45;
+pub const SOIL_COLOUR: [u8; 3] = [0xd9, 0xc9, 0xa0];
+
+/// Which samples of a piece's field are within `reach` samples of one that `inside` says is not the same field
+/// (another ground, water, a path), looked for within the piece: row by row from the north side, as a field's.
+pub fn near_the_edge(inside: impl Fn(usize, usize) -> bool, reach: usize) -> Vec<bool> {
+    let across = PlantField::ACROSS;
+    let mut near = vec![false; across * across];
+    for row in 0..across {
+        for column in 0..across {
+            if !inside(column, row) {
+                continue;
+            }
+            let rows = row.saturating_sub(reach)..(row + reach + 1).min(across);
+            near[row * across + column] = rows.clone().any(|other_row| {
+                (column.saturating_sub(reach)..(column + reach + 1).min(across))
+                    .any(|other_column| !inside(other_column, other_row))
+            });
+        }
+    }
+    near
 }
 
 /// How far round each of the generator's clumps of reeds along the water (`Pieces::reeds`) reed
@@ -488,7 +542,20 @@ mod tests {
     }
 
     #[test]
-    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_and_nothing_else_yet(
+    fn the_margin_is_the_three_metres_of_the_field_along_its_edge_and_not_past_it_nor_off_the_field(
+    ) {
+        // the field is the samples west of column 10
+        let near = near_the_edge(|column, _| column < 10, MARGIN_WIDTH);
+        let at = |column: usize| near[20 * PlantField::ACROSS + column];
+        assert!(at(9) && at(8) && at(7));
+        assert!(!at(6) && !at(3));
+        assert!(!at(10) && !at(12));
+        // the piece's own side is not an edge: what is past it is not known here
+        assert!(!at(0));
+    }
+
+    #[test]
+    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_and_nothing_else_yet(
     ) {
         let grown: Vec<TileKind> = TileKind::ALL
             .into_iter()
@@ -501,6 +568,7 @@ mod tests {
                 TileKind::Meadow,
                 TileKind::Hay,
                 TileKind::Damp,
+                TileKind::Crop,
                 TileKind::Heath,
                 TileKind::Sand,
                 TileKind::Marsh,
@@ -527,6 +595,10 @@ mod tests {
         let marram = growth(TileKind::Sand).unwrap();
         assert!((0.6..=1.0).contains(&marram.height));
         assert_eq!(forms().nth(marram.row), Some(Form::Marram));
+        // wheat stands 70 to 100 cm
+        let wheat = growth(TileKind::Crop).unwrap();
+        assert!((0.7..=1.0).contains(&wheat.height));
+        assert_eq!(forms().nth(wheat.row), Some(Form::Wheat));
         // a pasture is grazed short and a hay field stands tall
         assert!(growth(TileKind::Pasture).unwrap().height < growth(TileKind::Hay).unwrap().height);
         // a row's colour is its kind's in the drawing

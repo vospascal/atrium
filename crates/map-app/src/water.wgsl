@@ -78,6 +78,9 @@ struct GroundFragment {
     @location(3) grass: f32,
     // how much of it is a landmark's concrete footing (`Ground::footing`)
     @location(4) footing: f32,
+    // how far a crop's nearest tramline is, signed, from -`TRAMLINE_TOLD` at 0 to `TRAMLINE_TOLD` at 1
+    // (`Ground::tramline`)
+    @location(5) tramline: f32,
 }
 
 // The colour the drawing has a meadow in (`TileKind::Meadow`'s), which ground grown over with grass the
@@ -87,11 +90,30 @@ const GRASS_GROUND: vec3<f32> = vec3<f32>(MEADOW_RED / 255.0, MEADOW_GREEN / 255
 const GRASS_GROUND_MOST: f32 = 0.8;
 // The concrete footing round a lighthouse's foot (`landmarks::FOOTING_COLOUR`).
 const FOOTING: vec3<f32> = vec3<f32>(FOOTING_RED / 255.0, FOOTING_GREEN / 255.0, FOOTING_BLUE / 255.0);
+// The bare soil of a tramline's wheel tracks (`plants::SOIL_COLOUR`).
+const SOIL: vec3<f32> = vec3<f32>(SOIL_RED / 255.0, SOIL_GREEN / 255.0, SOIL_BLUE / 255.0);
 
-// The drawn ground with what the drawing does not have on it: grass, a footing.
-fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment) -> vec3<f32> {
+// The drawn ground with what the drawing does not have on it: grass, a footing, the wheel tracks of a crop's
+// tramlines, their edge softened over a pixel (`footprint`, metres) and fading to their mean where a track is
+// narrower than one. `steepness` is how fast the distance to a tramline changes per metre of ground: about 1,
+// but many times that across a triangle of the mesh whose corners lie on two sides of the turn between two
+// lines, from far one way to far the other, where the distance is not a distance and no track is drawn.
+fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, steepness: f32) -> vec3<f32> {
     let grown = mix(colour, GRASS_GROUND, fragment.grass * GRASS_GROUND_MOST);
-    return mix(grown, FOOTING, fragment.footing);
+    let distance = (2.0 * fragment.tramline - 1.0) * TRAMLINE_TOLD;
+    let off_the_track = abs(abs(distance) - 0.5 * TRAMLINE_TRACKS) - 0.5 * TRACK_WIDTH;
+    let in_the_track = clamp(0.5 - off_the_track / max(footprint, 0.001), 0.0, 1.0)
+        * min(1.0, TRACK_WIDTH / max(footprint, 0.001))
+        * select(0.0, 1.0, steepness < 3.0);
+    let tracked = mix(grown, SOIL, in_the_track);
+    return mix(tracked, FOOTING, fragment.footing);
+}
+
+// How many metres the distance to a crop's tramline changes per metre of ground here (`grown_and_built`): taken
+// where every pixel of a quad takes the same way, as all derivatives must be.
+fn tramline_steepness(fragment: GroundFragment, footprint: f32) -> f32 {
+    let change = max(abs(dpdx(fragment.tramline)), abs(dpdy(fragment.tramline))) * 2.0 * TRAMLINE_TOLD;
+    return change / max(footprint, 0.0001);
 }
 
 // The chunk's mesh with its world position carried to the fragment.
@@ -104,6 +126,7 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.bare_sand = vertex.colour.r;
     fragment.grass = vertex.colour.g;
     fragment.footing = vertex.colour.b;
+    fragment.tramline = vertex.colour.a;
     return fragment;
 }
 
@@ -1014,11 +1037,12 @@ fn dry_sand(colour: vec3<f32>, point: vec2<f32>, bare_sand: f32, footprint: f32)
 fn ground_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     let texel = textureSample(picture, picture_sampler, fragment.uv);
     let footprint = max(length(dpdx(fragment.world)), length(dpdy(fragment.world)));
+    let steepness = tramline_steepness(fragment, footprint);
     if (texel.a <= 0.0) {
         discard;
     }
     var colour = dry_sand(texel.rgb / texel.a, fragment.world, fragment.bare_sand, footprint);
-    colour = grown_and_built(colour, fragment);
+    colour = grown_and_built(colour, fragment, footprint, steepness);
     return vec4<f32>(colour, texel.a);
 }
 
@@ -1030,6 +1054,7 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     // how many metres a pixel is across, the larger way: the screen's derivatives are taken here, where
     // every pixel of a quad takes the same way
     let footprint = max(length(dpdx(fragment.world)), length(dpdy(fragment.world)));
+    let steepness = tramline_steepness(fragment, footprint);
     if (texel.a <= 0.0) {
         discard;
     }
@@ -1039,7 +1064,7 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
         return vec4<f32>(debug_colour(view_index, colour, fragment.uv, fragment.world, cover, footprint), texel.a);
     }
     colour = dry_sand(colour, fragment.world, fragment.bare_sand, footprint);
-    colour = grown_and_built(colour, fragment);
+    colour = grown_and_built(colour, fragment, footprint, steepness);
     // with the tide out the bed it uncovered reaches as far as the field's water, which is smooth at a
     // metre, and not only as far as the drawing's cover, whose outer 2 m texels drew the old waterline as a
     // stair

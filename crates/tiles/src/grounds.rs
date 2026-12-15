@@ -4,7 +4,9 @@
 //!
 //! It is the layout's own answer (`Surface::ground`), the one the heights and
 //! the fills of the drawing are made from, so a plant a consumer puts on a
-//! pasture stands on what the drawing shows as pasture.
+//! pasture stands on what the drawing shows as pasture. With it, on a crop,
+//! how far each sample is from the nearest tramline of its field
+//! (`layout/fields.rs`), so a consumer leaves the wheel tracks bare.
 
 use crate::heights::Heights;
 use crate::kinds::TileKind;
@@ -21,11 +23,35 @@ use crate::point::Point;
 pub struct Grounds {
     /// Row by row from the north side; `None` outside the map.
     kinds: Vec<Option<TileKind>>,
+    /// How far each sample is from the middle of the nearest tramline, signed, in steps of `TRAMLINE_STEP`
+    /// metres from `-TRAMLINE_TOLD` (0 to 250), `NO_FIELD` for a sample in no field; empty for a piece with
+    /// no crop.
+    tramlines: Vec<u8>,
 }
+
+/// The step a sample's distance to a tramline is held in, in metres: from `-TRAMLINE_TOLD` to `TRAMLINE_TOLD`
+/// in 250 steps.
+const TRAMLINE_STEP: f64 = 2.0 * Grounds::TRAMLINE_TOLD / 250.0;
+const NO_FIELD: u8 = u8::MAX;
 
 impl Grounds {
     /// How many samples there are along a side: both ends are counted.
     pub const ACROSS: usize = Heights::ACROSS;
+    /// How far from a tramline's middle a distance is told, in metres: past it, only that it is far.
+    pub const TRAMLINE_TOLD: f64 = crate::layout::TRAMLINE_TOLD;
+
+    /// How far the sample `column` from the west side and `row` from the north side is from the middle of
+    /// the nearest tramline of its field, in metres, signed (below 0 on one side of it) and up to
+    /// `TRAMLINE_TOLD` either way; `None` where it is in no field of a crop (a corner too small for
+    /// tramlines is in none). Signed so that it runs straight through the middle, and a consumer can
+    /// interpolate it between samples without rounding off the wheel tracks.
+    pub fn tramline(&self, column: usize, row: usize) -> Option<f64> {
+        if column >= Grounds::ACROSS || row >= Grounds::ACROSS {
+            return None;
+        }
+        let step = *self.tramlines.get(row * Grounds::ACROSS + column)?;
+        (step != NO_FIELD).then(|| f64::from(step) * TRAMLINE_STEP - Grounds::TRAMLINE_TOLD)
+    }
 
     /// The ground at the sample `column` from the west side and `row` from the
     /// north side, or `None` outside the map and beyond the last column or row.
@@ -49,19 +75,46 @@ impl Grounds {
                 kinds.push(layout.surface.ground(point));
             }
         }
-        Grounds { kinds }
+        let tramlines = if kinds.contains(&Some(TileKind::Crop)) {
+            let fields = layout.fields();
+            kinds
+                .iter()
+                .enumerate()
+                .map(|(sample, kind)| {
+                    let (column, row) = (sample % Grounds::ACROSS, sample / Grounds::ACROSS);
+                    let point = Point::new(
+                        east + column as f64 * Heights::STEP,
+                        north - row as f64 * Heights::STEP,
+                    );
+                    (*kind == Some(TileKind::Crop))
+                        .then(|| fields.tramline(point))
+                        .flatten()
+                        .map_or(NO_FIELD, |distance| {
+                            ((distance + Grounds::TRAMLINE_TOLD) / TRAMLINE_STEP)
+                                .round()
+                                .clamp(0.0, 250.0) as u8
+                        })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Grounds { kinds, tramlines }
     }
 
     /// How many bytes the samples hold.
     pub(crate) fn held_bytes(&self) -> usize {
-        std::mem::size_of_val(self.kinds.as_slice())
+        std::mem::size_of_val(self.kinds.as_slice()) + self.tramlines.len()
     }
 
     /// `hash` with these grounds mixed in, for a piece's fingerprint.
     pub(crate) fn mixed_into(&self, hash: u64) -> u64 {
-        self.kinds.iter().fold(hash, |hash, kind| {
+        let hash = self.kinds.iter().fold(hash, |hash, kind| {
             let number = kind.map_or(0, |kind| kind as u64 + 1);
             (hash ^ number).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        self.tramlines.iter().fold(hash, |hash, step| {
+            (hash ^ u64::from(*step)).wrapping_mul(0x0000_0100_0000_01b3)
         })
     }
 }

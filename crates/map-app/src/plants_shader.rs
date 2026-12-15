@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use atrium_tiles::Piece;
+use atrium_tiles::{Grounds, Piece};
 
 use crate::chunks::INNER_UV;
 use crate::plants;
@@ -20,6 +20,13 @@ pub fn constants() -> String {
         // where the chunk's picture has the chunk
         ("PICTURE_MIN", f64::from(INNER_UV[0])),
         ("PICTURE_SPAN", f64::from(INNER_UV[2] - INNER_UV[0])),
+        // the share of flowers of a crop field's margin
+        ("MARGIN_FLOWERS", plants::MARGIN_FLOWERS),
+        // how far from a tramline's middle a crop's field tells the distance, in metres
+        ("TRAMLINE_TOLD", Grounds::TRAMLINE_TOLD),
+        // the two wheel tracks of a tramline
+        ("TRAMLINE_TRACKS", plants::TRAMLINE_TRACKS),
+        ("TRACK_WIDTH", plants::TRACK_WIDTH),
     ];
     for (name, value) in numbers {
         let _ = writeln!(text, "const {name}: f32 = {value:?};");
@@ -66,6 +73,7 @@ pub fn constants() -> String {
         ("RUSHY", plants::Form::Rushy),
         ("HEATHER", plants::Form::Heather),
         ("MARRAM", plants::Form::Marram),
+        ("WHEAT", plants::Form::Wheat),
     ] {
         let _ = writeln!(text, "const {name}: u32 = {}u;", form as u32);
     }
@@ -85,15 +93,17 @@ mod tests {
         );
         assert!(text.contains("const BLOCKS_ACROSS: u32 = 8u;"), "{text}");
         assert!(
-            text.contains("const ROW_COLOURS: array<vec3<f32>, 8> = "),
+            text.contains("const ROW_COLOURS: array<vec3<f32>, 9> = "),
             "{text}"
         );
         assert!(text.contains("const TUFT_WIDTH: f32 = 0.035;"), "{text}");
-        assert!(text.contains("const ROW_FORMS: array<u32, 8> = "), "{text}");
+        assert!(text.contains("const ROW_FORMS: array<u32, 9> = "), "{text}");
         assert!(text.contains("const REED: u32 = 1u;"), "{text}");
         assert!(text.contains("const RUSHY: u32 = 2u;"), "{text}");
         assert!(text.contains("const HEATHER: u32 = 3u;"), "{text}");
         assert!(text.contains("const MARRAM: u32 = 4u;"), "{text}");
+        assert!(text.contains("const WHEAT: u32 = 5u;"), "{text}");
+        assert!(text.contains("const TRAMLINE_TOLD: f32 = 4.0;"), "{text}");
         assert!(text.contains("const CHUNK_SIDE: f32 = 128.0;"), "{text}");
         assert!(
             text.contains("const SPOT_EAST: u32 = 3242174889u;"),

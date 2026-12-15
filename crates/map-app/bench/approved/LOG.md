@@ -211,3 +211,10 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-15 `river-mouth-headland-tiles-8ms@0.png`: Marram on the sand of its dunes, in drifts the generator lays (Pascal 2026-12-15: "yes, approve them")
 - 2026-12-15 `sea-bay-tiles-4ms@0.png`: The offshore lighthouse, and marram on the sand of its dunes in drifts the generator lays (Pascal 2026-12-15: "yes, approve them")
 - 2026-12-15 `sea-bay-tiles-8ms@0.png`: The offshore lighthouse, and marram on the sand of its dunes in drifts the generator lays (Pascal 2026-12-15: "yes, approve them")
+- 2026-12-15 `marram-on-a-dune-close-tiles@0.png`: Marram thickest on the foredune and rarer inland, grey dune grass in patches behind the crest (Pascal 2026-12-15: "Thickest on the foredune, thinning to grass behind it ... this first", "good, keep going")
+- 2026-12-15 `dunes-from-the-sea-inland-wide-tiles@0.png`: Marram thickest on the foredune and rarer inland, grey dune grass in patches behind the crest (Pascal 2026-12-15: "Thickest on the foredune, thinning to grass behind it ... this first", "good, keep going")
+- 2026-12-15 `swatches-every-kind-of-land-tiles@0.png`: Its sand has no sea beside it, so it is inland: few marram drifts and grey dune grass in patches (Pascal 2026-12-15: "yes, approve it")
+- 2026-12-15 `wheat-fields-wide-tiles@0.png`: Ripe wheat in fields cut by the ditch and the path, tramlines round each headland and in U-turns across it, in from the farm track along the ditch, bare soil in the footpath's colour; Pascal 2026-12-15: approve
+- 2026-12-15 `wheat-by-a-ditch-close-tiles@0.png`: Ripe wheat near, with its veldzoom and plain grass on the bank; a field too narrow for passes driven on its headland alone, in from the farm track along the ditch; Pascal 2026-12-15: approve
+- 2026-12-15 `swatches-every-kind-of-land-tiles@0.png`: The crop swatch grows ripe wheat with a margin of wild flowers, no tramlines as no track reaches it; Pascal 2026-12-15: approve
+- 2026-12-15 `dof-close-and-tilted-tiles@0.png`: Its crop grows ripe wheat with a margin of wild flowers, no tramlines as no track reaches it; Pascal 2026-12-15: approve

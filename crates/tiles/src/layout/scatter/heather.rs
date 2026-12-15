@@ -2,7 +2,7 @@
 //! `docs/sketches/open-heide-tile.png` and his photographs of Dutch heaths have it. Laid as every drift is
 //! (`drifts.rs`), wherever the ground is heath. All the numbers are by eye.
 
-use crate::drift::Drift;
+use crate::drift::{Drift, Plant};
 use crate::kinds::TileKind;
 
 use super::drifts::{lay, Planting};
@@ -13,6 +13,7 @@ use super::World;
 /// way within 26 degrees of east to west: the drifts lie along the slope in Pascal's tile, and a heath's slopes
 /// are mostly long ridges here.
 const HEATHER: Planting = Planting {
+    plant: Plant::Heather,
     ground: TileKind::Heath,
     cell: 8.0,
     chance: 0.8,
@@ -23,7 +24,11 @@ const HEATHER: Planting = Planting {
 };
 
 pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Drift> {
-    lay(world, nearby, &HEATHER, |point| {
-        world.surface.ground(point) == Some(TileKind::Heath)
-    })
+    lay(
+        world,
+        nearby,
+        &HEATHER,
+        |point| world.surface.ground(point) == Some(TileKind::Heath),
+        |_| 1.0,
+    )
 }

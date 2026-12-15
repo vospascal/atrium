@@ -1,5 +1,6 @@
-//! Drifts of plants: heather on a heath, marram on the dunes. Each plant's numbers and where it may grow are
-//! in its own file (`heather.rs`, `marram.rs`); how a drift is laid is here, the same for both.
+//! Drifts of plants: heather on a heath, marram on the dunes, grey dune grass behind them. Each plant's numbers
+//! and where it may grow are in its own file (`heather.rs`, `marram.rs`, `dune_grass.rs`); how a drift is laid
+//! is here, the same for all.
 //!
 //! A drift may stand in each cell of a world-fixed grid, an ellipse with its size and its turn from the
 //! cell's hash, so what grows does not depend on which cells a map covers. It is one to three lobes, so its
@@ -11,7 +12,7 @@
 //! however many there are: finding the height of the ground at a place, which marram asks, is slow, and laid on
 //! one core marram took 274 ms of the 70 by 70 start map's 1.4 s layout.
 
-use crate::drift::Drift;
+use crate::drift::{Drift, Plant};
 use crate::kinds::TileKind;
 use crate::parallel::in_parallel;
 use crate::point::Point;
@@ -23,6 +24,8 @@ use super::World;
 
 /// A plant that grows in drifts: its ground, and the numbers its drifts are laid with.
 pub(super) struct Planting {
+    /// The plant.
+    pub(super) plant: Plant,
     /// The ground it grows on; a drift is only laid where a map has some.
     pub(super) ground: TileKind,
     /// The side of a cell of the grid, in metres, and the chance a cell has a drift.
@@ -50,14 +53,17 @@ const TRIED: [f64; 3] = [1.0, 0.7, 0.45];
 /// What the salts of a drift's turn and lobes add to the plant's own.
 const SALT_TURN: u64 = 1;
 const SALT_LOBES: u64 = 2;
+const SALT_KEEP: u64 = 3;
 
 /// The drifts of `planting` on the map of `world`, each lobe where `grows` says its plant may grow at every
-/// place of it that is looked at.
+/// place of it that is looked at; of the cells that may have one, `keeps` of their middle are kept, 0 to 1, so a
+/// plant may be thicker in one place than in another.
 pub(super) fn lay(
     world: &World,
     nearby: &Nearby,
     planting: &Planting,
     grows: impl Fn(Point) -> bool + Sync,
+    keeps: impl Fn(Point) -> f64 + Sync,
 ) -> Vec<Drift> {
     if !world
         .regions
@@ -72,7 +78,7 @@ pub(super) fn lay(
     let rows = of(world.bounds.0.y)..=of(world.bounds.1.y);
     in_parallel(&columns, |&across| {
         rows.clone()
-            .flat_map(|up| lay_cell(nearby, planting, &grows, seed, across, up))
+            .flat_map(|up| lay_cell(nearby, planting, (&grows, &keeps), seed, across, up))
             .collect::<Vec<_>>()
     })
     .into_iter()
@@ -84,7 +90,7 @@ pub(super) fn lay(
 fn lay_cell(
     nearby: &Nearby,
     planting: &Planting,
-    grows: &impl Fn(Point) -> bool,
+    (grows, keeps): (&impl Fn(Point) -> bool, &impl Fn(Point) -> f64),
     seed: u64,
     across: i64,
     up: i64,
@@ -96,12 +102,16 @@ fn lay_cell(
     if !grows(middle) {
         return Vec::new();
     }
+    let kept = keeps(middle);
+    if kept < 1.0 && cell_unit(seed, across, up, planting.salt + SALT_KEEP) >= kept {
+        return Vec::new();
+    }
     let half_length = size(seed, across, up, planting.half_length);
     let half_width = width(seed, across, up, planting.half_width).min(half_length);
     let turn =
         (cell_unit(seed, across, up, planting.salt + SALT_TURN) - 0.5) * 2.0 * planting.most_turn;
     let first = Drift::new(
-        planting.ground,
+        planting.plant,
         middle.x,
         middle.y,
         half_length,
@@ -127,7 +137,7 @@ fn lay_cell(
             let share = LOBE_SIZE.0 + (LOBE_SIZE.1 - LOBE_SIZE.0) * unit(2);
             let lobe_turn = turn + (unit(3) - 0.5) * 2.0 * LOBE_TURN;
             Drift::new(
-                planting.ground,
+                planting.plant,
                 east,
                 north,
                 half_length * share,

@@ -53,7 +53,7 @@ mod way;
 static COUNTED: counted::Counted = counted::Counted;
 
 pub use api::{PatchSize, Picks, TileMap};
-pub use drift::Drift;
+pub use drift::{Drift, Plant};
 pub use grounds::Grounds;
 pub use heights::Heights;
 pub use kinds::{TileKind, TIDE_RANGE_METRES};

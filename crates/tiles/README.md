@@ -5,7 +5,7 @@ willows, marsh, ...) and, if it is land, perhaps a mark that raises or lowers it
 turned into a *layout*: merged regions with organic outlines, what stands on the border
 where two kinds meet, lines of water, raised ground and planted lanes that run through the tiles and
 split them into sides, tidal creeks that a marsh grows, one walking path with bridges and gates and the paths a person draws (ways), trees, pools,
-reeds, drifts of heather and of marram, and a height over all of it (lines of equal height are drawn, heavy and numbered every fourth, with dashed
+reeds, drifts of heather, of marram and of dune grass, and a height over all of it (lines of equal height are drawn, heavy and numbered every fourth, with dashed
 half-way lines on gentle ground, ticks that point downhill on the innermost lines and the heights of hilltops,
 and the slopes and the depth of water are shaded). The layout is drawn as a vector outline (SVG), from above or tilted: seen from the
 south, 50 degrees above the horizon, with the trees standing up and the cut faces of the block showing.
@@ -488,7 +488,7 @@ grid of segments that the warp, the height and the chains' clearance checks all 
 `creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lakes` (how the water of the lakes moves: after the surface, from the directions `flow` gave; `basin`, `stretches`, `rim`, `solve`, `field`, `build`), `lifts` (the raised and lowered tiles as plain data for the height:
 a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, `arrivals` (where a line runs into water), line
 cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
-crossings, and `drawn`, the ways a person drew; it is found right after `flow`, before the height, and does not read the surface), `scatter` (pools, trees, the rows of trees along planted lanes, reeds, drifts of heather and of marram). `src/meet.rs` says what stands where two grounds meet
+crossings, and `drawn`, the ways a person drew; it is found right after `flow`, before the height, and does not read the surface), `scatter` (pools, trees, the rows of trees along planted lanes, reeds, drifts of heather, of marram and of dune grass). `src/meet.rs` says what stands where two grounds meet
 and what a path needs to cross it. `src/svg/` draws. The relief (the 1 m samples and what they show)
 is taken the first time the drawing or the summary asks, not when the layout is made. `src/model/` makes a layout
 into geometry and `src/glb/` writes that as glTF; both are private, `Layout::glb` is the one method they add.
@@ -999,8 +999,45 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   `#b4b886` patch the way it paints heather mauve (`palette::DRIFT_FILLS`): a darker green read as a stain.
   It costs 9 % of the start map's drawing (478 kB). Asking the height of the ground is slow, so the grid's
   columns are laid on all cores, in order: marram took 274 ms of the 70 by 70 start map's 1.4 s layout on one
-  core, 28 ms now (heather 16 ms, now 3), what is made the same. Not yet: thicker on the foredune and thinning to
-  grey dune grass behind it, as the sketch is.
+  core, 28 ms now (heather 16 ms, now 3), what is made the same.
+
+- **A crop's fields and their tramlines** (`layout/fields.rs`, `Grounds::tramline`, 2026-12-15, Pascal: a
+  drawing of a field's tracks, "make it as natural as possible", and Fendt's pages on guidance and U-turns). A
+  region of crop is one ground however many fields it holds: a ditch or a path is drawn over it and does not cut
+  it. So the fields are found apart: the region on a 2 m grid, less every cell within 1 m past the half width of
+  water or a path, and what hangs together is a field (one under 2000 m² gets no tramlines). A field has tramlines only if a farm
+  track (`WayKind::Track`, not a footpath, so not the generated path) passes within 6 m past its half width and
+  bank (Pascal: "a field in the middle of nowhere is not reachable by a tractor"; draw a track and they appear).
+  The way in is a tramline too: from the point of the track nearest the field's middle, square off the track,
+  across the margin to the headland, which it turns onto in a curve. In each, a tramline
+  runs round the headland, half a 24 m boom in from the crop (the field less its 3 m margin), following the edge;
+  the distance to the edge is averaged over 8 m first, so a tractor rounds the corners of the map's hex edge
+  instead of driving into each. Inside it, straight passes a boom apart run along the field's long way (the main
+  axis of its cells' spread), the first a boom in from a long side's headland, and neighbours are joined at
+  alternating ends in a half circle a boom across whose top is on the headland, so the passes are one line back
+  and forth; a pass meets the headland in a curve 8 m wide. A field whose inside reaches no more than half a boom past its
+  headland has no passes (sprayed from the headland alone), and a pass gives way to the headland where it comes
+  within 3 m of it (a side slanting to the passes): two tramlines that near run their four wheel tracks together
+  into one bare strip, which Pascal took for a footpath. A piece's grounds say, for each sample of crop, how far
+  the nearest tramline's middle is, signed and up to 4 m either way, in a byte (in the fingerprint): signed so
+  that a consumer interpolating between samples a metre apart does not round off the crease at the middle,
+  which took one wheel track of each pair with it. The fields are found when first
+  asked for, before the pieces are written: 1 ms at 70 by 70. Boom and headland from WUR and Horsch's tramline
+  guide; the turn, the smoothing and the smallest field by eye. Known gaps: the drawing's crop stripes keep one
+  angle (Pascal: fine as is); a field's end is told by how square its edge is to the passes, so a field with no
+  clear ends has its passes stop at the headland without turning.
+
+- **Marram is thickest on the foredune; grey dune grass is a third drift behind it** (`marram.rs`, `dune_grass.rs`,
+  `Plant`, `Surface::distance_to_the_sea`, 2026-12-15, Pascal: "thickest on the foredune, thinning to grass
+  behind it"). Marram thrives where the wind brings it fresh sand, and dies back where the sand lies still and
+  short grasses and moss close over it (the grey dune). So a drift says its plant, not its ground (`Drift::plant`):
+  sand grows two. Every marram drift is kept out to 70 m from the sea, about where the foredune's lee ends, then
+  fewer, to one in eight from 160 m on (`lay`'s `keeps`, a share of the cells kept, from the distance of the
+  drift's middle to the sea, measured as the foredune measures it). Dune grass drifts are larger, 10 to 24 m, in
+  nine cells of ten of 10 m, none nearer the sea than 40 m (the crest) and all from 120 m on. Sand that no sea
+  borders is all far from it: inland drift sand has few marram drifts and much grass. All by eye. The drawing
+  paints dune grass a greyer patch, `#aab093`. Laying it costs 9 ms of the 70 by 70 layout; the start map's
+  drawing is 0.2 % shorter (fewer marram drifts, one more shape).
 
 - **Two drawn ways that meet end to end are one way** (`TileMap::with_way`, `Way::joined`, Pascal 2026-12-13): where an
   end of a new way is within 0.15 m of an end of a drawn way of its kind (an end snapped to another is that end to the

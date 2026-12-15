@@ -593,7 +593,7 @@ Heather on the heath (2026-12-15, approved, committed). Pascal chose the heath n
 - **Open, density:** a bush has only as many shoots as grass; more shoots a square metre for heather, with
   its cost measured (marram's tussocks now draw in the tufts round them, `TUFT_GATHER`: the same could serve).
 
-Marram on the dunes (2026-12-15, approved, not committed). Pascal chose it next ("marram on the sand").
+Marram on the dunes (2026-12-15, approved, committed; the foredune round committed too). Pascal chose it next ("marram on the sand").
 - **Now:** dense tussocks of fine arching blades, some dead, a pale seed spike now and then, in drifts the
   generator lays on sand at least 2 m over high water; bare sand between, none on the beach (map-app README,
   "Dunes grow marram in tussocks"; tiles README, "Heather and marram are one list of drifts"; scenario
@@ -603,7 +603,18 @@ Marram on the dunes (2026-12-15, approved, not committed). Pascal chose it next 
   3 ms of the 70 by 70 layout (they were 274 and 16 on one core).
 - The swatch sheet, `river-mouth-headland-tiles-8ms` and the two sea-bay pictures approved again with the
   marram on their sand (the sea-bay ones also with the offshore lighthouse), Pascal 2026-12-15.
-- **Open:** thickest on the foredune, thinning to grey dune grass behind it, as the sketch has.
+- **Thickest on the foredune** (2026-12-15, Pascal: "this first", then "good, keep going"): every marram drift
+  out to 70 m from the sea, then fewer, one in eight from 160 m; grey dune grass, a third drift (`Plant::DuneGrass`),
+  from the crest inland, short grey-green grass with bare patches (tiles README, "Marram is thickest on the
+  foredune"). New scenario `dunes-from-the-sea-inland-wide-tiles`; both dune pictures approved by Pascal.
+  The swatch sheet, whose sand has no sea and so has few marram drifts and much dune grass, approved again.
+- **Wheat on the crop** (2026-12-15, approved, committed; Pascal chose crop fields next): ripe wheat, a
+  veldzoom of wild flowers along each field's edge and plain grass on the bank (Pascal: "not to the water's edge",
+  "bigger margin" by water, "not directly on the reeds", "last image is good"); tramlines found per field by the
+  generator, round the headland and in U-turns across it (Pascal's drawing; "as natural as possible"; tiles README,
+  "A crop's fields and their tramlines"); the wheel tracks bare soil in the footpath's colour (Pascal: "looks good"); tramlines only in a field a farm
+  track reaches, entering from it (Pascal: "good, keep going"). Open: the margin's plants still stand on the way in. New scenarios `wheat-by-a-ditch-close-tiles` and `wheat-fields-wide-tiles`;
+  the swatch sheet and `dof-close-and-tilted-tiles` approved again with plain wheat in their crop (no track). Not done: potatoes, beets, stubble.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

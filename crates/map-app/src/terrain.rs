@@ -301,6 +301,8 @@ pub struct MeshVertex {
     pub grass: f32,
     /// How much of it is a landmark's concrete footing (`Ground::footing`).
     pub footing: f32,
+    /// How far a crop's nearest tramline is, signed, taken to 0 to 1 (`Ground::tramline`).
+    pub tramline: f32,
 }
 
 /// The mesh a chunk's ground is drawn as: a vertex at every sample, in rows from
@@ -371,6 +373,7 @@ impl GroundMesh {
                     bare_sand: heights.bare_sand(column, row),
                     grass: heights.grass(column, row),
                     footing: heights.footing(column, row),
+                    tramline: heights.tramline(column, row),
                 });
             }
         }

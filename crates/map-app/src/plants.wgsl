@@ -147,6 +147,36 @@ const SPIKE_TALLER: f32 = 1.3;
 const SPIKE_WIDTH: f32 = 1.2;
 const SPIKE_PALE: vec3<f32> = vec3<f32>(0.92, 0.86, 0.64);
 const SPIKE_BUFF: vec3<f32> = vec3<f32>(0.76, 0.66, 0.46);
+// grey dune grass behind the foredune (`plants::GREY_DUNE_HEIGHT`, 0.25 m, in a sand's row where the generator lays
+// its drifts): the row's height is below this where it grows (marram's is 0.8 m); its grey green, by eye from the
+// grey dunes; and where a smooth noise this many metres across is above this, bare sand, the drawing's own colour
+const GREY_DUNE_BELOW: f32 = 0.45;
+const GREY_DUNE_GREEN: vec3<f32> = vec3<f32>(0.66, 0.68, 0.52);
+const GREY_DUNE_PATCH: f32 = 3.0;
+const GREY_DUNE_BARE_FROM: f32 = 0.8;
+// wheat (the `WHEAT` form, ripe by choice, by eye from Pascal's photographs of a stand of wheat and the front left
+// field of `docs/sketches/polder-crop-fields-wide.png`): straw stems standing close, each a leafy lower part, a bare
+// stem and its ear from where a flower's head begins. A stem is this much wider than a grass tuft (it stands for
+// several); the straw, and each ear between the pale and the deep gold. A tramline is the two wheel tracks of the
+// sprayer, `TRAMLINE_TRACKS` apart and `TRACK_WIDTH` wide, where nothing grows (the ground's shader paints them
+// bare soil); where
+// the tramlines run is the field's own, round its headland and back and forth across it (`Grounds::tramline` in
+// the tiles, given as the wheat's share of flowers: the metres to a tramline's middle, up to `TRAMLINE_TOLD`). It stops at the field's margin (`plants::near_the_edge`), whose grass has the margin's
+// flowers: a poppy's red, chamomile's and yarrow's white, a cornflower's blue, corn marigold's yellow, phacelia's
+// mauve (`margin_colour`, by eye from Pascal's photographs of veldzomen).
+const WHEAT_WIDTH: f32 = 1.4;
+const WHEAT_STRAW: vec3<f32> = vec3<f32>(0.86, 0.73, 0.43);
+const EAR_PALE: vec3<f32> = vec3<f32>(0.9, 0.78, 0.5);
+const EAR_DEEP: vec3<f32> = vec3<f32>(0.74, 0.57, 0.31);
+const POPPY_RED: vec3<f32> = vec3<f32>(0.86, 0.16, 0.1);
+const CORNFLOWER_BLUE: vec3<f32> = vec3<f32>(0.33, 0.45, 0.85);
+const CHAMOMILE_WHITE: vec3<f32> = vec3<f32>(0.97, 0.96, 0.9);
+const MARIGOLD_YELLOW: vec3<f32> = vec3<f32>(0.96, 0.8, 0.15);
+const PHACELIA_MAUVE: vec3<f32> = vec3<f32>(0.62, 0.55, 0.82);
+// the stems that stand this far beside a track are in its shade, their colour times this, so the tracks read as
+// lines where the drawing under them is the wheat's own gold (by eye, as the sketch draws them)
+const TRACK_SHADE_WIDTH: f32 = 0.5;
+const TRACK_SHADE: f32 = 0.72;
 // between the drifts: wavy hair-grass this tall in metres, in this olive, on this share of the tufts' places,
 // and none where a smooth noise this many metres across is above this (bare sand, the drawing's own colour)
 const HEATH_GRASS_HEIGHT: f32 = 0.3;
@@ -311,6 +341,21 @@ fn flowering(pick: f32) -> f32 {
     return GREEN_BUSH_SHOOTS * (pick - FLOWERING_BUSHES) / (1.0 - FLOWERING_BUSHES);
 }
 
+// A flower of a crop field's margin: poppies and the white of chamomile and yarrow most, then cornflowers, corn
+// marigold and phacelia.
+fn margin_colour(pick: f32) -> vec3<f32> {
+    if (pick < 0.3) {
+        return POPPY_RED;
+    } else if (pick < 0.58) {
+        return CHAMOMILE_WHITE;
+    } else if (pick < 0.78) {
+        return CORNFLOWER_BLUE;
+    } else if (pick < 0.9) {
+        return MARIGOLD_YELLOW;
+    }
+    return PHACELIA_MAUVE;
+}
+
 // A flower's head: buttercup yellow, the white of a daisy, red clover, the pale lilac of the cuckoo flower.
 fn head_colour(pick: f32) -> vec3<f32> {
     if (pick < 0.4) {
@@ -415,11 +460,14 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     let rush = tussock.w > 0.5;
     let heath = forms[row] == HEATHER;
     let dune = forms[row] == MARRAM;
+    let wheat = forms[row] == WHEAT;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
         bush = bush_at(foot.xy, grown.z, BUSH_SPACING, BUSH_SHARE, BUSH_WIDEST, 1193u);
     }
-    if (dune) {
+    // behind the foredune, short grey grass in a sand's row (lower than marram)
+    let grey_dune = dune && grown.y < GREY_DUNE_BELOW;
+    if (dune && !grey_dune) {
         bush = bush_at(foot.xy, grown.z, TUFT_SPACING, TUFT_SHARE, TUFT_WIDEST * TUFT_GATHER, 1301u);
         if (bush.size > 0.0) {
             // drawn in to the tussock, keeping its share of the way out, on the ground as it slopes here
@@ -431,13 +479,25 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     let marram = dune && bush.size > 0.0;
     // a flowering stem of marram (the share of tussocks with spikes keyed to its own number, apart from its dead blades')
     let spike = marram && fract(bush.pick * 7.31) < SPIKED_TUSSOCKS && unit(first) < SPIKE_STEMS;
-    // the sand between the tussocks is bare
-    if (dune && !marram) {
+    // the sand between the tussocks is bare; the grey dune's grass thins out over its drifts' edges and leaves
+    // bare patches
+    if (dune && !marram
+        && (!grey_dune || unit(second) >= grown.z
+            || noise_and_slope(foot.xy / GREY_DUNE_PATCH + 13.0, 1409u).x > GREY_DUNE_BARE_FROM)) {
         return fragment;
     }
     // between the drifts the hair-grass is sparse, and none on bare sand
     if (heath && !heather
         && (unit(second) >= HEATH_GRASS_SHARE || noise_and_slope(foot.xy / BARE_PATCH + 7.0, 1201u).x > BARE_FROM)) {
+        return fragment;
+    }
+    // a tramline's wheel tracks are bare: how far off a track, from how far the tramline's middle is
+    // the distance is signed, so it runs straight through the tramline's middle; between two samples on either
+    // side of the turn between two lines it goes from far one way to far the other and is no distance
+    let spread = max(max(north_west.z, north_east.z), max(south_west.z, south_east.z))
+        - min(min(north_west.z, north_east.z), min(south_west.z, south_east.z));
+    let off_the_track = select(TRAMLINE_TOLD, abs(abs(grown.z) - 0.5 * TRAMLINE_TRACKS) - 0.5 * TRACK_WIDTH, spread < 3.0);
+    if (wheat && off_the_track < 0.0) {
         return fragment;
     }
     let in_flower = heather && unit(first) < flowering(bush.pick);
@@ -460,6 +520,10 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
             // a stiff stem standing over the leaves
             height = grown.y * SPIKE_TALLER * (0.85 + 0.3 * unit(second)) * (0.7 + 0.3 * bush.size);
         }
+    }
+    if (wheat) {
+        // a field of wheat stands even
+        height = grown.y * (0.92 + 0.16 * unit(second));
     }
     if (reed && flower) {
         height = height * OLD_REED_TALLER;
@@ -524,6 +588,17 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
             }
         }
     }
+    if (wheat) {
+        // a stem: its leaves low down, then bare, then its ear, to the awns' point
+        let places = array<f32, 5>(0.0, 0.35, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
+        let widths = array<f32, 5>(1.0, 0.6, 0.3, 0.75, 0.0);
+        along = places[level];
+        across = width * WHEAT_WIDTH * widths[level];
+        if (far) {
+            along = select(1.0, 0.0, level == 4u);
+            across = width * WHEAT_WIDTH * 2.0 * strip_area(places, widths);
+        }
+    }
     if (flower) {
         var places = array<f32, 5>(0.0, 0.4, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
         var widths = array<f32, 5>(STEM_WIDTH, STEM_WIDTH, STEM_WIDTH, HEAD_WIDTH, 0.0);
@@ -563,6 +638,11 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
             lean = lean + vec2<f32>(cos(nod_turn), sin(nod_turn)) * PLUME_NOD;
         }
     }
+    if (wheat) {
+        // stiff stems: their patch and their own lean much less, the wind as much
+        let wind_lean = wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust);
+        lean = (lean - wind_lean) * REED_LEAN + wind_lean;
+    }
     if (rush) {
         // a stiff stem fanning out from the tussock's middle, more the further out it stands
         lean = lean * REED_LEAN + tussock.xy * tussock.z * RUSH_FAN;
@@ -588,7 +668,9 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     fragment.clip = project(place);
     fragment.uv = vec2<f32>(PICTURE_MIN) + PICTURE_SPAN * metres / CHUNK_SIDE;
     fragment.shape = vec3<f32>(along, height, 1.0 / scale);
-    fragment.head = vec4<f32>(head_colour(unit(fourth)), select(0.0, 1.0, flower));
+    // a crop field's margin has far more flowers than a meadow, and its own
+    let margin = !wheat && grown.z > 0.75 * MARGIN_FLOWERS;
+    fragment.head = vec4<f32>(select(head_colour(unit(fourth)), margin_colour(unit(fourth)), margin), select(0.0, 1.0, flower));
     var colours = ROW_COLOURS;
     var colour = colours[row];
     if (reed) {
@@ -604,6 +686,14 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     }
     if (heath) {
         fragment.own = select(HEATH_GRASS, HEATHER_GREEN, heather) * (1.0 + shade);
+    }
+    if (grey_dune) {
+        fragment.own = GREY_DUNE_GREEN * (1.0 + shade);
+    }
+    if (wheat) {
+        fragment.own = WHEAT_STRAW * (1.0 + shade) * select(1.0, TRACK_SHADE, off_the_track < TRACK_SHADE_WIDTH);
+        let ear = mix(EAR_PALE, EAR_DEEP, unit(plant_hash(fourth + 5u)));
+        fragment.head = vec4<f32>(ear * select(1.0, TRACK_SHADE, off_the_track < TRACK_SHADE_WIDTH), 2.0);
     }
     if (marram) {
         // a tussock keeps its dead blades, some more than others
@@ -629,9 +719,13 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         let rise = sqrt(max(1.0 - bush.far * bush.far, 0.0));
         surface = normalize(vec3<f32>(bush.out * bush.far * select(TUFT_RELIEF, BUSH_RELIEF, heather), rise));
     }
+    if (wheat) {
+        // a field of wheat is level at its top, lit as the ground under it is, with no mounds
+        surface = vec3<f32>(0.0, 0.0, 1.0);
+    }
     let on_ground = normalize(surface.x * along_east + surface.y * along_north + surface.z * normalize(cross(along_east, along_north)));
     fragment.lit = 0.5 + 0.5 * dot(on_ground, view.light.xyz);
-    if (mound.w > DRY_FROM && !rush && !heather && !marram) {
+    if (mound.w > DRY_FROM && !rush && !heather && !marram && !wheat) {
         // drier grass, gone a little to straw
         fragment.own = mix(fragment.own, DRY, DRY_MIX);
     }

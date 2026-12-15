@@ -83,7 +83,7 @@ struct Entry {
     trees: Vec<StandingTree>,
     /// The clumps of reeds within `Pieces::REED_MARGIN` of the piece's square, in the layout's order.
     reeds: Vec<(f64, f64)>,
-    /// The drifts of heather and marram that reach the piece's square, in the layout's order.
+    /// The drifts of heather, marram and dune grass that reach the piece's square, in the layout's order.
     drifts: Vec<Drift>,
     /// What stands on the piece drawn from a model of its own: the beach posts, the lighthouse.
     landmarks: Vec<Landmark>,
@@ -203,8 +203,8 @@ impl Pieces {
             .map_or(&[], |index| &self.entries[index].reeds)
     }
 
-    /// The drifts of plants that reach a piece's square, heather on the heaths and marram on the dunes (a
-    /// drift's ground says which), so a consumer that grows them where they are needs no other piece. The
+    /// The drifts of plants that reach a piece's square, heather on the heaths, marram on the dunes and
+    /// grey dune grass behind them (a drift's plant says which), so a consumer that grows them where they are needs no other piece. The
     /// drawing draws each as a soft patch of its plant's colour.
     pub fn drifts(&self, piece: Piece) -> &[Drift] {
         self.entry(piece).map_or(&[], |entry| &entry.drifts)
@@ -376,6 +376,10 @@ pub(super) fn cut(
     let reaching = Reaching::of(sheet, rings, &candidates, margin);
     let water_reaching = Reaching::of(water_sheet, rings, &candidates, margin);
     clock.step("what reaches each piece");
+    // the fields of the crop, which the grounds of a piece of crop ask for: found once, here, and not by the
+    // first piece that needs them while the others wait
+    layout.fields();
+    clock.step("fields of the crop");
     // The water is made here too: reading its samples is the costly part of a piece's water. A
     // piece given what it was given on the same ground is taken from the earlier pieces.
     // The shading is the same wherever its ground and pools are: its groups are printed as that.

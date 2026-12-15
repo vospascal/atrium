@@ -75,6 +75,15 @@ pub fn constants() -> String {
     constant("FOOTING_RED", f64::from(concrete[0]));
     constant("FOOTING_GREEN", f64::from(concrete[1]));
     constant("FOOTING_BLUE", f64::from(concrete[2]));
+    // a crop's tramlines: the ground's mesh says how far each point is from one's middle, as a share of this, and
+    // its two wheel tracks are bare soil (`plants`)
+    constant("TRAMLINE_TOLD", atrium_tiles::Grounds::TRAMLINE_TOLD);
+    constant("TRAMLINE_TRACKS", crate::plants::TRAMLINE_TRACKS);
+    constant("TRACK_WIDTH", crate::plants::TRACK_WIDTH);
+    let soil = crate::plants::SOIL_COLOUR;
+    constant("SOIL_RED", f64::from(soil[0]));
+    constant("SOIL_GREEN", f64::from(soil[1]));
+    constant("SOIL_BLUE", f64::from(soil[2]));
     // the ripples the waves leave in the sand of the beach (`sand.rs`)
     let ripple = crate::sand::wave_ripple();
     constant("WAVE_RIPPLE_LENGTH", ripple.length);

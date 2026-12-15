@@ -457,6 +457,16 @@ impl Surface {
         &self.prints
     }
 
+    /// How far `point` is from the sea's shore, in metres, as the foredune measures it (the shore of a sea
+    /// that sand meets, not cut off from it by another ground), or `None` when it is `reach` or more off.
+    pub(crate) fn distance_to_the_sea(&self, point: Point, reach: f64) -> Option<f64> {
+        let sea = |chain: usize| {
+            self.chains.borders_sea(chain) && self.chains.separates(chain, TileKind::Sand)
+        };
+        let distance = self.chains.index.nearest(point, reach, sea);
+        (distance < reach).then_some(distance)
+    }
+
     /// The ground at `point`, or `None` outside the map.
     pub(crate) fn ground(&self, point: Point) -> Option<TileKind> {
         self.locator.ground(point)

@@ -1,6 +1,6 @@
 //! The sizes and colours of the drawing that belong to no kind.
 
-use crate::kinds::TileKind;
+use crate::drift::Plant;
 
 /// Metres of margin round the map.
 pub(super) const MARGIN: f64 = 6.0;
@@ -31,11 +31,14 @@ pub(super) const DIKE_CREST: &str = "#c3c670";
 pub(super) const DIKE_CREST_WIDTH: f64 = 2.0;
 pub(super) const REED_FILL: &str = "#c9c36a";
 pub(super) const REED_EDGE: &str = "#8a8a3a";
-/// A drift of plants, in its plant's colour by its ground: heather the mauve the heath's dots had, marram a
-/// grey green (by eye); see-through, laid twice (the whole drift and its inner part) so its edge is soft; and
-/// how much of it the inner part is.
-pub(super) const DRIFT_FILLS: [(TileKind, &str); 2] =
-    [(TileKind::Heath, "#b79ac0"), (TileKind::Sand, "#b4b886")];
+/// A drift of plants, in its plant's colour: heather the mauve the heath's dots had, marram a pale green, dune
+/// grass a greyer one (by eye); see-through, laid twice (the whole drift and its inner part) so its edge is soft;
+/// and how much of it the inner part is.
+pub(super) const DRIFT_FILLS: [(Plant, &str); 3] = [
+    (Plant::Heather, "#b79ac0"),
+    (Plant::Marram, "#b4b886"),
+    (Plant::DuneGrass, "#aab093"),
+];
 pub(super) const DRIFT_OPACITY: f64 = 0.35;
 pub(super) const DRIFT_INNER: f64 = 0.7;
 /// How far across a bridge is, in metres, and how much longer than the water it is.

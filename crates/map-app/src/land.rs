@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use atrium_tiles::{Landmark, Piece, Pieces, StandingTree, TileKind};
+use atrium_tiles::{Grounds, Landmark, Piece, Pieces, Plant, StandingTree, TileKind};
 
 use crate::ground::Ground;
 use crate::plants::{self, PlantField};
@@ -34,25 +34,68 @@ impl Land {
         // and nothing where the generator has water or the walking path
         let (grounds, water) = (pieces.grounds(piece), pieces.water(piece));
         let reed = plants::round_the_reeds(pieces.reeds(piece), piece.corner());
-        // how far in the generator's drifts of heather and of marram each sample is
-        let drifts_of = |ground: TileKind| {
+        // how far in the generator's drifts of heather, of marram and of dune grass each sample is
+        let drifts_of = |plant: Plant| {
             let drifts: Vec<_> = pieces
                 .drifts(piece)
                 .iter()
-                .filter(|drift| drift.ground() == ground)
+                .filter(|drift| drift.plant() == plant)
                 .copied()
                 .collect();
             plants::in_the_drifts(&drifts, piece.corner())
         };
-        let (heather, marram) = (drifts_of(TileKind::Heath), drifts_of(TileKind::Sand));
+        let (heather, marram, grey_dune) = (
+            drifts_of(Plant::Heather),
+            drifts_of(Plant::Marram),
+            drifts_of(Plant::DuneGrass),
+        );
         let path = plants::on_the_path(pieces.paths(piece), piece.corner());
+        // a crop field has a margin of grass and wild flowers along its edge: by the ditch, the path or another
+        // ground
+        // ground, and wider along the water, past the reed of its bank
+        let dry =
+            |column: usize, row: usize| water.is_none_or(|water| water.kind(column, row).is_none());
+        let by_the_edge = plants::near_the_edge(
+            |column, row| {
+                grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Crop)
+                    && dry(column, row)
+                    && !path[row * PlantField::ACROSS + column]
+                    && !reed[row * PlantField::ACROSS + column]
+            },
+            plants::MARGIN_WIDTH,
+        );
+        let by_the_water = plants::near_the_edge(dry, plants::WATER_MARGIN_WIDTH);
+        // the bank is plain grass, from the water and round its reed, so no flower of the margin stands in the reed
+        let by_the_reed = plants::near_the_edge(
+            |column, row| !reed[row * PlantField::ACROSS + column],
+            plants::BANK_GRASS_WIDTH,
+        );
+        let on_the_bank: Vec<bool> = plants::near_the_edge(dry, plants::BANK_GRASS_WIDTH)
+            .iter()
+            .zip(&by_the_reed)
+            .map(|(water, reed)| *water || *reed)
+            .collect();
+        let field_edge: Vec<bool> = by_the_edge
+            .iter()
+            .zip(&by_the_water)
+            .map(|(edge, water)| *edge || *water)
+            .collect();
         // the lighthouse's dune is grown over with grass
         let dune_grass = crate::landmarks::grass_round_the_lighthouse(pieces, piece);
-        // sand with no water on it, no path over it and no marram on it is bare: the wind ripples it (where
-        // marram grows, it holds the sand)
+        // sand with no water on it, no path over it and no marram or dune grass on it is bare: the wind ripples
+        // it (where they grow, they hold the sand)
         let heights = Ground::of(pieces.heights(piece)?)
             .with_grass(|column, row| dune_grass.share[row * PlantField::ACROSS + column])
             .with_footing(|column, row| dune_grass.footing[row * PlantField::ACROSS + column])
+            // a tramline's wheel tracks are bare soil, in the wheat and across its margin where the way in from
+            // the track crosses it, not on the ditch's bank
+            .with_tramlines(|column, row| {
+                grounds?.tramline(column, row).filter(|_| {
+                    !on_the_bank[row * PlantField::ACROSS + column]
+                        && !path[row * PlantField::ACROSS + column]
+                        && water.is_none_or(|water| water.kind(column, row).is_none())
+                })
+            })
             .with_bare_sand(|column, row| {
                 grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sand)
                     && water.is_none_or(|water| water.kind(column, row).is_none())
@@ -60,6 +103,7 @@ impl Land {
                     && !reed[row * PlantField::ACROSS + column]
                     && !dune_grass.tufts[row * PlantField::ACROSS + column]
                     && marram[row * PlantField::ACROSS + column] < MARRAM_HOLDS
+                    && grey_dune[row * PlantField::ACROSS + column] < MARRAM_HOLDS
             });
         let plants = PlantField::of(&heights, |column, row| {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {
@@ -77,6 +121,19 @@ impl Land {
             }
             let kind = grounds?.at(column, row)?;
             let growth = plants::growth(kind)?;
+            if kind == TileKind::Crop && on_the_bank[row * PlantField::ACROSS + column] {
+                // the ditch's bank is plain grass
+                return Some(plants::Growth {
+                    flowers: 0.0,
+                    ..plants::growth(TileKind::Meadow)?
+                });
+            }
+            if kind == TileKind::Crop && field_edge[row * PlantField::ACROSS + column] {
+                return Some(plants::Growth {
+                    flowers: plants::MARGIN_FLOWERS,
+                    ..plants::growth(TileKind::Hay)?
+                });
+            }
             if kind == TileKind::Heath || kind == TileKind::Sand {
                 // in a heath's and a sand's row the share of flowers is how far in a drift it is; sand
                 // grows nothing outside one
@@ -86,10 +143,27 @@ impl Land {
                     marram[row * PlantField::ACROSS + column]
                 };
                 if kind == TileKind::Sand && in_a_drift <= 0.0 {
-                    return None;
+                    // behind the foredune, short grey grass where its drifts are (`plants::GREY_DUNE`)
+                    let grass = grey_dune[row * PlantField::ACROSS + column];
+                    return (grass > 0.0).then_some(plants::Growth {
+                        height: plants::GREY_DUNE_HEIGHT,
+                        flowers: f64::from(grass),
+                        ..growth
+                    });
                 }
                 return Some(plants::Growth {
                     flowers: f64::from(in_a_drift),
+                    ..growth
+                });
+            }
+            if kind == TileKind::Crop {
+                // in a crop's row the share of flowers is how far the wheel tracks of a tramline are
+                // (`Grounds::tramline`): a field too small for them has none
+                let tramline = grounds?
+                    .tramline(column, row)
+                    .unwrap_or(Grounds::TRAMLINE_TOLD);
+                return Some(plants::Growth {
+                    flowers: tramline,
                     ..growth
                 });
             }

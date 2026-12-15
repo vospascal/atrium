@@ -508,7 +508,7 @@ pub(super) fn pools(drawing: &Drawing, seen: Seen) -> Option<Group> {
     Group::bare(shapes)
 }
 
-/// The drifts of plants, heather on the heaths and marram on the dunes: a soft patch each in its plant's
+/// The drifts of plants, heather on the heaths, marram and dune grass on the dunes: a soft patch each in its plant's
 /// colour (`DRIFT_FILLS`), the whole of every drift of a plant as one shape and their inner parts as a second
 /// over it, on the ground (in a view that shows height, at its height). One shape of many outlines writes its
 /// colour once, not once a drift, and where drifts overlap it is filled once, not darker.
@@ -516,12 +516,12 @@ pub(super) fn drifts(drawing: &Drawing) -> Option<Group> {
     const POINTS: usize = 16;
     let shapes: Vec<_> = DRIFT_FILLS
         .iter()
-        .flat_map(|(ground, fill)| {
+        .flat_map(|(plant, fill)| {
             let of_the_plant: Vec<_> = drawing
                 .layout
                 .drifts
                 .iter()
-                .filter(|drift| drift.ground() == *ground)
+                .filter(|drift| drift.plant() == *plant)
                 .collect();
             let shapes = if of_the_plant.is_empty() {
                 Vec::new()

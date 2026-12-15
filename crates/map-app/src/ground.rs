@@ -4,9 +4,10 @@
 //! With the heights, which samples are bare dry sand, for the ripples the wind makes there (`sand.rs`):
 //! the mesh carries it to the shader in its vertices' colour, which the ground has no other use for. And how
 //! much of each sample is grown over with grass where the drawing has sand (round the lighthouse's foot,
-//! `landmarks`), which the shader greens the drawn ground by.
+//! `landmarks`), which the shader greens the drawn ground by. And how far a crop's tramline is, whose wheel
+//! tracks the shader paints bare soil.
 
-use atrium_tiles::Heights;
+use atrium_tiles::{Grounds, Heights};
 
 /// Metres above the water of each sample of a chunk's ground, row by row from the north side,
 /// with the generator's grid (`Heights::ACROSS` a side): NaN where there is no height.
@@ -19,6 +20,9 @@ pub struct Ground {
     grass: Vec<f32>,
     /// How much of each sample is a landmark's concrete footing, 0 to 1.
     footing: Vec<f32>,
+    /// How far each sample is from a crop's nearest tramline, signed, as a share of `Grounds::TRAMLINE_TOLD`
+    /// either way taken from -1 to 1 to 0 to 1: 1 for far, or no crop.
+    tramline: Vec<f32>,
 }
 
 impl Ground {
@@ -38,11 +42,13 @@ impl Ground {
         let bare_sand = vec![false; samples.len()];
         let grass = vec![0.0; samples.len()];
         let footing = vec![0.0; samples.len()];
+        let tramline = vec![1.0; samples.len()];
         Ground {
             samples,
             bare_sand,
             grass,
             footing,
+            tramline,
         }
     }
 
@@ -74,6 +80,30 @@ impl Ground {
             }
         }
         self
+    }
+
+    /// The ground with the samples `metres(column, row)` from a crop's nearest tramline, signed
+    /// (`Grounds::tramline`; `None`: far, or no crop).
+    pub fn with_tramlines(mut self, metres: impl Fn(usize, usize) -> Option<f64>) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.tramline[row * Heights::ACROSS + column] = metres(column, row)
+                    .map_or(1.0, |metres| {
+                        (0.5 + 0.5 * metres / Grounds::TRAMLINE_TOLD).clamp(0.0, 1.0) as f32
+                    });
+            }
+        }
+        self
+    }
+
+    /// How far the sample at (`column`, `row`) is from a crop's nearest tramline, signed, taken to 0 to 1
+    /// (`with_tramlines`): 1 for far.
+    pub fn tramline(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.tramline[row * Heights::ACROSS + column]
+        } else {
+            1.0
+        }
     }
 
     /// How much of the sample at (`column`, `row`) is a landmark's concrete footing.
