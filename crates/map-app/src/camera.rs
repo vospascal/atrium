@@ -72,9 +72,11 @@ const FAR_DISTANCES: f64 = 10.0;
 /// smaller: further out the map is a speck and easy to lose.
 const SMALLEST_FRACTION_OF_FIT: f64 = 0.5;
 
-/// Physical pixels to the metre at the target. A hex is about 20 m across, so
-/// this is a hex of a thousand pixels: past any detail the drawing has.
-pub const MOST_PIXELS_PER_METRE: f64 = 48.0;
+/// Physical pixels to the metre at the target: about 9 m across a screen 1440 pixels wide, near enough to see a
+/// tussock's blades and the cushions of a bog's moss. It was 48 (30 m across, a hex of a thousand pixels) while the
+/// drawing was the finest detail there was; the plants have detail to a few centimetres (Pascal 2026-12-15, of the
+/// bog's moss: "I think we need to get a bit closer").
+pub const MOST_PIXELS_PER_METRE: f64 = 160.0;
 
 /// The part of the map area that the page fills when it is fitted; the rest is a
 /// margin so the rim of the page is not on the window's edge.

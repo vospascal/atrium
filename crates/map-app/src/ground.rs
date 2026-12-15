@@ -16,6 +16,8 @@ pub struct Ground {
     samples: Vec<f32>,
     /// Whether each sample is bare dry sand, in the same order.
     bare_sand: Vec<bool>,
+    /// Whether each sample is a raised bog's carpet of sphagnum.
+    moss: Vec<bool>,
     /// How much of each sample is grown over with grass the drawing does not have, 0 to 1.
     grass: Vec<f32>,
     /// How much of each sample is a landmark's concrete footing, 0 to 1.
@@ -40,12 +42,14 @@ impl Ground {
             }
         }
         let bare_sand = vec![false; samples.len()];
+        let moss = vec![false; samples.len()];
         let grass = vec![0.0; samples.len()];
         let footing = vec![0.0; samples.len()];
         let tramline = vec![1.0; samples.len()];
         Ground {
             samples,
             bare_sand,
+            moss,
             grass,
             footing,
             tramline,
@@ -57,6 +61,17 @@ impl Ground {
         for row in 0..Heights::ACROSS {
             for column in 0..Heights::ACROSS {
                 self.bare_sand[row * Heights::ACROSS + column] = bare(column, row);
+            }
+        }
+        self
+    }
+
+    /// The ground with the samples where `moss(column, row)` is true a raised bog's carpet of sphagnum, which the
+    /// ground's shader paints (`moss_colour` in `water.wgsl`): it covers all of the bog that is not water.
+    pub fn with_moss(mut self, moss: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.moss[row * Heights::ACROSS + column] = moss(column, row);
             }
         }
         self
@@ -122,6 +137,13 @@ impl Ground {
         } else {
             0.0
         }
+    }
+
+    /// Whether the sample at (`column`, `row`) is a bog's sphagnum.
+    pub fn moss(&self, column: usize, row: usize) -> bool {
+        column < Heights::ACROSS
+            && row < Heights::ACROSS
+            && self.moss[row * Heights::ACROSS + column]
     }
 
     /// Whether the sample at (`column`, `row`) is bare dry sand.

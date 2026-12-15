@@ -37,6 +37,9 @@ struct TuftFragment {
     @location(4) lit: f32,
 }
 
+// a moss clump's lobed outline (`clump_outline` in `shader.wgsl`)
+const CLUMP_LOBES: vec4<f32> = vec4<f32>(LOBE_DEPTH, LOBE_WEIGHT_2, LOBE_WEIGHT_3, LOBE_WEIGHT_5);
+
 // By eye, all of them: the look of a tuft. They are not in a look file yet.
 // how much darker the foot of a tuft is and how much lighter its tip, and where the two begin
 const FOOT_TONE: f32 = 0.8;
@@ -138,6 +141,29 @@ const BLADE_LEAN_MIDDLE: f32 = 0.25;
 const BLADE_ARCH: f32 = 1.0;
 const BLADE_STIFF: f32 = 0.5;
 const TUFT_RELIEF: f32 = 1.0;
+// a raised bog's tussocks (the `BOG` form, by eye from the "Hoogveen" of Pascal's
+// `docs/sketches/dutch-nature-tiles-set-2.png` and photographs of the Fochteloërveen and Bargerveen): hare's-tail
+// cotton grass (Eriophorum vaginatum) and purple moor grass in tussocks 0.5 to 0.9 m across, their blades arching
+// out as marram's do (`BLADE_*`), bright yellow green, with some straw of last year's. A tussock may stand in each cell
+// of a lattice this many metres across, on this share of the places, this wide at most; the sphagnum between them is
+// the ground's (`moss` in `water.wgsl`). In late May and June cotton grass is in fruit: this share of the tussocks
+// hold up white heads, on this share of their places, each on a stem this tall in metres (to 0.5 m, Heukels' Flora);
+// in the wet hollows between, common cotton grass (E. angustifolium) stands singly on this share of the places, in and
+// round the tussocks' groups.
+const BOG_SPACING: f32 = 1.8;
+const BOG_SHARE: f32 = 0.7;
+// the groups the tussocks stand in: a noise this many metres across, and the value from which they are thick (above
+// half, so about a third of the bog has them; Pascal 2026-12-15: "group them a bit more")
+const BOG_GROUP: f32 = 7.0;
+const BOG_GROUP_FROM: f32 = 0.5;
+const BOG_WIDEST: f32 = 1.1;
+const MOOR_GREEN: vec3<f32> = vec3<f32>(0.6, 0.68, 0.32);
+const MOOR_DRY: vec3<f32> = vec3<f32>(0.78, 0.66, 0.42);
+const COTTON_TUSSOCKS: f32 = 0.2;
+const COTTON_STEMS: f32 = 0.1;
+const COTTON_HEIGHT: f32 = 0.42;
+const COTTON_SCATTER: f32 = 0.005;
+const COTTON_WHITE: vec3<f32> = vec3<f32>(0.97, 0.97, 0.93);
 // a tussock is far denser than grass: the blades' places this many times its reach from its middle are drawn in to it,
 // so it has this squared times the blades (by eye, Pascal: "fuller tussocks", "bit more dense")
 const TUFT_GATHER: f32 = 1.8;
@@ -469,6 +495,7 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     let heath = forms[row] == HEATHER;
     let dune = forms[row] == MARRAM;
     let wheat = forms[row] == WHEAT;
+    let bog = forms[row] == BOG;
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
@@ -484,10 +511,34 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
             foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
         }
     }
+    var group = 0.0;
+    if (bog) {
+        // the tussocks grow in groups: thick where a slow noise is high, none where it is low
+        group = smoothstep(BOG_GROUP_FROM, BOG_GROUP_FROM + 0.15, noise_and_slope(foot.xy / BOG_GROUP + 23.0, 1513u).x);
+        bush = bush_at(foot.xy, group, BOG_SPACING, BOG_SHARE, BOG_WIDEST * TUFT_GATHER, 1511u);
+        if (bush.size > 0.0) {
+            let shift = -bush.out * bush.far * 0.5 * BOG_WIDEST * bush.size * (TUFT_GATHER - 1.0);
+            foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+        }
+    }
     let heather = heath && bush.size > 0.0;
-    let marram = dune && bush.size > 0.0;
+    // a stem of cotton grass with its white head: in a tussock that holds them up, or alone in a hollow
+    let cotton = bog
+        && select(unit(second) < COTTON_SCATTER * min(2.0 * group, 1.0),
+                  fract(bush.pick * 5.17) < COTTON_TUSSOCKS && unit(first) < COTTON_STEMS,
+                  bush.size > 0.0);
+    // marram's blades, and a bog tussock's, which arch out as they do
+    let marram = (dune || bog) && bush.size > 0.0 && !cotton;
+    // the sphagnum between is the ground's (`moss_colour` in `water.wgsl`)
+    if (bog && !marram && !cotton) {
+        return fragment;
+    }
+    // a tussock or a stem stands on the moss's clump where there is one (`clumps.rs`), a little into it
+    if (bog) {
+        foot.z += max(clump_height(foot.xy) - CLUMP_SINK, 0.0);
+    }
     // a flowering stem of marram (the share of tussocks with spikes keyed to its own number, apart from its dead blades')
-    let spike = marram && fract(bush.pick * 7.31) < SPIKED_TUSSOCKS && unit(first) < SPIKE_STEMS;
+    let spike = marram && dune && fract(bush.pick * 7.31) < SPIKED_TUSSOCKS && unit(first) < SPIKE_STEMS;
     // the sand between the tussocks is bare; the grey dune's grass thins out over its drifts' edges and leaves
     // bare patches
     if (dune && !marram
@@ -514,7 +565,7 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     }
     let in_flower = heather && unit(first) < flowering(bush.pick);
     // (a heath's share of flowers is how far in a drift of heather it is, not meadow flowers)
-    let flower = unit(first) < grown.z && !rush && !heath && !dune;
+    let flower = (unit(first) < grown.z && !rush && !heath && !dune && !bog) || cotton;
     let band = band_at(foot.xy);
     var height = grown.y * (0.85 + 0.3 * unit(second)) * mix(BAND_LOW, BAND_HIGH, band);
     if (heath) {
@@ -539,6 +590,9 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     }
     if (reed && flower) {
         height = height * OLD_REED_TALLER;
+    }
+    if (cotton) {
+        height = COTTON_HEIGHT * (0.8 + 0.4 * unit(second));
     }
     if (rush) {
         // shorter towards the tussock's edge, as the stems there lean out
@@ -726,7 +780,16 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
             fragment.head = vec4<f32>(fragment.own, 0.0);
         }
     }
-    if (marram) {
+    if (cotton) {
+        fragment.own = MOOR_GREEN * (1.0 + shade);
+        fragment.head = vec4<f32>(COTTON_WHITE, 1.0);
+    }
+    if (marram && bog) {
+        // a tussock keeps last year's straw, some more than others
+        let dead = unit(plant_hash(fourth + 7u)) < MOST_DEAD_BLADES * bush.pick;
+        fragment.own = select(MOOR_GREEN, MOOR_DRY, dead) * (1.0 + shade);
+    }
+    if (marram && !bog) {
         // a tussock keeps its dead blades, some more than others
         let dead = unit(plant_hash(fourth + 7u)) < MOST_DEAD_BLADES * bush.pick;
         fragment.own = select(MARRAM_GREEN, MARRAM_DRY, dead) * (1.0 + shade);
@@ -796,4 +859,34 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
     }
     // what is too small to see is the drawing's own colour, which is the field's average
     return vec4<f32>(mix(drawing, colour, detail_seen(fragment.shape.y, fragment.shape.z)), 1.0);
+}
+
+// How far a plant's foot goes into the moss of a clump it stands on, in metres (by eye: a tussock grows out of the
+// moss, not on it).
+const CLUMP_SINK: f32 = 0.04;
+
+// How high the moss's clumps stand at `world` over the ground they stand on, in metres: the highest of the clumps of
+// the cell there and the eight round it, as their shapes are drawn (`clumps.rs`; `moss_dome` in `water.wgsl` paints
+// the same ones).
+fn clump_height(world: vec2<f32>) -> f32 {
+    let turn = mat2x2<f32>(DOME_TURN_00, DOME_TURN_01, DOME_TURN_10, DOME_TURN_11);
+    let at = turn * world / DOME_ACROSS + DOME_SHIFT;
+    let home = floor(at);
+    var highest = 0.0;
+    for (var east = -1; east <= 1; east++) {
+        for (var north = -1; north <= 1; north++) {
+            let cell = home + vec2<f32>(f32(east), f32(north));
+            let corner = vec2<i32>(cell);
+            let middle = cell + DOME_MIDDLE_IN + (1.0 - 2.0 * DOME_MIDDLE_IN) * vec2<f32>(moss_hash(corner, 824u), moss_hash(corner, 825u));
+            // none in an empty cell (`clumps::DOME_EMPTY`)
+            let radius = select(mix(DOME_SMALLEST, DOME_LARGEST, moss_hash(corner, 826u)), 0.0001, moss_hash(corner, 828u) < DOME_EMPTY);
+            // to its lobed outline, measured in the world's frame (`moss_dome` in `water.wgsl`)
+            let out = transpose(turn) * (at - middle) / radius;
+            let reach = clump_outline(atan2(out.y, out.x), clump_turns(corner), CLUMP_LOBES).x;
+            let inside = max(1.0 - dot(out, out) / (reach * reach), 0.0);
+            let top = DOME_LOWEST + (DOME_HIGHEST - DOME_LOWEST) * pow(moss_hash(corner, 829u), DOME_HEIGHT_SKEW);
+            highest = max(highest, top * inside * (2.0 - inside));
+        }
+    }
+    return highest;
 }

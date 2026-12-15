@@ -95,7 +95,7 @@ pub const STUBBLE_HEIGHT: f64 = 0.15;
 
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64, Form); 9] = [
+const ROWS: [(TileKind, f64, f64, Form); 10] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Grass),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
@@ -105,6 +105,7 @@ const ROWS: [(TileKind, f64, f64, Form); 9] = [
     (TileKind::Heath, 0.4, 0.0, Form::Heather),
     (TileKind::Sand, 0.8, 0.0, Form::Marram),
     (TileKind::Crop, 0.85, 0.0, Form::Wheat),
+    (TileKind::Bog, 0.45, 0.0, Form::Bog),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -135,6 +136,11 @@ pub enum Form {
     /// stems with no ears (`STUBBLE_HEIGHT`; the shader tells the two apart by the height), and its straw is in
     /// round bales lying on it (`LandmarkKind::RoundBale`).
     Wheat = 5,
+    /// A raised bog's tussocks (Pascal 2026-12-15, "Hoogveen" in `docs/sketches/dutch-nature-tiles-set-2.png`):
+    /// hare's-tail cotton grass and purple moor grass in bright green tussocks over the sphagnum, some holding up
+    /// the white heads of cotton grass, and a scattered head in the wet hollows between them. The sphagnum itself is
+    /// the ground's (`Ground::with_moss`), as it covers it all.
+    Bog = 6,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
@@ -182,6 +188,87 @@ pub fn near_the_edge(inside: impl Fn(usize, usize) -> bool, reach: usize) -> Vec
         }
     }
     near
+}
+
+/// How far from a bog's pool reed grows round it, in samples (metres), and the share of the bank that has it: the
+/// bank is broken into stands this many metres along, a stand kept on that share of them (Pascal 2026-12-15: "we
+/// need to add the reeds round the water", "less reed", "more scattered"); in a stand reed stands on
+/// `POOL_REED_THICK` of the samples ("patches are ok but a bit thinner"). By eye.
+pub const POOL_REED_WIDTH: usize = 2;
+/// How many samples (metres) from a bog's pool nothing but reed grows: the pool's frayed edge reaches about this far.
+pub const POOL_RIM_CLEAR: usize = 2;
+pub const POOL_REED_STAND: f64 = 1.4;
+pub const POOL_REED_SHARE: f64 = 0.35;
+pub const POOL_REED_THICK: f64 = 0.5;
+
+/// Which samples of a piece whose north-west corner is `corner` (metres east, metres north) are reed round a bog's
+/// pools: within `POOL_REED_WIDTH` of a sample `in_a_pool` says is in one, on ground `bog` says is bog and not in the
+/// pool, in a kept stand. Row by row from the north side, as a field's.
+pub fn round_the_pools(
+    in_a_pool: impl Fn(usize, usize) -> bool,
+    bog: impl Fn(usize, usize) -> bool,
+    corner: (f64, f64),
+) -> Vec<bool> {
+    let across = PlantField::ACROSS;
+    let reach = POOL_REED_WIDTH as isize;
+    let mut reed = vec![false; across * across];
+    for row in 0..across {
+        for column in 0..across {
+            if in_a_pool(column, row) || !bog(column, row) {
+                continue;
+            }
+            // within the width of the pool, measured round
+            let near = (-reach..=reach).any(|down| {
+                (-reach..=reach).any(|along| {
+                    let (other_column, other_row) = (column as isize + along, row as isize + down);
+                    along * along + down * down <= reach * reach
+                        && (0..across as isize).contains(&other_column)
+                        && (0..across as isize).contains(&other_row)
+                        && in_a_pool(other_column as usize, other_row as usize)
+                })
+            });
+            if !near {
+                continue;
+            }
+            // the stand: the nearest of points scattered one to a cell of the world's lattice, so stands are
+            // rounded and run on across a piece's side
+            let (east, north) = (corner.0 + column as f64, corner.1 - row as f64);
+            let (home_east, home_north) = (
+                (east / POOL_REED_STAND).floor(),
+                (north / POOL_REED_STAND).floor(),
+            );
+            let mut nearest = (f64::MAX, 0.0);
+            for cell_east in -1..=1 {
+                for cell_north in -1..=1 {
+                    let cell = (home_east as i64 + cell_east, home_north as i64 + cell_north);
+                    let middle = (
+                        (cell.0 as f64 + stand_hash(cell, 1)) * POOL_REED_STAND,
+                        (cell.1 as f64 + stand_hash(cell, 2)) * POOL_REED_STAND,
+                    );
+                    let distance = (middle.0 - east).powi(2) + (middle.1 - north).powi(2);
+                    if distance < nearest.0 {
+                        nearest = (distance, stand_hash(cell, 3));
+                    }
+                }
+            }
+            // and thin in its stand: reed on this share of its samples, moss between
+            let sample = (east.floor() as i64, north.floor() as i64);
+            reed[row * across + column] =
+                nearest.1 < POOL_REED_SHARE && stand_hash(sample, 4) < POOL_REED_THICK;
+        }
+    }
+    reed
+}
+
+/// A number from 0 to 1 for a cell of a world lattice and a salt.
+fn stand_hash(cell: (i64, i64), salt: u64) -> f64 {
+    let mut seed = (cell.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (cell.1 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ salt.wrapping_mul(0x1656_67B1_9E37_79F9);
+    seed ^= seed >> 31;
+    seed = seed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    seed ^= seed >> 29;
+    (seed >> 11) as f64 / ((1u64 << 53) as f64)
 }
 
 /// How far round each of the generator's clumps of reeds along the water (`Pieces::reeds`) reed
@@ -483,6 +570,47 @@ mod tests {
     use atrium_tiles::WayKind;
 
     #[test]
+    fn reed_stands_round_a_bogs_pool_within_two_metres_on_the_bog_and_not_all_round() {
+        // a pool of 10 m across in the middle of a bog
+        let in_a_pool = |column: usize, row: usize| {
+            let (east, south) = (column as f64 - 64.0, row as f64 - 64.0);
+            east * east + south * south < 25.0
+        };
+        let reed = round_the_pools(in_a_pool, |_, _| true, (0.0, 0.0));
+        let across = PlantField::ACROSS;
+        let (mut on_the_bank, mut bank) = (0, 0);
+        for row in 0..across {
+            for column in 0..across {
+                let near = (0..across).any(|other_row| {
+                    (0..across).any(|other_column| {
+                        in_a_pool(other_column, other_row)
+                            && column.abs_diff(other_column).pow(2) + row.abs_diff(other_row).pow(2)
+                                <= POOL_REED_WIDTH.pow(2)
+                    })
+                });
+                let here = reed[row * across + column];
+                assert!(
+                    !(here && in_a_pool(column, row)),
+                    "reed in the pool at {column},{row}"
+                );
+                assert!(!here || near, "reed far from the pool at {column},{row}");
+                if near && !in_a_pool(column, row) {
+                    bank += 1;
+                    on_the_bank += usize::from(here);
+                }
+            }
+        }
+        assert!(
+            on_the_bank > 0 && on_the_bank < bank,
+            "{on_the_bank} of {bank}"
+        );
+        // none off the bog
+        assert!(round_the_pools(in_a_pool, |_, _| false, (0.0, 0.0))
+            .iter()
+            .all(|reed| !reed));
+    }
+
+    #[test]
     fn nothing_grows_within_the_paths_drawn_width_and_its_edge_and_it_grows_just_past_it() {
         // a path running east along the piece's 10th row, from the west side to the east side
         let corner = (0.0, 0.0);
@@ -562,7 +690,7 @@ mod tests {
     }
 
     #[test]
-    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_and_nothing_else_yet(
+    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_tussocks_on_a_bog_and_nothing_else_yet(
     ) {
         let grown: Vec<TileKind> = TileKind::ALL
             .into_iter()
@@ -577,6 +705,7 @@ mod tests {
                 TileKind::Damp,
                 TileKind::Crop,
                 TileKind::Heath,
+                TileKind::Bog,
                 TileKind::Sand,
                 TileKind::Marsh,
                 TileKind::Dike

@@ -68,6 +68,23 @@ pub fn constants() -> String {
     // the colour of a meadow in the drawing, which ground grown over with grass it does not have is
     // greened towards, and of the concrete round a lighthouse's foot (`landmarks`)
     let meadow = atrium_tiles::TileKind::Meadow.colour();
+    constant("DOME_ACROSS", crate::clumps::DOME_ACROSS);
+    constant("DOME_SMALLEST", crate::clumps::DOME_SMALLEST);
+    constant("DOME_LARGEST", crate::clumps::DOME_LARGEST);
+    constant("DOME_LOWEST", crate::clumps::DOME_LOWEST);
+    constant("DOME_HIGHEST", crate::clumps::DOME_HIGHEST);
+    constant("DOME_HEIGHT_SKEW", crate::clumps::DOME_HEIGHT_SKEW);
+    constant("LOBE_DEPTH", crate::clumps::LOBE_DEPTH);
+    constant("LOBE_WEIGHT_2", crate::clumps::LOBE_WEIGHTS[0]);
+    constant("LOBE_WEIGHT_3", crate::clumps::LOBE_WEIGHTS[1]);
+    constant("LOBE_WEIGHT_5", crate::clumps::LOBE_WEIGHTS[2]);
+    constant("DOME_EMPTY", crate::clumps::DOME_EMPTY);
+    constant("DOME_TURN_00", crate::clumps::TURN[0][0]);
+    constant("DOME_TURN_01", crate::clumps::TURN[0][1]);
+    constant("DOME_TURN_10", crate::clumps::TURN[1][0]);
+    constant("DOME_TURN_11", crate::clumps::TURN[1][1]);
+    constant("DOME_SHIFT", crate::clumps::SHIFT);
+    constant("DOME_MIDDLE_IN", crate::clumps::MIDDLE_IN);
     constant("MEADOW_RED", f64::from(meadow[0]));
     constant("MEADOW_GREEN", f64::from(meadow[1]));
     constant("MEADOW_BLUE", f64::from(meadow[2]));

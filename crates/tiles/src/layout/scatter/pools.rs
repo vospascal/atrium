@@ -24,10 +24,10 @@
 
 use crate::kinds::{rules, Role, TileKind};
 use crate::layout::height::Surface;
-use crate::layout::ponds::{circle, long, Pool};
+use crate::layout::ponds::{lobed, long, Pool};
 use crate::point::{smoothstep, Point};
 
-use super::grid::{candidate, cells, roll, size, width};
+use super::grid::{candidate, cells, roll, size, turns, width};
 use super::nearby::Nearby;
 use super::World;
 
@@ -109,7 +109,10 @@ pub(super) fn candidates(world: &World, nearby: &Nearby) -> Vec<Candidate> {
                 continue;
             }
             let radius = size(world.seed, across, up, pool_rules.radius);
-            let pool = circle(kind, point, radius, world.warp);
+            let lobes = pool_rules
+                .lobes
+                .map(|depth| (depth, turns(world.seed, across, up)));
+            let pool = lobed(kind, point, radius, lobes, world.warp);
             if !is_placeable(&pool, kind, nearby) {
                 continue;
             }

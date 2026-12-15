@@ -307,6 +307,9 @@ pub(crate) struct PoolRules {
     pub(crate) fill: &'static str,
     /// Where the ground has swales, the pools lie in their troughs and are long.
     pub(crate) troughs: Option<Troughs>,
+    /// How deep a round pool's outline is lobed (`ponds::lobed`), or `None` for a plain circle: 0.4 brings it in
+    /// to three sevenths of its radius in its deepest bay.
+    pub(crate) lobes: Option<f64>,
 }
 
 /// The pools of a ground with swales: long, thin, lying in a trough along its length.

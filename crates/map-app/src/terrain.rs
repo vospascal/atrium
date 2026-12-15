@@ -61,6 +61,20 @@ struct Grid {
     tree_sizes: StandSizes,
     /// What grows on the chunk (`plants.rs`), if anything does.
     plants: Option<Arc<PlantField>>,
+    /// The bog's moss clumps whose middles lie in the chunk (`clumps.rs`), by the cell of `CLUMP_CELL` metres they
+    /// reach into, so what lies on the ground (a tree's shadow) can lie on them.
+    clumps: HashMap<(i64, i64), Vec<crate::clumps::Clump>>,
+}
+
+/// The side of a cell of a chunk's index of its moss clumps, in metres.
+const CLUMP_CELL: f64 = 4.0;
+
+/// The cell of a chunk's index of its moss clumps that a point is in.
+fn clump_cell(east: f64, north: f64) -> (i64, i64) {
+    (
+        (east / CLUMP_CELL).floor() as i64,
+        (north / CLUMP_CELL).floor() as i64,
+    )
 }
 
 /// The height of the surface of a cell at a point of it, `across` of the way from
@@ -109,7 +123,23 @@ impl Terrain {
                 .fold(0.0, f64::max),
             tree_sizes: StandSizes::of(&land.trees),
             plants: land.plants.clone(),
+            clumps: HashMap::new(),
         };
+        for clump in crate::clumps::clumps(piece, &land.heights) {
+            let [east, north, _, radius, ..] = clump.map(f64::from);
+            let (from, to) = (
+                clump_cell(east - radius, north - radius),
+                clump_cell(east + radius, north + radius),
+            );
+            for cell_east in from.0..=to.0 {
+                for cell_north in from.1..=to.1 {
+                    grid.clumps
+                        .entry((cell_east, cell_north))
+                        .or_default()
+                        .push(clump);
+                }
+            }
+        }
         let tallest = land
             .trees
             .iter()
@@ -194,6 +224,26 @@ impl Terrain {
                 .then(|| self.height_in(other, east, north))
                 .flatten()
         })
+    }
+
+    /// The height of what lies on the ground at a point: the surface, or the top of a bog's moss clump over it.
+    pub fn top(&self, east: f64, north: f64) -> Option<f64> {
+        let ground = self.height(east, north)?;
+        // a clump reaches out of the chunk its middle is in
+        let piece = Piece::at(east, north);
+        let clumps = (-1..=1)
+            .flat_map(|across| (-1..=1).map(move |down| (across, down)))
+            .filter_map(|(across, down)| {
+                let (west, north_side) = piece.corner();
+                self.grids.get(&Piece::at(
+                    west + (f64::from(across) + 0.5) * Piece::SIDE,
+                    north_side - (0.5 - f64::from(down)) * Piece::SIDE,
+                ))
+            })
+            .filter_map(|grid| grid.clumps.get(&clump_cell(east, north)))
+            .filter_map(|clumps| crate::clumps::surface(clumps, east, north))
+            .reduce(f64::max);
+        Some(clumps.map_or(ground, |clumps| clumps.max(ground)))
     }
 
     /// The height of the surface at a point, or 0, the paper.
@@ -297,6 +347,8 @@ pub struct MeshVertex {
     pub uv: [f32; 2],
     /// Whether the ground here is bare dry sand (`Ground::bare_sand`).
     pub bare_sand: bool,
+    /// Whether it is a bog's sphagnum (`Ground::moss`).
+    pub moss: bool,
     /// How much of it is grown over with grass the drawing does not have (`Ground::grass`).
     pub grass: f32,
     /// How much of it is a landmark's concrete footing (`Ground::footing`).
@@ -371,6 +423,7 @@ impl GroundMesh {
                         INNER_UV[1] + (INNER_UV[3] - INNER_UV[1]) * down,
                     ],
                     bare_sand: heights.bare_sand(column, row),
+                    moss: heights.moss(column, row),
                     grass: heights.grass(column, row),
                     footing: heights.footing(column, row),
                     tramline: heights.tramline(column, row),

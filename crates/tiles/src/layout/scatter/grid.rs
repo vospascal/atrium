@@ -9,6 +9,7 @@ pub(super) const SALT_UP: u64 = 0x7472_6565_0002;
 pub(super) const SALT_SIZE: u64 = 0x7472_6565_0003;
 pub(super) const SALT_CHANCE: u64 = 0x7472_6565_0004;
 pub(super) const SALT_WIDTH: u64 = 0x7472_6565_0005;
+pub(super) const SALT_LOBES: [u64; 3] = [0x7472_6565_0006, 0x7472_6565_0007, 0x7472_6565_0008];
 
 /// The cells of side `cell` that cover the box from `bounds.0` to `bounds.1`.
 pub(super) fn cells(bounds: (Point, Point), cell: f64) -> impl Iterator<Item = (i64, i64)> {
@@ -39,6 +40,11 @@ pub(super) fn size(seed: u64, across: i64, up: i64, range: (f64, f64)) -> f64 {
 /// not the one `size` gives: the width of a pool whose length is the size.
 pub(super) fn width(seed: u64, across: i64, up: i64, range: (f64, f64)) -> f64 {
     range.0 + (range.1 - range.0) * cell_unit(seed, across, up, SALT_WIDTH)
+}
+
+/// The turns of the waves of a lobed pool's outline (`ponds::lobed`), from the cell's hash.
+pub(super) fn turns(seed: u64, across: i64, up: i64) -> [f64; 3] {
+    SALT_LOBES.map(|salt| std::f64::consts::TAU * cell_unit(seed, across, up, salt))
 }
 
 /// The cell's roll for having a candidate at all: it has one when this is below its chance.

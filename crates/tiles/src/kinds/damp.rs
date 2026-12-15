@@ -39,6 +39,7 @@ pub(super) const RULES: KindRules = KindRules {
             length: (6.0, 14.0),
             width: (1.2, 2.0),
         }),
+        lobes: None,
     }),
     creeks: None,
 };

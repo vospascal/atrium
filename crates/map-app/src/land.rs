@@ -33,7 +33,18 @@ impl Land {
         // what the kind of ground grows, reed round the generator's clumps of reeds along the water,
         // and nothing where the generator has water or the walking path
         let (grounds, water) = (pieces.grounds(piece), pieces.water(piece));
-        let reed = plants::round_the_reeds(pieces.reeds(piece), piece.corner());
+        let mut reed = plants::round_the_reeds(pieces.reeds(piece), piece.corner());
+        // and in stands round a bog's pools
+        if let Some(grounds) = grounds {
+            let round_the_pools = plants::round_the_pools(
+                |column, row| grounds.in_a_pool(column, row),
+                |column, row| grounds.at(column, row) == Some(TileKind::Bog),
+                piece.corner(),
+            );
+            for (reed, pool) in reed.iter_mut().zip(round_the_pools) {
+                *reed |= pool;
+            }
+        }
         // how far in the generator's drifts of heather, of marram and of dune grass each sample is
         let drifts_of = |plant: Plant| {
             let drifts: Vec<_> = pieces
@@ -80,6 +91,14 @@ impl Land {
             .zip(&by_the_water)
             .map(|(edge, water)| *edge || *water)
             .collect();
+        // a bog's tussocks and cotton grass keep off the pool's rim, which the shader frays in and out by about a
+        // metre (`POOL_FRAY` in `water.wgsl`), so none stands in the water; only reed stands at its edge
+        let by_a_pool = grounds.map(|grounds| {
+            plants::near_the_edge(
+                |column, row| !grounds.in_a_pool(column, row),
+                plants::POOL_RIM_CLEAR,
+            )
+        });
         // the lighthouse's dune is grown over with grass
         let dune_grass = crate::landmarks::grass_round_the_lighthouse(pieces, piece);
         // sand with no water on it, no path over it and no marram or dune grass on it is bare: the wind ripples
@@ -96,6 +115,13 @@ impl Land {
                         && water.is_none_or(|water| water.kind(column, row).is_none())
                 })
             })
+            // a raised bog is all sphagnum where it is not water, a pool or a path
+            .with_moss(|column, row| {
+                grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Bog)
+                    && water.is_none_or(|water| water.kind(column, row).is_none())
+                    && grounds.is_none_or(|grounds| !grounds.in_a_pool(column, row))
+                    && !path[row * PlantField::ACROSS + column]
+            })
             .with_bare_sand(|column, row| {
                 grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sand)
                     && water.is_none_or(|water| water.kind(column, row).is_none())
@@ -109,6 +135,10 @@ impl Land {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {
                 return None;
             }
+            // nor in a bog's pools, which the water's field does not hold
+            if grounds.is_some_and(|grounds| grounds.in_a_pool(column, row)) {
+                return None;
+            }
             // a path is trodden bare: its earth shows, as the drawing draws it
             if path[row * PlantField::ACROSS + column] {
                 return None;
@@ -120,6 +150,13 @@ impl Land {
                 return plants::growth(TileKind::Meadow);
             }
             let kind = grounds?.at(column, row)?;
+            if kind == TileKind::Bog
+                && by_a_pool
+                    .as_ref()
+                    .is_some_and(|near| near[row * PlantField::ACROSS + column])
+            {
+                return None;
+            }
             let growth = plants::growth(kind)?;
             if kind == TileKind::Crop && on_the_bank[row * PlantField::ACROSS + column] {
                 // the ditch's bank is plain grass

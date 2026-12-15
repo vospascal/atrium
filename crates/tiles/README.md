@@ -329,6 +329,14 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   and swells by up to 0.3 m, is never folded and stays more than three times as long as wide (`LONGEST_RATIO` 4.5, as 1.4 of
   the width is the most the outline can add). Contours, shading, trees, the path and the 3D model read the same `Surface::height`, so
   nothing else changed: the path stays off the sea because the beach is above the water (a test walks the path of every start map).
+- **A bog's pools are lobed before the warp, and peat brown** (`PoolRules::lobes`, `ponds::lobed`, 2026-12-15, Pascal:
+  "the ponds a bit more of an organic shape as well"). A pool of 2 to 5 m is about the warp's own size (3.8 m), so the
+  warp alone left it a round hole; its radius towards an angle is now waves of 2, 3 and 5 to a turn at the cell's own
+  turns (`grid::turns`), depth 0.6, never past the radius, so `reach` and every clearance stay as they were. Only the
+  bog has lobes; ponds and damp ground's puddles stay round. A finer fray is not here: the map draws a pool from the
+  drawing's 2 m texels, which smooth it away, so the map's shader frays the edge (map-app README, "A raised bog").
+  The fill is peat water, `#3d3326`, and `Grounds::in_a_pool` says which samples are in a pool of a bog or damp
+  ground, which the water's field does not hold, so the map grows nothing and lays no moss there.
 - **The drawing asks one function where a thing goes.** `View::project(point, height)` gives a place on
   the page: from above it ignores the height, tilted it puts north up, foreshortens north-south by
   `sin 50 degrees` and lifts by `height * cos 50 degrees`. Every layer says at what height each of its

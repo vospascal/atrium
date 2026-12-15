@@ -29,6 +29,9 @@ pub struct Grounds {
     tramlines: Vec<u8>,
     /// Whether each sample is in a harvested field; empty for a piece with no crop.
     harvested: Vec<bool>,
+    /// Whether each sample is in a pool of a bog or damp ground (water the generator gives no depth); empty for a
+    /// piece no pool reaches.
+    pooled: Vec<bool>,
 }
 
 /// The step a sample's distance to a tramline is held in, in metres: from `-TRAMLINE_TOLD` to `TRAMLINE_TOLD`
@@ -63,6 +66,19 @@ impl Grounds {
             && row < Grounds::ACROSS
             && self
                 .harvested
+                .get(row * Grounds::ACROSS + column)
+                .copied()
+                .unwrap_or(false)
+    }
+
+    /// Whether the sample `column` from the west side and `row` from the north side is in a pool of a bog or of
+    /// damp ground: the drawing's water, which the water's field does not hold (it has no depth), so a consumer
+    /// that grows plants where there is no water asks here too.
+    pub fn in_a_pool(&self, column: usize, row: usize) -> bool {
+        column < Grounds::ACROSS
+            && row < Grounds::ACROSS
+            && self
+                .pooled
                 .get(row * Grounds::ACROSS + column)
                 .copied()
                 .unwrap_or(false)
@@ -115,16 +131,46 @@ impl Grounds {
         } else {
             (Vec::new(), Vec::new())
         };
+        let side = (Grounds::ACROSS - 1) as f64 * Heights::STEP;
+        let near: Vec<_> = layout
+            .pools
+            .iter()
+            .filter(|pool| {
+                let reach = pool.reach();
+                pool.centre.x + reach >= east
+                    && pool.centre.x - reach <= east + side
+                    && pool.centre.y - reach <= north
+                    && pool.centre.y + reach >= north - side
+            })
+            .collect();
+        let pooled = if near.is_empty() {
+            Vec::new()
+        } else {
+            (0..Grounds::ACROSS * Grounds::ACROSS)
+                .map(|sample| {
+                    let (column, row) = (sample % Grounds::ACROSS, sample / Grounds::ACROSS);
+                    let point = Point::new(
+                        east + column as f64 * Heights::STEP,
+                        north - row as f64 * Heights::STEP,
+                    );
+                    near.iter().any(|pool| pool.contains(point))
+                })
+                .collect()
+        };
         Grounds {
             kinds,
             tramlines,
             harvested,
+            pooled,
         }
     }
 
     /// How many bytes the samples hold.
     pub(crate) fn held_bytes(&self) -> usize {
-        std::mem::size_of_val(self.kinds.as_slice()) + self.tramlines.len() + self.harvested.len()
+        std::mem::size_of_val(self.kinds.as_slice())
+            + self.tramlines.len()
+            + self.harvested.len()
+            + self.pooled.len()
     }
 
     /// `hash` with these grounds mixed in, for a piece's fingerprint.
@@ -136,8 +182,11 @@ impl Grounds {
         let hash = self.tramlines.iter().fold(hash, |hash, step| {
             (hash ^ u64::from(*step)).wrapping_mul(0x0000_0100_0000_01b3)
         });
-        self.harvested.iter().fold(hash, |hash, harvested| {
+        let hash = self.harvested.iter().fold(hash, |hash, harvested| {
             (hash ^ u64::from(*harvested)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        self.pooled.iter().fold(hash, |hash, pooled| {
+            (hash ^ u64::from(*pooled)).wrapping_mul(0x0000_0100_0000_01b3)
         })
     }
 }

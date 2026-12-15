@@ -54,6 +54,8 @@ struct WaterWorld {
 @group(1) @binding(2) var shelter_map: texture_2d<f32>;
 @group(1) @binding(3) var shelter_sampler: sampler;
 
+// a moss clump's lobed outline (`clump_outline` in `shader.wgsl`)
+const CLUMP_LOBES: vec4<f32> = vec4<f32>(LOBE_DEPTH, LOBE_WEIGHT_2, LOBE_WEIGHT_3, LOBE_WEIGHT_5);
 const TAU: f32 = 6.28318530718;
 
 // The numbers that are choices of the eye are not constants here: they are the look (`water.look`, `look.rs`), a
@@ -81,6 +83,8 @@ struct GroundFragment {
     // how far a crop's nearest tramline is, signed, from -`TRAMLINE_TOLD` at 0 to `TRAMLINE_TOLD` at 1
     // (`Ground::tramline`)
     @location(5) tramline: f32,
+    // how much of it is a bog's sphagnum (`Ground::moss`)
+    @location(6) moss: f32,
 }
 
 // The colour the drawing has a meadow in (`TileKind::Meadow`'s), which ground grown over with grass the
@@ -99,7 +103,8 @@ const SOIL: vec3<f32> = vec3<f32>(SOIL_RED / 255.0, SOIL_GREEN / 255.0, SOIL_BLU
 // but many times that across a triangle of the mesh whose corners lie on two sides of the turn between two
 // lines, from far one way to far the other, where the distance is not a distance and no track is drawn.
 fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, steepness: f32) -> vec3<f32> {
-    let grown = mix(colour, GRASS_GROUND, fragment.grass * GRASS_GROUND_MOST);
+    let mossy = mix(colour, moss_colour(fragment.world, footprint), fragment.moss);
+    let grown = mix(mossy, GRASS_GROUND, fragment.grass * GRASS_GROUND_MOST);
     let distance = (2.0 * fragment.tramline - 1.0) * TRAMLINE_TOLD;
     let off_the_track = abs(abs(distance) - 0.5 * TRAMLINE_TRACKS) - 0.5 * TRACK_WIDTH;
     let in_the_track = clamp(0.5 - off_the_track / max(footprint, 0.001), 0.0, 1.0)
@@ -109,11 +114,330 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     return mix(tracked, FOOTING, fragment.footing);
 }
 
+// A raised bog's carpet of sphagnum (by eye from the "Hoogveen" of Pascal's `docs/sketches/dutch-nature-tiles-set-2.png`
+// and photographs of the Fochteloërveen), painted on the ground (`moss_colour`) with its tussocks standing on it
+// (`plants.wgsl`): hummocks of red and rust bog moss
+// (Sphagnum rubellum, magellanicum) with olive and green hollows between (S. cuspidatum in the wet), this many metres
+// across, and a mottle of heads this many across over it. A hummock stands up to this many metres over a hollow, as
+// its light and shade have it (0.2 to 0.5 m in a living bog; Pascal 2026-12-15: "more like hills terrain in its
+// texture"); on them the moss bulges up in round domes, the clumps that also stand as shapes (`clumps.rs`, which
+// owns their numbers: DOME_ACROSS, DOME_SMALLEST, DOME_LARGEST, DOME_EMPTY, DOME_LOWEST, DOME_HIGHEST, DOME_HEIGHT_SKEW, the lattice's turn and shift), one in a
+// lattice cell (its middle `DOME_MIDDLE_IN` in from the cell's sides, so with the largest radius no dome
+// reaches past the next cell) this many metres across, its radius a share of the cell between the two
+// numbers, as tall as this share of its radius; between the domes the moss is this much darker, in their shade.
+const HUMMOCK_ACROSS: f32 = 1.6;
+const MOTTLE_ACROSS: f32 = 0.35;
+const HUMMOCK_TALL: f32 = 0.4;
+const HOLLOW_DARK: f32 = 0.74;
+const DOME_BLEND: f32 = 0.06;
+// how far from straight up the moss's relief is lit from, in radians (50°, by eye)
+const MOSS_LIGHT_LEAN: f32 = 0.87;
+// the least light a side of the moss turned from the light keeps, before the gamma (by eye)
+const MOSS_SHADE_FLOOR: f32 = 0.25;
+const MOSS_RUST: vec3<f32> = vec3<f32>(0.6, 0.38, 0.25);
+const MOSS_ORANGE: vec3<f32> = vec3<f32>(0.68, 0.5, 0.3);
+const MOSS_OLIVE: vec3<f32> = vec3<f32>(0.6, 0.6, 0.32);
+const MOSS_WET: vec3<f32> = vec3<f32>(0.45, 0.52, 0.28);
+
+
+// Smooth noise from 0 to 1 at `at` (in cells), and how fast it rises east and north per cell.
+fn moss_noise(at: vec2<f32>, salt: u32) -> vec3<f32> {
+    let cell = floor(at);
+    let within = at - cell;
+    let eased = within * within * (3.0 - 2.0 * within);
+    let eased_slope = 6.0 * within * (1.0 - within);
+    let corner = vec2<i32>(cell);
+    let a = moss_hash(corner, salt);
+    let b = moss_hash(corner + vec2<i32>(1, 0), salt);
+    let c = moss_hash(corner + vec2<i32>(0, 1), salt);
+    let d = moss_hash(corner + vec2<i32>(1, 1), salt);
+    let twist = a - b - c + d;
+    return vec3<f32>(
+        a + (b - a) * eased.x + (c - a) * eased.y + twist * eased.x * eased.y,
+        eased_slope.x * ((b - a) + twist * eased.y),
+        eased_slope.y * ((c - a) + twist * eased.x),
+    );
+}
+
+// How far up between a hollow (0) and a hummock's top (1) the moss at `world` is, and how fast that rises east and
+// north per metre: two scales of noise, so the hummocks are not a grid.
+fn moss_rise(world: vec2<f32>) -> vec3<f32> {
+    // the two scales turned against each other and the lattice, so no hummock has a straight side along it
+    let first_turn = mat2x2<f32>(0.8, 0.6, -0.6, 0.8);
+    let second_turn = mat2x2<f32>(0.34, -0.94, 0.94, 0.34);
+    let broad = moss_noise(first_turn * world / HUMMOCK_ACROSS, 811u);
+    let small = moss_noise(second_turn * world / (0.45 * HUMMOCK_ACROSS) + 31.0, 812u);
+    // a slope back in the world's axes is the turn's transpose times it
+    return vec3<f32>(
+        0.65 * broad.x + 0.35 * small.x,
+        0.65 * (transpose(first_turn) * broad.yz) / HUMMOCK_ACROSS
+            + 0.35 * (transpose(second_turn) * small.yz) / (0.45 * HUMMOCK_ACROSS),
+    );
+}
+
+// The colour of the moss at `world` whose rise is `rise`: rust on a hummock's top, olive and green in a hollow, with
+// `mottle_seen` (0 to 1) of the mottle of its heads, none where a pixel is wider than one.
+fn moss_tone(world: vec2<f32>, rise: f32, mottle_seen: f32) -> vec3<f32> {
+    let top = smoothstep(0.45, 0.68, rise);
+    let wet = 1.0 - smoothstep(0.25, 0.4, rise);
+    let mottle = mix(0.5, moss_noise(world / MOTTLE_ACROSS, 813u).x, mottle_seen);
+    let hummock = mix(MOSS_RUST, MOSS_ORANGE, mottle);
+    let hollow = mix(MOSS_OLIVE, MOSS_WET, wet) * (0.9 + 0.2 * mottle);
+    return mix(hollow, hummock, top);
+}
+
+// The grain of a bog's moss heads seen near (a sphagnum head is 1 to 2 cm; a grain stands for a few), and how much
+// lighter or darker a grain is at most, faded to none where a pixel is wider than a grain.
+const GRAIN_ACROSS: f32 = 0.03;
+const GRAIN_TONE: f32 = 0.14;
+
+// how many metres the drawing's soft edge of a pool is across (its pictures' texels), which a pool's crisp edge is
+// softened over in pixels; and how dark the wet sphagnum of a bog pool's rim is against the hollows' (by eye)
+const POOL_EDGE_SOFT: f32 = 2.0;
+const POOL_RIM_DARK: f32 = 0.85;
+// the fray of a bog pool's edge: small bays and tufts where the moss and the grass grow out into the water (Pascal's
+// photograph of a ven in the Peel, 2026-12-15), two octaves of noise this many metres across moving the edge up the
+// drawing's soft edge by this much of its ramp. By eye.
+const POOL_FRAY_ACROSS: f32 = 1.4;
+const POOL_FRAY: f32 = 0.8;
+
+// The moss's surface in light and shade: the hummocks' and domes' slopes, and over them the heads of the moss as a pile
+// of round heads, one in a lattice cell this many metres across (a sphagnum head is 1 to 2 cm), its radius a share of
+// the cell between the two numbers, lit out to this share of its radius, its top this much lighter and its rim and the
+// gaps between heads this much darker (by eye, from Pascal's references of a moss carpet, 2026-12-15). Lit as the bare sand's ripples are
+// (`ripple_light`): the beam on the face over the beam on level ground, the sky lighting both alike.
+const TIP_ACROSS: f32 = 0.018;
+const HEAD_SMALLEST: f32 = 0.6;
+const HEAD_LARGEST: f32 = 0.85;
+const HEAD_LIT_TO: f32 = 0.5;
+const HEAD_TOP_LIGHT: f32 = 1.04;
+const HEAD_GAP_DARK: f32 = 0.88;
+// The lobes a clump is made of (`moss_lobes`): the large ones a lattice of this many metres a cell, their height this
+// share of a cell, the small ones this share of their size,
+// and a crease this much darker (by eye, from
+// Pascal's references of a moss carpet and a moss texture's maps).
+const LOBE_ACROSS: f32 = 0.36;
+const LOBE_TALL: f32 = 0.22;
+const LOBE_SHRINK: f32 = 0.42;
+// how soft the join of two lobes is, in cells of height, and their radius as a share of a cell
+const LOBE_BLEND: f32 = 0.11;
+const LOBE_SMALLEST: f32 = 0.7;
+const LOBE_LARGEST: f32 = 1.0;
+const LOBE_CREASE_DARK: f32 = 0.92;
+// the creases' own colour, and how much of it they take
+const MOSS_CREASE: vec3<f32> = vec3<f32>(0.32, 0.4, 0.18);
+const LOBE_CREASE_GREEN: f32 = 0.3;
+// how much a head's own roundness leans the light on it, and how much lighter or darker one head is than the next
+// (the speckle of a moss carpet: some heads catch the light, some lie lower; Pascal's references, 2026-12-15:
+// "the height and colors are good, just texture is off")
+const HEAD_ROUND: f32 = 0.3;
+const HEAD_SPECKLE: f32 = 0.1;
+
+// The moss's round domes at `world`: in x how high the point is up the highest dome over it, as a share of that
+// dome's top (0 between the domes), and in yz that dome's slope in metres per metre. A dome is a cap of a sphere's
+// shape as tall as its own height: height = top * inside * (2 - inside) with inside 1 less the square of the distance
+// over the radius.
+fn moss_dome(world: vec2<f32>) -> vec3<f32> {
+    // the lattice turned against the hummocks', so no row of domes lines up with a hex side
+    let turn = mat2x2<f32>(DOME_TURN_00, DOME_TURN_01, DOME_TURN_10, DOME_TURN_11);
+    let at = turn * world / DOME_ACROSS + DOME_SHIFT;
+    let home = floor(at);
+    // the domes' heights joined by a smooth maximum (a sum of exponentials, `DOME_BLEND` of a cell soft), so where two
+    // meet they run into each other in a rounded hollow, not a crease
+    var weights = 0.0;
+    var weighted_height = 0.0;
+    var weighted_slope = vec2<f32>(0.0);
+    for (var east = -1; east <= 1; east++) {
+        for (var north = -1; north <= 1; north++) {
+            let cell = home + vec2<f32>(f32(east), f32(north));
+            let corner = vec2<i32>(cell);
+            let middle = cell + DOME_MIDDLE_IN + (1.0 - 2.0 * DOME_MIDDLE_IN) * vec2<f32>(moss_hash(corner, 824u), moss_hash(corner, 825u));
+            // none in an empty cell (`clumps::DOME_EMPTY`)
+            let radius = select(mix(DOME_SMALLEST, DOME_LARGEST, moss_hash(corner, 826u)), 0.0001, moss_hash(corner, 828u) < DOME_EMPTY);
+            // the way out from its middle in the world's frame, over the radius, where its lobed outline is measured
+            let out = transpose(turn) * (at - middle) / radius;
+            let reach = clump_outline(atan2(out.y, out.x), clump_turns(corner), CLUMP_LOBES);
+            // a bump to its lobed outline, full and round over its top and rising from the hollow at its edge as a
+            // cushion does from the water (outside it nothing, its slope too)
+            let inside = max(1.0 - dot(out, out) / (reach.x * reach.x), 0.0);
+            // its own height, in cells (`clumps::clump_of`)
+            let top = (DOME_LOWEST + (DOME_HIGHEST - DOME_LOWEST) * pow(moss_hash(corner, 829u), DOME_HEIGHT_SKEW)) / DOME_ACROSS;
+            let height = top * inside * (2.0 - inside);
+            // d(inside)/d(out): -2 out / reach² + 2 |out|² reach' / reach³ times d(angle)/d(out) = (-y, x) / |out|²
+            let across = vec2<f32>(-out.y, out.x);
+            let d_inside = -2.0 * out / (reach.x * reach.x) + 2.0 * reach.y / (reach.x * reach.x * reach.x) * across;
+            // d(height)/d(at) in the world's frame, turned to the lattice's as the rest is summed in it
+            let gradient = select(vec2<f32>(0.0), turn * (2.0 * top * (1.0 - inside) * d_inside / radius), inside > 0.0);
+            let weight = exp(height / DOME_BLEND);
+            weights += weight;
+            weighted_height += weight * height;
+            weighted_slope += weight * gradient;
+        }
+    }
+    let height = weighted_height / weights;
+    // how high up its clump the point is, the low clumps counted full from a few centimetres up
+    let full = 0.08 / DOME_ACROSS;
+    return vec3<f32>(clamp(height / full, 0.0, 1.0), transpose(turn) * (weighted_slope / weights));
+}
+
+// One layer of a clump's lobes: round lobes on a jittered lattice `across` metres a cell, turned by `turn`, so wide
+// (`LOBE_SMALLEST` to `LOBE_LARGEST` of a cell in radius) that they overlap and cover the surface, joined by a smooth
+// maximum: where two meet is a crease along an arc, a network of thin curved lines round every lobe (as in Pascal's
+// reference maps, 2026-12-15). A lobe reaches at most two cells from its own, so the five by five cells round the
+// point hold every lobe over it. In x how far up its own lobe the point is, 0 at a crease's foot and 1 on top, in yz
+// the slope.
+fn lobe_layer(world: vec2<f32>, across: f32, turn: mat2x2<f32>, salt: u32) -> vec3<f32> {
+    let at = turn * world / across + 13.0;
+    let home = floor(at);
+    var weights = 0.0;
+    var weighted_share = 0.0;
+    var weighted_slope = vec2<f32>(0.0);
+    for (var east = -2; east <= 2; east++) {
+        for (var north = -2; north <= 2; north++) {
+            let cell = home + vec2<f32>(f32(east), f32(north));
+            let corner = vec2<i32>(cell);
+            let middle = cell + vec2<f32>(moss_hash(corner, salt), moss_hash(corner, salt + 1u));
+            let radius = mix(LOBE_SMALLEST, LOBE_LARGEST, moss_hash(corner, salt + 2u));
+            let out = (at - middle) / radius;
+            let inside = 1.0 - dot(out, out);
+            if (inside > 0.0) {
+                // a cap of a sphere's shape: steep at its foot, so two overlapping meet in a crease
+                let share = sqrt(inside);
+                let height = LOBE_TALL * radius * share;
+                let weight = exp(height / LOBE_BLEND);
+                weights += weight;
+                weighted_share += weight * share;
+                weighted_slope += weight * (-LOBE_TALL * out / max(share, 0.15));
+            }
+        }
+    }
+    if (weights <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    return vec3<f32>(weighted_share / weights, transpose(turn) * (weighted_slope / weights));
+}
+
+// The lobes of a clump at `world`: a layer of large round lobes and over it one of small ones, each layer left out
+// where a pixel is wider than its lobes (`footprint`). In x how high the point is up them (0 in a crease), in yz the
+// slope.
+fn moss_lobes(world: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let large_seen = detail_seen(LOBE_ACROSS, footprint);
+    let small_seen = detail_seen(LOBE_ACROSS * LOBE_SHRINK, footprint);
+    var lobes = vec3<f32>(1.0, 0.0, 0.0);
+    if (large_seen > 0.0) {
+        let large = lobe_layer(world, LOBE_ACROSS, mat2x2<f32>(0.28, 0.96, -0.96, 0.28), 841u);
+        lobes = vec3<f32>(mix(1.0, large.x, large_seen), large.yz * large_seen);
+        if (small_seen > 0.0) {
+            let small = lobe_layer(world, LOBE_ACROSS * LOBE_SHRINK, mat2x2<f32>(0.96, -0.28, 0.28, 0.96), 851u);
+            lobes = vec3<f32>(lobes.x * mix(1.0, mix(0.6, 1.0, small.x), small_seen), lobes.yz + 0.6 * small.yz * small_seen);
+        }
+    }
+    return lobes;
+}
+
+fn moss_light(world: vec2<f32>, rise: vec3<f32>, lobe: vec3<f32>, footprint: f32) -> f32 {
+    let along_rise = clamp((rise.x - 0.3) / 0.45, 0.0, 1.0);
+    var slope = HUMMOCK_TALL * 6.0 * along_rise * (1.0 - along_rise) / 0.45 * rise.yz;
+    // the dome the point is on: the highest of the neighbouring cells' domes there
+    let dome = moss_dome(world);
+    slope = slope + dome.yz;
+    // the hollows between the domes in their shade, deepest where no dome reaches; a dome's foot darker than its top
+    var low = mix(HOLLOW_DARK, 1.0, smoothstep(0.0, 0.5, dome.x));
+    // the lobes a clump is made of, in shade in the creases between them
+    slope = slope + lobe.yz;
+    low = low * mix(LOBE_CREASE_DARK, 1.0, smoothstep(0.25, 0.7, lobe.x));
+    // the heads of the moss: a fine speckle of small round heads packed side by side, the nearest of the jittered
+    // points of a lattice, each a little lit as a ball is and a little lighter or darker than the next, softly darker
+    // in the gaps between them
+    let seen = detail_seen(TIP_ACROSS, footprint);
+    var deep = 1.0;
+    if (seen > 0.0) {
+        let at = world / TIP_ACROSS;
+        let home = floor(at);
+        var nearest = 9.0;
+        var middle = vec2<f32>(0.0);
+        var speckle = 0.0;
+        for (var east = -1; east <= 1; east++) {
+            for (var north = -1; north <= 1; north++) {
+                let cell = home + vec2<f32>(f32(east), f32(north));
+                let corner = vec2<i32>(cell);
+                let point = cell + vec2<f32>(moss_hash(corner, 821u), moss_hash(corner, 822u));
+                let distance = length(at - point);
+                // a ball's own size, from its cell: heads differ
+                let radius = mix(HEAD_SMALLEST, HEAD_LARGEST, moss_hash(corner, 823u));
+                // the ball nearest over its own size, so a big one wins over a small one near it
+                if (distance / radius < nearest) {
+                    nearest = distance / radius;
+                    middle = point;
+                    speckle = moss_hash(corner, 827u) - 0.5;
+                }
+            }
+        }
+        // on the ball: its surface's slope is the sphere's, -out / sqrt(1 - out²), leaned no steeper than the rim's
+        // light needs; past its rim the gap
+        let out = (at - middle) / max(nearest, 0.0001) * min(nearest, 1.0);
+        let up = sqrt(max(1.0 - dot(out, out), 0.0));
+        slope = slope + (-out / max(up, 0.35)) * HEAD_ROUND * seen;
+        let rim = smoothstep(HEAD_LIT_TO, 1.0, nearest);
+        deep = mix(1.0, mix(HEAD_TOP_LIGHT, HEAD_GAP_DARK, rim) * (1.0 + 2.0 * HEAD_SPECKLE * speckle), seen);
+    }
+    // the drawing's light is nearly overhead, which leaves a hummock's sides nearly as light as its top: the relief is
+    // lit from the light's way but leaning `MOSS_LIGHT_LEAN` from straight up, as the trees' crowns are measured
+    // against the light's lean (`trees.rs`), so the hills read
+    let way = view.light.xy / max(length(view.light.xy), 0.0001);
+    let light = vec3<f32>(way * sin(MOSS_LIGHT_LEAN), cos(MOSS_LIGHT_LEAN));
+    let normal = normalize(vec3<f32>(-slope, 1.0));
+    let beam = max(dot(normal, light), 0.0) / light.z;
+    let sky = view.ground.x;
+    // a side turned from the light still has the sky's light, never none: without a floor a steep back under the
+    // drawing's light (no sky share) came out black (Pascal: "black parts")
+    let lit = max(sky + (1.0 - sky) * beam, MOSS_SHADE_FLOOR);
+    return pow(lit, 1.0 / 2.2) * deep * low;
+}
+
+fn moss_colour(world: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let rise = moss_rise(world);
+    let lobe = moss_lobes(world, footprint);
+    // in the creases between the lobes the moss is a deeper green (the heads there are wetter and in shade), as the
+    // reference's colour map has it
+    let colour = mix(MOSS_CREASE, moss_tone(world, rise.x, clamp(1.5 - footprint / MOTTLE_ACROSS, 0.0, 1.0)),
+                     mix(1.0 - LOBE_CREASE_GREEN, 1.0, smoothstep(0.35, 0.85, lobe.x)));
+    let tone = colour * moss_light(world, rise, lobe, footprint);
+    let seen = clamp(1.5 - footprint / GRAIN_ACROSS, 0.0, 1.0);
+    let grain = (moss_noise(world / GRAIN_ACROSS, 814u).x - 0.5) * 2.0 * GRAIN_TONE * seen;
+    return tone * (1.0 + grain);
+}
+
 // How many metres the distance to a crop's tramline changes per metre of ground here (`grown_and_built`): taken
 // where every pixel of a quad takes the same way, as all derivatives must be.
 fn tramline_steepness(fragment: GroundFragment, footprint: f32) -> f32 {
     let change = max(abs(dpdx(fragment.tramline)), abs(dpdy(fragment.tramline))) * 2.0 * TRAMLINE_TOLD;
     return change / max(footprint, 0.0001);
+}
+
+// A clump of a bog's moss (`clumps.rs`): a copy of the clump shape, a point of it on a circle of radius 1 with the
+// share of the top it stands at and metres more, set at the clump's middle, ground and radius. The moss on it is the
+// ground's, the same paint the ground has under it (`moss_colour`), so the shape and the paint are one.
+@vertex
+fn vertex_clump(@location(0) shape: vec4<f32>, @location(1) clump: vec4<f32>, @location(2) top: f32, @location(3) turns: vec3<f32>) -> GroundFragment {
+    var fragment: GroundFragment;
+    // the circle drawn in to the clump's lobed outline
+    let world = clump.xy + shape.xy * clump.w * clump_outline(atan2(shape.y, shape.x), turns, CLUMP_LOBES).x;
+    fragment.clip = project(vec3<f32>(world, clump.z + top * shape.z + shape.w));
+    fragment.uv = vec2<f32>(0.0);
+    fragment.world = world;
+    fragment.bare_sand = 0.0;
+    fragment.moss = 1.0;
+    fragment.grass = 0.0;
+    fragment.footing = 0.0;
+    fragment.tramline = 1.0;
+    return fragment;
+}
+
+@fragment
+fn clump_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
+    let footprint = max(length(dpdx(fragment.world)), length(dpdy(fragment.world)));
+    return vec4<f32>(moss_colour(fragment.world, footprint), 1.0);
 }
 
 // The chunk's mesh with its world position carried to the fragment.
@@ -123,7 +447,9 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.clip = project(vertex.position);
     fragment.uv = vertex.uv;
     fragment.world = vertex.position.xy;
-    fragment.bare_sand = vertex.colour.r;
+    // red is 1 for bare sand and a half for a bog's sphagnum (`renderer.rs`, `set_ground`)
+    fragment.bare_sand = clamp(2.0 * vertex.colour.r - 1.0, 0.0, 1.0);
+    fragment.moss = min(clamp(2.0 * vertex.colour.r, 0.0, 1.0), 1.0 - fragment.bare_sand);
     fragment.grass = vertex.colour.g;
     fragment.footing = vertex.colour.b;
     fragment.tramline = vertex.colour.a;
@@ -722,7 +1048,10 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         }
     }
     // the shallows are paler towards the bank and the deep a little darker
-    colour = mix(colour, look_shallow_colour(), look_shallow_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
+    // a pool of a bog or of damp ground is the drawing's water with no field (no depth, no wetness): it is not shallow,
+    // only unmeasured, and keeps the drawing's colour (a bog's peat water took the shallows' pale blue)
+    let measured = smoothstep(0.0, 0.05, field.w);
+    colour = mix(colour, look_shallow_colour(), measured * look_shallow_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
     colour = colour * (1.0 - look_deep_darken() * smoothstep(look_deep_from(), SEA_FLOOR, depth));
 
     var foam = 0.0;
@@ -1068,12 +1397,27 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     // with the tide out the bed it uncovered reaches as far as the field's water, which is smooth at a
     // metre, and not only as far as the drawing's cover, whose outer 2 m texels drew the old waterline as a
     // stair
-    let tide_out = view.water.z > 0.0 && field_at(data_uv(fragment.uv)).w > 0.05;
-    if (cover.a > 0.004 || tide_out) {
+    let wetness = field_at(data_uv(fragment.uv)).w;
+    let tide_out = view.water.z > 0.0 && wetness > 0.05;
+    // a pool of a bog or damp ground is the drawing's water with no field: its edge is drawn crisp at the middle of
+    // the drawing's soft edge, softened over a pixel, and on a bog the soft edge outside it is a ring of wet moss
+    let unmeasured = 1.0 - smoothstep(0.0, 0.05, wetness);
+    let edge = clamp(footprint / POOL_EDGE_SOFT, 0.02, 0.5);
+    // the edge frayed, where the fray is seen
+    // only on the drawing's soft edge of a pool: away from one the cover is 0 and the fray must not make water there
+    let on_the_edge = smoothstep(0.0, 0.12, cover.a) * (1.0 - smoothstep(0.88, 1.0, cover.a));
+    let fray_seen = detail_seen(POOL_FRAY_ACROSS, footprint) * fragment.moss * on_the_edge;
+    let fray = (moss_noise(fragment.world / POOL_FRAY_ACROSS, 861u).x - 0.5
+        + 0.5 * (moss_noise(fragment.world / (0.4 * POOL_FRAY_ACROSS), 862u).x - 0.5)) * POOL_FRAY * fray_seen;
+    let crisp = smoothstep(0.5 - edge, 0.5 + edge, cover.a + fray);
+    let rim = unmeasured * fragment.moss * smoothstep(0.02, 0.45, cover.a) * (1.0 - crisp);
+    colour = mix(colour, MOSS_WET * POOL_RIM_DARK, rim);
+    let water_cover = mix(cover.a, crisp, unmeasured);
+    if (water_cover > 0.004 || tide_out) {
         let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint);
         // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
         // wet sand, or the drawing's water shows through it as a band along the old waterline
-        colour = mix(colour, living.rgb, max(cover.a, living.a));
+        colour = mix(colour, living.rgb, max(water_cover, living.a));
     }
     return vec4<f32>(colour, texel.a);
 }

@@ -185,7 +185,7 @@ fn slope_at(terrain: &Terrain, east: f64, north: f64) -> f64 {
 
 /// The shadow of a tree: a disc of its crown's radius on the ground, a little to
 /// the south-east, in `SHADOW_COLOUR` at `SHADOW_OPACITY`. Each point of it is
-/// lifted `SHADOW_LIFT_METRES` over the ground below it, so that it follows a slope;
+/// lifted `SHADOW_LIFT_METRES` over the ground below it (or the moss clump on it), so that it follows a slope;
 /// where there is no ground (a disc reaching over the rim, or over a chunk that has
 /// not arrived) it keeps the height of the tree's foot.
 fn shadow(tree: &StandingTree, ground: f64, terrain: &Terrain, into: &mut Vec<WorldVertex>) {
@@ -210,7 +210,8 @@ fn shadow(tree: &StandingTree, ground: f64, terrain: &Terrain, into: &mut Vec<Wo
                 middle_north + out * turn.sin(),
             )
         };
-        let height = terrain.height(east, north).unwrap_or(ground);
+        // on the ground, or on a bog's moss clump
+        let height = terrain.top(east, north).unwrap_or(ground);
         WorldVertex {
             position: [
                 east as f32,

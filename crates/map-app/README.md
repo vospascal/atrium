@@ -1975,6 +1975,32 @@ heath, a marsh and a bog can follow as rows.
     (`STUBBLE_BELOW`): thin cut stems of pale straw, no ears, on 60 % of the places so the ground shows, hardly
     leaning. Same tramlines, same margin; its round bales are landmarks. Scenarios
     `harvested-field-with-bales-close-tiles` and `harvested-fields-wide-tiles` (seed 1).
+- **A raised bog is a carpet of sphagnum in cushions, with moor grass tussocks, cotton grass, reed at its pools
+  and its peat water** (`Form::Bog`, 2026-12-15, Pascal: "moss carpet is the biggest flaw", "moss not 3D", his
+  references of stylised moss and of a ven in the Peel; Groote Peel as the model).
+  - **The moss is the ground's paint, lit as relief** (`moss_colour` in `water.wgsl`): the ground's red channel says
+    moss (`Ground::with_moss`, every bog sample that is not water, a pool or a path); on it hummocks, round
+    overlapping lobes in two sizes with a deeper green in their creases, and a fine speckle of heads, all lit from
+    the light's way leaned `MOSS_LIGHT_LEAN` from straight up so the relief reads under the near-overhead drawing
+    light. Rust and green tones from the generator's mottle.
+  - **The cushions are real 3D** (`clumps.rs`, drawn by `vertex_clump`/`clump_main` after each chunk's ground): one
+    shared dome shape instanced per clump, 1 to 3 m across, most 6 to 15 cm tall and one in ten over 35 cm (each its
+    own height, whatever its width: "why not some that go like 10 cm"), a quarter of the lattice's places empty,
+    each with its own gently lobed outline (`clumps::outline`, Pascal: "why are they always circle or oval"). The
+    painted dome (`moss_dome`), the tussocks' feet (`clump_height` in `plants.wgsl`) and a tree's shadow
+    (`Terrain::top`) use the same lattice, hash, height and outline, `moss_hash` reproduced bit for bit in Rust.
+  - **Tussocks and cotton grass grow in groups** (`BOG_GROUP`): thick where a slow 7 m noise is high, open moss
+    between, the lone cotton stems only in and round the groups; none within 2 m of a pool
+    (`plants::POOL_RIM_CLEAR`), whose edge the shader frays.
+  - **Reed stands thin, in small scattered stands round a bog's pools** (`plants::round_the_pools`): within 2 m of
+    the water, a third of the bank, half the samples of a stand ("less reed", "more scattered", "a bit thinner").
+  - **A pool is peat water with a frayed edge**: the generator lobes its outline (tiles README), and the shader moves
+    its crisp edge in and out with a 1.4 m noise (`POOL_FRAY`), only on the drawing's own soft edge of a pool, with a
+    ring of wet moss outside it.
+  - **The camera may come to 160 pixels a metre** (`camera::MOST_PIXELS_PER_METRE`, was 48; "I think we need to get
+    a bit closer"), about 9 m across the screen: every scenario closer than 30 m across is now drawn as asked.
+  - **Numbers:** all by eye but the sizes Pascal gave. **Scenarios:** `bog-moss-very-close-tiles` (new),
+    `birches-on-a-bog-close-tiles`.
 - **Reed grows along the water where the generator puts its clumps of reeds** (`Pieces::reeds`, 2026-12-13):
   every sample within `plants::REED_CLUMP_RADIUS`, 1.2 m by eye, of a clump grows the marsh's reed over what
   its ground grows (`plants::round_the_reeds`, pure). So a ditch, a canal and a pond have reed in clumps
@@ -2001,6 +2027,14 @@ heath, a marsh and a bog can follow as rows.
 
 ### Decisions that look wrong and are right
 
+- **The moss's light has a floor** (`MOSS_SHADE_FLOOR`). Under the drawing's light the sky's share is 0, so a steep
+  back of a lobed clump turned from the light came out pure black (`pow(0, …)`, undefined in WGSL besides).
+- **A pool's fray is gated by the drawing's cover**, not only by moss. Ungated, the noise pushed the edge test over
+  its middle anywhere on a bog and made specks of peat water that read as black holes in the moss; the 3D clumps
+  were suspected first and drawn in magenta to rule them out.
+- **The bog's moss is ground paint plus instanced domes, not plant strips.** Strips of cushions read as cobbles and
+  teeth up close; the domes' outline is gentle, as deeper lobes weighted to three and five bulges folded into
+  creases up a clump's side and were "not better".
 - **Mounds 2 m across, not the size of a tuft.** At 0.8 m a 40 cm meadow tuft reached over the next mound
   and the tones mixed into speckle; the shapes show only when a mound is several tufts across.
 - **Mounds from a smooth noise, not one in each cell.** A dome in each cell of a lattice, each tuft taking
@@ -2033,6 +2067,10 @@ known, only that it is under 91 ms.
 
 ### Known gaps
 
+- **A bog:** the cotton heads are white diamonds; a plant's foot rises on `clump_height`, the hard maximum of the
+  domes, over the mesh's height, which is near but not the drawn surface; a tree's disc shadow is lifted onto the
+  clumps but at its 25 % is lost in the moss's own light and dark; only trees have a shadow (posts, bales, the
+  lighthouses and tussocks none), which Pascal wants by default, the way not chosen yet.
 - **A path across a field is overgrown**: the generator's ground at a point is the tile's kind, and a path
   is a line over it, so hay stands on the path. It needs the paths in `Grounds`, or the tufts kept off them.
 - **A tuft has the occlusion and the blur of what is behind it**, since the plants are not in the depth a pass

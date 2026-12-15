@@ -1,0 +1,10 @@
+shows:  A raised bog seen very near on real tiles: sphagnum cushions rust on the hummocks and green in the hollows, tussocks of moor grass and cotton grass with white heads, the dark peat water of a pool with its rim of wet moss; a breeze from the south west
+scene:  tiles
+map:
+  pa bo pa
+   pa bo pa
+  pa bo pa
+camera: view=34,-52,9 tilt=45 turn=0
+wind:   4,225
+times:  0
+sketch: docs/sketches/dutch-nature-tiles-set-2.png crop=0.33,0.05,0.62,0.6

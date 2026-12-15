@@ -75,12 +75,36 @@ impl PoolIndex {
 
 /// A pool of `radius` round `centre`, centre and outline warped.
 pub(crate) fn circle(source: TileKind, centre: Point, radius: f64, warp: &Warp) -> Pool {
+    lobed(source, centre, radius, None, warp)
+}
+
+/// The waves of a lobed outline, to a turn, and their weights: mostly an oval with a bulge or two more.
+const LOBE_WAVES: [f64; 3] = [2.0, 3.0, 5.0];
+const LOBE_WEIGHTS: [f64; 3] = [0.5, 0.3, 0.2];
+
+/// A pool of `radius` round `centre` whose outline, with `lobes` of a depth and its waves' turns, bulges and bays
+/// before the warp: towards an angle it reaches `(1 + depth * waves) / (1 + depth)` of the radius, so never past it.
+pub(crate) fn lobed(
+    source: TileKind,
+    centre: Point,
+    radius: f64,
+    lobes: Option<(f64, [f64; 3])>,
+    warp: &Warp,
+) -> Pool {
     let count = ((std::f64::consts::TAU * radius / curve::SAMPLE_SPACING).ceil() as usize)
         .max(FEWEST_POINTS);
+    let reach = |angle: f64| {
+        lobes.map_or(1.0, |(depth, turns)| {
+            let waves: f64 = (0..3)
+                .map(|wave| LOBE_WEIGHTS[wave] * (LOBE_WAVES[wave] * angle + turns[wave]).cos())
+                .sum();
+            (1.0 + depth * waves) / (1.0 + depth)
+        })
+    };
     let outline = (0..count)
         .map(|index| {
             let angle = std::f64::consts::TAU * index as f64 / count as f64;
-            warp.apply(centre + Point::new(angle.cos(), angle.sin()) * radius)
+            warp.apply(centre + Point::new(angle.cos(), angle.sin()) * (radius * reach(angle)))
         })
         .collect();
     Pool {

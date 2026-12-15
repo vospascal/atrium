@@ -617,6 +617,14 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   tramlines, round bales of Pascal's model lying across the windrows, about 20 a hectare, each on a patch of
   shade (Pascal: "looks good, I checked it"; approved, committed). Open: the margin's plants still stand on the way in. New scenarios `wheat-by-a-ditch-close-tiles` and `wheat-fields-wide-tiles`;
   the swatch sheet and `dof-close-and-tilted-tiles` approved again with plain wheat in their crop (no track). Not done: potatoes, beets, stubble.
+- **The bog** (2026-12-15, Pascal: "lets do bog next", "moss is good enough for now"; approved, committed:
+  "Approve them", "Commit it"): sphagnum as ground paint lit as relief, with real 3D cushions (1 to 3 m across,
+  most low, few to 45 cm, gently lobed), moor grass tussocks and cotton grass in groups, thin scattered reed round
+  the pools, pools lobed by the generator and frayed by the shader, peat water; the camera may come to 160 px/m
+  (map-app README, "A raised bog"; tiles README, "A bog's pools are lobed"). Groote Peel is the model. Open:
+  shadows for everything by default (Pascal: "things should have shadow default"; sun shadows or a disc each, not
+  chosen; a tree's disc is lost in the moss); small long thin pools scattered ("more wetland as well", not asked to
+  build); the cotton heads are diamonds.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

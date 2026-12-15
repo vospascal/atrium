@@ -222,3 +222,10 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-15 `harvested-fields-wide-tiles@0.png`: A harvested field wide: stubble, tramlines, about 20 round bales a hectare down the windrows; Pascal 2026-12-15: approve them
 - 2026-12-15 `wheat-by-a-ditch-close-tiles@0.png`: Standing wheat near, now at seed 3 (seed 1 harvests the field) with the camera 10 m west so a tramline's turn is in view; Pascal 2026-12-15: approve them
 - 2026-12-15 `wheat-fields-wide-tiles@0.png`: Standing wheat wide, now at seed 2 (seed 1 harvests the field), its passes laid a little differently; Pascal 2026-12-15: approve them
+- 2026-12-15 `bog-moss-very-close-tiles@0.png`: a new scenario: a raised bog seen very near, its moss in 3D cushions (Pascal: "Approve them")
+- 2026-12-15 `birches-on-a-bog-close-tiles@0.png`: the bog: moss cushions in 3D, tussocks and cotton grass in groups, thin reed round lobed, frayed pools (Pascal: "Approve them")
+- 2026-12-15 `heather-bushes-very-close-tiles@0.png`: the camera may come to 160 px/m, so the scenario is drawn as close as it asks (Pascal: "Approve them")
+- 2026-12-15 `sand-ripples-wet-and-dry-close-faked@0.png`: the camera may come to 160 px/m, so the scenario is drawn as close as it asks (Pascal: "Approve them")
+- 2026-12-15 `damp-ground-with-rushes-tiles@0.png`: a pool with no field has the crisp edge a bog pool has (Pascal: "Approve them")
+- 2026-12-15 `sandbanks-tiles@0.png`: the shallow tint gated by wetness moves the shoreline a few pixels (Pascal: "Approve them")
+- 2026-12-15 `swatches-every-kind-of-land-tiles@0.png`: the bog's swatch with moss cushions, grouped tussocks and lobed pools (Pascal: "Approve them")
