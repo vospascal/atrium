@@ -90,6 +90,24 @@ MODELS = [
     # foundation posts reach a few centimetres below the cladding; 5 cm go into the ground.
     # The file has a million vertices, so it keeps 3 %.
     ("prop_vogelkijkhut_model", "vogelkijkhut.glb", ("height", 2.56), 0.03, 90.0, 0.05, (110.0, -66.0)),
+    # A ridge tent, 1.44 m to the ridge (Pascal 2026-12-08: 20 % bigger than the first 1.2 m;
+    # the set's tent was 1.3 m); its two gable ends are alike
+    # and face the file's Y, so the turn puts the ridge along X like the other tents. Sized by
+    # height because its guy lines spread it wider than the canvas.
+    ("prop_tent_model", "tent.glb", ("height", 1.44), 0.06, 90.0, 0.0, (26.0, -62.0)),
+    # A ring of stones round burning logs with a modelled flame, replacing the set's fire pit
+    # and its flat flame card: 0.9 m across, like the log seats beside it (0.87 m)
+    ("prop_campfire_model", "campfire.glb", 0.9, 0.025, 0.0, 0.0, (34.0, -62.0)),
+    # A roe deer doe, 1.05 m to her ear tips, which puts her back at 0.70 m (roe deer stand
+    # 0.65-0.75 m at the shoulder); the file has her head 79 degrees off +X
+    ("prop_roe_deer_model", "roe-deer.glb", ("height", 1.05), 0.25, 79.0, 0.0, (54.0, -62.0)),
+    # A white stork standing 1.0 m tall, its bill to -Y in the file
+    ("prop_stork_model", "stork.glb", ("height", 1.0), 0.06, 90.0, 0.0, (57.0, -62.0)),
+    # A round bale lying on its side, 1.25 m across and as wide; its spiral ends face X already
+    ("prop_round_hay_bale_model", "round-hay-bale.glb", ("height", 1.25), 0.05, 0.0, 0.0, (60.0, -62.0)),
+    # A box hive of three boxes under a zinc lid, 0.9 m tall; its entrance slot faces -Y in the
+    # file. Its lid is levelled (LEVEL_LID).
+    ("prop_beehive_model", "beehive.glb", ("height", 0.9), 0.15, 90.0, 0.0, (63.0, -62.0)),
 ]
 
 # Files built on axes: unskewed on import (see the docstring).
@@ -98,15 +116,18 @@ UNSKEW = {"timber-post.glb", "timber-fence-bay.glb", "wire-fence-bay.glb", "timb
           "gemaal.glb"}
 # Files whose gabled roof (ridge along the file's X) is skewed on its own: see level_roof.
 LEVEL_ROOF = {"gemaal.glb"}
+# Files whose flat lid slopes on its own: see level_lid.
+LEVEL_LID = {"beehive.glb"}
 
 # file, scale (file units to metres), props: (name or None to leave out, centre x, y in the
 # file, turn that brings the front to +X, decimate ratio, stage spot)
 MODEL_SETS = [
-    # the tent, 0.31 units from ground to pole top, becomes 1.3 m like prop_pup_tent
+    # Scaled so its tent (0.31 units to the pole top) would be 1.3 m. Its tent and fire pit are
+    # left out: tent.glb and campfire.glb replace them (the fire pit's flame was a flat card
+    # fused into the stones that no script could cut out).
     ("campsite-props.glb", 4.2, [
-        ("prop_tent_model", 0.0, 0.26, 90.0, 0.05, (26.0, -62.0)),
-        # the flame is a dark card standing at the back of the ring; Pascal edits it himself
-        ("prop_fire_pit_model", -0.10, -0.30, 0.0, 0.2, (34.0, -62.0)),
+        (None, 0.0, 0.26, 90.0, 0.05, None),
+        (None, -0.10, -0.30, 0.0, 0.2, None),
         ("prop_log_seat_model_a", -0.16, -0.14, 0.0, 0.25, (29.0, -62.0)),
         ("prop_log_seat_model_b", -0.01, -0.45, 0.0, 0.25, (30.5, -62.0)),
         ("prop_woodpile_model", 0.25, -0.21, 0.0, 0.15, (32.0, -62.0)),
@@ -215,6 +236,40 @@ def level_roof(mesh, end_share=0.15):
     mesh.update()
 
 
+def level_lid(mesh, top_share=0.1):
+    """Makes a box's flat lid level, leaving the box under it upright. The lid is what
+    overhangs the box's walls; its top (upward faces in the highest `top_share` of the height)
+    is fitted with a plane, and every vertex above the lid's underside is lowered or raised
+    by its share of the height to that plane. Measured 2026-12-08 on beehive.glb: the lid's top
+    sloped 10.6 degrees along the file's Y while the boxes' walls stood within 0.2 degrees."""
+    count = len(mesh.polygons)
+    normals = np.zeros(count * 3)
+    mesh.polygons.foreach_get("normal", normals)
+    normals = normals.reshape(-1, 3)
+    centres = np.zeros(count * 3)
+    mesh.polygons.foreach_get("center", centres)
+    centres = centres.reshape(-1, 3)
+    co = np.zeros(len(mesh.vertices) * 3)
+    mesh.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    low, high = co[:, 2].min(), co[:, 2].max()
+    top = (normals[:, 2] > math.cos(math.radians(25))) & (centres[:, 2] > high - top_share * (high - low))
+    plane = np.linalg.lstsq(np.column_stack([centres[top, 0], centres[top, 1], np.ones(top.sum())]),
+                            centres[top, 2], rcond=None)[0]
+    body = co[co[:, 2] < low + 0.7 * (high - low)]
+    body_low, body_high = np.percentile(body[:, :2], 1, axis=0), np.percentile(body[:, :2], 99, axis=0)
+    overhang = np.any((co[:, :2] < body_low - 0.002) | (co[:, :2] > body_high + 0.002), axis=1) \
+        & (co[:, 2] > low + 0.5 * (high - low))
+    underside = co[overhang, 2].min()
+    plane_z = co[:, 0] * plane[0] + co[:, 1] * plane[1] + plane[2]
+    target_z = float(np.mean(centres[top, 0]) * plane[0] + np.mean(centres[top, 1]) * plane[1] + plane[2])
+    above = co[:, 2] > underside
+    moved = co.copy()
+    moved[above, 2] = underside + (co[above, 2] - underside) * (target_z - underside) / (plane_z[above] - underside)
+    mesh.vertices.foreach_set("co", moved.ravel())
+    mesh.update()
+
+
 def select_only(model):
     for other in bpy.context.selected_objects:
         other.select_set(False)
@@ -255,6 +310,8 @@ def import_model(name, file_name, size, decimate_ratio, turn_degrees, sink, spot
         unskew(model.data)
     if file_name in LEVEL_ROOF:
         level_roof(model.data)
+    if file_name in LEVEL_LID:
+        level_lid(model.data)
     model.data.transform(Matrix.Rotation(math.radians(turn_degrees), 4, 'Z'))
     low, high = vertex_box(model.data)
     if isinstance(size, tuple):

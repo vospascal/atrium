@@ -89,6 +89,7 @@ impl Prints {
             hills,
             bars,
             beach,
+            in_the_water,
             seed,
             prints: _,
         } = surface;
@@ -197,6 +198,19 @@ impl Prints {
                 noted.note(plain.at - around, plain.at + around, MUI, text(plain));
             }
         }
+        // a landmark's mound is in the sea's bed as far as it rises over the deepest bed
+        for landmark in in_the_water {
+            if let Some(mound) = landmark.kind().mound() {
+                let at = Point::new(landmark.east(), landmark.north());
+                let around = Point::new(mound.reach(10.0), mound.reach(10.0));
+                noted.note(
+                    at - around,
+                    at + around,
+                    MOUND,
+                    text(&(landmark.kind(), at)),
+                );
+            }
+        }
         for row in 0..noted.rows {
             for column in 0..noted.columns {
                 let middle = grid.point(
@@ -286,6 +300,7 @@ const SCOUR: u64 = 14;
 const BEACH_SHORE: u64 = 15;
 const BEACH_MOUTH: u64 = 16;
 const MUI: u64 = 17;
+const MOUND: u64 = 18;
 
 /// The numbers of the cells as they are being made.
 struct Noted {

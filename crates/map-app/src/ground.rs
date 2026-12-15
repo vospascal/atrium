@@ -2,7 +2,9 @@
 //! The generator's `Heights` read into it (`Ground::of`), and a scene made without the generator
 //! (`bench/faked.rs`) writes its own: both reach the mesh, the pointer and the trees the same way.
 //! With the heights, which samples are bare dry sand, for the ripples the wind makes there (`sand.rs`):
-//! the mesh carries it to the shader in its vertices' colour, which the ground has no other use for.
+//! the mesh carries it to the shader in its vertices' colour, which the ground has no other use for. And how
+//! much of each sample is grown over with grass where the drawing has sand (round the lighthouse's foot,
+//! `landmarks`), which the shader greens the drawn ground by.
 
 use atrium_tiles::Heights;
 
@@ -13,6 +15,10 @@ pub struct Ground {
     samples: Vec<f32>,
     /// Whether each sample is bare dry sand, in the same order.
     bare_sand: Vec<bool>,
+    /// How much of each sample is grown over with grass the drawing does not have, 0 to 1.
+    grass: Vec<f32>,
+    /// How much of each sample is a landmark's concrete footing, 0 to 1.
+    footing: Vec<f32>,
 }
 
 impl Ground {
@@ -30,7 +36,14 @@ impl Ground {
             }
         }
         let bare_sand = vec![false; samples.len()];
-        Ground { samples, bare_sand }
+        let grass = vec![0.0; samples.len()];
+        let footing = vec![0.0; samples.len()];
+        Ground {
+            samples,
+            bare_sand,
+            grass,
+            footing,
+        }
     }
 
     /// The ground with the samples where `bare(column, row)` is true as bare dry sand.
@@ -41,6 +54,44 @@ impl Ground {
             }
         }
         self
+    }
+
+    /// The ground with `grass(column, row)` of each sample grown over with grass the drawing does not have.
+    pub fn with_grass(mut self, grass: impl Fn(usize, usize) -> f32) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.grass[row * Heights::ACROSS + column] = grass(column, row).clamp(0.0, 1.0);
+            }
+        }
+        self
+    }
+
+    /// The ground with `footing(column, row)` of each sample a landmark's concrete footing.
+    pub fn with_footing(mut self, footing: impl Fn(usize, usize) -> f32) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.footing[row * Heights::ACROSS + column] = footing(column, row).clamp(0.0, 1.0);
+            }
+        }
+        self
+    }
+
+    /// How much of the sample at (`column`, `row`) is a landmark's concrete footing.
+    pub fn footing(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.footing[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
+    }
+
+    /// How much of the sample at (`column`, `row`) is grown over with grass the drawing does not have.
+    pub fn grass(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.grass[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
     }
 
     /// Whether the sample at (`column`, `row`) is bare dry sand.

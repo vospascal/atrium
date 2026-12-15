@@ -26,7 +26,7 @@ use crate::trees_shader;
 use crate::water_field::WaterField;
 use crate::water_shader;
 use crate::wind::Wind;
-use atrium_tiles::Piece;
+use atrium_tiles::{LandmarkKind, Piece};
 
 /// Colours are bytes in the sRGB encoding all the way to the screen, so the
 /// pictures and the target are not sRGB formats: nothing converts, and a
@@ -196,8 +196,9 @@ enum Run {
     Overlay {
         vertices: Range<u32>,
     },
-    /// The beach posts, with their model's picture.
+    /// A kind of landmark, with its model's picture.
     Modelled {
+        kind: LandmarkKind,
         vertices: Range<u32>,
     },
     Shadows {
@@ -245,8 +246,8 @@ pub struct Renderer {
     solid_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     modelled_pipeline: wgpu::RenderPipeline,
-    /// The picture of the beach post's model (`posts.rs`).
-    post_picture: GpuImage,
+    /// The pictures of the landmarks' models, by kind (`landmarks`).
+    landmark_pictures: Vec<GpuImage>,
     /// Crowns, the line round them (their inside, made larger) and trunks (`trees.wgsl`), replaced as
     /// a whole when the shader's text is.
     tree_pipelines: TreePipelines,
@@ -1131,12 +1132,19 @@ impl Renderer {
         });
         gpu.queue
             .write_buffer(&shared_indices, 0, bytemuck::cast_slice(&indices));
-        let post_picture = upload_picture(
-            &gpu,
-            &picture_layout,
-            &sampler,
-            &crate::posts::model().colour.clone().with_levels(usize::MAX),
-        );
+        let landmark_pictures = LandmarkKind::ALL
+            .map(|kind| {
+                upload_picture(
+                    &gpu,
+                    &picture_layout,
+                    &sampler,
+                    &crate::landmarks::model(kind)
+                        .colour
+                        .clone()
+                        .with_levels(usize::MAX),
+                )
+            })
+            .into();
         Renderer {
             screen_picture_pipeline,
             screen_flat_pipeline,
@@ -1149,7 +1157,7 @@ impl Renderer {
             solid_pipeline,
             overlay_pipeline,
             modelled_pipeline,
-            post_picture,
+            landmark_pictures,
             tree_pipelines,
             tree_pipeline_layout: world_flat_layout,
             crown_shapes,
@@ -1293,8 +1301,15 @@ impl Renderer {
             .map(|vertex| WorldGpuVertex {
                 position: vertex.position,
                 uv: vertex.uv,
-                // the ground's colour is not drawn: its red says whether it is bare dry sand
-                colour: [if vertex.bare_sand { 255 } else { 0 }, 255, 255, 255],
+                // the ground's colour is not drawn: its red says whether it is bare dry sand, its green how
+                // much of it is grown over with grass the drawing does not have, its blue how much of it is a
+                // landmark's concrete footing
+                colour: [
+                    if vertex.bare_sand { 255 } else { 0 },
+                    (vertex.grass * 255.0).round() as u8,
+                    (vertex.footing * 255.0).round() as u8,
+                    255,
+                ],
             })
             .collect();
         let buffer = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
@@ -1667,7 +1682,13 @@ impl Renderer {
             ("their sharper pictures", pictures(&self.details)),
             ("the meshes", self.ground_bytes()),
             ("the trees", self.tree_bytes().0),
-            ("the beach post's picture", self.post_picture.bytes),
+            (
+                "the landmarks' pictures",
+                self.landmark_pictures
+                    .iter()
+                    .map(|picture| picture.bytes)
+                    .sum(),
+            ),
             (
                 "the plants' fields",
                 self.plants.values().map(|plants| plants.bytes).sum(),
@@ -2089,10 +2110,14 @@ impl Renderer {
                             }
                         }
                     }
-                    Run::Modelled { vertices } => {
+                    Run::Modelled { kind, vertices } => {
                         if let Some((buffer, _)) = &self.world_buffer {
                             pass.set_pipeline(&self.modelled_pipeline);
-                            pass.set_bind_group(0, &self.post_picture.bind_group, &[]);
+                            pass.set_bind_group(
+                                0,
+                                &self.landmark_pictures[*kind as usize].bind_group,
+                                &[],
+                            );
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_vertex_buffer(0, buffer.slice(..));
                             pass.draw(vertices.clone(), 0..1);
@@ -2382,13 +2407,14 @@ impl Renderer {
                         vertices: first_world..world.len() as u32,
                     });
                 }
-                Draw::Modelled(triangles) => {
+                Draw::Modelled(kind, triangles) => {
                     world.extend(triangles.iter().map(|vertex| WorldGpuVertex {
                         position: vertex.position,
                         uv: vertex.uv,
                         colour: vertex.colour,
                     }));
                     runs.push(Run::Modelled {
+                        kind: *kind,
                         vertices: first_world..world.len() as u32,
                     });
                 }

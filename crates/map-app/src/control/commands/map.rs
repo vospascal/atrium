@@ -1,4 +1,4 @@
-//! `map`: what the map is, what it holds, where its waters meet and where its beach posts stand.
+//! `map`: what the map is, what it holds, where its waters meet and where its landmarks stand.
 
 use std::collections::BTreeMap;
 
@@ -75,14 +75,16 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
         answer["water_features"] = json!(features);
         answer["water_feature_counts"] = json!(by_kind);
         answer["not_found"] = json!(NOT_FOUND);
-        // the beach posts, where each stands: what a picture of one is pointed at
-        let posts: Vec<_> = pieces
+        // what stands drawn from a model, where each stands: what a picture of one is pointed at
+        let landmarks: Vec<_> = pieces
             .pieces()
             .fingerprints()
-            .flat_map(|(piece, _)| pieces.pieces().posts(piece).to_vec())
-            .map(|(east, north)| json!({"east": east, "north": north}))
+            .flat_map(|(piece, _)| pieces.pieces().landmarks(piece).to_vec())
+            .map(|landmark| {
+                json!({"kind": landmark.kind().name(), "east": landmark.east(), "north": landmark.north()})
+            })
             .collect();
-        answer["beach_posts"] = json!(posts);
+        answer["landmarks"] = json!(landmarks);
     }
     Ok(answer)
 }

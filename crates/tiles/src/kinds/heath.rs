@@ -1,6 +1,6 @@
 //! The rules of the heath kind.
 
-use super::definition::{Class, KindRules, Land, Pattern, Role, TreeRules};
+use super::definition::{Class, KindRules, Land, Role, TreeRules};
 
 pub(super) const RULES: KindRules = KindRules {
     name: "heath",
@@ -17,12 +17,8 @@ pub(super) const RULES: KindRules = KindRules {
         foredune: false,
         swales: None,
     }),
-    pattern: Some(Pattern {
-        width: 4.0,
-        height: 4.0,
-        rotation: 0.0,
-        content: r##"<circle cx="1" cy="1" r="0.4" fill="#b79ac0"/><circle cx="3" cy="3" r="0.4" fill="#b79ac0"/>"##,
-    }),
+    // no pattern: the heather is drawn where the generator lays its drifts (`Layout::heather`)
+    pattern: None,
     trees: Some(TreeRules {
         cell: 18.0,
         jitter: 1.0,

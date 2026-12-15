@@ -508,6 +508,53 @@ pub(super) fn pools(drawing: &Drawing, seen: Seen) -> Option<Group> {
     Group::bare(shapes)
 }
 
+/// The drifts of heather on the heaths: a soft mauve patch each, the whole of every drift as one shape and
+/// their inner parts as a second over it, on the ground (in a view that shows height, at its height). One
+/// shape of many outlines writes its colour once, not once a drift, and where drifts overlap it is filled
+/// once, not darker.
+pub(super) fn heather(drawing: &Drawing) -> Option<Group> {
+    const POINTS: usize = 16;
+    if drawing.layout.heather.is_empty() {
+        return None;
+    }
+    let shapes = [1.0, HEATHER_INNER]
+        .map(|share| {
+            let outlines = drawing
+                .layout
+                .heather
+                .iter()
+                .map(|drift| {
+                    let outline = (0..POINTS)
+                        .map(|step| {
+                            let angle = step as f64 / POINTS as f64 * std::f64::consts::TAU;
+                            let (east, north) = drift.edge_point(angle, share);
+                            let point = Point::new(east, north);
+                            let height = if drawing.view.shows_height() {
+                                drawing.ground_height(point)
+                            } else {
+                                0.0
+                            };
+                            drawing.at(point, height)
+                        })
+                        .collect();
+                    // in the shortest relative data: a drift has many points and no use for more
+                    Part::relative(outline)
+                })
+                .collect();
+            PathShape::shape(
+                format!(
+                    "fill=\"{HEATHER_FILL}\" fill-opacity=\"{}\" stroke=\"none\"",
+                    number(HEATHER_OPACITY)
+                ),
+                Paint::Filled,
+                outlines,
+            )
+        })
+        .into_iter()
+        .collect();
+    Group::clipped(shapes)
+}
+
 /// Clumps of reeds: from above a dot, in a view that shows height a short
 /// upright stroke from the ground up.
 pub(super) fn reeds(drawing: &Drawing) -> Option<Group> {

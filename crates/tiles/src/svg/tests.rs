@@ -466,10 +466,16 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // mixed into the river's for 150 m up (`height/bed.rs`): the big pick, which alone has a mouth,
     // has its depth tint and contours round them (it was 0x21a3_424d_f929_4253, 7,962 bytes shorter);
     // the two other maps did not move.
+    // Then a heath's heather was laid by the generator (`layout/scatter/heather.rs`): a heath has no grid
+    // of mauve dots now, and the drifts of heather are two see-through mauve shapes, every drift's
+    // outline of 16 points in relative data in each. All three maps have a heath; with the shapes
+    // left out and the dots put back, all three were what they were (0x9a22_2a5d_8e80_51c0,
+    // 0x7019_cbeb_a5c8_aeeb, 0x4d23_3332_b373_ad29). They are 15,544, 38,149 and 50,191 bytes longer
+    // (with a shape for each drift, in absolute data, they were 26,985, 62,230 and 89,013 longer).
     let drawn = [
-        (0x9a22_2a5d_8e80_51c0, 136_935),
-        (0x7019_cbeb_a5c8_aeeb, 143_917),
-        (0x4d23_3332_b373_ad29, 487_236),
+        (0xc5b4_57f6_b15f_a96d, 152_479),
+        (0x8fd5_05f5_94ff_e010, 182_066),
+        (0xc245_970f_cf1f_04f8, 537_427),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);

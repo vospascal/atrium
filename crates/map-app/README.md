@@ -437,32 +437,104 @@ The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app
   as the pieces have trees (checked at run time and by a test). The chunked frame of `--seams` is drawn
   without trees too. The residual numbers are in "Measured".
 
-### Beach posts that stand (2026-12-14)
+### Landmarks: the beach posts and the lighthouses (2026-12-14)
 
-A beach post (strandpaal) is Pascal's model of one, 2.2 m over the sand and 0.25 m wide, going 0.15 m into it.
-A real one is 4 to 5 m long and 20 to 25 cm square and stands 1 to 2.5 m out of the sand, which shifts round it
-(Pascal); the height within that is near the model's own proportion (1.90 to 0.22), stretched a little to it
-(`posts.rs`).
+What the generator says stands on the map (`Pieces::landmarks`) is drawn from Pascal's own models, made light
+in Blender, each with its own picture (`landmarks/`: the placing and lighting in `mod.rs`, each kind's model and
+size in a file of its own).
 
-The model is a light copy of `docs/sketches/strandpaal.glb`, made in Blender by `scripts/optimize-model.py`
-(`art/map/models/strandpaal.glb`, 460 KB from 14 MB): decimated to 600 triangles from 210 000, its colour picture
-scaled to 512 pixels from 2048 and written as a PNG, its metal-roughness and normal pictures dropped. Side by side
-with the original in Blender the two look the same. The app reads it with its own small reader of binary glTF
-(`model.rs`: the first mesh's positions, normals, texture coordinates and colour picture; no crate for it) and
-holds it in the program (`include_bytes!`), so a build without the file does not build.
+- *The beach post* (strandpaal, `beach_post.rs`): 2.2 m over the sand and 0.25 m wide, going 0.15 m into it. A
+  real one is 4 to 5 m long and 20 to 25 cm square and stands 1 to 2.5 m out of the sand, which shifts round it
+  (Pascal); the height within that is near the model's own proportion (1.90 to 0.22), stretched a little to it.
+  A light copy of `docs/sketches/strandpaal.glb` (`art/map/models/strandpaal.glb`, 460 KB from 14 MB): 600
+  triangles from 210 000, its own picture scaled to 512 pixels.
+- *The lighthouse* (`lighthouse.rs`): the Eierland lighthouse, 34.7 m high (Wikipedia, "Eierland Lighthouse"),
+  as wide as the model is for that, about 8 m, 0.5 m into the dune. A light copy of
+  `docs/sketches/eierland-lighthouse.glb` (`art/map/models/eierland-lighthouse.glb`, 1.4 MB from 30 MB): Pascal's
+  own light version of it (`docs/sketches/eierland-lighthouse-fast-preview.glb`, 24 000 triangles, clean railings
+  and panels) with the scan painted and baked onto it on a picture of 2048 (`bake paint 34.7 onto ...`, as the
+  offshore one below; its roof, a blue-grey the sorting counts as glass, painted all in that). Before it, a
+  decimated copy of 15 000 triangles; at 2000 the antenna on its top was a
+  crumpled sheet and the lantern's glass had the frame's white smeared over it: the bake's reach (cage 1 % of the
+  model, rays 3 %) picked colour off the thin parts beside a point, now 0.2 % and 0.6 %. Its normals are smoothed
+  over their neighbours twenty times (`optimize-model.py`): the full model's own are bumpy at a scale its density
+  hides, and the light copy, with its own normals or with the full one's taken over, had streaks of light and
+  shade down the tower.
 
-It is drawn with its picture by its own pipeline, `modelled_main` in `shader.wgsl`: the picture's colour, lit as
-the map lights a thing that stands, the crowns' tones, a sixth whiter towards the drawing's light and 0.7 of it
-away, worked out per point from the model's normals on the CPU and carried in the vertex colour. Its triangles are
-built each frame in the world, as the map's walls are (1800 vertices a post, a post every 250 m), from where the
-generator says it stands (`Pieces::posts`) and the drawn ground's height there; the picture goes to the GPU once
-(the renderer's `held` lists it). The JPEG of the first light copy was 73 KB, but the app reads PNG only (its
-pictures all are) and no JPEG decoder was worth adding for one model.
+*How a model is made light* (`scripts/optimize-model.py`, Blender headless): the mesh decimated to a number of
+triangles, its colour picture made one PNG of a given size, its metal-roughness and normal pictures dropped (the
+map's flat look reads neither). A simple shape keeps its texture coordinates and its picture is scaled (the
+post). A shape with many seams is baked (`bake`): its points joined first, decimated, given texture coordinates
+of its own, and the full model's colour baked onto them in Cycles. Decimating the lighthouse as the post was left
+lines across its tower: its points are split along the picture's seams and the decimation pulled the pieces
+apart. Each light copy was checked beside its original in Blender, and looks the same.
 
-Known gaps: every post has the number 31 of the model, and all face the same way; no shadow of its own, no
-outline; seen from a map's width it is under a pixel, as a real post is. The posts are the first model from a
-file in the app: the next one (the Eierland lighthouse) is a second `MODEL` and picture, and with it a list of
-models instead of one.
+*How it is read and drawn.* The app reads a model with its own small reader of binary glTF (`model.rs`: the first
+mesh's positions, normals, texture coordinates and PNG colour picture; no crate for it) and holds it in the
+program (`include_bytes!`), so a build without the file does not build. A kind is drawn with its picture by
+its own pipeline, `modelled_main` in `shader.wgsl`: the picture's colour, lit as the map lights a thing that
+stands, the crowns' tones, a sixth whiter towards the drawing's light and 0.7 of it away, worked out per point
+from the model's normals on the CPU and carried in the vertex colour. The drawing's light is nearly overhead,
+so how far a side faces it is measured against the light's lean and changes over half of that: a quarter of
+the way round a tower. A change over a narrow turn showed every wobble of the lighthouse's decimated wall as a
+streak. A landmark's foot is at the lowest of the
+drawn ground at its middle and round its rim, so no side hangs over a slope. Its triangles are built each frame
+in the world, as the map's walls are (1800 vertices a post, a post every 250 m, 45 000 the lighthouse); the
+pictures go to the GPU once (the renderer's `held` lists them). The app reads PNG only (its pictures all are),
+so the script writes PNG: the post's first light copy as JPEG was 73 KB, as PNG 460 KB, and no JPEG decoder was
+worth adding.
+
+*The lighthouse's dune is grown over with grass* (Pascal: "normally it's standing not on direct sand but more
+of a dune with grass and things"): the meadow's grass grows round its foot, all of it within 15 m and less and
+less of it to none at 22.5 m (half of the first 30 and 45, Pascal), a sample's chance a hash of where it is so the edge is ragged and the same whichever
+chunk asks (`lighthouse::GRASS`, by eye; `landmarks::grass_round_the_lighthouse`, read by `Land::of` with the
+lighthouses of the chunk and of those round it). The sand under it is not bare there, so the wind does not
+ripple it. The drawn ground under it is greened towards the drawing's meadow colour by as much as is grown
+over, at most 0.8 so a little sand shows through (by eye). At its foot is a ring of concrete 1.5 m past its wall
+(`lighthouse::FOOTING`, `landmarks::FOOTING_COLOUR`, both by eye), as a lighthouse on land stands on (Pascal).
+The mesh carries both to the ground's shader in its vertices' colour (green the grass, blue the concrete), as it
+does whether the sand is bare (red); `Ground::with_grass` and `with_footing`.
+
+*The offshore lighthouse stands on its stones, in the water* (Pascal's model after the Roter Sand,
+`docs/sketches/offshore-lighthouse.glb`; `art/map/models/offshore-lighthouse.glb`, 4.6 MB from 50 MB: Pascal's own light version,
+`docs/sketches/offshore-lighthouse-fast-preview.glb`, 48 600 triangles, and 8000 of stones, with the scan's own
+photograph baked on, on a picture of 2048: `optimize-model.py ... bake stones 31 onto <preview>`; Pascal liked
+the photograph's real look more than the flat paint, `paint 31`, which the Eierland one has). Made from a clean
+light model its railings, panels and ribs are crisp, where every decimation of the scan, at 15 000, 25 000 or
+35 000 triangles, left them lumpy, and so did AutoRemesher's quad remeshing at up to 75 000 (it follows the
+scan's wobbly railings). Known gap: black specks on the red gallery and the railings, where the photograph's
+bake found nothing or a triangle was too small to bake; the painted bake's second long reach and its patch of
+small triangles are not yet done for a photograph. What follows is how the decimated one got as far as it did. At 1024, unwrapped as the
+Eierland one was, the tower was blurred (Pascal: "texture very low quality"): the light mesh's thousands of small
+pieces, each with its margin round it, left the tower 19 % of the picture, and the stones took a third. Now the
+pieces are joined at up to 80 degrees and packed tight (57 %), the stones have a strip of 12 % of their own, and
+the picture is 2048. Pascal's own unwrap cannot be kept: the mesh is welded before it is decimated, or it cracks
+along the seams, and welded the decimation drags the picture across them (the red band smeared over the white).
+Three more things Pascal saw close up: a dark line down a seam of the tower, which was the empty picture's
+black run into a piece as the picture is made smaller (the space round each piece is now filled with its edge
+colour, 16 pixels out, `filled`); dark creases down the shaded side, the light mesh's lumpy wall (its normals
+are smoothed 40 times, from 20); and black strokes along the galleries' railings, which are in the scanned
+model's own picture, flecks of what was seen between the bars, so no bake can take them out. Painting the
+railings' band white over the bake gave a white wall with holes and a sawtooth edge on the red (Pascal: "this
+not acceptable"). So the lighthouse is painted (`paint 31`; Pascal: "optimize model and paint it your self"):
+the scan's colours are sorted into five paints, each its median colour (red, white, black, glass, and dirt
+counted as white), the shaft painted in bands by height from a strip of the picture so their edges are level
+and sharp, the part above it from the full mesh's faces, anything dark under the roof white (it was seen
+between the bars) and the roof dark all over; the decimation keeps most triangles for the gallery, railings and
+lantern (`PAINT_KEEP_TOP`), where an even one made the railings a lumpy wall; triangles too small to bake take
+their paint from the strip. Painting each light triangle flat instead gave a sawtooth wherever one straddled
+red and white. Its foot is at the foot of
+the mound the generator raised the sea's bed to (`Stands::OnItsMound`, `atrium_tiles::Mound`), not on the drawn
+ground: low water, 1.4 m under the sheet of the sea. The model's stones lie on the mound's apron, made in Blender
+with the same numbers (`optimize-model.py ... bake stones 31 paint 31`: rough icosahedra, granite grey, dark and weedy
+where high water wets them). The water does the rest, as the mound is in its bed: a ring of breakers round it,
+the waves cut behind it, at low water its top dry. *Only the stones on the apron are modelled*: the sea is a sheet
+at high water's level with the bed painted on it, and what of a model is under the sheet is hidden at every
+tide, so the mound's sloping side has none, and the mound's top is just under high water so its stones show.
+
+Known gaps: every post has the number 31 of the model, and every landmark faces the same way; no shadow of their
+own, no outline, no light in the lighthouse by night; seen from a map's width a post is under a pixel, as a real
+one is.
 
 ## Living water (2026-12-10)
 
@@ -1806,6 +1878,33 @@ heath, a marsh and a bog can follow as rows.
   dark tuft of grass. Placed in the shader (`tussock_at`), by eye; a tussock never reaches out of its cell,
   so one cell is looked at. It costs nothing measured (`damp-ground-with-rushes-tiles` 7 ms a frame with or
   without it).
+- **A heath grows ling as bushes of plumes, in drifts** (2026-12-15, `plants::Form::Heather`, approved
+  by Pascal the same day). It follows Pascal's `docs/sketches/open-heide-tile.png` and his pictures of single plants: a bush is
+  many thin shoots fanning out from one foot, the outer ones arching out. Each shoot is a leafy green lower
+  part and a long flower spike, often with a green tip.
+  - **Drifts:** the generator lays them (`Pieces::heather`, tiles README, "A heath's heather is laid by the
+    generator"), and the drawing paints them as soft mauve patches, so the drawing and the bushes agree.
+    `plants::in_the_drifts` says per sample how far in one it is, and the field carries that in a heath's
+    row in place of a share of flowers. A drift thins out over the outer 30 % of its reach into single
+    bushes (`DRIFT_EDGE`).
+  - **Bushes:** in a drift a bush stands in each cell of a lattice 0.7 m across, up to 1.3 m wide, so
+    neighbours grow into each other. The nine cells round a point are looked at (`bush_at`).
+  - **Shoots:** a tuft in a bush is one shoot, a strip shaped as a thin stem, then the spike from 0.38 of
+    its height, to a fine tip. It is 2.4 times a grass tuft's width, since it stands for several shoots.
+    The middle shoots stand tallest and the outer ones lean out and lower. A shoot is lit by its bush's dome,
+    not its own strip, so a bush shades as one mass.
+  - **Flowering:** three bushes in four are in flower, 60 to 100 % of their shoots; the rest are mostly
+    green, as Pascal's pictures show (by age and season). The spike is mauve between a pale and a deep tone,
+    with a green tip. Ling flowers from August, so on 1 June it would be green; it is drawn in flower by
+    choice, as the sketches have it.
+  - **Between the drifts:** dry olive hair-grass, 0.3 m, with a rare bare patch.
+  - **Tried and dropped:** round cushions of wide tufts read as blocks (Pascal: "not it": shape, colour
+    and approach). Slim shoots read right one by one but left the bushes thin. Pascal chose the fuller
+    ones, "keep fuller".
+  - **Numbers:** all by eye (`HEATH_*`, `BUSH_*`, `SHOOT_*`, `HEATHER_*`, `SPIKE_FROM` in `plants.wgsl`).
+  - **Scenarios:** `heather-on-a-heath-close-tiles`, `heather-bushes-very-close-tiles`.
+  - **Gaps:** a bush has only as many shoots as the same patch of grass, so ground shows between them; there
+    the drawing's mauve patch shows, which reads as the bush's inside.
 - **Reed grows along the water where the generator puts its clumps of reeds** (`Pieces::reeds`, 2026-12-13):
   every sample within `plants::REED_CLUMP_RADIUS`, 1.2 m by eye, of a clump grows the marsh's reed over what
   its ground grows (`plants::round_the_reeds`, pure). So a ditch, a canal and a pond have reed in clumps

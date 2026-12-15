@@ -2,7 +2,7 @@
 //! ditch, dike, ...), turned into a layout: merged regions with organic
 //! outlines, what stands on the border where two kinds meet, lines of water,
 //! raised ground and planted lanes that run through the tiles, tidal creeks in marshes, one
-//! walking path with bridges and gates, and trees, pools and reeds, and a height
+//! walking path with bridges and gates, and trees, pools, reeds and heather, and a height
 //! over all of it. The layout is drawn as a vector outline, from above or tilted (from
 //! above also as pieces of ground, `Layout::pieces`), and made into a 3D model, written
 //! as a glTF binary (`Layout::glb`).
@@ -16,6 +16,7 @@ mod api;
 mod arrange;
 #[cfg(test)]
 mod counted;
+mod drift;
 mod edit;
 #[cfg(test)]
 mod fixtures;
@@ -25,6 +26,7 @@ mod grounds;
 mod heights;
 mod hex;
 mod kinds;
+mod landmark;
 mod layout;
 mod lift;
 mod meet;
@@ -51,9 +53,11 @@ mod way;
 static COUNTED: counted::Counted = counted::Counted;
 
 pub use api::{PatchSize, Picks, TileMap};
+pub use drift::Drift;
 pub use grounds::Grounds;
 pub use heights::Heights;
 pub use kinds::{TileKind, TIDE_RANGE_METRES};
+pub use landmark::{Landmark, LandmarkKind, Mound};
 pub use layout::{Kept, Layout, UPSTREAM_AGES};
 pub use lift::Lift;
 pub use piece::Piece;

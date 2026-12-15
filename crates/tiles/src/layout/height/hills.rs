@@ -96,13 +96,27 @@ struct ByHex<T> {
 
 impl<T: Copy> ByHex<T> {
     fn new(hexes: impl Iterator<Item = (Hex, T)> + Clone) -> ByHex<T> {
-        let (mut low, mut high) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
-        for (hex, _) in hexes.clone() {
-            low = (low.0.min(hex.q), low.1.min(hex.r));
-            high = (high.0.max(hex.q), high.1.max(hex.r));
-        }
-        let size = |low: i32, high: i32| usize::try_from(high - low + 1).unwrap_or(0);
-        let (columns, rows) = (size(low.0, high.0), size(low.1, high.1));
+        // the box round the hexes; none (a map with no hills) is an empty box at the origin, not
+        // one from i32::MAX to i32::MIN, whose size and places overflow
+        let corners = hexes.clone().fold(
+            None,
+            |corners: Option<((i32, i32), (i32, i32))>, (hex, _)| {
+                let ((low_q, low_r), (high_q, high_r)) =
+                    corners.unwrap_or(((hex.q, hex.r), (hex.q, hex.r)));
+                Some((
+                    (low_q.min(hex.q), low_r.min(hex.r)),
+                    (high_q.max(hex.q), high_r.max(hex.r)),
+                ))
+            },
+        );
+        let (low, columns, rows) = match corners {
+            Some((low, high)) => (
+                low,
+                usize::try_from(high.0 - low.0 + 1).unwrap_or(0),
+                usize::try_from(high.1 - low.1 + 1).unwrap_or(0),
+            ),
+            None => ((0, 0), 0, 0),
+        };
         let mut by_hex = ByHex {
             low,
             columns,
@@ -283,6 +297,27 @@ mod tests {
             }
         }
         (total, weighted)
+    }
+
+    #[test]
+    fn a_map_with_no_hills_has_an_empty_table_that_finds_nothing_anywhere() {
+        // no hexes made a box from i32::MAX to i32::MIN, whose size overflowed in a debug build
+        let none = ByHex::<f64>::new(std::iter::empty());
+        assert!(none.is_empty);
+        for hex in [
+            Hex::new(0, 0),
+            Hex::new(-7, 12),
+            Hex::new(i32::MAX, i32::MIN),
+        ] {
+            assert_eq!(none.get(hex), None);
+        }
+        let mut visited = 0;
+        none.each(|_, _| visited += 1);
+        assert_eq!(visited, 0);
+        // one hex far from the origin is a box of one
+        let one = ByHex::new(std::iter::once((Hex::new(-40, 25), 2.5)));
+        assert_eq!(one.get(Hex::new(-40, 25)), Some(2.5));
+        assert_eq!(one.get(Hex::new(-39, 25)), None);
     }
 
     #[test]

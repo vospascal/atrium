@@ -65,6 +65,16 @@ pub fn constants() -> String {
     // where the chunk's picture has the chunk and where its field has its first sample
     constant("INNER_MIN", f64::from(INNER_UV[0]));
     constant("INNER_SPAN", f64::from(INNER_UV[2] - INNER_UV[0]));
+    // the colour of a meadow in the drawing, which ground grown over with grass it does not have is
+    // greened towards, and of the concrete round a lighthouse's foot (`landmarks`)
+    let meadow = atrium_tiles::TileKind::Meadow.colour();
+    constant("MEADOW_RED", f64::from(meadow[0]));
+    constant("MEADOW_GREEN", f64::from(meadow[1]));
+    constant("MEADOW_BLUE", f64::from(meadow[2]));
+    let concrete = crate::landmarks::FOOTING_COLOUR;
+    constant("FOOTING_RED", f64::from(concrete[0]));
+    constant("FOOTING_GREEN", f64::from(concrete[1]));
+    constant("FOOTING_BLUE", f64::from(concrete[2]));
     // the ripples the waves leave in the sand of the beach (`sand.rs`)
     let ripple = crate::sand::wave_ripple();
     constant("WAVE_RIPPLE_LENGTH", ripple.length);

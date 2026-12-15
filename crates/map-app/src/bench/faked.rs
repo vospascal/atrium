@@ -190,7 +190,7 @@ fn chunk(source: &FakedWater, piece: Piece, trees: &[StandingTree]) -> Drawn {
                 .filter(|tree| Piece::at(tree.east(), tree.north()) == piece)
                 .copied()
                 .collect(),
-            posts: Arc::from([]),
+            landmarks: Arc::from([]),
             water: field.map(Arc::new),
             plants: None,
         },

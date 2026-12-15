@@ -601,7 +601,7 @@ mod tests {
     use crate::point::Point;
 
     /// A straight beach a kilometre long facing west, the sand east of the sea, and of the seeds that
-    /// lay it out the first with an open mui well away from the map's ends: where the muis are is the
+    /// lay it out the first with an open mui well away from the map's ends and from any mound: where the muis are is the
     /// seed's chance (`beach.rs`), so the test looks for one rather than pinning a map that has one.
     fn beach_with_a_mui() -> (crate::layout::Layout, Point) {
         let row: Vec<&str> = (0..14)
@@ -612,11 +612,18 @@ mod tests {
         (1..60)
             .find_map(|seed| {
                 let layout = crate::layout::Layout::new(&map, seed);
-                let mui = layout
+                // and with no landmark's mound of the bed near it, which the waves break on too
+                let mounds: Vec<Point> = layout
                     .surface
-                    .beach_muis()
-                    .into_iter()
-                    .find(|mui| (-800.0..=-200.0).contains(&mui.y))?;
+                    .landmarks(&layout.relief().samples)
+                    .iter()
+                    .filter(|landmark| landmark.kind().mound().is_some())
+                    .map(|landmark| Point::new(landmark.east(), landmark.north()))
+                    .collect();
+                let mui = layout.surface.beach_muis().into_iter().find(|mui| {
+                    (-800.0..=-200.0).contains(&mui.y)
+                        && mounds.iter().all(|mound| mound.distance(*mui) > 400.0)
+                })?;
                 Some((layout, mui))
             })
             .expect("a seed with an open mui on the straight")

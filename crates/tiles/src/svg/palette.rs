@@ -29,6 +29,11 @@ pub(super) const DIKE_CREST: &str = "#c3c670";
 pub(super) const DIKE_CREST_WIDTH: f64 = 2.0;
 pub(super) const REED_FILL: &str = "#c9c36a";
 pub(super) const REED_EDGE: &str = "#8a8a3a";
+/// A drift of heather: the mauve the heath's dots had, see-through, laid twice (the whole drift and its
+/// inner part) so its edge is soft; and how much of it the inner part is.
+pub(super) const HEATHER_FILL: &str = "#b79ac0";
+pub(super) const HEATHER_OPACITY: f64 = 0.35;
+pub(super) const HEATHER_INNER: f64 = 0.7;
 /// How far across a bridge is, in metres, and how much longer than the water it is.
 pub(super) const BRIDGE_ACROSS: f64 = 2.2;
 pub(super) const BRIDGE_OVERHANG: f64 = 2.5;

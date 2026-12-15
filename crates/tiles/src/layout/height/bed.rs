@@ -136,8 +136,11 @@ fn profile(bed: Bed, from_shore: f64) -> f64 {
 /// How deep the water is at `point`, in metres, where the ground is open water with the bed `bed`.
 fn depth_of(surface: &Surface, point: Point, ground: TileKind, bed: Bed) -> f64 {
     // the sea's bed along a sandy beach has its bar and trough, and the muis through the bar
+    // and the mounds of the landmarks that stand in the water on it
     let with_beach = |depth: f64, from_shore: f64| match &surface.beach {
-        Some(beach) if bed.sea => beach.depth(point, depth, from_shore),
+        Some(beach) if bed.sea => {
+            surface.with_the_mounds(point, beach.depth(point, depth, from_shore))
+        }
         _ => depth,
     };
     let Some(mouth) = &surface.chains.mouth else {

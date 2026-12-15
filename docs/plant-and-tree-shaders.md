@@ -47,7 +47,7 @@ flat tones in `shader.wgsl`).
 | 8 | Damp (`da`) | Wet grass 45 cm with dark upright tussocks of soft rush | tuft | row; the rush built 2026-12-13: tussocks placed in the shader, stems a deeper green than the grass fanning out, 0.8 m |
 | 9 | Dike (`dk`) | Grass 20 cm | tuft | row |
 | 10 | Marsh (`ma`) | Reed 1.5 to 2.5 m with brown-purple plumes | tuft | built 2026-12-13: the year's green shoots 1.5 m, last year's buff stems taller with old pale plumes nodding (the new brown-purple ones come in August) |
-| 11 | Heath (`he`) | Heather 30 to 50 cm in cushions (in flower, mauve, only from August), sand between | tuft (cushion) | nothing |
+| 11 | Heath (`he`) | Heather 30 to 50 cm in cushions (in flower, mauve, only from August), sand between | tuft (cushion) | built 2026-12-15, after Pascal's `open-heide-tile.png` and pictures of single plants: bushes of shoots fanning from a foot, each a leafy stem and a mauve spike, in the drifts the generator lays (`Pieces::heather`), some bushes mostly green, in flower by choice; hair-grass between; approved 2026-12-15 |
 | 12 | Bog (`bo`) | Cotton grass in flower (white heads, May to June), red and green sphagnum | tuft | nothing |
 | 13 | Sand (`sa`) | Marram grass on dunes, blue-grey stiff clumps 0.5 to 1 m | tuft | nothing |
 | 14 | Crop (`cr`) | Wheat 80 cm, still green on 1 June, in rows; poppies at the edges | tuft (rows) | nothing |

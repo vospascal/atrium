@@ -1,4 +1,4 @@
-// The small plants of the ground: grass and the flowers in it, rush, and reed (`plants.rs` has the rule and
+// The small plants of the ground: grass and the flowers in it, rush, reed and heather (`plants.rs` has the rule and
 // the numbers; `plants_shader.rs` writes the constants in front of this file).
 //
 // A tuft is seven triangles, a strip from its foot to its tip, and has no vertices of its own: its
@@ -28,7 +28,8 @@ struct TuftFragment {
     // how far along it this is, from 0 at the foot to 1 at the tip; its height in metres; the
     // metres a pixel is across where it stands
     @location(1) shape: vec3<f32>,
-    // a flower's head colour, and in w: a flower (over 0.5), an old reed's plume, lit as its stem is (over 1.5)
+    // a flower's head colour, and in w: a flower (over 0.5), an old reed's plume, lit as its stem is (over 1.5),
+    // heather's flowers, lit as its bush is (over 2.5)
     @location(2) head: vec4<f32>,
     // the colour of its kind of ground, a little lighter or darker for this tuft
     @location(3) own: vec3<f32>,
@@ -87,6 +88,40 @@ const RUSH_HEIGHT: f32 = 0.8;
 const RUSH_GREEN: vec3<f32> = vec3<f32>(0.37, 0.52, 0.24);
 const RUSH_FAN: f32 = 0.45;
 const RUSH_WIDTH: f32 = 2.5;
+// heather (the `HEATHER` form, ling, by eye from Pascal's `docs/sketches/open-heide-tile.png` and the pictures of
+// single plants he showed: a bush is many thin shoots fanning out from one foot, the outer ones arching out,
+// each a leafy green lower part and a long flower spike, often with a green tip). The heath is in the drifts
+// the generator lays (`plants::in_the_drifts`, the field's share of flowers in a heath's row); in a drift a
+// bush may stand in each cell of a lattice this many metres across, this share of the places having one (less
+// towards the drift's edge), each this wide across at most, so
+// neighbours grow into each other. A shoot is this much wider than a grass tuft (it stands for several); its
+// leaves yellow-green; its spike begins this far along it and its green tip this far. Some bushes are in full
+// flower and some hardly (by age and season; ling flowers from August, drawn in flower by choice as the
+// sketches have it): this share of the bushes flower, a flowering bush's shoots this share to all in flower,
+// the rest at most that share. The flowers' mauve, each spike between the pale and the deep. How far a shoot
+// leans out at the bush's middle and at its edge, as a share of its height, and how round a bush's light is.
+const BUSH_SPACING: f32 = 0.7;
+const BUSH_SHARE: f32 = 1.0;
+const BUSH_WIDEST: f32 = 1.3;
+const SHOOT_WIDTH: f32 = 2.4;
+const HEATHER_GREEN: vec3<f32> = vec3<f32>(0.47, 0.55, 0.25);
+const SPIKE_FROM: f32 = 0.38;
+const GREEN_TIP_FROM: f32 = 0.93;
+const FLOWERING_BUSHES: f32 = 0.75;
+const FLOWERING_SHOOTS: f32 = 0.6;
+const GREEN_BUSH_SHOOTS: f32 = 0.2;
+const HEATHER_PALE: vec3<f32> = vec3<f32>(0.82, 0.56, 0.76);
+const HEATHER_DEEP: vec3<f32> = vec3<f32>(0.64, 0.38, 0.6);
+const SHOOT_LEAN_MIDDLE: f32 = 0.1;
+const SHOOT_ARCH: f32 = 0.6;
+const BUSH_RELIEF: f32 = 1.2;
+// between the drifts: wavy hair-grass this tall in metres, in this olive, on this share of the tufts' places,
+// and none where a smooth noise this many metres across is above this (bare sand, the drawing's own colour)
+const HEATH_GRASS_HEIGHT: f32 = 0.3;
+const HEATH_GRASS: vec3<f32> = vec3<f32>(0.68, 0.65, 0.37);
+const HEATH_GRASS_SHARE: f32 = 1.0;
+const BARE_PATCH: f32 = 4.0;
+const BARE_FROM: f32 = 0.85;
 // the mounds grass grows in: a smooth noise about this many metres across, a second this share of it
 // turned across the first, and how steep they are (their slopes times this)
 const MOUND: f32 = 2.0;
@@ -190,6 +225,57 @@ fn tussock_at(at: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(out / max(distance, 0.0001), distance / radius, 1.0);
 }
 
+// A bush of heather a shoot stands in.
+struct Bush {
+    // the way out from its middle, and how far out, 0 at the middle and 1 at its edge
+    out: vec2<f32>,
+    far: f32,
+    // its size, 0.55 to 1, and the share of its shoots in flower; size 0 is no bush
+    size: f32,
+    flowering: f32,
+}
+
+// The bush of heather at `at` (metres east and north), if one stands there. Bushes overlap, so the cell the point
+// is in and its eight neighbours are looked at, and the one the point is furthest inside of is it. Only in a
+// drift: `in_drift` is how far in one the point is, 0 to 1, and a drift thins out over its edge into single
+// bushes, and they into the grass.
+fn bush_at(at: vec2<f32>, in_drift: f32) -> Bush {
+    var best = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
+    if (in_drift <= 0.0) {
+        return best;
+    }
+    let share = BUSH_SHARE * in_drift;
+    let home = floor(at / BUSH_SPACING);
+    for (var east = -1; east <= 1; east++) {
+        for (var south = -1; south <= 1; south++) {
+            let cell = home + vec2<f32>(f32(east), f32(south));
+            let seed = plant_hash(bitcast<u32>(i32(cell.x)) + plant_hash(bitcast<u32>(i32(cell.y)) + 1193u));
+            if (unit(seed) >= share) {
+                continue;
+            }
+            let middle = (cell + vec2<f32>(unit(plant_hash(seed + 1u)), unit(plant_hash(seed + 2u)))) * BUSH_SPACING;
+            let size = 0.55 + 0.45 * unit(plant_hash(seed + 3u));
+            let out = at - middle;
+            let distance = length(out);
+            let far = distance / (0.5 * BUSH_WIDEST * size);
+            if (far < best.far) {
+                let pick = unit(plant_hash(seed + 4u));
+                var flowering: f32;
+                if (pick < FLOWERING_BUSHES) {
+                    flowering = mix(FLOWERING_SHOOTS, 1.0, pick / FLOWERING_BUSHES);
+                } else {
+                    flowering = GREEN_BUSH_SHOOTS * (pick - FLOWERING_BUSHES) / (1.0 - FLOWERING_BUSHES);
+                }
+                best = Bush(out / max(distance, 0.0001), far, size, flowering);
+            }
+        }
+    }
+    if (best.far >= 1.0) {
+        best.size = 0.0;
+    }
+    return best;
+}
+
 // A flower's head: buttercup yellow, the white of a daisy, red clover, the pale lilac of the cuckoo flower.
 fn head_colour(pick: f32) -> vec3<f32> {
     if (pick < 0.4) {
@@ -289,9 +375,30 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         tussock = tussock_at(foot.xy);
     }
     let rush = tussock.w > 0.5;
-    let flower = unit(first) < grown.z && !rush;
+    let heath = forms[row] == HEATHER;
+    var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
+    if (heath) {
+        bush = bush_at(foot.xy, grown.z);
+    }
+    let heather = bush.size > 0.0;
+    // between the drifts the hair-grass is sparse, and none on bare sand
+    if (heath && !heather
+        && (unit(second) >= HEATH_GRASS_SHARE || noise_and_slope(foot.xy / BARE_PATCH + 7.0, 1201u).x > BARE_FROM)) {
+        return fragment;
+    }
+    let in_flower = heather && unit(first) < bush.flowering;
+    // (a heath's share of flowers is how far in a drift of heather it is, not meadow flowers)
+    let flower = unit(first) < grown.z && !rush && !heath;
     let band = band_at(foot.xy);
     var height = grown.y * (0.85 + 0.3 * unit(second)) * mix(BAND_LOW, BAND_HIGH, band);
+    if (heath) {
+        if (heather) {
+            // the middle shoots stand tallest, the outer ones arch out lower; a bigger bush is taller
+            height = grown.y * (0.8 + 0.4 * unit(second)) * (0.6 + 0.4 * bush.size) * (0.55 + 0.45 * sqrt(1.0 - bush.far * bush.far));
+        } else {
+            height = HEATH_GRASS_HEIGHT * (0.7 + 0.6 * unit(second));
+        }
+    }
     if (reed && flower) {
         height = height * OLD_REED_TALLER;
     }
@@ -321,6 +428,17 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     if (far) {
         // the strip is `1 - 0.9 * taper * along²` of its foot wide, on average `1 - 0.3 * taper`
         across = across * 2.0 * (1.0 - 0.3 * taper);
+    }
+    if (heather) {
+        // a shoot: a thin leafy stem, then the spike, widest where it begins, to a fine green tip
+        let places = array<f32, 5>(0.0, 0.2, SPIKE_FROM, 0.85, 1.0);
+        let widths = array<f32, 5>(0.45, 0.55, 0.85, 0.7, 0.0);
+        along = places[level];
+        across = width * SHOOT_WIDTH * widths[level];
+        if (far) {
+            along = select(f32(level) / 4.0, 1.0, level == 4u);
+            across = width * SHOOT_WIDTH * 2.0 * strip_area(places, widths);
+        }
     }
     if (flower) {
         var places = array<f32, 5>(0.0, 0.4, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
@@ -365,6 +483,10 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         // a stiff stem fanning out from the tussock's middle, more the further out it stands
         lean = lean * REED_LEAN + tussock.xy * tussock.z * RUSH_FAN;
     }
+    if (heather) {
+        // stiff woody shoots fanning out from the bush's foot, the outer ones arching far out
+        lean = lean * REED_LEAN + bush.out * mix(SHOOT_LEAN_MIDDLE, SHOOT_ARCH, bush.far);
+    }
     // it turns its width to the camera, as a tuft, which is round, does
     let right = normalize(vec3<f32>(view.row_x.xy, 0.0) + vec3<f32>(0.00001, 0.0, 0.0));
     let place = foot
@@ -388,6 +510,13 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     if (rush) {
         fragment.own = RUSH_GREEN * (1.0 + shade);
     }
+    if (heath) {
+        fragment.own = select(HEATH_GRASS, HEATHER_GREEN, heather) * (1.0 + shade);
+    }
+    if (in_flower) {
+        let mauve = mix(HEATHER_PALE, HEATHER_DEEP, unit(plant_hash(fourth + 5u)));
+        fragment.head = vec4<f32>(mauve, 3.0);
+    }
     // its mound stands on the ground as it slopes here: metres up per metre east and per metre north (the
     // field's rows go south), from the cell's four heights
     let up_east = mix(north_east.x - north_west.x, south_east.x - south_west.x, within.y);
@@ -395,9 +524,15 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     let along_east = normalize(vec3<f32>(1.0, 0.0, up_east));
     let along_north = normalize(vec3<f32>(0.0, 1.0, up_north));
     let mound = mound_at(foot.xy);
-    let on_ground = normalize(mound.x * along_east + mound.y * along_north + mound.z * normalize(cross(along_east, along_north)));
+    var surface = mound.xyz;
+    if (heather) {
+        // lit as its bush's dome faces, so a bush shades as one round mass
+        let rise = sqrt(max(1.0 - bush.far * bush.far, 0.0));
+        surface = normalize(vec3<f32>(bush.out * bush.far * BUSH_RELIEF, rise));
+    }
+    let on_ground = normalize(surface.x * along_east + surface.y * along_north + surface.z * normalize(cross(along_east, along_north)));
     fragment.lit = 0.5 + 0.5 * dot(on_ground, view.light.xyz);
-    if (mound.w > DRY_FROM && !rush) {
+    if (mound.w > DRY_FROM && !rush && !heather) {
         // drier grass, gone a little to straw
         fragment.own = mix(fragment.own, DRY, DRY_MIX);
     }
@@ -413,9 +548,13 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
     let drawing = texel.rgb / texel.a;
     let along = fragment.shape.x;
     var colour = fragment.own;
-    let plume = fragment.head.w > 1.5 && along > HEAD_FROM;
+    let plume = fragment.head.w > 1.5 && fragment.head.w < 2.5 && along > HEAD_FROM;
     if (plume) {
         colour = fragment.head.rgb * mix(PLUME_FOOT, 1.0, (along - HEAD_FROM) / (1.0 - HEAD_FROM));
+    }
+    // heather in flower: the spike mauve but for its green tip, lit as the bush is
+    if (fragment.head.w > 2.5 && along > SPIKE_FROM && along < GREEN_TIP_FROM) {
+        colour = fragment.head.rgb;
     }
     // the light on its mound, in three hard tones
     if (fragment.lit > GRASS_LIT_FROM) {

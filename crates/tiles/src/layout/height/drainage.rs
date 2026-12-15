@@ -218,8 +218,10 @@ pub(super) fn carved(
         .into_iter()
         .filter_map(move |(east, north)| {
             let (column, row) = (column + east, row + north);
+            // `then`, not `then_some`: the index of a neighbour off the grid (a row of -1) is not
+            // to be worked out at all, it overflows
             (column >= 0 && row >= 0 && column < columns as i64 && row < rows as i64)
-                .then_some(row as usize * columns + column as usize)
+                .then(|| row as usize * columns + column as usize)
         })
     };
     let on_the_edge = |index: usize| {

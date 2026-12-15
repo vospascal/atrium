@@ -65,7 +65,7 @@ def fields(px, py):
     # the tent's footprint (no grass through the canvas)
     along = (px - TENT[0]) * math.cos(TENT_ANGLE) + (py - TENT[1]) * math.sin(TENT_ANGLE)
     across = -(px - TENT[0]) * math.sin(TENT_ANGLE) + (py - TENT[1]) * math.cos(TENT_ANGLE)
-    under_tent = (np.abs(along) < 1.15) & (np.abs(across) < 0.8)
+    under_tent = (np.abs(along) < 1.38) & (np.abs(across) < 0.96)
 
     heather = np.zeros(px.shape)
     for hx, hy in HEATHER:
@@ -112,7 +112,7 @@ fence.modifiers["fence"].properties.inputs.Socket_5.value = 1.2   # height
 
 # the camp: every piece a copy of its asset
 tile.place("prop_tent_model", "tile_sc_tent", TENT[0], TENT[1], TENT_ANGLE, PROP_SCALE)
-tile.place("prop_fire_pit_model", "tile_sc_fire_pit", FIRE[0], FIRE[1], 0.0, PROP_SCALE)
+tile.place("prop_campfire_model", "tile_sc_campfire", FIRE[0], FIRE[1], 0.0, PROP_SCALE)
 for index, (x, y, angle) in enumerate(LOG_BENCHES):
     seat = ("prop_log_seat_model_a", "prop_log_seat_model_b")[index % 2]
     tile.place(seat, "tile_sc_log_bench_%d" % index, x, y, math.radians(angle), PROP_SCALE)

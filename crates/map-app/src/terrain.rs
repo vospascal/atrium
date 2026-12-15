@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use atrium_tiles::{Heights, Piece, StandingTree};
+use atrium_tiles::{Heights, Landmark, Piece, StandingTree};
 
 use crate::ground::Ground;
 
@@ -49,8 +49,8 @@ pub struct Terrain {
 struct Grid {
     heights: Arc<Ground>,
     trees: Arc<[StandingTree]>,
-    /// Where the beach posts stand whose foot is on the chunk.
-    posts: Arc<[(f64, f64)]>,
+    /// What stands on the chunk drawn from a model of its own.
+    landmarks: Arc<[Landmark]>,
     /// The highest sample of the ground.
     highest: f64,
     /// The highest top of a crown over the paper, or 0 if there are no trees.
@@ -99,7 +99,7 @@ impl Terrain {
         let mut grid = Grid {
             heights: Arc::clone(&land.heights),
             trees: Arc::clone(&land.trees),
-            posts: Arc::clone(&land.posts),
+            landmarks: Arc::clone(&land.landmarks),
             highest,
             tallest: highest,
             widest: land
@@ -170,11 +170,11 @@ impl Terrain {
             .map(|grid| &grid.tree_sizes)
     }
 
-    /// Where the beach posts stand on the held chunks, metres east and north.
-    pub fn posts(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+    /// What stands on the held chunks drawn from a model of its own.
+    pub fn landmarks(&self) -> impl Iterator<Item = Landmark> + '_ {
         self.grids
             .values()
-            .flat_map(|grid| grid.posts.iter().copied())
+            .flat_map(|grid| grid.landmarks.iter().copied())
     }
 
     /// The trees whose feet are on a chunk, if it is held.
@@ -297,6 +297,10 @@ pub struct MeshVertex {
     pub uv: [f32; 2],
     /// Whether the ground here is bare dry sand (`Ground::bare_sand`).
     pub bare_sand: bool,
+    /// How much of it is grown over with grass the drawing does not have (`Ground::grass`).
+    pub grass: f32,
+    /// How much of it is a landmark's concrete footing (`Ground::footing`).
+    pub footing: f32,
 }
 
 /// The mesh a chunk's ground is drawn as: a vertex at every sample, in rows from
@@ -365,6 +369,8 @@ impl GroundMesh {
                         INNER_UV[1] + (INNER_UV[3] - INNER_UV[1]) * down,
                     ],
                     bare_sand: heights.bare_sand(column, row),
+                    grass: heights.grass(column, row),
+                    footing: heights.footing(column, row),
                 });
             }
         }

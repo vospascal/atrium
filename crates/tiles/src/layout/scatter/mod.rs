@@ -1,5 +1,5 @@
 //! What is scattered over the regions: pools (the puddles of damp meadows, the
-//! pools of bogs), trees, the rows of trees along planted lines, and clumps of reeds.
+//! pools of bogs), trees, the rows of trees along planted lines, clumps of reeds, and drifts of heather.
 //!
 //! Pools and trees are fixed to the world: a grid of cells, each holding one
 //! candidate at a place and with a size taken from the cell's hash and the seed.
@@ -7,6 +7,7 @@
 //! first and trees keep clear of them, and of every other water. Reeds follow the water.
 
 mod grid;
+mod heather;
 mod nearby;
 mod pools;
 mod reeds;
@@ -14,6 +15,7 @@ mod row;
 mod trees;
 mod water;
 
+use crate::drift::Drift;
 use crate::layout::chains::Chain;
 use crate::layout::height::Surface;
 use crate::layout::lines::Line;
@@ -51,9 +53,11 @@ pub(crate) struct Scatter {
     pub(crate) trees: Vec<Tree>,
     /// Where the clumps of reeds are.
     pub(crate) reeds: Vec<Point>,
+    /// Where the heather grows on the heaths.
+    pub(crate) heather: Vec<Drift>,
 }
 
-/// The pools, trees and reeds of `world`; the pools from `candidates` when they are given, found
+/// The pools, trees, reeds and heather of `world`; the pools from `candidates` when they are given, found
 /// for this world's ground with other paths (`Scatter::candidates`), else found again.
 pub(crate) fn build(
     world: &World,
@@ -71,10 +75,13 @@ pub(crate) fn build(
     clock.step("rows of trees");
     let reeds = reeds::build(world, &nearby);
     clock.step("reeds");
+    let heather = heather::build(world, &nearby);
+    clock.step("heather");
     Scatter {
         candidates,
         pools,
         trees,
         reeds,
+        heather,
     }
 }

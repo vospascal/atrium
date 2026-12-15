@@ -1,0 +1,336 @@
+//! What stands on the map drawn from a model of its own (`Pieces::landmarks`): the beach posts and the
+//! lighthouse, Pascal's models made light in Blender (`scripts/optimize-model.py`), each drawn with its
+//! own picture. A landmark is lit as the map lights a thing that stands: the side towards the drawing's
+//! light a little whiter and the side away from it darker, with the trees' tones (`trees.rs`). Its foot
+//! is on the drawn ground. Each kind's model and size are in a file of its own; this one places them.
+//! Pure: the triangles are a function of where the landmarks are, of the ground and of the models.
+
+mod beach_post;
+mod lighthouse;
+mod offshore_lighthouse;
+
+use std::sync::OnceLock;
+
+use atrium_tiles::{LandmarkKind, Piece, Pieces};
+
+use crate::model::{Model, ModelledVertex};
+use crate::plants::PlantField;
+use crate::terrain::Terrain;
+use crate::trees;
+
+/// How a kind of landmark is made: its model, how high it stands over its foot, how wide it is (`None`:
+/// as wide as its model is for that height), how far it goes into the ground, in metres, and what its foot
+/// stands on.
+pub struct Form {
+    pub model: &'static [u8],
+    pub height: f64,
+    pub width: Option<f64>,
+    pub sunk: f64,
+    pub stands: Stands,
+}
+
+/// What a landmark's foot stands on.
+pub enum Stands {
+    /// The lowest of the drawn ground under its rim.
+    OnTheGround,
+    /// The foot of the mound of the sea's bed the generator raised under it (`LandmarkKind::mound`),
+    /// whatever the drawn ground: the offshore lighthouse at low water, in its heap of stones.
+    OnItsMound,
+}
+
+/// The form of a kind of landmark.
+fn form(kind: LandmarkKind) -> &'static Form {
+    match kind {
+        LandmarkKind::BeachPost => &beach_post::FORM,
+        LandmarkKind::Lighthouse => &lighthouse::FORM,
+        LandmarkKind::OffshoreLighthouse => &offshore_lighthouse::FORM,
+    }
+}
+
+/// The model of a kind of landmark, read once.
+pub fn model(kind: LandmarkKind) -> &'static Model {
+    static READ: [OnceLock<Model>; LandmarkKind::ALL.len()] =
+        [const { OnceLock::new() }; LandmarkKind::ALL.len()];
+    READ[kind as usize].get_or_init(|| {
+        Model::read(form(kind).model).unwrap_or_else(|why| {
+            panic!(
+                "the {} model in the program does not read: {why}",
+                kind.name()
+            )
+        })
+    })
+}
+
+/// The triangles of every landmark on `terrain`'s held chunks, by kind, kinds with none left out.
+pub fn triangles(terrain: &Terrain) -> Vec<(LandmarkKind, Vec<ModelledVertex>)> {
+    let mut by_kind: Vec<(LandmarkKind, Vec<ModelledVertex>)> = Vec::new();
+    for landmark in terrain.landmarks() {
+        let kind = landmark.kind();
+        let index = match by_kind.iter().position(|(held, _)| *held == kind) {
+            Some(index) => index,
+            None => {
+                by_kind.push((kind, Vec::new()));
+                by_kind.len() - 1
+            }
+        };
+        placed(
+            kind,
+            landmark.east(),
+            landmark.north(),
+            |east, north| terrain.height_or_paper(east, north),
+            &mut by_kind[index].1,
+        );
+    }
+    by_kind.sort_by_key(|(kind, _)| *kind);
+    by_kind
+}
+
+/// The colour of the concrete footing round a lighthouse's foot (`lighthouse::FOOTING`): a weathered light
+/// grey, by eye.
+pub const FOOTING_COLOUR: [u8; 3] = [0xb4, 0xb0, 0xa6];
+
+/// The ground round a lighthouse's foot on a piece, a sample a metre row by row from the north side, as a
+/// field's: its concrete footing (`lighthouse::FOOTING`), and its dune grown over with grass round that
+/// (`lighthouse::GRASS`).
+pub struct DuneGrass {
+    /// How much of the ground at each sample is grown over: the drawn ground is greened by as much.
+    pub share: Vec<f32>,
+    /// Whether each sample grows tufts of grass.
+    pub tufts: Vec<bool>,
+    /// How much of the ground at each sample is the footing's concrete.
+    pub footing: Vec<f32>,
+}
+
+/// How far a landmark's model reaches from its middle, in metres, as it stands (`placed`).
+fn rim(kind: LandmarkKind) -> f64 {
+    let (model, form) = (model(kind), form(kind));
+    let (least, most) = model.bounds();
+    let across = f64::from((most[0] - least[0]).max(most[2] - least[2]));
+    let tall = (form.height + form.sunk) / f64::from(most[1] - least[1]);
+    let wide = form.width.map_or(tall, |width| width / across);
+    across * wide / 2.0
+}
+
+/// The grass round the lighthouses of `piece` and of the pieces round it, so it goes on over a piece's side.
+pub fn grass_round_the_lighthouse(pieces: &Pieces, piece: Piece) -> DuneGrass {
+    let across = PlantField::ACROSS;
+    let mut grass = DuneGrass {
+        share: vec![0.0; across * across],
+        tufts: vec![false; across * across],
+        footing: vec![0.0; across * across],
+    };
+    let footing = rim(LandmarkKind::Lighthouse) + lighthouse::FOOTING;
+    let (west, north) = piece.corner();
+    for column_step in -1..=1 {
+        for row_step in -1..=1 {
+            let near = Piece::new(piece.column() + column_step, piece.row() + row_step);
+            for landmark in pieces.landmarks(near) {
+                if landmark.kind() != LandmarkKind::Lighthouse {
+                    continue;
+                }
+                for index in 0..across * across {
+                    let (east, at_north) = (
+                        west + (index % across) as f64,
+                        north - (index / across) as f64,
+                    );
+                    let distance = (east - landmark.east()).hypot(at_north - landmark.north());
+                    // the concrete's edge over the metre between two samples
+                    let concrete = (footing + 0.5 - distance).clamp(0.0, 1.0) as f32;
+                    grass.footing[index] = grass.footing[index].max(concrete);
+                    let share = lighthouse::grass_share(distance) as f32 * (1.0 - concrete);
+                    grass.share[index] = grass.share[index].max(share);
+                    grass.tufts[index] |=
+                        concrete == 0.0 && lighthouse::grassed(distance, chance(east, at_north));
+                }
+            }
+        }
+    }
+    grass
+}
+
+/// A number from 0 to 1 of a sample of the world, the same whichever piece asks (a hash of where it is).
+fn chance(east: f64, north: f64) -> f64 {
+    let mut hash = (east.round() as i64 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (north.round() as i64 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+    hash ^= hash >> 31;
+    hash = hash.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    hash ^= hash >> 29;
+    (hash >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// How a point of a model whose normal (east, north, up) is `normal` is lit, as its colour: in red what
+/// share of the picture's colour it keeps, in green how much it is mixed with white (`modelled_main` in
+/// `shader.wgsl`). Whiter towards the light, darker away from it, the crowns' tones. The drawing's light
+/// is nearly overhead, so every upright side faces it nearly square-on: how far it faces the light is
+/// measured against the light's lean (`facing` over its horizontal part), and the change is spread over
+/// half of that, so the round side of a tower goes from lit to shade over a quarter of the way round. A
+/// change over a narrow turn showed every wobble of the lighthouse's decimated wall as a streak.
+fn lit(normal: [f64; 3]) -> [u8; 4] {
+    let light = trees::light_direction().map(f64::from);
+    let facing = normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2];
+    let lean = light[0].hypot(light[1]).max(1e-9);
+    let share = (facing / lean + 0.5).clamp(0.0, 1.0);
+    let share = share * share * (3.0 - 2.0 * share);
+    let keeps = trees::UNDERSIDE_KEEPS + (1.0 - trees::UNDERSIDE_KEEPS) * share;
+    let white = trees::LIT_WHITE * share;
+    [
+        (keeps * 255.0).round() as u8,
+        (white * 255.0).round() as u8,
+        0,
+        255,
+    ]
+}
+
+/// A landmark of `kind` whose foot is at `east`, `north`, on the ground `ground` says: its model made
+/// `Form::height` high over its foot and `Form::sunk` under it, as wide as `Form::width` or its model's
+/// proportion, the foot at the lowest of the ground at its middle and round its rim so no side of it hangs
+/// over a slope. glTF's axes are x east, y up and z south.
+fn placed(
+    kind: LandmarkKind,
+    east: f64,
+    north: f64,
+    ground: impl Fn(f64, f64) -> f64,
+    into: &mut Vec<ModelledVertex>,
+) {
+    let (model, form) = (model(kind), form(kind));
+    let (least, most) = model.bounds();
+    let middle = |axis: usize| f64::from(least[axis] + most[axis]) / 2.0;
+    let across = f64::from((most[0] - least[0]).max(most[2] - least[2]));
+    let tall = (form.height + form.sunk) / f64::from(most[1] - least[1]);
+    let wide = form.width.map_or(tall, |width| width / across);
+    let rim = rim(kind);
+    let foot = match form.stands {
+        Stands::OnItsMound => kind
+            .mound()
+            .map_or_else(|| ground(east, north), |mound| mound.foot_level),
+        Stands::OnTheGround => (0..8)
+            .map(|step| {
+                let angle = f64::from(step) * std::f64::consts::FRAC_PI_4;
+                ground(east + rim * angle.cos(), north + rim * angle.sin())
+            })
+            .fold(ground(east, north), f64::min),
+    };
+    let points: Vec<ModelledVertex> = model
+        .points
+        .iter()
+        .map(|point| {
+            let [x, y, z] = point.position.map(f64::from);
+            let [normal_x, normal_y, normal_z] = point.normal.map(f64::from);
+            // a normal under a stretch is stretched by its inverse
+            let normal = [normal_x / wide, -normal_z / wide, normal_y / tall];
+            let length = normal.iter().map(|part| part * part).sum::<f64>().sqrt();
+            ModelledVertex {
+                position: [
+                    (east + (x - middle(0)) * wide) as f32,
+                    (north - (z - middle(2)) * wide) as f32,
+                    (foot - form.sunk + (y - f64::from(least[1])) * tall) as f32,
+                ],
+                uv: point.uv,
+                colour: lit(normal.map(|part| part / length.max(1e-9))),
+            }
+        })
+        .collect();
+    into.extend(
+        model
+            .triangles
+            .iter()
+            .flat_map(|triangle| triangle.map(|index| points[index as usize])),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_landmark_stands_its_height_over_its_foot_and_goes_into_the_ground() {
+        for kind in LandmarkKind::ALL {
+            let form = form(kind);
+            let mut into = Vec::new();
+            placed(kind, 10.0, -20.0, |_, _| 1.5, &mut into);
+            // on the ground 1.5 m up, or at its mound's foot whatever the ground
+            let foot = kind.mound().map_or(1.5, |mound| mound.foot_level);
+            assert_eq!(into.len(), model(kind).triangles.len() * 3);
+            let ups: Vec<f64> = into
+                .iter()
+                .map(|vertex| f64::from(vertex.position[2]))
+                .collect();
+            let highest = ups.iter().copied().fold(f64::MIN, f64::max);
+            let lowest = ups.iter().copied().fold(f64::MAX, f64::min);
+            assert!(
+                (highest - (foot + form.height)).abs() < 1e-3,
+                "{kind:?} {highest}"
+            );
+            assert!(
+                (lowest - (foot - form.sunk)).abs() < 1e-3,
+                "{kind:?} {lowest}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_kind_stands_on_its_mound_exactly_when_the_generator_raises_one_under_it() {
+        for kind in LandmarkKind::ALL {
+            let on_its_mound = matches!(form(kind).stands, Stands::OnItsMound);
+            assert_eq!(on_its_mound, kind.mound().is_some(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_beach_post_is_as_wide_as_it_is_said_and_the_lighthouse_as_its_model() {
+        let width = |kind: LandmarkKind| {
+            let mut into = Vec::new();
+            placed(kind, 0.0, 0.0, |_, _| 0.0, &mut into);
+            // the wider of its two ways across, which is what `Form::width` says
+            [0, 1]
+                .map(|axis| {
+                    let along = into.iter().map(|vertex| f64::from(vertex.position[axis]));
+                    along.clone().fold(f64::MIN, f64::max) - along.fold(f64::MAX, f64::min)
+                })
+                .into_iter()
+                .fold(0.0, f64::max)
+        };
+        assert!((width(LandmarkKind::BeachPost) - 0.25).abs() < 0.01);
+        // the tower 34.7 m high is about 8 m across, as the real one
+        let tower = width(LandmarkKind::Lighthouse);
+        assert!((6.0..10.0).contains(&tower), "{tower}");
+    }
+
+    #[test]
+    fn the_foot_is_at_the_lowest_of_the_ground_under_it() {
+        // on a slope rising east 1 in 4, the lighthouse's foot is the ground at its west rim
+        let mut into = Vec::new();
+        placed(
+            LandmarkKind::Lighthouse,
+            0.0,
+            0.0,
+            |east, _| 10.0 + east / 4.0,
+            &mut into,
+        );
+        let lowest = into
+            .iter()
+            .map(|vertex| f64::from(vertex.position[2]))
+            .fold(f64::MAX, f64::min);
+        let west = into
+            .iter()
+            .map(|vertex| f64::from(vertex.position[0]))
+            .fold(f64::MAX, f64::min);
+        assert!(
+            (lowest - (10.0 + west / 4.0 - lighthouse::FORM.sunk)).abs() < 0.2,
+            "{lowest} {west}"
+        );
+    }
+
+    #[test]
+    fn the_side_towards_the_light_is_lighter_than_the_side_away() {
+        // the drawing's light is from the north-west and high
+        let west = lit([-1.0, 0.0, 0.0]);
+        let east = lit([1.0, 0.0, 0.0]);
+        let top = lit([0.0, 0.0, 1.0]);
+        assert!(
+            west[1] > 0 && east[1] == 0 && east[0] < west[0],
+            "{west:?} {east:?}"
+        );
+        assert_eq!(top, west);
+    }
+}

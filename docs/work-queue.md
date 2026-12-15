@@ -347,9 +347,9 @@ Next, his asks, in this order unless he says otherwise:
    the surf, across the beach, through which the water runs back to the sea; water sometimes stays in it at low
    tide, but it is known for its dangerous current), a geul (channel), a zwin (inlet through the dunes). The river's
    mouth has its channels and pools, and since 2026-12-13 a sandy beach its bar, trough and muis (tiles README, "A
-   sandy beach has a bar, a trough and muis"; committed). Since then (not committed): the current is solved from
+   sandy beach has a bar, a trough and muis"; committed). Since then (committed): the current is solved from
    the waves (tiles README, "The current is solved, not drawn"), the waves feel it and break on it, and it carries
-   the surf's foam (map-app README, "Waves feel the current"); Pascal approved the look. Then (not committed) not every place gets an
+   the surf's foam (map-app README, "Waves feel the current"); Pascal approved the look. Then (committed) not every place gets an
    open mui: the bar comes in stretches with plain beach between, an open mui
    about every 600 m, some filled, by the seed, and a small island no bar. Note: the trough along the beach is the
    zwin (Pascal); the zwin below meant an inlet through the dunes. Still to do: the current
@@ -357,9 +357,16 @@ Next, his asks, in this order unless he says otherwise:
    where a beach has them: regular, often one by each; Pascal 2026-12-14, from nl.wikipedia "Muistroom"), a zwin.
    Pascal 2026-12-14: the beach posts stand: one every 250 m, all as the main post (hoofdstrandpaal), drawn from a
    light copy of `docs/sketches/strandpaal.glb` made in Blender (`scripts/optimize-model.py`, 460 KB from 14 MB;
-   map-app README, "Beach posts that stand"). Still to do: the smaller posts' own look if they differ, their own
-   numbers (all show 31), which way they face, a shadow; the Eierland lighthouse
-   (`eierland-lighthouse.glb`, 30 MB, to be made light the same way).
+   map-app README, "Landmarks"). The Eierland lighthouse stands too (committed 2026-12-15), on the highest dune behind
+   the beach, grass grown round its foot and the ground under it greened, a concrete footing round it, the scan painted and baked onto Pascal's light version of it (1.4 MB, 24 000 triangles). The offshore lighthouse
+   stands too (committed 2026-12-15), out at sea on a mound of stones the generator raises the sea's bed to (`Mound`), so
+   the waves break round it; the scan's photograph baked onto Pascal's light version of it, with stones added in Blender
+   (4.6 MB, 48 600 triangles and 8000 of stones, a picture of 2048; black specks on its gallery and railings
+   where the bake missed are still to fix). The two sea-bay bench pictures now have it in them and wait for Pascal's approval. Still to do: the smaller
+   posts' own look if they differ, their own numbers (all show 31), which way landmarks face, their shadows, the
+   lighthouse's light by night. A far and a near model of each (Pascal: "one far away one close by model ... if
+   that helps in general"): not needed yet (the posts are 1800 vertices each, the lighthouse 45 000, built each
+   frame), worth it once there are many landmarks or a model of many triangles; the script makes both.
 2. One clock for the sun and the tide, with a panel (slider, play, speed), command first: built
    2026-12-13, see the README, "The day's clock".
 3. The river stopped at a wall of sand at low tide (Pascal's screenshot of the start map's mouth): built
@@ -430,6 +437,19 @@ Filled in as steps finish: what to look at, where, and what I was unsure about.
 
 All twelve steps are done. From here the standing rule holds again: nothing is committed unless
 Pascal says so in that message.
+
+## Overhead gull sketch
+
+`art/map/birds/zeemeeuw-overhead.glb` is a standalone flight asset. It reduces the source
+from 466,404 triangles to 8,243 while retaining the original textures. Alongside the
+six-second glide and flap loop, it has a glide, a single wingbeat, and left and right
+bank clips. The wingbeats use shallow strokes with delayed wrist flex and slight body
+pitch. The banks ease into roll in place so the app can steer the flight path. All five
+in-place clips share a glide pose at their endpoints. The separate eight-second
+`Flight pass` clip adds forward travel and heading changes through two wingbeats,
+a left bank, one more wingbeat, and a final glide. It travels 36.5 m from start to
+finish and is intended for single playback. The exported poses and transitions were
+checked offline. In-app playback remains unverified.
 
 ## Shaders for what grows (2026-12-12, in progress)
 
@@ -552,6 +572,32 @@ Soft rush in the damp ground (2026-12-13): tussocks up to 1.1 m wide in a lattic
 its places, stems a deeper green than the grass, about 0.8 m, fanning out from the middle, a rush tuft 2.5 times a grass one's
 width so a tussock reads as one mass (`damp-ground-with-rushes-tiles`). Costs nothing measured. Approved by
 Pascal 2026-12-13. Not done: the banks' tall grass; then heather, cotton grass, marram, the crops and the bulbs.
+
+Heather on the heath (2026-12-15, approved, committed). Pascal chose the heath next and gave
+`docs/sketches/open-heide-tile.png`, photographs, and pictures of single plants.
+- **First round:** round cushions of wide tufts. Pascal: "not it": shape, colour and approach.
+- **Now:** bushes of plumes, shoots fanning out from one foot, each a leafy stem and a mauve spike with a
+  green tip. They grow in drifts, and some bushes are mostly green. Pascal: "keep fuller" (map-app README,
+  "A heath grows ling as bushes of plumes"; scenarios `heather-on-a-heath-close-tiles` and
+  `heather-bushes-very-close-tiles`). The approved `pines-on-a-heath-close-tiles` now has heather in it.
+  All three approved by Pascal 2026-12-15.
+- **The drifts are the generator's** (2026-12-15, Pascal: "place the drifts like the reeds"): the layout lays
+  them, the drawing paints them as soft mauve patches in place of the heath's dot grid, and the bushes grow
+  only in them (tiles README, "A heath's heather is laid by the generator"). A drift is up to three
+  lobes, so its outline is irregular (Pascal: "keep the lobes"). The drawing writes all drifts as two shapes in relative
+  data: the start map's drawing is 16 % longer for its heaths (tiles README). On the way: the tiles tests
+  panicked in a debug build on overflows that were on the last commit too (`height/drainage.rs`, an eager
+  `then_some` working out the index of a neighbour off the grid; `height/hills.rs`, the box of a map with no
+  hills); fixed, all 826 pass. Open: they cover less than the photographs,
+  (the three heath pictures and the swatch sheet approved again with the lobed drifts, Pascal 2026-12-15).
+- **Open, density:** a bush has only as many shoots as grass; more shoots a square metre for heather, with
+  its cost measured.
+- **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
+  later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
+  heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only
+  pines, and only within 10 m of its edge (`kinds/heath.rs`, `TreeRules.fringe`), and there is no juniper
+  in `species.rs`. To do: a juniper, a column or cone 1 to 3 m, dark green, sparse through the inner heath
+  (about one per 400 m², by eye from the tile); and now and then a young birch or pine away from the edge.
 
 What a frame costs (2026-12-13, Pascal: "fps is going down a lot"): `--bench-profile` and the MCP `bench`
 tool's `profile` draw a scenario many times, whole and without each part, at any size. It found the trees

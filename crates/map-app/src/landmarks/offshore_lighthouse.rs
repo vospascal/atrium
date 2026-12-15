@@ -1,0 +1,20 @@
+//! The offshore lighthouse: Pascal's model after the Roter Sand off the Weser's mouth
+//! (`docs/sketches/offshore-lighthouse.glb`), made light for the map in Blender (`scripts/optimize-model.py`
+//! with `bake stones 31 onto ...`: the scan's photograph baked onto Pascal's own light version of it,
+//! `offshore-lighthouse-fast-preview.glb`, 48 600 triangles, the stones round its foot 8000, on a picture of
+//! 2048 pixels;
+//! `art/map/models/offshore-lighthouse.glb`). It stands out at sea on its stones (Pascal: "this can only be
+//! placed offshore so it is standing on top of stones"), which the generator has in the sea's bed too
+//! (`atrium_tiles::Mound`), so the water breaks on them.
+
+use super::{Form, Stands};
+
+/// Its top is about 31 m over low water (ingenieur.de, 2025, from the 2019 survey of the tower), and the
+/// foot of its tower is at low water; as the model is proportioned 13.4 m across at the foot.
+pub const FORM: Form = Form {
+    model: include_bytes!("../../../../art/map/models/offshore-lighthouse.glb"),
+    height: 31.0,
+    width: None,
+    sunk: 0.0,
+    stands: Stands::OnItsMound,
+};

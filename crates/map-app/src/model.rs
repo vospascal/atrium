@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn the_beach_post_reads_whole() {
-        let model = Model::read(crate::posts::MODEL).expect("the post's model reads");
+        let model = crate::landmarks::model(atrium_tiles::LandmarkKind::BeachPost);
         assert!(
             model.triangles.len() > 300 && model.triangles.len() < 2000,
             "{}",

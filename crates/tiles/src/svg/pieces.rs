@@ -17,9 +17,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::drift::Drift;
 use crate::grounds::Grounds;
 use crate::heights::Heights;
 use crate::kinds::TileKind;
+use crate::landmark::{Landmark, LandmarkKind};
 use crate::layout::{Layout, Pool};
 use crate::parallel::in_parallel;
 use crate::piece::Piece;
@@ -81,8 +83,10 @@ struct Entry {
     trees: Vec<StandingTree>,
     /// The clumps of reeds within `Pieces::REED_MARGIN` of the piece's square, in the layout's order.
     reeds: Vec<(f64, f64)>,
-    /// The beach posts whose foot is on the piece.
-    posts: Vec<(f64, f64)>,
+    /// The drifts of heather that reach the piece's square, in the layout's order.
+    heather: Vec<Drift>,
+    /// What stands on the piece drawn from a model of its own: the beach posts, the lighthouse.
+    landmarks: Vec<Landmark>,
     /// The stretches of every path that come within `Pieces::PATH_MARGIN` of the piece's square: those
     /// of the generated path first, then those of each drawn way, each from start to end.
     paths: Vec<Stretch>,
@@ -199,13 +203,20 @@ impl Pieces {
             .map_or(&[], |index| &self.entries[index].reeds)
     }
 
-    /// The beach posts (strandpalen) whose foot is on a piece, metres east and north, so every post of
-    /// the map is in one piece: a post every 250 m along a sandy beach, up the beach from the
-    /// high-water line. The piece's drawing does not show them.
-    pub fn posts(&self, piece: Piece) -> &[(f64, f64)] {
+    /// The drifts of heather on the heaths that reach a piece's square, so a consumer that grows the ling
+    /// where they are needs no other piece. The drawing draws each as a soft mauve patch.
+    pub fn heather(&self, piece: Piece) -> &[Drift] {
+        self.entry(piece).map_or(&[], |entry| &entry.heather)
+    }
+
+    /// What stands on a piece drawn from a model of its own, whose foot is on the piece, so every one of
+    /// the map is in one piece: a beach post (strandpaal) every 250 m along a sandy beach, up the beach
+    /// from the high-water line, and the lighthouse on the highest dune behind them. The piece's drawing
+    /// does not show them.
+    pub fn landmarks(&self, piece: Piece) -> &[Landmark] {
         self.entries
             .binary_search_by_key(&piece, |entry| entry.piece)
-            .map_or(&[], |index| &self.entries[index].posts)
+            .map_or(&[], |index| &self.entries[index].landmarks)
     }
 
     /// The paths where they come within `PATH_MARGIN` of a piece's square: the stretches of the path the
@@ -230,7 +241,8 @@ impl Pieces {
                     + entry.grounds.held_bytes()
                     + std::mem::size_of_val(entry.trees.as_slice())
                     + std::mem::size_of_val(entry.reeds.as_slice())
-                    + std::mem::size_of_val(entry.posts.as_slice())
+                    + std::mem::size_of_val(entry.heather.as_slice())
+                    + std::mem::size_of_val(entry.landmarks.as_slice())
                     + std::mem::size_of_val(entry.paths.as_slice())
                     + entry.water.as_ref().map_or(0, Water::held_bytes)
             })
@@ -310,12 +322,30 @@ pub(super) fn cut(
             reeds.entry(piece).or_default().push((reed.x, reed.y));
         }
     }
-    let mut posts: BTreeMap<Piece, Vec<(f64, f64)>> = BTreeMap::new();
-    for post in layout.surface.beach_posts(samples) {
-        posts
-            .entry(Piece::at(post.x, post.y))
+    let mut heather: BTreeMap<Piece, Vec<Drift>> = BTreeMap::new();
+    for drift in &layout.heather {
+        // every piece the box round it touches: a drift is never longer than its half length out
+        let reach = drift.half_length();
+        let (south_west, north_east) = (
+            Piece::at(drift.east() - reach, drift.north() - reach),
+            Piece::at(drift.east() + reach, drift.north() + reach),
+        );
+        // rows count southward: the north-east corner's piece has the lower row
+        for row in north_east.row()..=south_west.row() {
+            for column in south_west.column()..=north_east.column() {
+                heather
+                    .entry(Piece::new(column, row))
+                    .or_default()
+                    .push(*drift);
+            }
+        }
+    }
+    let mut landmarks: BTreeMap<Piece, Vec<Landmark>> = BTreeMap::new();
+    for landmark in layout.surface.landmarks(samples) {
+        landmarks
+            .entry(Piece::at(landmark.east(), landmark.north()))
             .or_default()
-            .push((post.x, post.y));
+            .push(landmark);
     }
     let mut paths: BTreeMap<Piece, Vec<Stretch>> = BTreeMap::new();
     for walking in &layout.paths {
@@ -341,7 +371,7 @@ pub(super) fn cut(
         }
     }
     let candidates = candidates(sheet, margin);
-    clock.step("trees, reeds, posts and the paths per piece");
+    clock.step("trees, reeds, heather, landmarks and the paths per piece");
     let reaching = Reaching::of(sheet, rings, &candidates, margin);
     let water_reaching = Reaching::of(water_sheet, rings, &candidates, margin);
     clock.step("what reaches each piece");
@@ -405,15 +435,15 @@ pub(super) fn cut(
                 });
                 let trees = standing.remove(piece).unwrap_or_default();
                 let reeds = reeds.remove(piece).unwrap_or_default();
-                let posts = posts.remove(piece).unwrap_or_default();
+                let heather = heather.remove(piece).unwrap_or_default();
+                let landmarks = landmarks.remove(piece).unwrap_or_default();
                 let paths = paths.remove(piece).unwrap_or_default();
                 let with_trees = trees.iter().fold(drawn, |hash, tree| tree.mixed_into(hash));
                 let with_trees = reeds.iter().fold(with_trees, |hash, (east, north)| {
                     mix_point(hash, *east, *north)
                 });
-                let with_trees = posts.iter().fold(with_trees, |hash, (east, north)| {
-                    mix_point(hash, *east, *north)
-                });
+                let with_trees = heather.iter().fold(with_trees, mix_drift);
+                let with_trees = landmarks.iter().fold(with_trees, mix_landmark);
                 let with_trees = paths
                     .iter()
                     .fold(with_trees, |hash, stretch| stretch.mixed_into(hash));
@@ -428,7 +458,8 @@ pub(super) fn cut(
                     grounds,
                     trees,
                     reeds,
-                    posts,
+                    heather,
+                    landmarks,
                     paths,
                     water,
                     given,
@@ -984,6 +1015,23 @@ fn rings_in(rings: &[&Vec<Point>], grown: &Window) -> Vec<Vec<Point>> {
 }
 
 /// `hash` with a point at `east`, `north` mixed in, a clump of reeds (FNV-1a over its bits, as the rest is).
+/// A drift of heather mixed into a fingerprint: its middle, its size and its turn.
+fn mix_drift(hash: u64, drift: &Drift) -> u64 {
+    let hash = mix_point(hash, drift.east(), drift.north());
+    let hash = mix_point(hash, drift.half_length(), drift.half_width());
+    mix_point(hash, drift.turn(), 0.0)
+}
+
+/// A landmark mixed into a fingerprint: where it stands, and what it is unless it is a beach post (so a
+/// piece's fingerprint did not change when the posts became landmarks).
+fn mix_landmark(hash: u64, landmark: &Landmark) -> u64 {
+    let hash = match landmark.kind() {
+        LandmarkKind::BeachPost => hash,
+        kind => (hash ^ (kind as u64 + 1)).wrapping_mul(0x0000_0100_0000_01b3),
+    };
+    mix_point(hash, landmark.east(), landmark.north())
+}
+
 pub(super) fn mix_point(hash: u64, east: f64, north: f64) -> u64 {
     [east, north]
         .into_iter()
@@ -1087,12 +1135,11 @@ mod tests {
                 .fold(with_trees, |hash, (east, north)| {
                     mix_point(hash, *east, *north)
                 });
+            let with_trees = pieces.heather(*piece).iter().fold(with_trees, mix_drift);
             let with_trees = pieces
-                .posts(*piece)
+                .landmarks(*piece)
                 .iter()
-                .fold(with_trees, |hash, (east, north)| {
-                    mix_point(hash, *east, *north)
-                });
+                .fold(with_trees, mix_landmark);
             let with_trees = pieces
                 .paths(*piece)
                 .iter()

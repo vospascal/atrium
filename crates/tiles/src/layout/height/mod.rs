@@ -53,6 +53,7 @@ mod swales;
 mod water;
 
 use crate::kinds::{rules, LineFamily, Role, Swales, TileKind, TIDE_RANGE_METRES};
+use crate::landmark::{Landmark, LandmarkKind};
 use crate::layout::bars::Bar;
 use crate::layout::chains::Chain;
 use crate::layout::index::{segments_of, Segment, SegmentIndex};
@@ -197,6 +198,9 @@ pub(crate) struct Surface {
     bars: Vec<Bar>,
     /// The bar along a sandy beach between high and low water, and the muis through it.
     beach: Option<beach::Beach>,
+    /// The landmarks that stand in the water, on a mound of the sea's bed (`LandmarkKind::mound`): the
+    /// offshore lighthouse (`offshore_site`).
+    in_the_water: Vec<Landmark>,
     seed: u64,
     /// What all of the above is near each part of the map, as one number a cell.
     prints: Prints,
@@ -370,9 +374,14 @@ impl Surface {
                     .collect::<Vec<_>>(),
                 seed,
             ),
+            in_the_water: Vec::new(),
             seed,
             prints: Prints::none(),
         };
+        surface.in_the_water = offshore_site(&surface, bounds)
+            .map(|at| Landmark::new(LandmarkKind::OffshoreLighthouse, at.x, at.y))
+            .into_iter()
+            .collect();
         surface.prints = Prints::of(&surface, bounds);
         surface
     }
@@ -487,17 +496,26 @@ impl Surface {
         Circulation::solve(self.beach.as_ref()?, samples)
     }
 
-    /// Where the beach posts stand along the sandy beaches (`beach.rs`), those on the ground of `samples`
-    /// above high water: a post that would stand in the water of a narrow beach is left out.
-    pub(crate) fn beach_posts(&self, samples: &relief::Samples) -> Vec<Point> {
-        self.beach.as_ref().map_or(Vec::new(), |beach| {
-            beach
-                .posts
-                .iter()
-                .copied()
-                .filter(|post| samples.height_at(*post).is_some_and(|height| height > 0.2))
-                .collect()
-        })
+    /// What stands on the map drawn from a model of its own, on the ground of `samples`: the beach posts
+    /// along the sandy beaches (`beach.rs`), those above high water (a post that would stand in the water
+    /// of a narrow beach is left out), and the lighthouse.
+    pub(crate) fn landmarks(&self, samples: &relief::Samples) -> Vec<Landmark> {
+        let Some(beach) = self.beach.as_ref() else {
+            return Vec::new();
+        };
+        let mut landmarks: Vec<Landmark> = beach
+            .posts
+            .iter()
+            .filter(|post| {
+                samples
+                    .height_at(post.at)
+                    .is_some_and(|height| height > 0.2)
+            })
+            .map(|post| Landmark::new(LandmarkKind::BeachPost, post.at.x, post.at.y))
+            .collect();
+        landmarks.extend(lighthouse(&beach.posts, samples));
+        landmarks.extend(self.in_the_water.iter().copied());
+        landmarks
     }
 
     /// The beach's open muis, where each meets the high-water line (`beach.rs`).
@@ -670,4 +688,170 @@ impl Surface {
 /// The largest half width of `sections`, 0 for none.
 fn widest_half<Section>(sections: &[(f64, Section)]) -> f64 {
     sections.iter().map(|(half, _)| *half).fold(0.0, f64::max)
+}
+
+/// How far behind the beach posts the lighthouse is looked for, in metres, and how far apart the places
+/// looked at are. The Eierland lighthouse stands on a dune of 20 m behind the North Sea's beach at the
+/// north of Texel (Wikipedia, "Eierland Lighthouse"); the distances by eye: the dunes behind a beach, not
+/// the land beyond them.
+const LIGHTHOUSE_BEHIND: (f64, f64) = (40.0, 500.0);
+const LIGHTHOUSE_STEP: f64 = 5.0;
+
+/// The ground the lighthouse needs under it at least, in metres over high water: a dune, not the beach.
+/// By eye.
+const LIGHTHOUSE_LEAST: f64 = 4.0;
+
+/// Where the lighthouse stands, if a map has one: on the highest ground behind its sandy beaches, looked
+/// for square to the shore behind every beach post (`LIGHTHOUSE_BEHIND`), if that is a dune
+/// (`LIGHTHOUSE_LEAST`). The first of equal heights, so the same map has it in the same place.
+fn lighthouse(posts: &[beach::Post], samples: &relief::Samples) -> Option<Landmark> {
+    let steps = ((LIGHTHOUSE_BEHIND.1 - LIGHTHOUSE_BEHIND.0) / LIGHTHOUSE_STEP) as usize;
+    let mut best: Option<(f64, Point)> = None;
+    for post in posts {
+        for step in 0..=steps {
+            let behind = LIGHTHOUSE_BEHIND.0 + step as f64 * LIGHTHOUSE_STEP;
+            let at = post.at + post.landward * behind;
+            if let Some(height) = samples.height_at(at) {
+                if best.is_none_or(|(highest, _)| height > highest) {
+                    best = Some((height, at));
+                }
+            }
+        }
+    }
+    best.filter(|(height, _)| *height >= LIGHTHOUSE_LEAST)
+        .map(|(_, at)| Landmark::new(LandmarkKind::Lighthouse, at.x, at.y))
+}
+
+/// How far out from a beach post the offshore lighthouse is looked for, square to the shore, in metres,
+/// and how far apart the places looked at are.
+const OFFSHORE_OUT: (f64, f64) = (60.0, 1500.0);
+const OFFSHORE_STEP: f64 = 10.0;
+
+/// How far the offshore lighthouse stands at least from any shore and from the map's rim, in metres: out
+/// where the sea's bed is nearly as deep as the map's sea gets (175 m, `kinds/sea.rs`), not in the surf,
+/// and with sea round it on the map, not the blank paper past the rim (by eye; a start map's sea is 165
+/// to 187 m across).
+const OFFSHORE_LEAST: f64 = 80.0;
+
+/// Where the offshore lighthouse stands, if a map has one: out at sea off its sandy beaches, looked for
+/// square to the shore in front of every beach post (`OFFSHORE_OUT`), in the middle of the open water:
+/// at the place whose nearer side, a shore or the map's rim, is farthest (the sea runs on past the rim,
+/// so the place farthest from a shore alone is on it), if that is `OFFSHORE_LEAST` away. The Roter Sand
+/// stands on a sandbank in open water off the Weser's mouth (Pascal: "this can only be placed offshore").
+/// The first of equal distances, so the same map has it in the same place.
+fn offshore_site(surface: &Surface, bounds: (Point, Point)) -> Option<Point> {
+    let beach = surface.beach.as_ref()?;
+    let Role::OpenWater(bed) = rules(TileKind::Sea).role else {
+        return None;
+    };
+    let cap = bed.reach() * 4.0;
+    let (low, high) = bounds;
+    let on_the_map = |point: Point| {
+        (low.x..=high.x).contains(&point.x)
+            && (low.y..=high.y).contains(&point.y)
+            && surface.ground(point).is_some()
+    };
+    // how far the map's rim is, looked for along eight ways out in steps of the search's
+    let from_rim = |point: Point| {
+        (0..8)
+            .map(|around| {
+                let angle = f64::from(around) * std::f64::consts::FRAC_PI_4;
+                let way = Point::new(angle.cos(), angle.sin());
+                (1..)
+                    .map(|step| f64::from(step) * OFFSHORE_STEP)
+                    .take_while(|out| *out <= cap)
+                    .find(|out| !on_the_map(point + way * *out))
+                    .unwrap_or(cap)
+            })
+            .fold(cap, f64::min)
+    };
+    let steps = ((OFFSHORE_OUT.1 - OFFSHORE_OUT.0) / OFFSHORE_STEP) as usize;
+    let mut best: Option<(f64, Point)> = None;
+    for post in &beach.posts {
+        for step in 0..=steps {
+            let at = post.at - post.landward * (OFFSHORE_OUT.0 + step as f64 * OFFSHORE_STEP);
+            if surface.ground(at) != Some(TileKind::Sea) {
+                continue;
+            }
+            let open = surface
+                .distance_to_shore_of(at, TileKind::Sea, cap)
+                .min(from_rim(at));
+            if best.is_none_or(|(widest, _)| open > widest) {
+                best = Some((open, at));
+            }
+        }
+    }
+    best.filter(|(open, _)| *open >= OFFSHORE_LEAST)
+        .map(|(_, at)| at)
+}
+
+impl Surface {
+    /// The sea's bed at `point`, `depth` metres under high water, with the mounds of the landmarks that
+    /// stand in the water on it (`LandmarkKind::mound`).
+    fn with_the_mounds(&self, point: Point, depth: f64) -> f64 {
+        self.in_the_water
+            .iter()
+            .filter_map(|landmark| {
+                let mound = landmark.kind().mound()?;
+                let at = Point::new(landmark.east(), landmark.north());
+                Some(-mound.height(point.distance(at)))
+            })
+            .fold(depth, f64::min)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A straight beach facing west with a wide sea, and the landmarks that stand in its water.
+    fn wide_sea() -> crate::layout::Layout {
+        let row: Vec<&str> = (0..24)
+            .map(|column| if column < 14 { "se" } else { "sa" })
+            .collect();
+        let map =
+            crate::TileMap::parse(&vec![row.join(" "); 30].join("\n")).expect("a map that reads");
+        crate::layout::Layout::new(&map, 1)
+    }
+
+    #[test]
+    fn the_offshore_lighthouse_stands_in_open_sea_on_its_mound_of_the_bed() {
+        let layout = wide_sea();
+        let samples = &layout.relief().samples;
+        let landmarks = layout.surface.landmarks(samples);
+        let lighthouse = landmarks
+            .iter()
+            .find(|landmark| landmark.kind() == LandmarkKind::OffshoreLighthouse)
+            .expect("a wide sea has an offshore lighthouse");
+        let at = Point::new(lighthouse.east(), lighthouse.north());
+        let mound = LandmarkKind::OffshoreLighthouse
+            .mound()
+            .expect("it stands on a mound");
+        assert_eq!(layout.surface.ground(at), Some(TileKind::Sea));
+        assert!(
+            layout
+                .surface
+                .distance_to_shore_of(at, TileKind::Sea, 1000.0)
+                >= OFFSHORE_LEAST,
+            "{at:?}"
+        );
+        // the bed is the mound's top over its foot and apron, and the sea's own beyond its reach
+        for out in [
+            0.0,
+            mound.foot_radius,
+            mound.foot_radius + mound.apron - 1.0,
+        ] {
+            let height = samples
+                .height_at(at + Point::new(out, 0.0))
+                .expect("on the map");
+            assert!(
+                (height - (mound.foot_level + mound.over)).abs() < 0.1,
+                "{out} m out: {height}"
+            );
+        }
+        let beyond = samples
+            .height_at(at + Point::new(mound.reach(3.0) + 5.0, 0.0))
+            .expect("on the map");
+        assert!(beyond < -2.0, "{beyond}");
+    }
 }

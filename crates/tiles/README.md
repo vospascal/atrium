@@ -4,8 +4,8 @@ A hex map where each tile only has a *kind* (twenty-one of them: pasture, wood, 
 willows, marsh, ...) and, if it is land, perhaps a mark that raises or lowers it into a hill or a hollow,
 turned into a *layout*: merged regions with organic outlines, what stands on the border
 where two kinds meet, lines of water, raised ground and planted lanes that run through the tiles and
-split them into sides, tidal creeks that a marsh grows, one walking path with bridges and gates and the paths a person draws (ways), trees, pools
-and reeds, and a height over all of it (lines of equal height are drawn, heavy and numbered every fourth, with dashed
+split them into sides, tidal creeks that a marsh grows, one walking path with bridges and gates and the paths a person draws (ways), trees, pools,
+reeds and drifts of heather, and a height over all of it (lines of equal height are drawn, heavy and numbered every fourth, with dashed
 half-way lines on gentle ground, ticks that point downhill on the innermost lines and the heights of hilltops,
 and the slopes and the depth of water are shaded). The layout is drawn as a vector outline (SVG), from above or tilted: seen from the
 south, 50 degrees above the horizon, with the trees standing up and the cut faces of the block showing.
@@ -488,7 +488,7 @@ grid of segments that the warp, the height and the chains' clearance checks all 
 `creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lakes` (how the water of the lakes moves: after the surface, from the directions `flow` gave; `basin`, `stretches`, `rim`, `solve`, `field`, `build`), `lifts` (the raised and lowered tiles as plain data for the height:
 a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, `arrivals` (where a line runs into water), line
 cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
-crossings, and `drawn`, the ways a person drew; it is found right after `flow`, before the height, and does not read the surface), `scatter` (pools, trees, the rows of trees along planted lanes, reeds). `src/meet.rs` says what stands where two grounds meet
+crossings, and `drawn`, the ways a person drew; it is found right after `flow`, before the height, and does not read the surface), `scatter` (pools, trees, the rows of trees along planted lanes, reeds, drifts of heather). `src/meet.rs` says what stands where two grounds meet
 and what a path needs to cross it. `src/svg/` draws. The relief (the 1 m samples and what they show)
 is taken the first time the drawing or the summary asks, not when the layout is made. `src/model/` makes a layout
 into geometry and `src/glb/` writes that as glTF; both are private, `Layout::glb` is the one method they add.
@@ -971,6 +971,22 @@ help; the surprise was that three places matched on `Raised` where they meant "t
 here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 
 ## Decisions that look wrong and are right
+
+- **A heath's heather is laid by the generator, not by its pattern or a consumer's noise** (`layout/scatter/heather.rs`,
+  `Drift`, `Pieces::heather`, 2026-12-15, Pascal: "place the drifts like the reeds"). A heath was a fill with a regular
+  grid of mauve dots, and the map app grew its heather where a noise of its own said. The two did not agree, and the
+  dots showed through between the bushes. Now a drift may stand in each cell of a world-fixed grid of 8 m (four in
+  five do): an ellipse 6 to 16 m long and 3 to 7 m wide, its long way within 26 degrees of east to west, and up
+  to two smaller lobes, 40 to 75 % of it, their middles out on its edge, each turned up to 40 degrees from it.
+  One ellipse a drift read as regular stripes; with the lobes the outlines are irregular (Pascal: "keep the
+  lobes"). Each lobe is kept where its middle, its edge at eight places and four places halfway out are on
+  the heath and off the water, else tried at 0.7 and 0.45 of its size. Neighbours overlap into the patches of
+  Pascal's `docs/sketches/open-heide-tile.png`. All by eye. The drawing paints each drift as a soft mauve patch: the whole
+  drift and its inner 70 %, each a see-through `#b79ac0`, the old dots' colour. All the drifts' outlines are one
+  shape and their inner parts a second, each outline 16 points in relative data: one shape a drift in absolute data
+  made the start map's drawing 28 % longer, this 16 % (699 kB of 5.06 MB; it has much heath). A heath has no pattern now. A piece
+  carries every drift that reaches its square, in its fingerprint. On the bench's three-hex heath they cover
+  about half of it; Pascal's photographs show more. Not yet: drifts by the slope or the soil.
 
 - **Two drawn ways that meet end to end are one way** (`TileMap::with_way`, `Way::joined`, Pascal 2026-12-13): where an
   end of a new way is within 0.15 m of an end of a drawn way of its kind (an end snapped to another is that end to the
@@ -1877,7 +1893,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   - *Each sample says how shallow the bed was upstream* (`Water::upstream`, `UPSTREAM_AGES`): the current followed back
     from 15 to 35 and from 35 to 60 s ago, the shallowest bed at high water in each. The map app finds from it how much
     of the waves broke there at its tide and sea, and so how much foam the current carries past the bar.
-  - *The beach posts* (`Pieces::posts`; Pascal: "can we add the strandpalen?", with Rijkswaterstaat's maps of the
+  - *The beach posts* (`Pieces::landmarks`, `LandmarkKind::BeachPost`; Pascal: "can we add the strandpalen?", with Rijkswaterstaat's maps of the
     numbered posts on Texel and Ameland). A post about every 250 m along a beach of sand, the spacing of
     the posts between the main ones a kilometre apart (Rijkswaterstaat, Kustlijnkaarten 2024), all drawn as the main
     one: a post a kilometre was one or two on a map of a few kilometres, and every 250 m is not wrong (Pascal). As
@@ -1887,7 +1903,29 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     beach, short of the dune's foot), none within 100 m of a river's mouth, none where the ground there is not 0.2 m
     above high water (a narrow beach), and none round a small island. Round a closed shore from a place the seed
     picks: spaced from a start without rounding, the last stood 120 m from the first. The posts are not numbered. The `map` tool lists
-    where each stands (`beach_posts`).
+    where each stands (`landmarks`).
+  - *The lighthouse* (`LandmarkKind::Lighthouse`; Pascal: "now do the eierland lighthouse", his model of it).
+    One on a map at most, on the highest ground behind its sandy beaches: looked for square to the shore behind
+    every beach post, from 40 to 500 m, every 5 m, if it is at least 4 m over high water (a dune, not the beach;
+    distances and height by eye). The Eierland lighthouse stands on a dune of 20 m behind the North Sea's beach
+    at the north of Texel (Wikipedia, "Eierland Lighthouse"). A map with no beach post has none. A landmark
+    other than a post is mixed into its piece's fingerprint with its kind; a post is not, so the fingerprints
+    did not change when the posts became landmarks.
+  - *The offshore lighthouse* (`LandmarkKind::OffshoreLighthouse`; Pascal's model after the Roter Sand: "this can
+    only be placed offshore so it is standing on top of stones"). One on a map at most, out at sea off its sandy
+    beaches: looked for square to the shore in front of every beach post, from 60 to 1500 m, every 10 m, at the
+    place whose nearer side, a shore or the map's rim, is farthest, if that is 80 m (by eye). Farthest from a
+    shore alone put it on the rim, as the sea runs on past it: on the 70 by 70 map the sea is a strip 250 m wide.
+  - *Landmarks in the water stand on a mound of the sea's bed* (`Mound`, `LandmarkKind::mound`). The generator
+    raises the bed to it under each, before the water is worked out, so the water knows the landmark is there: it
+    is shallow over the mound, the waves break round it and the current goes round it. The mound is a heap of
+    stones (Pascal: "make sure the water interacts with it as well"): flat on top over the foot and an apron of 4 m,
+    0.1 m under high water, its side one in one (all by eye); the landmark's foot is at low water (the Roter Sand's
+    top is about 31 m over low water, ingenieur.de 2025). Its top is just under high water and not lower, the depth
+    of real scour protection, because the map app draws the sea as a sheet at high water's level and hides what
+    is under it: stones lower down would never be seen. Each mound is in the prints over its reach. A new thing
+    that stands in the water is a `Mound`, a place for it here (`Surface::in_the_water`), and its model made with
+    `stones` (`scripts/optimize-model.py`).
   - *Decisions that look wrong and are right.*
     - *No water runs faster than its fall from the set-up behind it* (Bernoulli, sqrt(2 g (eta behind - eta)), eta
       behind the highest within 60 m). The balance leaves out the water's inertia, which is what holds a narrow jet

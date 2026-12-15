@@ -1,0 +1,10 @@
+shows:  Heather bushes a few metres away: shoots fanning out from one foot, each a leafy stem and a flower spike
+scene:  tiles
+map:
+  pa he he
+   pa he he
+  pa he he
+camera: view=46,-34,5 tilt=72 turn=0
+wind:   4,225
+times:  0
+sketch: docs/sketches/open-heide-tile.png crop=0.1,0.3,0.9,0.8

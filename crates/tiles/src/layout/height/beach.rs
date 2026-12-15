@@ -125,7 +125,7 @@ pub(super) struct Beach {
     /// The stretches of plain beach, with no bar.
     pub(super) plains: Vec<Plain>,
     /// Where the beach posts stand.
-    pub(super) posts: Vec<Point>,
+    pub(super) posts: Vec<Post>,
     /// How far out from the high-water line the low-water line is on the sea's bed, in metres.
     low_water_out: f64,
     /// The box round the shores of sand, west and south then east and north.
@@ -192,7 +192,9 @@ impl Beach {
         }
         let mouths = SegmentIndex::new(bounds, mouths);
         muis.retain(|mui: &Mui| mouths.nearest(mui.at, MOUTH_CLEAR.1, |_| true) >= MOUTH_CLEAR.1);
-        posts.retain(|post| mouths.nearest(*post, MOUTH_CLEAR.1, |_| true) >= MOUTH_CLEAR.1);
+        posts.retain(|post: &Post| {
+            mouths.nearest(post.at, MOUTH_CLEAR.1, |_| true) >= MOUTH_CLEAR.1
+        });
         Some(Beach {
             shores: SegmentIndex::new(bounds, shores),
             sandy,
@@ -412,13 +414,20 @@ impl Beach {
 const TROUGH: f64 = 0.3041;
 const CREST: f64 = 1.0 - TROUGH;
 
+/// A beach post: where it stands, and the way up the beach from it, square to the shore (a unit length).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Post {
+    pub(super) at: Point,
+    pub(super) landward: Point,
+}
+
 /// The beach posts along one shore of sand, `POST_INLAND` metres up the beach from the high-water line: as
 /// many as its length is `POST_SPACING`s, rounded, evenly along it, centred on an open shore and from a
 /// place a hash of the seed and the shore's first point picks round a closed one (an island). A map's
 /// beach is cut into shores by a river's mouth and the map's edge, so a post a kilometre from a place the
 /// seed picks left a shore of 584 m with none, and the 70 by 70 start map one post on 1.6 km of beach.
 /// `sea_on_left`: whether the sea is on the left of the shore walked along its line.
-fn posted(segments: &[Segment], closed: bool, sea_on_left: bool, seed: u64) -> Vec<Point> {
+fn posted(segments: &[Segment], closed: bool, sea_on_left: bool, seed: u64) -> Vec<Post> {
     let Some(first) = segments.first() else {
         return Vec::new();
     };
@@ -451,7 +460,10 @@ fn posted(segments: &[Segment], closed: bool, sea_on_left: bool, seed: u64) -> V
         let landward = Point::new(along.y, -along.x) * (side / length);
         while walked + length >= next {
             let at = segment.start + along * ((next - walked) / length);
-            posts.push(at + landward * POST_INLAND);
+            posts.push(Post {
+                at: at + landward * POST_INLAND,
+                landward,
+            });
             next += spacing;
         }
         walked += length;
@@ -674,7 +686,10 @@ mod tests {
             .map(|step| Point::new(step as f64 * 100.0, 0.0))
             .collect();
         let segments = crate::layout::index::segments_of(&line, false, 0);
-        let posts = posted(&segments, false, false, 3);
+        let posts: Vec<Point> = posted(&segments, false, false, 3)
+            .iter()
+            .map(|post| post.at)
+            .collect();
         assert_eq!(posts.len(), 32, "{posts:?}");
         for pair in posts.windows(2) {
             assert!((pair[1].x - pair[0].x - POST_SPACING).abs() < 1e-6);
@@ -686,7 +701,8 @@ mod tests {
         let segments = crate::layout::index::segments_of(&back, false, 0);
         assert!(posted(&segments, false, true, 3)
             .iter()
-            .all(|post| (post.y - POST_INLAND).abs() < 1e-9));
+            .all(|post| (post.at.y - POST_INLAND).abs() < 1e-9
+                && post.landward == Point::new(0.0, 1.0)));
         // round an island 2.2 km about, nine posts 244 m apart along it
         let ring: Vec<Point> = (0..220)
             .map(|step| {
@@ -696,7 +712,10 @@ mod tests {
             })
             .collect();
         let segments = crate::layout::index::segments_of(&ring, true, 0);
-        let posts = posted(&segments, true, false, 3);
+        let posts: Vec<Point> = posted(&segments, true, false, 3)
+            .iter()
+            .map(|post| post.at)
+            .collect();
         assert_eq!(posts.len(), 9, "{posts:?}");
         // the posts stand POST_INLAND inside the ring, so the chord between them is of their own circle
         let inside = posts[0].x.hypot(posts[0].y);
@@ -710,7 +729,7 @@ mod tests {
             let segments = crate::layout::index::segments_of(&line, false, 0);
             let at: Vec<f64> = posted(&segments, false, false, 3)
                 .iter()
-                .map(|post| post.x)
+                .map(|post| post.at.x)
                 .collect();
             assert_eq!(at, wanted);
         }

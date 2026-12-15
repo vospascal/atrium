@@ -74,6 +74,24 @@ struct GroundFragment {
     @location(1) world: vec2<f32>,
     // how much of the ground here is bare dry sand, from the mesh (`Ground::bare_sand`)
     @location(2) bare_sand: f32,
+    // how much of it is grown over with grass the drawing does not have (`Ground::grass`)
+    @location(3) grass: f32,
+    // how much of it is a landmark's concrete footing (`Ground::footing`)
+    @location(4) footing: f32,
+}
+
+// The colour the drawing has a meadow in (`TileKind::Meadow`'s), which ground grown over with grass the
+// drawing does not have is greened towards, and how much of it at most: the drawing's sand shows a little
+// through, as a dune's grass is thinner than a meadow's (by eye).
+const GRASS_GROUND: vec3<f32> = vec3<f32>(MEADOW_RED / 255.0, MEADOW_GREEN / 255.0, MEADOW_BLUE / 255.0);
+const GRASS_GROUND_MOST: f32 = 0.8;
+// The concrete footing round a lighthouse's foot (`landmarks::FOOTING_COLOUR`).
+const FOOTING: vec3<f32> = vec3<f32>(FOOTING_RED / 255.0, FOOTING_GREEN / 255.0, FOOTING_BLUE / 255.0);
+
+// The drawn ground with what the drawing does not have on it: grass, a footing.
+fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment) -> vec3<f32> {
+    let grown = mix(colour, GRASS_GROUND, fragment.grass * GRASS_GROUND_MOST);
+    return mix(grown, FOOTING, fragment.footing);
 }
 
 // The chunk's mesh with its world position carried to the fragment.
@@ -84,6 +102,8 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.uv = vertex.uv;
     fragment.world = vertex.position.xy;
     fragment.bare_sand = vertex.colour.r;
+    fragment.grass = vertex.colour.g;
+    fragment.footing = vertex.colour.b;
     return fragment;
 }
 
@@ -997,7 +1017,8 @@ fn ground_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     if (texel.a <= 0.0) {
         discard;
     }
-    let colour = dry_sand(texel.rgb / texel.a, fragment.world, fragment.bare_sand, footprint);
+    var colour = dry_sand(texel.rgb / texel.a, fragment.world, fragment.bare_sand, footprint);
+    colour = grown_and_built(colour, fragment);
     return vec4<f32>(colour, texel.a);
 }
 
@@ -1018,6 +1039,7 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
         return vec4<f32>(debug_colour(view_index, colour, fragment.uv, fragment.world, cover, footprint), texel.a);
     }
     colour = dry_sand(colour, fragment.world, fragment.bare_sand, footprint);
+    colour = grown_and_built(colour, fragment);
     // with the tide out the bed it uncovered reaches as far as the field's water, which is smooth at a
     // metre, and not only as far as the drawing's cover, whose outer 2 m texels drew the old waterline as a
     // stair
@@ -1030,3 +1052,4 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(colour, texel.a);
 }
+

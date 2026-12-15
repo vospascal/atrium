@@ -24,7 +24,7 @@ use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::Drawn;
 use crate::walls;
 use crate::wind::Wind;
-use atrium_tiles::Piece;
+use atrium_tiles::{LandmarkKind, Piece};
 use std::sync::Arc;
 
 /// The colour of the window and of a place with no tile.
@@ -133,8 +133,8 @@ pub enum Draw {
     Solid(Vec<WorldVertex>),
     /// See-through triangles standing in the world, over what is solid.
     Overlay(Vec<WorldVertex>),
-    /// Opaque triangles of the beach posts' model, painted with its picture (`posts.rs`).
-    Modelled(Vec<ModelledVertex>),
+    /// Opaque triangles of the models of a kind of landmark, painted with its picture (`landmarks`).
+    Modelled(LandmarkKind, Vec<ModelledVertex>),
     /// The shadows on the ground of the first so many of a chunk's trees, the widest
     /// first: see-through, over the ground.
     Shadows { piece: Piece, trees: u32 },
@@ -286,10 +286,11 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             if !wall.is_empty() {
                 draws.push(Draw::Solid(wall));
             }
-            let posts = crate::posts::triangles(frame.terrain);
-            if !posts.is_empty() {
-                draws.push(Draw::Modelled(posts));
-            }
+            draws.extend(
+                crate::landmarks::triangles(frame.terrain)
+                    .into_iter()
+                    .map(|(kind, triangles)| Draw::Modelled(kind, triangles)),
+            );
             if !frame.surroundings.is_empty() {
                 draws.push(Draw::Solid(frame.surroundings.clone()));
             }
@@ -780,7 +781,7 @@ mod tests {
                 Draw::Quad { slot, .. } | Draw::Ground { slot, .. } => Thing::Picture(*slot),
                 Draw::Mesh { .. } => Thing::Chunk,
                 Draw::Triangles(_) => Thing::Flat,
-                Draw::Solid(_) | Draw::Modelled(_) => Thing::Wall,
+                Draw::Solid(_) | Draw::Modelled(..) => Thing::Wall,
                 Draw::Overlay(_) => Thing::Overlay,
                 Draw::Shadows { .. } => Thing::Shadows,
                 Draw::Trees { .. } => Thing::Trees,

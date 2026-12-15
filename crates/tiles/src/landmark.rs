@@ -1,0 +1,120 @@
+//! A thing that stands on the map and is drawn from a model of its own: a beach post, the lighthouse.
+//! The generator says where each stands (`Pieces::landmarks`); a consumer says how it looks.
+
+use crate::kinds::TIDE_RANGE_METRES;
+
+/// What a landmark is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LandmarkKind {
+    /// A beach post (strandpaal): one about every 250 m along a sandy beach, up from the high-water line.
+    BeachPost,
+    /// The lighthouse: one on a map at most, on the highest ground behind a sandy beach.
+    Lighthouse,
+    /// The offshore lighthouse: one on a map at most, out at sea off a sandy beach, on a heap of stones
+    /// that is part of the sea's bed (`Mound`).
+    OffshoreLighthouse,
+}
+
+impl LandmarkKind {
+    pub const ALL: [LandmarkKind; 3] = [
+        LandmarkKind::BeachPost,
+        LandmarkKind::Lighthouse,
+        LandmarkKind::OffshoreLighthouse,
+    ];
+
+    /// Its name, as the tools say it.
+    pub fn name(self) -> &'static str {
+        match self {
+            LandmarkKind::BeachPost => "beach_post",
+            LandmarkKind::Lighthouse => "lighthouse",
+            LandmarkKind::OffshoreLighthouse => "offshore_lighthouse",
+        }
+    }
+}
+
+/// A landmark and where its foot is, metres east and north.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Landmark {
+    kind: LandmarkKind,
+    east: f64,
+    north: f64,
+}
+
+impl Landmark {
+    pub(crate) fn new(kind: LandmarkKind, east: f64, north: f64) -> Landmark {
+        Landmark { kind, east, north }
+    }
+
+    pub fn kind(&self) -> LandmarkKind {
+        self.kind
+    }
+
+    pub fn east(&self) -> f64 {
+        self.east
+    }
+
+    pub fn north(&self) -> f64 {
+        self.north
+    }
+}
+
+impl LandmarkKind {
+    /// The mound of the sea's bed a kind stands on, if it stands in the water (`Mound`): the generator
+    /// raises the bed to it under every landmark of the kind, so the water knows the landmark is there.
+    pub fn mound(self) -> Option<Mound> {
+        match self {
+            LandmarkKind::BeachPost | LandmarkKind::Lighthouse => None,
+            LandmarkKind::OffshoreLighthouse => Some(OFFSHORE_LIGHTHOUSE_MOUND),
+        }
+    }
+}
+
+/// The mound of the sea's bed a landmark standing in the water stands on: a heap of stones laid round its
+/// foot against the sea's scour, flat on top over its foot and an apron round it, its side sloping down
+/// to below any bed of the map. Part of the bed, so the water is shallow over it, the waves break on it
+/// and the current goes round it; the landmark's model has the stones on its top (`scripts/optimize-model.py`,
+/// `stones`), with the same numbers. All in metres; heights over high water.
+///
+/// The top stands just under high water, so the stones on it stand out of the water at every tide: the map
+/// app draws the sea as a sheet at high water's level with its bed painted on it, and hides whatever of a
+/// model is under the sheet. A new kind that stands in the water is a `Mound` here, a place for it in the
+/// generator (as `layout/height` finds the offshore lighthouse's), and its model made with `stones`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mound {
+    /// Where the landmark's foot is, over high water: the model stands on it, whatever the bed.
+    pub foot_level: f64,
+    /// The radius of the landmark's foot.
+    pub foot_radius: f64,
+    /// How high the mound's top is over the foot.
+    pub over: f64,
+    /// How far the top reaches past the foot's rim.
+    pub apron: f64,
+    /// The side's slope, metres down for a metre out.
+    pub slope: f64,
+}
+
+impl Mound {
+    /// How high the mound's face stands `distance` metres from the landmark's middle, over high water.
+    pub fn height(&self, distance: f64) -> f64 {
+        self.foot_level + self.over
+            - (distance - self.foot_radius - self.apron).max(0.0) * self.slope
+    }
+
+    /// How far from the middle the mound reaches down to a bed `depth` metres under high water.
+    pub fn reach(&self, depth: f64) -> f64 {
+        self.foot_radius + self.apron + (self.foot_level + self.over + depth).max(0.0) / self.slope
+    }
+}
+
+/// The offshore lighthouse's mound. Its foot stands at low water: the Roter Sand's top is about 31 m over
+/// low water (ingenieur.de, 2025), and the foot of its tower is where the sea is at low tide in
+/// photographs. Pascal's model is 0.82 across for 1.9 high, so its foot is 13.4 m across at 31 m. The heap
+/// by eye: its top 0.1 m under high water, an apron of 4 m (Pascal: "it is standing on top of stones",
+/// with a photograph of the Roter Sand), its side one in one, about the steepest loose stones lie.
+const OFFSHORE_LIGHTHOUSE_MOUND: Mound = Mound {
+    foot_level: -TIDE_RANGE_METRES,
+    foot_radius: 6.7,
+    over: 1.3,
+    apron: 4.0,
+    slope: 1.0,
+};
