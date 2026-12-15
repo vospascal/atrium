@@ -63,11 +63,17 @@ pub struct Growth {
 /// A heath is ling (*Calluna vulgaris*) in low round cushions, 30 to 50 cm, in drifts with wavy
 /// hair-grass and bare sand between, as Dutch heaths are now that grass has come into them and as
 /// the sketches draw it (`docs/sketches/bos-heide-map.png`). Its height is the cushions'; the
-/// generator lays the drifts (`Pieces::heather`) and the shader places the bushes in them and the
+/// generator lays the drifts (`Pieces::drifts`) and the shader places the bushes in them and the
 /// grass between (`Form::Heather`). It has no meadow flowers: in its row the field's share of flowers
 /// is how far a sample is in a drift (`in_the_drifts`). The bushes' own flowers are the shader's:
 /// ling flowers from August, so on 1 June there would be none, and they are drawn in flower by
 /// choice, as the sketches have it.
+///
+/// Sand grows marram (*Ammophila arenaria*, helmgras) on the dunes, 60 to 120 cm, in tussocks of long
+/// rolled blades with bare sand between, as the sketch's dune has it
+/// (`docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png`, "Zeeduin"): only in the drifts the
+/// generator lays above the beach (`Pieces::drifts`), nowhere else on the sand; in its row too the
+/// field's share of flowers is how far a sample is in a drift.
 pub fn growth(kind: TileKind) -> Option<Growth> {
     let row = ROWS.iter().position(|(grows, ..)| *grows == kind)?;
     let (_, height, flowers, _) = ROWS[row];
@@ -80,7 +86,7 @@ pub fn growth(kind: TileKind) -> Option<Growth> {
 
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64, Form); 7] = [
+const ROWS: [(TileKind, f64, f64, Form); 8] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Grass),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
@@ -88,6 +94,7 @@ const ROWS: [(TileKind, f64, f64, Form); 7] = [
     (TileKind::Dike, 0.20, 0.04, Form::Grass),
     (TileKind::Marsh, 1.5, 0.12, Form::Reed),
     (TileKind::Heath, 0.4, 0.0, Form::Heather),
+    (TileKind::Sand, 0.8, 0.0, Form::Marram),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -105,6 +112,9 @@ pub enum Form {
     /// in the generator's drifts (the field's share of flowers is how far in one a sample is);
     /// between them wavy hair-grass and bare sand.
     Heather = 3,
+    /// Marram: tussocks of long, rolled, grey-green blades arching out from one foot, in the generator's
+    /// drifts on the dunes (the field's share of flowers is how far in one a sample is); bare sand between.
+    Marram = 4,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
@@ -140,11 +150,11 @@ pub fn round_the_reeds(clumps: &[(f64, f64)], corner: (f64, f64)) -> Vec<bool> {
     reed
 }
 
-/// How much of a drift's reach, out to its edge, its heather thins out over: by eye, so a drift ends in
-/// single bushes as the drawing's soft patch fades.
+/// How much of a drift's reach, out to its edge, its plants thin out over: by eye, so a drift ends in
+/// single bushes or tussocks as the drawing's soft patch fades.
 pub const DRIFT_EDGE: f64 = 0.3;
 
-/// How far in a drift of heather each sample of a piece whose north-west corner is `corner` (metres
+/// How far in a drift of plants each sample of a piece whose north-west corner is `corner` (metres
 /// east, metres north) is, 0 outside one to 1 a share `DRIFT_EDGE` of the way in from its edge and
 /// further in, the most of the `drifts` that reach it: row by row from the north side, as a field's.
 pub fn in_the_drifts(drifts: &[Drift], corner: (f64, f64)) -> Vec<f32> {
@@ -478,7 +488,8 @@ mod tests {
     }
 
     #[test]
-    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_and_nothing_else_yet() {
+    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_and_nothing_else_yet(
+    ) {
         let grown: Vec<TileKind> = TileKind::ALL
             .into_iter()
             .filter(|kind| growth(*kind).is_some())
@@ -491,6 +502,7 @@ mod tests {
                 TileKind::Hay,
                 TileKind::Damp,
                 TileKind::Heath,
+                TileKind::Sand,
                 TileKind::Marsh,
                 TileKind::Dike
             ]
@@ -511,6 +523,10 @@ mod tests {
         let heather = growth(TileKind::Heath).unwrap();
         assert!((0.3..=0.5).contains(&heather.height));
         assert_eq!(forms().nth(heather.row), Some(Form::Heather));
+        // marram stands 60 to 120 cm
+        let marram = growth(TileKind::Sand).unwrap();
+        assert!((0.6..=1.0).contains(&marram.height));
+        assert_eq!(forms().nth(marram.row), Some(Form::Marram));
         // a pasture is grazed short and a hay field stands tall
         assert!(growth(TileKind::Pasture).unwrap().height < growth(TileKind::Hay).unwrap().height);
         // a row's colour is its kind's in the drawing

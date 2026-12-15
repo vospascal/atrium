@@ -21,7 +21,7 @@
 //! 7. `path`: the walking path the generator makes and the ways a person drew, their gates and bridges;
 //! 8. `bars`: the sandbanks of a mouth that is wide for its depth, made islands in the lake's
 //!    region before the height is taken;
-//! 9. `scatter`: pools, trees, reeds and heather.
+//! 9. `scatter`: pools, trees, reeds, and drifts of heather and marram.
 
 mod bars;
 mod chains;
@@ -85,8 +85,8 @@ pub struct Layout {
     pub(crate) trees: Vec<Tree>,
     /// Where the clumps of reeds are.
     pub(crate) reeds: Vec<Point>,
-    /// Where the heather grows on the heaths.
-    pub(crate) heather: Vec<crate::drift::Drift>,
+    /// Where the heather grows on the heaths and the marram on the dunes.
+    pub(crate) drifts: Vec<crate::drift::Drift>,
     /// The height of every point of the map.
     pub(crate) surface: Surface,
     /// How the water of the lakes moves.
@@ -257,7 +257,7 @@ impl Layout {
             paths,
             trees: scattered.trees,
             reeds: scattered.reeds,
-            heather: scattered.heather,
+            drifts: scattered.drifts,
             surface,
             lakes,
             raised_tiles,
@@ -401,7 +401,7 @@ impl Layout {
             paths,
             trees: scattered.trees,
             reeds: scattered.reeds,
-            heather: scattered.heather,
+            drifts: scattered.drifts,
             surface,
             lakes,
             raised_tiles: map

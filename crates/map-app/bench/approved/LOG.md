@@ -206,3 +206,8 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-15 `heather-bushes-very-close-tiles@0.png`: Heather in lobed drifts laid by the generator, the bushes only in them (Pascal 2026-12-15: "place the drifts like the reeds", "keep the lobes", "yes, approve them")
 - 2026-12-15 `pines-on-a-heath-close-tiles@0.png`: Heather in lobed drifts laid by the generator, the bushes only in them (Pascal 2026-12-15: "place the drifts like the reeds", "keep the lobes", "yes, approve them")
 - 2026-12-15 `swatches-every-kind-of-land-tiles@0.png`: The heath swatch has the generator's lobed drifts of heather in place of the dot grid (Pascal 2026-12-15: "yes, approve it")
+- 2026-12-15 `marram-on-a-dune-close-tiles@0.png`: Marram on the dunes: dense tussocks of fine grey-green blades with some dead ones and pale seed spikes, in drifts the generator lays on sand 2 m over high water (Pascal 2026-12-15: "bit finer", "pluimen on top sometimes", "bit greener", "fuller tussocks", "bit more dense", "good, keep going")
+- 2026-12-15 `swatches-every-kind-of-land-tiles@0.png`: Marram on the sand of its dunes, in drifts the generator lays (Pascal 2026-12-15: "yes, approve them")
+- 2026-12-15 `river-mouth-headland-tiles-8ms@0.png`: Marram on the sand of its dunes, in drifts the generator lays (Pascal 2026-12-15: "yes, approve them")
+- 2026-12-15 `sea-bay-tiles-4ms@0.png`: The offshore lighthouse, and marram on the sand of its dunes in drifts the generator lays (Pascal 2026-12-15: "yes, approve them")
+- 2026-12-15 `sea-bay-tiles-8ms@0.png`: The offshore lighthouse, and marram on the sand of its dunes in drifts the generator lays (Pascal 2026-12-15: "yes, approve them")

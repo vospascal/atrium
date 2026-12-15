@@ -1,0 +1,13 @@
+shows:  Marram seen near on real tiles: tussocks of grey-green blades in drifts on the foredune and behind it, bare sand between, none on the beach; a fresh breeze from the south west
+scene:  tiles
+map:
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+camera: view=128,-25,30 tilt=55 turn=270
+wind:   4,225
+times:  0
+sketch: docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png crop=0.52,0.53,0.95,0.97

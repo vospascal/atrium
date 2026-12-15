@@ -41,7 +41,7 @@ pub(super) fn assemble(
     let mut water = Sheet::default();
     sheet.add(soil::soil_sides(drawing));
     sheet.add(layers::regions(drawing, false, Seen::Whole));
-    sheet.add(layers::heather(drawing));
+    sheet.add(layers::drifts(drawing));
     let [land, open_water, ponds] = shading;
     sheet.add_shared(land.as_ref());
     sheet.add(layers::contours(drawing, false));

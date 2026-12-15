@@ -362,7 +362,7 @@ Next, his asks, in this order unless he says otherwise:
    stands too (committed 2026-12-15), out at sea on a mound of stones the generator raises the sea's bed to (`Mound`), so
    the waves break round it; the scan's photograph baked onto Pascal's light version of it, with stones added in Blender
    (4.6 MB, 48 600 triangles and 8000 of stones, a picture of 2048; black specks on its gallery and railings
-   where the bake missed are still to fix). The two sea-bay bench pictures now have it in them and wait for Pascal's approval. Still to do: the smaller
+   where the bake missed are still to fix). The two sea-bay bench pictures have it in them, approved by Pascal 2026-12-15. Still to do: the smaller
    posts' own look if they differ, their own numbers (all show 31), which way landmarks face, their shadows, the
    lighthouse's light by night. A far and a near model of each (Pascal: "one far away one close by model ... if
    that helps in general"): not needed yet (the posts are 1800 vertices each, the lighthouse 45 000, built each
@@ -591,7 +591,19 @@ Heather on the heath (2026-12-15, approved, committed). Pascal chose the heath n
   hills); fixed, all 826 pass. Open: they cover less than the photographs,
   (the three heath pictures and the swatch sheet approved again with the lobed drifts, Pascal 2026-12-15).
 - **Open, density:** a bush has only as many shoots as grass; more shoots a square metre for heather, with
-  its cost measured.
+  its cost measured (marram's tussocks now draw in the tufts round them, `TUFT_GATHER`: the same could serve).
+
+Marram on the dunes (2026-12-15, approved, not committed). Pascal chose it next ("marram on the sand").
+- **Now:** dense tussocks of fine arching blades, some dead, a pale seed spike now and then, in drifts the
+  generator lays on sand at least 2 m over high water; bare sand between, none on the beach (map-app README,
+  "Dunes grow marram in tussocks"; tiles README, "Heather and marram are one list of drifts"; scenario
+  `marram-on-a-dune-close-tiles`, approved). Rounds: first wide sparse blades; Pascal: "bit finer", "pluimen
+  on top sometimes", then "bit greener", "fuller tussocks", "bit more dense".
+- **Cost:** 9 % more drawing on the start map; the drifts are laid on all cores, marram 28 ms and heather
+  3 ms of the 70 by 70 layout (they were 274 and 16 on one core).
+- The swatch sheet, `river-mouth-headland-tiles-8ms` and the two sea-bay pictures approved again with the
+  marram on their sand (the sea-bay ones also with the offshore lighthouse), Pascal 2026-12-15.
+- **Open:** thickest on the foredune, thinning to grey dune grass behind it, as the sketch has.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

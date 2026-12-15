@@ -508,50 +508,61 @@ pub(super) fn pools(drawing: &Drawing, seen: Seen) -> Option<Group> {
     Group::bare(shapes)
 }
 
-/// The drifts of heather on the heaths: a soft mauve patch each, the whole of every drift as one shape and
-/// their inner parts as a second over it, on the ground (in a view that shows height, at its height). One
-/// shape of many outlines writes its colour once, not once a drift, and where drifts overlap it is filled
-/// once, not darker.
-pub(super) fn heather(drawing: &Drawing) -> Option<Group> {
+/// The drifts of plants, heather on the heaths and marram on the dunes: a soft patch each in its plant's
+/// colour (`DRIFT_FILLS`), the whole of every drift of a plant as one shape and their inner parts as a second
+/// over it, on the ground (in a view that shows height, at its height). One shape of many outlines writes its
+/// colour once, not once a drift, and where drifts overlap it is filled once, not darker.
+pub(super) fn drifts(drawing: &Drawing) -> Option<Group> {
     const POINTS: usize = 16;
-    if drawing.layout.heather.is_empty() {
+    let shapes: Vec<_> = DRIFT_FILLS
+        .iter()
+        .flat_map(|(ground, fill)| {
+            let of_the_plant: Vec<_> = drawing
+                .layout
+                .drifts
+                .iter()
+                .filter(|drift| drift.ground() == *ground)
+                .collect();
+            let shapes = if of_the_plant.is_empty() {
+                Vec::new()
+            } else {
+                [1.0, DRIFT_INNER].to_vec()
+            };
+            shapes.into_iter().map(move |share| {
+                let outlines = of_the_plant
+                    .iter()
+                    .map(|drift| {
+                        let outline = (0..POINTS)
+                            .map(|step| {
+                                let angle = step as f64 / POINTS as f64 * std::f64::consts::TAU;
+                                let (east, north) = drift.edge_point(angle, share);
+                                let point = Point::new(east, north);
+                                let height = if drawing.view.shows_height() {
+                                    drawing.ground_height(point)
+                                } else {
+                                    0.0
+                                };
+                                drawing.at(point, height)
+                            })
+                            .collect();
+                        // in the shortest relative data: a drift has many points and no use for more
+                        Part::relative(outline)
+                    })
+                    .collect();
+                PathShape::shape(
+                    format!(
+                        "fill=\"{fill}\" fill-opacity=\"{}\" stroke=\"none\"",
+                        number(DRIFT_OPACITY)
+                    ),
+                    Paint::Filled,
+                    outlines,
+                )
+            })
+        })
+        .collect();
+    if shapes.is_empty() {
         return None;
     }
-    let shapes = [1.0, HEATHER_INNER]
-        .map(|share| {
-            let outlines = drawing
-                .layout
-                .heather
-                .iter()
-                .map(|drift| {
-                    let outline = (0..POINTS)
-                        .map(|step| {
-                            let angle = step as f64 / POINTS as f64 * std::f64::consts::TAU;
-                            let (east, north) = drift.edge_point(angle, share);
-                            let point = Point::new(east, north);
-                            let height = if drawing.view.shows_height() {
-                                drawing.ground_height(point)
-                            } else {
-                                0.0
-                            };
-                            drawing.at(point, height)
-                        })
-                        .collect();
-                    // in the shortest relative data: a drift has many points and no use for more
-                    Part::relative(outline)
-                })
-                .collect();
-            PathShape::shape(
-                format!(
-                    "fill=\"{HEATHER_FILL}\" fill-opacity=\"{}\" stroke=\"none\"",
-                    number(HEATHER_OPACITY)
-                ),
-                Paint::Filled,
-                outlines,
-            )
-        })
-        .into_iter()
-        .collect();
     Group::clipped(shapes)
 }
 

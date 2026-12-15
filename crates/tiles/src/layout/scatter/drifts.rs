@@ -1,0 +1,170 @@
+//! Drifts of plants: heather on a heath, marram on the dunes. Each plant's numbers and where it may grow are
+//! in its own file (`heather.rs`, `marram.rs`); how a drift is laid is here, the same for both.
+//!
+//! A drift may stand in each cell of a world-fixed grid, an ellipse with its size and its turn from the
+//! cell's hash, so what grows does not depend on which cells a map covers. It is one to three lobes, so its
+//! outline is irregular, and neighbours overlap and merge into irregular patches. A lobe is kept where its
+//! edge at eight places and halfway out at four may grow its plant and is off the water; one that reaches off
+//! it is tried smaller. All the numbers are by eye.
+//!
+//! The columns of the grid are laid on all the cores (`parallel.rs`), in their order, so what grows is the same
+//! however many there are: finding the height of the ground at a place, which marram asks, is slow, and laid on
+//! one core marram took 274 ms of the 70 by 70 start map's 1.4 s layout.
+
+use crate::drift::Drift;
+use crate::kinds::TileKind;
+use crate::parallel::in_parallel;
+use crate::point::Point;
+use crate::random::cell_unit;
+
+use super::grid::{candidate, present, size, width};
+use super::nearby::Nearby;
+use super::World;
+
+/// A plant that grows in drifts: its ground, and the numbers its drifts are laid with.
+pub(super) struct Planting {
+    /// The ground it grows on; a drift is only laid where a map has some.
+    pub(super) ground: TileKind,
+    /// The side of a cell of the grid, in metres, and the chance a cell has a drift.
+    pub(super) cell: f64,
+    pub(super) chance: f64,
+    /// The half length and the half width of a drift's first lobe, in metres.
+    pub(super) half_length: (f64, f64),
+    pub(super) half_width: (f64, f64),
+    /// How far a drift's long way may turn from east to west, either way, in radians.
+    pub(super) most_turn: f64,
+    /// Makes this plant's drifts apart from the other plants', the trees' and the pools' of the same cells.
+    pub(super) salt: u64,
+}
+
+/// A drift is one to this many lobes: the first its own ellipse, each other one smaller, from this share to
+/// that of it, its middle out on the first's edge by this share of the way, turned from it by up to this,
+/// either way, in radians; so a drift's outline is irregular, as the photographs' patches are.
+const MOST_LOBES: f64 = 3.0;
+const LOBE_SIZE: (f64, f64) = (0.4, 0.75);
+const LOBE_OUT: f64 = 0.8;
+const LOBE_TURN: f64 = 0.7;
+/// The sizes a lobe is tried at, its own first, until it fits.
+const TRIED: [f64; 3] = [1.0, 0.7, 0.45];
+
+/// What the salts of a drift's turn and lobes add to the plant's own.
+const SALT_TURN: u64 = 1;
+const SALT_LOBES: u64 = 2;
+
+/// The drifts of `planting` on the map of `world`, each lobe where `grows` says its plant may grow at every
+/// place of it that is looked at.
+pub(super) fn lay(
+    world: &World,
+    nearby: &Nearby,
+    planting: &Planting,
+    grows: impl Fn(Point) -> bool + Sync,
+) -> Vec<Drift> {
+    if !world
+        .regions
+        .iter()
+        .any(|region| region.ground == planting.ground)
+    {
+        return Vec::new();
+    }
+    let seed = world.seed ^ planting.salt;
+    let of = |coordinate: f64| (coordinate / planting.cell).floor() as i64;
+    let columns: Vec<i64> = (of(world.bounds.0.x)..=of(world.bounds.1.x)).collect();
+    let rows = of(world.bounds.0.y)..=of(world.bounds.1.y);
+    in_parallel(&columns, |&across| {
+        rows.clone()
+            .flat_map(|up| lay_cell(nearby, planting, &grows, seed, across, up))
+            .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The lobes of the drift of one cell of the grid, if it has one.
+fn lay_cell(
+    nearby: &Nearby,
+    planting: &Planting,
+    grows: &impl Fn(Point) -> bool,
+    seed: u64,
+    across: i64,
+    up: i64,
+) -> Vec<Drift> {
+    if !present(seed, across, up, planting.chance) {
+        return Vec::new();
+    }
+    let middle = candidate(seed, across, up, planting.cell, 1.0);
+    if !grows(middle) {
+        return Vec::new();
+    }
+    let half_length = size(seed, across, up, planting.half_length);
+    let half_width = width(seed, across, up, planting.half_width).min(half_length);
+    let turn =
+        (cell_unit(seed, across, up, planting.salt + SALT_TURN) - 0.5) * 2.0 * planting.most_turn;
+    let first = Drift::new(
+        planting.ground,
+        middle.x,
+        middle.y,
+        half_length,
+        half_width,
+        turn,
+    );
+    let mut drifts = Vec::new();
+    let lobes = 1 + (cell_unit(seed, across, up, planting.salt + SALT_LOBES) * MOST_LOBES) as u64;
+    for lobe in 0..lobes {
+        let drift = if lobe == 0 {
+            first
+        } else {
+            // the lobe's own numbers, from the cell's hash with the lobe in the salt
+            let unit = |which: u64| {
+                cell_unit(
+                    seed,
+                    across,
+                    up,
+                    planting.salt + SALT_LOBES + 16 * lobe + which,
+                )
+            };
+            let (east, north) = first.edge_point(unit(1) * std::f64::consts::TAU, LOBE_OUT);
+            let share = LOBE_SIZE.0 + (LOBE_SIZE.1 - LOBE_SIZE.0) * unit(2);
+            let lobe_turn = turn + (unit(3) - 0.5) * 2.0 * LOBE_TURN;
+            Drift::new(
+                planting.ground,
+                east,
+                north,
+                half_length * share,
+                half_width * share,
+                lobe_turn,
+            )
+        };
+        if let Some(fitted) = TRIED
+            .into_iter()
+            .map(|share| drift.scaled(share))
+            .find(|tried| fits(nearby, tried, grows))
+        {
+            drifts.push(fitted);
+        }
+    }
+    drifts
+}
+
+/// Whether the plant may grow all over `drift` and it is off the water: its edge at eight places and halfway
+/// out at four.
+fn fits(nearby: &Nearby, drift: &Drift, grows: &impl Fn(Point) -> bool) -> bool {
+    let places = (0..8)
+        .map(|step| (step, 1.0))
+        .chain((0..8).step_by(2).map(|step| (step, 0.5)));
+    for (step, share) in places {
+        let (east, north) = drift.edge_point(f64::from(step) * std::f64::consts::FRAC_PI_4, share);
+        let point = Point::new(east, north);
+        if !grows(point) {
+            return false;
+        }
+        let mut in_water = false;
+        nearby.lines_near(point, 0.0, |line, distance| {
+            in_water |= line.family.is_water() && distance <= line.width / 2.0;
+        });
+        if in_water {
+            return false;
+        }
+    }
+    true
+}

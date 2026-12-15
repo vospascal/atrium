@@ -472,10 +472,13 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // left out and the dots put back, all three were what they were (0x9a22_2a5d_8e80_51c0,
     // 0x7019_cbeb_a5c8_aeeb, 0x4d23_3332_b373_ad29). They are 15,544, 38,149 and 50,191 bytes longer
     // (with a shape for each drift, in absolute data, they were 26,985, 62,230 and 89,013 longer).
+    // Then the dunes got their drifts of marram (`layout/scatter/marram.rs`): the big pick, which alone
+    // has dunes, has two pale green shapes over its sand and is 29,978 bytes longer (it was
+    // 0xc245_970f_cf1f_04f8); with the marram left out it was what it was. The two other maps did not move.
     let drawn = [
         (0xc5b4_57f6_b15f_a96d, 152_479),
         (0x8fd5_05f5_94ff_e010, 182_066),
-        (0xc245_970f_cf1f_04f8, 537_427),
+        (0x27d1_ab8e_8db6_e446, 567_405),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);

@@ -83,8 +83,8 @@ struct Entry {
     trees: Vec<StandingTree>,
     /// The clumps of reeds within `Pieces::REED_MARGIN` of the piece's square, in the layout's order.
     reeds: Vec<(f64, f64)>,
-    /// The drifts of heather that reach the piece's square, in the layout's order.
-    heather: Vec<Drift>,
+    /// The drifts of heather and marram that reach the piece's square, in the layout's order.
+    drifts: Vec<Drift>,
     /// What stands on the piece drawn from a model of its own: the beach posts, the lighthouse.
     landmarks: Vec<Landmark>,
     /// The stretches of every path that come within `Pieces::PATH_MARGIN` of the piece's square: those
@@ -203,10 +203,11 @@ impl Pieces {
             .map_or(&[], |index| &self.entries[index].reeds)
     }
 
-    /// The drifts of heather on the heaths that reach a piece's square, so a consumer that grows the ling
-    /// where they are needs no other piece. The drawing draws each as a soft mauve patch.
-    pub fn heather(&self, piece: Piece) -> &[Drift] {
-        self.entry(piece).map_or(&[], |entry| &entry.heather)
+    /// The drifts of plants that reach a piece's square, heather on the heaths and marram on the dunes (a
+    /// drift's ground says which), so a consumer that grows them where they are needs no other piece. The
+    /// drawing draws each as a soft patch of its plant's colour.
+    pub fn drifts(&self, piece: Piece) -> &[Drift] {
+        self.entry(piece).map_or(&[], |entry| &entry.drifts)
     }
 
     /// What stands on a piece drawn from a model of its own, whose foot is on the piece, so every one of
@@ -241,7 +242,7 @@ impl Pieces {
                     + entry.grounds.held_bytes()
                     + std::mem::size_of_val(entry.trees.as_slice())
                     + std::mem::size_of_val(entry.reeds.as_slice())
-                    + std::mem::size_of_val(entry.heather.as_slice())
+                    + std::mem::size_of_val(entry.drifts.as_slice())
                     + std::mem::size_of_val(entry.landmarks.as_slice())
                     + std::mem::size_of_val(entry.paths.as_slice())
                     + entry.water.as_ref().map_or(0, Water::held_bytes)
@@ -322,8 +323,8 @@ pub(super) fn cut(
             reeds.entry(piece).or_default().push((reed.x, reed.y));
         }
     }
-    let mut heather: BTreeMap<Piece, Vec<Drift>> = BTreeMap::new();
-    for drift in &layout.heather {
+    let mut drifts: BTreeMap<Piece, Vec<Drift>> = BTreeMap::new();
+    for drift in &layout.drifts {
         // every piece the box round it touches: a drift is never longer than its half length out
         let reach = drift.half_length();
         let (south_west, north_east) = (
@@ -333,7 +334,7 @@ pub(super) fn cut(
         // rows count southward: the north-east corner's piece has the lower row
         for row in north_east.row()..=south_west.row() {
             for column in south_west.column()..=north_east.column() {
-                heather
+                drifts
                     .entry(Piece::new(column, row))
                     .or_default()
                     .push(*drift);
@@ -371,7 +372,7 @@ pub(super) fn cut(
         }
     }
     let candidates = candidates(sheet, margin);
-    clock.step("trees, reeds, heather, landmarks and the paths per piece");
+    clock.step("trees, reeds, drifts, landmarks and the paths per piece");
     let reaching = Reaching::of(sheet, rings, &candidates, margin);
     let water_reaching = Reaching::of(water_sheet, rings, &candidates, margin);
     clock.step("what reaches each piece");
@@ -435,14 +436,14 @@ pub(super) fn cut(
                 });
                 let trees = standing.remove(piece).unwrap_or_default();
                 let reeds = reeds.remove(piece).unwrap_or_default();
-                let heather = heather.remove(piece).unwrap_or_default();
+                let drifts = drifts.remove(piece).unwrap_or_default();
                 let landmarks = landmarks.remove(piece).unwrap_or_default();
                 let paths = paths.remove(piece).unwrap_or_default();
                 let with_trees = trees.iter().fold(drawn, |hash, tree| tree.mixed_into(hash));
                 let with_trees = reeds.iter().fold(with_trees, |hash, (east, north)| {
                     mix_point(hash, *east, *north)
                 });
-                let with_trees = heather.iter().fold(with_trees, mix_drift);
+                let with_trees = drifts.iter().fold(with_trees, mix_drift);
                 let with_trees = landmarks.iter().fold(with_trees, mix_landmark);
                 let with_trees = paths
                     .iter()
@@ -458,7 +459,7 @@ pub(super) fn cut(
                     grounds,
                     trees,
                     reeds,
-                    heather,
+                    drifts,
                     landmarks,
                     paths,
                     water,
@@ -1015,7 +1016,8 @@ fn rings_in(rings: &[&Vec<Point>], grown: &Window) -> Vec<Vec<Point>> {
 }
 
 /// `hash` with a point at `east`, `north` mixed in, a clump of reeds (FNV-1a over its bits, as the rest is).
-/// A drift of heather mixed into a fingerprint: its middle, its size and its turn.
+/// A drift mixed into a fingerprint: its middle, its size and its turn. Its ground, which says its plant,
+/// follows from where it is, and the piece's grounds are in the fingerprint already.
 fn mix_drift(hash: u64, drift: &Drift) -> u64 {
     let hash = mix_point(hash, drift.east(), drift.north());
     let hash = mix_point(hash, drift.half_length(), drift.half_width());
@@ -1135,7 +1137,7 @@ mod tests {
                 .fold(with_trees, |hash, (east, north)| {
                     mix_point(hash, *east, *north)
                 });
-            let with_trees = pieces.heather(*piece).iter().fold(with_trees, mix_drift);
+            let with_trees = pieces.drifts(*piece).iter().fold(with_trees, mix_drift);
             let with_trees = pieces
                 .landmarks(*piece)
                 .iter()

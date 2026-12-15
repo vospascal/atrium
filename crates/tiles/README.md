@@ -5,7 +5,7 @@ willows, marsh, ...) and, if it is land, perhaps a mark that raises or lowers it
 turned into a *layout*: merged regions with organic outlines, what stands on the border
 where two kinds meet, lines of water, raised ground and planted lanes that run through the tiles and
 split them into sides, tidal creeks that a marsh grows, one walking path with bridges and gates and the paths a person draws (ways), trees, pools,
-reeds and drifts of heather, and a height over all of it (lines of equal height are drawn, heavy and numbered every fourth, with dashed
+reeds, drifts of heather and of marram, and a height over all of it (lines of equal height are drawn, heavy and numbered every fourth, with dashed
 half-way lines on gentle ground, ticks that point downhill on the innermost lines and the heights of hilltops,
 and the slopes and the depth of water are shaded). The layout is drawn as a vector outline (SVG), from above or tilted: seen from the
 south, 50 degrees above the horizon, with the trees standing up and the cut faces of the block showing.
@@ -488,7 +488,7 @@ grid of segments that the warp, the height and the chains' clearance checks all 
 `creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lakes` (how the water of the lakes moves: after the surface, from the directions `flow` gave; `basin`, `stretches`, `rim`, `solve`, `field`, `build`), `lifts` (the raised and lowered tiles as plain data for the height:
 a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, `arrivals` (where a line runs into water), line
 cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
-crossings, and `drawn`, the ways a person drew; it is found right after `flow`, before the height, and does not read the surface), `scatter` (pools, trees, the rows of trees along planted lanes, reeds, drifts of heather). `src/meet.rs` says what stands where two grounds meet
+crossings, and `drawn`, the ways a person drew; it is found right after `flow`, before the height, and does not read the surface), `scatter` (pools, trees, the rows of trees along planted lanes, reeds, drifts of heather and of marram). `src/meet.rs` says what stands where two grounds meet
 and what a path needs to cross it. `src/svg/` draws. The relief (the 1 m samples and what they show)
 is taken the first time the drawing or the summary asks, not when the layout is made. `src/model/` makes a layout
 into geometry and `src/glb/` writes that as glTF; both are private, `Layout::glb` is the one method they add.
@@ -973,7 +973,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 ## Decisions that look wrong and are right
 
 - **A heath's heather is laid by the generator, not by its pattern or a consumer's noise** (`layout/scatter/heather.rs`,
-  `Drift`, `Pieces::heather`, 2026-12-15, Pascal: "place the drifts like the reeds"). A heath was a fill with a regular
+  `Drift`, `Pieces::drifts`, 2026-12-15, Pascal: "place the drifts like the reeds"). A heath was a fill with a regular
   grid of mauve dots, and the map app grew its heather where a noise of its own said. The two did not agree, and the
   dots showed through between the bushes. Now a drift may stand in each cell of a world-fixed grid of 8 m (four in
   five do): an ellipse 6 to 16 m long and 3 to 7 m wide, its long way within 26 degrees of east to west, and up
@@ -987,6 +987,20 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   made the start map's drawing 28 % longer, this 16 % (699 kB of 5.06 MB; it has much heath). A heath has no pattern now. A piece
   carries every drift that reaches its square, in its fingerprint. On the bench's three-hex heath they cover
   about half of it; Pascal's photographs show more. Not yet: drifts by the slope or the soil.
+
+- **Heather and marram are one list of drifts, each saying its ground** (`layout/scatter/drifts.rs`, `marram.rs`,
+  `Drift::ground`, 2026-12-15). Marram is laid exactly as heather is, with its own numbers (`Planting`): a cell of
+  6 m, three in four with a drift, an ellipse 4 to 10 m long and 2.4 to 6 m wide, turned any way (dunes have no
+  east to west grain the way the heath's drifts follow the wind). It grows on sand at least 2 m over high water,
+  halfway up the dune's foot (`height/foredune.rs`), so the beach below stays bare; by eye from the "Zeeduin" of
+  `docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png`. A drift is the plant of its ground, so a consumer
+  asks `ground()` and not a second list; heather's salts are its old ones, so its drifts did not move (checked:
+  with marram left out every drawing print was what it was). The drawing paints marram as a pale green
+  `#b4b886` patch the way it paints heather mauve (`palette::DRIFT_FILLS`): a darker green read as a stain.
+  It costs 9 % of the start map's drawing (478 kB). Asking the height of the ground is slow, so the grid's
+  columns are laid on all cores, in order: marram took 274 ms of the 70 by 70 start map's 1.4 s layout on one
+  core, 28 ms now (heather 16 ms, now 3), what is made the same. Not yet: thicker on the foredune and thinning to
+  grey dune grass behind it, as the sketch is.
 
 - **Two drawn ways that meet end to end are one way** (`TileMap::with_way`, `Way::joined`, Pascal 2026-12-13): where an
   end of a new way is within 0.15 m of an end of a drawn way of its kind (an end snapped to another is that end to the

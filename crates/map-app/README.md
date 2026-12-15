@@ -1882,7 +1882,7 @@ heath, a marsh and a bog can follow as rows.
   by Pascal the same day). It follows Pascal's `docs/sketches/open-heide-tile.png` and his pictures of single plants: a bush is
   many thin shoots fanning out from one foot, the outer ones arching out. Each shoot is a leafy green lower
   part and a long flower spike, often with a green tip.
-  - **Drifts:** the generator lays them (`Pieces::heather`, tiles README, "A heath's heather is laid by the
+  - **Drifts:** the generator lays them (`Pieces::drifts`, tiles README, "A heath's heather is laid by the
     generator"), and the drawing paints them as soft mauve patches, so the drawing and the bushes agree.
     `plants::in_the_drifts` says per sample how far in one it is, and the field carries that in a heath's
     row in place of a share of flowers. A drift thins out over the outer 30 % of its reach into single
@@ -1905,6 +1905,27 @@ heath, a marsh and a bog can follow as rows.
   - **Scenarios:** `heather-on-a-heath-close-tiles`, `heather-bushes-very-close-tiles`.
   - **Gaps:** a bush has only as many shoots as the same patch of grass, so ground shows between them; there
     the drawing's mauve patch shows, which reads as the bush's inside.
+- **Dunes grow marram in tussocks, in drifts** (2026-12-15, `plants::Form::Marram`, approved by Pascal the same
+  day). After the "Zeeduin" of `docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png` and Pascal's photographs
+  of single tussocks: a mound of long fine blades arching out from one foot, the outer ones nearly to the sand,
+  some dead straw blades among the green, and now and then a pale seed spike on a stiff stem over the leaves.
+  - **Drifts:** the generator's, on sand at least 2 m over high water (tiles README, "Heather and marram are one
+    list of drifts"); the field carries how far in one a sample is in the sand's row. The sand between the
+    tussocks is bare, and under marram the sand is not wind-rippled (`land.rs`, `MARRAM_HOLDS`).
+  - **Tussocks:** in a drift one stands in 95 % of the cells of a lattice 1.6 m across, up to 1.6 m wide
+    (`bush_at`, as heather's bushes). A tussock is far denser than grass: the tufts' places out to 1.8 times
+    its reach are drawn in to it (`TUFT_GATHER`), on the ground as it slopes there, so it has about three
+    times the blades. A blade is 1.5 times a grass tuft's width; lit by its tussock's dome.
+  - **Colour:** a fresh green; a tussock keeps from none to a quarter of its blades dead, straw.
+  - **Spikes:** in about half the tussocks one blade in eight is a flowering stem 1.3 times the blades'
+    height, its spike pale straw to light buff (marram flowers June to August, 7 to 22 cm spikes).
+  - **Tried and dropped:** blades twice as wide, fewer to a tussock, greyer and with more dead blades (Pascal:
+    "bit finer", "bit greener", "fuller tussocks", "bit more dense").
+  - **Numbers:** all by eye (`TUFT_*`, `BLADE_*`, `MARRAM_*`, `SPIKE*` in `plants.wgsl`). Plants 1.2 ms of
+    a 2.1 ms frame on the scenario.
+  - **Scenario:** `marram-on-a-dune-close-tiles`.
+  - **Gaps:** the same density on every dune; the sketch has it thickest on the foredune, turning to grass
+    behind.
 - **Reed grows along the water where the generator puts its clumps of reeds** (`Pieces::reeds`, 2026-12-13):
   every sample within `plants::REED_CLUMP_RADIUS`, 1.2 m by eye, of a clump grows the marsh's reed over what
   its ground grows (`plants::round_the_reeds`, pure). So a ditch, a canal and a pond have reed in clumps

@@ -256,9 +256,11 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // contours along the bar. And once more when a heath's heather was laid by the generator
     // (`layout/scatter/heather.rs`; it was 0x1684_5138_9e23_60d2): the start map's heaths have no grid
     // of dots and the drifts are two see-through mauve shapes; with them left out and the dots put
-    // back, the pieces and the whole drawing were what they were.
+    // back, the pieces and the whole drawing were what they were. And once more when the dunes got their
+    // drifts of marram (`layout/scatter/marram.rs`; it was 0x5b4a_9da6_335c_ff09): pale green shapes over
+    // the sand; with the marram left out, the pieces and the whole drawing were what they were.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0x5b4a_9da6_335c_ff09);
+    assert_eq!(hash_of_texts(&pieces), 0x2889_8642_ca85_c020);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;
@@ -266,8 +268,9 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // shaped the river's bed in rounds, 4_308_193 before a channel's floor sloped, 4_308_646 before
     // the beach had its bar, whose contours and depth tint are the 59_984 more; 4_368_630 before its bar
     // came in stretches and not every place along it had an open mui; 4_362_983 before the heaths' drifts
-    // of heather, 698_867 bytes of mauve shapes, 16 % of it: the start map has much heath.)
-    assert_eq!(whole.len(), 5_061_850);
+    // of heather, 698_867 bytes of mauve shapes, 16 % of it: the start map has much heath; 5_061_850
+    // before the dunes' drifts of marram, 477_584 bytes of pale green shapes, 9 % of it.)
+    assert_eq!(whole.len(), 5_539_434);
 }
 
 #[test]

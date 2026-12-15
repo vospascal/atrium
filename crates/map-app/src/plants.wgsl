@@ -1,4 +1,4 @@
-// The small plants of the ground: grass and the flowers in it, rush, reed and heather (`plants.rs` has the rule and
+// The small plants of the ground: grass and the flowers in it, rush, reed, heather and marram (`plants.rs` has the rule and
 // the numbers; `plants_shader.rs` writes the constants in front of this file).
 //
 // A tuft is seven triangles, a strip from its foot to its tip, and has no vertices of its own: its
@@ -115,6 +115,38 @@ const HEATHER_DEEP: vec3<f32> = vec3<f32>(0.64, 0.38, 0.6);
 const SHOOT_LEAN_MIDDLE: f32 = 0.1;
 const SHOOT_ARCH: f32 = 0.6;
 const BUSH_RELIEF: f32 = 1.2;
+// marram (the `MARRAM` form, helmgras, by eye from the dune of Pascal's
+// `docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png`: tussocks of long rolled blades arching out from one
+// foot, grey-green, with bare sand between). It is in the drifts the generator lays on the dunes (the field's share
+// of flowers in a sand's row); in a drift a tussock may stand in each cell of a lattice this many metres across,
+// this share of the places having one (less towards the drift's edge), each this wide across at most. A blade is
+// this much wider than a grass tuft (it stands for several); its grey green, and the straw of the dead blades a
+// tussock keeps, from none to this share of a tussock's; how far a blade leans out at the tussock's middle and at
+// its edge, as a share of its height, how much of the wind's and its patch's lean a stiff blade takes, and how
+// round a tussock's light is. In summer a tussock may hold up its flowering spikes, narrow and pale straw to buff
+// (7 to 22 cm on a stiff stem over the leaves, Heukels' Flora): this share of the tussocks has them, on this share
+// of its blades' places, each stem this much taller than the blades, its spike this wide as a share of a tuft
+// (by eye from Pascal's photographs, 2026-12-15).
+const TUFT_SPACING: f32 = 1.6;
+const TUFT_SHARE: f32 = 0.95;
+const TUFT_WIDEST: f32 = 1.6;
+const BLADE_WIDTH: f32 = 1.5;
+const MARRAM_GREEN: vec3<f32> = vec3<f32>(0.5, 0.64, 0.4);
+const MARRAM_DRY: vec3<f32> = vec3<f32>(0.84, 0.77, 0.56);
+const MOST_DEAD_BLADES: f32 = 0.25;
+const BLADE_LEAN_MIDDLE: f32 = 0.25;
+const BLADE_ARCH: f32 = 1.0;
+const BLADE_STIFF: f32 = 0.5;
+const TUFT_RELIEF: f32 = 1.0;
+// a tussock is far denser than grass: the blades' places this many times its reach from its middle are drawn in to it,
+// so it has this squared times the blades (by eye, Pascal: "fuller tussocks", "bit more dense")
+const TUFT_GATHER: f32 = 1.8;
+const SPIKED_TUSSOCKS: f32 = 0.55;
+const SPIKE_STEMS: f32 = 0.12;
+const SPIKE_TALLER: f32 = 1.3;
+const SPIKE_WIDTH: f32 = 1.2;
+const SPIKE_PALE: vec3<f32> = vec3<f32>(0.92, 0.86, 0.64);
+const SPIKE_BUFF: vec3<f32> = vec3<f32>(0.76, 0.66, 0.46);
 // between the drifts: wavy hair-grass this tall in metres, in this olive, on this share of the tufts' places,
 // and none where a smooth noise this many metres across is above this (bare sand, the drawing's own colour)
 const HEATH_GRASS_HEIGHT: f32 = 0.3;
@@ -225,48 +257,42 @@ fn tussock_at(at: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(out / max(distance, 0.0001), distance / radius, 1.0);
 }
 
-// A bush of heather a shoot stands in.
+// A bush of heather a shoot stands in, or a tussock of marram a blade does.
 struct Bush {
     // the way out from its middle, and how far out, 0 at the middle and 1 at its edge
     out: vec2<f32>,
     far: f32,
-    // its size, 0.55 to 1, and the share of its shoots in flower; size 0 is no bush
+    // its size, 0.55 to 1, and a number of its own, 0 to 1; size 0 is no bush
     size: f32,
-    flowering: f32,
+    pick: f32,
 }
 
-// The bush of heather at `at` (metres east and north), if one stands there. Bushes overlap, so the cell the point
-// is in and its eight neighbours are looked at, and the one the point is furthest inside of is it. Only in a
-// drift: `in_drift` is how far in one the point is, 0 to 1, and a drift thins out over its edge into single
-// bushes, and they into the grass.
-fn bush_at(at: vec2<f32>, in_drift: f32) -> Bush {
+// The bush at `at` (metres east and north), if one stands there: one may stand in each cell of a lattice
+// `spacing` metres across, in `share` of them, `widest` across at most, `salt` making the lattice apart from
+// another plant's. Bushes overlap, so the cell the point is in and its eight neighbours are looked at, and the one
+// the point is furthest inside of is it. Only in a drift: `in_drift` is how far in one the point is, 0 to 1, and a
+// drift thins out over its edge into single bushes.
+fn bush_at(at: vec2<f32>, in_drift: f32, spacing: f32, share: f32, widest: f32, salt: u32) -> Bush {
     var best = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (in_drift <= 0.0) {
         return best;
     }
-    let share = BUSH_SHARE * in_drift;
-    let home = floor(at / BUSH_SPACING);
+    let kept = share * in_drift;
+    let home = floor(at / spacing);
     for (var east = -1; east <= 1; east++) {
         for (var south = -1; south <= 1; south++) {
             let cell = home + vec2<f32>(f32(east), f32(south));
-            let seed = plant_hash(bitcast<u32>(i32(cell.x)) + plant_hash(bitcast<u32>(i32(cell.y)) + 1193u));
-            if (unit(seed) >= share) {
+            let seed = plant_hash(bitcast<u32>(i32(cell.x)) + plant_hash(bitcast<u32>(i32(cell.y)) + salt));
+            if (unit(seed) >= kept) {
                 continue;
             }
-            let middle = (cell + vec2<f32>(unit(plant_hash(seed + 1u)), unit(plant_hash(seed + 2u)))) * BUSH_SPACING;
+            let middle = (cell + vec2<f32>(unit(plant_hash(seed + 1u)), unit(plant_hash(seed + 2u)))) * spacing;
             let size = 0.55 + 0.45 * unit(plant_hash(seed + 3u));
             let out = at - middle;
             let distance = length(out);
-            let far = distance / (0.5 * BUSH_WIDEST * size);
+            let far = distance / (0.5 * widest * size);
             if (far < best.far) {
-                let pick = unit(plant_hash(seed + 4u));
-                var flowering: f32;
-                if (pick < FLOWERING_BUSHES) {
-                    flowering = mix(FLOWERING_SHOOTS, 1.0, pick / FLOWERING_BUSHES);
-                } else {
-                    flowering = GREEN_BUSH_SHOOTS * (pick - FLOWERING_BUSHES) / (1.0 - FLOWERING_BUSHES);
-                }
-                best = Bush(out / max(distance, 0.0001), far, size, flowering);
+                best = Bush(out / max(distance, 0.0001), far, size, unit(plant_hash(seed + 4u)));
             }
         }
     }
@@ -274,6 +300,15 @@ fn bush_at(at: vec2<f32>, in_drift: f32) -> Bush {
         best.size = 0.0;
     }
     return best;
+}
+
+// The share of a bush of heather's shoots in flower, from its own number: most bushes flower, from
+// `FLOWERING_SHOOTS` of their shoots to all, and the rest hardly.
+fn flowering(pick: f32) -> f32 {
+    if (pick < FLOWERING_BUSHES) {
+        return mix(FLOWERING_SHOOTS, 1.0, pick / FLOWERING_BUSHES);
+    }
+    return GREEN_BUSH_SHOOTS * (pick - FLOWERING_BUSHES) / (1.0 - FLOWERING_BUSHES);
 }
 
 // A flower's head: buttercup yellow, the white of a daisy, red clover, the pale lilac of the cuckoo flower.
@@ -357,7 +392,10 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     if (within.y >= within.x) {
         ground = north_west.x + (south_west.x - north_west.x) * within.y + (south_east.x - south_west.x) * within.x;
     }
-    let foot = vec3<f32>(plant_chunk.corner.x + metres.x, plant_chunk.corner.y - metres.y, ground);
+    var foot = vec3<f32>(plant_chunk.corner.x + metres.x, plant_chunk.corner.y - metres.y, ground);
+    // metres up per metre east and per metre north (the field's rows go south), from the cell's four heights
+    let up_east = mix(north_east.x - north_west.x, south_east.x - south_west.x, within.y);
+    let up_north = -mix(south_west.x - north_west.x, south_east.x - north_east.x, within.x);
 
     // its patch's numbers
     let patch_cell = vec2<i32>(floor(foot.xy / PATCH));
@@ -376,19 +414,35 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     }
     let rush = tussock.w > 0.5;
     let heath = forms[row] == HEATHER;
+    let dune = forms[row] == MARRAM;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
-        bush = bush_at(foot.xy, grown.z);
+        bush = bush_at(foot.xy, grown.z, BUSH_SPACING, BUSH_SHARE, BUSH_WIDEST, 1193u);
     }
-    let heather = bush.size > 0.0;
+    if (dune) {
+        bush = bush_at(foot.xy, grown.z, TUFT_SPACING, TUFT_SHARE, TUFT_WIDEST * TUFT_GATHER, 1301u);
+        if (bush.size > 0.0) {
+            // drawn in to the tussock, keeping its share of the way out, on the ground as it slopes here
+            let shift = -bush.out * bush.far * 0.5 * TUFT_WIDEST * bush.size * (TUFT_GATHER - 1.0);
+            foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+        }
+    }
+    let heather = heath && bush.size > 0.0;
+    let marram = dune && bush.size > 0.0;
+    // a flowering stem of marram (the share of tussocks with spikes keyed to its own number, apart from its dead blades')
+    let spike = marram && fract(bush.pick * 7.31) < SPIKED_TUSSOCKS && unit(first) < SPIKE_STEMS;
+    // the sand between the tussocks is bare
+    if (dune && !marram) {
+        return fragment;
+    }
     // between the drifts the hair-grass is sparse, and none on bare sand
     if (heath && !heather
         && (unit(second) >= HEATH_GRASS_SHARE || noise_and_slope(foot.xy / BARE_PATCH + 7.0, 1201u).x > BARE_FROM)) {
         return fragment;
     }
-    let in_flower = heather && unit(first) < bush.flowering;
+    let in_flower = heather && unit(first) < flowering(bush.pick);
     // (a heath's share of flowers is how far in a drift of heather it is, not meadow flowers)
-    let flower = unit(first) < grown.z && !rush && !heath;
+    let flower = unit(first) < grown.z && !rush && !heath && !dune;
     let band = band_at(foot.xy);
     var height = grown.y * (0.85 + 0.3 * unit(second)) * mix(BAND_LOW, BAND_HIGH, band);
     if (heath) {
@@ -397,6 +451,14 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
             height = grown.y * (0.8 + 0.4 * unit(second)) * (0.6 + 0.4 * bush.size) * (0.55 + 0.45 * sqrt(1.0 - bush.far * bush.far));
         } else {
             height = HEATH_GRASS_HEIGHT * (0.7 + 0.6 * unit(second));
+        }
+    }
+    if (marram) {
+        // the middle blades stand tallest, the outer ones arch out lower; a bigger tussock is taller
+        height = grown.y * (0.75 + 0.5 * unit(second)) * (0.6 + 0.4 * bush.size) * (0.6 + 0.4 * sqrt(1.0 - bush.far * bush.far));
+        if (spike) {
+            // a stiff stem standing over the leaves
+            height = grown.y * SPIKE_TALLER * (0.85 + 0.3 * unit(second)) * (0.7 + 0.3 * bush.size);
         }
     }
     if (reed && flower) {
@@ -438,6 +500,28 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         if (far) {
             along = select(f32(level) / 4.0, 1.0, level == 4u);
             across = width * SHOOT_WIDTH * 2.0 * strip_area(places, widths);
+        }
+    }
+    if (marram) {
+        // a blade: long and narrow, tapering evenly to a fine point
+        let places = array<f32, 5>(0.0, 0.3, 0.6, 0.85, 1.0);
+        let widths = array<f32, 5>(0.5, 0.45, 0.32, 0.18, 0.0);
+        along = places[level];
+        across = width * BLADE_WIDTH * widths[level];
+        if (far) {
+            along = select(f32(level) / 4.0, 1.0, level == 4u);
+            across = width * BLADE_WIDTH * 2.0 * strip_area(places, widths);
+        }
+        if (spike) {
+            // a thin stem, then the spike, narrow and long, to a point
+            let places = array<f32, 5>(0.0, 0.4, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
+            let widths = array<f32, 5>(STEM_WIDTH, STEM_WIDTH, SPIKE_WIDTH, SPIKE_WIDTH, 0.0);
+            along = places[level];
+            across = width * widths[level];
+            if (far) {
+                along = select(1.0, 0.0, level == 4u);
+                across = width * 2.0 * strip_area(places, widths);
+            }
         }
     }
     if (flower) {
@@ -487,6 +571,14 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         // stiff woody shoots fanning out from the bush's foot, the outer ones arching far out
         lean = lean * REED_LEAN + bush.out * mix(SHOOT_LEAN_MIDDLE, SHOOT_ARCH, bush.far);
     }
+    if (marram) {
+        // long blades arching out from the tussock's foot, the outer ones nearly to the sand
+        lean = lean * BLADE_STIFF + bush.out * mix(BLADE_LEAN_MIDDLE, BLADE_ARCH, bush.far);
+        if (spike) {
+            // a stiff stem leans out little
+            lean = lean * REED_LEAN + bush.out * BLADE_LEAN_MIDDLE * bush.far;
+        }
+    }
     // it turns its width to the camera, as a tuft, which is round, does
     let right = normalize(vec3<f32>(view.row_x.xy, 0.0) + vec3<f32>(0.00001, 0.0, 0.0));
     let place = foot
@@ -513,26 +605,33 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     if (heath) {
         fragment.own = select(HEATH_GRASS, HEATHER_GREEN, heather) * (1.0 + shade);
     }
+    if (marram) {
+        // a tussock keeps its dead blades, some more than others
+        let dead = unit(plant_hash(fourth + 7u)) < MOST_DEAD_BLADES * bush.pick;
+        fragment.own = select(MARRAM_GREEN, MARRAM_DRY, dead) * (1.0 + shade);
+        if (spike) {
+            fragment.own = mix(MARRAM_GREEN, MARRAM_DRY, 0.5) * (1.0 + shade);
+            let ear = mix(SPIKE_PALE, SPIKE_BUFF, unit(plant_hash(fourth + 5u)));
+            fragment.head = vec4<f32>(ear, 2.0);
+        }
+    }
     if (in_flower) {
         let mauve = mix(HEATHER_PALE, HEATHER_DEEP, unit(plant_hash(fourth + 5u)));
         fragment.head = vec4<f32>(mauve, 3.0);
     }
-    // its mound stands on the ground as it slopes here: metres up per metre east and per metre north (the
-    // field's rows go south), from the cell's four heights
-    let up_east = mix(north_east.x - north_west.x, south_east.x - south_west.x, within.y);
-    let up_north = -mix(south_west.x - north_west.x, south_east.x - north_east.x, within.x);
+    // its mound stands on the ground as it slopes here
     let along_east = normalize(vec3<f32>(1.0, 0.0, up_east));
     let along_north = normalize(vec3<f32>(0.0, 1.0, up_north));
     let mound = mound_at(foot.xy);
     var surface = mound.xyz;
-    if (heather) {
-        // lit as its bush's dome faces, so a bush shades as one round mass
+    if (heather || marram) {
+        // lit as its bush's dome faces, so a bush or a tussock shades as one round mass
         let rise = sqrt(max(1.0 - bush.far * bush.far, 0.0));
-        surface = normalize(vec3<f32>(bush.out * bush.far * BUSH_RELIEF, rise));
+        surface = normalize(vec3<f32>(bush.out * bush.far * select(TUFT_RELIEF, BUSH_RELIEF, heather), rise));
     }
     let on_ground = normalize(surface.x * along_east + surface.y * along_north + surface.z * normalize(cross(along_east, along_north)));
     fragment.lit = 0.5 + 0.5 * dot(on_ground, view.light.xyz);
-    if (mound.w > DRY_FROM && !rush && !heather) {
+    if (mound.w > DRY_FROM && !rush && !heather && !marram) {
         // drier grass, gone a little to straw
         fragment.own = mix(fragment.own, DRY, DRY_MIX);
     }

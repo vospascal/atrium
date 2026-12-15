@@ -65,6 +65,7 @@ pub fn constants() -> String {
         ("REED", plants::Form::Reed),
         ("RUSHY", plants::Form::Rushy),
         ("HEATHER", plants::Form::Heather),
+        ("MARRAM", plants::Form::Marram),
     ] {
         let _ = writeln!(text, "const {name}: u32 = {}u;", form as u32);
     }
@@ -84,14 +85,15 @@ mod tests {
         );
         assert!(text.contains("const BLOCKS_ACROSS: u32 = 8u;"), "{text}");
         assert!(
-            text.contains("const ROW_COLOURS: array<vec3<f32>, 7> = "),
+            text.contains("const ROW_COLOURS: array<vec3<f32>, 8> = "),
             "{text}"
         );
         assert!(text.contains("const TUFT_WIDTH: f32 = 0.035;"), "{text}");
-        assert!(text.contains("const ROW_FORMS: array<u32, 7> = "), "{text}");
+        assert!(text.contains("const ROW_FORMS: array<u32, 8> = "), "{text}");
         assert!(text.contains("const REED: u32 = 1u;"), "{text}");
         assert!(text.contains("const RUSHY: u32 = 2u;"), "{text}");
         assert!(text.contains("const HEATHER: u32 = 3u;"), "{text}");
+        assert!(text.contains("const MARRAM: u32 = 4u;"), "{text}");
         assert!(text.contains("const CHUNK_SIDE: f32 = 128.0;"), "{text}");
         assert!(
             text.contains("const SPOT_EAST: u32 = 3242174889u;"),
