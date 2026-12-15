@@ -1,0 +1,12 @@
+shows:  A harvested field of wheat with a farm track along the ditch, seen near on real tiles: short pale stubble, the same wheel tracks of its tramlines, round bales of its straw lying on it across the windrows; the margin and pasture across the ditch; a breeze from the south west
+scene:  tiles
+seed:   1
+map:
+  cr cr di pa pa
+   cr cr di pa pa
+  cr cr di pa pa
+   cr cr di pa pa
+  way track 59.5,14 59.5,-92
+camera: view=40,-30,30 tilt=55 turn=0
+wind:   4,225
+times:  0

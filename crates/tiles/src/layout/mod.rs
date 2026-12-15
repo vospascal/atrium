@@ -438,7 +438,7 @@ impl Layout {
     /// when first asked for.
     pub(crate) fn fields(&self) -> &fields::Fields {
         self.fields
-            .get_or_init(|| fields::Fields::new(&self.regions, &self.lines, &self.paths))
+            .get_or_init(|| fields::Fields::new(&self.regions, &self.lines, &self.paths, self.seed))
     }
 
     /// What sampling the height on a 1 m grid shows. It is taken when first

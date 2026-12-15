@@ -8,6 +8,7 @@
 mod beach_post;
 mod lighthouse;
 mod offshore_lighthouse;
+mod round_bale;
 
 use std::sync::OnceLock;
 
@@ -27,6 +28,9 @@ pub struct Form {
     pub width: Option<f64>,
     pub sunk: f64,
     pub stands: Stands,
+    /// Whether it lies on a patch of its own shade (`shade_under`): a thing low on the ground that the plants
+    /// round it would otherwise show standing on nothing.
+    pub shaded: bool,
 }
 
 /// What a landmark's foot stands on.
@@ -44,6 +48,7 @@ fn form(kind: LandmarkKind) -> &'static Form {
         LandmarkKind::BeachPost => &beach_post::FORM,
         LandmarkKind::Lighthouse => &lighthouse::FORM,
         LandmarkKind::OffshoreLighthouse => &offshore_lighthouse::FORM,
+        LandmarkKind::RoundBale => &round_bale::FORM,
     }
 }
 
@@ -77,6 +82,7 @@ pub fn triangles(terrain: &Terrain) -> Vec<(LandmarkKind, Vec<ModelledVertex>)> 
             kind,
             landmark.east(),
             landmark.north(),
+            landmark.turn(),
             |east, north| terrain.height_or_paper(east, north),
             &mut by_kind[index].1,
         );
@@ -184,11 +190,12 @@ fn lit(normal: [f64; 3]) -> [u8; 4] {
 /// A landmark of `kind` whose foot is at `east`, `north`, on the ground `ground` says: its model made
 /// `Form::height` high over its foot and `Form::sunk` under it, as wide as `Form::width` or its model's
 /// proportion, the foot at the lowest of the ground at its middle and round its rim so no side of it hangs
-/// over a slope. glTF's axes are x east, y up and z south.
+/// over a slope, turned `turn` counter-clockwise seen from above. glTF's axes are x east, y up and z south.
 fn placed(
     kind: LandmarkKind,
     east: f64,
     north: f64,
+    turn: f64,
     ground: impl Fn(f64, f64) -> f64,
     into: &mut Vec<ModelledVertex>,
 ) {
@@ -199,6 +206,7 @@ fn placed(
     let tall = (form.height + form.sunk) / f64::from(most[1] - least[1]);
     let wide = form.width.map_or(tall, |width| width / across);
     let rim = rim(kind);
+    let (sin, cos) = turn.sin_cos();
     let foot = match form.stands {
         Stands::OnItsMound => kind
             .mound()
@@ -219,10 +227,15 @@ fn placed(
             // a normal under a stretch is stretched by its inverse
             let normal = [normal_x / wide, -normal_z / wide, normal_y / tall];
             let length = normal.iter().map(|part| part * part).sum::<f64>().sqrt();
+            let turned =
+                |east: f64, north: f64| [east * cos - north * sin, east * sin + north * cos];
+            let [normal_east, normal_north] = turned(normal[0], normal[1]);
+            let normal = [normal_east, normal_north, normal[2]];
+            let [out_east, out_north] = turned((x - middle(0)) * wide, -(z - middle(2)) * wide);
             ModelledVertex {
                 position: [
-                    (east + (x - middle(0)) * wide) as f32,
-                    (north - (z - middle(2)) * wide) as f32,
+                    (east + out_east) as f32,
+                    (north + out_north) as f32,
                     (foot - form.sunk + (y - f64::from(least[1])) * tall) as f32,
                 ],
                 uv: point.uv,
@@ -236,6 +249,80 @@ fn placed(
             .iter()
             .flat_map(|triangle| triangle.map(|index| points[index as usize])),
     );
+    if form.shaded {
+        let long = f64::from(most[0] - least[0]) * wide;
+        let tall = form.height + form.sunk;
+        shade_under(model, east, north, turn, long, tall, &ground, into);
+    }
+}
+
+/// How many sides the patch of shade under a landmark has (`shade_under`), how much longer it is than the thing
+/// along its axis and how much of its width across it is, how far it is moved away from the light, and how far
+/// over the ground it lies, in metres; and the share of the picture's colour it keeps. A round bale lying on
+/// stubble presses the straw flat under it and shades the ground round its foot: from above, a dark patch about
+/// its own length and most of its width, the drawing's light being nearly overhead. All by eye (Pascal 2026-12-15:
+/// "they look like they're kind of floating").
+const SHADE_SIDES: usize = 24;
+const SHADE_LONGER: f64 = 1.08;
+const SHADE_ACROSS: f64 = 0.85;
+const SHADE_AWAY: f64 = 0.12;
+const SHADE_OVER: f64 = 0.03;
+const SHADE_KEEPS: f64 = 0.38;
+
+/// A patch of shade on the ground under a landmark lying at `east`, `north` with its axis turned `turn` from east,
+/// `long` along its axis and `across` it: a rounded oblong, a fan of `SHADE_SIDES` triangles following the ground
+/// just over it, in the colour of its model's side darkened (its picture where a side of it is), so the plants
+/// round it stand over the patch and it sits in them.
+#[allow(clippy::too_many_arguments)]
+fn shade_under(
+    model: &Model,
+    east: f64,
+    north: f64,
+    turn: f64,
+    long: f64,
+    across: f64,
+    ground: &impl Fn(f64, f64) -> f64,
+    into: &mut Vec<ModelledVertex>,
+) {
+    let side = model
+        .points
+        .iter()
+        .min_by(|one, other| one.normal[1].abs().total_cmp(&other.normal[1].abs()))
+        .map_or([0.5, 0.5], |point| point.uv);
+    let light = trees::light_direction().map(f64::from);
+    let lean = light[0].hypot(light[1]).max(1e-9);
+    let (middle_east, middle_north) = (
+        east - light[0] / lean * SHADE_AWAY,
+        north - light[1] / lean * SHADE_AWAY,
+    );
+    let (sin, cos) = turn.sin_cos();
+    let at = |east: f64, north: f64| ModelledVertex {
+        position: [
+            east as f32,
+            north as f32,
+            (ground(east, north) + SHADE_OVER) as f32,
+        ],
+        uv: side,
+        colour: [(SHADE_KEEPS * 255.0).round() as u8, 0, 0, 255],
+    };
+    let rim: Vec<ModelledVertex> = (0..SHADE_SIDES)
+        .map(|step| {
+            let angle = std::f64::consts::TAU * step as f64 / SHADE_SIDES as f64;
+            // a superellipse: squarer than an ellipse, as the foot of a cylinder lying down is
+            let (along, out) = (
+                angle.cos().signum() * angle.cos().abs().sqrt() * 0.5 * long * SHADE_LONGER,
+                angle.sin().signum() * angle.sin().abs().sqrt() * 0.5 * across * SHADE_ACROSS,
+            );
+            at(
+                middle_east + along * cos - out * sin,
+                middle_north + along * sin + out * cos,
+            )
+        })
+        .collect();
+    let middle = at(middle_east, middle_north);
+    for step in 0..SHADE_SIDES {
+        into.extend([middle, rim[step], rim[(step + 1) % SHADE_SIDES]]);
+    }
 }
 
 #[cfg(test)]
@@ -247,10 +334,11 @@ mod tests {
         for kind in LandmarkKind::ALL {
             let form = form(kind);
             let mut into = Vec::new();
-            placed(kind, 10.0, -20.0, |_, _| 1.5, &mut into);
+            placed(kind, 10.0, -20.0, 0.0, |_, _| 1.5, &mut into);
             // on the ground 1.5 m up, or at its mound's foot whatever the ground
             let foot = kind.mound().map_or(1.5, |mound| mound.foot_level);
-            assert_eq!(into.len(), model(kind).triangles.len() * 3);
+            let shade = if form.shaded { SHADE_SIDES * 3 } else { 0 };
+            assert_eq!(into.len(), model(kind).triangles.len() * 3 + shade);
             let ups: Vec<f64> = into
                 .iter()
                 .map(|vertex| f64::from(vertex.position[2]))
@@ -280,7 +368,7 @@ mod tests {
     fn a_beach_post_is_as_wide_as_it_is_said_and_the_lighthouse_as_its_model() {
         let width = |kind: LandmarkKind| {
             let mut into = Vec::new();
-            placed(kind, 0.0, 0.0, |_, _| 0.0, &mut into);
+            placed(kind, 0.0, 0.0, 0.0, |_, _| 0.0, &mut into);
             // the wider of its two ways across, which is what `Form::width` says
             [0, 1]
                 .map(|axis| {
@@ -297,11 +385,37 @@ mod tests {
     }
 
     #[test]
+    fn a_bale_turned_a_quarter_lies_with_its_axis_east_west() {
+        // turned a quarter, its extent east-west and north-south swap
+        let extent = |turn: f64| {
+            let mut into = Vec::new();
+            placed(
+                LandmarkKind::RoundBale,
+                0.0,
+                0.0,
+                turn,
+                |_, _| 0.0,
+                &mut into,
+            );
+            [0, 1].map(|axis| {
+                let along = into.iter().map(|vertex| f64::from(vertex.position[axis]));
+                along.clone().fold(f64::MIN, f64::max) - along.fold(f64::MAX, f64::min)
+            })
+        };
+        let (straight, quarter) = (extent(0.0), extent(std::f64::consts::FRAC_PI_2));
+        assert!((straight[0] - quarter[1]).abs() < 1e-3 && (straight[1] - quarter[0]).abs() < 1e-3);
+        // a bale is 1.2 to 1.8 m across
+        let across = straight[0].max(straight[1]);
+        assert!((1.1..1.9).contains(&across), "{across}");
+    }
+
+    #[test]
     fn the_foot_is_at_the_lowest_of_the_ground_under_it() {
         // on a slope rising east 1 in 4, the lighthouse's foot is the ground at its west rim
         let mut into = Vec::new();
         placed(
             LandmarkKind::Lighthouse,
+            0.0,
             0.0,
             0.0,
             |east, _| 10.0 + east / 4.0,

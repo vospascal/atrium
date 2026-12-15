@@ -460,6 +460,15 @@ size in a file of its own).
   over their neighbours twenty times (`optimize-model.py`): the full model's own are bumpy at a scale its density
   hides, and the light copy, with its own normals or with the full one's taken over, had streaks of light and
   shade down the tower.
+- *The round bale* (`round_bale.rs`): 1.45 m high, as long as the model is for that, lying on a harvested field
+  with its axis where the generator turns it (`Landmark::turn`). Pascal's scan (`docs/sketches/round-hay-bale.glb`)
+  is 1.2 million triangles, most of them loose straws: decimated to 500 it came out as scattered shreds, so its
+  colour is baked onto a clean bevelled cylinder of its size (`bake onto`, 288 triangles, 116 KB; the cylinder's
+  numbers in `round_bale.rs`). The bake missed most of the cylinder at the short reach, as it lies among the
+  straws, so a model given with `onto` is baked again at longer reaches where it missed. It lies on a patch of
+  flattened straw and shade (`Form::shaded`, `shade_under`): a dark rounded oblong of its own size just over the
+  ground, part of its mesh, with the stubble standing over it. Without it the bales looked as if they floated
+  (Pascal), and the occlusion pass gave only a broad halo.
 
 *How a model is made light* (`scripts/optimize-model.py`, Blender headless): the mesh decimated to a number of
 triangles, its colour picture made one PNG of a given size, its metal-roughness and normal pictures dropped (the
@@ -1960,7 +1969,12 @@ heath, a marsh and a bog can follow as rows.
   - **Numbers:** by eye but for the boom and the wheels (`WHEAT_*`, `EAR_*`, `TRAMLINE_*`, `TRACK_*` in
     `plants.wgsl`). Plants 3.2 ms of a 3.8 ms frame on `wheat-fields-wide-tiles`, the screen all wheat.
   - **Scenarios:** `wheat-by-a-ditch-close-tiles` (with the sketch), `wheat-fields-wide-tiles`, each with a farm
-    track drawn along the ditch.
+    track drawn along the ditch, at seeds 3 and 2, where the field stands.
+  - **A harvested field** (`Grounds::harvested`, 2026-12-15) is stubble: the same row at `plants::STUBBLE_HEIGHT`,
+    0.15 m (a combine cuts 10 to 20 cm up), which the shader tells from standing wheat by its height
+    (`STUBBLE_BELOW`): thin cut stems of pale straw, no ears, on 60 % of the places so the ground shows, hardly
+    leaning. Same tramlines, same margin; its round bales are landmarks. Scenarios
+    `harvested-field-with-bales-close-tiles` and `harvested-fields-wide-tiles` (seed 1).
 - **Reed grows along the water where the generator puts its clumps of reeds** (`Pieces::reeds`, 2026-12-13):
   every sample within `plants::REED_CLUMP_RADIUS`, 1.2 m by eye, of a clump grows the marsh's reed over what
   its ground grows (`plants::round_the_reeds`, pure). So a ditch, a canal and a pond have reed in clumps

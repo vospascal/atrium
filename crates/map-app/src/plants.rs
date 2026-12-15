@@ -88,6 +88,11 @@ pub fn growth(kind: TileKind) -> Option<Growth> {
 /// (Heukels' Flora). The shader tells it from marram, 0.8 m, by its height (`GREY_DUNE_BELOW`).
 pub const GREY_DUNE_HEIGHT: f64 = 0.25;
 
+/// How tall the stubble of a harvested field stands, in metres: a combine cuts wheat 10 to 20 cm over the ground
+/// (Pascal 2026-12-15: "harvested field, same tracks but crops cut off"). The shader tells it from standing wheat,
+/// 0.85 m, by its height (`STUBBLE_BELOW`).
+pub const STUBBLE_HEIGHT: f64 = 0.15;
+
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
 const ROWS: [(TileKind, f64, f64, Form); 9] = [
@@ -126,7 +131,9 @@ pub enum Form {
     /// be green): straw stems standing close, each with its ear, with the paired wheel tracks of the
     /// tramlines where the generator lays them in each field (`Grounds::tramline`, given as the share of
     /// flowers). It stops at the field's margin, a strip of grass and wild flowers
-    /// (`near_the_edge`).
+    /// (`near_the_edge`). On a harvested field (`Grounds::harvested`) the same row is its stubble, short cut
+    /// stems with no ears (`STUBBLE_HEIGHT`; the shader tells the two apart by the height), and its straw is in
+    /// round bales lying on it (`LandmarkKind::RoundBale`).
     Wheat = 5,
 }
 

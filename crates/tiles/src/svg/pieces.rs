@@ -342,7 +342,12 @@ pub(super) fn cut(
         }
     }
     let mut landmarks: BTreeMap<Piece, Vec<Landmark>> = BTreeMap::new();
-    for landmark in layout.surface.landmarks(samples) {
+    let bales = layout
+        .fields()
+        .bales()
+        .iter()
+        .map(|(at, turn)| Landmark::turned(LandmarkKind::RoundBale, at.x, at.y, *turn));
+    for landmark in layout.surface.landmarks(samples).into_iter().chain(bales) {
         landmarks
             .entry(Piece::at(landmark.east(), landmark.north()))
             .or_default()
@@ -1035,7 +1040,13 @@ fn mix_landmark(hash: u64, landmark: &Landmark) -> u64 {
         LandmarkKind::BeachPost => hash,
         kind => (hash ^ (kind as u64 + 1)).wrapping_mul(0x0000_0100_0000_01b3),
     };
-    mix_point(hash, landmark.east(), landmark.north())
+    let hash = mix_point(hash, landmark.east(), landmark.north());
+    match landmark.kind() {
+        LandmarkKind::RoundBale => {
+            (hash ^ landmark.turn().to_bits()).wrapping_mul(0x0000_0100_0000_01b3)
+        }
+        _ => hash,
+    }
 }
 
 pub(super) fn mix_point(hash: u64, east: f64, north: f64) -> u64 {

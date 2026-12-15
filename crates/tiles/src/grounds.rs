@@ -27,6 +27,8 @@ pub struct Grounds {
     /// metres from `-TRAMLINE_TOLD` (0 to 250), `NO_FIELD` for a sample in no field; empty for a piece with
     /// no crop.
     tramlines: Vec<u8>,
+    /// Whether each sample is in a harvested field; empty for a piece with no crop.
+    harvested: Vec<bool>,
 }
 
 /// The step a sample's distance to a tramline is held in, in metres: from `-TRAMLINE_TOLD` to `TRAMLINE_TOLD`
@@ -53,6 +55,19 @@ impl Grounds {
         (step != NO_FIELD).then(|| f64::from(step) * TRAMLINE_STEP - Grounds::TRAMLINE_TOLD)
     }
 
+    /// Whether the sample `column` from the west side and `row` from the north side is in a harvested field
+    /// of a crop: stubble, its straw rolled into bales (`LandmarkKind::RoundBale`). Only a field with
+    /// tramlines is harvested, as only a field a track reaches is worked.
+    pub fn harvested(&self, column: usize, row: usize) -> bool {
+        column < Grounds::ACROSS
+            && row < Grounds::ACROSS
+            && self
+                .harvested
+                .get(row * Grounds::ACROSS + column)
+                .copied()
+                .unwrap_or(false)
+    }
+
     /// The ground at the sample `column` from the west side and `row` from the
     /// north side, or `None` outside the map and beyond the last column or row.
     pub fn at(&self, column: usize, row: usize) -> Option<TileKind> {
@@ -75,7 +90,7 @@ impl Grounds {
                 kinds.push(layout.surface.ground(point));
             }
         }
-        let tramlines = if kinds.contains(&Some(TileKind::Crop)) {
+        let (tramlines, harvested) = if kinds.contains(&Some(TileKind::Crop)) {
             let fields = layout.fields();
             kinds
                 .iter()
@@ -86,25 +101,30 @@ impl Grounds {
                         east + column as f64 * Heights::STEP,
                         north - row as f64 * Heights::STEP,
                     );
-                    (*kind == Some(TileKind::Crop))
+                    let distance = (*kind == Some(TileKind::Crop))
                         .then(|| fields.tramline(point))
-                        .flatten()
-                        .map_or(NO_FIELD, |distance| {
-                            ((distance + Grounds::TRAMLINE_TOLD) / TRAMLINE_STEP)
-                                .round()
-                                .clamp(0.0, 250.0) as u8
-                        })
+                        .flatten();
+                    let step = distance.map_or(NO_FIELD, |distance| {
+                        ((distance + Grounds::TRAMLINE_TOLD) / TRAMLINE_STEP)
+                            .round()
+                            .clamp(0.0, 250.0) as u8
+                    });
+                    (step, distance.is_some() && fields.harvested(point))
                 })
-                .collect()
+                .unzip()
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
-        Grounds { kinds, tramlines }
+        Grounds {
+            kinds,
+            tramlines,
+            harvested,
+        }
     }
 
     /// How many bytes the samples hold.
     pub(crate) fn held_bytes(&self) -> usize {
-        std::mem::size_of_val(self.kinds.as_slice()) + self.tramlines.len()
+        std::mem::size_of_val(self.kinds.as_slice()) + self.tramlines.len() + self.harvested.len()
     }
 
     /// `hash` with these grounds mixed in, for a piece's fingerprint.
@@ -113,8 +133,11 @@ impl Grounds {
             let number = kind.map_or(0, |kind| kind as u64 + 1);
             (hash ^ number).wrapping_mul(0x0000_0100_0000_01b3)
         });
-        self.tramlines.iter().fold(hash, |hash, step| {
+        let hash = self.tramlines.iter().fold(hash, |hash, step| {
             (hash ^ u64::from(*step)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        self.harvested.iter().fold(hash, |hash, harvested| {
+            (hash ^ u64::from(*harvested)).wrapping_mul(0x0000_0100_0000_01b3)
         })
     }
 }

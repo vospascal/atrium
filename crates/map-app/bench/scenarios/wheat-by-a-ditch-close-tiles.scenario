@@ -1,12 +1,13 @@
 shows:  Ripe wheat with a farm track along the ditch, seen near on real tiles: straw stems with their ears, the wheel tracks of the field's tramlines, poppies at the field's edge by the ditch; pasture across it; a breeze from the south west
 scene:  tiles
+seed:   3
 map:
   cr cr di pa pa
    cr cr di pa pa
   cr cr di pa pa
    cr cr di pa pa
   way track 59.5,14 59.5,-92
-camera: view=54,-20,24 tilt=62 turn=0
+camera: view=44,-20,24 tilt=62 turn=0
 wind:   4,225
 times:  0
 sketch: docs/sketches/polder-crop-fields-wide.png crop=0.02,0.32,0.5,0.95

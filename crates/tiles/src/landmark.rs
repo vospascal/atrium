@@ -13,13 +13,16 @@ pub enum LandmarkKind {
     /// The offshore lighthouse: one on a map at most, out at sea off a sandy beach, on a heap of stones
     /// that is part of the sea's bed (`Mound`).
     OffshoreLighthouse,
+    /// A round bale of straw, lying on a harvested field, its flat ends across the windrow it was rolled from.
+    RoundBale,
 }
 
 impl LandmarkKind {
-    pub const ALL: [LandmarkKind; 3] = [
+    pub const ALL: [LandmarkKind; 4] = [
         LandmarkKind::BeachPost,
         LandmarkKind::Lighthouse,
         LandmarkKind::OffshoreLighthouse,
+        LandmarkKind::RoundBale,
     ];
 
     /// Its name, as the tools say it.
@@ -28,21 +31,38 @@ impl LandmarkKind {
             LandmarkKind::BeachPost => "beach_post",
             LandmarkKind::Lighthouse => "lighthouse",
             LandmarkKind::OffshoreLighthouse => "offshore_lighthouse",
+            LandmarkKind::RoundBale => "round_bale",
         }
     }
 }
 
-/// A landmark and where its foot is, metres east and north.
+/// A landmark, where its foot is, metres east and north, and how far it is turned.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Landmark {
     kind: LandmarkKind,
     east: f64,
     north: f64,
+    turn: f64,
 }
 
 impl Landmark {
     pub(crate) fn new(kind: LandmarkKind, east: f64, north: f64) -> Landmark {
-        Landmark { kind, east, north }
+        Landmark::turned(kind, east, north, 0.0)
+    }
+
+    pub(crate) fn turned(kind: LandmarkKind, east: f64, north: f64, turn: f64) -> Landmark {
+        Landmark {
+            kind,
+            east,
+            north,
+            turn,
+        }
+    }
+
+    /// How far it is turned from how its model stands, counter-clockwise seen from above, in radians: a round
+    /// bale's model lies with its axis east-west, so this is which way its axis is.
+    pub fn turn(&self) -> f64 {
+        self.turn
     }
 
     pub fn kind(&self) -> LandmarkKind {
@@ -63,7 +83,7 @@ impl LandmarkKind {
     /// raises the bed to it under every landmark of the kind, so the water knows the landmark is there.
     pub fn mound(self) -> Option<Mound> {
         match self {
-            LandmarkKind::BeachPost | LandmarkKind::Lighthouse => None,
+            LandmarkKind::BeachPost | LandmarkKind::Lighthouse | LandmarkKind::RoundBale => None,
             LandmarkKind::OffshoreLighthouse => Some(OFFSHORE_LIGHTHOUSE_MOUND),
         }
     }

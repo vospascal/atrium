@@ -14,6 +14,7 @@ pub const FORM: Form = Form {
     width: None,
     sunk: 0.5,
     stands: Stands::OnTheGround,
+    shaded: false,
 };
 
 /// How far the concrete round the lighthouse's foot reaches past its wall, in metres. A lighthouse on land

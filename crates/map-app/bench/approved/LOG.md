@@ -218,3 +218,7 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-15 `wheat-by-a-ditch-close-tiles@0.png`: Ripe wheat near, with its veldzoom and plain grass on the bank; a field too narrow for passes driven on its headland alone, in from the farm track along the ditch; Pascal 2026-12-15: approve
 - 2026-12-15 `swatches-every-kind-of-land-tiles@0.png`: The crop swatch grows ripe wheat with a margin of wild flowers, no tramlines as no track reaches it; Pascal 2026-12-15: approve
 - 2026-12-15 `dof-close-and-tilted-tiles@0.png`: Its crop grows ripe wheat with a margin of wild flowers, no tramlines as no track reaches it; Pascal 2026-12-15: approve
+- 2026-12-15 `harvested-field-with-bales-close-tiles@0.png`: A harvested field near: stubble, the same tramlines, round bales of Pascal's model on patches of shade, square to the passes; Pascal 2026-12-15: looks good, I checked it, approve them
+- 2026-12-15 `harvested-fields-wide-tiles@0.png`: A harvested field wide: stubble, tramlines, about 20 round bales a hectare down the windrows; Pascal 2026-12-15: approve them
+- 2026-12-15 `wheat-by-a-ditch-close-tiles@0.png`: Standing wheat near, now at seed 3 (seed 1 harvests the field) with the camera 10 m west so a tramline's turn is in view; Pascal 2026-12-15: approve them
+- 2026-12-15 `wheat-fields-wide-tiles@0.png`: Standing wheat wide, now at seed 2 (seed 1 harvests the field), its passes laid a little differently; Pascal 2026-12-15: approve them

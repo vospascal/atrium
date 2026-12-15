@@ -17,4 +17,5 @@ pub const FORM: Form = Form {
     width: None,
     sunk: 0.0,
     stands: Stands::OnItsMound,
+    shaded: false,
 };

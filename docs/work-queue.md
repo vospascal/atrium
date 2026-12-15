@@ -613,7 +613,9 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   "bigger margin" by water, "not directly on the reeds", "last image is good"); tramlines found per field by the
   generator, round the headland and in U-turns across it (Pascal's drawing; "as natural as possible"; tiles README,
   "A crop's fields and their tramlines"); the wheel tracks bare soil in the footpath's colour (Pascal: "looks good"); tramlines only in a field a farm
-  track reaches, entering from it (Pascal: "good, keep going"). Open: the margin's plants still stand on the way in. New scenarios `wheat-by-a-ditch-close-tiles` and `wheat-fields-wide-tiles`;
+  track reaches, entering from it (Pascal: "good, keep going"). One field in three is harvested: stubble, the same
+  tramlines, round bales of Pascal's model lying across the windrows, about 20 a hectare, each on a patch of
+  shade (Pascal: "looks good, I checked it"; approved, committed). Open: the margin's plants still stand on the way in. New scenarios `wheat-by-a-ditch-close-tiles` and `wheat-fields-wide-tiles`;
   the swatch sheet and `dof-close-and-tilted-tiles` approved again with plain wheat in their crop (no track). Not done: potatoes, beets, stubble.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the

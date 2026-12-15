@@ -165,6 +165,14 @@ const GREY_DUNE_BARE_FROM: f32 = 0.8;
 // flowers: a poppy's red, chamomile's and yarrow's white, a cornflower's blue, corn marigold's yellow, phacelia's
 // mauve (`margin_colour`, by eye from Pascal's photographs of veldzomen).
 const WHEAT_WIDTH: f32 = 1.4;
+// stubble (`plants::STUBBLE_HEIGHT`, 0.15 m, in a crop's row on a harvested field): the row's height is below this
+// where it is (standing wheat's is 0.85 m); a cut stem, bare of leaf and ear, of this pale bleached straw, as
+// thin as this share of a standing stem, on this share of the stems' places, so the ground shows between them
+// (by eye, from photographs of wheat stubble)
+const STUBBLE_BELOW: f32 = 0.4;
+const STUBBLE_STRAW: vec3<f32> = vec3<f32>(0.9, 0.83, 0.62);
+const STUBBLE_THIN: f32 = 0.45;
+const STUBBLE_SHARE: f32 = 0.6;
 const WHEAT_STRAW: vec3<f32> = vec3<f32>(0.86, 0.73, 0.43);
 const EAR_PALE: vec3<f32> = vec3<f32>(0.9, 0.78, 0.5);
 const EAR_DEEP: vec3<f32> = vec3<f32>(0.74, 0.57, 0.31);
@@ -461,6 +469,7 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     let heath = forms[row] == HEATHER;
     let dune = forms[row] == MARRAM;
     let wheat = forms[row] == WHEAT;
+    let stubble = wheat && grown.y < STUBBLE_BELOW;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
         bush = bush_at(foot.xy, grown.z, BUSH_SPACING, BUSH_SHARE, BUSH_WIDEST, 1193u);
@@ -498,6 +507,9 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         - min(min(north_west.z, north_east.z), min(south_west.z, south_east.z));
     let off_the_track = select(TRAMLINE_TOLD, abs(abs(grown.z) - 0.5 * TRAMLINE_TRACKS) - 0.5 * TRACK_WIDTH, spread < 3.0);
     if (wheat && off_the_track < 0.0) {
+        return fragment;
+    }
+    if (stubble && unit(second) >= STUBBLE_SHARE) {
         return fragment;
     }
     let in_flower = heather && unit(first) < flowering(bush.pick);
@@ -598,6 +610,17 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
             along = select(1.0, 0.0, level == 4u);
             across = width * WHEAT_WIDTH * 2.0 * strip_area(places, widths);
         }
+        if (stubble) {
+            // a cut stem: as thick at its top as at its foot
+            let cut = array<f32, 5>(0.0, 0.25, 0.5, 0.75, 1.0);
+            let even = array<f32, 5>(STUBBLE_THIN, STUBBLE_THIN, STUBBLE_THIN, STUBBLE_THIN, STUBBLE_THIN * 0.8);
+            along = cut[level];
+            across = width * WHEAT_WIDTH * even[level];
+            if (far) {
+                along = select(1.0, 0.0, level == 4u);
+                across = width * WHEAT_WIDTH * 2.0 * strip_area(cut, even);
+            }
+        }
     }
     if (flower) {
         var places = array<f32, 5>(0.0, 0.4, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
@@ -642,6 +665,10 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         // stiff stems: their patch and their own lean much less, the wind as much
         let wind_lean = wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust);
         lean = (lean - wind_lean) * REED_LEAN + wind_lean;
+        if (stubble) {
+            // a short cut stem hardly moves in the wind
+            lean = lean * REED_LEAN;
+        }
     }
     if (rush) {
         // a stiff stem fanning out from the tussock's middle, more the further out it stands
@@ -694,6 +721,10 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         fragment.own = WHEAT_STRAW * (1.0 + shade) * select(1.0, TRACK_SHADE, off_the_track < TRACK_SHADE_WIDTH);
         let ear = mix(EAR_PALE, EAR_DEEP, unit(plant_hash(fourth + 5u)));
         fragment.head = vec4<f32>(ear * select(1.0, TRACK_SHADE, off_the_track < TRACK_SHADE_WIDTH), 2.0);
+        if (stubble) {
+            fragment.own = STUBBLE_STRAW * (1.0 + shade);
+            fragment.head = vec4<f32>(fragment.own, 0.0);
+        }
     }
     if (marram) {
         // a tussock keeps its dead blades, some more than others

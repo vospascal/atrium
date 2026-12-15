@@ -1026,6 +1026,15 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   guide; the turn, the smoothing and the smallest field by eye. Known gaps: the drawing's crop stripes keep one
   angle (Pascal: fine as is); a field's end is told by how square its edge is to the passes, so a field with no
   clear ends has its passes stop at the headland without turning.
+- **Some fields are harvested, their straw in round bales** (`Fields::harvested`, `Fields::bales`,
+  `LandmarkKind::RoundBale`, 2026-12-15, Pascal: "harvested field, same tracks but crops cut off", "some fields by
+  seed"). One field in three a track reaches is harvested (`Grounds::harvested`), picked by the seed and where the
+  field's middle lies on a 10 m grid, not by its number, so drawing a way elsewhere does not harvest another
+  field. A field no track reaches is never harvested: it is not worked. On a harvested one, round bales lie along
+  windrows 9 m apart down its long way, one every 55 m or so from a place the seed picks: about 20 a hectare,
+  1.5 to a hex (Dutch wheat, 9 to 10 t of grain and some 5 t of straw a hectare, bales of 250 kg; Pascal thought
+  12 too few). None within 2.5 m of a tramline's middle or of the margin. A bale is a landmark with a turn
+  (`Landmark::turn`, the way of its axis): square to the passes, as a baler drops it, give or take 10°.
 
 - **Marram is thickest on the foredune; grey dune grass is a third drift behind it** (`marram.rs`, `dune_grass.rs`,
   `Plant`, `Surface::distance_to_the_sea`, 2026-12-15, Pascal: "thickest on the foredune, thinning to grass

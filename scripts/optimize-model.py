@@ -564,18 +564,23 @@ if baking:
         )
 
     bake(0.006)
-    if paint_shaft is not None:
+    if paint_shaft is not None or given_light is not None:
         # a painted model has no flecks to pick up, so what the short reach missed (whole triangles of the
-        # light mesh's gallery came out black) is baked again with a long one
+        # light mesh's gallery came out black) is baked again with a long one; so is a light model given, which
+        # may lie further from the full one's surface than the short reach (the round bale, a clean cylinder
+        # among the scan's loose straws, came out mostly black)
         import numpy
 
         near = numpy.empty(pixels * pixels * 4, numpy.float32)
         picture.pixels.foreach_get(near)
-        bake(0.05)
-        far = numpy.empty(pixels * pixels * 4, numpy.float32)
-        picture.pixels.foreach_get(far)
-        missed = numpy.repeat(near.reshape(-1, 4)[:, :3].sum(axis=1) == 0.0, 4)
-        picture.pixels.foreach_set(numpy.where(missed, far, near))
+        # each longer reach fills only what the shorter ones missed (the bale's cylinder needed 0.2 of its size)
+        for reach in (0.05, 0.2):
+            bake(reach)
+            far = numpy.empty(pixels * pixels * 4, numpy.float32)
+            picture.pixels.foreach_get(far)
+            missed = numpy.repeat(near.reshape(-1, 4)[:, :3].sum(axis=1) == 0.0, 4)
+            near = numpy.where(missed, far, near)
+        picture.pixels.foreach_set(near)
     baked = filled(picture, pixels)
     if paint_shaft is not None:
         banded(light, stone_faces, baked, pixels, full, *paint_shaft)

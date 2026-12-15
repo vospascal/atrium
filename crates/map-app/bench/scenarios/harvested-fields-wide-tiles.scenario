@@ -1,0 +1,16 @@
+shows:  A harvested field of wheat seen wide on real tiles, a farm track along the ditch: stubble with the tramlines round its headland and back and forth across it, round bales lying in rows down the windrows; pasture across the ditch
+scene:  tiles
+seed:   1
+map:
+  cr cr cr cr cr di pa pa
+   cr cr cr cr cr di pa pa
+  cr cr cr cr cr di pa pa
+   cr cr cr cr cr di pa pa
+  cr cr cr cr cr di pa pa
+   cr cr cr cr cr di pa pa
+  cr cr cr cr cr di pa pa
+   cr cr cr cr cr di pa pa
+  way track 147.8,14 147.8,-194
+camera: view=80,-130,230 tilt=35 turn=0
+wind:   4,225
+times:  0

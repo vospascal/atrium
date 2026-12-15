@@ -14,6 +14,7 @@ pub const FORM: Form = Form {
     width: Some(0.25),
     sunk: 0.15,
     stands: Stands::OnTheGround,
+    shaded: false,
 };
 
 #[cfg(test)]

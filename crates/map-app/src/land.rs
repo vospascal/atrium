@@ -159,10 +159,18 @@ impl Land {
             if kind == TileKind::Crop {
                 // in a crop's row the share of flowers is how far the wheel tracks of a tramline are
                 // (`Grounds::tramline`): a field too small for them has none
-                let tramline = grounds?
+                let grounds = grounds?;
+                let tramline = grounds
                     .tramline(column, row)
                     .unwrap_or(Grounds::TRAMLINE_TOLD);
+                // a harvested field is stubble (`plants::STUBBLE_HEIGHT`)
+                let height = if grounds.harvested(column, row) {
+                    plants::STUBBLE_HEIGHT
+                } else {
+                    growth.height
+                };
                 return Some(plants::Growth {
+                    height,
                     flowers: tramline,
                     ..growth
                 });

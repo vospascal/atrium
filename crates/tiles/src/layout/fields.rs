@@ -28,6 +28,7 @@ use crate::layout::lines::Line;
 use crate::layout::path::Path;
 use crate::layout::regions::Region;
 use crate::point::Point;
+use crate::random::cell_unit;
 use crate::way::WayKind;
 
 /// The side of a cell of the grid the fields are found on, in metres.
@@ -36,6 +37,24 @@ const CELL: f64 = 2.0;
 const CUT_PAST: f64 = 1.0;
 /// A field smaller than this many square metres has no tramlines: a corner left between ditches.
 const SMALLEST_FIELD: f64 = 2_000.0;
+/// The share of the fields a track reaches that are harvested (Pascal 2026-12-15: some fields by the seed), and
+/// the grid in metres a field's middle is looked up on for it.
+const HARVESTED: f64 = 1.0 / 3.0;
+const HARVEST_CELL: f64 = 10.0;
+const SALT_HARVEST: u64 = 0x6861_7276_0001;
+/// The round bales of a harvested field's straw. A combine lays the straw in a windrow as wide as its header,
+/// about 9 m (a baler follows each). Dutch wheat yields 9 to 10 t of grain a hectare (CBS), with about 5 t of straw
+/// over the stubble, which is some 20 round bales of 250 kg a hectare, 1.5 to a hex of 750 m² (Pascal 2026-12-15:
+/// "I think there might be more", of 12): one every 55 m or so along a windrow, the spacing spread this share
+/// either way; a bale is turned up to half
+/// this either way from square to its windrow, and keeps this far clear of a tramline's middle and of the
+/// margin. The yield and the bale from the usual figures; the spread, the turn and the clearance by eye.
+const WINDROW: f64 = 9.0;
+const BALE_SPACING: f64 = 55.0;
+const BALE_SPREAD: f64 = 0.6;
+const BALE_WOBBLE: f64 = 0.35;
+const BALE_CLEAR: f64 = 2.5;
+const SALT_BALE: u64 = 0x6261_6c65_0001;
 /// How far past its half width and the bank a track may pass a field and still reach it, in metres.
 const REACH: f64 = 3.0 * CELL;
 /// How many cells each side the distance to a field's edge is averaged over, to round its corners.
@@ -63,6 +82,7 @@ pub(crate) const TOLD: f64 = 4.0;
 #[derive(Debug)]
 pub(crate) struct Fields {
     areas: Vec<Area>,
+    bales: Vec<(Point, f64)>,
 }
 
 /// One region of crop on the grid: which field each cell is in, and how far it is from the field's edge.
@@ -93,12 +113,14 @@ struct Plan {
     passes: bool,
     /// The way in from the track: from the track's middle to the headland.
     entry: (Point, Point),
+    /// Whether the field is harvested: stubble, and round bales of its straw lying on it.
+    harvested: bool,
 }
 
 impl Fields {
     /// The fields of the `regions` of crop, cut by the water of `lines` and by `paths`, with tramlines where a
     /// track of the `paths` reaches them.
-    pub(crate) fn new(regions: &[Region], lines: &[Line], paths: &[Path]) -> Fields {
+    pub(crate) fn new(regions: &[Region], lines: &[Line], paths: &[Path], seed: u64) -> Fields {
         let tracks: Vec<(Vec<Point>, f64)> = paths
             .iter()
             .filter(|path| path.kind == WayKind::Track)
@@ -117,9 +139,24 @@ impl Fields {
         let areas = regions
             .iter()
             .filter(|region| region.ground == TileKind::Crop)
-            .filter_map(|region| Area::new(region, &cuts, &tracks))
-            .collect();
-        Fields { areas }
+            .filter_map(|region| Area::new(region, &cuts, &tracks, seed))
+            .collect::<Vec<Area>>();
+        let bales = areas.iter().flat_map(|area| area.bales(seed)).collect();
+        Fields { areas, bales }
+    }
+
+    /// Whether `point` is in a harvested field.
+    pub(crate) fn harvested(&self, point: Point) -> bool {
+        self.areas
+            .iter()
+            .find_map(|area| area.plan_at(point))
+            .is_some_and(|plan| plan.harvested)
+    }
+
+    /// The round bales on the harvested fields: where each lies and which way its axis is, counter-clockwise
+    /// from east in radians.
+    pub(crate) fn bales(&self) -> &[(Point, f64)] {
+        &self.bales
     }
 
     /// How far `point` is from the middle of the nearest tramline, in metres, signed (one side of the line is
@@ -137,6 +174,7 @@ impl Area {
         region: &Region,
         cuts: &[(Vec<Point>, f64)],
         tracks: &[(Vec<Point>, f64)],
+        seed: u64,
     ) -> Option<Area> {
         let points = region.rings.iter().flatten();
         let (low, high) = points.fold(
@@ -182,7 +220,19 @@ impl Area {
                     .filter(|(column, row)| field[row * columns + column] == number)
                     .map(|(column, row)| (middle(column, row), edge[row * columns + column]))
                     .collect();
-                plan(&cells, tracks)
+                // harvested or not by the seed and where the field lies, so a field keeps its state when a
+                // way drawn elsewhere renumbers the fields
+                let count = cells.len() as f64;
+                let middle = cells.iter().fold(Point::new(0.0, 0.0), |sum, (cell, _)| {
+                    Point::new(sum.x + cell.x / count, sum.y + cell.y / count)
+                });
+                let harvested = cell_unit(
+                    seed,
+                    (middle.x / HARVEST_CELL).round() as i64,
+                    (middle.y / HARVEST_CELL).round() as i64,
+                    SALT_HARVEST,
+                ) < HARVESTED;
+                plan(&cells, tracks).map(|plan| Plan { harvested, ..plan })
             })
             .collect();
         Some(Area {
@@ -193,6 +243,110 @@ impl Area {
             edge,
             plans,
         })
+    }
+
+    /// The plan of the field `point` is in, if it has one.
+    fn plan_at(&self, point: Point) -> Option<&Plan> {
+        let number = self.field_at(point)?;
+        self.plans
+            .get(usize::from(number).checked_sub(1)?)?
+            .as_ref()
+    }
+
+    /// The number of the field `point`'s nearest cell is in, 0 for none; `None` off the grid.
+    fn field_at(&self, point: Point) -> Option<u16> {
+        let column = ((point.x - self.corner.x) / CELL - 0.5).round();
+        let row = ((point.y - self.corner.y) / CELL - 0.5).round();
+        if column < 0.0 || row < 0.0 || column as usize >= self.columns || row as usize >= self.rows
+        {
+            return None;
+        }
+        Some(self.field[row as usize * self.columns + column as usize])
+    }
+
+    /// The round bales of this area's harvested fields: along windrows `WINDROW` apart down the field's long
+    /// way, one every `BALE_SPACING` or so along each, from a place the seed picks; none in the margin or near
+    /// the field's edge, none on a tramline. Each lies with its flat ends across the windrow, as a baler
+    /// drops it, turned a little either way.
+    fn bales(&self, seed: u64) -> Vec<(Point, f64)> {
+        let mut bales = Vec::new();
+        for (index, plan) in self.plans.iter().enumerate() {
+            let Some(plan) = plan.as_ref().filter(|plan| plan.harvested) else {
+                continue;
+            };
+            let number = (index + 1) as u16;
+            let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for row in 0..self.rows {
+                for column in 0..self.columns {
+                    if self.field[row * self.columns + column] != number {
+                        continue;
+                    }
+                    let middle = Point::new(
+                        self.corner.x + (column as f64 + 0.5) * CELL,
+                        self.corner.y + (row as f64 + 0.5) * CELL,
+                    );
+                    let place = [
+                        middle.x * plan.across.x + middle.y * plan.across.y,
+                        middle.x * plan.long.x + middle.y * plan.long.y,
+                    ];
+                    for axis in 0..2 {
+                        low[axis] = low[axis].min(place[axis]);
+                        high[axis] = high[axis].max(place[axis]);
+                    }
+                }
+            }
+            let long_way = plan.long.y.atan2(plan.long.x);
+            let windrows = ((high[0] - low[0]) / WINDROW).floor() as i64;
+            for windrow in 0..=windrows {
+                let across = low[0] + WINDROW * (windrow as f64 + 0.5);
+                let salt = |kind: u64| SALT_BALE + kind;
+                let key = (across.round() as i64, (low[1] / 10.0).round() as i64);
+                let mut along = low[1] + BALE_SPACING * cell_unit(seed, key.0, key.1, salt(0));
+                let mut step = 0_i64;
+                while along < high[1] {
+                    let point = Point::new(
+                        plan.across.x * across + plan.long.x * along,
+                        plan.across.y * across + plan.long.y * along,
+                    );
+                    let clear = self.field_at(point) == Some(number)
+                        && self
+                            .edge_at(point)
+                            .is_some_and(|edge| edge > MARGIN + BALE_CLEAR)
+                        && self
+                            .tramline(point)
+                            .is_some_and(|distance| distance.abs() > BALE_CLEAR);
+                    if clear {
+                        let wobble = cell_unit(seed, key.0, step, salt(1)) - 0.5;
+                        let square = long_way + std::f64::consts::FRAC_PI_2;
+                        bales.push((point, square + BALE_WOBBLE * wobble));
+                    }
+                    let spread = cell_unit(seed, key.0, step, salt(2)) - 0.5;
+                    along += BALE_SPACING * (1.0 + BALE_SPREAD * spread);
+                    step += 1;
+                }
+            }
+        }
+        bales
+    }
+
+    /// How far `point` is from the edge of its field, between the cells round it.
+    fn edge_at(&self, point: Point) -> Option<f64> {
+        let column = (point.x - self.corner.x) / CELL - 0.5;
+        let row = (point.y - self.corner.y) / CELL - 0.5;
+        if column < 0.0 || row < 0.0 {
+            return None;
+        }
+        let (first_column, first_row) = (column.floor() as usize, row.floor() as usize);
+        if first_column + 1 >= self.columns || first_row + 1 >= self.rows {
+            return None;
+        }
+        let (east, north) = (column.fract(), row.fract());
+        let at = |column: usize, row: usize| f64::from(self.edge[row * self.columns + column]);
+        let south =
+            at(first_column, first_row) * (1.0 - east) + at(first_column + 1, first_row) * east;
+        let northern = at(first_column, first_row + 1) * (1.0 - east)
+            + at(first_column + 1, first_row + 1) * east;
+        Some(south * (1.0 - north) + northern * north)
     }
 
     fn tramline(&self, point: Point) -> Option<f64> {
@@ -327,6 +481,7 @@ fn plan(cells_and_edges: &[(Point, f32)], tracks: &[(Vec<Point>, f64)]) -> Optio
         long: Point::new(long_way.cos(), long_way.sin()),
         passes,
         entry,
+        harvested: false,
     })
 }
 
@@ -653,15 +808,15 @@ mod tests {
             sixth_count: 0,
             rings: vec![ring],
         };
-        let alone = Area::new(&region, &[], &[]).expect("a field");
+        let alone = Area::new(&region, &[], &[], 1).expect("a field");
         assert_eq!(alone.tramline(Point::new(100.0, HEADLAND)), None);
         let far = (
             vec![Point::new(-20.0, -40.0), Point::new(220.0, -40.0)],
             1.5,
         );
-        let far_off = Area::new(&region, &[], &[far]).expect("a field");
+        let far_off = Area::new(&region, &[], &[far], 1).expect("a field");
         assert_eq!(far_off.tramline(Point::new(100.0, HEADLAND)), None);
-        let reached = Area::new(&region, &[], &[track_along_the_south()]).expect("a field");
+        let reached = Area::new(&region, &[], &[track_along_the_south()], 1).expect("a field");
         // the way in comes from the track where it passes nearest the field's middle, straight north to the
         // headland: between the edge and the headland, the wheat there is a tramline's
         let on_the_way_in = reached
@@ -687,7 +842,7 @@ mod tests {
             sixth_count: 0,
             rings: vec![ring],
         };
-        Area::new(&region, &[], &[track_along_the_south()]).expect("a field")
+        Area::new(&region, &[], &[track_along_the_south()], 1).expect("a field")
     }
 
     #[test]
@@ -748,7 +903,7 @@ mod tests {
             vec![Point::new(100.0, -10.0), Point::new(100.0, 110.0)],
             2.0,
         );
-        let area = Area::new(&region, &[ditch], &[track_along_the_south()]).expect("fields");
+        let area = Area::new(&region, &[ditch], &[track_along_the_south()], 1).expect("fields");
         assert_eq!(area.plans.len(), 2);
         // a headland on either side of the ditch, 15 m from where the field ends beside it
         let end = 100.0 - 2.0;
@@ -781,7 +936,45 @@ mod tests {
             sixth_count: 0,
             rings: vec![ring],
         };
-        let area = Area::new(&region, &[], &[track_along_the_south()]).expect("a corner");
+        let area = Area::new(&region, &[], &[track_along_the_south()], 1).expect("a corner");
         assert_eq!(area.tramline(Point::new(15.0, 15.0)), None);
+    }
+
+    #[test]
+    fn a_harvested_field_has_bales_clear_of_its_tramlines_and_edge_and_a_standing_one_none() {
+        let close = "cr cr di pa pa\n cr cr di pa pa\ncr cr di pa pa\n cr cr di pa pa\nway track 59.5,14 59.5,-92\n";
+        // at seed 1 its one field is harvested, at seed 2 it stands (as the bench's scenarios have them)
+        let standing = crate::fixtures::laid_out(close, 2).fields();
+        assert!(!standing.harvested(Point::new(30.0, -40.0)));
+        assert!(standing.bales().is_empty());
+        let harvested = crate::fixtures::laid_out(close, 1).fields();
+        assert!(harvested.harvested(Point::new(30.0, -40.0)));
+        // a field of some 0.7 ha inside its margin: about 20 bales a hectare
+        assert!(
+            (6..=20).contains(&harvested.bales().len()),
+            "{}",
+            harvested.bales().len()
+        );
+        for (at, axis) in harvested.bales() {
+            let area = harvested
+                .areas
+                .iter()
+                .find(|area| area.plan_at(*at).is_some())
+                .expect("in a field");
+            assert!(
+                area.tramline(*at)
+                    .is_some_and(|distance| distance.abs() > BALE_CLEAR),
+                "{at:?}"
+            );
+            assert!(
+                area.edge_at(*at)
+                    .is_some_and(|edge| edge > MARGIN + BALE_CLEAR),
+                "{at:?}"
+            );
+            // its axis square to the passes, give or take its wobble
+            let plan = area.plan_at(*at).expect("in a field");
+            let along = (axis.cos() * plan.long.x + axis.sin() * plan.long.y).abs();
+            assert!(along < (BALE_WOBBLE / 2.0).sin() + 1e-9, "{along}");
+        }
     }
 }
