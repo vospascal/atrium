@@ -12,17 +12,17 @@ use crate::camera::Camera;
 use crate::chunks;
 use crate::debug_view::DebugView;
 use crate::geometry::{MetreRect, PixelRect};
+use crate::hidden::{self, Cover};
 use crate::look::Look;
 use crate::model::ModelledVertex;
 use crate::passes::PassPlan;
 use crate::plants;
-use crate::rim::Side;
 use crate::shelter::Shelter;
 use crate::sight::Sight;
 use crate::sun::Light;
 use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::{self, Drawn, OnScreen};
-use crate::walls;
+use crate::trees::Standing;
 use crate::wind::Wind;
 use atrium_tiles::{LandmarkKind, Piece};
 use std::sync::Arc;
@@ -98,6 +98,17 @@ pub struct Corner {
     pub uv: [f32; 2],
 }
 
+/// The least share of the window's pixels each way the world is drawn at (`Draw::WorldScale`): at a half a
+/// retina screen's world has a plain point's pixels, and under it a line of a pixel is blurred over two.
+pub const WORLD_SCALE_LEAST: f64 = 0.5;
+
+/// Why `world_scale` is not a share the world can be drawn at, if it is not.
+pub fn world_scale_refusal(world_scale: f64) -> Option<String> {
+    (!(WORLD_SCALE_LEAST..=1.0).contains(&world_scale)).then(|| {
+        format!("the world scale is a share from {WORLD_SCALE_LEAST} up to 1, not {world_scale}")
+    })
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Draw {
     /// The camera the world things that follow are seen from, and from what size on the screen
@@ -120,8 +131,14 @@ pub enum Draw {
     /// The passes over the finished frame that are on (`passes.rs`); not in the list when none is.
     Passes(PassPlan),
     /// What follows (pictures and flat triangles in window pixels) is drawn over the finished
-    /// frame: the passes over the frame do not blur or shade it. The scale, which lies on the map.
+    /// frame: the passes over the frame do not blur or shade it, and it has the window's every pixel
+    /// (`WorldScale`). The palette and the controls.
     Over,
+    /// The world, up to `Over`, is drawn at this share of the window's pixels each way and then stretched over
+    /// them, the controls drawn after it sharp: a retina screen's every pixel is four times the work of a
+    /// point's for what is hardly seen sharper (Pascal: "54 fps way to slow", fullscreen at 3456 by 1960).
+    /// Left out, all of them.
+    WorldScale(f64),
     /// A picture stretched over a rectangle of the window.
     Quad { slot: Slot, rect: PixelRect },
     /// A picture on a convex polygon of the paper, given by its corners in
@@ -137,7 +154,7 @@ pub enum Draw {
     /// See-through triangles standing in the world, over what is solid.
     Overlay(Vec<WorldVertex>),
     /// Opaque triangles of the models of a kind of landmark, painted with its picture (`landmarks`).
-    Modelled(LandmarkKind, Vec<ModelledVertex>),
+    Modelled(LandmarkKind, Arc<[ModelledVertex]>),
     /// The shadows on the ground of some of a chunk's trees (`Cast`).
     Shadows { piece: Piece, cast: Cast },
     /// The trees of a chunk that are in view, as much of each as its size on the screen where it
@@ -202,6 +219,8 @@ pub struct Frame<'a> {
     pub chunks: &'a [ShownChunk],
     /// The heights of the chunks that are shown, and their trees.
     pub terrain: &'a Terrain,
+    /// The landmarks on it, placed (`landmarks::placed_on`): made again only when a chunk comes or goes.
+    pub landmarks: &'a [(LandmarkKind, Arc<[ModelledVertex]>)],
     /// The ground the camera sees, which decides whose trees are drawn: a chunk's
     /// ground is always drawn (the GPU cuts what is off the screen), a tree is
     /// hundreds of triangles. `None` draws every chunk's trees, in full.
@@ -214,8 +233,9 @@ pub struct Frame<'a> {
     pub trees: bool,
     /// The light of the sun at the hour asked for (`sun.rs`); the drawing's own light when `None`.
     pub light: Option<Light>,
-    /// The sides of tiles with no tile beside them, which have a wall.
-    pub rim: &'a [Side],
+    /// The walls along the sides of tiles with no tile beside them (`walls::triangles`), made again only when
+    /// those or a chunk change.
+    pub walls: &'a [WorldVertex],
     /// Where the page in one piece is, instead of the chunks, when `--seams`
     /// asks for it.
     pub single_piece: Option<MetreRect>,
@@ -249,6 +269,8 @@ pub struct Frame<'a> {
     pub sky: Vec<Vertex>,
     /// The sea and the land past the map's edge, from eye height (`surroundings.rs`); none from above.
     pub surroundings: Vec<WorldVertex>,
+    /// The share of the window's pixels each way the world is drawn at (`Draw::WorldScale`); 1 is all of them.
+    pub world_scale: f64,
 }
 
 /// The scale of a frame (`scale_bar.rs`), in physical pixels of the window.
@@ -304,6 +326,43 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                 [0.0, 0.0, 1.0, 1.0],
             ));
         } else {
+            // the trees come before the ground: solid, they leave in the depth what they hide, and the GPU
+            // then never shades the ground behind them, a wood's floor of moss the dearest of it (Pascal: "why
+            // render that if we dont see it"). Their shadows are see-through and lie on every chunk's ground,
+            // so they come after all of it. By a sun they are cast over the frame from the same list, and by
+            // night there are none
+            let in_sight = if frame.trees {
+                standing_in_sight(frame, camera)
+            } else {
+                Vec::new()
+            };
+            let mut shadows = Vec::new();
+            for stand in in_sight {
+                if let Some(cast) = stand.cast.filter(|cast| cast.trees() > 0) {
+                    shadows.push(Draw::Shadows {
+                        piece: stand.piece,
+                        cast,
+                    });
+                }
+                // a chunk whose trees in the view are all hidden says so, for the count
+                if !stand.drawn.is_nothing() || stand.drawn.hidden > 0 {
+                    draws.push(Draw::Trees {
+                        piece: stand.piece,
+                        drawn: stand.drawn,
+                        order: stand.order,
+                    });
+                }
+                if !stand.trunks_only.is_empty() {
+                    draws.push(Draw::Trees {
+                        piece: stand.piece,
+                        drawn: Drawn {
+                            trunks: stand.trunks_only.len() as u32,
+                            ..Drawn::default()
+                        },
+                        order: stand.trunks_only,
+                    });
+                }
+            }
             // the ground is nearer the camera than the paper under it, by no more than this
             let highest = frame.terrain.highest();
             for chunk in frame.chunks {
@@ -324,43 +383,19 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                     },
                 });
             }
-            let wall = walls::triangles(frame.rim, frame.terrain);
-            if !wall.is_empty() {
-                draws.push(Draw::Solid(wall));
+            if !frame.walls.is_empty() {
+                draws.push(Draw::Solid(frame.walls.to_vec()));
             }
             draws.extend(
-                crate::landmarks::triangles(frame.terrain)
-                    .into_iter()
-                    .map(|(kind, triangles)| Draw::Modelled(kind, triangles)),
+                frame
+                    .landmarks
+                    .iter()
+                    .map(|(kind, triangles)| Draw::Modelled(*kind, triangles.clone())),
             );
             if !frame.surroundings.is_empty() {
                 draws.push(Draw::Solid(frame.surroundings.clone()));
             }
-            // shadows are see-through and lie on every chunk's ground, so they come
-            // after all of it; the trees after them, solid, hide what they stand over. By a
-            // sun they are cast over the frame from the same list, and by night there are none
-            let in_sight = if frame.trees {
-                standing_in_sight(frame, camera)
-            } else {
-                Vec::new()
-            };
-            let mut trees = Vec::new();
-            for stand in in_sight {
-                if let Some(cast) = stand.cast.filter(|cast| cast.trees() > 0) {
-                    draws.push(Draw::Shadows {
-                        piece: stand.piece,
-                        cast,
-                    });
-                }
-                if !stand.drawn.is_nothing() {
-                    trees.push(Draw::Trees {
-                        piece: stand.piece,
-                        drawn: stand.drawn,
-                        order: stand.order,
-                    });
-                }
-            }
-            draws.extend(trees);
+            draws.extend(shadows);
         }
         let draped = triangles_on_ground(frame.flat_hexes, frame.terrain, DRAPE_PARTS);
         if !draped.is_empty() {
@@ -392,6 +427,12 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         let byte = |share: f32| (share.clamp(0.0, 1.0) * 255.0).round() as u8;
         draws.push(Draw::Tint(light.tint.map(byte)));
     }
+    if frame.world_scale < 1.0 {
+        draws.push(Draw::WorldScale(frame.world_scale));
+    }
+    // the palette and the controls are drawn over the finished frame, once its passes have run, at the
+    // window's own pixels however many the world is drawn at (`Draw::WorldScale`)
+    draws.push(Draw::Over);
     draws.push(Draw::Triangles(rectangle(
         PixelRect {
             left: 0.0,
@@ -411,16 +452,6 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                 height,
             },
         });
-    }
-    // the controls are drawn over the finished frame, once its passes have run
-    if frame.layers.is_some()
-        || frame.day_panel.is_some()
-        || frame
-            .scale
-            .as_ref()
-            .is_some_and(|scale| scale.picture.is_some())
-    {
-        draws.push(Draw::Over);
     }
     if let Some(rect) = frame.layers {
         draws.push(Draw::Quad {
@@ -469,13 +500,36 @@ struct StandInSight {
     drawn: Drawn,
     order: Vec<u32>,
     cast: Option<Cast>,
+    /// The trees whose crowns nearer crowns hide and whose trunks may show under them: drawn as their trunk
+    /// alone (`hidden.rs`).
+    trunks_only: Vec<u32>,
 }
 
 /// The chunks whose trees or whose trees' shadows are in sight, and of each what is drawn: every tree
-/// judged where it stands, those out of the view left out (`Camera::depth_of_ball`), each as large as it
+/// judged where it stands, those out of the view left out (`Eye::depth_of_ball`), each as large as it
 /// is on the screen there (`tree_forms::by_screen`). Judged by the chunk alone, all of the trees of a
 /// chunk one walks in were drawn in full, the far ones too, as if they stood at one's feet.
+/// How far out a crown is solid, as a share of its outline, for what it hides (`hidden.rs`): by eye, from the
+/// near forms' clumps, which fill their crown's outline to near its edge.
+const SOLID_CROWN: f64 = 0.85;
+
 fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
+    /// What nearer crowns hide of a tree.
+    #[derive(PartialEq)]
+    enum Hidden {
+        Whole,
+        Crown,
+    }
+    /// A chunk judged: done (no sight to judge by), or its trees in the view and the shadows reaching into
+    /// it, waiting for what nearer crowns hide (`hidden.rs`).
+    enum Judged {
+        Done(StandInSight),
+        Waiting {
+            piece: Piece,
+            seen: Vec<(OnScreen, Standing)>,
+            casters: Vec<u32>,
+        },
+    }
     // a crown is nearer the camera than the ground it stands on, by no more than this
     let tallest = frame.terrain.tallest();
     // the sun's way, when it casts shadows: a tree whose crown is out of sight may cast one into it
@@ -484,7 +538,8 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
         .and_then(|light| Some((light.towards?, light.shade?)))
         .map(|(towards, _)| towards);
     let drawing_light = frame.light.is_none();
-    frame
+    let eye = camera.eye();
+    let judged = frame
         .chunks
         .iter()
         .filter_map(|chunk| {
@@ -504,12 +559,13 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
                     Some(_) => Some(Cast::Trees(order[..drawn.shadows as usize].to_vec())),
                     None => drawing_light.then_some(Cast::First(drawn.shadows)),
                 };
-                return Some(StandInSight {
+                return Some(Judged::Done(StandInSight {
                     piece: chunk.piece,
                     drawn,
                     order,
                     cast,
-                });
+                    trunks_only: Vec::new(),
+                }));
             };
             let seen = sight.sees(reached);
             let shadow_seen = sun.is_some_and(|towards| {
@@ -535,24 +591,24 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
             // no tree is larger on the screen than at the chunk's nearest point: of the widest first, only
             // those large enough there may be large enough where they stand
             let may_show = sizes.drawn(scale_of(reached), &frame.steps).crowns as usize;
-            let pixels_per_metre = |depth: f64, near: f64| {
-                camera.pixels_per_metre_at((depth - near).max(NEAREST_METRES))
-            };
+            let pixels_per_metre =
+                |depth: f64, near: f64| eye.pixels_per_metre_at((depth - near).max(NEAREST_METRES));
             let mut on_screen = Vec::new();
             let mut casters = Vec::new();
             for (place, tree) in standing.iter().enumerate().take(may_show) {
                 let place = place as u32;
-                if seen && camera.depth_of_ball(tree.centre, tree.radius).is_some() {
+                if seen && eye.depth_of_ball(tree.centre, tree.radius).is_some() {
                     // the crown's size where its nearest side is
-                    let depth = camera
-                        .project_at(tree.foot[0], tree.foot[1], tree.crown_middle)
-                        .depth;
+                    let depth = eye.depth_at([tree.foot[0], tree.foot[1], tree.crown_middle]);
                     let scale = pixels_per_metre(depth, tree.crown_reach);
-                    on_screen.push(OnScreen {
-                        tree: place,
-                        crown: 2.0 * tree.crown_radius * scale,
-                        trunk: 2.0 * tree.trunk_radius * scale,
-                    });
+                    on_screen.push((
+                        OnScreen {
+                            tree: place,
+                            crown: 2.0 * tree.crown_radius * scale,
+                            trunk: 2.0 * tree.trunk_radius * scale,
+                        },
+                        *tree,
+                    ));
                     continue;
                 }
                 // out of the view: its shadow may reach into it, a ball round the tree and the shadow's tip
@@ -566,33 +622,146 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
                     (tree.centre[2] + tree.foot[2]) / 2.0,
                 ];
                 let shadow_radius = tree.radius + east.hypot(north) / 2.0;
-                let seen_shadow = camera
-                    .depth_of_ball(shadow_centre, shadow_radius)
-                    .is_some_and(|depth| {
-                        2.0 * tree.crown_radius * pixels_per_metre(depth, shadow_radius)
-                            >= frame.steps.thing
-                    });
+                let seen_shadow =
+                    eye.depth_of_ball(shadow_centre, shadow_radius)
+                        .is_some_and(|depth| {
+                            2.0 * tree.crown_radius * pixels_per_metre(depth, shadow_radius)
+                                >= frame.steps.thing
+                        });
                 if seen_shadow {
                     casters.push(place);
                 }
             }
-            let (order, drawn) = tree_forms::by_screen(on_screen, &frame.steps);
-            let cast = if sun.is_some() {
-                let mut shadows = order[..drawn.shadows as usize].to_vec();
-                shadows.extend(casters);
-                Some(Cast::Trees(shadows))
-            } else if drawing_light {
-                // the triangles are the widest first: as far as the last drawn tree among them
-                Some(Cast::First(order.iter().max().map_or(0, |last| last + 1)))
-            } else {
-                None
-            };
-            Some(StandInSight {
+            Some(Judged::Waiting {
                 piece: chunk.piece,
-                drawn,
-                order,
-                cast,
+                seen: on_screen,
+                casters,
             })
+        })
+        .collect::<Vec<_>>();
+    // the trees in the view nearest first: one whose box nearer crowns hide is left out, one whose crown
+    // they hide is its trunk alone, and one drawn hides what is behind its crown's outline at `SOLID_CROWN`
+    // of it, as deep as its far side
+    let mut cover = Cover::new(hidden::COLUMNS, eye.aspect());
+    let tree_box = |tree: &Standing| {
+        let [east, north, foot] = tree.foot;
+        let bottom = (tree.crown_middle - tree.crown_half_height).min(foot);
+        eye.view_rect_round_box(
+            [east - tree.crown_radius, north - tree.crown_radius, bottom],
+            [
+                east + tree.crown_radius,
+                north + tree.crown_radius,
+                foot + tree.top,
+            ],
+        )
+    };
+    let mut nearest_first: Vec<(f64, usize, usize, Option<hidden::ViewRect>)> = Vec::new();
+    for (chunk, judged) in judged.iter().enumerate() {
+        if let Judged::Waiting { seen, .. } = judged {
+            for (at, (_, tree)) in seen.iter().enumerate() {
+                match tree_box(tree) {
+                    Some((rect, nearest)) => nearest_first.push((nearest, chunk, at, Some(rect))),
+                    None => nearest_first.push((0.0, chunk, at, None)),
+                }
+            }
+        }
+    }
+    nearest_first.sort_by(|one, other| one.0.total_cmp(&other.0));
+    // hidden whole, or only its crown: its trunk may show under the nearer crowns, between their trunks
+    let mut hidden_trees = std::collections::HashMap::new();
+    for (nearest, chunk, at, rect) in nearest_first {
+        let Judged::Waiting { seen, .. } = &judged[chunk] else {
+            continue;
+        };
+        let (on_screen, tree) = &seen[at];
+        if rect.is_some_and(|rect| cover.hides(rect, nearest)) {
+            hidden_trees.insert((chunk, at), Hidden::Whole);
+            continue;
+        }
+        let [east, north, _] = tree.foot;
+        let crown = eye.view_rect_round_box(
+            [
+                east - tree.crown_radius,
+                north - tree.crown_radius,
+                tree.crown_middle - tree.crown_half_height,
+            ],
+            [
+                east + tree.crown_radius,
+                north + tree.crown_radius,
+                tree.crown_middle + tree.crown_half_height,
+            ],
+        );
+        if crown.is_some_and(|(rect, nearest)| cover.hides(rect, nearest)) {
+            hidden_trees.insert((chunk, at), Hidden::Crown);
+            continue;
+        }
+        if on_screen.crown >= frame.steps.thing {
+            // the outline of a crown of its radius round and its half height up, seen from the eye's angle
+            // over it: as tall as its half height seen level, as its radius from straight above
+            let middle = [tree.foot[0], tree.foot[1], tree.crown_middle];
+            let (along, below) = eye.level_and_below(middle);
+            let distance = along.hypot(below);
+            let (level, steep) = (along / distance.max(1e-9), below / distance.max(1e-9));
+            let up = (tree.crown_half_height * level).hypot(tree.crown_radius * steep);
+            let far = eye.depth_at(middle) + tree.crown_reach;
+            if let Some(rect) = eye.view_rect_at(
+                middle,
+                SOLID_CROWN * tree.crown_radius,
+                SOLID_CROWN * up,
+                far,
+            ) {
+                cover.cover_ellipse(rect, far);
+            }
+        }
+    }
+    judged
+        .into_iter()
+        .enumerate()
+        .map(|(chunk, judged)| match judged {
+            Judged::Done(stand) => stand,
+            Judged::Waiting {
+                piece,
+                seen,
+                mut casters,
+            } => {
+                let mut on_screen = Vec::with_capacity(seen.len());
+                let mut trunks_only = Vec::new();
+                let mut hidden_here = 0;
+                for (at, (tree, _)) in seen.into_iter().enumerate() {
+                    let hidden = hidden_trees.get(&(chunk, at));
+                    if hidden.is_none() {
+                        on_screen.push(tree);
+                        continue;
+                    }
+                    hidden_here += 1;
+                    if hidden == Some(&Hidden::Crown) && tree.trunk >= frame.steps.line {
+                        trunks_only.push(tree.tree);
+                    }
+                    if sun.is_some() {
+                        // hidden, its shadow may still fall where it is seen
+                        casters.push(tree.tree);
+                    }
+                }
+                let (order, mut drawn) = tree_forms::by_screen(on_screen, &frame.steps);
+                drawn.hidden = hidden_here;
+                let cast = if sun.is_some() {
+                    let mut shadows = order[..drawn.shadows as usize].to_vec();
+                    shadows.extend(casters);
+                    Some(Cast::Trees(shadows))
+                } else if drawing_light {
+                    // the triangles are the widest first: as far as the last drawn tree among them
+                    Some(Cast::First(order.iter().max().map_or(0, |last| last + 1)))
+                } else {
+                    None
+                };
+                StandInSight {
+                    piece,
+                    drawn,
+                    order,
+                    cast,
+                    trunks_only,
+                }
+            }
         })
         .collect()
 }
@@ -614,14 +783,13 @@ fn shadow_reach(towards: [f32; 3], tallest: f64) -> (f64, f64) {
 fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<plants::Block>)> {
     // the ground is nearer the camera than the paper it lies over, by no more than this
     let highest = frame.terrain.tallest();
+    // a block's nearest corner, not the nearest of what is seen of it: the same for one wholly in sight, nearer
+    // (a few more tufts asked) for one across the screen's side, and no clipping for each of thousands of blocks
     let scale_of = |square: MetreRect| match frame.sight {
         None => Some(f64::INFINITY),
         Some(sight) => sight.sees(square).then(|| {
-            camera
-                .nearest_depth(sight, square)
-                .map_or(f64::INFINITY, |depth| {
-                    camera.pixels_per_metre_at((depth - highest).max(NEAREST_METRES))
-                })
+            let depth = camera.nearest_corner_depth(square);
+            camera.pixels_per_metre_at((depth - highest).max(NEAREST_METRES))
         }),
     };
     frame
@@ -804,6 +972,7 @@ mod tests {
     use crate::chunks::{self, INNER_UV};
     use crate::fixtures::{highest_piece, started_terrain};
     use crate::look;
+    use crate::rim::Side;
     use atrium_tiles::Place;
 
     fn page() -> MetreRect {
@@ -847,8 +1016,9 @@ mod tests {
             camera,
             chunks: &*CHUNKS,
             terrain: &NO_TERRAIN,
+            landmarks: &[],
+            walls: &[],
             sight: None,
-            rim: &[],
             single_piece: None,
             flat_hexes: flat,
             spots,
@@ -868,6 +1038,7 @@ mod tests {
             path_preview: Vec::new(),
             sky: Vec::new(),
             surroundings: Vec::new(),
+            world_scale: 1.0,
         }
     }
 
@@ -886,6 +1057,7 @@ mod tests {
         Light,
         Tint,
         Passes,
+        WorldScale,
         Water,
         Over,
     }
@@ -908,6 +1080,7 @@ mod tests {
                 Draw::Tint(_) => Thing::Tint,
                 Draw::Passes(_) => Thing::Passes,
                 Draw::Over => Thing::Over,
+                Draw::WorldScale(_) => Thing::WorldScale,
             })
             .collect()
     }
@@ -927,7 +1100,7 @@ mod tests {
             strokes: vec![stroke; 3],
         });
         // no picture yet: the line would lie on nothing
-        assert!(!things(&draw_list(&with)).contains(&Thing::Over));
+        assert!(!things(&draw_list(&with)).contains(&Thing::Picture(Slot::Scale)));
         with.scale = Some(ScaleBar {
             picture: Some(PixelRect {
                 left: 1290.0,
@@ -940,10 +1113,11 @@ mod tests {
         let draws = draw_list(&with);
         let things = things(&draws);
         assert_eq!(
-            things[things.len() - 4..],
+            things[things.len() - 5..],
             [
-                Thing::Picture(Slot::Palette),
                 Thing::Over,
+                Thing::Flat,
+                Thing::Picture(Slot::Palette),
                 Thing::Picture(Slot::Scale),
                 Thing::Flat
             ]
@@ -975,9 +1149,29 @@ mod tests {
     }
 
     #[test]
+    fn the_world_at_fewer_pixels_is_said_before_what_is_over_it_and_the_palette_stays_after() {
+        let camera = camera(50.0, 0.0);
+        let mut fewer = frame(Some(&camera), &[], &[]);
+        assert!(!things(&draw_list(&fewer)).contains(&Thing::WorldScale));
+        fewer.world_scale = 0.75;
+        let list = things(&draw_list(&fewer));
+        let place = |thing: Thing| list.iter().position(|one| *one == thing).unwrap();
+        assert!(place(Thing::WorldScale) < place(Thing::Over), "{list:?}");
+        assert!(
+            place(Thing::Over) < place(Thing::Picture(Slot::Palette)),
+            "{list:?}"
+        );
+        assert_eq!(world_scale_refusal(0.75), None);
+        assert!(world_scale_refusal(0.4).is_some() && world_scale_refusal(1.5).is_some());
+    }
+
+    #[test]
     fn before_the_first_page_there_is_only_the_palette() {
         let draws = draw_list(&frame(None, &[], &[]));
-        assert_eq!(things(&draws), [Thing::Flat, Thing::Picture(Slot::Palette)]);
+        assert_eq!(
+            things(&draws),
+            [Thing::Over, Thing::Flat, Thing::Picture(Slot::Palette)]
+        );
     }
 
     #[test]
@@ -1052,6 +1246,7 @@ mod tests {
                 Thing::View,
                 Thing::Chunk,
                 Thing::Chunk,
+                Thing::Over,
                 Thing::Flat,
                 Thing::Picture(Slot::Palette)
             ]
@@ -1194,6 +1389,7 @@ mod tests {
             [
                 Thing::View,
                 Thing::Picture(Slot::SinglePiece),
+                Thing::Over,
                 Thing::Flat,
                 Thing::Picture(Slot::Palette)
             ]
@@ -1219,6 +1415,7 @@ mod tests {
                 Thing::Chunk,
                 Thing::Overlay,
                 Thing::Overlay,
+                Thing::Over,
                 Thing::Flat,
                 Thing::Picture(Slot::Palette)
             ]
@@ -1353,10 +1550,10 @@ mod tests {
             to: (east + 5.0, north),
         };
         let spot = hex_at(40.0, -10.0, [255, 255, 255], 150);
-        let rim = [side];
+        let walls = crate::walls::triangles(&[side], terrain);
         let mut with_wall = frame(Some(&camera), &[], std::slice::from_ref(&spot));
         with_wall.terrain = terrain;
-        with_wall.rim = &rim;
+        with_wall.walls = &walls;
         let draws = things(&draw_list(&with_wall));
         let wall = draws
             .iter()
@@ -1539,7 +1736,7 @@ mod tests {
         };
         // 1000 pixels over 100 m: a crown of four metres is 40 pixels
         let near = trees_counted(&at(100.0), Steps::USUAL);
-        assert!(near.full > 0 && near.simple == 0, "{near:?}");
+        assert!(near.full > near.far, "{near:?}");
         // the same trees, every one in full; under 128 pixels each has the fewer leaves at low quality
         assert_eq!(near.few_leaves, near.full, "{near:?}");
         assert_eq!(
@@ -1549,10 +1746,10 @@ mod tests {
             },
             trees_counted(&at(100.0), Steps::ALL_IN_FULL)
         );
-        // over 1000 m it is 4 pixels: the simple ball, and still every tree in sight
+        // over 1000 m it is 4 pixels: drawn far, and still every tree in sight
         let far = trees_counted(&at(1000.0), Steps::USUAL);
         let far_in_full = trees_counted(&at(1000.0), Steps::ALL_IN_FULL);
-        assert!(far.full == 0 && far.simple > 0, "{far:?}");
+        assert!(far.full == 0 && far.far > 0, "{far:?}");
         assert_eq!(
             far.shadows, far_in_full.shadows,
             "none is under a pixel yet"
@@ -1564,7 +1761,7 @@ mod tests {
             ..Steps::USUAL
         };
         let none = trees_counted(&at(1000.0), step);
-        assert_eq!(none.shadows + none.simple + none.trunks, 0, "{none:?}");
+        assert_eq!(none.shadows + none.far + none.trunks, 0, "{none:?}");
     }
 
     /// A tree whose crown shows on the screen is drawn, whichever chunk it is on and
@@ -1644,7 +1841,7 @@ mod tests {
 
     #[test]
     #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
-    fn trees_are_drawn_after_all_the_ground_and_walls_with_their_shadows_before_them() {
+    fn trees_are_drawn_before_the_ground_and_their_shadows_after_all_of_it() {
         let terrain = started_terrain();
         let (_, (east, north, _)) = highest_piece();
         let camera = Camera::centred(started_page(), area(), (east, north), 150.0, 60.0, 0.0)
@@ -1655,32 +1852,26 @@ mod tests {
         standing.chunks = &chunks;
         standing.terrain = terrain;
         standing.sight = Some(&sight);
-        let draws = things(&draw_list(&standing));
-        let last_chunk = draws
-            .iter()
-            .rposition(|thing| *thing == Thing::Chunk)
-            .unwrap();
-        let first_shadow = draws
-            .iter()
-            .position(|thing| *thing == Thing::Shadows)
-            .unwrap();
-        let last_shadow = draws
-            .iter()
-            .rposition(|thing| *thing == Thing::Shadows)
-            .unwrap();
-        let first_tree = draws
-            .iter()
-            .position(|thing| *thing == Thing::Trees)
-            .unwrap();
-        assert!(last_chunk < first_shadow && last_shadow < first_tree);
-        // a shadow for each chunk that draws trees
-        assert_eq!(
+        let draws = draw_list(&standing);
+        let list = things(&draws);
+        let first = |wanted: Thing| list.iter().position(|thing| *thing == wanted).unwrap();
+        let last = |wanted: Thing| list.iter().rposition(|thing| *thing == wanted).unwrap();
+        // solid, they leave in the depth what they hide, and the ground behind them is never shaded
+        assert!(last(Thing::Trees) < first(Thing::Chunk), "{list:?}");
+        // the shadows are see-through and lie on every chunk's ground
+        assert!(last(Thing::Chunk) < first(Thing::Shadows), "{list:?}");
+        // a shadow for each chunk that draws trees; a chunk may draw a second list, of trunks alone
+        let pieces = |trees: bool| {
             draws
                 .iter()
-                .filter(|thing| **thing == Thing::Shadows)
-                .count(),
-            draws.iter().filter(|thing| **thing == Thing::Trees).count()
-        );
+                .filter_map(|draw| match draw {
+                    Draw::Trees { piece, .. } if trees => Some(*piece),
+                    Draw::Shadows { piece, .. } if !trees => Some(*piece),
+                    _ => None,
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(pieces(true), pieces(false));
     }
 
     #[test]

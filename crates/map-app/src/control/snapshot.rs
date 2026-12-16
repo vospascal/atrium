@@ -100,6 +100,9 @@ pub fn redraw_command(
     if let Some(hour) = state.hour {
         command.push_str(&format!(" --hour {hour}"));
     }
+    if state.world_scale != 1.0 {
+        command.push_str(&format!(" --world-scale {}", state.world_scale));
+    }
     if state.tide != 0.0 {
         command.push_str(&format!(" --tide {}", state.tide));
     }
@@ -220,6 +223,7 @@ mod tests {
             hour: Some(19.5),
             tide: 3.0,
             tide_fall: crate::tide::fall(3.0),
+            world_scale: 0.75,
             day: crate::daytime::Day::default(),
             frames: None,
         };
@@ -272,6 +276,10 @@ mod tests {
             "the view that was on is on again"
         );
         assert_eq!(picture.steps, state.sizes, "and the steps of what is drawn");
+        assert_eq!(
+            picture.world_scale, 0.75,
+            "and the share of the pixels the world has"
+        );
         let high = WorldState {
             sizes: Quality::High.steps(),
             ..state.clone()

@@ -2,11 +2,10 @@
 // are the generator's). Read with the map's shared file (`shader.wgsl`) in front of it, as every shader of the
 // list is, so the bench reloads it on a save.
 
-// Trees. Every tree is the same unit ball (its crown) and unit cylinder (its trunk),
-// put in the world by its instance: a crown is the ball scaled to the tree's radius
-// along the ground and its half-height up and down, with its middle `crown_middle`
-// above the foot; a trunk is the cylinder scaled to its radius and height. Every
-// proportion is the generator's and arrives in the instance.
+// Trees. A crown is an ellipsoid of the tree's radius along the ground and its half-height up and down, its
+// middle `crown_middle` above the foot: seen near its clumps of leaves, further one quad turned to the camera
+// (`vertex_far_crown`). A trunk is the unit cylinder scaled to its radius and height. Every proportion is the
+// generator's and arrives in the instance.
 struct TreePoint {
     @location(0) point: vec3<f32>,
 }
@@ -32,47 +31,6 @@ struct TreeFragment {
     @location(1) colour: vec4<f32>,
 }
 
-fn crown_place(point: vec3<f32>, tree: TreeInstance) -> vec3<f32> {
-    let radius = tree.foot_radius.w;
-    return tree.foot_radius.xyz + vec3<f32>(
-        point.x * radius,
-        point.y * radius,
-        tree.shape.x + point.z * tree.shape.y,
-    );
-}
-
-// The normal of the ellipsoid at the point of the unit ball that becomes the point.
-fn crown_normal(point: vec3<f32>, tree: TreeInstance) -> vec3<f32> {
-    let radius = max(tree.foot_radius.w, 0.0001);
-    return normalize(vec3<f32>(
-        point.x / radius,
-        point.y / radius,
-        point.z / max(tree.shape.y, 0.0001),
-    ));
-}
-
-@vertex
-fn vertex_crown(vertex: TreePoint, tree: TreeInstance) -> TreeFragment {
-    var fragment: TreeFragment;
-    fragment.clip = project(crown_place(vertex.point, tree));
-    fragment.normal = crown_normal(vertex.point, tree);
-    fragment.colour = tree.crown;
-    return fragment;
-}
-
-// The line round a crown: the same ball pushed out along its normals by the width of
-// the line, drawn with its inside showing (the pipeline culls front faces), so that
-// only the rim of it is seen round the crown, which hides the rest.
-@vertex
-fn vertex_outline(vertex: TreePoint, tree: TreeInstance) -> TreeFragment {
-    let normal = crown_normal(vertex.point, tree);
-    var fragment: TreeFragment;
-    fragment.clip = project(crown_place(vertex.point, tree) + normal * view.tones.w);
-    fragment.normal = normal;
-    fragment.colour = tree.outline;
-    return fragment;
-}
-
 @vertex
 fn vertex_trunk(vertex: TreePoint, tree: TreeInstance) -> TreeFragment {
     var fragment: TreeFragment;
@@ -87,23 +45,115 @@ fn vertex_trunk(vertex: TreePoint, tree: TreeInstance) -> TreeFragment {
     return fragment;
 }
 
-// A crown has three flat tones with hard edges, as the drawing's has: its colour; that
-// lightened on the side towards the light; and that darkened on its underside.
 @fragment
-fn crown_main(fragment: TreeFragment) -> @location(0) vec4<f32> {
-    let normal = normalize(fragment.normal);
-    var colour = fragment.colour.rgb;
+fn tree_flat_main(fragment: TreeFragment) -> @location(0) vec4<f32> {
+    return fragment.colour;
+}
+
+// ---- a crown seen from further: one quad turned to the camera ----
+//
+// The ball of a crown is worked out in the quad's pixels and not made of triangles: a crown a few pixels across was
+// two balls of 80 triangles (the crown and its line), each triangle under a pixel, and a whole map of them was most
+// of what its trees cost. The quad stands at the front of the crown; a pixel of it inside the crown's outline takes
+// the ellipsoid's normal there for its three tones (its colour; lightened on the side towards the light; darkened
+// on its underside, with hard edges, as the drawing's crowns have) and the depth of the ellipsoid's front there, so
+// crowns that overlap in a wood meet as balls do; the ring round it out to the line's width is the line, at the depth
+// of the crown's middle, behind its front as the line's larger ball seen from inside is.
+struct FarCrown {
+    @builtin(position) clip: vec4<f32>,
+    // where on the quad, in metres along its right and up from the crown's middle
+    @location(0) at: vec2<f32>,
+    // the crown's half-widths on the quad along its right and up, and how far it reaches towards the camera
+    @location(1) @interpolate(flat) extent: vec3<f32>,
+    @location(2) @interpolate(flat) middle: vec3<f32>,
+    @location(3) @interpolate(flat) right: vec3<f32>,
+    @location(4) @interpolate(flat) up: vec3<f32>,
+    @location(5) @interpolate(flat) toward: vec3<f32>,
+    // the crown's radius and half-height
+    @location(6) @interpolate(flat) axes: vec2<f32>,
+    @location(7) @interpolate(flat) crown: vec4<f32>,
+    @location(8) @interpolate(flat) outline: vec4<f32>,
+}
+
+// how far an ellipsoid of `radius` across and `half_height` up reaches along `direction`
+fn crown_reach(direction: vec3<f32>, radius: f32, half_height: f32) -> f32 {
+    let across = radius * length(direction.xy);
+    let up = half_height * direction.z;
+    return sqrt(across * across + up * up);
+}
+
+@vertex
+fn vertex_far_crown(@builtin(vertex_index) index: u32, tree: TreeInstance) -> FarCrown {
+    let corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+    );
+    let radius = max(tree.foot_radius.w, 0.0001);
+    let half_height = max(tree.shape.y, 0.0001);
+    let middle = tree.foot_radius.xyz + vec3<f32>(0.0, 0.0, tree.shape.x);
+    let toward = towards_camera(middle);
+    let right = normalize(camera_right() - toward * dot(camera_right(), toward));
+    let up = cross(toward, right);
+    let extent = vec3<f32>(
+        crown_reach(right, radius, half_height),
+        crown_reach(up, radius, half_height),
+        crown_reach(toward, radius, half_height),
+    );
+    let line = view.tones.w;
+    let at = corners[index] * (extent.xy + vec2<f32>(line));
+    var crown: FarCrown;
+    crown.clip = project(middle + right * at.x + up * at.y + toward * extent.z);
+    crown.at = at;
+    crown.extent = extent;
+    crown.middle = middle;
+    crown.right = right;
+    crown.up = up;
+    crown.toward = toward;
+    crown.axes = vec2<f32>(radius, half_height);
+    crown.crown = tree.crown;
+    crown.outline = tree.outline;
+    return crown;
+}
+
+struct FarCrownOut {
+    @location(0) colour: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+
+// the depth buffer's value at a point of the world: the near distance over its depth (`renderer.rs`)
+fn depth_of(world: vec3<f32>) -> f32 {
+    let clip = project(world);
+    return clip.z / clip.w;
+}
+
+@fragment
+fn far_crown_main(crown: FarCrown) -> FarCrownOut {
+    let line = view.tones.w;
+    // how far out the pixel is, 1 at the line's outer edge; its edge is as many of a pixel's samples as it covers
+    let out = length(crown.at / (crown.extent.xy + vec2<f32>(line)));
+    let edge = clamp((1.0 - out) / max(fwidth(out), 0.0001) + 0.5, 0.0, 1.0);
+    if (edge <= 0.0) {
+        discard;
+    }
+    // the crown inside, the line round it, mixed across their edge by how much of the pixel is on either side
+    let inside = crown.at / crown.extent.xy;
+    let fall = dot(inside, inside);
+    let in_crown = clamp((1.0 - sqrt(fall)) / max(fwidth(sqrt(fall)), 0.0001) + 0.5, 0.0, 1.0);
+    let front = sqrt(max(1.0 - fall, 0.0)) * crown.extent.z;
+    let offset = crown.right * crown.at.x + crown.up * crown.at.y + crown.toward * front;
+    let squared = vec3<f32>(crown.axes.x * crown.axes.x, crown.axes.x * crown.axes.x, crown.axes.y * crown.axes.y);
+    let normal = normalize(offset / squared);
+    var colour = crown.crown.rgb;
     if (dot(normal, view.light.xyz) > view.light.w) {
         colour = mix(colour, view.sun.rgb, view.tones.x);
     } else if (normal.z < view.tones.z) {
         colour = colour * view.tones.y;
     }
-    return vec4<f32>(colour, 1.0);
-}
-
-@fragment
-fn tree_flat_main(fragment: TreeFragment) -> @location(0) vec4<f32> {
-    return fragment.colour;
+    var result: FarCrownOut;
+    result.colour = vec4<f32>(mix(crown.outline.rgb, colour, in_crown), edge);
+    // the line lies behind the crown's front, at its middle
+    result.depth = depth_of(crown.middle + select(offset - crown.toward * front, offset, fall < 1.0));
+    return result;
 }
 
 // ---- a crown seen near: clumps of leaves on a branching trunk ----

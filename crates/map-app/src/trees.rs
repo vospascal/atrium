@@ -18,10 +18,9 @@ use bytemuck::{Pod, Zeroable};
 
 use atrium_tiles::{Growth, StandingTree};
 
-use crate::by_size;
 use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::{
-    shadow_triangle_count, widest_first, Ball, SHADOW_RINGS, SHADOW_SEGMENTS, TRUNK_SIDES,
+    shadow_triangle_count, widest_first, SHADOW_RINGS, SHADOW_SEGMENTS, TRUNK_SIDES,
 };
 
 // What follows is the generator's, copied because `atrium-tiles` keeps its
@@ -143,6 +142,7 @@ pub struct Standing {
     pub crown_middle: f64,
     pub crown_reach: f64,
     pub crown_radius: f64,
+    pub crown_half_height: f64,
     pub trunk_radius: f64,
     /// How high its top is over its foot.
     pub top: f64,
@@ -160,6 +160,7 @@ impl Standing {
             crown_middle: ground + tree.crown_middle(),
             crown_reach: tree.radius().max(tree.crown_half_height()),
             crown_radius: tree.radius(),
+            crown_half_height: tree.crown_half_height(),
             trunk_radius: tree.trunk_radius(),
             top,
         }
@@ -288,52 +289,6 @@ pub struct Shape {
     pub triangles: Vec<u16>,
 }
 
-/// A form of the unit ball: points on the sphere of radius 1, the top at (0, 0, 1).
-/// Triangles run counter-clockwise seen from outside. The poles are rings of
-/// coincident points, and the triangles that would have no area there are left out.
-///
-/// The full form's points are on the sphere. A simpler form's are a little outside it,
-/// so that its outline from above and from the side has the area the sphere's has
-/// (`by_size::same_area_scale`): a crown of few sides is as large on the screen as it
-/// was, and a wood of them as dense.
-pub fn ball(form: Ball) -> Shape {
-    let (segments, rings) = form.parts();
-    let (wider, taller) = match form {
-        Ball::Full => (1.0, 1.0),
-        _ => (
-            by_size::same_area_scale(segments),
-            by_size::same_area_scale(2 * rings),
-        ),
-    };
-    let mut points = Vec::with_capacity((rings + 1) * segments);
-    for ring in 0..=rings {
-        let down = ring as f64 / rings as f64 * std::f64::consts::PI;
-        for segment in 0..segments {
-            let round = segment as f64 / segments as f64 * std::f64::consts::TAU;
-            points.push([
-                (wider * down.sin() * round.cos()) as f32,
-                (wider * down.sin() * round.sin()) as f32,
-                (taller * down.cos()) as f32,
-            ]);
-        }
-    }
-    let index = |ring: usize, segment: usize| (ring * segments + segment % segments) as u16;
-    let mut triangles = Vec::new();
-    for ring in 0..rings {
-        for segment in 0..segments {
-            let (top_from, top_to) = (index(ring, segment), index(ring, segment + 1));
-            let (bottom_from, bottom_to) = (index(ring + 1, segment), index(ring + 1, segment + 1));
-            if ring + 1 < rings {
-                triangles.extend([top_from, bottom_from, bottom_to]);
-            }
-            if ring > 0 {
-                triangles.extend([top_from, bottom_to, top_to]);
-            }
-        }
-    }
-    Shape { points, triangles }
-}
-
 /// The unit cylinder without its ends: a ring at the foot and one at the top.
 /// Triangles run counter-clockwise seen from outside.
 pub fn trunk() -> Shape {
@@ -385,93 +340,6 @@ mod tests {
     }
 
     #[test]
-    fn the_full_ball_is_on_the_unit_sphere_and_a_simpler_one_a_little_outside_it() {
-        for point in &ball(Ball::Full).points {
-            assert!((dot(*point, *point) - 1.0).abs() < 1e-5);
-        }
-        for form in [Ball::Middle, Ball::Simple] {
-            let (segments, rings) = form.parts();
-            let most = by_size::same_area_scale(segments).max(by_size::same_area_scale(2 * rings));
-            for point in &ball(form).points {
-                let out = f64::from(dot(*point, *point)).sqrt();
-                assert!((1.0 - 1e-5..=most + 1e-5).contains(&out), "{form:?}: {out}");
-            }
-            // a ring is the widest: seen from above the ball is as wide as its points say
-            let widest = ball(form)
-                .points
-                .iter()
-                .map(|point| f64::from(point[0].hypot(point[1])))
-                .fold(0.0, f64::max);
-            assert!((widest - by_size::same_area_scale(segments)).abs() < 1e-5);
-        }
-    }
-
-    #[test]
-    fn every_triangle_of_every_form_of_the_ball_faces_outwards() {
-        for form in Ball::ALL {
-            let ball = ball(form);
-            assert!(ball.triangles.len().is_multiple_of(3));
-            for triangle in ball.triangles.chunks(3) {
-                let [a, b, c] = [triangle[0], triangle[1], triangle[2]]
-                    .map(|index| ball.points[usize::from(index)]);
-                let normal = cross(minus(b, a), minus(c, a));
-                let centre = [a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]];
-                assert!(dot(normal, normal) > 1e-8, "no triangle without an area");
-                assert!(
-                    dot(normal, centre) > 0.0,
-                    "counter-clockwise from outside: {triangle:?}"
-                );
-            }
-            assert_eq!(ball.triangles.len() / 3, form.triangles());
-            assert!(ball.points.len() < usize::from(u16::MAX));
-        }
-        // written down so a change of a form is seen
-        assert_eq!(Ball::ALL.map(Ball::triangles), [440, 168, 80]);
-    }
-
-    #[test]
-    fn every_form_of_the_ball_reaches_its_poles_and_is_not_open_at_the_seam() {
-        for form in Ball::ALL {
-            let ball = ball(form);
-            let (segments, _) = form.parts();
-            let at_a_pole = |point: [f32; 3]| point[0].abs() < 1e-4 && point[1].abs() < 1e-4;
-            assert!(ball
-                .points
-                .iter()
-                .any(|point| at_a_pole(*point) && point[2] > 0.999));
-            assert!(ball
-                .points
-                .iter()
-                .any(|point| at_a_pole(*point) && point[2] < -0.999));
-            // every point of the ball is used by some triangle but the coincident pole ones
-            let used: std::collections::BTreeSet<u16> = ball.triangles.iter().copied().collect();
-            assert!(used.len() >= ball.points.len() - 2 * (segments - 1));
-            // each edge between two points is in two triangles (a closed surface), pole copies aside
-            let mut edges = std::collections::BTreeMap::new();
-            for triangle in ball.triangles.chunks(3) {
-                for (from, to) in [(0, 1), (1, 2), (2, 0)] {
-                    let key = |index: u16| {
-                        let point = ball.points[usize::from(index)];
-                        // pole copies are one point
-                        if at_a_pole(point) {
-                            [0, 0, point[2].signum() as i32 * 1000]
-                        } else {
-                            [
-                                (point[0] * 1000.0).round() as i32,
-                                (point[1] * 1000.0).round() as i32,
-                                (point[2] * 1000.0).round() as i32,
-                            ]
-                        }
-                    };
-                    let (a, b) = (key(triangle[from]), key(triangle[to]));
-                    *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
-                }
-            }
-            assert!(edges.values().all(|count| *count == 2), "a closed surface");
-        }
-    }
-
-    #[test]
     #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_chunks_trees_are_in_the_order_their_sizes_are_counted_in() {
         let terrain = started_terrain();
@@ -492,9 +360,9 @@ mod tests {
                 .iter()
                 .filter(|instance| 2.0 * f64::from(instance.radius) >= 4.0)
                 .count();
-            let steps = by_size::Steps {
+            let steps = crate::by_size::Steps {
                 thing: 4.0,
-                ..by_size::Steps::ALL_IN_FULL
+                ..crate::by_size::Steps::ALL_IN_FULL
             };
             let drawn = sizes.drawn(1.0, &steps).crowns as usize;
             // a radius is a 32-bit number on the GPU: one that is 4 m to the last bit may differ
@@ -721,11 +589,8 @@ mod tests {
 
     #[test]
     fn what_a_tree_costs_in_triangles_is_what_the_detail_chose() {
-        // the crown twice and the trunk; written down so a change of detail is seen
-        assert_eq!(
-            crate::tree_forms::triangles_per_tree(),
-            2 * 20 * (2 * 12 - 2) + 2 * TRUNK_SIDES
-        );
+        // written down so a change of detail is seen
+        assert_eq!(crate::tree_forms::FAR_CROWN_TRIANGLES, 2);
         assert_eq!(shadow_triangle_count(), 48);
     }
 

@@ -66,6 +66,9 @@ pub struct WorldState {
     pub hour: Option<f64>,
     /// The tide, in hours after high water (`tide.rs`): 0 is high water, the drawing's sea.
     pub tide: f64,
+    /// The share of the window's pixels each way the world is drawn at, then stretched over them with the
+    /// controls drawn sharp after it (`Draw::WorldScale`): 1 is all of them.
+    pub world_scale: f64,
     /// How far the sea stands below high water at that tide, in metres.
     pub tide_fall: f64,
     /// Whether the day's clock runs and how fast (`daytime.rs`); it moves the hour and the tide
@@ -111,6 +114,8 @@ pub struct StateChange {
     pub day_playing: Option<bool>,
     /// The day's clock's speed, one of `daytime::SPEEDS`.
     pub day_speed: Option<f64>,
+    /// The share of the pixels each way the world is drawn at (`Draw::WorldScale`).
+    pub world_scale: Option<f64>,
 }
 
 /// A picture asked for: another size, and/or another camera than the world's own.

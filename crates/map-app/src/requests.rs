@@ -78,6 +78,8 @@ pub struct PictureRequest {
     pub hour: Option<f64>,
     /// The tide in hours after high water (`tide.rs`).
     pub tide: f64,
+    /// The share of the pixels each way the world is drawn at (`Draw::WorldScale`).
+    pub world_scale: f64,
 }
 
 impl PictureRequest {

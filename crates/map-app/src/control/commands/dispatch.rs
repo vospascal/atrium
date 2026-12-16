@@ -96,8 +96,8 @@ pub fn description(tool: Tool) -> &'static str {
             person standing at east, north with their eyes 1.9 m above the ground, looking along turn; tilt 90 is \
             then level and goes to 120 (30 degrees up); a walk starts at 85. The answer has the \
             scale the screen shows: the round number of metres its line stands for and the line's length in logical \
-            pixels; and `drawn`: of the trees standing on the map, how many a frame of this view draws in each form \
-            (full, middle, simple), with a trunk and a shadow, and the triangles of it, and from what size in metres a \
+            pixels; and `drawn`: of the trees standing on the map, how many a frame of this view draws seen near and \
+            far, with a trunk and a shadow, and the triangles of it, and from what size in metres a \
             shader's detail is drawn in full at the point looked at and under what size not at all (`world`'s `sizes` are \
             the steps). In a window this moves the person's own view.",
         Tool::Screenshot => "A picture of the map as a PNG file under the write root, with the camera, wind, time and \
@@ -272,6 +272,7 @@ pub fn schema(tool: Tool) -> Value {
                 "rate": {"type": "number", "minimum": 0, "maximum": 100},
                 "living_water": {"type": "boolean"},
                 "plants": {"type": "boolean", "description": "the grass and its flowers on the ground"},
+                "world_scale": {"type": "number", "minimum": crate::scene::WORLD_SCALE_LEAST, "maximum": 1.0, "description": "the share of the window's pixels each way the world is drawn at, then stretched over them, the palette and the panels sharp: 1 all of them; the window starts at 1.5 pixels a point on a retina screen (0.75)"},
                 "trees": {"type": "boolean", "description": "the trees and their shadows"},
                 "hour": {"description": "the hour of the day the light is the sun's of, from 0 up to 24, or \"drawn\" for the drawing's own light", "anyOf": [{"type": "number", "minimum": 0, "exclusiveMaximum": 24}, {"type": "string", "enum": ["drawn"]}]},
                 "tide": {"type": "number", "minimum": 0, "exclusiveMaximum": crate::tide::PERIOD_HOURS, "description": "the tide, in hours after high water: 0 is high water, where the drawing has the sea, and half a tide (6.21) low water, 1.4 m lower, with the bed it uncovers wet sand; the answer's tide_fall says how far below high water the sea is"},

@@ -42,6 +42,8 @@ pub(super) struct Arguments {
     day_playing: Option<bool>,
     /// Seconds of the day a real second: 60, 600 or 3600.
     day_speed: Option<f64>,
+    /// The share of the window's pixels each way the world is drawn at (`Draw::WorldScale`).
+    world_scale: Option<f64>,
 }
 
 /// The steps of `by_size.rs` to set, in pixels; what is left out stays.
@@ -143,6 +145,12 @@ pub(super) fn change_of(
     if let Some(why) = arguments.day_speed.and_then(crate::daytime::speed_refusal) {
         return Err(why);
     }
+    if let Some(why) = arguments
+        .world_scale
+        .and_then(crate::scene::world_scale_refusal)
+    {
+        return Err(why);
+    }
     Ok(StateChange {
         wind,
         time: arguments.time,
@@ -161,6 +169,7 @@ pub(super) fn change_of(
         advance: arguments.advance,
         day_playing: arguments.day_playing,
         day_speed: arguments.day_speed,
+        world_scale: arguments.world_scale,
     })
 }
 

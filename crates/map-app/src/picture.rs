@@ -43,6 +43,7 @@ pub fn run(
     state.screen.set_trees(request.trees);
     state.screen.set_hour(request.hour);
     state.screen.set_tide(request.tide);
+    state.screen.set_world_scale(request.world_scale);
     state.screen.set_wind(request.wind);
     if timings {
         eprintln!("fonts read in {:?}", rasterise::load_fonts());

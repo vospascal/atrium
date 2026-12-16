@@ -29,6 +29,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
                   [--quality low|medium|high] [--no-plants] [--no-trees] [--layer <name>] [--hour <0 to 24>] [--tide <hours>]
+                  [--world-scale <0.5 to 1>]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
   --blank      begin from one tile of a kind (default pasture) at row 0, column 0, laid out with
@@ -76,6 +77,8 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                the sun due south); without it the light is the drawing's own
   --tide       with --picture: the tide, in hours after high water (0, the drawing's sea, up to 12.42); at
                6.21 the sea is at low water, 1.4 m lower, and the bed it uncovers is wet sand
+  --world-scale with --picture: the share of the pixels each way the world is drawn at and then stretched
+               over the picture, the controls sharp (the window's R steps it); default 1, all of them
   --time       with --picture: the living water's time in seconds (default 0)
   --picture    draw one frame offscreen to a PNG instead of opening a window
   --size       the picture's size in pixels, the palette included (default 1440x900)
@@ -126,6 +129,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   V             the tide an hour later, from high water to low water and back; shift-V high water
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high
+  R             the share of the pixels the world is drawn at: 1.5 a point on a retina screen (as the window
+                starts), one a point, every pixel; the palette and the panels stay sharp
   I             the stats panel: frames, the processor's and the GPU's time, what is drawn and held;
                 shift-I measures what each part of the frame costs (the window stands a second or two)
   0             the whole map in view again, from the tilt and turn the camera has (the button over the + and -)
@@ -163,7 +168,7 @@ pub enum Command {
     Remote(crate::control::command::Remote),
     Picture {
         source: MapSource,
-        picture: PictureRequest,
+        picture: Box<PictureRequest>,
         timings: bool,
         threads: usize,
     },
@@ -210,6 +215,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut trees = true;
     let mut hour = None;
     let mut tide = 0.0;
+    let mut world_scale = 1.0;
     let mut threads = parallel::default_threads();
     let mut picture_option_seen = None;
     let mut control = ControlOptions::default();
@@ -441,6 +447,20 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 }
                 tide = asked;
             }
+            "--world-scale" => {
+                picture_option_seen = Some("--world-scale");
+                let text = value("--world-scale")?;
+                world_scale = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|scale| (crate::scene::WORLD_SCALE_LEAST..=1.0).contains(scale))
+                    .ok_or_else(|| {
+                        format!(
+                            "--world-scale is a share from {} up to 1, not `{text}`",
+                            crate::scene::WORLD_SCALE_LEAST
+                        )
+                    })?;
+            }
             "--quality" => {
                 picture_option_seen = Some("--quality");
                 let name = value("--quality")?;
@@ -560,7 +580,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     match output {
         Some(output) => Ok(Command::Picture {
             source,
-            picture: PictureRequest {
+            picture: Box::new(PictureRequest {
                 output,
                 width: size.0,
                 height: size.1,
@@ -587,7 +607,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 trees,
                 hour,
                 tide,
-            },
+                world_scale,
+            }),
             timings,
             threads,
         }),

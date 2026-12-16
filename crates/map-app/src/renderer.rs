@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::model::ModelledVertex;
+
 use bytemuck::{Pod, Zeroable};
 
 use crate::debug_view::DebugView;
@@ -20,7 +22,7 @@ use crate::scene::{Cast, Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
 use crate::shelter::{self, Shelter};
 use crate::terrain::{GroundMesh, WorldVertex};
-use crate::tree_forms::{self, Ball, Drawn};
+use crate::tree_forms::{self, Drawn};
 use crate::trees::{self, Stand, TreeInstance};
 use crate::trees_shader;
 use crate::water_field::WaterField;
@@ -184,6 +186,10 @@ enum Run {
     },
     /// The runs after this one are drawn over the finished frame.
     Over,
+    /// The world drawn at fewer pixels (`Draw::WorldScale`), stretched over the window before what is over it.
+    Stretch {
+        vertices: Range<u32>,
+    },
     /// A chunk's ground; `living` when the water is to be painted over it where the chunk has any.
     Mesh {
         surface: Surface,
@@ -196,10 +202,9 @@ enum Run {
     Overlay {
         vertices: Range<u32>,
     },
-    /// A kind of landmark, with its model's picture.
+    /// A kind of landmark, with its model's picture, from its own buffer (`Renderer::landmarks`).
     Modelled {
         kind: LandmarkKind,
-        vertices: Range<u32>,
     },
     Shadows {
         piece: Piece,
@@ -251,14 +256,15 @@ pub struct Renderer {
     solid_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     modelled_pipeline: wgpu::RenderPipeline,
+    /// Each kind of landmark's triangles as the draw list has them, and the buffer they are in with how many
+    /// vertices: written when the list's are other ones (a chunk came or went), not every frame.
+    landmarks: Vec<(LandmarkKind, Arc<[ModelledVertex]>, wgpu::Buffer, u32)>,
     /// The pictures of the landmarks' models, by kind (`landmarks`).
     landmark_pictures: Vec<GpuImage>,
-    /// Crowns, the line round them (their inside, made larger) and trunks (`trees.wgsl`), replaced as
-    /// a whole when the shader's text is.
+    /// Trees seen near, far crowns and trunks (`trees.wgsl`), replaced as a whole when the shader's
+    /// text is.
     tree_pipelines: TreePipelines,
     tree_pipeline_layout: wgpu::PipelineLayout,
-    /// The forms of the ball a crown is, in the order of `Ball::ALL`.
-    crown_shapes: [GpuShape; 3],
     trunk_shape: GpuShape,
     stands: HashMap<Piece, GpuStand>,
     /// The small plants (`plants.wgsl`): the pipelines of its own shader, replaced as a whole when
@@ -305,9 +311,19 @@ pub struct Renderer {
     samples: Option<Samples>,
     /// The passes over the finished frame, made when the first is asked for (`passes_gpu.rs`).
     passes: Option<PassGpu>,
+    /// The world drawn at fewer pixels than the window's (`Draw::WorldScale`), before it is stretched over it.
+    world_target: Option<WorldTarget>,
     /// The GPU's time for each pass of a frame, while profiling (`time_passes`).
     timer: Option<PassTimer>,
     target_format: wgpu::TextureFormat,
+}
+
+/// The finished world at `width` by `height`, bound as a picture to be stretched over the window.
+struct WorldTarget {
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+    width: u32,
+    height: u32,
 }
 
 struct Samples {
@@ -575,8 +591,8 @@ impl PlantPipelines {
 /// ball for its crown, the cylinder for its trunk), with the line round a crown its larger copy seen
 /// from inside.
 struct TreePipelines {
-    crown: wgpu::RenderPipeline,
-    outline: wgpu::RenderPipeline,
+    /// A crown not seen near: one quad turned to the camera, its ball worked out in its pixels.
+    far_crown: wgpu::RenderPipeline,
     trunk: wgpu::RenderPipeline,
     /// A tree seen near: its wood, the dark insides of its clumps and its rosettes of leaves.
     near: wgpu::RenderPipeline,
@@ -616,6 +632,11 @@ impl TreePipelines {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &instance_attributes,
         };
+        let far_instances = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<TreeInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &instance_attributes,
+        };
         let buffers = [Some(shape_points), Some(tree_instances)];
         let pipeline = |label: &str, vertex_entry: &str, fragment_entry: &str, cull: wgpu::Face| {
             build_pipeline(
@@ -638,18 +659,23 @@ impl TreePipelines {
             )
         };
         TreePipelines {
-            crown: pipeline(
-                "tree crowns",
-                "vertex_crown",
-                "crown_main",
-                wgpu::Face::Back,
-            ),
-            // the line round a crown is its larger copy seen from inside
-            outline: pipeline(
-                "tree outlines",
-                "vertex_outline",
-                "tree_flat_main",
-                wgpu::Face::Front,
+            far_crown: build_pipeline(
+                device,
+                shader,
+                target_format,
+                &Spec {
+                    label: "far tree crowns",
+                    layout,
+                    vertex_entry: "vertex_far_crown",
+                    buffers: &[Some(far_instances)],
+                    fragment_entry: "far_crown_main",
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::COLOR,
+                    depth: Depth::Solid,
+                    alpha_to_coverage: true,
+                    cull_mode: None,
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                },
             ),
             trunk: pipeline(
                 "tree trunks",
@@ -1063,7 +1089,6 @@ impl Renderer {
                 triangle_indices: shape.triangles.len() as u32,
             }
         };
-        let crown_shapes = Ball::ALL.map(|ball| shape(ball.name(), trees::ball(ball)));
         let trunk_shape = shape("trunk", trees::trunk());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("pictures"),
@@ -1170,10 +1195,10 @@ impl Renderer {
             solid_pipeline,
             overlay_pipeline,
             modelled_pipeline,
+            landmarks: Vec::new(),
             landmark_pictures,
             tree_pipelines,
             tree_pipeline_layout: world_flat_layout,
-            crown_shapes,
             trunk_shape,
             stands: HashMap::new(),
             plants_pipelines,
@@ -1204,6 +1229,7 @@ impl Renderer {
             frame_trees: None,
             world_buffer: None,
             samples: None,
+            world_target: None,
             target_format,
             gpu,
         }
@@ -1710,12 +1736,23 @@ impl Renderer {
         // four bytes of colour and four of depth a sample
         let frame = self.samples.as_ref().map_or(0, |samples| {
             u64::from(samples.width) * u64::from(samples.height) * u64::from(SAMPLES) * 8
+        }) + self.world_target.as_ref().map_or(0, |world| {
+            u64::from(world.width) * u64::from(world.height) * 4
         });
         vec![
             ("the chunks' pictures", pictures(&self.chunks)),
             ("their sharper pictures", pictures(&self.details)),
             ("the meshes", self.ground_bytes()),
             ("the trees", self.tree_bytes().0),
+            (
+                "the landmarks",
+                self.landmarks
+                    .iter()
+                    .map(|(.., count)| {
+                        u64::from(*count) * std::mem::size_of::<WorldGpuVertex>() as u64
+                    })
+                    .sum(),
+            ),
             (
                 "the landmarks' pictures",
                 self.landmark_pictures
@@ -1749,6 +1786,49 @@ impl Renderer {
         ]
     }
 
+    /// Keeps a buffer for each kind of landmark in `draws`: the one held while its triangles are the same, a
+    /// new one when they are others; a kind no longer drawn is dropped.
+    fn keep_landmarks(&mut self, draws: &[Draw]) {
+        let wanted: Vec<(LandmarkKind, &Arc<[ModelledVertex]>)> = draws
+            .iter()
+            .filter_map(|draw| match draw {
+                Draw::Modelled(kind, triangles) => Some((*kind, triangles)),
+                _ => None,
+            })
+            .collect();
+        let held = std::mem::take(&mut self.landmarks);
+        self.landmarks = wanted
+            .into_iter()
+            .map(|(kind, triangles)| {
+                match held.iter().find(|(held_kind, held, ..)| {
+                    *held_kind == kind && Arc::ptr_eq(held, triangles)
+                }) {
+                    Some((_, held, buffer, count)) => (kind, held.clone(), buffer.clone(), *count),
+                    None => {
+                        let vertices: Vec<WorldGpuVertex> = triangles
+                            .iter()
+                            .map(|vertex| WorldGpuVertex {
+                                position: vertex.position,
+                                uv: vertex.uv,
+                                colour: vertex.colour,
+                                kind: [0; 4],
+                            })
+                            .collect();
+                        let buffer = wgpu::util::DeviceExt::create_buffer_init(
+                            &self.gpu.device,
+                            &wgpu::util::BufferInitDescriptor {
+                                label: Some("landmarks"),
+                                contents: bytemuck::cast_slice(&vertices),
+                                usage: wgpu::BufferUsages::VERTEX,
+                            },
+                        );
+                        (kind, triangles.clone(), buffer, vertices.len() as u32)
+                    }
+                }
+            })
+            .collect();
+    }
+
     /// A texture of a picture and its smaller levels.
     fn upload_levels(&self, levels: &[Image], label: &str) -> wgpu::Texture {
         upload_levels(&self.gpu, levels, label)
@@ -1756,13 +1836,22 @@ impl Renderer {
 
     /// Draws the list into `target`, which is `width` by `height` pixels.
     pub fn draw(&mut self, target: &wgpu::TextureView, width: u32, height: u32, draws: &[Draw]) {
+        self.keep_landmarks(draws);
+        // the world is drawn at its own size (`Draw::WorldScale`), and stretched over the window after
+        let world_scale = draws.iter().find_map(|draw| match draw {
+            Draw::WorldScale(scale) => Some(*scale),
+            _ => None,
+        });
+        let (world_width, world_height) = world_scale.map_or((width, height), |scale| {
+            crate::screen::world_size(f64::from(width), f64::from(height), scale)
+        });
         let Listed {
             screen: screen_vertices,
             world: world_vertices,
             trees: frame_trees,
             runs,
             view,
-        } = self.vertices_and_runs(width, height, draws);
+        } = self.vertices_and_runs((world_width, world_height), (width, height), draws);
         if let Some(view) = view {
             self.gpu
                 .queue
@@ -1850,6 +1939,60 @@ impl Renderer {
             "frame trees",
             &frame_trees,
         );
+        match world_scale {
+            Some(_)
+                if self.world_target.as_ref().is_none_or(|held| {
+                    (held.width, held.height) != (world_width, world_height)
+                }) =>
+            {
+                let view = self
+                    .gpu
+                    .device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("the world at fewer pixels"),
+                        size: wgpu::Extent3d {
+                            width: world_width,
+                            height: world_height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: self.target_format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                        texture_binding_view_dimension: None,
+                    })
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                let bind_group = self
+                    .gpu
+                    .device
+                    .create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("the world at fewer pixels"),
+                        layout: &self.picture_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                            },
+                        ],
+                    });
+                self.world_target = Some(WorldTarget {
+                    view,
+                    bind_group,
+                    width: world_width,
+                    height: world_height,
+                });
+            }
+            Some(_) => {}
+            None => self.world_target = None,
+        }
+        let (width, height) = (world_width, world_height);
         if self
             .samples
             .as_ref()
@@ -1902,6 +2045,12 @@ impl Renderer {
             .samples
             .as_ref()
             .unwrap_or_else(|| unreachable!("made just above"));
+        // where the finished world goes: the window, or the world's own target to be stretched over it
+        let window = target;
+        let target = self
+            .world_target
+            .as_ref()
+            .map_or(window, |world| &world.view);
         let resolved = match (plan, &self.passes) {
             (Some(_), Some(passes)) => passes.scene_target(),
             _ => target,
@@ -1980,7 +2129,7 @@ impl Renderer {
             for run in &runs[part.clone()] {
                 match run {
                     // drawn when the frame is finished, and the frame's own runs end before it
-                    Run::Over => {}
+                    Run::Over | Run::Stretch { .. } => {}
                     Run::Picture { slot, vertices } => {
                         if let (Some(image), Some((buffer, _))) =
                             (&self.images[slot_index(*slot)], &self.screen_buffer)
@@ -2071,38 +2220,30 @@ impl Renderer {
                         if let Some((frame_trees, _)) = &self.frame_trees {
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_vertex_buffer(1, frame_trees.slice(..));
-                            // the trunk; then for each form of the ball the line round the crown
-                            // (its larger inside) and the crown, each for the trees that have it; a
-                            // tree in full (the first) is its parts seen near instead, its wood with them
+                            // the trunk, for the trees that have one; then every crown not seen near as
+                            // one quad turned to the camera, its ball worked out in its pixels; a tree in
+                            // full (the first) is its parts seen near instead, its wood with them
                             let held = |trees: Range<u32>| first + trees.start..first + trees.end;
-                            let near = drawn.of_form(Ball::Full);
-                            let forms = Ball::ALL
-                                .into_iter()
-                                .zip(&self.crown_shapes)
-                                .filter(|(ball, _)| *ball != Ball::Full);
-                            let parts = std::iter::once((
-                                &self.tree_pipelines.trunk,
-                                &self.trunk_shape,
-                                near.end.min(drawn.trunks)..drawn.trunks,
-                            ))
-                            .chain(forms.flat_map(|(ball, shape)| {
-                                let trees = drawn.of_form(ball);
-                                [
-                                    (&self.tree_pipelines.outline, shape, trees.clone()),
-                                    (&self.tree_pipelines.crown, shape, trees),
-                                ]
-                            }));
-                            for (pipeline, shape, trees) in parts {
-                                if trees.is_empty() {
-                                    continue;
-                                }
-                                pass.set_pipeline(pipeline);
-                                pass.set_vertex_buffer(0, shape.points.slice(..));
+                            let near = drawn.near();
+                            let trunks = near.end.min(drawn.trunks)..drawn.trunks;
+                            if !trunks.is_empty() {
+                                pass.set_pipeline(&self.tree_pipelines.trunk);
+                                pass.set_vertex_buffer(0, self.trunk_shape.points.slice(..));
                                 pass.set_index_buffer(
-                                    shape.triangles.slice(..),
+                                    self.trunk_shape.triangles.slice(..),
                                     wgpu::IndexFormat::Uint16,
                                 );
-                                pass.draw_indexed(0..shape.triangle_indices, 0, held(trees));
+                                pass.draw_indexed(
+                                    0..self.trunk_shape.triangle_indices,
+                                    0,
+                                    held(trunks),
+                                );
+                            }
+                            let far = drawn.far();
+                            if !far.is_empty() {
+                                pass.set_pipeline(&self.tree_pipelines.far_crown);
+                                pass.set_vertex_buffer(0, frame_trees.slice(..));
+                                pass.draw(0..6, held(far));
                             }
                             if !near.is_empty() {
                                 pass.set_pipeline(&self.tree_pipelines.near);
@@ -2167,8 +2308,10 @@ impl Renderer {
                             }
                         }
                     }
-                    Run::Modelled { kind, vertices } => {
-                        if let Some((buffer, _)) = &self.world_buffer {
+                    Run::Modelled { kind } => {
+                        if let Some((_, _, buffer, count)) =
+                            self.landmarks.iter().find(|(held, ..)| held == kind)
+                        {
                             pass.set_pipeline(&self.modelled_pipeline);
                             pass.set_bind_group(
                                 0,
@@ -2177,7 +2320,7 @@ impl Renderer {
                             );
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_vertex_buffer(0, buffer.slice(..));
-                            pass.draw(vertices.clone(), 0..1);
+                            pass.draw(0..*count, 0..1);
                         }
                     }
                     Run::Solid { vertices } | Run::Overlay { vertices } => {
@@ -2230,6 +2373,37 @@ impl Renderer {
                 self.timer.as_mut(),
             );
         }
+        if let (Some(world), Some((buffer, _))) = (&self.world_target, &self.screen_buffer) {
+            let stretched = runs.iter().find_map(|run| match run {
+                Run::Stretch { vertices } => Some(vertices.clone()),
+                _ => None,
+            });
+            if let Some(vertices) = stretched {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("the world stretched"),
+                    timestamp_writes: self
+                        .timer
+                        .as_mut()
+                        .and_then(|timer| timer.writes("the world stretched")),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: window,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            // every pixel is drawn over: nothing of the window's last frame is read
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..wgpu::RenderPassDescriptor::default()
+                });
+                pass.set_pipeline(&self.over_picture_pipeline);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.set_bind_group(0, &world.bind_group, &[]);
+                pass.draw(vertices, 0..1);
+            }
+        }
+        let target = window;
         if let Some(first) = runs.iter().position(|run| matches!(run, Run::Over)) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("over the frame"),
@@ -2280,7 +2454,10 @@ impl Renderer {
 
     /// The vertices the draws are made of (those in window pixels, and those in
     /// the world), the runs of them in order, and the camera's rows if the list has a camera.
-    fn vertices_and_runs(&self, width: u32, height: u32, draws: &[Draw]) -> Listed {
+    /// The vertices and runs of `draws`: what is in window pixels up to `Draw::Over` is in the world's
+    /// (`world`, `Draw::WorldScale`), and after it in the window's.
+    fn vertices_and_runs(&self, world: (u32, u32), window: (u32, u32), draws: &[Draw]) -> Listed {
+        let (mut width, mut height) = world;
         let mut screen = Vec::new();
         let mut world = Vec::new();
         let mut trees = Vec::new();
@@ -2357,7 +2534,28 @@ impl Renderer {
                     });
                 }
                 Draw::Passes(_) => {}
-                Draw::Over => runs.push(Run::Over),
+                Draw::Over => {
+                    runs.push(Run::Over);
+                    (width, height) = window;
+                }
+                Draw::WorldScale(_) => {
+                    let (window_width, window_height) = window;
+                    let whole = PixelRect {
+                        left: 0.0,
+                        top: 0.0,
+                        width: f64::from(window_width),
+                        height: f64::from(window_height),
+                    };
+                    screen.extend(quad(
+                        whole,
+                        [0.0, 0.0, 1.0, 1.0],
+                        window_width,
+                        window_height,
+                    ));
+                    runs.push(Run::Stretch {
+                        vertices: first..first + 6,
+                    });
+                }
                 Draw::Water {
                     seconds,
                     tide_fall,
@@ -2485,18 +2683,7 @@ impl Renderer {
                         vertices: first_world..world.len() as u32,
                     });
                 }
-                Draw::Modelled(kind, triangles) => {
-                    world.extend(triangles.iter().map(|vertex| WorldGpuVertex {
-                        position: vertex.position,
-                        uv: vertex.uv,
-                        colour: vertex.colour,
-                        kind: [0; 4],
-                    }));
-                    runs.push(Run::Modelled {
-                        kind: *kind,
-                        vertices: first_world..world.len() as u32,
-                    });
-                }
+                Draw::Modelled(kind, _) => runs.push(Run::Modelled { kind: *kind }),
             }
         }
         Listed {

@@ -251,6 +251,7 @@ const LOBE_SHRINK: f32 = 0.42;
 // how soft the join of two lobes is, in cells of height, and their radius as a share of a cell
 const LOBE_BLEND: f32 = 0.11;
 const LOBE_SMALLEST: f32 = 0.7;
+// at most a cell: `lobe_layer` looks at the cells round the point's and no further
 const LOBE_LARGEST: f32 = 1.0;
 const LOBE_CREASE_DARK: f32 = 0.96;
 // how much of the creases' own colour (`look_moss_crease_colour`) they take
@@ -270,12 +271,18 @@ fn lobe_layer(world: vec2<f32>, across: f32, turn: mat2x2<f32>, salt: u32) -> ve
     var weights = 1.0;
     var weighted_share = 0.0;
     var weighted_slope = vec2<f32>(0.0);
-    for (var east = -2; east <= 2; east++) {
-        for (var north = -2; north <= 2; north++) {
+    // a lobe's middle is in its own cell and its radius at most a cell (`LOBE_LARGEST`), so only the cells round the
+    // point's can reach it: the 5 by 5 this looked at were 16 cells that never did, two thirds of a bog's ground
+    for (var east = -1; east <= 1; east++) {
+        for (var north = -1; north <= 1; north++) {
             let cell = home + vec2<f32>(f32(east), f32(north));
             let corner = vec2<i32>(cell);
-            let middle = cell + vec2<f32>(moss_hash(corner, salt), moss_hash(corner, salt + 1u));
-            let radius = mix(LOBE_SMALLEST, LOBE_LARGEST, moss_hash(corner, salt + 2u));
+            let bits = bitcast<u32>(corner.x) * 1597334677u ^ bitcast<u32>(corner.y) * 3812015801u ^ salt * 2798796415u;
+            var value = (bits ^ (bits >> 16u)) * 2246822519u;
+            value = (value ^ (value >> 13u)) * 3266489917u;
+            value = value ^ (value >> 16u);
+            let middle = cell + vec2<f32>(f32(value & 1023u), f32((value >> 10u) & 1023u)) / 1024.0;
+            let radius = mix(LOBE_SMALLEST, LOBE_LARGEST, f32(value >> 22u) / 1024.0);
             let out = (at - middle) / radius;
             let inside = 1.0 - dot(out, out);
             if (inside > 0.0) {

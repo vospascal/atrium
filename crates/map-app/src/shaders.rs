@@ -193,9 +193,8 @@ mod tests {
                 ],
                 ShaderId::Plants => &["vertex_tuft", "tuft_main"],
                 ShaderId::Trees => &[
-                    "vertex_crown",
-                    "crown_main",
-                    "vertex_outline",
+                    "vertex_far_crown",
+                    "far_crown_main",
                     "vertex_trunk",
                     "tree_flat_main",
                     "vertex_parts",

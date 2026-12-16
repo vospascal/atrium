@@ -191,18 +191,43 @@ impl PassTimer {
     }
 }
 
-/// Each pass's time from its two timestamps, `period` nanoseconds a tick, and the frame's from the
-/// earliest start to the latest end of the passes that were timed (a pair of zeros was not).
+/// Each pass's time from its two timestamps, `period` nanoseconds a tick, as what it adds to the frame: from
+/// its start, or the end of the passes that ended before it if later, to its end. This GPU overlaps passes, and
+/// a pass timed from start to end held the wait for the one before it: every pass after the trees read nearly
+/// the whole frame (Pascal: "occlusion is high now", 8.5 ms of a frame of 15 where turning it off saved 1.3).
+/// The frame's is from the earliest start to the latest end of the passes that were timed (a pair of zeros was
+/// not), and the passes' own add up to it.
 fn frame_times(labels: &[&'static str], ticks: &[u64], period: f64) -> FrameTimes {
     let nanoseconds = |ticks: u64| Duration::from_nanos((ticks as f64 * period) as u64);
-    let pairs = labels.iter().zip(ticks.chunks_exact(2));
+    let timed = |pair: &[u64]| pair[0] != 0 && pair[1] > pair[0];
+    let pairs: Vec<(&'static str, &[u64])> =
+        labels.iter().copied().zip(ticks.chunks_exact(2)).collect();
+    // the timed passes by when they end, each from where the ones before it ended
+    let mut by_end: Vec<usize> = (0..pairs.len()).filter(|&at| timed(pairs[at].1)).collect();
+    by_end.sort_by_key(|&at| pairs[at].1[1]);
+    let mut added = vec![Duration::ZERO; pairs.len()];
+    let mut ended: Option<u64> = None;
+    for at in by_end {
+        let [start, end] = [pairs[at].1[0], pairs[at].1[1]];
+        let from = ended.map_or(start, |ended| ended.max(start));
+        added[at] = nanoseconds(end - from);
+        ended = Some(end);
+    }
     let passes = pairs
-        .clone()
-        .map(|(label, pair)| (*label, nanoseconds(pair[1].saturating_sub(pair[0]))))
+        .iter()
+        .zip(added)
+        .map(|((label, _), added)| (*label, added))
         .collect();
-    let timed = pairs.filter(|(_, pair)| pair[0] != 0 && pair[1] > pair[0]);
-    let first = timed.clone().map(|(_, pair)| pair[0]).min();
-    let last = timed.map(|(_, pair)| pair[1]).max();
+    let first = pairs
+        .iter()
+        .filter(|(_, pair)| timed(pair))
+        .map(|(_, pair)| pair[0])
+        .min();
+    let last = pairs
+        .iter()
+        .filter(|(_, pair)| timed(pair))
+        .map(|(_, pair)| pair[1])
+        .max();
     let frame = match (first, last) {
         (Some(first), Some(last)) => nanoseconds(last - first),
         _ => Duration::ZERO,
@@ -215,18 +240,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_frame_lasts_from_the_first_timed_start_to_the_last_end_and_overlaps_count_once() {
-        // two passes that overlap and one the GPU did not time
-        let times = frame_times(&["a", "b", "c"], &[100, 400, 300, 700, 0, 0], 2.0);
+    fn a_frame_lasts_from_the_first_timed_start_to_the_last_end_and_each_pass_is_what_it_adds() {
+        // two passes that overlap, a third that waits inside the second, and one the GPU did not time
+        let times = frame_times(
+            &["a", "b", "c", "d"],
+            &[100, 400, 300, 700, 350, 750, 0, 0],
+            2.0,
+        );
         assert_eq!(
             times.passes,
             vec![
                 ("a", Duration::from_nanos(600)),
-                ("b", Duration::from_nanos(800)),
-                ("c", Duration::ZERO)
+                ("b", Duration::from_nanos(600)),
+                ("c", Duration::from_nanos(100)),
+                ("d", Duration::ZERO)
             ]
         );
-        assert_eq!(times.frame, Duration::from_nanos(1200));
+        assert_eq!(times.frame, Duration::from_nanos(1300));
+        let added: Duration = times.passes.iter().map(|(_, time)| *time).sum();
+        assert_eq!(added, times.frame, "the passes add up to the frame");
         assert_eq!(frame_times(&["a"], &[0, 0], 1.0).frame, Duration::ZERO);
     }
 }

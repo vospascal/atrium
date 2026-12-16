@@ -31,7 +31,7 @@ use crate::shelter::Sheltered;
 use crate::shown_page::ShownPage;
 use crate::sight::Sight;
 use crate::sun::Light;
-use crate::terrain::Terrain;
+use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::Counted;
 use crate::trees::Stand;
 use crate::walk;
@@ -133,6 +133,13 @@ pub struct Screen {
     walked_at: Option<Duration>,
     /// The heights of the chunks that are shown.
     terrain: Terrain,
+    /// The landmarks on `terrain`, placed when a frame first asks after a chunk came or went: placing them
+    /// is a model of a quarter of a million vertices, 1.5 ms, and was done every frame.
+    landmarks: std::sync::OnceLock<crate::landmarks::Placed>,
+    /// The walls along the rim and, walking, the land and sea past it, with what each was made from: made again
+    /// only when that changes or a chunk comes or goes, where they were made for every frame.
+    walls: Kept<Vec<Side>>,
+    surroundings: Kept<(Vec<Side>, [f32; 3], [f32; 3])>,
     opening: Opening,
     shown: ShownPage,
     detail: Detail,
@@ -181,12 +188,54 @@ pub struct Screen {
     frame_look: Arc<Look>,
     /// From what size on the screen a thing, a line of it and its full form are drawn (`by_size.rs`).
     steps: Steps,
+    /// The share of the window's pixels each way the world is drawn at (`Draw::WorldScale`).
+    world_scale: f64,
     /// Whether the palette's strip is at the left of the window and the scale in its bottom right
     /// corner (the bench has neither).
     controls_shown: bool,
 }
 
+/// Triangles made from `K` and from the chunks, kept until either changes: what a frame draws that only an edit
+/// or a chunk changes, made for every frame before 2026-12-16.
+#[derive(Debug, Default)]
+struct Kept<K> {
+    made: std::sync::Mutex<Option<(K, Arc<[WorldVertex]>)>>,
+}
+
+impl<K: PartialEq> Kept<K> {
+    /// What `make` makes from `from`: the kept triangles if they were made from the same.
+    fn of(&self, from: K, make: impl FnOnce() -> Vec<WorldVertex>) -> Arc<[WorldVertex]> {
+        let mut made = self
+            .made
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match &*made {
+            Some((kept_from, triangles)) if *kept_from == from => triangles.clone(),
+            _ => {
+                let triangles: Arc<[WorldVertex]> = Arc::from(make());
+                *made = Some((from, triangles.clone()));
+                triangles
+            }
+        }
+    }
+
+    /// Made again at the next frame: a chunk came or went.
+    fn forget(&mut self) {
+        *self
+            .made
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
 impl Screen {
+    /// A chunk came or went: the landmarks, the walls and the surroundings on the chunks are made again.
+    fn forget_what_stands_on_the_chunks(&mut self) {
+        self.landmarks = std::sync::OnceLock::new();
+        self.walls.forget();
+        self.surroundings.forget();
+    }
+
     pub fn new(window_width: f64, window_height: f64, scale_factor: f64) -> Screen {
         Screen {
             window_width,
@@ -200,6 +249,9 @@ impl Screen {
             walk_held: walk::Held::default(),
             walked_at: None,
             terrain: Terrain::new(),
+            landmarks: std::sync::OnceLock::new(),
+            walls: Kept::default(),
+            surroundings: Kept::default(),
             opening: Opening::default(),
             shown: ShownPage::default(),
             detail: Detail::default(),
@@ -225,6 +277,7 @@ impl Screen {
             passes: Passes::START,
             frame_look: look::FRAME.defaults(),
             steps: Steps::default(),
+            world_scale: 1.0,
             controls_shown: true,
         }
     }
@@ -296,6 +349,16 @@ impl Screen {
 
     pub fn steps(&self) -> Steps {
         self.steps
+    }
+
+    /// The share of the window's pixels each way the world is drawn at (`Draw::WorldScale`), from
+    /// `WORLD_SCALE_LEAST` up to 1.
+    pub fn set_world_scale(&mut self, world_scale: f64) {
+        self.world_scale = world_scale.clamp(crate::scene::WORLD_SCALE_LEAST, 1.0);
+    }
+
+    pub fn world_scale(&self) -> f64 {
+        self.world_scale
     }
 
     /// What a frame of this view draws of the trees, counted.
@@ -789,6 +852,7 @@ impl Screen {
         let dropped = self.shown.page_arrived(revision, extent, pieces)?;
         for piece in &dropped {
             self.terrain.remove(*piece);
+            self.forget_what_stands_on_the_chunks();
             self.waters.remove(piece);
             self.sheltered.remove(*piece);
         }
@@ -826,6 +890,7 @@ impl Screen {
         let counts = self.shown.chunk_arrived(piece);
         if counts {
             self.terrain.insert(piece, land);
+            self.forget_what_stands_on_the_chunks();
             self.sheltered.insert(piece, land);
             match &land.water {
                 Some(field) => {
@@ -1308,13 +1373,18 @@ impl Screen {
         single_piece: Option<MetreRect>,
     ) -> Vec<Draw> {
         let sight = self.visible();
-        let walking = self.camera.as_ref().is_some_and(Camera::is_walking);
+        // the world is drawn, and judged by its size, at the pixels it is drawn in (`Draw::WorldScale`)
+        let camera = self.camera.map(|camera| camera.scaled(self.world_scale));
+        let walking = camera.as_ref().is_some_and(Camera::is_walking);
         // the places a tile could be painted are white hexagons past the rim: from eye height they are
         // wedges of white where the land goes on, and walking nobody paints
         let spots = if walking { &[] } else { spots };
+        let walls = self
+            .walls
+            .of(rim.to_vec(), || crate::walls::triangles(rim, &self.terrain));
         scene::draw_list(&scene::Frame {
             window_height: self.window_height,
-            camera: self.camera.as_ref(),
+            camera: camera.as_ref(),
             chunks: &self
                 .shown
                 .chunks()
@@ -1325,8 +1395,11 @@ impl Screen {
                 })
                 .collect::<Vec<_>>(),
             terrain: &self.terrain,
+            landmarks: self
+                .landmarks
+                .get_or_init(|| crate::landmarks::placed_on(&self.terrain)),
             sight: sight.as_ref(),
-            rim,
+            walls: &walls,
             single_piece,
             flat_hexes,
             spots,
@@ -1337,20 +1410,24 @@ impl Screen {
             day_panel: self.day_panel_drawing(),
             stats: self.stats_drawing(),
             steps: self.steps,
+            world_scale: self.world_scale,
             plants: self.plants,
             trees: self.trees,
             pin: self.pin(),
             path_preview: self.path_ribbon(),
-            sky: self.camera.as_ref().map_or_else(Vec::new, |camera| {
-                crate::sky::triangles(camera, self.map_area(), self.sky_colours())
+            sky: camera.as_ref().map_or_else(Vec::new, |camera| {
+                crate::sky::triangles(camera, camera.area(), self.sky_colours())
             }),
             surroundings: if walking {
-                crate::surroundings::triangles(
-                    rim,
-                    &self.terrain,
+                let (land, sea) = (
                     self.frame_look.colour("surroundings_land"),
                     self.frame_look.colour("surroundings_sea"),
-                )
+                );
+                self.surroundings
+                    .of((rim.to_vec(), land, sea), || {
+                        crate::surroundings::triangles(rim, &self.terrain, land, sea)
+                    })
+                    .to_vec()
             } else {
                 Vec::new()
             },
@@ -1364,19 +1441,28 @@ impl Screen {
                 look: self.look.clone(),
                 shelter: self.sheltered.under(self.wind.towards()),
             }),
-            passes: self.camera.as_ref().and_then(|camera| {
+            passes: camera.as_ref().and_then(|camera| {
                 passes::plan(
                     self.passes,
                     self.debug,
                     &self.frame_look,
                     &camera.pass_view(),
-                    (self.window_width as u32, self.window_height as u32),
+                    world_size(self.window_width, self.window_height, self.world_scale),
                     self.hour.map(Light::at).as_ref(),
                     Some(self.sky_colours().horizon),
                 )
             }),
         })
     }
+}
+
+/// The pixels the world is drawn in, in a window of `width` by `height` physical pixels drawing it at
+/// `world_scale` of them each way: what `Renderer::draw` makes its frame's targets.
+pub fn world_size(width: f64, height: f64, world_scale: f64) -> (u32, u32) {
+    (
+        ((width * world_scale).round() as u32).max(1),
+        ((height * world_scale).round() as u32).max(1),
+    )
 }
 
 #[cfg(test)]
@@ -1755,11 +1841,15 @@ pub(crate) mod tests {
                 ..
             })
         ));
-        assert_eq!(before.len(), 2);
+        assert_eq!(
+            before.len(),
+            3,
+            "what is over the frame, the palette's strip and its picture"
+        );
         arrive(&mut screen, 0);
         assert_eq!(
             screen.draws(&[], &[], &[], None).len(),
-            5,
+            6,
             "a frame has the camera, the passes, the clock of the living water and no chunk drawn yet"
         );
         let key = Piece::new(0, -1);

@@ -109,7 +109,8 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
 - A wheel (`LineDelta`) zooms. A trackpad's two-finger scroll (`PixelDelta`) moves along the ground; with
   Option it turns and tilts; a rotate gesture turns; a pinch zooms. `T` goes between the top view and 50
   degrees looking at the same point. `L` goes between things drawn by their size on the screen and everything in
-  full ("Drawn by size on the screen"), and `Q` steps the quality, low, medium, high ("Quality"). The **Layers** button in the bottom left corner of the map opens a panel of
+  full ("Drawn by size on the screen"), and `Q` steps the quality, low, medium, high ("Quality"). `R` steps the share of the pixels the world is drawn
+  at ("The world at fewer pixels"). The **Layers** button in the bottom left corner of the map opens a panel of
   what the map shows, as a map app's layers are (Pascal, 2026-12-13): the look (everything), the drawing (the generator's
   blueprint, without the living water, the grass, the trees or the occlusion) and each debug view. A layer is
   the switches the keys and the `world` tool have, not a mode of its own: choosing one sets them (`Layer::change`), and
@@ -380,8 +381,10 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 
 The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app stands them on the ground.
 
-- **A tree is an instance of two shared shapes, and every proportion is the generator's.** One unit ball
-  (20 segments by 12 rings, 440 triangles) is every crown, scaled in the vertex shader to `radius` along
+- **A tree is an instance of two shared shapes, and every proportion is the generator's.** (Since 2026-12-16 a
+  crown not seen near is a quad turned to the camera with the same ellipsoid worked out in its pixels, and a near
+  one its clumps of leaves; the ball below is gone.) One unit ball
+  (20 segments by 12 rings, 440 triangles) was every crown, scaled in the vertex shader to `radius` along
   the ground and `crown_half_height` up and down, its middle `crown_middle` over the foot; one 6-sided
   cylinder is every trunk, `trunk_radius` wide and `trunk_height` high. The app has no proportion of its
   own: `TreeInstance::of` copies the methods of `StandingTree`, and a test holds the top of a crown to
@@ -1448,8 +1451,29 @@ counts the area and the side edges). A chunk takes the coarsest whose cells are 
 where it is nearest; with everything in full (`L`) the full mesh. Measured at 2880x1800 from above: the ground
 13.2 ms to 6.0, its water 7.4 to 3.8, the frame about 21 to 14; in the window 52 fps to 81.
 
+**A far crown is one quad turned to the camera** (`vertex_far_crown`, `far_crown_main` in `trees.wgsl`): its
+fragment shader works out the crown's ellipsoid, its normal for the three tones, the line round it and the depth
+of its front, so crowns that overlap in a wood still meet as balls do. A crown of a few pixels was two balls of
+80 or 168 triangles (the crown and its line); now 2. From above on the 70 by 70 map the trees went from 1.9 to 1.4
+ms; the pictures are the same but for the edge pixels of crowns.
+
+**What only a chunk or an edit changes is made once, not every frame.** The landmarks (a quarter of a million
+vertices, the offshore lighthouse 170,000 of them) were placed on the ground and written to the GPU for every
+frame, 1.5 ms of the processor and about 10 MB written; now `Screen` places them when a chunk comes or goes
+(`landmarks::placed_on`) and the renderer keeps a buffer for each kind while its triangles are the same
+(`Renderer::keep_landmarks`). The walls of the rim and, walking, the land and sea past it are kept the same way
+(`screen::Kept`, made again when the rim, the colours or a chunk change). From above the landmarks went from 1.6
+ms to nothing measurable.
+
+**The processor's list asks each block of grass two cheap questions** (2026-12-16): whether it is in sight by
+separating axes (`Sight::sees`, no polygon clipped or held), and how near it is by its nearest corner
+(`Camera::nearest_corner_depth`, depth being linear over the paper), where each of some seventeen thousand blocks
+was clipped to the sight twice a frame. A tree in sight is judged with the camera's sines, cosines and tangent
+worked out once a frame (`Camera::eye`, `Eye`). On the 70 by 70 map the draw list went from 2,319 samples of the
+profile to 612, and the window from 81 fps from above to 120, the display's.
+
 **Each tree is judged where it stands** (`tree_forms::by_screen`, `scene::standing_in_sight`): out of the view it is
-left out (`Camera::depth_of_ball`), and its form is picked by its own crown's size on the screen. Judged by its
+left out (`Eye::depth_of_ball`), and its form is picked by its own crown's size on the screen. Judged by its
 chunk's nearest point, every tree of a chunk one walks in was drawn in full, the far ones too: in a walk 1,956 near
 trees became 1,073 and the triangles 2.09 M 1.30 M. The trees drawn are taken from the chunk's into one buffer a
 frame in the order they are drawn (`Renderer::frame_trees`); the chunk's own instances are kept on the CPU.
@@ -1461,6 +1485,26 @@ already cheap (0.6 ms). Pascal: "tufts/grass all that should probably have a way
 
 ### Decisions that look wrong and are right
 
+- **A block of grass across the screen's side asks for tufts by its nearest corner, which may be out of sight.**
+  That is nearer than what is seen of it, so a few more tufts are asked than drawn (the shader keeps each by its
+  own depth); never fewer. A test holds the corner to the clipped depth for every block wholly in sight.
+- **A bog was slow for its ground's shader, not its plants** (Pascal: "analyse why bog is slow"; a field of bog
+  against the same field of pasture, tilted at 120 m across: the ground 9.0 ms against 1.7). The moss's two layers
+  of lobes looked at 5 by 5 cells each, where a lobe's middle is in its own cell and its radius at most one
+  (`LOBE_LARGEST`), so 16 of the 25 never reached the point: 3 by 3 draws the same picture to the bit and the
+  ground was 5.6 ms (a wood's floor, the same moss, likewise). The lobes are still most of what is left (3.3 ms
+  without them): a cell's middle and size now come from one hash, cut in three, where three hashes were (5.5 to
+  5.1 ms). The lobes lie elsewhere for it, the same moss (Pascal: "all of it").
+- **Fewer leaves do not make a wood across a field cheaper; what is hidden does.** Pascal's walk with a wood of
+  4,780 trees seen near across the field: 3 rosettes a clump in place of 8 took the trees from about 4.5 to 3.9 ms,
+  and every tree drawn far took them to 1.3. Far from 60 pixels in place of 21 gave 1.9 ms with the wood that is
+  seen unchanged: the cost is the trees behind its front row, which the eye never sees. A far crown is smooth, so
+  the young trees in front showed as green balls; raising the step needs a far crown with lumps in its outline
+  first, or a test of what is hidden.
+- **The water's fetch is not precomputed, though it reads 16 texels a pixel**: left out, the water cost the same
+  (measured from above and on a view of the sea). The carried foam's trace back along the current is the water's
+  dearest part (1.5 ms from above, 2.3 on the sea), and making it cheaper changes the plume's look: a round of
+  its own.
 - **The far grass's cost was tufts a pixel wide, not their form.** They were already one triangle each; a million
   triangles of a pixel are each shaded as a block of four. Wider and fewer, the field's grain is the same at 3
   pixels; at 4 the grass at 50 m got coarser, so 3. In the small low-quality bench picture the meadow reads a
@@ -1477,6 +1521,76 @@ already cheap (0.6 ms). Pascal: "tufts/grass all that should probably have a way
   too) put the crown too near and drew trees in full that were not.
 - **Small trees at a wood's edge are now the plain ball when they are small** (15 to 20 pixels): that is the rule,
   which the chunk's nearest point had hidden; Pascal approved the pictures ("approve them").
+
+## The world at fewer pixels (2026-12-16)
+
+A retina screen has two pixels a point each way, four a point in all: Pascal's walk fullscreen at 3456 by 1960 was
+55 fps ("54 fps way to slow"). The world is drawn at a share of the window's pixels each way (`world_scale`,
+`Draw::WorldScale`) into a texture of its own and stretched over the window; the palette and the panels are drawn
+after it, at every pixel. The window starts at 1.5 pixels a point on a screen of two (0.75), every pixel on a
+screen of one (`keys::starting_world_scale`); `R` steps 1, 0.75, 0.5; `world {"world_scale": …}`; `--world-scale`
+with `--picture`, which `P`'s command carries. The bench draws at 1, so no approved picture changed.
+
+The world is drawn **and judged** at its own pixels: the screen gives the frame a camera of the fewer pixels
+(`Camera::scaled`), so the size steps, the grass's least tuft and the passes all count the pixels the world has.
+Judged at the window's pixels it drew as many tufts and leafy trees into fewer pixels: at 0.75 the walk went from
+19.1 to only 16.2 ms. Judged at its own, the same walk (release, 3456x1960, the CLI's median of 15):
+
+| world scale | frame | ground | plants | trees | passes |
+|---|---|---|---|---|---|
+| 1 | 19.3 ms | 5.3 | 4.3 | 4.8 | 1.8 |
+| 0.75 | 13.6 ms | 3.2 | 2.4 | 2.9 | 0.2 |
+| 0.5 | 9.6 ms | 1.5 | 1.9 | 1.6 | 0.2 |
+
+At 0.75 a 1:1 crop of the wood and the near grass is hard to tell from every pixel's.
+
+### Decisions that look wrong and are right
+
+- **The palette is drawn over the finished frame now, not in it**: it was the last of the frame's runs, and drawn
+  into the world's fewer pixels it would have been stretched blurred. Every frame has `Draw::Over` before the
+  palette's strip.
+- **The pointer is not scaled**: the screen keeps its camera at the window's pixels for what is under the pointer
+  and gives the scaled one only to what is drawn.
+
+## What is not seen is not drawn (2026-12-16)
+
+Pascal: "do we draw the wood stems and the shadow of the trees on the ground if we cant see it", "i would still
+love to not render them", "same as the floor ... why render that if we dont see it". Two things, both measured
+on the 70x70 map at 3456x1960, world scale 0.75 (the CLI's median of 15):
+
+- **The trees come before the ground** (`draw_list`): solid, they leave in the depth what they hide, and the GPU
+  never shades the ground behind them. Over a wood (127 m, tilt 70) the ground went from 3.5 to 1.3 ms: the
+  wood's floor of moss under the crowns was being painted and then covered. The shadows stay after the ground.
+- **A tree that nearer crowns hide is left out** (`hidden.rs`, on the CPU, pure): a grid of 512 cells across the
+  view, each holding how deep what covers all of it reaches. The trees are judged nearest first; a tree whose
+  box is covered is left out, one whose crown's box is covered is drawn as its trunk alone (it may show under
+  the front row's crowns, between their trunks), and one drawn covers the cells wholly inside its outline at
+  `SOLID_CROWN` (85%) of it, as deep as its far side. By a sun a hidden tree still casts its shadow.
+
+| view | near trees | trees | frame |
+|---|---|---|---|
+| over the wood, before | 4,815 | 6.6 ms | 14.8 ms |
+| over the wood, hidden left out | 2,640 | 4.3 ms | 12.6 ms |
+| walk, before | 3,384 | 3.6 ms | 14.4 ms |
+| walk, hidden left out | 2,415 | 2.5 ms | 13.3 ms |
+
+The picture of the walk was the same to the pixel, and over the wood 12 pixels of 6.8 million differed: what is
+left out was behind what is drawn. The stats panel counts the hidden trees.
+
+### Decisions that look wrong and are right
+
+- **The rule is on the CPU, not the GPU's hi-Z**: the frame already lists every tree it draws, nearest first by
+  depth, with its size; a grid of 512 cells costs well under a millisecond and keeps the decision testable without
+  a device.
+- **A crown's box hidden is not the tree hidden**: testing the whole tree hid none from a walk, since under the
+  front row's crowns the floor and the trunks really show (each tree's box was half covered). The trunk is a
+  dozen triangles where the tree seen near is hundreds.
+- **A crown covers its outline, not a cube in its middle**: a cube of half its radius left gaps between the front
+  crowns that no tree behind was ever wholly behind (none hidden from the walk, 660 over the wood); the outline at
+  85% hid 970 and 2,175.
+- **The pass times in the stats panel are what each adds to the frame** (`pass_timer::frame_times`): timed from
+  start to end, each pass after the trees held the wait for them and read nearly the whole frame (Pascal:
+  "occlusion is high now", 8.5 ms where turning the occlusion off saved 1.3).
 
 ## The stats panel: what a frame costs, in the window (2026-12-16)
 
@@ -1571,7 +1685,7 @@ in the corner reads at the point looked at); their product is its size on the sc
 |---|---|---|---|
 | `thing` | 1 | a thing is drawn from this many pixels across | the crown's width: crown, the line round it and the shadow |
 | `line` | 0.25 | a thin part that stands apart, from this many pixels wide | the trunk |
-| `curve` | 0.25 | a simpler form while its outline is no further than this from the full one's | the ball: 20 sides (440 triangles), 12 (168) up to 21 pixels across, 8 (80) up to 9 |
+| `curve` | 0.25 | a simpler form while its outline is no further than this from the full one's | a crown is seen near from 21 pixels across (where a ball of 12 sides would show its corners); smaller it is a quad of 2 triangles |
 | `plant` | 24 | a small plant is one triangle under this many pixels tall (a quality's step, below) | |
 | `leaves` | 128 | a tree seen near has fewer, larger leaves under this many pixels across its crown (a quality's step) | the near form's rosettes, 8 a clump instead of 30 |
 | `detail_from` | 1.25 | a shader's detail under this many pixels across is not drawn: its average is | (the water: below) |
@@ -1584,9 +1698,9 @@ in the corner reads at the point looked at); their product is its size on the sc
 - **The scale is the chunk's, where it is nearest**, less the height of the tallest thing: no tree of the chunk
   is larger on the screen than that, so the count never leaves out one that is large enough. A chunk whose
   scale is not known is drawn in full.
-- **A simpler ball is a little larger than the sphere**, by what makes its outline the circle's area
-  (`same_area_scale`: 5.4 % at 8 sides), and has a ring at its widest. Inscribed, eight sides cover a tenth
-  less, and a wood of them is thinner; this cost a look at the numbers to see, not a look at the picture.
+- **A far crown is worked out in its pixels, not made of triangles** (2026-12-16): until then it was a ball of 12
+  or 8 sides, a little larger than the sphere so its outline had the circle's area (inscribed, a wood of them was
+  a tenth thinner, which cost a look at the numbers to see). The quad's ellipsoid has the true outline.
 - **The line round a crown is drawn with every crown, however thin** (`tree_forms::Drawn`). It looks like the first
   thing to drop, and it is not: a quarter of a metre round a crown of three is a sixth of what the crown
   covers at every distance, so a wood without it is a lighter wood. Dropped under a quarter of a pixel, the
@@ -2226,8 +2340,7 @@ an hour is the same bytes.
   shadow falls on the ground, a dike, the water's bed, a wall and another tree's crown, over the sides of
   chunks, with no heights to look up and nothing made again when the hour changes.
 - **A crown is not in its own shadow**, nor a trunk: the tree shader gives them their own tones. A point
-  within 1.15 of a crown's size (the simpler forms of the ball are as large in area as the sphere, so their
-  corners stand out of it) or 1.5 of a trunk's radius is left to the tree.
+  within 1.15 of a crown's size (from when the simpler forms of the ball stood out of it at their corners) or 1.5 of a trunk's radius is left to the tree.
 - **The grass takes the shadow of the ground under it**: the plants are not in the depth a pass reads, so a
   tuft gets what the ground behind it on the screen gets. For grass under half a metre the difference is
   less than the shadow's soft edge.

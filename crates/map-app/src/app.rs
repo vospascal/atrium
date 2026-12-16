@@ -210,6 +210,8 @@ impl ApplicationHandler<Event> for App {
                     f64::from(size.height),
                     window.window.scale_factor(),
                 );
+                self.screen
+                    .set_world_scale(keys::starting_world_scale(window.window.scale_factor()));
                 self.window = Some(window);
                 self.after_change();
             }
@@ -408,6 +410,12 @@ impl ApplicationHandler<Event> for App {
                         };
                         if let Err(why) = result {
                             self.session.say(why);
+                        }
+                    }
+                    // `R`: the next share of the pixels the world is drawn at (`keys::WORLD_SCALES`)
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("r") {
+                        if let Ok(scale) = keys::step_world_scale(self) {
+                            println!("the world at {scale} of the pixels each way");
                         }
                     }
                     // `Q`: the next quality, low after high

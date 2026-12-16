@@ -50,9 +50,41 @@ impl Sight {
         }
     }
 
-    /// Whether any of the square is in sight (touching along an edge is not).
+    /// Whether any of the square is in sight (touching along an edge is not). Two convex polygons overlap unless
+    /// a line along an edge of one of them has the other wholly on its far side (separating axes): with nothing
+    /// clipped or held, as a frame asks it of every block of grass in sight, about seventeen thousand.
     pub fn sees(&self, square: MetreRect) -> bool {
-        !self.clipped(square).is_empty()
+        if area(&self.polygon) <= 1e-9 {
+            return false;
+        }
+        let corners = [
+            (square.west, square.north),
+            (square.east, square.north),
+            (square.east, square.south),
+            (square.west, square.south),
+        ];
+        let spread = |points: &mut dyn Iterator<Item = Point>, axis: Point| {
+            points.fold(
+                (f64::INFINITY, f64::NEG_INFINITY),
+                |(least, most), point| {
+                    let along = point.0 * axis.0 + point.1 * axis.1;
+                    (least.min(along), most.max(along))
+                },
+            )
+        };
+        let apart = |axis: Point| {
+            let (square_least, square_most) = spread(&mut corners.iter().copied(), axis);
+            let (sight_least, sight_most) = spread(&mut self.polygon.iter().copied(), axis);
+            let scale = axis.0.hypot(axis.1).max(1e-300);
+            // overlapping by less than the area test's sliver is touching
+            (square_most.min(sight_most) - square_least.max(sight_least)) / scale <= 1e-9
+        };
+        let edges = self.polygon.iter().zip(self.polygon.iter().cycle().skip(1));
+        !(apart((1.0, 0.0))
+            || apart((0.0, 1.0))
+            || edges
+                .filter(|(from, to)| (to.0 - from.0).hypot(to.1 - from.1) > SHORTEST_EDGE_METRES)
+                .any(|(from, to)| apart((to.1 - from.1, from.0 - to.0))))
     }
 }
 
@@ -209,6 +241,33 @@ mod tests {
         let other = Sight::new(reversed, (50.0, 50.0)).clipped(square);
         assert!((area(&one) - 2500.0).abs() < 1e-9);
         assert!((area(&other) - 2500.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_square_is_seen_exactly_when_some_of_it_is_clipped_into_sight() {
+        // a slanted sight and squares of every size laid over and round it, on and off its corners
+        let sight = Sight::new(
+            vec![(3.0, 1.0), (11.0, 4.0), (9.5, 12.0), (1.5, 8.0)],
+            (6.0, 6.0),
+        );
+        let mut seen = 0;
+        for west in -4..16 {
+            for north in -4..16 {
+                for side in [0.5, 1.0, 3.0, 7.0] {
+                    let (west, north) = (f64::from(west) * 0.75, f64::from(north) * 0.75);
+                    let square = MetreRect {
+                        west,
+                        south: north - side,
+                        east: west + side,
+                        north,
+                    };
+                    let clipped = !sight.clipped(square).is_empty();
+                    assert_eq!(sight.sees(square), clipped, "{square:?}");
+                    seen += usize::from(clipped);
+                }
+            }
+        }
+        assert!(seen > 100);
     }
 
     #[test]

@@ -3,8 +3,8 @@
 //! makes the instances, the shapes and the shadows these numbers count.
 //!
 //! A chunk's trees are kept with the widest crowns first, and `StandSizes::drawn` says
-//! how many of them are drawn, how many with a trunk, and which form of the ball each
-//! crown is (`Ball`). The look of a tree that is drawn in full is what it was.
+//! how many of them are drawn, how many with a trunk, and how many seen near, with their
+//! leaves; the rest are far, a quad each.
 
 use serde::Serialize;
 
@@ -12,44 +12,15 @@ use atrium_tiles::StandingTree;
 
 use crate::by_size::{self, Sizes, Steps};
 
-/// The forms of the ball a crown is made from, the full one first. A simpler one is
-/// drawn for a crown that is small on the screen (`by_size::good_up_to`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ball {
-    /// The tree as it is modelled.
-    Full,
-    Middle,
-    Simple,
-}
+/// A crown is drawn seen near, its leaves and its wood, from the size at which a ball of this many sides round
+/// would show its corners (`by_size::good_up_to`); smaller it is one quad turned to the camera, its ball worked out
+/// in its pixels (`vertex_far_crown` in `trees.wgsl`). Until 2026-12-16 the far crown was a ball of triangles in
+/// two forms, of 12 sides and of 8, and the near one took over from the one of 12; kept so the near form starts
+/// where it did.
+const NEAR_FROM_SIDES: usize = 12;
 
-impl Ball {
-    pub const ALL: [Ball; 3] = [Ball::Full, Ball::Middle, Ball::Simple];
-
-    /// How many segments round and how many rings from the top to the bottom. The rings
-    /// are even in number, so that one of them is the widest: seen from above a simpler
-    /// ball is as wide as the full one.
-    pub const fn parts(self) -> (usize, usize) {
-        match self {
-            Ball::Full => (20, 12),
-            Ball::Middle => (12, 8),
-            Ball::Simple => (8, 6),
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Ball::Full => "full",
-            Ball::Middle => "middle",
-            Ball::Simple => "simple",
-        }
-    }
-
-    /// The triangles of a crown of this form.
-    pub fn triangles(self) -> usize {
-        let (segments, rings) = self.parts();
-        segments * (rings - 1) * 2
-    }
-}
+/// The triangles of a crown drawn far: a quad (`vertex_far_crown`).
+pub const FAR_CROWN_TRIANGLES: usize = 2;
 
 /// The sides of a trunk.
 pub const TRUNK_SIDES: usize = 6;
@@ -104,12 +75,10 @@ impl StandSizes {
     /// stand, by `steps`.
     pub fn drawn(&self, pixels_per_metre: f64, steps: &Steps) -> Drawn {
         let crowns = self.crowns.at_least(steps.thing, pixels_per_metre);
-        // a form is drawn for the crowns too large for the simpler one after it
-        let too_large_for = |ball: Ball| match by_size::good_up_to(ball.parts().0, steps.curve) {
+        let full = match by_size::good_up_to(NEAR_FROM_SIDES, steps.curve) {
             Some(pixels) => self.crowns.at_least(pixels, pixels_per_metre).min(crowns),
             None => crowns,
         };
-        let full = too_large_for(Ball::Middle);
         Drawn {
             leafy: self
                 .crowns
@@ -121,8 +90,8 @@ impl StandSizes {
                 .at_least(steps.line, pixels_per_metre)
                 .min(crowns),
             full,
-            middle: too_large_for(Ball::Simple).max(full),
             crowns,
+            hidden: 0,
         }
     }
 }
@@ -168,41 +137,40 @@ pub fn by_screen(mut trees: Vec<OnScreen>, steps: &Steps) -> (Vec<u32>, Drawn) {
 pub struct Drawn {
     pub shadows: u32,
     pub trunks: u32,
-    /// Of the crowns, the first `full` are the full ball, those up to `middle` the
-    /// middle one and those up to `crowns` the simple one; the rest are not drawn.
+    /// Of the crowns, the first `full` are seen near and those up to `crowns` far; the rest are
+    /// not drawn.
     pub full: u32,
     /// Of the full ones, which are drawn seen near, the first `leafy` have every leaf rosette and
     /// the rest fewer (`Steps::leaves`).
     pub leafy: u32,
-    pub middle: u32,
     pub crowns: u32,
+    /// Trees in the view that nearer crowns hide (`hidden.rs`), not drawn here: wholly, or but for a trunk
+    /// that may show under them, drawn as the chunk's trunks alone.
+    pub hidden: u32,
 }
 
 impl Drawn {
-    /// Which trees each form of the ball is drawn for.
-    pub fn of_form(&self, ball: Ball) -> std::ops::Range<u32> {
-        match ball {
-            Ball::Full => 0..self.full,
-            Ball::Middle => self.full..self.middle,
-            Ball::Simple => self.middle..self.crowns,
-        }
+    /// The trees seen near.
+    pub fn near(&self) -> std::ops::Range<u32> {
+        0..self.full
+    }
+
+    /// The trees drawn far, a quad each.
+    pub fn far(&self) -> std::ops::Range<u32> {
+        self.full..self.crowns
     }
 
     pub fn is_nothing(&self) -> bool {
         self.crowns == 0 && self.trunks == 0
     }
 
-    /// The triangles this is, shadows apart: each crown twice (once for the line round
-    /// it) and the trunks.
+    /// The triangles this is, shadows apart: the trees seen near, the far crowns' quads and the trunks
+    /// of those not seen near (a near tree's wood is among its parts).
     pub fn triangles(&self) -> u64 {
-        let crowns: u64 = Ball::ALL
-            .into_iter()
-            .map(|ball| {
-                let trees = self.of_form(ball);
-                u64::from(trees.end - trees.start) * 2 * ball.triangles() as u64
-            })
-            .sum();
-        crowns + u64::from(self.trunks) * (TRUNK_SIDES * 2) as u64
+        let near = u64::from(self.full) * near_triangles() as u64;
+        let far = u64::from(self.crowns - self.full) * FAR_CROWN_TRIANGLES as u64;
+        let trunks = u64::from(self.trunks.saturating_sub(self.full)) * (TRUNK_SIDES * 2) as u64;
+        near + far + trunks
     }
 }
 
@@ -216,8 +184,9 @@ pub struct Counted {
     pub full: u64,
     /// Of the full ones, those with fewer leaves.
     pub few_leaves: u64,
-    pub middle: u64,
-    pub simple: u64,
+    pub far: u64,
+    /// Those in the view that nearer crowns hide (`hidden.rs`).
+    pub hidden: u64,
     /// Those drawn with a trunk and with a shadow.
     pub trunks: u64,
     pub shadows: u64,
@@ -227,14 +196,10 @@ pub struct Counted {
 
 impl Counted {
     pub fn add(&mut self, drawn: &Drawn) {
-        let count = |ball: Ball| {
-            let trees = drawn.of_form(ball);
-            u64::from(trees.end - trees.start)
-        };
-        self.full += count(Ball::Full);
+        self.full += drawn.near().len() as u64;
         self.few_leaves += u64::from(drawn.full - drawn.leafy);
-        self.middle += count(Ball::Middle);
-        self.simple += count(Ball::Simple);
+        self.far += drawn.far().len() as u64;
+        self.hidden += u64::from(drawn.hidden);
         self.trunks += u64::from(drawn.trunks);
         self.shadows += u64::from(drawn.shadows);
         self.triangles +=
@@ -242,10 +207,10 @@ impl Counted {
     }
 }
 
-/// What is drawn for one tree in full, in triangles: the crown twice (once larger and
-/// turned inside out for the line round it) and the trunk.
-pub fn triangles_per_tree() -> usize {
-    Ball::Full.triangles() * 2 + TRUNK_SIDES * 2
+/// What is drawn for one tree seen near with every leaf, in triangles: its parts, two triangles each
+/// (`trees_shader.rs`), the trunk among them.
+pub fn near_triangles() -> usize {
+    crate::trees_shader::NEAR_VERTICES as usize / 3
 }
 
 #[cfg(test)]
@@ -267,11 +232,11 @@ mod tests {
                 trunks: 3,
                 full: 0,
                 leafy: 0,
-                middle: 0,
                 crowns: 4,
+                hidden: 0,
             }
         );
-        // two: 20, 12, 12, 4 and 1.6 pixels; the simple ball is good up to 9, the middle one to 21
+        // two: 20, 12, 12, 4 and 1.6 pixels; a crown is seen near from 21
         assert_eq!(
             trees.drawn(2.0, &Steps::USUAL),
             Drawn {
@@ -279,8 +244,8 @@ mod tests {
                 trunks: 4,
                 full: 0,
                 leafy: 0,
-                middle: 3,
                 crowns: 5,
+                hidden: 0,
             }
         );
         // eight: 80, 48, 48, 16 and 6.4 pixels
@@ -292,8 +257,8 @@ mod tests {
                 trunks: 5,
                 full: 3,
                 leafy: 0,
-                middle: 4,
                 crowns: 5,
+                hidden: 0,
             }
         );
         // seen near, no crown has every leaf at low quality (under 128 pixels); at medium (64) the
@@ -304,8 +269,12 @@ mod tests {
                 .leafy,
             1
         );
-        assert_eq!(Ball::ALL.map(|ball| near.of_form(ball)), [0..3, 3..4, 4..5]);
-        assert_eq!(near.triangles(), 3 * 880 + 336 + 160 + 5 * 12);
+        assert_eq!((near.near(), near.far()), (0..3, 3..5));
+        // three seen near, two far quads and those two's trunks
+        assert_eq!(
+            near.triangles(),
+            3 * near_triangles() as u64 + 2 * 2 + 2 * 12
+        );
         // so far that nothing is a pixel
         let far = trees.drawn(0.05, &Steps::USUAL);
         assert!(far.is_nothing() && far.shadows == 0);
@@ -332,12 +301,9 @@ mod tests {
             },
         ];
         let (order, drawn) = by_screen(trees, &Steps::USUAL);
-        // the near one first and in full, the far one in the middle form, the third not at all
+        // the near one first and in full, the far one far, the third not at all
         assert_eq!(order, vec![1, 0]);
-        assert_eq!(
-            Ball::ALL.map(|ball| drawn.of_form(ball)),
-            [0..1, 1..2, 2..2]
-        );
+        assert_eq!((drawn.near(), drawn.far()), (0..1, 1..2));
         assert_eq!((drawn.crowns, drawn.trunks, drawn.shadows), (2, 2, 2));
         // as `StandSizes::drawn` says it of the same widths at one pixel to the metre
         assert_eq!(
@@ -354,8 +320,8 @@ mod tests {
             trunks: 5,
             full: 5,
             leafy: 5,
-            middle: 5,
             crowns: 5,
+            hidden: 0,
         };
         for pixels_per_metre in [0.001, 0.5, 8.0, f64::INFINITY] {
             assert_eq!(
@@ -365,7 +331,7 @@ mod tests {
         }
         // and with the usual steps, where the scale is not known
         assert_eq!(five_trees().drawn(f64::INFINITY, &Steps::USUAL), all);
-        assert_eq!(all.triangles(), 5 * triangles_per_tree() as u64);
+        assert_eq!(all.triangles(), 5 * near_triangles() as u64);
     }
 
     #[test]
@@ -374,13 +340,13 @@ mod tests {
         let mut pixels_per_metre = 0.02;
         while pixels_per_metre < 200.0 {
             let drawn = trees.drawn(pixels_per_metre, &Steps::USUAL);
-            assert!(drawn.full <= drawn.middle && drawn.middle <= drawn.crowns);
+            assert!(drawn.full <= drawn.crowns);
             assert!(drawn.trunks <= drawn.crowns && drawn.shadows == drawn.crowns);
-            let covered: u32 = Ball::ALL
-                .into_iter()
-                .map(|ball| drawn.of_form(ball).len() as u32)
-                .sum();
-            assert_eq!(covered, drawn.crowns, "{pixels_per_metre}");
+            assert_eq!(
+                (drawn.near().len() + drawn.far().len()) as u32,
+                drawn.crowns,
+                "{pixels_per_metre}"
+            );
             pixels_per_metre *= 1.3;
         }
     }

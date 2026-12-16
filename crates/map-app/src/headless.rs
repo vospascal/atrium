@@ -307,6 +307,7 @@ impl World for Headless {
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
+            world_scale: self.screen.world_scale(),
             day: self.screen.day(),
             frames: None,
         }
@@ -327,6 +328,12 @@ impl World for Headless {
             return Err(why);
         }
         if let Some(why) = change.day_speed.and_then(crate::daytime::speed_refusal) {
+            return Err(why);
+        }
+        if let Some(why) = change
+            .world_scale
+            .and_then(crate::scene::world_scale_refusal)
+        {
             return Err(why);
         }
         let looks = change
@@ -369,6 +376,9 @@ impl World for Headless {
         }
         if let Some(tide) = change.tide {
             self.screen.set_tide(tide);
+        }
+        if let Some(world_scale) = change.world_scale {
+            self.screen.set_world_scale(world_scale);
         }
         if let Some(hours) = change.advance {
             self.screen.advance_day(hours);
@@ -603,10 +613,11 @@ pub fn refresh(
         );
         let (tree_bytes, tree_count) = renderer.tree_bytes();
         eprintln!(
-            "trees: {tree_count} on {} chunks, instances and shadows made and uploaded in {trees:?}, {:.1} MB held; {} triangles a tree (crown twice, trunk) and {} of shadow",
+            "trees: {tree_count} on {} chunks, instances and shadows made and uploaded in {trees:?}, {:.1} MB held; {} triangles a tree seen near, {} a far crown, and {} of shadow",
             state.pictures.len(),
             tree_bytes as f64 / 1e6,
-            crate::tree_forms::triangles_per_tree(),
+            crate::tree_forms::near_triangles(),
+            crate::tree_forms::FAR_CROWN_TRIANGLES,
             crate::tree_forms::shadow_triangle_count(),
         );
         let mut held = renderer.held();

@@ -10,7 +10,7 @@ mod lighthouse;
 mod offshore_lighthouse;
 mod round_bale;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use atrium_tiles::{LandmarkKind, Piece, Pieces};
 
@@ -64,6 +64,18 @@ pub fn model(kind: LandmarkKind) -> &'static Model {
             )
         })
     })
+}
+
+/// Every landmark on the held chunks, placed: by kind, the triangles of all of that kind. Shared, as it is made
+/// again only when a chunk comes or goes (`Screen`) and the renderer keeps its buffer while it is the same.
+pub type Placed = Arc<[(LandmarkKind, Arc<[ModelledVertex]>)]>;
+
+/// `triangles`, shared.
+pub fn placed_on(terrain: &Terrain) -> Placed {
+    triangles(terrain)
+        .into_iter()
+        .map(|(kind, triangles)| (kind, Arc::from(triangles)))
+        .collect()
 }
 
 /// The triangles of every landmark on `terrain`'s held chunks, by kind, kinds with none left out.

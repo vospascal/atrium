@@ -433,7 +433,7 @@ mod tools {
         let number = |counted: &Value, key: &str| counted[key].as_u64().unwrap();
         assert!(number(&by_size, "standing") > 100);
         assert_eq!(number(&by_size, "full"), 0, "{by_size}");
-        assert!(number(&by_size, "simple") > 0);
+        assert!(number(&by_size, "far") > 0);
         // every step at nothing: everything in full, as it was before the rule
         let state = ask(
             &mut context,
@@ -442,7 +442,7 @@ mod tools {
         );
         assert_eq!(state["state"]["sizes"]["curve"].as_f64(), Some(0.0));
         let in_full = ask(&mut context, Tool::View, whole)["drawn"]["trees"].clone();
-        assert_eq!(number(&in_full, "simple") + number(&in_full, "middle"), 0);
+        assert_eq!(number(&in_full, "far"), 0);
         assert_eq!(number(&in_full, "full"), number(&in_full, "shadows"));
         assert!(number(&by_size, "triangles") * 3 < number(&in_full, "triangles"));
         assert!(

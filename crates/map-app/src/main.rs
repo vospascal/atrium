@@ -27,6 +27,7 @@ mod gpu;
 mod ground;
 mod headless;
 mod held;
+mod hidden;
 mod history;
 mod image;
 mod land;

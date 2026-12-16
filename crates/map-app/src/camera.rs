@@ -26,6 +26,7 @@
 //! the camera sees ends `WALK_FAR_METRES` away.
 
 use crate::geometry::{MetreRect, PixelRect};
+use crate::hidden::ViewRect;
 use crate::sight::{clip_half_plane, convex_hull, Sight};
 
 /// From the top of the screen to its bottom.
@@ -170,6 +171,21 @@ fn cross(a: Vector, b: Vector) -> Vector {
 }
 
 impl Camera {
+    /// The same camera on a screen of `scale` of the pixels each way (`Draw::WorldScale`): the world is drawn
+    /// and judged by its size at the pixels it is drawn in.
+    pub fn scaled(self, scale: f64) -> Camera {
+        Camera {
+            area: PixelRect {
+                left: self.area.left * scale,
+                top: self.area.top * scale,
+                width: self.area.width * scale,
+                height: self.area.height * scale,
+            },
+            pixels_per_metre: self.pixels_per_metre * scale,
+            ..self
+        }
+    }
+
     /// The whole page in the middle of the area, seen from `tilt_degrees`, north up,
     /// from far enough that all of it is in the area.
     pub fn fitted(
@@ -318,7 +334,7 @@ impl Camera {
         }
     }
 
-    #[cfg(test)]
+    /// The pixels the map is drawn in.
     pub fn area(&self) -> PixelRect {
         self.area
     }
@@ -589,30 +605,35 @@ impl Camera {
             .min_by(f64::total_cmp)
     }
 
-    /// How deep the middle of a ball of `radius` metres round `centre` (east, north, up) is, if any of it
-    /// is in the view: in front of the near plane and inside each edge of the map area. A test of the ball
-    /// against the view's planes, so a ball beside a corner may pass that is not quite in it, never the
-    /// other way.
-    pub fn depth_of_ball(&self, centre: [f64; 3], radius: f64) -> Option<f64> {
+    /// How deep the nearest corner of a square of the paper is: depth is linear over the paper, so its least is at
+    /// a corner. Where the whole square is in view it is `nearest_depth`; where some is out of it, it may be nearer
+    /// than what is seen, never further. Four dot products where `nearest_depth` clips the square to the sight.
+    pub fn nearest_corner_depth(&self, square: MetreRect) -> f64 {
+        [
+            (square.west, square.north),
+            (square.east, square.north),
+            (square.east, square.south),
+            (square.west, square.south),
+        ]
+        .into_iter()
+        .map(|(east, north)| self.project_unclipped(east, north).depth)
+        .fold(f64::INFINITY, f64::min)
+    }
+
+    /// The camera's place, its axes and the view's edges, worked out once for the many questions a frame asks of
+    /// them (one for each tree in sight).
+    pub fn eye(&self) -> Eye {
         let (forward, right, up) = self.axes();
-        let position = self.position();
-        let offset = [
-            centre[0] - position[0],
-            centre[1] - position[1],
-            centre[2] - position[2],
-        ];
-        let depth = dot(offset, forward);
-        if depth + radius <= NEAR_METRES {
-            return None;
-        }
         let focal = self.focal();
-        // each edge's plane through the eye: across is how far out the ball's middle is, slope the edge's
-        let inside = |across: f64, slope: f64| {
-            (across.abs() - depth * slope) / (1.0 + slope * slope).sqrt() <= radius
-        };
-        let inside_both = inside(dot(offset, right), self.area.width / 2.0 / focal)
-            && inside(dot(offset, up), self.area.height / 2.0 / focal);
-        inside_both.then_some(depth)
+        Eye {
+            position: self.position(),
+            forward,
+            right,
+            up,
+            focal,
+            slope_across: self.area.width / 2.0 / focal,
+            slope_up: self.area.height / 2.0 / focal,
+        }
     }
 
     /// Pixels to the metre across the screen at a depth.
@@ -726,6 +747,149 @@ impl Camera {
 
 fn fit_scale(page: MetreRect, area: PixelRect) -> f64 {
     (area.width / page.width()).min(area.height / page.height()) * FIT_FILL
+}
+
+/// What a camera's view is from (`Camera::eye`): its sines, cosines and tangent once, not for each tree.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Eye {
+    position: Vector,
+    forward: Vector,
+    right: Vector,
+    up: Vector,
+    focal: f64,
+    /// How far out the view's side and top edges are for each metre of depth.
+    slope_across: f64,
+    slope_up: f64,
+}
+
+impl Eye {
+    /// How deep a point (east, north, up) is, along the way the camera looks.
+    pub fn depth_at(&self, point: [f64; 3]) -> f64 {
+        dot(
+            [
+                point[0] - self.position[0],
+                point[1] - self.position[1],
+                point[2] - self.position[2],
+            ],
+            self.forward,
+        )
+    }
+
+    /// How deep the middle of a ball of `radius` metres round `centre` (east, north, up) is, if any of it
+    /// is in the view: in front of the near plane and inside each edge of the map area. A test of the ball
+    /// against the view's planes, so a ball beside a corner may pass that is not quite in it, never the
+    /// other way.
+    pub fn depth_of_ball(&self, centre: [f64; 3], radius: f64) -> Option<f64> {
+        let offset = [
+            centre[0] - self.position[0],
+            centre[1] - self.position[1],
+            centre[2] - self.position[2],
+        ];
+        let depth = dot(offset, self.forward);
+        if depth + radius <= NEAR_METRES {
+            return None;
+        }
+        // each edge's plane through the eye: across is how far out the ball's middle is, slope the edge's
+        let inside = |across: f64, slope: f64| {
+            (across.abs() - depth * slope) / (1.0 + slope * slope).sqrt() <= radius
+        };
+        let inside_both = inside(dot(offset, self.right), self.slope_across)
+            && inside(dot(offset, self.up), self.slope_up);
+        inside_both.then_some(depth)
+    }
+
+    /// Pixels to the metre across the screen at a depth.
+    pub fn pixels_per_metre_at(&self, depth: f64) -> f64 {
+        self.focal / depth
+    }
+
+    /// How far from the eye `point` is along the ground, and how far below the eye.
+    pub fn level_and_below(&self, point: [f64; 3]) -> (f64, f64) {
+        (
+            (point[0] - self.position[0]).hypot(point[1] - self.position[1]),
+            self.position[2] - point[2],
+        )
+    }
+
+    /// How many times as wide as it is high the view is.
+    pub fn aspect(&self) -> f64 {
+        self.slope_across / self.slope_up
+    }
+
+    /// The offset of `centre` across, up and along the way the camera looks.
+    fn offset(&self, centre: [f64; 3]) -> (f64, f64, f64) {
+        let offset = [
+            centre[0] - self.position[0],
+            centre[1] - self.position[1],
+            centre[2] - self.position[2],
+        ];
+        (
+            dot(offset, self.right),
+            dot(offset, self.up),
+            dot(offset, self.forward),
+        )
+    }
+
+    /// The rectangle of the view (`hidden::ViewRect`) a box from `low` to `high` (east, north, up) covers at
+    /// most, and how deep its nearest point is: the rectangle round its corners. `None` when a corner is
+    /// nearer than the near distance, where a rectangle means nothing.
+    pub fn view_rect_round_box(&self, low: [f64; 3], high: [f64; 3]) -> Option<(ViewRect, f64)> {
+        let mut rect = ViewRect {
+            left: f64::INFINITY,
+            right: f64::NEG_INFINITY,
+            bottom: f64::INFINITY,
+            top: f64::NEG_INFINITY,
+        };
+        let mut nearest = f64::INFINITY;
+        for corner in 0..8 {
+            let pick = |axis: usize| {
+                if corner >> axis & 1 == 0 {
+                    low[axis]
+                } else {
+                    high[axis]
+                }
+            };
+            let (across, up, depth) = self.offset([pick(0), pick(1), pick(2)]);
+            if depth <= NEAR_METRES {
+                return None;
+            }
+            nearest = nearest.min(depth);
+            rect.left = rect.left.min(across / depth / self.slope_across);
+            rect.right = rect.right.max(across / depth / self.slope_across);
+            rect.bottom = rect.bottom.min(up / depth / self.slope_up);
+            rect.top = rect.top.max(up / depth / self.slope_up);
+        }
+        Some((rect, nearest))
+    }
+
+    /// The rectangle of the view `across` metres to each side and `up` metres up and down of `middle`, as
+    /// seen at `depth` metres deep: what a crown there covers of the view.
+    pub fn view_rect_at(
+        &self,
+        middle: [f64; 3],
+        across: f64,
+        up: f64,
+        depth: f64,
+    ) -> Option<ViewRect> {
+        let (middle_across, middle_up, middle_depth) = self.offset(middle);
+        if middle_depth <= NEAR_METRES || depth <= NEAR_METRES {
+            return None;
+        }
+        let (centre_across, centre_up) = (
+            middle_across / middle_depth / self.slope_across,
+            middle_up / middle_depth / self.slope_up,
+        );
+        let (half_across, half_up) = (
+            across / depth / self.slope_across,
+            up / depth / self.slope_up,
+        );
+        Some(ViewRect {
+            left: centre_across - half_across,
+            right: centre_across + half_across,
+            bottom: centre_up - half_up,
+            top: centre_up + half_up,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1105,6 +1269,35 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_at_fewer_pixels_puts_every_point_at_its_share_of_the_pixels_and_sees_the_same_ground(
+    ) {
+        for camera in [
+            Camera::walking(page(), area(), (100.0, 100.0), 2.0, 90.0, 30.0),
+            Camera::fitted(page(), area(), 50.0, 20.0),
+        ] {
+            let scaled = camera.scaled(0.75);
+            let (seen, seen_scaled) = (camera.sight(), scaled.sight());
+            assert_eq!(seen.polygon().len(), seen_scaled.polygon().len());
+            for (one, other) in seen.polygon().iter().zip(seen_scaled.polygon()) {
+                assert!(
+                    (one.0 - other.0).abs() < 1e-6 && (one.1 - other.1).abs() < 1e-6,
+                    "the ground seen does not change: {one:?} {other:?}"
+                );
+            }
+            for (east, north) in [(120.0, 140.0), (60.0, 30.0), (150.0, 80.0)] {
+                let (Some(full), Some(fewer)) =
+                    (camera.project(east, north), scaled.project(east, north))
+                else {
+                    continue;
+                };
+                assert!((fewer.x - 0.75 * full.x).abs() < 1e-6, "{full:?} {fewer:?}");
+                assert!((fewer.y - 0.75 * full.y).abs() < 1e-6, "{full:?} {fewer:?}");
+                assert!((fewer.depth - full.depth).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[test]
     fn a_ball_is_in_view_when_any_of_it_is_and_not_when_it_is_behind_or_beside() {
         let walking = Camera::walking(page(), area(), (100.0, 100.0), 2.0, 90.0, 30.0);
         for camera in cameras().into_iter().chain([walking]) {
@@ -1118,19 +1311,27 @@ mod tests {
                 ]
             };
             let depth = camera
+                .eye()
                 .depth_of_ball(ahead(50.0, 0.0), 1.0)
                 .expect("straight ahead");
             assert!((depth - 50.0).abs() < 1e-6);
-            assert_eq!(camera.depth_of_ball(ahead(-50.0, 0.0), 1.0), None, "behind");
+            assert_eq!(
+                camera.eye().depth_of_ball(ahead(-50.0, 0.0), 1.0),
+                None,
+                "behind"
+            );
             // the right edge at 50 m is this far aside; a ball just past it is out, one reaching over it in
             let edge = 50.0 * camera.area().width / 2.0 / camera.focal();
             assert_eq!(
-                camera.depth_of_ball(ahead(50.0, edge + 2.0), 1.0),
+                camera.eye().depth_of_ball(ahead(50.0, edge + 2.0), 1.0),
                 None,
                 "beside"
             );
             assert!(
-                camera.depth_of_ball(ahead(50.0, edge + 0.5), 1.0).is_some(),
+                camera
+                    .eye()
+                    .depth_of_ball(ahead(50.0, edge + 0.5), 1.0)
+                    .is_some(),
                 "over the edge"
             );
         }
@@ -1224,6 +1425,44 @@ mod tests {
         // the scale there is the scale at the target scaled by the depth
         let scale = tilted.pixels_per_metre_at(near);
         assert!((scale - tilted.pixels_per_metre() * tilted.distance() / near).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_squares_nearest_corner_is_its_nearest_seen_depth_when_all_of_it_is_seen_and_never_further()
+    {
+        for (tilt, turn) in [(0.0, 0.0), (45.0, 30.0), (65.0, 200.0)] {
+            let camera = Camera::centred(page(), area(), (250.0, 180.0), 120.0, tilt, turn);
+            let sight = camera.sight();
+            let mut whole = 0;
+            for west in (0..500).step_by(16) {
+                for south in (0..400).step_by(16) {
+                    let square = MetreRect {
+                        west: f64::from(west),
+                        south: f64::from(south),
+                        east: f64::from(west + 16),
+                        north: f64::from(south + 16),
+                    };
+                    let Some(seen) = camera.nearest_depth(&sight, square) else {
+                        continue;
+                    };
+                    let corner = camera.nearest_corner_depth(square);
+                    assert!(corner <= seen + 1e-9, "{tilt} {turn} {square:?}");
+                    let clipped = sight.clipped(square);
+                    let clipped_area = clipped
+                        .iter()
+                        .zip(clipped.iter().cycle().skip(1))
+                        .map(|(from, to)| from.0 * to.1 - to.0 * from.1)
+                        .sum::<f64>()
+                        .abs()
+                        / 2.0;
+                    if (clipped_area - 256.0).abs() < 1e-6 {
+                        whole += 1;
+                        assert!((corner - seen).abs() < 1e-6, "{tilt} {turn} {square:?}");
+                    }
+                }
+            }
+            assert!(whole > 10, "{tilt} {turn}");
+        }
     }
 
     #[test]

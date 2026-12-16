@@ -4,9 +4,9 @@
 //! held, and, when asked (shift-`I`, `stats {"parts": true}`), what each part of the frame costs by
 //! leaving it out (`bench/profile.rs`). Pure: the window gives it the times.
 //!
-//! The GPU's pass times are its timestamps, and on this Mac the GPU overlaps passes, so they do not add
-//! up to the frame; the frame's own time is from the first pass's start to the last one's end. What a
-//! part costs is the surer number (`bench::profile::says_passes`).
+//! The GPU's pass times are its timestamps, and on this Mac the GPU overlaps passes: each is shown as what it
+//! adds to the frame (`pass_timer::frame_times`), so they add up to the frame's own time, from the first
+//! pass's start to the last one's end. What a part costs is the surer number (`bench::profile::says_passes`).
 
 use std::time::Duration;
 
@@ -191,8 +191,8 @@ impl Stats {
         ));
         let trees = &self.trees;
         lines.push(format!(
-            "trees   {} full ({} few leaves), {} middle, {} simple",
-            trees.full, trees.few_leaves, trees.middle, trees.simple
+            "trees   {} near ({} few leaves), {} far, {} hidden",
+            trees.full, trees.few_leaves, trees.far, trees.hidden
         ));
         lines.push(format!(
             "        {} triangles, {} shadows of {} standing",

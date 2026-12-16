@@ -663,10 +663,23 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   chunk's mesh has a cell every 2, 4 or 8 m with its sides at full detail (from above: the ground 13.2 to 6.0 ms, 52
   to 81 fps); each tree's form by its own size and out of view left out. Eleven bench pictures changed, approved by
   Pascal ("approve them"). Far grass at low quality is at least 3 pixels a tuft (walking: plants 9.3 to about 5 ms, 3.9 M tufts to 1.5 M);
-  the low-quality bench meadow changed, approved by Pascal ("approve it"). Open, in his order: far trees as a texture from
-  above (from above the trees and their shadows are 3.6 ms, the grass 0.6); the CPU's draw list (8 ms on the big
-  map, most of it each grass block cut against the sight); the walk's grass (8.3 ms); hidden culling; far woods as
-  one shape.
+  the low-quality bench meadow changed, approved by Pascal ("approve it"). Then (Pascal: "just go through all the optimization tricks
+  there are and apply them to everything we have"): a far crown is one quad with its ball worked out in its
+  pixels; the landmarks, walls and surroundings are made once per chunk change, not per frame; the grass blocks'
+  sight checks have no clipping; trees are judged with the camera's trig once a frame. 70 by 70 map, 2880x1800,
+  frame: from above 13.1 to 9.9 ms, the walk 13.8 to 12.4; the window 120 fps from above and walking. Six bench
+  pictures changed at crown edges (approved). Open, by what each costs now: the carried foam's
+  trace (1.5 ms from above, 2.3 on the sea, changes the plume's look); the passes over the frame (1 to 1.6 ms,
+  could run at half size); the walk's grass (4.6 ms); culling behind hills (behind crowns is done, below); far woods as one
+  shape. The bog's moss looked at 16 lobe cells a layer that never reach the pixel: 3 by 3, the same picture,
+  the bog's ground tilted 9.0 to 5.6 ms (pasture 1.7); one hash a lobe cell, 5.1 (the lobes lie elsewhere; approved). The world drawn and judged at fewer pixels (`R`, starts at
+  0.75 on retina): Pascal's walk 19.3 to 13.6 ms. A middle leaf form does not help (the cost is hidden trees);
+  open: a far crown with lumps so the near step can rise to 60 px (trees 4.8 to 1.9 ms at every pixel).
+  What is not seen is not drawn: trees before the ground (the wood's floor behind crowns 3.5 to 1.3 ms) and
+  trees hidden behind nearer crowns left out or drawn as a trunk (`hidden.rs`; over the wood 4,815 near trees
+  to 2,640, the picture the same). The stats panel's pass times are what each adds. The moss, crown and
+  alders-in-a-carr pictures approved by Pascal 2026-12-16. Open: the hidden test's CPU cost (the list 0.8 to
+  2.8 ms over the wood).
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

@@ -151,6 +151,33 @@ pub fn step_quality(world: &mut dyn World) -> Result<Quality, String> {
     Ok(next)
 }
 
+/// The shares of the pixels each way `R` steps the world through: every pixel, a retina screen's 1.5 a point,
+/// and its one a point.
+pub const WORLD_SCALES: [f64; 3] = [1.0, 0.75, crate::scene::WORLD_SCALE_LEAST];
+
+/// The share the window starts at: 1.5 pixels a point on a screen of more (a retina's two), every pixel on
+/// one of fewer. At two a point the world is four times a point's work for what is hardly seen sharper
+/// (Pascal: "54 fps way to slow", fullscreen at 3456 by 1960); at 1.5 it is 2.25 times.
+pub fn starting_world_scale(scale_factor: f64) -> f64 {
+    (1.5 / scale_factor).clamp(crate::scene::WORLD_SCALE_LEAST, 1.0)
+}
+
+/// `R`: the next of `WORLD_SCALES` after the one the world is drawn at, or the first.
+pub fn step_world_scale(world: &mut dyn World) -> Result<f64, String> {
+    let now = world.state().world_scale;
+    let next = WORLD_SCALES
+        .iter()
+        .position(|scale| (scale - now).abs() < 1e-9)
+        .map_or(WORLD_SCALES[0], |at| {
+            WORLD_SCALES[(at + 1) % WORLD_SCALES.len()]
+        });
+    world.change_state(&StateChange {
+        world_scale: Some(next),
+        ..StateChange::default()
+    })?;
+    Ok(next)
+}
+
 /// `L`: what is drawn by its size on the screen (`by_size.rs`), and everything in full. Returns whether
 /// the rule is on now.
 pub fn toggle_by_size(world: &mut dyn World) -> Result<bool, String> {
