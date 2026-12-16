@@ -129,6 +129,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   V             the tide an hour later, from high water to low water and back; shift-V high water
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high
+  U             vsync off and on: off, the window draws as fast as it can and the stats panel's frames a
+                second are what a frame costs
   R             the share of the pixels the world is drawn at: 1.5 a point on a retina screen (as the window
                 starts), one a point, every pixel; the palette and the panels stay sharp
   I             the stats panel: frames, the processor's and the GPU's time, what is drawn and held;

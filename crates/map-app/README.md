@@ -110,7 +110,7 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   Option it turns and tilts; a rotate gesture turns; a pinch zooms. `T` goes between the top view and 50
   degrees looking at the same point. `L` goes between things drawn by their size on the screen and everything in
   full ("Drawn by size on the screen"), and `Q` steps the quality, low, medium, high ("Quality"). `R` steps the share of the pixels the world is drawn
-  at ("The world at fewer pixels"). The **Layers** button in the bottom left corner of the map opens a panel of
+  at ("The world at fewer pixels"), and `U` turns vsync off and on. The **Layers** button in the bottom left corner of the map opens a panel of
   what the map shows, as a map app's layers are (Pascal, 2026-12-13): the look (everything), the drawing (the generator's
   blueprint, without the living water, the grass, the trees or the occlusion) and each debug view. A layer is
   the switches the keys and the `world` tool have, not a mode of its own: choosing one sets them (`Layer::change`), and
@@ -1588,6 +1588,10 @@ left out was behind what is drawn. The stats panel counts the hidden trees.
 - **A crown covers its outline, not a cube in its middle**: a cube of half its radius left gaps between the front
   crowns that no tree behind was ever wholly behind (none hidden from the walk, 660 over the wood); the outline at
   85% hid 970 and 2,175.
+- **Vsync can be turned off** (`U`, `world {"vsync": false}`), and off the window draws one frame after the
+  last however still it stands, so the panel's frames a second are what a frame costs and not the screen's
+  120 (Pascal: "we see locked to 8ms 120fps now can we see the actual non vsync fps?"). Headless refuses it:
+  there is no screen to wait for.
 - **The pass times in the stats panel are what each adds to the frame** (`pass_timer::frame_times`): timed from
   start to end, each pass after the trees held the wait for them and read nearly the whole frame (Pascal:
   "occlusion is high now", 8.5 ms where turning the occlusion off saved 1.3).

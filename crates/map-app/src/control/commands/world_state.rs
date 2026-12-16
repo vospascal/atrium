@@ -44,6 +44,8 @@ pub(super) struct Arguments {
     day_speed: Option<f64>,
     /// The share of the window's pixels each way the world is drawn at (`Draw::WorldScale`).
     world_scale: Option<f64>,
+    /// Whether the window's frames wait for the screen's refresh.
+    vsync: Option<bool>,
 }
 
 /// The steps of `by_size.rs` to set, in pixels; what is left out stays.
@@ -170,6 +172,7 @@ pub(super) fn change_of(
         day_playing: arguments.day_playing,
         day_speed: arguments.day_speed,
         world_scale: arguments.world_scale,
+        vsync: arguments.vsync,
     })
 }
 

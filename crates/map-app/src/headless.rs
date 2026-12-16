@@ -308,6 +308,7 @@ impl World for Headless {
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
             world_scale: self.screen.world_scale(),
+            vsync: None,
             day: self.screen.day(),
             frames: None,
         }
@@ -335,6 +336,11 @@ impl World for Headless {
             .and_then(crate::scene::world_scale_refusal)
         {
             return Err(why);
+        }
+        if change.vsync.is_some() {
+            return Err(
+                "headless there is no screen to wait for: vsync is the window's".to_string(),
+            );
         }
         let looks = change
             .look
@@ -467,6 +473,7 @@ impl World for Headless {
         let held = crate::stats::held(&renderer.held());
         Ok(crate::stats::Stats {
             frames: None,
+            vsync: None,
             processor: None,
             gpu: None,
             plants: self.screen.plants_counted(),

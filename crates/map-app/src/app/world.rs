@@ -135,6 +135,7 @@ impl World for App {
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
             world_scale: self.screen.world_scale(),
+            vsync: self.window.as_ref().map(crate::app::Window3d::vsync),
             day: self.screen.day(),
             frames: self.frame_counter.reading(),
         }
@@ -207,6 +208,12 @@ impl World for App {
         }
         if let Some(world_scale) = change.world_scale {
             self.screen.set_world_scale(world_scale);
+        }
+        if let Some(vsync) = change.vsync {
+            self.window
+                .as_mut()
+                .ok_or("the window is not open yet")?
+                .set_vsync(vsync);
         }
         if let Some(hours) = change.advance {
             self.screen.advance_day(hours);

@@ -178,6 +178,16 @@ pub fn step_world_scale(world: &mut dyn World) -> Result<f64, String> {
     Ok(next)
 }
 
+/// `U`: vsync off and on. Returns whether it is on now.
+pub fn toggle_vsync(world: &mut dyn World) -> Result<bool, String> {
+    let on = !world.state().vsync.unwrap_or(true);
+    world.change_state(&StateChange {
+        vsync: Some(on),
+        ..StateChange::default()
+    })?;
+    Ok(on)
+}
+
 /// `L`: what is drawn by its size on the screen (`by_size.rs`), and everything in full. Returns whether
 /// the rule is on now.
 pub fn toggle_by_size(world: &mut dyn World) -> Result<bool, String> {

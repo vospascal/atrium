@@ -272,6 +272,7 @@ pub fn schema(tool: Tool) -> Value {
                 "rate": {"type": "number", "minimum": 0, "maximum": 100},
                 "living_water": {"type": "boolean"},
                 "plants": {"type": "boolean", "description": "the grass and its flowers on the ground"},
+                "vsync": {"type": "boolean", "description": "the window's frames wait for the screen's refresh (on, as it starts); off it draws as fast as it can, so its frames a second are what a frame costs (the window's U); refused headless"},
                 "world_scale": {"type": "number", "minimum": crate::scene::WORLD_SCALE_LEAST, "maximum": 1.0, "description": "the share of the window's pixels each way the world is drawn at, then stretched over them, the palette and the panels sharp: 1 all of them; the window starts at 1.5 pixels a point on a retina screen (0.75)"},
                 "trees": {"type": "boolean", "description": "the trees and their shadows"},
                 "hour": {"description": "the hour of the day the light is the sun's of, from 0 up to 24, or \"drawn\" for the drawing's own light", "anyOf": [{"type": "number", "minimum": 0, "exclusiveMaximum": 24}, {"type": "string", "enum": ["drawn"]}]},

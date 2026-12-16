@@ -138,6 +138,8 @@ pub struct Held {
 pub struct Stats {
     /// The window's frames over the last half second; none headless or at rest.
     pub frames: Option<FrameRate>,
+    /// Whether the window's frames wait for the screen's refresh; none headless.
+    pub vsync: Option<bool>,
     pub processor: Option<Processor>,
     pub gpu: Option<Gpu>,
     pub plants: crate::plants::Counted,
@@ -154,8 +156,15 @@ impl Stats {
         let mut lines = Vec::new();
         match &self.frames {
             Some(frames) => lines.push(format!(
-                "{:.0} fps   {:.1} ms a frame, worst {:.1}",
-                frames.per_second, frames.mean_ms, frames.worst_ms
+                "{:.0} fps   {:.1} ms a frame, worst {:.1}{}",
+                frames.per_second,
+                frames.mean_ms,
+                frames.worst_ms,
+                match self.vsync {
+                    Some(true) => "   vsync (U: off)",
+                    Some(false) => "   no vsync (U: on)",
+                    None => "",
+                }
             )),
             None => lines.push("at rest: no frames drawn just now".to_string()),
         }
@@ -373,6 +382,7 @@ mod tests {
     #[test]
     fn the_panel_says_the_frames_the_gpu_what_is_drawn_and_how_to_measure_the_parts() {
         let stats = Stats {
+            vsync: Some(false),
             frames: Some(FrameRate {
                 per_second: 60.0,
                 mean_ms: 16.7,
@@ -402,7 +412,10 @@ mod tests {
             parts: None,
         };
         let lines = stats.lines();
-        assert_eq!(lines[0], "60 fps   16.7 ms a frame, worst 20.0");
+        assert_eq!(
+            lines[0],
+            "60 fps   16.7 ms a frame, worst 20.0   no vsync (U: on)"
+        );
         assert!(lines.contains(&"gpu   frame 11.0 ms".to_string()));
         // a pass that reads 0 is not said
         assert!(lines.contains(&"      frame 7.0".to_string()));

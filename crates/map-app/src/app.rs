@@ -143,6 +143,29 @@ pub struct Window3d {
     pub renderer: Renderer,
 }
 
+impl Window3d {
+    /// Whether a frame waits for the screen's refresh: off, the window draws as fast as it can and its
+    /// frames a second are what the frame costs (Pascal: "we see locked to 8ms 120fps now can we see the
+    /// actual non vsync fps?"). Off is the screen's own way to not wait, or waiting where it has none.
+    pub fn set_vsync(&mut self, vsync: bool) {
+        self.config.present_mode = if vsync {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        self.surface.configure(self.renderer.device(), &self.config);
+    }
+
+    pub fn vsync(&self) -> bool {
+        !matches!(
+            self.config.present_mode,
+            wgpu::PresentMode::AutoNoVsync
+                | wgpu::PresentMode::Immediate
+                | wgpu::PresentMode::Mailbox
+        )
+    }
+}
+
 struct App {
     /// Where the tools may read and write.
     roots: Roots,
@@ -418,6 +441,12 @@ impl ApplicationHandler<Event> for App {
                             println!("the world at {scale} of the pixels each way");
                         }
                     }
+                    // `U`: vsync off and on, to see what a frame really costs
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("u") {
+                        if let Ok(vsync) = keys::toggle_vsync(self) {
+                            println!("vsync {}", if vsync { "on" } else { "off" });
+                        }
+                    }
                     // `Q`: the next quality, low after high
                     if !command && !event.repeat && character.eq_ignore_ascii_case("q") {
                         if let Ok(quality) = keys::step_quality(self) {
@@ -461,6 +490,11 @@ impl ApplicationHandler<Event> for App {
         // living water in sight changes the picture with every moment: one frame follows the last,
         // at the display's pace (presenting waits for it), until none is in sight or the key turns it off
         if self.screen.animating() {
+            self.needs_redraw = true;
+        }
+        // with vsync off one frame follows the last as fast as they can be drawn, so the frames a second are
+        // what a frame costs, standing still too
+        if self.window.as_ref().is_some_and(|window| !window.vsync()) {
             self.needs_redraw = true;
         }
         if self.needs_redraw {
@@ -966,6 +1000,7 @@ impl App {
     fn current_stats(&mut self) -> crate::stats::Stats {
         crate::stats::Stats {
             frames: self.frame_counter.reading(),
+            vsync: self.window.as_ref().map(Window3d::vsync),
             processor: self.stats.processor,
             gpu: self.stats.gpu.clone(),
             plants: self.screen.plants_counted(),

@@ -679,7 +679,7 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   trees hidden behind nearer crowns left out or drawn as a trunk (`hidden.rs`; over the wood 4,815 near trees
   to 2,640, the picture the same). The stats panel's pass times are what each adds. The moss, crown and
   alders-in-a-carr pictures approved by Pascal 2026-12-16. Open: the hidden test's CPU cost (the list 0.8 to
-  2.8 ms over the wood).
+  2.8 ms over the wood). `U` turns vsync off: the window then draws continuously and shows its real fps.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

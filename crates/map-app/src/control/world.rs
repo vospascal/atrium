@@ -69,6 +69,9 @@ pub struct WorldState {
     /// The share of the window's pixels each way the world is drawn at, then stretched over them with the
     /// controls drawn sharp after it (`Draw::WorldScale`): 1 is all of them.
     pub world_scale: f64,
+    /// Whether the window's frames wait for the screen's refresh; left out headless, which has no screen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vsync: Option<bool>,
     /// How far the sea stands below high water at that tide, in metres.
     pub tide_fall: f64,
     /// Whether the day's clock runs and how fast (`daytime.rs`); it moves the hour and the tide
@@ -116,6 +119,8 @@ pub struct StateChange {
     pub day_speed: Option<f64>,
     /// The share of the pixels each way the world is drawn at (`Draw::WorldScale`).
     pub world_scale: Option<f64>,
+    /// Whether the window's frames wait for the screen's refresh.
+    pub vsync: Option<bool>,
 }
 
 /// A picture asked for: another size, and/or another camera than the world's own.

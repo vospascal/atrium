@@ -224,6 +224,7 @@ mod tests {
             tide: 3.0,
             tide_fall: crate::tide::fall(3.0),
             world_scale: 0.75,
+            vsync: None,
             day: crate::daytime::Day::default(),
             frames: None,
         };
