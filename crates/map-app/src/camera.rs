@@ -59,6 +59,10 @@ const WALK_FOCUS_METRES: f64 = 20.0;
 /// Walking, what the camera sees ends this far away: past the far side of the start map.
 pub const WALK_FAR_METRES: f64 = 3000.0;
 
+/// How far under the eye the highest ground a ray can meet is taken (`sight_within`): any small
+/// height, so that a ray going down meets it close in front.
+const EYE_CLEARANCE: f64 = 0.01;
+
 /// Nearer than this to the camera, in metres of depth, nothing is drawn.
 pub const NEAR_METRES: f64 = 0.5;
 
@@ -548,9 +552,14 @@ impl Camera {
         ];
         // each corner of the screen meets the paper and the highest ground in two
         // places; the hull of them all is every ground the screen can show
+        // A ray going down meets ground only below the eye, so the highest ground is taken no higher than just under
+        // it. A person walking on raised ground has trees taller than their eyes: a plane over the eye is met by no
+        // ray, every corner fell back to the far point, and the ground at their feet was out of sight (no plants
+        // near them, 2026-12-16).
+        let top = self.relief.min(position[2] - EYE_CLEARANCE).max(0.0);
         let mut points: Vec<(f64, f64)> = Vec::new();
         for (x, y) in corners {
-            for height in [0.0, self.relief] {
+            for height in [0.0, top] {
                 points.push(self.plane_at(x, y, height).unwrap_or_else(|| {
                     // above the horizon: as far as the far distance, the way the ray points
                     let (middle_x, _) = self.area.centre();
@@ -1315,6 +1324,58 @@ mod tests {
         // the view says where the person stands, and that they do
         let view = camera.view();
         assert!(view.walking && (view.east, view.north) == standing);
+    }
+
+    #[test]
+    fn walking_on_raised_ground_under_trees_taller_than_the_eyes_the_ground_at_the_feet_is_in_sight(
+    ) {
+        // on ground 7 m high, the eyes at 8.9 m, the relief with the treetops 25 m
+        let camera =
+            Camera::walking(page(), area(), (100.0, 100.0), 7.0, 92.0, 0.0).with_relief(25.0);
+        let sight = camera.sight();
+        let ahead = MetreRect {
+            west: 98.0,
+            south: 103.0,
+            east: 102.0,
+            north: 105.0,
+        };
+        assert!(
+            sight.sees(ahead),
+            "the ground a few metres ahead is in sight"
+        );
+    }
+
+    /// Walking at any turn and any tilt from looking down to a little up, the ground a few metres
+    /// ahead is in sight. One turn in a few and scattered tilts lost it all to a corner written
+    /// twice by the far clip (`sight::clip_convex`), so a walk flickered (2026-12-16).
+    #[test]
+    fn walking_at_any_turn_and_tilt_the_ground_ahead_is_in_sight() {
+        let mut lost = Vec::new();
+        for turn_step in 0..72 {
+            let turn = f64::from(turn_step) * 5.0 + 0.37;
+            for tilt_step in 0..9000 {
+                let tilt = 60.0 + f64::from(tilt_step) * 0.005;
+                let camera = Camera::walking(page(), area(), (100.0, 100.0), 0.5, tilt, turn)
+                    .with_relief(20.0);
+                let (sine, cosine) = turn.to_radians().sin_cos();
+                let (east, north) = (100.0 + 8.0 * sine, 100.0 + 8.0 * cosine);
+                let ahead = MetreRect {
+                    west: east - 1.0,
+                    south: north - 1.0,
+                    east: east + 1.0,
+                    north: north + 1.0,
+                };
+                if !camera.sight().sees(ahead) {
+                    lost.push((turn, tilt));
+                }
+            }
+        }
+        assert!(
+            lost.is_empty(),
+            "{} lost, first {:?}",
+            lost.len(),
+            &lost[..lost.len().min(5)]
+        );
     }
 
     #[test]

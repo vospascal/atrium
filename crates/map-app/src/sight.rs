@@ -6,6 +6,10 @@ use crate::geometry::MetreRect;
 
 type Point = (f64, f64);
 
+/// An edge of a clipping polygon shorter than this is a point written twice (`clip_convex`); a
+/// micrometre, far under anything drawn and far over the rounding of thousands of metres.
+const SHORTEST_EDGE_METRES: f64 = 1.0e-6;
+
 /// A convex polygon of ground (metres east, north) and the point the camera
 /// looks at, which is where "nearest the middle" is measured from.
 #[derive(Debug, Clone, PartialEq)]
@@ -118,6 +122,12 @@ pub fn clip_convex(subject: &[Point], clip: &[Point]) -> Vec<Point> {
     let mut result = subject.to_vec();
     for at in 0..clip.len() {
         let (from, to) = (clip[at], clip[(at + 1) % clip.len()]);
+        // An edge between two corners that are one point but for rounding has no way of its own: the rounding may
+        // turn it backwards, and its half plane then cuts all away. Clipping a camera's sight at the far distance
+        // makes such twins, and walking drew nothing for a frame now and then (2026-12-16: "flickering").
+        if (to.0 - from.0).hypot(to.1 - from.1) < SHORTEST_EDGE_METRES {
+            continue;
+        }
         // positive: inside this edge's half plane
         let inside = |point: Point| {
             side * ((to.0 - from.0) * (point.1 - from.1) - (to.1 - from.1) * (point.0 - from.0))

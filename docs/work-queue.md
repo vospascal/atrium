@@ -648,7 +648,11 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   moss still does not read as moss ("velvet texture", "more patchy grass like" tried as tufts, not kept). Fixed on the
   way: far tufts at low quality drew a heath with a meadow's flowers, the bog in rectangles, and flickered while
   moving (Pascal: "rendering glitches", "far away objects are like noise"): a copy of the row table read wrong on
-  Metal once it had eleven rows; a test now refuses such a copy in any shader.
+  Metal once it had eleven rows; a test now refuses such a copy in any shader. Then walking: on raised ground the plants
+  near the feet were out of the camera's sight (the highest ground was taken over the eyes), and now and then a frame
+  drew no plants or trees at all (a corner the far clip wrote twice turned an edge backwards, `sight::clip_convex`);
+  tests walk every turn and tilt (Pascal: "first person if you move around it's still buggy", "the issue is
+  flickering", "it's good").
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only
