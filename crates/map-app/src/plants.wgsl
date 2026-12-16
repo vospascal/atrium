@@ -37,9 +37,6 @@ struct TuftFragment {
     @location(4) lit: f32,
 }
 
-// a moss clump's lobed outline (`clump_outline` in `shader.wgsl`)
-const CLUMP_LOBES: vec4<f32> = vec4<f32>(LOBE_DEPTH, LOBE_WEIGHT_2, LOBE_WEIGHT_3, LOBE_WEIGHT_5);
-
 // By eye, all of them: the look of a tuft. They are not in a look file yet.
 // how much darker the foot of a tuft is and how much lighter its tip, and where the two begin
 const FOOT_TONE: f32 = 0.8;
@@ -164,6 +161,8 @@ const COTTON_STEMS: f32 = 0.1;
 const COTTON_HEIGHT: f32 = 0.42;
 const COTTON_SCATTER: f32 = 0.005;
 const COTTON_WHITE: vec3<f32> = vec3<f32>(0.97, 0.97, 0.93);
+const MOSS_SHOOT_SHADE: vec3<f32> = vec3<f32>(0.42, 0.48, 0.24);
+const MOSS_SHOOT_LIGHT: vec3<f32> = vec3<f32>(0.66, 0.70, 0.39);
 // a tussock is far denser than grass: the blades' places this many times its reach from its middle are drawn in to it,
 // so it has this squared times the blades (by eye, Pascal: "fuller tussocks", "bit more dense")
 const TUFT_GATHER: f32 = 1.8;
@@ -485,17 +484,19 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     let depth = max(dot(foot - view.position.xyz, view.row_depth.xyz), 0.01);
     let scale = view.plants.x / depth;
     let kept = min(1.0, scale * view.plants.y);
-    var forms = ROW_FORMS;
-    let reed = forms[row] == REED;
+    // indexed once, not copied into a `var` and indexed again and again: with eleven rows that copy came out wrong on
+    // Metal for the far tufts only (a heath's far shoots got a meadow's flowers, 2026-12-16), while ten were right
+    let form = ROW_FORMS[row];
+    let reed = form == REED;
     var tussock = vec4<f32>(0.0);
-    if (forms[row] == RUSHY) {
+    if (form == RUSHY) {
         tussock = tussock_at(foot.xy);
     }
     let rush = tussock.w > 0.5;
-    let heath = forms[row] == HEATHER;
-    let dune = forms[row] == MARRAM;
-    let wheat = forms[row] == WHEAT;
-    let bog = forms[row] == BOG;
+    let heath = form == HEATHER;
+    let dune = form == MARRAM;
+    let wheat = form == WHEAT;
+    let bog = form == BOG;
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
@@ -529,13 +530,33 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
                   bush.size > 0.0);
     // marram's blades, and a bog tussock's, which arch out as they do
     let marram = (dune || bog) && bush.size > 0.0 && !cotton;
-    // the sphagnum between is the ground's (`moss_colour` in `water.wgsl`)
+    // At close range short sphagnum shoots fill gaps between the larger plants.
     if (bog && !marram && !cotton) {
+        let visible = smoothstep(25.0, 60.0, scale);
+        if (far || visible == 0.0 || f32(number) >= kept * f32(TUFTS_IN_A_BLOCK)) {
+            return fragment;
+        }
+        let mat = moss_mat(foot.xy);
+        let cover = mix(0.10, 0.97, mat);
+        if (unit(first) >= cover * visible) {
+            return fragment;
+        }
+        // Two short shoots in the tuft strip, with repeated vertices between their triangles.
+        let is_second = point >= 4u;
+        let tip = point == 2u || point == 3u || point >= 7u;
+        let across = array<f32, 9>(-0.8, -0.1, -0.95, -0.95, 0.02, 0.02, 0.7, 0.92, 0.92);
+        let height = mix(0.022, 0.055, unit(second)) * mix(0.80, 1.0, mat);
+        let width = mix(0.029, 0.060, unit(third));
+        let lean_angle = 6.2831853 * unit(fourth);
+        let lean = vec2<f32>(cos(lean_angle), sin(lean_angle)) * height * 0.27;
+        let right = normalize(vec3<f32>(view.row_x.xy, 0.0) + vec3<f32>(0.00001, 0.0, 0.0));
+        let rise = select(0.0, height * select(1.0, 0.71, is_second), tip);
+        let place = foot + vec3<f32>(select(vec2<f32>(0.0), lean, tip), rise) + right * across[point] * width;
+        fragment.clip = project(place);
+        fragment.shape = vec3<f32>(select(0.0, 1.0, tip), height, 1.0 / scale);
+        fragment.own = mix(MOSS_SHOOT_SHADE, MOSS_SHOOT_LIGHT, mix(mat, unit(fifth), 0.45));
+        fragment.head.w = -1.0;
         return fragment;
-    }
-    // a tussock or a stem stands on the moss's clump where there is one (`clumps.rs`), a little into it
-    if (bog) {
-        foot.z += max(clump_height(foot.xy) - CLUMP_SINK, 0.0);
     }
     // a flowering stem of marram (the share of tussocks with spikes keyed to its own number, apart from its dead blades')
     let spike = marram && dune && fract(bush.pick * 7.31) < SPIKED_TUSSOCKS && unit(first) < SPIKE_STEMS;
@@ -752,8 +773,8 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     // a crop field's margin has far more flowers than a meadow, and its own
     let margin = !wheat && grown.z > 0.75 * MARGIN_FLOWERS;
     fragment.head = vec4<f32>(select(head_colour(unit(fourth)), margin_colour(unit(fourth)), margin), select(0.0, 1.0, flower));
-    var colours = ROW_COLOURS;
-    var colour = colours[row];
+
+    var colour = ROW_COLOURS[row];
     if (reed) {
         // the year's shoots are green; last year's stems are the drawing's marsh, buff, under an old plume
         colour = select(REED_GREEN, colour, flower);
@@ -828,7 +849,13 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
 
 @fragment
 fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
+    // sampled before any branch: a sample's level comes from its neighbours' places, which are undefined in a branch
+    // some of them skip (WGSL's uniformity rule; a moss shoot's early return there made far tufts noise and flicker)
     let texel = textureSample(picture, picture_sampler, fragment.uv);
+    if (fragment.head.w < 0.0) {
+        let light = mix(0.86, 1.08, fragment.shape.x);
+        return vec4<f32>(fragment.own * light, 1.0);
+    }
     if (texel.a <= 0.0) {
         discard;
     }
@@ -859,34 +886,4 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
     }
     // what is too small to see is the drawing's own colour, which is the field's average
     return vec4<f32>(mix(drawing, colour, detail_seen(fragment.shape.y, fragment.shape.z)), 1.0);
-}
-
-// How far a plant's foot goes into the moss of a clump it stands on, in metres (by eye: a tussock grows out of the
-// moss, not on it).
-const CLUMP_SINK: f32 = 0.04;
-
-// How high the moss's clumps stand at `world` over the ground they stand on, in metres: the highest of the clumps of
-// the cell there and the eight round it, as their shapes are drawn (`clumps.rs`; `moss_dome` in `water.wgsl` paints
-// the same ones).
-fn clump_height(world: vec2<f32>) -> f32 {
-    let turn = mat2x2<f32>(DOME_TURN_00, DOME_TURN_01, DOME_TURN_10, DOME_TURN_11);
-    let at = turn * world / DOME_ACROSS + DOME_SHIFT;
-    let home = floor(at);
-    var highest = 0.0;
-    for (var east = -1; east <= 1; east++) {
-        for (var north = -1; north <= 1; north++) {
-            let cell = home + vec2<f32>(f32(east), f32(north));
-            let corner = vec2<i32>(cell);
-            let middle = cell + DOME_MIDDLE_IN + (1.0 - 2.0 * DOME_MIDDLE_IN) * vec2<f32>(moss_hash(corner, 824u), moss_hash(corner, 825u));
-            // none in an empty cell (`clumps::DOME_EMPTY`)
-            let radius = select(mix(DOME_SMALLEST, DOME_LARGEST, moss_hash(corner, 826u)), 0.0001, moss_hash(corner, 828u) < DOME_EMPTY);
-            // to its lobed outline, measured in the world's frame (`moss_dome` in `water.wgsl`)
-            let out = transpose(turn) * (at - middle) / radius;
-            let reach = clump_outline(atan2(out.y, out.x), clump_turns(corner), CLUMP_LOBES).x;
-            let inside = max(1.0 - dot(out, out) / (reach * reach), 0.0);
-            let top = DOME_LOWEST + (DOME_HIGHEST - DOME_LOWEST) * pow(moss_hash(corner, 829u), DOME_HEIGHT_SKEW);
-            highest = max(highest, top * inside * (2.0 - inside));
-        }
-    }
-    return highest;
 }

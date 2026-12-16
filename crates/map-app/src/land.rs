@@ -61,6 +61,7 @@ impl Land {
             drifts_of(Plant::DuneGrass),
         );
         let path = plants::on_the_path(pieces.paths(piece), piece.corner());
+        let moss_around = MossAround::of(pieces, piece);
         // a crop field has a margin of grass and wild flowers along its edge: by the ditch, the path or another
         // ground
         // ground, and wider along the water, past the reed of its bank
@@ -116,10 +117,23 @@ impl Land {
                 })
             })
             // a raised bog is all sphagnum where it is not water, a pool or a path
-            .with_moss(|column, row| {
-                grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Bog)
+            .with_moss(
+                piece,
+                |column, row| {
+                    grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Bog)
+                        && water.is_none_or(|water| water.kind(column, row).is_none())
+                        && grounds.is_none_or(|grounds| !grounds.in_a_pool(column, row))
+                        && !path[row * PlantField::ACROSS + column]
+                },
+                |column, row| moss_around.inland(column, row),
+            )
+            // a wood's floor, where it is not water or a path (Pascal 2026-12-16: "what you made is good for
+            // forest floor")
+            .with_forest_floor(|column, row| {
+                // a wood only: a carr is wet alder wood on peat, whose floor is sedges and ferns (Pascal 2026-12-16:
+                // "wood only")
+                grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Wood)
                     && water.is_none_or(|water| water.kind(column, row).is_none())
-                    && grounds.is_none_or(|grounds| !grounds.in_a_pool(column, row))
                     && !path[row * PlantField::ACROSS + column]
             })
             .with_bare_sand(|column, row| {
@@ -221,5 +235,91 @@ impl Land {
             water: WaterField::of(pieces, piece).map(Arc::new),
             plants: plants.map(Arc::new),
         })
+    }
+}
+
+/// How far from a bog's edge, its pools and its paths: never more than this many metres is looked for.
+const MOSS_FADE_REACH: i64 = 4;
+
+/// Where a bog's moss is round a piece, asked of the world (the piece's grounds, water and pools, and the paths of it and
+/// the eight pieces round it, made once when a moss sample first asks, so a piece with no bog pays nothing), so the
+/// shared samples along two pieces' sides answer the same in both.
+struct MossAround<'pieces> {
+    pieces: &'pieces Pieces,
+    piece: Piece,
+    paths: std::cell::OnceCell<Vec<(Piece, Vec<bool>)>>,
+}
+
+impl<'pieces> MossAround<'pieces> {
+    fn of(pieces: &'pieces Pieces, piece: Piece) -> MossAround<'pieces> {
+        MossAround {
+            pieces,
+            piece,
+            paths: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn paths(&self) -> &[(Piece, Vec<bool>)] {
+        self.paths.get_or_init(|| {
+            let mut paths = Vec::with_capacity(9);
+            for column_step in -1..=1 {
+                for row_step in -1..=1 {
+                    let near = Piece::new(
+                        self.piece.column() + column_step,
+                        self.piece.row() + row_step,
+                    );
+                    paths.push((
+                        near,
+                        plants::on_the_path(self.pieces.paths(near), near.corner()),
+                    ));
+                }
+            }
+            paths
+        })
+    }
+
+    /// Whether the sample nearest `east`, `north` is moss: bog, not water, a pool or a path.
+    fn is_moss(&self, east: f64, north: f64) -> bool {
+        let near = Piece::at(east, north);
+        let (west, top) = near.corner();
+        let last = (PlantField::ACROSS - 1) as f64;
+        let column = ((east - west) / atrium_tiles::Heights::STEP)
+            .round()
+            .clamp(0.0, last) as usize;
+        let row = ((top - north) / atrium_tiles::Heights::STEP)
+            .round()
+            .clamp(0.0, last) as usize;
+        let grounds = self.pieces.grounds(near);
+        grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Bog)
+            && self
+                .pieces
+                .water(near)
+                .is_none_or(|water| water.kind(column, row).is_none())
+            && grounds.is_none_or(|grounds| !grounds.in_a_pool(column, row))
+            && self
+                .paths()
+                .iter()
+                .find(|(held, _)| *held == near)
+                .is_none_or(|(_, path)| !path[row * PlantField::ACROSS + column])
+    }
+
+    /// How much of the moss's relief a moss sample of the piece carries, 0 next to ground that is no moss (the bog's
+    /// edge, a pool, water or a path) to 1 from `MOSS_FADE_REACH` metres in, so the mat sinks to the ground round it
+    /// and no sample stands as a step over the next (Pascal 2026-12-16: "blocky edge").
+    fn inland(&self, column: usize, row: usize) -> f64 {
+        let (west, north) = self.piece.corner();
+        let east = west + column as f64 * atrium_tiles::Heights::STEP;
+        let north = north - row as f64 * atrium_tiles::Heights::STEP;
+        let mut nearest = (MOSS_FADE_REACH + 1) as f64;
+        for up in -MOSS_FADE_REACH..=MOSS_FADE_REACH {
+            for across in -MOSS_FADE_REACH..=MOSS_FADE_REACH {
+                let distance = ((up * up + across * across) as f64).sqrt();
+                if distance < nearest && !self.is_moss(east + across as f64, north + up as f64) {
+                    nearest = distance;
+                }
+            }
+        }
+        let share = ((nearest - 1.0) / (MOSS_FADE_REACH as f64 - 1.0)).clamp(0.0, 1.0);
+        share * share * (3.0 - 2.0 * share)
     }
 }

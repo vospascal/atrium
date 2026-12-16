@@ -27,24 +27,6 @@ pub fn constants() -> String {
         // the two wheel tracks of a tramline
         ("TRAMLINE_TRACKS", plants::TRAMLINE_TRACKS),
         ("TRACK_WIDTH", plants::TRACK_WIDTH),
-        // the bog's moss clumps a tussock stands on (`clumps.rs`)
-        ("DOME_ACROSS", crate::clumps::DOME_ACROSS),
-        ("DOME_SMALLEST", crate::clumps::DOME_SMALLEST),
-        ("DOME_LARGEST", crate::clumps::DOME_LARGEST),
-        ("DOME_LOWEST", crate::clumps::DOME_LOWEST),
-        ("DOME_HIGHEST", crate::clumps::DOME_HIGHEST),
-        ("DOME_HEIGHT_SKEW", crate::clumps::DOME_HEIGHT_SKEW),
-        ("LOBE_DEPTH", crate::clumps::LOBE_DEPTH),
-        ("LOBE_WEIGHT_2", crate::clumps::LOBE_WEIGHTS[0]),
-        ("LOBE_WEIGHT_3", crate::clumps::LOBE_WEIGHTS[1]),
-        ("LOBE_WEIGHT_5", crate::clumps::LOBE_WEIGHTS[2]),
-        ("DOME_EMPTY", crate::clumps::DOME_EMPTY),
-        ("DOME_TURN_00", crate::clumps::TURN[0][0]),
-        ("DOME_TURN_01", crate::clumps::TURN[0][1]),
-        ("DOME_TURN_10", crate::clumps::TURN[1][0]),
-        ("DOME_TURN_11", crate::clumps::TURN[1][1]),
-        ("DOME_SHIFT", crate::clumps::SHIFT),
-        ("DOME_MIDDLE_IN", crate::clumps::MIDDLE_IN),
     ];
     for (name, value) in numbers {
         let _ = writeln!(text, "const {name}: f32 = {value:?};");
@@ -112,12 +94,12 @@ mod tests {
         );
         assert!(text.contains("const BLOCKS_ACROSS: u32 = 8u;"), "{text}");
         assert!(
-            text.contains("const ROW_COLOURS: array<vec3<f32>, 10> = "),
+            text.contains("const ROW_COLOURS: array<vec3<f32>, 11> = "),
             "{text}"
         );
         assert!(text.contains("const TUFT_WIDTH: f32 = 0.035;"), "{text}");
         assert!(
-            text.contains("const ROW_FORMS: array<u32, 10> = "),
+            text.contains("const ROW_FORMS: array<u32, 11> = "),
             "{text}"
         );
         assert!(text.contains("const REED: u32 = 1u;"), "{text}");

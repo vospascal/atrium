@@ -210,8 +210,7 @@ fn shadow(tree: &StandingTree, ground: f64, terrain: &Terrain, into: &mut Vec<Wo
                 middle_north + out * turn.sin(),
             )
         };
-        // on the ground, or on a bog's moss clump
-        let height = terrain.top(east, north).unwrap_or(ground);
+        let height = terrain.height(east, north).unwrap_or(ground);
         WorldVertex {
             position: [
                 east as f32,

@@ -262,9 +262,10 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // more when the marram grew thickest on the foredune and rarer behind it, and grey dune grass behind the
     // crest (`dune_grass.rs`; it was 0x2889_8642_ca85_c020); with every marram drift kept and no dune grass,
     // what it was. And once more when a bog's pools were lobed (`ponds::lobed`; it was 0xf90b_e6f3_cb8c_14e4): the
-    // pools' outlines bulge and bay.
+    // pools' outlines bulge and bay. And once more when their peat water was drawn lighter, #65594c for #3d3326
+    // (it was 0x14cb_9fbf_4771_bdb6).
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0x14cb_9fbf_4771_bdb6);
+    assert_eq!(hash_of_texts(&pieces), 0x90e0_0d78_c5cf_c2a4);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;

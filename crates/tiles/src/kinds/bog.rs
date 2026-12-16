@@ -40,8 +40,8 @@ pub(super) const RULES: KindRules = KindRules {
         chance: 0.47,
         middle: Some(12.0),
         radius: (2.0, 5.0),
-        // peat water: brown as strong tea, near black (by eye from the sketch's "Hoogveen")
-        fill: "#3d3326",
+        // Peat water seen under an overcast sky, by eye from the Hoogveen sketch.
+        fill: "#65594c",
         troughs: None,
         // a bog pool is no round hole but bulges and bays, as the moss grows round it (Pascal 2026-12-15: "the
         // ponds a bit more of an organic shape as well"; the moss clumps' gentle lobes)

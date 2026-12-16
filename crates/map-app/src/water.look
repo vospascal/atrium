@@ -233,3 +233,57 @@ ripple_patch_share = 0.5
 # waves and has no ripples; they come in over as much again below it. By eye.
 # range: 0 to 1.4
 smooth_beach_depth = 0.3
+
+# ---- the moss of a bog (`moss_colour` in `water.wgsl`): Pascal's colours, 2026-12-15 ("brown #b0895e green
+# #998244"), then "too dark in general"
+
+# The rust brown of a moss patch (Sphagnum rubellum, magellanicum).
+# range: 0 to 1
+moss_top_colour = 0.65 0.49 0.36
+
+# The lighter brown the heads' mottle mixes a top towards.
+# range: 0 to 1
+moss_top_light_colour = 0.69 0.54 0.40
+
+# The colour of a hollow between the hummocks.
+# range: 0 to 1
+moss_hollow_colour = 0.59 0.55 0.37
+
+# The colour of a wet hollow (S. cuspidatum) and of a pool's rim.
+# range: 0 to 1
+moss_wet_colour = 0.51 0.51 0.35
+
+# The deeper colour in the creases between the lobes of a cushion.
+# range: 0 to 1
+moss_crease_colour = 0.50 0.48 0.33
+
+# How bright the moss is after its light and shade: 1 is as lit, more lifts it all.
+# range: 0.5 to 2
+moss_brightness = 1.24
+
+# ---- a wood's floor: the bog's moss texture in its own colours (`floor_palette` in `water.wgsl`; Pascal 2026-12-16:
+# "what you made is good for forest floor"), started at the bog's
+
+# The colour of the floor's raised patches.
+# range: 0 to 1
+floor_top_colour = 0.65 0.49 0.36
+
+# The lighter colour the mottle mixes a raised patch towards.
+# range: 0 to 1
+floor_top_light_colour = 0.69 0.54 0.40
+
+# The colour of the floor's low places.
+# range: 0 to 1
+floor_hollow_colour = 0.59 0.55 0.37
+
+# The colour of the floor's wettest low places.
+# range: 0 to 1
+floor_wet_colour = 0.51 0.51 0.35
+
+# The deeper colour in the folds between the lobes.
+# range: 0 to 1
+floor_crease_colour = 0.50 0.48 0.33
+
+# How bright the floor is after its light and shade.
+# range: 0.5 to 2
+floor_brightness = 1.24

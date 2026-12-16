@@ -625,6 +625,30 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   shadows for everything by default (Pascal: "things should have shadow default"; sun shadows or a disc each, not
   chosen; a tree's disc is lost in the moss); small long thin pools scattered ("more wetland as well", not asked to
   build); the cotton heads are diamonds.
+- **Bog palette follow-up** (2026-12-15). The Hoogveen sketch guided lighter olive hollows, softer creases
+  and warm moss tops in `water.look`. Moss brightness went from 1.30 to 1.43. Compared the two palettes
+  through the map app's headless controls on `art/map/tiles/sketches/hoogveen.map`, close up and from above.
+- **Hoogveen look in the start map** (2026-12-16). Rust and olive now vary over broad patches, with quieter
+  moss relief and warm brown peat water. Bog pool edges have a softer transition into the damp moss.
+  Checked in `birches-on-a-bog-close-tiles` and on the 70×70 seed 1 map next to the surrounding heath.
+- **Continuous moss mat** (2026-12-16). Lower and softer dome meshes still read as stones in Pascal's low-angle
+  screenshots. Shallow folds now belong to the bog's ground mesh, which also supplies plant and shadow heights.
+  The separate dome draw and height lookup are gone. Fine moss tips fade with distance.
+- **Close-up moss tufts** (2026-12-16). Short, broad sphagnum tufts group in the same green patches the ground shader
+  paints between the larger plants. They reuse the existing bog plant draw and fade in between 25 and 60 pixels per metre.
+- **Bog relief** (2026-12-16, Pascal: "very flat"). The continuous moss mesh now rises by up to 55 cm on moss
+  samples. The shader lights those slopes using the ground triangles, with fine moss relief over them.
+- **Bog fixes, a wood's floor, an orchard's grass** (2026-12-16, committed with the other session's moss mat). The bog's relief fades out over the
+  last 4 m before its edge, a pool or a path (Pascal: "blocky edge"; `MossAround` in `land.rs`); its folds are lit from
+  their own formula, not the mesh's facets, and the fine lobes are bells ("bit smoother bumps"; the arcs gone); the
+  drawing's red sphagnum dots no longer show at the moss's soft edge. A wood's floor has the bog's moss texture in its own
+  colours, `floor_*` in `water.look`, copies of the bog's for now ("what you made is good for forest floor", "duplicate
+  them for now"); an orchard grows a pasture's low grass ("orchard mostly have just low grass as base"). Open: a carr's
+  floor, "not sure what to do yet, might be closer to the bog" (it is wet alder wood on peat, sedges and ferns); the bog's
+  moss still does not read as moss ("velvet texture", "more patchy grass like" tried as tufts, not kept). Fixed on the
+  way: far tufts at low quality drew a heath with a meadow's flowers, the bog in rectangles, and flickered while
+  moving (Pascal: "rendering glitches", "far away objects are like noise"): a copy of the row table read wrong on
+  Metal once it had eleven rows; a test now refuses such a copy in any shader.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

@@ -1982,13 +1982,18 @@ heath, a marsh and a bog can follow as rows.
     moss (`Ground::with_moss`, every bog sample that is not water, a pool or a path); on it hummocks, round
     overlapping lobes in two sizes with a deeper green in their creases, and a fine speckle of heads, all lit from
     the light's way leaned `MOSS_LIGHT_LEAN` from straight up so the relief reads under the near-overhead drawing
-    light. Rust and green tones from the generator's mottle.
-  - **The cushions are real 3D** (`clumps.rs`, drawn by `vertex_clump`/`clump_main` after each chunk's ground): one
-    shared dome shape instanced per clump, 1 to 3 m across, most 6 to 15 cm tall and one in ten over 35 cm (each its
-    own height, whatever its width: "why not some that go like 10 cm"), a quarter of the lattice's places empty,
-    each with its own gently lobed outline (`clumps::outline`, Pascal: "why are they always circle or oval"). The
-    painted dome (`moss_dome`), the tussocks' feet (`clump_height` in `plants.wgsl`) and a tree's shadow
-    (`Terrain::top`) use the same lattice, hash, height and outline, `moss_hash` reproduced bit for bit in Rust.
+    light. Broad rust and olive patches carry the colour at map distance, with smaller variations following the relief.
+  - **The moss follows a continuous ground mesh** (`Ground::with_moss`). Moss samples have shallow folds
+    in world coordinates, so both sides of a chunk edge get the same height. Tussocks and tree shadows use
+    that mesh. Pool and path samples keep their original height, and the folds fade out over the last 4 m before
+    a pool, a path or the bog's edge (`MossAround` in `land.rs`, which looks across the chunk's sides; Pascal
+    2026-12-16: "blocky edge"), so no step of up to 55 cm stands at the moss's edge. The folds are lit from their
+    own formula's slope (`moss_folds` in `water.wgsl`), not from the mesh's metre facets ("bit smoother bumps"),
+    and the fine lobes are bells, with no steep feet to draw dark arcs.
+  - **A wood's floor is the same texture in its own colours** (`floor_*` in `water.look`, copies of the bog's
+    `moss_*` for now; Pascal 2026-12-16: "perfect as base in a forest", "duplicate them for now"): a ground
+    vertex's `kind` attribute says a wood's floor, apart from the colour's codes so it never blends into them.
+    Wood only: a carr is wet alder wood on peat, and its floor is still open ("might be closer to the bog").
   - **Tussocks and cotton grass grow in groups** (`BOG_GROUP`): thick where a slow 7 m noise is high, open moss
     between, the lone cotton stems only in and round the groups; none within 2 m of a pool
     (`plants::POOL_RIM_CLEAR`), whose edge the shader frays.
@@ -2019,6 +2024,8 @@ heath, a marsh and a bog can follow as rows.
   the plant field's sample a metre, so the middle is the field's drawn ground, read as short grass, with tall
   tufts up to the ruts' outer edges either side. The preview while a track is drawn is its two ruts. The 3 m is the
   width trees and reeds keep off and the bridges are made for.
+- **An orchard grows a pasture's low grass** (`ROWS`, Pascal 2026-12-16: "orchard mostly have just low grass as
+  base").
 - **A flower's head** is one of four colours, of flowers a Dutch meadow has: the yellow of a buttercup, the
   white of a daisy, the pink of red clover, the lilac of the cuckoo flower (the colours by eye).
 - **Seen and set three ways**: `G` in the window and in the bench, `--no-plants` with `--picture`,
@@ -2027,14 +2034,24 @@ heath, a marsh and a bog can follow as rows.
 
 ### Decisions that look wrong and are right
 
+- **A tuft's form is read from the const table, never from a copy of it** (`no_shader_copies_a_const_table_into_a_variable`).
+  With an eleventh row (the orchard's) a `var forms = ROW_FORMS;` copy came out wrong on Metal for the far tufts
+  only: a heath far off drew a meadow's flowers as coloured noise, a bog showed rectangles of the near blocks, and
+  both flickered as blocks changed form while moving (2026-12-16). Ten rows had been right, and the pictures'
+  tests passed, as their scenarios hold no heath far off at low quality.
+- **The plants' fragment shader samples the drawing before any branch.** A sample's level comes from its
+  neighbours' places, which are undefined in a branch some of them skip (WGSL's uniformity rule); the moss shoots
+  return early, so the sample comes first.
+- **The red sphagnum dots are taken out of the drawing's colour, not hidden by a sharper moss edge.** The
+  drawing's `#c2603f` dots blur into the soft edge where the moss mixes in, and showed as red specks; a sharper
+  edge removed them but made the path's edge a metre staircase. Their share of red is subtracted instead.
 - **The moss's light has a floor** (`MOSS_SHADE_FLOOR`). Under the drawing's light the sky's share is 0, so a steep
-  back of a lobed clump turned from the light came out pure black (`pow(0, …)`, undefined in WGSL besides).
+  back of a moss lobe turned from the light came out pure black (`pow(0, …)`, undefined in WGSL besides).
 - **A pool's fray is gated by the drawing's cover**, not only by moss. Ungated, the noise pushed the edge test over
-  its middle anywhere on a bog and made specks of peat water that read as black holes in the moss; the 3D clumps
-  were suspected first and drawn in magenta to rule them out.
-- **The bog's moss is ground paint plus instanced domes, not plant strips.** Strips of cushions read as cobbles and
-  teeth up close; the domes' outline is gentle, as deeper lobes weighted to three and five bulges folded into
-  creases up a clump's side and were "not better".
+  its middle anywhere on a bog and made specks of peat water that read as black holes in the moss.
+- **The bog's relief belongs to the terrain.** Separate dome meshes still read as stones when seen from low down,
+  even after lowering their tops and softening their profile. Shallow folds in the terrain and painted moss tips
+  give the mat surface detail with one ground draw.
 - **Mounds 2 m across, not the size of a tuft.** At 0.8 m a 40 cm meadow tuft reached over the next mound
   and the tones mixed into speckle; the shapes show only when a mound is several tufts across.
 - **Mounds from a smooth noise, not one in each cell.** A dome in each cell of a lattice, each tuft taking
@@ -2067,10 +2084,8 @@ known, only that it is under 91 ms.
 
 ### Known gaps
 
-- **A bog:** the cotton heads are white diamonds; a plant's foot rises on `clump_height`, the hard maximum of the
-  domes, over the mesh's height, which is near but not the drawn surface; a tree's disc shadow is lifted onto the
-  clumps but at its 25 % is lost in the moss's own light and dark; only trees have a shadow (posts, bales, the
-  lighthouses and tussocks none), which Pascal wants by default, the way not chosen yet.
+- **A bog:** the cotton heads are white diamonds. Only trees have a shadow. Pascal wants shadows on posts,
+  bales, lighthouses and tussocks as well.
 - **A path across a field is overgrown**: the generator's ground at a point is the tile's kind, and a path
   is a line over it, so hay stands on the path. It needs the paths in `Grounds`, or the tufts kept off them.
 - **A tuft has the occlusion and the blur of what is behind it**, since the plants are not in the depth a pass

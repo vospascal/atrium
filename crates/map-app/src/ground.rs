@@ -7,7 +7,7 @@
 //! `landmarks`), which the shader greens the drawn ground by. And how far a crop's tramline is, whose wheel
 //! tracks the shader paints bare soil.
 
-use atrium_tiles::{Grounds, Heights};
+use atrium_tiles::{Grounds, Heights, Piece};
 
 /// Metres above the water of each sample of a chunk's ground, row by row from the north side,
 /// with the generator's grid (`Heights::ACROSS` a side): NaN where there is no height.
@@ -18,6 +18,9 @@ pub struct Ground {
     bare_sand: Vec<bool>,
     /// Whether each sample is a raised bog's carpet of sphagnum.
     moss: Vec<bool>,
+    /// Whether each sample is a wood's floor, which the shader paints with the bog's moss texture in the floor's
+    /// own colours (Pascal 2026-12-16: "what you made is good for forest floor").
+    floor: Vec<bool>,
     /// How much of each sample is grown over with grass the drawing does not have, 0 to 1.
     grass: Vec<f32>,
     /// How much of each sample is a landmark's concrete footing, 0 to 1.
@@ -43,6 +46,7 @@ impl Ground {
         }
         let bare_sand = vec![false; samples.len()];
         let moss = vec![false; samples.len()];
+        let floor = vec![false; samples.len()];
         let grass = vec![0.0; samples.len()];
         let footing = vec![0.0; samples.len()];
         let tramline = vec![1.0; samples.len()];
@@ -50,6 +54,7 @@ impl Ground {
             samples,
             bare_sand,
             moss,
+            floor,
             grass,
             footing,
             tramline,
@@ -66,12 +71,31 @@ impl Ground {
         self
     }
 
-    /// The ground with the samples where `moss(column, row)` is true a raised bog's carpet of sphagnum, which the
-    /// ground's shader paints (`moss_colour` in `water.wgsl`): it covers all of the bog that is not water.
-    pub fn with_moss(mut self, moss: impl Fn(usize, usize) -> bool) -> Ground {
+    /// Marks sphagnum samples for the shader and raises the same ground mesh into shallow, irregular folds, by
+    /// `inland(column, row)` of them (0 at the bog's edge to 1 inside it), so the mat meets the ground round it level.
+    /// The folds' formula is `moss_folds` in `water.wgsl` too, which lights them from its own smooth slope.
+    pub fn with_moss(
+        mut self,
+        piece: Piece,
+        moss: impl Fn(usize, usize) -> bool,
+        inland: impl Fn(usize, usize) -> f64,
+    ) -> Ground {
+        let (west, north) = piece.corner();
         for row in 0..Heights::ACROSS {
             for column in 0..Heights::ACROSS {
-                self.moss[row * Heights::ACROSS + column] = moss(column, row);
+                if moss(column, row) {
+                    let index = row * Heights::ACROSS + column;
+                    self.moss[index] = true;
+                    let east = west + column as f64 * Heights::STEP;
+                    let north = north - row as f64 * Heights::STEP;
+                    // Offset the crossings slowly so the peaks join irregularly and span several mesh cells.
+                    let drift = (0.29 * east + 0.18 * north).sin();
+                    let fold = (0.82 * east + 0.41 * north + 1.2 * drift).sin();
+                    let cross = (0.53 * east - 1.08 * north - 0.8 * drift).sin();
+                    let rise = 0.5 + 0.26 * fold + 0.15 * cross + 0.09 * drift;
+                    self.samples[index] +=
+                        ((0.02 + 0.53 * rise * rise) * inland(column, row)) as f32;
+                }
             }
         }
         self
@@ -139,6 +163,23 @@ impl Ground {
         }
     }
 
+    /// The ground with the samples where `floor(column, row)` is true a wood's floor (`Ground::floor`).
+    pub fn with_forest_floor(mut self, floor: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.floor[row * Heights::ACROSS + column] = floor(column, row);
+            }
+        }
+        self
+    }
+
+    /// Whether the sample at (`column`, `row`) is a wood's floor.
+    pub fn floor(&self, column: usize, row: usize) -> bool {
+        column < Heights::ACROSS
+            && row < Heights::ACROSS
+            && self.floor[row * Heights::ACROSS + column]
+    }
+
     /// Whether the sample at (`column`, `row`) is a bog's sphagnum.
     pub fn moss(&self, column: usize, row: usize) -> bool {
         column < Heights::ACROSS
@@ -167,6 +208,23 @@ impl Ground {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moss_relief_matches_across_a_chunk_edge_and_leaves_bare_ground_alone() {
+        let west = Piece::at(1.0, -1.0);
+        let east = Piece::at(1.0 + Piece::SIDE, -1.0);
+        let left = Ground::from_fn(|_, _| 1.0).with_moss(west, |_, row| row % 2 == 0, |_, _| 1.0);
+        let right = Ground::from_fn(|_, _| 1.0).with_moss(east, |_, row| row % 2 == 0, |_, _| 1.0);
+        for row in 0..Heights::ACROSS {
+            let height = left.at(Heights::ACROSS - 1, row).unwrap();
+            assert_eq!(height, right.at(0, row).unwrap());
+            if row % 2 == 0 {
+                assert!((1.02..=1.55).contains(&height));
+            } else {
+                assert_eq!(height, 1.0);
+            }
+        }
+    }
 
     #[test]
     #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]

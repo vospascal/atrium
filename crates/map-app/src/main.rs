@@ -10,7 +10,6 @@ mod camera_input;
 mod chunks;
 mod clarity;
 mod clock;
-mod clumps;
 mod command_line;
 mod control;
 mod day_panel;

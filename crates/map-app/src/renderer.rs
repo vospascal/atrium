@@ -62,6 +62,9 @@ struct WorldGpuVertex {
     position: [f32; 3],
     uv: [f32; 2],
     colour: [u8; 4],
+    /// More of what the ground is, apart from `colour` so it never blends into its codes: in red whether it is a
+    /// wood's floor (`Ground::floor`), where a wood meets a bog or a dune; the rest is free.
+    kind: [u8; 4],
 }
 
 /// What the world's vertex shader needs of the camera: `Camera::view_rows`.
@@ -89,12 +92,6 @@ struct ViewUniform {
     sun: [f32; 4],
     /// For the bare ground's relief: the sky's share of the light on level ground (`sun::sky_share`).
     ground: [f32; 4],
-}
-
-/// A chunk's moss clumps on the GPU: an instance of the clump shape for each (`clumps::Clump`).
-struct GpuClumps {
-    instances: wgpu::Buffer,
-    count: u32,
 }
 
 /// A chunk's mesh on the GPU.
@@ -248,14 +245,6 @@ pub struct Renderer {
     /// The same with the water of the chunk painted over the picture (`water.wgsl`).
     ground_water_pipeline: wgpu::RenderPipeline,
     ground_water_layout: wgpu::PipelineLayout,
-    /// A bog's moss clumps standing as shapes (`clumps.rs`), drawn with the water's shader, and the layout it is
-    /// built on again when that shader is (the ground's: the chunk's picture and the view).
-    clump_pipeline: wgpu::RenderPipeline,
-    ground_layout: wgpu::PipelineLayout,
-    /// The shape every clump is a copy of: its points and triangles.
-    clump_shape: GpuShape,
-    /// Each chunk's clumps, if it has any.
-    clumps: HashMap<Piece, GpuClumps>,
     /// Opaque and see-through triangles in the world.
     solid_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
@@ -412,9 +401,9 @@ fn build_pipeline(
     })
 }
 
-/// The vertices of the ground in the world: east, north and up, a picture point, a colour.
-const WORLD_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4];
+/// The vertices of the ground in the world: east, north and up, a picture point, a colour, a kind.
+const WORLD_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4, 3 => Unorm8x4];
 
 fn world_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
@@ -517,48 +506,6 @@ fn build_water_pipeline(
             write_mask: wgpu::ColorWrites::COLOR,
             depth: Depth::Solid,
             alpha_to_coverage: true,
-            cull_mode: None,
-            topology: wgpu::PrimitiveTopology::TriangleList,
-        },
-    )
-}
-
-/// The pipeline of the moss clumps (`clumps.rs`): the clump shape's points, and an instance a clump.
-fn build_clump_pipeline(
-    device: &wgpu::Device,
-    shader: &wgpu::ShaderModule,
-    layout: &wgpu::PipelineLayout,
-    target_format: wgpu::TextureFormat,
-) -> wgpu::RenderPipeline {
-    const SHAPE: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
-    const CLUMP: [wgpu::VertexAttribute; 3] =
-        wgpu::vertex_attr_array![1 => Float32x4, 2 => Float32, 3 => Float32x3];
-    build_pipeline(
-        device,
-        shader,
-        target_format,
-        &Spec {
-            label: "moss clumps",
-            layout,
-            vertex_entry: "vertex_clump",
-            buffers: &[
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<crate::clumps::ShapePoint>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &SHAPE,
-                }),
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<crate::clumps::Clump>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &CLUMP,
-                }),
-            ],
-            fragment_entry: "clump_main",
-            blend: None,
-            write_mask: wgpu::ColorWrites::COLOR,
-            depth: Depth::Solid,
-            alpha_to_coverage: false,
-            // seen from above only, its skirt from the side: both faces
             cull_mode: None,
             topology: wgpu::PrimitiveTopology::TriangleList,
         },
@@ -1044,7 +991,6 @@ impl Renderer {
         );
         let ground_water_pipeline =
             build_water_pipeline(device, &shader, &ground_water_layout, target_format);
-        let clump_pipeline = build_clump_pipeline(device, &shader, &ground_layout, target_format);
         let solid_pipeline = pipeline(
             "world solid",
             &world_flat_layout,
@@ -1180,34 +1126,6 @@ impl Renderer {
                 },
             ],
         });
-        let clump_shape = {
-            let (points, triangles) = crate::clumps::shape();
-            let buffer = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
-                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(label),
-                    size: (bytes.len() as u64).next_multiple_of(4),
-                    usage: usage | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                gpu.queue.write_buffer(&buffer, 0, bytes);
-                buffer
-            };
-            let mut triangle_bytes: Vec<u8> = bytemuck::cast_slice(&triangles).to_vec();
-            triangle_bytes.resize(triangle_bytes.len().next_multiple_of(4), 0);
-            GpuShape {
-                points: buffer(
-                    "clump shape",
-                    bytemuck::cast_slice(&points),
-                    wgpu::BufferUsages::VERTEX,
-                ),
-                triangles: buffer(
-                    "clump triangles",
-                    &triangle_bytes,
-                    wgpu::BufferUsages::INDEX,
-                ),
-                triangle_indices: triangles.len() as u32,
-            }
-        };
         let indices = complete_indices();
         let shared_indices = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("shared indices"),
@@ -1239,10 +1157,6 @@ impl Renderer {
             ground_pipeline,
             ground_water_pipeline,
             ground_water_layout,
-            clump_pipeline,
-            ground_layout,
-            clump_shape,
-            clumps: HashMap::new(),
             solid_pipeline,
             overlay_pipeline,
             modelled_pipeline,
@@ -1299,20 +1213,17 @@ impl Renderer {
         });
         // built first and kept only if the device says nothing against them
         enum Rebuilt {
-            Water(wgpu::RenderPipeline, wgpu::RenderPipeline),
+            Water(wgpu::RenderPipeline),
             Plants(PlantPipelines),
             Trees(TreePipelines),
         }
         let rebuilt = match id {
-            shaders::ShaderId::Water => Rebuilt::Water(
-                build_water_pipeline(
-                    device,
-                    &module,
-                    &self.ground_water_layout,
-                    self.target_format,
-                ),
-                build_clump_pipeline(device, &module, &self.ground_layout, self.target_format),
-            ),
+            shaders::ShaderId::Water => Rebuilt::Water(build_water_pipeline(
+                device,
+                &module,
+                &self.ground_water_layout,
+                self.target_format,
+            )),
             shaders::ShaderId::Plants => Rebuilt::Plants(PlantPipelines::build(
                 device,
                 &module,
@@ -1330,10 +1241,7 @@ impl Renderer {
             return Err(why.to_string());
         }
         match rebuilt {
-            Rebuilt::Water(water, clumps) => {
-                self.ground_water_pipeline = water;
-                self.clump_pipeline = clumps;
-            }
+            Rebuilt::Water(water) => self.ground_water_pipeline = water,
             Rebuilt::Plants(pipelines) => self.plants_pipelines = pipelines,
             Rebuilt::Trees(pipelines) => self.tree_pipelines = pipelines,
         }
@@ -1412,6 +1320,7 @@ impl Renderer {
                     (vertex.footing * 255.0).round() as u8,
                     (vertex.tramline * 255.0).round() as u8,
                 ],
+                kind: [if vertex.floor { 255 } else { 0 }, 0, 0, 0],
             })
             .collect();
         let buffer = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
@@ -1436,29 +1345,14 @@ impl Renderer {
             + own_indices
                 .as_ref()
                 .map_or(0, |(_, count)| u64::from(*count) * 2);
-        // the bog's moss clumps on it, none on the ground laid flat as the paper
-        let clumps = if self.flat_ground {
-            Vec::new()
-        } else {
-            crate::clumps::clumps(key, heights)
-        };
-        let clump_bytes: &[u8] = bytemuck::cast_slice(&clumps);
-        let gpu_clumps = (!clumps.is_empty()).then(|| GpuClumps {
-            instances: buffer("moss clumps", clump_bytes, wgpu::BufferUsages::VERTEX),
-            count: clumps.len() as u32,
-        });
         self.grounds.insert(
             key,
             GpuGround {
                 vertices: buffer("chunk ground", vertex_bytes, wgpu::BufferUsages::VERTEX),
                 own_indices,
-                bytes: bytes + clump_bytes.len() as u64,
+                bytes,
             },
         );
-        match gpu_clumps {
-            Some(gpu_clumps) => self.clumps.insert(key, gpu_clumps),
-            None => self.clumps.remove(&key),
-        };
     }
 
     /// The memory the chunks' meshes take of the GPU's, in bytes, the shared triangles
@@ -1470,7 +1364,6 @@ impl Renderer {
     pub fn remove_chunk(&mut self, key: Piece) {
         self.chunks.remove(&key);
         self.grounds.remove(&key);
-        self.clumps.remove(&key);
         self.stands.remove(&key);
         self.waters.remove(&key);
         self.plants.remove(&key);
@@ -1579,6 +1472,7 @@ impl Renderer {
                 position: vertex.position,
                 uv: [0.0, 0.0],
                 colour: vertex.colour,
+                kind: [0; 4],
             })
             .collect();
         self.stands.insert(
@@ -2116,21 +2010,6 @@ impl Renderer {
                                     pass.draw_indexed(0..self.shared_index_count, 0, 0..1);
                                 }
                             }
-                            // the bog's moss clumps standing on it, with the picture and view still bound
-                            if let Some(clumps) = self.clumps.get(&key) {
-                                pass.set_pipeline(&self.clump_pipeline);
-                                pass.set_vertex_buffer(0, self.clump_shape.points.slice(..));
-                                pass.set_vertex_buffer(1, clumps.instances.slice(..));
-                                pass.set_index_buffer(
-                                    self.clump_shape.triangles.slice(..),
-                                    wgpu::IndexFormat::Uint16,
-                                );
-                                pass.draw_indexed(
-                                    0..self.clump_shape.triangle_indices,
-                                    0,
-                                    0..clumps.count,
-                                );
-                            }
                         }
                     }
                     // with a sun, the shadows are cast by it over the frame (`passes_gpu.rs`)
@@ -2373,6 +2252,7 @@ impl Renderer {
             position: vertex.position,
             uv: [0.0, 0.0],
             colour: vertex.colour,
+            kind: [0; 4],
         };
         for (index, draw) in draws.iter().enumerate() {
             let first = screen.len() as u32;
@@ -2545,6 +2425,7 @@ impl Renderer {
                         position: vertex.position,
                         uv: vertex.uv,
                         colour: vertex.colour,
+                        kind: [0; 4],
                     }));
                     runs.push(Run::Modelled {
                         kind: *kind,

@@ -25,6 +25,8 @@ struct WorldVertex {
     @location(0) position: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) colour: vec4<f32>,
+    // more of what the ground is: in x whether it is a wood's floor (`WorldGpuVertex::kind`)
+    @location(3) kind: vec4<f32>,
 }
 
 struct Fragment {
@@ -126,8 +128,7 @@ fn modelled_main(fragment: Fragment) -> @location(0) vec4<f32> {
     return vec4<f32>(mix(painted * fragment.colour.r, vec3<f32>(1.0), fragment.colour.g), 1.0);
 }
 
-// A number from 0 to 1 belonging to a cell and a salt, the same in Rust (`clumps::hash`): the bog's moss and its
-// clumps.
+// A number from 0 to 1 belonging to a cell and a salt, for the bog's moss.
 fn moss_hash(cell: vec2<i32>, salt: u32) -> f32 {
     var value = bitcast<u32>(cell.x) * 1597334677u ^ bitcast<u32>(cell.y) * 3812015801u ^ salt * 2798796415u;
     value = (value ^ (value >> 16u)) * 2246822519u;
@@ -136,18 +137,13 @@ fn moss_hash(cell: vec2<i32>, salt: u32) -> f32 {
     return f32(value >> 8u) / 16777216.0;
 }
 
-// A bog's moss clump's radius towards `angle` (radians from east) as a share of its radius, and its change with the
-// angle, for the turns of its outline's three waves and `lobes`: the depth and the waves' weights
-// (`clumps::outline`, whose numbers the shaders that draw moss hold as `CLUMP_LOBES`).
-fn clump_outline(angle: f32, turns: vec3<f32>, lobes: vec4<f32>) -> vec2<f32> {
-    let phase = vec3<f32>(2.0, 3.0, 5.0) * angle + turns;
-    let depth = lobes.x;
-    let value = (1.0 + depth * dot(lobes.yzw, cos(phase))) / (1.0 + depth);
-    let change = -depth * dot(lobes.yzw * vec3<f32>(2.0, 3.0, 5.0), sin(phase)) / (1.0 + depth);
-    return vec2<f32>(value, change);
-}
-
-// The turns of the outline of the moss clump of a cell of its lattice (`clumps::clump_of`).
-fn clump_turns(corner: vec2<i32>) -> vec3<f32> {
-    return 6.2831853 * vec3<f32>(moss_hash(corner, 830u), moss_hash(corner, 831u), moss_hash(corner, 832u));
+// The same moss patches tint the ground and carry its short shoots.
+fn moss_mat(world: vec2<f32>) -> f32 {
+    let at = world / 0.85;
+    let cell = vec2<i32>(floor(at));
+    let part = fract(at);
+    let blend = part * part * (3.0 - 2.0 * part);
+    let west = mix(moss_hash(cell, 1553u), moss_hash(cell + vec2<i32>(0, 1), 1553u), blend.y);
+    let east = mix(moss_hash(cell + vec2<i32>(1, 0), 1553u), moss_hash(cell + vec2<i32>(1, 1), 1553u), blend.y);
+    return smoothstep(0.32, 0.73, mix(west, east, blend.x));
 }

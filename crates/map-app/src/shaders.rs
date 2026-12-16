@@ -241,6 +241,39 @@ mod tests {
         }
     }
 
+    /// A const table copied into a function's `var` to be indexed (`var forms = ROW_FORMS;`) is the
+    /// same copy for every invocation, and worse: with eleven rows the plants' far tufts read it
+    /// wrong on Metal, so a heath far off drew a meadow's flowers and flickered, while ten were
+    /// right (2026-12-16). Index the const itself.
+    #[test]
+    fn no_shader_copies_a_const_table_into_a_variable() {
+        use wgpu::naga::{Expression, TypeInner};
+        for shader in LIST {
+            let module = check(&shader.compiled_in())
+                .unwrap_or_else(|why| panic!("the {} shader: {why}", shader.name));
+            let functions = module
+                .functions
+                .iter()
+                .map(|(_, function)| function)
+                .chain(module.entry_points.iter().map(|entry| &entry.function));
+            for function in functions {
+                for (_, local) in function.local_variables.iter() {
+                    let table = matches!(module.types[local.ty].inner, TypeInner::Array { .. });
+                    let copied = local.init.is_some_and(|init| {
+                        matches!(function.expressions[init], Expression::Constant(_))
+                    });
+                    assert!(
+                        !(table && copied),
+                        "the {} shader copies a const table into `{}` in `{}`: index the const",
+                        shader.name,
+                        local.name.as_deref().unwrap_or("?"),
+                        function.name.as_deref().unwrap_or("?")
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_id_is_in_the_list_once_and_the_compiled_in_files_are_the_ones_on_disk() {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

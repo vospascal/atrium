@@ -95,7 +95,7 @@ pub const STUBBLE_HEIGHT: f64 = 0.15;
 
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64, Form); 10] = [
+const ROWS: [(TileKind, f64, f64, Form); 11] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Grass),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
@@ -106,6 +106,9 @@ const ROWS: [(TileKind, f64, f64, Form); 10] = [
     (TileKind::Sand, 0.8, 0.0, Form::Marram),
     (TileKind::Crop, 0.85, 0.0, Form::Wheat),
     (TileKind::Bog, 0.45, 0.0, Form::Bog),
+    // an orchard's floor is mostly low grass (Pascal 2026-12-16: "orchard mostly have just low grass as base"),
+    // a pasture's
+    (TileKind::Orchard, 0.10, 0.01, Form::Grass),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -138,8 +141,8 @@ pub enum Form {
     Wheat = 5,
     /// A raised bog's tussocks (Pascal 2026-12-15, "Hoogveen" in `docs/sketches/dutch-nature-tiles-set-2.png`):
     /// hare's-tail cotton grass and purple moor grass in bright green tussocks over the sphagnum, some holding up
-    /// the white heads of cotton grass, and a scattered head in the wet hollows between them. The sphagnum itself is
-    /// the ground's (`Ground::with_moss`), as it covers it all.
+    /// the white heads of cotton grass, and a scattered head in the wet hollows between them. Sphagnum covers the
+    /// ground (`Ground::with_moss`) and has tiny shoots between those plants at close range.
     Bog = 6,
 }
 
@@ -690,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_tussocks_on_a_bog_and_nothing_else_yet(
+    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_tussocks_on_a_bog_low_grass_in_an_orchard_and_nothing_else_yet(
     ) {
         let grown: Vec<TileKind> = TileKind::ALL
             .into_iter()
@@ -704,6 +707,7 @@ mod tests {
                 TileKind::Hay,
                 TileKind::Damp,
                 TileKind::Crop,
+                TileKind::Orchard,
                 TileKind::Heath,
                 TileKind::Bog,
                 TileKind::Sand,
