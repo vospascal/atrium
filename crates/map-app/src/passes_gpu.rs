@@ -374,13 +374,14 @@ impl PassGpu {
         );
     }
 
-    /// Records the trees' shadows into the mask, from the depth `read_depth` took: for each of `stands`, a
-    /// chunk's instances and how many of them, the first so many, cast one.
-    pub fn draw_shadows<'stand>(
+    /// Records the trees' shadows into the mask, from the depth `read_depth` took: the trees of `instances`
+    /// at the places of each of `casting` cast one.
+    pub fn draw_shadows(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        stands: impl Iterator<Item = (&'stand wgpu::Buffer, u32)>,
+        instances: &wgpu::Buffer,
+        casting: impl Iterator<Item = std::ops::Range<u32>>,
         timer: Option<&mut PassTimer>,
     ) {
         let Some(textures) = &self.textures else {
@@ -403,11 +404,9 @@ impl PassGpu {
         });
         pass.set_pipeline(&self.shadow_pipeline);
         pass.set_bind_group(0, &bind, &[]);
-        for (instances, trees) in stands {
-            if trees > 0 {
-                pass.set_vertex_buffer(0, instances.slice(..));
-                pass.draw(0..36, 0..trees);
-            }
+        pass.set_vertex_buffer(0, instances.slice(..));
+        for trees in casting.filter(|trees| !trees.is_empty()) {
+            pass.draw(0..36, trees);
         }
     }
 

@@ -148,6 +148,10 @@ pub struct Screen {
     /// The day's panel's picture that is in the renderer: what it shows, at which scale, and its size in
     /// physical pixels.
     day_panel_picture: Option<(crate::day_panel_svg::Shown, f64, (f64, f64))>,
+    /// The stats panel's lines while it is shown (`stats.rs`), and its picture that is in the renderer:
+    /// the lines, at which scale, and its size in physical pixels.
+    stats_lines: Option<Vec<String>>,
+    stats_picture: Option<(Vec<String>, f64, (f64, f64))>,
     /// The chunks that have water, each with the ground its moving water is on, if it has any.
     waters: BTreeMap<Piece, Option<MetreRect>>,
     /// Where the sea's waves get to under the wind, from the chunks that have arrived (`shelter.rs`).
@@ -204,6 +208,8 @@ impl Screen {
             layers_open: false,
             layers_picture: None,
             day_panel_picture: None,
+            stats_lines: None,
+            stats_picture: None,
             waters: BTreeMap::new(),
             sheltered: Sheltered::default(),
             living: true,
@@ -522,6 +528,46 @@ impl Screen {
     fn day_panel_drawing(&self) -> Option<PixelRect> {
         let (left, top) = self.day_panel_corner()?;
         let (_, _, (width, height)) = self.day_panel_picture.as_ref()?;
+        Some(PixelRect {
+            left: (left * self.scale_factor).round(),
+            top: (top * self.scale_factor).round(),
+            width: *width,
+            height: *height,
+        })
+    }
+
+    /// The stats panel is to say `lines`, or is not shown.
+    pub fn set_stats_lines(&mut self, lines: Option<Vec<String>>) {
+        if lines.is_none() {
+            self.stats_picture = None;
+        }
+        self.stats_lines = lines;
+    }
+
+    /// What the stats panel's picture is to say and at which scale, if the one in the renderer is not
+    /// that (`stats_svg::keep_current`).
+    pub fn stats_wanted(&self) -> Option<(Vec<String>, f64)> {
+        let lines = self.stats_lines.as_ref()?;
+        let held = self
+            .stats_picture
+            .as_ref()
+            .is_some_and(|(held, scale, _)| held == lines && *scale == self.scale_factor);
+        (!held).then(|| (lines.clone(), self.scale_factor))
+    }
+
+    /// The stats panel's picture of `lines` at `scale_factor`, of this many pixels, is in the renderer.
+    pub fn stats_drawn(&mut self, lines: Vec<String>, scale_factor: f64, width: u32, height: u32) {
+        self.stats_picture = Some((lines, scale_factor, (f64::from(width), f64::from(height))));
+    }
+
+    /// Where the stats panel's picture is drawn, in physical pixels, while it is shown and drawn.
+    fn stats_drawing(&self) -> Option<PixelRect> {
+        self.stats_lines.as_ref()?;
+        let (_, _, (width, height)) = self.stats_picture.as_ref()?;
+        let (left, top) = crate::stats_svg::corner(
+            self.palette_width() / self.scale_factor,
+            (self.window_width - self.palette_width()) / self.scale_factor,
+        );
         Some(PixelRect {
             left: (left * self.scale_factor).round(),
             top: (top * self.scale_factor).round(),
@@ -1289,6 +1335,7 @@ impl Screen {
             scale: self.scale_drawing(),
             layers: self.layers_drawing(),
             day_panel: self.day_panel_drawing(),
+            stats: self.stats_drawing(),
             steps: self.steps,
             plants: self.plants,
             trees: self.trees,
@@ -1718,9 +1765,13 @@ pub(crate) mod tests {
         let key = Piece::new(0, -1);
         assert!(screen.chunk_arrived(key, &some_land()));
         let after = screen.draws(&[], &[], &[], None);
-        assert!(after.contains(&Draw::Mesh {
-            surface: Surface::Chunk(key)
-        }));
+        assert!(after.iter().any(|draw| matches!(
+            draw,
+            Draw::Mesh {
+                surface: Surface::Chunk(piece),
+                ..
+            } if *piece == key
+        )));
     }
 
     /// A close view of the middle of the page, with the chunks of it shown.
@@ -1745,6 +1796,7 @@ pub(crate) mod tests {
             .filter_map(|draw| match draw {
                 Draw::Mesh {
                     surface: Surface::Detail(piece),
+                    ..
                 } => Some(*piece),
                 _ => None,
             })

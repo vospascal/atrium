@@ -191,16 +191,21 @@ impl Headless {
             crate::day_panel_svg::keep_current(&mut self.screen, renderer)?;
         }
         self.screen.set_seconds(self.clock.seconds(0.0) as f32);
-        let flat_hexes = self.session.flat_hexes();
-        let spot_hexes = self.session.spot_hexes(None);
-        let rim = self.session.rim().to_vec();
         let (width, height) = self.size;
-        let draws = self.screen.draws(&flat_hexes, &spot_hexes, &rim, None);
+        let draws = self.frame_list();
         let renderer = self
             .renderer
             .as_mut()
             .ok_or("the renderer is made before anything is drawn")?;
         offscreen::draw_to_image(renderer, width, height, &draws)
+    }
+
+    /// The draw list of the frame as it is now.
+    fn frame_list(&mut self) -> Vec<crate::scene::Draw> {
+        let flat_hexes = self.session.flat_hexes();
+        let spot_hexes = self.session.spot_hexes(None);
+        let rim = self.session.rim().to_vec();
+        self.screen.draws(&flat_hexes, &spot_hexes, &rim, None)
     }
 
     fn outcome(&self, before: u64) -> EditOutcome {
@@ -433,6 +438,36 @@ impl World for Headless {
             WayErase::Generated => self.session.erase_generated_path()?,
         }
         Ok(self.outcome(before))
+    }
+
+    fn stats(&mut self, parts: bool) -> Result<crate::stats::Stats, String> {
+        self.draw_now()?;
+        let draws = self.frame_list();
+        let size = self.size;
+        let renderer = self
+            .renderer
+            .as_mut()
+            .ok_or("the renderer is made before anything is drawn")?;
+        let parts = if parts {
+            let lines = crate::bench::profile::parts(renderer, size, &draws, 15)?;
+            crate::stats::Parts::of(&lines, size)
+        } else {
+            None
+        };
+        let held = crate::stats::held(&renderer.held());
+        Ok(crate::stats::Stats {
+            frames: None,
+            processor: None,
+            gpu: None,
+            plants: self.screen.plants_counted(),
+            trees: self.screen.trees_counted(),
+            held,
+            parts,
+        })
+    }
+
+    fn show_stats(&mut self, _on: bool) -> Result<(), String> {
+        Err("a headless world has no window to show the stats panel in".to_string())
     }
 
     fn screenshot(&mut self, request: &ShotRequest) -> Result<Shot, String> {

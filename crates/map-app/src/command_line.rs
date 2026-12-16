@@ -126,6 +126,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   V             the tide an hour later, from high water to low water and back; shift-V high water
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high
+  I             the stats panel: frames, the processor's and the GPU's time, what is drawn and held;
+                shift-I measures what each part of the frame costs (the window stands a second or two)
   0             the whole map in view again, from the tilt and turn the camera has (the button over the + and -)
   the person    the top button of the stack: a circle follows the pointer over the ground, and a click there (or
                 letting the button go there) stands a person on it; Escape or the button again does not

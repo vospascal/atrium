@@ -1349,8 +1349,9 @@ the pale streaks left in the sea on the full map (left of the middle) were not t
 
 `--bench-profile` (and the MCP `bench` tool's `profile` action, `bench/profile.rs`) draws each scenario at its
 first time many times (15 by default), waits for the GPU after each, and takes the median; then again with
-one part left out of the draw list at a time: the plants, the trees, their shadows on the ground, the water,
-the passes over the frame. **A part's cost is what leaving it out saves.** Nothing is read back, and the size
+one part left out of the draw list at a time: the ground, the plants, the trees, their shadows on the ground,
+the water, the landmarks, the passes over the frame (the ground and the landmarks since 2026-12-16; the water is
+painted on the ground's meshes, so it is a share of the ground's cost, not beside it). **A part's cost is what leaving it out saves.** Nothing is read back, and the size
 is chosen: the map window draws at its physical pixels, so a Retina window is `--size 2880x1800`, four
 samples each. It also says how many chunks, tufts and trees a frame draws, and how long its draw list takes
 to make (under 0.05 ms; the first one of a scenario takes about 5, once). Pascal asked for it on 2026-12-13
@@ -1434,6 +1435,77 @@ Every view is now under 16.7 ms (60 a second) at a Retina size. **In the window 
 read with the `world` tool after `view` moved it, living water in sight): the opening view 120 fps, the
 display's own rate (8.3 ms, worst 9.9); the five close views 84 to 100 fps (10.0 to 11.9 ms a frame), their
 worst frame 17 to 26 ms in the seconds after the move, while the sharper pictures of the new view arrive.
+
+## Far ground, far grass and far trees drawn as far as they are (2026-12-16)
+
+Pascal, from the stats panel: "far ground first", on the 70 by 70 start map seen whole from above, where a frame
+took 18 to 22 ms.
+
+**A far chunk's ground has a cell every 2, 4 or 8 metres** (`terrain::stride_indices`, `mesh_stride`). The same
+vertices, a coarser index list: a quad every `stride` inside, and round it a band joining the chunk's full row of
+side points to the coarse ring, so every stride meets a neighbour on the same line and no crack opens (a test
+counts the area and the side edges). A chunk takes the coarsest whose cells are at most `GROUND_CELL_PIXELS` (6)
+where it is nearest; with everything in full (`L`) the full mesh. Measured at 2880x1800 from above: the ground
+13.2 ms to 6.0, its water 7.4 to 3.8, the frame about 21 to 14; in the window 52 fps to 81.
+
+**Each tree is judged where it stands** (`tree_forms::by_screen`, `scene::standing_in_sight`): out of the view it is
+left out (`Camera::depth_of_ball`), and its form is picked by its own crown's size on the screen. Judged by its
+chunk's nearest point, every tree of a chunk one walks in was drawn in full, the far ones too: in a walk 1,956 near
+trees became 1,073 and the triangles 2.09 M 1.30 M. The trees drawn are taken from the chunk's into one buffer a
+frame in the order they are drawn (`Renderer::frame_trees`); the chunk's own instances are kept on the CPU.
+
+**A far tuft of grass is at least three pixels wide at low quality** (`Steps::tuft`, two at medium, one at high):
+from further away a third as many tufts, each three times wider, cover the same ground. Walking on the 70 by 70
+map at 2880x1800 the tufts went from 3.9 M to 1.5 M and the plants from 9.3 ms to 4.1 to 5.2; from above they were
+already cheap (0.6 ms). Pascal: "tufts/grass all that should probably have a way lower version of it".
+
+### Decisions that look wrong and are right
+
+- **The far grass's cost was tufts a pixel wide, not their form.** They were already one triangle each; a million
+  triangles of a pixel are each shaded as a block of four. Wider and fewer, the field's grain is the same at 3
+  pixels; at 4 the grass at 50 m got coarser, so 3. In the small low-quality bench picture the meadow reads a
+  little lighter, as more of the drawing shows between the tufts.
+- **The cost of the ground from above was the GPU shading each pixel many times, not the water's details.**
+  Raising the step under which a shader's detail is averaged changed nothing (7.5 to 6.8 to 7.3 ms); a cell of a
+  metre is under a pixel there, and the GPU shades blocks of two by two pixels, so each tiny triangle ran the
+  ground's and the water's shaders for pixels it did not cover. Coarser cells halved both.
+- **The side of a coarse chunk stays at every point.** A coarse side would meet a neighbour drawn finer with a crack
+  along it; the band costs a few hundred triangles a chunk.
+- **The marks a mesh carries blur on a far chunk** (moss, tramlines, bare sand are a vertex each metre): at 6 pixels
+  a cell they are under what the eye takes apart; the far tramlines of `harvested-fields-wide` are a little fainter.
+- **A tree's size on the screen is its crown's, its being in view its whole ball's.** The whole tree's ball (trunk
+  too) put the crown too near and drew trees in full that were not.
+- **Small trees at a wood's edge are now the plain ball when they are small** (15 to 20 pixels): that is the rule,
+  which the chunk's nearest point had hidden; Pascal approved the pictures ("approve them").
+
+## The stats panel: what a frame costs, in the window (2026-12-16)
+
+Pascal asked for "a more detailed debug stat" before choosing what to make faster. `I` shows a panel in the map
+area's top right corner, under the day's panel (`stats.rs`, `stats_svg.rs`); the `stats` tool says the same
+(`{"panel": true}` shows it, `{"parts": true}` measures the parts first; `says` is the panel's lines):
+
+- the frames a second, the mean and the worst frame of the last half second (the title's counter);
+- the processor's time for a frame: making the draw list (`list`) and recording and submitting it (`record`);
+- the GPU's time for the frame and for each pass, from its timestamps, read **live** while the panel is shown
+  (`PassTimer::new_live`): a frame's timestamps are copied and read when the GPU has them, a frame or two later,
+  and the frames between are not read, so nothing waits for the GPU. The frame's time is from the first pass's
+  start to the last one's end;
+- the tufts, the trees in each form with their triangles and shadows, and the GPU memory held, the two largest;
+- with shift-`I`, what each part costs: the profile's way, the window's own draw list drawn 15 times without each
+  part at the window's size (about a second and a half), and "the rest", what no part holds (the sky, the panels,
+  a frame's own cost).
+
+The panel is a picture like the other panels, drawn again only when its lines change, twice a second.
+
+### Decisions that look wrong and are right
+
+- **The passes' times add up to more than the frame.** On this Mac the GPU overlaps passes (the plants' pass
+  starts while the frame's is still running), so a pass's time holds some of its neighbour's; the frame's time is
+  its own span. The surer number for "what to make faster" is a part's cost (shift-`I`).
+- **A pass the GPU drew into the window's own picture reads 0 and is left out** (`over the frame`): Metal does
+  not time it.
+- **The renderer's image slots are a `match`, not a list** (`slot_index`): the list once missed the stats panel's
+  slot, and the window panicked when it was shown; a match refuses a new slot until it has a place.
 
 ## Measured (release, this Mac, 14 cores, 13 draw threads unless said)
 

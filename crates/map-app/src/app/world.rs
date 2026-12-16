@@ -306,6 +306,35 @@ impl World for App {
         Ok(self.edit_outcome(before))
     }
 
+    fn stats(&mut self, parts: bool) -> Result<crate::stats::Stats, String> {
+        if parts {
+            let draws = self.frame_draws();
+            let window = self.window.as_mut().ok_or("the window is not open yet")?;
+            let size = (window.config.width, window.config.height);
+            let lines = crate::bench::profile::parts(&mut window.renderer, size, &draws, 15)?;
+            self.stats.parts = crate::stats::Parts::of(&lines, size);
+            if self.stats.shown {
+                self.refresh_stats_panel();
+            }
+            self.needs_redraw = true;
+        }
+        Ok(self.current_stats())
+    }
+
+    fn show_stats(&mut self, on: bool) -> Result<(), String> {
+        let window = self.window.as_mut().ok_or("the window is not open yet")?;
+        // the GPU's times are read live only while the panel is shown
+        window.renderer.time_passes_live(on);
+        self.stats.shown = on;
+        if on {
+            self.refresh_stats_panel();
+        } else {
+            self.screen.set_stats_lines(None);
+        }
+        self.needs_redraw = true;
+        Ok(())
+    }
+
     fn screenshot(&mut self, request: &ShotRequest) -> Result<Shot, String> {
         if let Some((width, height)) = request.size {
             let (own_width, own_height, _) = self.screen.window();

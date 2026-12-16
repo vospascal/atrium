@@ -128,7 +128,7 @@ mod protocol {
     }
 
     #[test]
-    fn the_tool_list_is_the_thirteen_tools_each_with_a_schema() {
+    fn the_tool_list_is_the_fourteen_tools_each_with_a_schema() {
         let replies = talk(&[r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#]);
         let tools = replies[0]["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools
@@ -150,6 +150,7 @@ mod protocol {
                 "erase_way",
                 "choose",
                 "drag",
+                "stats",
                 "bench"
             ]
         );

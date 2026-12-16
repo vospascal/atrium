@@ -653,6 +653,20 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   drew no plants or trees at all (a corner the far clip wrote twice turned an edge backwards, `sight::clip_convex`);
   tests walk every turn and tilt (Pascal: "first person if you move around it's still buggy", "the issue is
   flickering", "it's good").
+- **The stats panel** (2026-12-16, Pascal: "i feel we should try to optimize the game more", then "i would like to
+  see a more detailed debug stat"). `I` in the window, the `stats` tool from the command line and MCP: frames, the
+  processor's time (list, record), the GPU's frame and pass times read live without waiting, what is drawn and held;
+  shift-`I` measures each part's cost (the profile now also leaves out the ground and the landmarks). A walk in a
+  pasture at 2560x1720 read 14.3 ms: plants 6.4, trees 2.4, the ground 1.0, the rest 4.0.
+- **Far ground coarse, trees judged each where it stands** (2026-12-16, Pascal: "lets do that" for the first person
+  list, then on the 70 by 70 map "22 ms", "from above far away we should use textures", "far ground first"). A far
+  chunk's mesh has a cell every 2, 4 or 8 m with its sides at full detail (from above: the ground 13.2 to 6.0 ms, 52
+  to 81 fps); each tree's form by its own size and out of view left out. Eleven bench pictures changed, approved by
+  Pascal ("approve them"). Far grass at low quality is at least 3 pixels a tuft (walking: plants 9.3 to about 5 ms, 3.9 M tufts to 1.5 M);
+  the low-quality bench meadow changed, approved by Pascal ("approve it"). Open, in his order: far trees as a texture from
+  above (from above the trees and their shadows are 3.6 ms, the grass 0.6); the CPU's draw list (8 ms on the big
+  map, most of it each grass block cut against the sight); the walk's grass (8.3 ms); hidden culling; far woods as
+  one shape.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

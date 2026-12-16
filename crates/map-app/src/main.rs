@@ -72,6 +72,8 @@ mod shown_page;
 mod sight;
 mod sky;
 mod spots;
+mod stats;
+mod stats_svg;
 mod stroke;
 mod sun;
 mod surroundings;

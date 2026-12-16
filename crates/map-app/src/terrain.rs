@@ -22,6 +22,7 @@ use crate::chunks::INNER_UV;
 use crate::land::Land;
 use crate::plants::PlantField;
 use crate::tree_forms::StandSizes;
+use crate::trees::Standing;
 
 /// Cells along a chunk's side.
 pub const CELLS: usize = Heights::ACROSS - 1;
@@ -59,6 +60,8 @@ struct Grid {
     widest: f64,
     /// How large the trees' parts are, in the order they are drawn from (`tree_forms.rs`).
     tree_sizes: StandSizes,
+    /// The trees as a frame judges them, in the same order.
+    standing: Arc<[Standing]>,
     /// What grows on the chunk (`plants.rs`), if anything does.
     plants: Option<Arc<PlantField>>,
 }
@@ -108,8 +111,16 @@ impl Terrain {
                 .map(StandingTree::radius)
                 .fold(0.0, f64::max),
             tree_sizes: StandSizes::of(&land.trees),
+            standing: Arc::from([]),
             plants: land.plants.clone(),
         };
+        grid.standing = crate::tree_forms::widest_first(&land.trees)
+            .map(|tree| {
+                let foot =
+                    Terrain::height_of(&grid, piece, tree.east(), tree.north()).unwrap_or(0.0);
+                Standing::of(tree, foot)
+            })
+            .collect();
         let tallest = land
             .trees
             .iter()
@@ -161,6 +172,11 @@ impl Terrain {
     /// What grows on a chunk, or `None` if nothing does.
     pub fn plants(&self, piece: Piece) -> Option<&PlantField> {
         self.grids.get(&piece)?.plants.as_deref()
+    }
+
+    /// A chunk's trees as a frame judges them, the widest first (`trees::Standing`).
+    pub fn standing(&self, piece: Piece) -> Option<&[Standing]> {
+        self.grids.get(&piece).map(|grid| &*grid.standing)
     }
 
     pub fn tree_sizes(&self, piece: Piece) -> Option<&StandSizes> {
@@ -328,6 +344,100 @@ pub fn complete_indices() -> Vec<u16> {
     cell_indices(|_, _| true)
 }
 
+/// How many metres a cell of a chunk's mesh may be, the finest first: a far chunk is drawn with fewer
+/// points (`mesh_stride`). Each divides `CELLS`.
+pub const STRIDES: [usize; 4] = [1, 2, 4, 8];
+
+/// How many pixels a cell of a chunk's mesh may be across where the chunk is nearest, and no more: the
+/// coarsest of `STRIDES` that stays under it is drawn. By eye, on the 70 by 70 start map from above (a
+/// pixel 0.66 m), where cells of 4 m looked the same as cells of 1 m (2026-12-16): its heights and the
+/// marks it carries (moss, tramlines, bare sand) are then smaller than the eye takes apart. Under a few
+/// pixels a triangle is shaded four times over by the GPU's blocks of two by two pixels, and the
+/// ground's and the water's shaders were the most of a frame from above.
+pub const GROUND_CELL_PIXELS: f64 = 6.0;
+
+/// How many metres a cell of a chunk's mesh is where the screen has `pixels_per_metre` at its nearest
+/// point: the coarsest of `STRIDES` no larger than `GROUND_CELL_PIXELS` there. With every step 0 (all
+/// drawn in full) it is 1.
+pub fn mesh_stride(pixels_per_metre: f64, steps: &crate::by_size::Steps) -> usize {
+    if steps.curve <= 0.0 {
+        return 1;
+    }
+    STRIDES
+        .into_iter()
+        .rev()
+        .find(|stride| *stride as f64 * pixels_per_metre <= GROUND_CELL_PIXELS)
+        .unwrap_or(1)
+}
+
+/// The triangles of a complete chunk drawn with a cell every `stride` metres (`STRIDES`) over the same
+/// vertices: inside, a quad every `stride`; round it a band in which the full row of points on the
+/// chunk's side is joined to the coarse ring inside it. The side is the same points at every stride, so
+/// a chunk meets its neighbour on the same line whatever either is drawn with, and no crack opens.
+pub fn stride_indices(stride: usize) -> Vec<u16> {
+    if stride <= 1 {
+        return complete_indices();
+    }
+    let across = Heights::ACROSS;
+    let index = |(column, row): (usize, usize)| (row * across + column) as u16;
+    let mut indices = Vec::new();
+    // the corners in the same turn as a full cell's north-west, south-west, south-east
+    let mut triangle = |a: (usize, usize), b: (usize, usize), c: (usize, usize)| {
+        let turn = (b.0 as i64 - a.0 as i64) * (c.1 as i64 - a.1 as i64)
+            - (b.1 as i64 - a.1 as i64) * (c.0 as i64 - a.0 as i64);
+        if turn < 0 {
+            indices.extend([index(a), index(b), index(c)]);
+        } else if turn > 0 {
+            indices.extend([index(a), index(c), index(b)]);
+        }
+    };
+    for row in (stride..CELLS - stride).step_by(stride) {
+        for column in (stride..CELLS - stride).step_by(stride) {
+            let north_west = (column, row);
+            let north_east = (column + stride, row);
+            let south_west = (column, row + stride);
+            let south_east = (column + stride, row + stride);
+            triangle(north_west, south_west, south_east);
+            triangle(north_west, south_east, north_east);
+        }
+    }
+    // the four bands: the side's every point, and the coarse ring's, along the side
+    let along: Vec<usize> = (0..=CELLS).collect();
+    let ring: Vec<usize> = (stride..=CELLS - stride).step_by(stride).collect();
+    // each side as a point along it at the chunk's edge, and on the coarse ring inside
+    type Along<'a> = &'a dyn Fn(usize) -> (usize, usize);
+    let sides: [(Along, Along); 4] = [
+        (&|at| (at, 0), &|at| (at, stride)),
+        (&|at| (at, CELLS), &|at| (at, CELLS - stride)),
+        (&|at| (0, at), &|at| (stride, at)),
+        (&|at| (CELLS, at), &|at| (CELLS - stride, at)),
+    ];
+    for (side, inside) in sides {
+        let (mut outer, mut inner) = (0, 0);
+        while outer + 1 < along.len() || inner + 1 < ring.len() {
+            // the next point is the one that comes first along the side
+            let take_outer = inner + 1 == ring.len()
+                || (outer + 1 < along.len() && along[outer + 1] <= ring[inner + 1]);
+            if take_outer {
+                triangle(
+                    side(along[outer]),
+                    inside(ring[inner]),
+                    side(along[outer + 1]),
+                );
+                outer += 1;
+            } else {
+                triangle(
+                    side(along[outer]),
+                    inside(ring[inner]),
+                    inside(ring[inner + 1]),
+                );
+                inner += 1;
+            }
+        }
+    }
+    indices
+}
+
 fn cell_indices(wanted: impl Fn(usize, usize) -> bool) -> Vec<u16> {
     let across = Heights::ACROSS;
     let mut indices = Vec::with_capacity(CELLS * CELLS * 6);
@@ -403,6 +513,66 @@ mod tests {
     use crate::camera::Camera;
     use crate::fixtures::{highest_piece, started_pieces, started_terrain};
     use crate::geometry::{MetreRect, PixelRect};
+
+    /// The corners of a triangle of a chunk's indices, as (column, row).
+    fn corners(triangle: &[u16]) -> [(i64, i64); 3] {
+        let across = Heights::ACROSS as i64;
+        [0, 1, 2].map(|corner| {
+            let index = i64::from(triangle[corner]);
+            (index % across, index / across)
+        })
+    }
+
+    #[test]
+    fn a_coarse_mesh_covers_its_chunk_once_in_one_turn_and_keeps_every_point_of_its_sides() {
+        for stride in STRIDES {
+            let indices = stride_indices(stride);
+            let mut area = 0;
+            let mut side_edges = std::collections::BTreeMap::new();
+            for triangle in indices.chunks(3) {
+                let [a, b, c] = corners(triangle);
+                let turn = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+                assert!(
+                    turn < 0,
+                    "stride {stride}: every triangle turns as a full cell's"
+                );
+                area -= turn;
+                for (from, to) in [(a, b), (b, c), (c, a)] {
+                    let on_a_side = (from.0 == to.0 && (from.0 == 0 || from.0 == CELLS as i64))
+                        || (from.1 == to.1 && (from.1 == 0 || from.1 == CELLS as i64));
+                    if on_a_side {
+                        *side_edges.entry((from.min(to), from.max(to))).or_insert(0) += 1;
+                    }
+                }
+            }
+            // twice the chunk's area: every metre of it under exactly one triangle, as none lies outside it
+            assert_eq!(area, 2 * (CELLS * CELLS) as i64, "stride {stride}");
+            // the sides in metre-long pieces, each once: the same line as a neighbour's at any stride
+            assert_eq!(side_edges.len(), 4 * CELLS, "stride {stride}");
+            assert!(
+                side_edges.values().all(|count| *count == 1),
+                "stride {stride}"
+            );
+            assert!(side_edges
+                .keys()
+                .all(|(from, to)| (from.0 - to.0).abs() + (from.1 - to.1).abs() == 1));
+        }
+        assert_eq!(stride_indices(1), complete_indices());
+        // a far chunk is about a sixteenth of the triangles
+        assert!(stride_indices(4).len() * 10 < complete_indices().len());
+    }
+
+    #[test]
+    fn a_chunk_is_drawn_with_the_coarsest_cells_that_stay_a_few_pixels() {
+        let steps = crate::by_size::Steps::USUAL;
+        // the 70 by 70 map from above: 1.5 pixels to the metre, cells of 4 m are 6 pixels
+        assert_eq!(mesh_stride(1.5, &steps), 4);
+        assert_eq!(mesh_stride(0.5, &steps), 8);
+        assert_eq!(mesh_stride(6.0, &steps), 1);
+        assert_eq!(mesh_stride(3.0, &steps), 2);
+        assert_eq!(mesh_stride(f64::INFINITY, &steps), 1);
+        assert_eq!(mesh_stride(0.5, &crate::by_size::Steps::ALL_IN_FULL), 1);
+    }
 
     fn page() -> MetreRect {
         MetreRect {

@@ -21,7 +21,7 @@ use crate::shelter::Shelter;
 use crate::sight::Sight;
 use crate::sun::Light;
 use crate::terrain::{Terrain, WorldVertex};
-use crate::tree_forms::Drawn;
+use crate::tree_forms::{self, Drawn, OnScreen};
 use crate::walls;
 use crate::wind::Wind;
 use atrium_tiles::{LandmarkKind, Piece};
@@ -59,6 +59,8 @@ pub enum Slot {
     Layers,
     /// The day's panel: its clock, the time and the tide (`day_panel_svg.rs`).
     DayPanel,
+    /// The stats panel (`stats_svg.rs`).
+    Stats,
 }
 
 /// A picture of a chunk's ground.
@@ -125,8 +127,9 @@ pub enum Draw {
     /// A picture on a convex polygon of the paper, given by its corners in
     /// window pixels, in order.
     Ground { slot: Slot, corners: Vec<Corner> },
-    /// A chunk's ground: its mesh with its picture.
-    Mesh { surface: Surface },
+    /// A chunk's ground: its mesh with its picture, a cell every `stride` metres (`terrain::STRIDES`,
+    /// `terrain::mesh_stride`).
+    Mesh { surface: Surface, stride: usize },
     /// Flat triangles in window pixels, three vertices each.
     Triangles(Vec<Vertex>),
     /// Opaque triangles standing in the world, three vertices each.
@@ -135,12 +138,17 @@ pub enum Draw {
     Overlay(Vec<WorldVertex>),
     /// Opaque triangles of the models of a kind of landmark, painted with its picture (`landmarks`).
     Modelled(LandmarkKind, Vec<ModelledVertex>),
-    /// The shadows on the ground of the first so many of a chunk's trees, the widest
-    /// first: see-through, over the ground.
-    Shadows { piece: Piece, trees: u32 },
-    /// The trees of a chunk, as much of them as their size on the screen asks for
-    /// (`by_size.rs`): solid, standing on the ground.
-    Trees { piece: Piece, drawn: Drawn },
+    /// The shadows on the ground of some of a chunk's trees (`Cast`).
+    Shadows { piece: Piece, cast: Cast },
+    /// The trees of a chunk that are in view, as much of each as its size on the screen where it
+    /// stands asks for (`tree_forms::by_screen`): `order` holds their places among the chunk's trees
+    /// (`widest_first`), the largest on the screen first, and `drawn` how many of them are drawn in
+    /// each form. Solid, standing on the ground.
+    Trees {
+        piece: Piece,
+        drawn: Drawn,
+        order: Vec<u32>,
+    },
     /// The small plants of a chunk (`plants.rs`), in the colours of the picture the chunk is
     /// drawn with: of each block that draws any, the first so many of its tufts, in the full strip
     /// or as one triangle each. Solid, standing on the ground.
@@ -154,6 +162,27 @@ pub enum Draw {
     /// Everything drawn so far is multiplied by this colour: the light of the hour on the world,
     /// before what lies over it (the palette, the scale) is drawn.
     Tint([u8; 3]),
+}
+
+/// Whose shadows a chunk's trees cast on the ground.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cast {
+    /// By the drawing's own light: the shadows of the first so many of its trees, the widest first,
+    /// see-through triangles over the ground.
+    First(u32),
+    /// By the sun, over the frame (`passes_gpu.rs`): the trees at these places among the chunk's,
+    /// those in view and those out of it whose shadow reaches into it.
+    Trees(Vec<u32>),
+}
+
+impl Cast {
+    /// How many trees cast one.
+    pub fn trees(&self) -> u32 {
+        match self {
+            Cast::First(trees) => *trees,
+            Cast::Trees(order) => order.len() as u32,
+        }
+    }
 }
 
 /// A hexagon of the ground to fill with a colour, more or less see-through.
@@ -206,6 +235,8 @@ pub struct Frame<'a> {
     pub layers: Option<PixelRect>,
     /// Where the day's panel's picture is, in physical pixels, once it is drawn.
     pub day_panel: Option<PixelRect>,
+    /// Where the stats panel's picture is, in physical pixels, while it is shown and drawn.
+    pub stats: Option<PixelRect>,
     /// The living water, or `None` for the drawing's water.
     pub water: Option<LivingWater>,
     /// The passes over the finished frame, if any is on (`passes.rs`).
@@ -273,8 +304,19 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                 [0.0, 0.0, 1.0, 1.0],
             ));
         } else {
+            // the ground is nearer the camera than the paper under it, by no more than this
+            let highest = frame.terrain.highest();
             for chunk in frame.chunks {
+                // the scale where the chunk is nearest; one out of sight is drawn as coarse as can be
+                let pixels_per_metre = frame.sight.map_or(f64::INFINITY, |sight| {
+                    camera
+                        .nearest_depth(sight, chunks::ground(chunk.piece))
+                        .map_or(0.0, |depth| {
+                            camera.pixels_per_metre_at((depth - highest).max(NEAREST_METRES))
+                        })
+                });
                 draws.push(Draw::Mesh {
+                    stride: crate::terrain::mesh_stride(pixels_per_metre, &frame.steps),
                     surface: if chunk.detailed {
                         Surface::Detail(chunk.piece)
                     } else {
@@ -302,25 +344,23 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             } else {
                 Vec::new()
             };
-            let shadows_seen = frame.light.is_none_or(|light| light.shade.is_some());
-            draws.extend(
-                in_sight
-                    .iter()
-                    .filter(|(_, drawn)| shadows_seen && drawn.shadows > 0)
-                    .map(|(piece, drawn)| Draw::Shadows {
-                        piece: *piece,
-                        trees: drawn.shadows,
-                    }),
-            );
-            draws.extend(
-                in_sight
-                    .iter()
-                    .filter(|(_, drawn)| !drawn.is_nothing())
-                    .map(|(piece, drawn)| Draw::Trees {
-                        piece: *piece,
-                        drawn: *drawn,
-                    }),
-            );
+            let mut trees = Vec::new();
+            for stand in in_sight {
+                if let Some(cast) = stand.cast.filter(|cast| cast.trees() > 0) {
+                    draws.push(Draw::Shadows {
+                        piece: stand.piece,
+                        cast,
+                    });
+                }
+                if !stand.drawn.is_nothing() {
+                    trees.push(Draw::Trees {
+                        piece: stand.piece,
+                        drawn: stand.drawn,
+                        order: stand.order,
+                    });
+                }
+            }
+            draws.extend(trees);
         }
         let draped = triangles_on_ground(frame.flat_hexes, frame.terrain, DRAPE_PARTS);
         if !draped.is_empty() {
@@ -394,6 +434,12 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             rect,
         });
     }
+    if let Some(rect) = frame.stats {
+        draws.push(Draw::Quad {
+            slot: Slot::Stats,
+            rect,
+        });
+    }
     if let Some(scale) = &frame.scale {
         // the line lies on the picture's panel, so it waits for the picture
         if let Some(rect) = scale.picture {
@@ -417,15 +463,27 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
 /// the widest crown, any of the camera's sight touches. A tree's foot is in its own
 /// chunk and its crown may reach over the side by its radius; how high the trees
 /// stand is the sight's own (`Camera::with_relief` knows the tallest).
-fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Piece, Drawn)> {
+/// What a frame draws of a chunk's trees (`standing_in_sight`).
+struct StandInSight {
+    piece: Piece,
+    drawn: Drawn,
+    order: Vec<u32>,
+    cast: Option<Cast>,
+}
+
+/// The chunks whose trees or whose trees' shadows are in sight, and of each what is drawn: every tree
+/// judged where it stands, those out of the view left out (`Camera::depth_of_ball`), each as large as it
+/// is on the screen there (`tree_forms::by_screen`). Judged by the chunk alone, all of the trees of a
+/// chunk one walks in were drawn in full, the far ones too, as if they stood at one's feet.
+fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
     // a crown is nearer the camera than the ground it stands on, by no more than this
     let tallest = frame.terrain.tallest();
-    // how far from its tree a shadow of the sun's reaches at most, and which way: a tree whose crown
-    // is out of sight may cast one into it
-    let cast = frame
+    // the sun's way, when it casts shadows: a tree whose crown is out of sight may cast one into it
+    let sun = frame
         .light
         .and_then(|light| Some((light.towards?, light.shade?)))
-        .map(|(towards, _)| shadow_reach(towards, tallest));
+        .map(|(towards, _)| towards);
+    let drawing_light = frame.light.is_none();
     frame
         .chunks
         .iter()
@@ -440,42 +498,101 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Piece, Drawn)> {
                 north: ground.north + reach,
             };
             let Some(sight) = frame.sight else {
-                return Some((chunk.piece, sizes.drawn(f64::INFINITY, &frame.steps)));
+                let drawn = sizes.drawn(f64::INFINITY, &frame.steps);
+                let order: Vec<u32> = (0..drawn.crowns).collect();
+                let cast = match sun {
+                    Some(_) => Some(Cast::Trees(order[..drawn.shadows as usize].to_vec())),
+                    None => drawing_light.then_some(Cast::First(drawn.shadows)),
+                };
+                return Some(StandInSight {
+                    piece: chunk.piece,
+                    drawn,
+                    order,
+                    cast,
+                });
             };
-            let scale = |rect: MetreRect| {
-                // the scale where the rect is nearest: no tree of it is larger on the screen
+            let seen = sight.sees(reached);
+            let shadow_seen = sun.is_some_and(|towards| {
+                let (east, north) = shadow_reach(towards, tallest);
+                sight.sees(MetreRect {
+                    west: reached.west + east.min(0.0),
+                    south: reached.south + north.min(0.0),
+                    east: reached.east + east.max(0.0),
+                    north: reached.north + north.max(0.0),
+                })
+            });
+            if !seen && !shadow_seen {
+                return None;
+            }
+            let standing = frame.terrain.standing(chunk.piece)?;
+            let scale_of = |rect: MetreRect| {
                 camera
                     .nearest_depth(sight, rect)
                     .map_or(f64::INFINITY, |depth| {
                         camera.pixels_per_metre_at((depth - tallest).max(NEAREST_METRES))
                     })
             };
-            if sight.sees(reached) {
-                return Some((chunk.piece, sizes.drawn(scale(reached), &frame.steps)));
-            }
-            // out of sight, but its trees' shadows may be in it: those, and no tree
-            let (east, north) = cast?;
-            let shaded = MetreRect {
-                west: reached.west + east.min(0.0),
-                south: reached.south + north.min(0.0),
-                east: reached.east + east.max(0.0),
-                north: reached.north + north.max(0.0),
+            // no tree is larger on the screen than at the chunk's nearest point: of the widest first, only
+            // those large enough there may be large enough where they stand
+            let may_show = sizes.drawn(scale_of(reached), &frame.steps).crowns as usize;
+            let pixels_per_metre = |depth: f64, near: f64| {
+                camera.pixels_per_metre_at((depth - near).max(NEAREST_METRES))
             };
-            if !sight.sees(shaded) {
-                return None;
+            let mut on_screen = Vec::new();
+            let mut casters = Vec::new();
+            for (place, tree) in standing.iter().enumerate().take(may_show) {
+                let place = place as u32;
+                if seen && camera.depth_of_ball(tree.centre, tree.radius).is_some() {
+                    // the crown's size where its nearest side is
+                    let depth = camera
+                        .project_at(tree.foot[0], tree.foot[1], tree.crown_middle)
+                        .depth;
+                    let scale = pixels_per_metre(depth, tree.crown_reach);
+                    on_screen.push(OnScreen {
+                        tree: place,
+                        crown: 2.0 * tree.crown_radius * scale,
+                        trunk: 2.0 * tree.trunk_radius * scale,
+                    });
+                    continue;
+                }
+                // out of the view: its shadow may reach into it, a ball round the tree and the shadow's tip
+                let Some(towards) = sun else {
+                    continue;
+                };
+                let (east, north) = shadow_reach(towards, tree.top);
+                let shadow_centre = [
+                    tree.centre[0] + east / 2.0,
+                    tree.centre[1] + north / 2.0,
+                    (tree.centre[2] + tree.foot[2]) / 2.0,
+                ];
+                let shadow_radius = tree.radius + east.hypot(north) / 2.0;
+                let seen_shadow = camera
+                    .depth_of_ball(shadow_centre, shadow_radius)
+                    .is_some_and(|depth| {
+                        2.0 * tree.crown_radius * pixels_per_metre(depth, shadow_radius)
+                            >= frame.steps.thing
+                    });
+                if seen_shadow {
+                    casters.push(place);
+                }
             }
-            let shadows = sizes.drawn(scale(shaded), &frame.steps).shadows;
-            Some((
-                chunk.piece,
-                Drawn {
-                    shadows,
-                    trunks: 0,
-                    full: 0,
-                    leafy: 0,
-                    middle: 0,
-                    crowns: 0,
-                },
-            ))
+            let (order, drawn) = tree_forms::by_screen(on_screen, &frame.steps);
+            let cast = if sun.is_some() {
+                let mut shadows = order[..drawn.shadows as usize].to_vec();
+                shadows.extend(casters);
+                Some(Cast::Trees(shadows))
+            } else if drawing_light {
+                // the triangles are the widest first: as far as the last drawn tree among them
+                Some(Cast::First(order.iter().max().map_or(0, |last| last + 1)))
+            } else {
+                None
+            };
+            Some(StandInSight {
+                piece: chunk.piece,
+                drawn,
+                order,
+                cast,
+            })
         })
         .collect()
 }
@@ -740,6 +857,7 @@ mod tests {
             scale: None,
             layers: None,
             day_panel: None,
+            stats: None,
             steps: Steps::ALL_IN_FULL,
             plants: true,
             trees: true,
@@ -942,7 +1060,8 @@ mod tests {
         assert_eq!(
             draws[1],
             Draw::Mesh {
-                surface: Surface::Chunk(CHUNKS[0].piece)
+                surface: Surface::Chunk(CHUNKS[0].piece),
+                stride: 1,
             }
         );
     }
@@ -1129,7 +1248,7 @@ mod tests {
         let surfaces: Vec<Surface> = draws
             .iter()
             .filter_map(|draw| match draw {
-                Draw::Mesh { surface } => Some(*surface),
+                Draw::Mesh { surface, .. } => Some(*surface),
                 _ => None,
             })
             .collect();

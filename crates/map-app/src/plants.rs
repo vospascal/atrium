@@ -412,8 +412,8 @@ pub fn spot(index: u32) -> [f64; 2] {
 }
 
 /// The share of the tufts that is drawn where the screen has `pixels_per_metre`: all of them
-/// while a tuft is `thing` pixels wide, and from further away as many as are that wide when each
-/// is made as much wider.
+/// while a tuft is `Steps::tuft` pixels wide, and from further away as many as are that wide when
+/// each is made as much wider.
 pub fn kept(pixels_per_metre: f64, steps: &Steps) -> f64 {
     (pixels_per_metre * width_per_pixel(steps)).min(1.0)
 }
@@ -447,8 +447,8 @@ pub struct Block {
 /// A tuft's width over the least it is drawn at, in metres to the pixel; with no least, a number
 /// that keeps every tuft at any scale.
 fn width_per_pixel(steps: &Steps) -> f64 {
-    if steps.thing > 0.0 {
-        TUFT_WIDTH_METRES / steps.thing
+    if steps.tuft() > 0.0 {
+        TUFT_WIDTH_METRES / steps.tuft()
     } else {
         1e30
     }
@@ -792,15 +792,16 @@ mod tests {
     #[test]
     fn from_further_away_fewer_tufts_are_drawn_each_as_wide_as_a_thing_is() {
         let steps = Steps::USUAL;
-        // close up every tuft: a tuft of 3.5 cm is a pixel at 28.6 pixels to the metre
+        // close up every tuft: a tuft of 3.5 cm is three pixels at 85.7 pixels to the metre
+        assert_eq!(steps.tuft(), 3.0);
         assert_eq!(kept(100.0, &steps), 1.0);
-        assert_eq!(kept(1.0 / TUFT_WIDTH_METRES + 0.001, &steps), 1.0);
-        // from further away as many as are a pixel wide when each is that much wider
+        assert_eq!(kept(steps.tuft() / TUFT_WIDTH_METRES + 0.001, &steps), 1.0);
+        // from further away as many as are three pixels wide when each is that much wider
         for pixels_per_metre in [20.0, 5.0, 1.0, 0.2] {
             let kept = kept(pixels_per_metre, &steps);
             let width_on_screen = TUFT_WIDTH_METRES / kept * pixels_per_metre;
             assert!(
-                (width_on_screen - steps.thing).abs() < 1e-9,
+                (width_on_screen - steps.tuft()).abs() < 1e-9,
                 "{pixels_per_metre}"
             );
         }

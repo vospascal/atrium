@@ -13,41 +13,59 @@ use super::show::Show;
 /// A part of a frame that can be left out of its draw list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
+    Ground,
     Plants,
     Trees,
     TreeShadows,
     Water,
+    Landmarks,
     Passes,
 }
 
 impl Part {
-    pub const ALL: [Part; 5] = [
+    pub const ALL: [Part; 7] = [
+        Part::Ground,
         Part::Plants,
         Part::Trees,
         Part::TreeShadows,
         Part::Water,
+        Part::Landmarks,
         Part::Passes,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
+            Part::Ground => "the ground",
             Part::Plants => "plants",
             Part::Trees => "trees",
             Part::TreeShadows => "tree shadows",
             Part::Water => "water",
+            Part::Landmarks => "landmarks",
             Part::Passes => "passes over the frame",
         }
     }
 
-    /// Whether `draw` is of this part. Without its `Water` the ground is the drawing's alone, and
-    /// without its `Passes` no pass is drawn over the frame.
+    /// The part whose leaving out leaves this one out too, so this one's cost is in that one's: the
+    /// water is painted on the ground's meshes.
+    pub fn within(self) -> Option<Part> {
+        match self {
+            Part::Water => Some(Part::Ground),
+            _ => None,
+        }
+    }
+
+    /// Whether `draw` is of this part. Without its `Ground` the chunks' meshes are not drawn (the water
+    /// painted on them with them), without its `Water` the ground is the drawing's alone, and without
+    /// its `Passes` no pass is drawn over the frame.
     pub fn has(self, draw: &Draw) -> bool {
         matches!(
             (self, draw),
-            (Part::Plants, Draw::Plants { .. })
+            (Part::Ground, Draw::Mesh { .. })
+                | (Part::Plants, Draw::Plants { .. })
                 | (Part::Trees, Draw::Trees { .. })
                 | (Part::TreeShadows, Draw::Shadows { .. })
                 | (Part::Water, Draw::Water { .. })
+                | (Part::Landmarks, Draw::Modelled(..))
                 | (Part::Passes, Draw::Passes(_))
         )
     }

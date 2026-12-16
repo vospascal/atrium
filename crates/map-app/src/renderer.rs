@@ -16,10 +16,10 @@ use crate::look::Look;
 use crate::pass_timer::PassTimer;
 use crate::passes_gpu::PassGpu;
 use crate::plants::{self, PlantField};
-use crate::scene::{Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
+use crate::scene::{Cast, Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
 use crate::shelter::{self, Shelter};
-use crate::terrain::{complete_indices, GroundMesh, WorldVertex};
+use crate::terrain::{GroundMesh, WorldVertex};
 use crate::tree_forms::{self, Ball, Drawn};
 use crate::trees::{self, Stand, TreeInstance};
 use crate::trees_shader;
@@ -37,13 +37,8 @@ pub const PICTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// a nearer point is the greater (see `shader.wgsl`).
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-const SLOTS: [Slot; 5] = [
-    Slot::SinglePiece,
-    Slot::Palette,
-    Slot::Scale,
-    Slot::Layers,
-    Slot::DayPanel,
-];
+/// How many image slots there are (`slot_index`).
+const SLOTS: usize = 6;
 
 /// A vertex in window pixels, as the CPU has made its clip position.
 #[repr(C)]
@@ -114,8 +109,9 @@ struct GpuPlants {
 /// A chunk's trees on the GPU: an instance of the shared crown and trunk for each,
 /// and the triangles of their shadows.
 struct GpuStand {
-    instances: wgpu::Buffer,
-    trees: u32,
+    /// The trees, kept here: a frame takes those it draws into one buffer (`frame_trees`), in the order
+    /// it draws them in (`Draw::Trees`'s `order`).
+    instances: Vec<TreeInstance>,
     shadows: wgpu::Buffer,
     shadow_vertices: u32,
     bytes: u64,
@@ -192,6 +188,7 @@ enum Run {
     Mesh {
         surface: Surface,
         living: bool,
+        stride: usize,
     },
     Solid {
         vertices: Range<u32>,
@@ -208,9 +205,14 @@ enum Run {
         piece: Piece,
         vertices: u32,
     },
+    /// A chunk's trees: `drawn` counts from `first`, their place in the frame's trees.
     Trees {
-        piece: Piece,
         drawn: Drawn,
+        first: u32,
+    },
+    /// Trees that cast the sun's shadow, at these places in the frame's trees.
+    SunShadows {
+        trees: Range<u32>,
     },
     /// The small plants of a chunk, in the colours of its picture: the draw's own index, whose
     /// blocks say which tufts.
@@ -283,18 +285,20 @@ pub struct Renderer {
     shelter_texture: wgpu::Texture,
     shelter: Option<Arc<Shelter>>,
     view_group: wgpu::BindGroup,
-    images: [Option<GpuImage>; SLOTS.len()],
+    images: [Option<GpuImage>; SLOTS],
     chunks: HashMap<Piece, GpuImage>,
     /// The chunks' own sharper pictures (`detail.rs`).
     details: HashMap<Piece, GpuImage>,
     grounds: HashMap<Piece, GpuGround>,
     /// The triangles of every chunk whose cells are all complete.
-    shared_indices: wgpu::Buffer,
-    shared_index_count: u32,
+    /// The triangles of a complete chunk at each of `terrain::STRIDES`, and how many indices each has.
+    shared_indices: Vec<(usize, wgpu::Buffer, u32)>,
     /// Whether the meshes are made flat: the chunks as squares of paper, for
     /// `--seams`, which compares them with the page in one piece.
     flat_ground: bool,
     screen_buffer: Option<(wgpu::Buffer, u64)>,
+    /// The trees a frame draws, taken from the chunks' in the order it draws them in.
+    frame_trees: Option<(wgpu::Buffer, u64)>,
     world_buffer: Option<(wgpu::Buffer, u64)>,
     /// What the frame is drawn into before it is resolved into the target: the
     /// colour samples, the depth samples and their size.
@@ -1126,15 +1130,21 @@ impl Renderer {
                 },
             ],
         });
-        let indices = complete_indices();
-        let shared_indices = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("shared indices"),
-            size: (indices.len() * 2) as u64,
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        gpu.queue
-            .write_buffer(&shared_indices, 0, bytemuck::cast_slice(&indices));
+        let shared_indices = crate::terrain::STRIDES
+            .into_iter()
+            .map(|stride| {
+                let indices = crate::terrain::stride_indices(stride);
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("shared indices"),
+                    size: (indices.len() * 2) as u64,
+                    usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                gpu.queue
+                    .write_buffer(&buffer, 0, bytemuck::cast_slice(&indices));
+                (stride, buffer, indices.len() as u32)
+            })
+            .collect();
         let landmark_pictures = LandmarkKind::ALL
             .map(|kind| {
                 upload_picture(
@@ -1184,14 +1194,14 @@ impl Renderer {
             shelter_texture,
             shelter: None,
             view_group,
-            images: [const { None }; SLOTS.len()],
+            images: [const { None }; SLOTS],
             chunks: HashMap::new(),
             details: HashMap::new(),
             grounds: HashMap::new(),
             shared_indices,
-            shared_index_count: indices.len() as u32,
             flat_ground: false,
             screen_buffer: None,
+            frame_trees: None,
             world_buffer: None,
             samples: None,
             target_format,
@@ -1264,6 +1274,25 @@ impl Renderer {
             .then(|| PassTimer::new(&self.gpu.device, &self.gpu.queue))
             .flatten();
         self.timer.is_some()
+    }
+
+    /// Times the passes of the frames drawn from now on live, for the stats panel (`take_live_times`),
+    /// or stops; whether they are timed. A profile's timer (`time_passes`) replaces this one.
+    pub fn time_passes_live(&mut self, on: bool) -> bool {
+        if on && self.timer.as_ref().is_some_and(PassTimer::is_live) {
+            return true;
+        }
+        self.timer = on
+            .then(|| PassTimer::new_live(&self.gpu.device, &self.gpu.queue))
+            .flatten();
+        self.timer.is_some()
+    }
+
+    /// Timed live: the GPU's times of the last frame it has given them for since the last call; never
+    /// waits for the GPU.
+    pub fn take_live_times(&mut self) -> Option<crate::pass_timer::FrameTimes> {
+        let timer = self.timer.as_mut().filter(|timer| timer.is_live())?;
+        timer.take_live(&self.gpu.device)
     }
 
     /// The GPU's time for each pass of the last frame drawn, when they are timed.
@@ -1478,21 +1507,14 @@ impl Renderer {
         self.stands.insert(
             key,
             GpuStand {
-                instances: buffer(
-                    "chunk trees",
-                    bytemuck::cast_slice(&stand.instances),
-                    wgpu::BufferUsages::VERTEX,
-                ),
-                trees: stand.instances.len() as u32,
+                instances: stand.instances.clone(),
                 shadows: buffer(
                     "chunk shadows",
                     bytemuck::cast_slice(&shadows),
                     wgpu::BufferUsages::VERTEX,
                 ),
                 shadow_vertices: shadows.len() as u32,
-                bytes: (stand.instances.len() * std::mem::size_of::<TreeInstance>()
-                    + shadows.len() * std::mem::size_of::<WorldGpuVertex>())
-                    as u64,
+                bytes: (shadows.len() * std::mem::size_of::<WorldGpuVertex>()) as u64,
             },
         );
     }
@@ -1503,7 +1525,7 @@ impl Renderer {
             self.stands.values().map(|stand| stand.bytes).sum(),
             self.stands
                 .values()
-                .map(|stand| u64::from(stand.trees))
+                .map(|stand| stand.instances.len() as u64)
                 .sum(),
         )
     }
@@ -1717,8 +1739,8 @@ impl Renderer {
                 self.passes.as_ref().map_or(0, PassGpu::bytes),
             ),
             (
-                "the frame's own vertices",
-                [&self.screen_buffer, &self.world_buffer]
+                "the frame's own vertices and trees",
+                [&self.screen_buffer, &self.world_buffer, &self.frame_trees]
                     .into_iter()
                     .flatten()
                     .map(|(_, size)| *size)
@@ -1734,8 +1756,13 @@ impl Renderer {
 
     /// Draws the list into `target`, which is `width` by `height` pixels.
     pub fn draw(&mut self, target: &wgpu::TextureView, width: u32, height: u32, draws: &[Draw]) {
-        let (screen_vertices, world_vertices, runs, view) =
-            self.vertices_and_runs(width, height, draws);
+        let Listed {
+            screen: screen_vertices,
+            world: world_vertices,
+            trees: frame_trees,
+            runs,
+            view,
+        } = self.vertices_and_runs(width, height, draws);
         if let Some(view) = view {
             self.gpu
                 .queue
@@ -1816,6 +1843,12 @@ impl Renderer {
             &mut self.world_buffer,
             "world vertices",
             &world_vertices,
+        );
+        upload(
+            &self.gpu,
+            &mut self.frame_trees,
+            "frame trees",
+            &frame_trees,
         );
         if self
             .samples
@@ -1972,7 +2005,11 @@ impl Renderer {
                             pass.draw(vertices.clone(), 0..1);
                         }
                     }
-                    Run::Mesh { surface, living } => {
+                    Run::Mesh {
+                        surface,
+                        living,
+                        stride,
+                    } => {
                         let (key, image) = match *surface {
                             Surface::Chunk(key) => (key, self.chunks.get(&key)),
                             Surface::Detail(key) => (key, self.details.get(&key)),
@@ -2003,11 +2040,19 @@ impl Renderer {
                                     pass.draw_indexed(0..*count, 0, 0..1);
                                 }
                                 None => {
-                                    pass.set_index_buffer(
-                                        self.shared_indices.slice(..),
-                                        wgpu::IndexFormat::Uint16,
-                                    );
-                                    pass.draw_indexed(0..self.shared_index_count, 0, 0..1);
+                                    // the coarsest held that is no coarser than asked
+                                    if let Some((_, indices, count)) = self
+                                        .shared_indices
+                                        .iter()
+                                        .rev()
+                                        .find(|(held, _, _)| held <= stride)
+                                    {
+                                        pass.set_index_buffer(
+                                            indices.slice(..),
+                                            wgpu::IndexFormat::Uint16,
+                                        );
+                                        pass.draw_indexed(0..*count, 0, 0..1);
+                                    }
                                 }
                             }
                         }
@@ -2022,15 +2067,15 @@ impl Renderer {
                             pass.draw(0..stand.shadow_vertices.min(*vertices), 0..1);
                         }
                     }
-                    Run::Trees { piece, drawn } => {
-                        if let Some(stand) = self.stands.get(piece) {
+                    Run::Trees { drawn, first } => {
+                        if let Some((frame_trees, _)) = &self.frame_trees {
                             pass.set_bind_group(1, &self.view_group, &[]);
-                            pass.set_vertex_buffer(1, stand.instances.slice(..));
+                            pass.set_vertex_buffer(1, frame_trees.slice(..));
                             // the trunk; then for each form of the ball the line round the crown
                             // (its larger inside) and the crown, each for the trees that have it; a
                             // tree in full (the first) is its parts seen near instead, its wood with them
-                            let held = |trees: Range<u32>| trees.start..trees.end.min(stand.trees);
-                            let near = held(drawn.of_form(Ball::Full));
+                            let held = |trees: Range<u32>| first + trees.start..first + trees.end;
+                            let near = drawn.of_form(Ball::Full);
                             let forms = Ball::ALL
                                 .into_iter()
                                 .zip(&self.crown_shapes)
@@ -2048,7 +2093,6 @@ impl Renderer {
                                 ]
                             }));
                             for (pipeline, shape, trees) in parts {
-                                let trees = held(trees);
                                 if trees.is_empty() {
                                     continue;
                                 }
@@ -2058,29 +2102,30 @@ impl Renderer {
                                     shape.triangles.slice(..),
                                     wgpu::IndexFormat::Uint16,
                                 );
-                                pass.draw_indexed(0..shape.triangle_indices, 0, trees);
+                                pass.draw_indexed(0..shape.triangle_indices, 0, held(trees));
                             }
                             if !near.is_empty() {
                                 pass.set_pipeline(&self.tree_pipelines.near);
-                                pass.set_vertex_buffer(0, stand.instances.slice(..));
+                                pass.set_vertex_buffer(0, frame_trees.slice(..));
                                 // the widest with every leaf; the rest with fewer, drawn from the
                                 // vertices after a full tree's, which is how the shader knows them
                                 let leafy = near.start..near.end.min(drawn.leafy.max(near.start));
                                 let few = leafy.end..near.end;
                                 if !leafy.is_empty() {
-                                    pass.draw(0..trees_shader::NEAR_VERTICES, leafy);
+                                    pass.draw(0..trees_shader::NEAR_VERTICES, held(leafy));
                                 }
                                 if !few.is_empty() {
                                     pass.draw(
                                         trees_shader::NEAR_VERTICES
                                             ..trees_shader::NEAR_VERTICES
                                                 + trees_shader::FEW_LEAVES_VERTICES,
-                                        few,
+                                        held(few),
                                     );
                                 }
                             }
                         }
                     }
+                    Run::SunShadows { .. } => {}
                     Run::Plants { surface, draw } => {
                         let (key, image) = match *surface {
                             Surface::Chunk(key) => (key, self.chunks.get(&key)),
@@ -2159,20 +2204,20 @@ impl Renderer {
                     self.timer.as_mut(),
                 );
                 if plan.shadows {
-                    // the first so many trees of each chunk whose shadows are asked for
-                    let stands = draws.iter().filter_map(|draw| match draw {
-                        Draw::Shadows { piece, trees } => self
-                            .stands
-                            .get(piece)
-                            .map(|stand| (&stand.instances, (*trees).min(stand.trees))),
+                    // the trees whose shadows are asked for, in the frame's trees
+                    let casting = runs.iter().filter_map(|run| match run {
+                        Run::SunShadows { trees } => Some(trees.clone()),
                         _ => None,
                     });
-                    passes.draw_shadows(
-                        &self.gpu.device,
-                        &mut encoder,
-                        stands,
-                        self.timer.as_mut(),
-                    );
+                    if let Some((buffer, _)) = &self.frame_trees {
+                        passes.draw_shadows(
+                            &self.gpu.device,
+                            &mut encoder,
+                            buffer,
+                            casting,
+                            self.timer.as_mut(),
+                        );
+                    }
                 }
             }
         }
@@ -2224,27 +2269,21 @@ impl Renderer {
                 }
             }
         }
-        if let Some(timer) = &self.timer {
+        if let Some(timer) = &mut self.timer {
             timer.resolve(&mut encoder);
         }
         self.gpu.queue.submit([encoder.finish()]);
+        if let Some(timer) = &mut self.timer {
+            timer.submitted();
+        }
     }
 
     /// The vertices the draws are made of (those in window pixels, and those in
     /// the world), the runs of them in order, and the camera's rows if the list has a camera.
-    fn vertices_and_runs(
-        &self,
-        width: u32,
-        height: u32,
-        draws: &[Draw],
-    ) -> (
-        Vec<ScreenVertex>,
-        Vec<WorldGpuVertex>,
-        Vec<Run>,
-        Option<ViewUniform>,
-    ) {
+    fn vertices_and_runs(&self, width: u32, height: u32, draws: &[Draw]) -> Listed {
         let mut screen = Vec::new();
         let mut world = Vec::new();
+        let mut trees = Vec::new();
         let mut runs = Vec::new();
         let mut view = None;
         let mut living = false;
@@ -2332,14 +2371,30 @@ impl Renderer {
                         view.wind = wind_words(*wind);
                     }
                 }
-                Draw::Mesh { surface } => runs.push(Run::Mesh {
+                Draw::Mesh { surface, stride } => runs.push(Run::Mesh {
                     surface: *surface,
                     living,
+                    stride: *stride,
                 }),
-                Draw::Shadows { piece, trees } => runs.push(Run::Shadows {
+                Draw::Shadows {
+                    piece,
+                    cast: Cast::First(trees),
+                } => runs.push(Run::Shadows {
                     piece: *piece,
                     vertices: trees * (tree_forms::shadow_triangle_count() * 3) as u32,
                 }),
+                Draw::Shadows {
+                    piece,
+                    cast: Cast::Trees(order),
+                } => {
+                    if let Some(stand) = self.stands.get(piece) {
+                        let first = trees.len() as u32;
+                        trees.extend(taken(&stand.instances, order));
+                        runs.push(Run::SunShadows {
+                            trees: first..trees.len() as u32,
+                        });
+                    }
+                }
                 Draw::Light(light) => {
                     if let Some(view) = &mut view {
                         let [red, green, blue] = light.direct;
@@ -2381,10 +2436,20 @@ impl Renderer {
                     surface: *surface,
                     draw: index,
                 }),
-                Draw::Trees { piece, drawn } => runs.push(Run::Trees {
-                    piece: *piece,
-                    drawn: *drawn,
-                }),
+                Draw::Trees {
+                    piece,
+                    drawn,
+                    order,
+                } => {
+                    if let Some(stand) = self.stands.get(piece) {
+                        let first = trees.len() as u32;
+                        trees.extend(taken(&stand.instances, order));
+                        runs.push(Run::Trees {
+                            drawn: *drawn,
+                            first,
+                        });
+                    }
+                }
                 Draw::Triangles(triangles) => {
                     screen.extend(triangles.iter().map(
                         |Vertex {
@@ -2434,8 +2499,35 @@ impl Renderer {
                 }
             }
         }
-        (screen, world, runs, view)
+        Listed {
+            screen,
+            world,
+            trees,
+            runs,
+            view,
+        }
     }
+}
+
+/// What a frame's draw list comes to for the GPU: the vertices in window pixels and in the world, the
+/// trees it draws in the order it draws them, the runs that draw them, and the view.
+struct Listed {
+    screen: Vec<ScreenVertex>,
+    world: Vec<WorldGpuVertex>,
+    trees: Vec<TreeInstance>,
+    runs: Vec<Run>,
+    view: Option<ViewUniform>,
+}
+
+/// The trees of `instances` at the places `order` names, in its order; a place that is not there (a
+/// chunk's trees changed since the draw list was made) is left out.
+fn taken<'a>(
+    instances: &'a [TreeInstance],
+    order: &'a [u32],
+) -> impl Iterator<Item = TreeInstance> + 'a {
+    order
+        .iter()
+        .filter_map(|place| instances.get(*place as usize).copied())
 }
 
 /// Puts `vertices` in a buffer that is kept between frames.
@@ -2468,11 +2560,17 @@ fn upload<Vertex: Pod>(
     }
 }
 
+/// A slot's place among the images: a match, so a new slot is refused until it has one (a list of them
+/// once missed the stats panel's and the window panicked when it was shown).
 fn slot_index(slot: Slot) -> usize {
-    SLOTS
-        .iter()
-        .position(|candidate| *candidate == slot)
-        .expect("every slot is listed")
+    match slot {
+        Slot::SinglePiece => 0,
+        Slot::Palette => 1,
+        Slot::Scale => 2,
+        Slot::Layers => 3,
+        Slot::DayPanel => 4,
+        Slot::Stats => 5,
+    }
 }
 
 fn premultiplied(channel: u8, alpha: u8) -> u8 {

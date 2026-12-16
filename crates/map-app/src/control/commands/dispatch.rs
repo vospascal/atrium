@@ -4,7 +4,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, view, way, world_state,
+    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, stats, view, way,
+    world_state,
 };
 use super::{Tool, ToolError};
 use crate::by_size::Quality;
@@ -40,6 +41,7 @@ pub(super) fn call(
         Tool::EraseWay => erase_way::run(world, arguments),
         Tool::Choose => choose::run(world, arguments),
         Tool::Drag => drag::run(world, arguments),
+        Tool::Stats => stats::run(world, arguments),
         Tool::Bench => unreachable!("handled above"),
     }
 }
@@ -59,6 +61,7 @@ impl Tool {
             Tool::EraseWay => "erase_way",
             Tool::Choose => "choose",
             Tool::Drag => "drag",
+            Tool::Stats => "stats",
             Tool::Bench => "bench",
         }
     }
@@ -78,6 +81,7 @@ pub fn title(tool: Tool) -> &'static str {
         Tool::EraseWay => "Erase a path",
         Tool::Choose => "Choose a tool",
         Tool::Drag => "Drag the pointer",
+        Tool::Stats => "What a frame costs",
         Tool::Bench => "The shader bench",
     }
 }
@@ -145,6 +149,15 @@ pub fn description(tool: Tool) -> &'static str {
             the top left (a screenshot's). A drag of under 4 logical pixels is a click. Without a button the pointer only moves, which \
             shows the preview of a straight path from its start; release false leaves the button down for a screenshot of the preview \
             of a path being drawn, and a drag with the same button goes on with it. Only a window has a pointer.",
+        Tool::Stats => "What a frame of the current view costs and what it draws, as the window's stats panel (key I) says \
+            it: the frames a second (`frames`, in a window that is drawing), the processor's time for each frame \
+            (`processor`: making the draw list and recording it, mean and worst over half a second), the GPU's time for \
+            the frame and for each pass (`gpu`, read from its timestamps while the panel is shown; the passes overlap on \
+            the GPU, so they do not add up to the frame), the plants' tufts and the trees drawn, and what the renderer \
+            holds in MB. `parts` true first measures what each part costs (the ground, plants, trees, tree shadows, \
+            water, landmarks, the passes over the frame) by drawing the frame 15 times without it, at the window's size; \
+            the window stands for a second or two. `panel` shows or hides the panel in the window. `says` is the \
+            panel's lines.",
         Tool::Bench => "The shader bench, in this process: action list (the scenarios), draw (one scenario as a picture \
             under the write root), check (compare scenarios with their approved pictures; writes nothing) or sheet \
             (the sheet of scenarios as pictures). Approving a picture is a deliberate command-line act with a reason, \
@@ -204,6 +217,14 @@ pub fn schema(tool: Tool) -> Value {
         Tool::Pointer | Tool::Undo => {
             json!({"type": "object", "properties": {}, "additionalProperties": false})
         }
+        Tool::Stats => json!({
+            "type": "object",
+            "properties": {
+                "parts": {"type": "boolean", "description": "measure what each part of the frame costs first (default false)"},
+                "panel": {"type": "boolean", "description": "show the stats panel in the window, or hide it"},
+            },
+            "additionalProperties": false,
+        }),
         Tool::Way => json!({
             "type": "object",
             "properties": {
@@ -332,6 +353,7 @@ pub fn example(tool: Tool) -> Value {
         Tool::EraseWay => json!({"at": [320, -335], "radius": 4}),
         Tool::Choose => json!({"choice": "footpath"}),
         Tool::Drag => json!({"button": "left", "pixels": [[400, 300], [460, 320], [520, 310]]}),
+        Tool::Stats => json!({"parts": true}),
         Tool::Bench => json!({"action": "draw", "scenario": "pond-tiles", "time": 0}),
     }
 }

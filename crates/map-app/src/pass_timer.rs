@@ -1,8 +1,27 @@
 //! The GPU's own time for each render pass of a frame: a timestamp at the start and at the end of each,
-//! read back after the frame. Only while profiling (`bench/profile.rs`); a frame without a timer writes
-//! none. Needs the device's `TIMESTAMP_QUERY`, which `gpu.rs` asks for where the adapter has it.
+//! read back after the frame. While profiling (`bench/profile.rs`) the read waits for the frame; live,
+//! for the stats panel (`stats.rs`), a frame's timestamps are read when the GPU has them, a frame or
+//! two later, and the frames between are not read. A frame without a timer writes none. Needs the
+//! device's `TIMESTAMP_QUERY`, which `gpu.rs` asks for where the adapter has it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
+
+/// A frame's times read live: each pass's, and the frame's from the first pass's start to the last
+/// one's end (passes the GPU timed as 0 left out of that).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameTimes {
+    pub passes: Vec<(&'static str, Duration)>,
+    pub frame: Duration,
+}
+
+/// A frame's timestamps being copied to where they are read, and whether they are there.
+struct InFlight {
+    labels: Vec<&'static str>,
+    ready: Arc<AtomicBool>,
+    mapped: bool,
+}
 
 pub struct PassTimer {
     set: wgpu::QuerySet,
@@ -11,6 +30,9 @@ pub struct PassTimer {
     labels: Vec<&'static str>,
     /// Nanoseconds a tick of the timestamps.
     period: f32,
+    /// Live: the frame whose timestamps are on their way to be read, if one is.
+    in_flight: Option<InFlight>,
+    live: bool,
 }
 
 impl PassTimer {
@@ -47,7 +69,20 @@ impl PassTimer {
             ),
             labels: Vec::new(),
             period: queue.get_timestamp_period(),
+            in_flight: None,
+            live: false,
         })
+    }
+
+    /// A timer read live (`take_live`), not waited for.
+    pub fn new_live(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<PassTimer> {
+        let mut timer = PassTimer::new(device, queue)?;
+        timer.live = true;
+        Some(timer)
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.live
     }
 
     /// The timestamps for the next pass, named `label`; none once `MOST` passes are timed.
@@ -64,14 +99,62 @@ impl PassTimer {
         })
     }
 
-    /// Records the copy of the frame's timestamps to where they are read, at the end of the frame.
-    pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// Records the copy of the frame's timestamps to where they are read, at the end of the frame. Live,
+    /// only while no frame's are on their way: then this frame's go, and `submitted` sends them.
+    pub fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let count = self.labels.len() as u32 * 2;
         if count == 0 {
             return;
         }
+        if self.live {
+            let labels = std::mem::take(&mut self.labels);
+            if self.in_flight.is_some() {
+                return;
+            }
+            self.in_flight = Some(InFlight {
+                labels,
+                ready: Arc::new(AtomicBool::new(false)),
+                mapped: false,
+            });
+        }
         encoder.resolve_query_set(&self.set, 0..count, &self.resolved, 0);
         encoder.copy_buffer_to_buffer(&self.resolved, 0, &self.read, 0, u64::from(count) * 8);
+    }
+
+    /// Live, after the frame is submitted: asks for its timestamps to be read once the GPU has them.
+    pub fn submitted(&mut self) {
+        let Some(flight) = self.in_flight.as_mut().filter(|flight| !flight.mapped) else {
+            return;
+        };
+        flight.mapped = true;
+        let ready = flight.ready.clone();
+        let bytes = flight.labels.len() as u64 * 16;
+        self.read
+            .slice(..bytes)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                ready.store(result.is_ok(), Ordering::Release);
+            });
+    }
+
+    /// Live: the times of the last frame whose timestamps the GPU has given, if they came since the last
+    /// call; never waits.
+    pub fn take_live(&mut self, device: &wgpu::Device) -> Option<FrameTimes> {
+        let _ = device.poll(wgpu::PollType::Poll);
+        if !self
+            .in_flight
+            .as_ref()
+            .is_some_and(|flight| flight.ready.load(Ordering::Acquire))
+        {
+            return None;
+        }
+        let flight = self.in_flight.take()?;
+        let bytes = flight.labels.len() as u64 * 16;
+        let ticks: Vec<u64> = {
+            let mapped = self.read.slice(..bytes).get_mapped_range().ok()?;
+            bytemuck::cast_slice(&mapped).to_vec()
+        };
+        self.read.unmap();
+        Some(frame_times(&flight.labels, &ticks, f64::from(self.period)))
     }
 
     /// Each pass of the frame that was submitted and how long the GPU took for it, in order; the timer is
@@ -104,13 +187,46 @@ impl PassTimer {
             bytemuck::cast_slice(&mapped).to_vec()
         };
         self.read.unmap();
-        Ok(labels
-            .into_iter()
-            .zip(ticks.chunks_exact(2))
-            .map(|(label, pair)| {
-                let nanoseconds = pair[1].saturating_sub(pair[0]) as f64 * f64::from(self.period);
-                (label, Duration::from_nanos(nanoseconds as u64))
-            })
-            .collect())
+        Ok(frame_times(&labels, &ticks, f64::from(self.period)).passes)
+    }
+}
+
+/// Each pass's time from its two timestamps, `period` nanoseconds a tick, and the frame's from the
+/// earliest start to the latest end of the passes that were timed (a pair of zeros was not).
+fn frame_times(labels: &[&'static str], ticks: &[u64], period: f64) -> FrameTimes {
+    let nanoseconds = |ticks: u64| Duration::from_nanos((ticks as f64 * period) as u64);
+    let pairs = labels.iter().zip(ticks.chunks_exact(2));
+    let passes = pairs
+        .clone()
+        .map(|(label, pair)| (*label, nanoseconds(pair[1].saturating_sub(pair[0]))))
+        .collect();
+    let timed = pairs.filter(|(_, pair)| pair[0] != 0 && pair[1] > pair[0]);
+    let first = timed.clone().map(|(_, pair)| pair[0]).min();
+    let last = timed.map(|(_, pair)| pair[1]).max();
+    let frame = match (first, last) {
+        (Some(first), Some(last)) => nanoseconds(last - first),
+        _ => Duration::ZERO,
+    };
+    FrameTimes { passes, frame }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_lasts_from_the_first_timed_start_to_the_last_end_and_overlaps_count_once() {
+        // two passes that overlap and one the GPU did not time
+        let times = frame_times(&["a", "b", "c"], &[100, 400, 300, 700, 0, 0], 2.0);
+        assert_eq!(
+            times.passes,
+            vec![
+                ("a", Duration::from_nanos(600)),
+                ("b", Duration::from_nanos(800)),
+                ("c", Duration::ZERO)
+            ]
+        );
+        assert_eq!(times.frame, Duration::from_nanos(1200));
+        assert_eq!(frame_times(&["a"], &[0, 0], 1.0).frame, Duration::ZERO);
     }
 }

@@ -130,6 +130,49 @@ impl TreeInstance {
     }
 }
 
+/// A tree as a frame judges it, worked out once when its chunk arrives: where it stands, a ball round
+/// all of it (crown and trunk) to tell whether any of it is in view, and the sizes its form is picked by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Standing {
+    /// The middle of the ball round all of it, east, north and up, and the ball's radius.
+    pub centre: [f64; 3],
+    pub radius: f64,
+    /// Where its foot is: east, north and up.
+    pub foot: [f64; 3],
+    /// How high the crown's middle is, and how far the crown reaches from it at most.
+    pub crown_middle: f64,
+    pub crown_reach: f64,
+    pub crown_radius: f64,
+    pub trunk_radius: f64,
+    /// How high its top is over its foot.
+    pub top: f64,
+}
+
+impl Standing {
+    /// `tree` standing with its foot `ground` metres up.
+    pub fn of(tree: &StandingTree, ground: f64) -> Standing {
+        let (bottom, top) = reach_up(tree);
+        let half_height = (top - bottom) / 2.0;
+        Standing {
+            centre: [tree.east(), tree.north(), ground + bottom + half_height],
+            radius: tree.radius().hypot(half_height),
+            foot: [tree.east(), tree.north(), ground],
+            crown_middle: ground + tree.crown_middle(),
+            crown_reach: tree.radius().max(tree.crown_half_height()),
+            crown_radius: tree.radius(),
+            trunk_radius: tree.trunk_radius(),
+            top,
+        }
+    }
+}
+
+/// How far down and up from its foot a tree reaches: scrub's crown may lie under the foot.
+pub fn reach_up(tree: &StandingTree) -> (f64, f64) {
+    let crown_bottom = tree.crown_middle() - tree.crown_half_height();
+    let crown_top = tree.crown_middle() + tree.crown_half_height();
+    (crown_bottom.min(0.0), crown_top.max(tree.trunk_height()))
+}
+
 /// How far under its foot a trunk of `trunk_radius` goes on ground that rises `slope`
 /// metres to a metre at its steepest: its base is a flat disc, and on a slope the
 /// disc's downhill edge is that far over the ground. Nothing of the trunk's own
@@ -499,6 +542,28 @@ mod tests {
         assert!(dot([0.0, 0.0, 1.0], [east, north, up]) > cosine);
         assert!(dot([0.0, 0.0, -1.0], [east, north, up]) < cosine);
         assert!(dot([0.7, -0.7, 0.0], [east, north, up]) < cosine);
+    }
+
+    #[test]
+    fn a_standing_trees_ball_holds_its_crown_and_its_trunk() {
+        for tree in all_trees() {
+            let ground = 3.0;
+            let Standing { centre, radius, .. } = Standing::of(&tree, ground);
+            let (bottom, top) = reach_up(&tree);
+            // the foot, the crown's widest ring and the top all lie in it
+            let inside = |east: f64, north: f64, up: f64| {
+                let offset = [east - centre[0], north - centre[1], up - centre[2]];
+                (offset[0].powi(2) + offset[1].powi(2) + offset[2].powi(2)).sqrt() <= radius + 1e-9
+            };
+            assert!(inside(tree.east(), tree.north(), ground + bottom));
+            assert!(inside(tree.east(), tree.north(), ground + top));
+            assert!(inside(
+                tree.east() + tree.radius(),
+                tree.north(),
+                ground + tree.crown_middle()
+            ));
+            assert!(top >= tree.trunk_height() && bottom <= 0.0);
+        }
     }
 
     #[test]

@@ -143,6 +143,19 @@ impl Steps {
     /// to 0.8 of a mark's cell, 2026-12-10), now said in pixels and for every detail.
     pub const USUAL: Steps = Quality::Low.steps();
 
+    /// How wide a tuft of grass is at the least on the screen, in pixels: from further away fewer are drawn, each
+    /// wider by as much, covering the same ground (`plants::kept`). A `thing` at high quality, and at low
+    /// `TUFT_PIXELS` things, as far as the quality's far plants go (`plant`), medium between.
+    ///
+    /// Tufts a pixel wide made a far field millions of triangles of a pixel, each shaded as a block of four by the
+    /// GPU: on the 70 by 70 map walking (2880x1800) the plants were 9.3 ms of a 19 ms frame, at 3 pixels 5.2 and
+    /// looking the same (Pascal 2026-12-16: "tufts/grass all that should probably have a way lower version of
+    /// it").
+    pub fn tuft(&self) -> f64 {
+        let far = (self.plant / PLANT_PIXELS).clamp(0.0, 1.0);
+        self.thing * (1.0 + (TUFT_PIXELS - 1.0) * far)
+    }
+
     /// Everything is drawn, in its full form, whatever its size: to compare with. A shader's
     /// detail smaller than a pixel is then drawn as it falls on the pixels, which shimmers.
     pub const ALL_IN_FULL: Steps = Steps {
@@ -234,6 +247,10 @@ const MOST_PIXELS: f64 = 256.0;
 /// How tall a small plant is on the screen, in pixels, under which it is one triangle at low
 /// quality: by eye, from pictures of the whole map beside the full strip's (2026-12-13).
 const PLANT_PIXELS: f64 = 24.0;
+
+/// How many things wide a tuft of grass is at the least at low quality (`Steps::tuft`): by eye, from a walk on the
+/// 70 by 70 map at 1, 2, 3 and 4 (2026-12-16); at 4 the grass at 50 m got a coarser grain, at 3 it did not.
+const TUFT_PIXELS: f64 = 3.0;
 
 /// How wide a tree's crown is on the screen, in pixels, under which it has fewer leaves at low
 /// quality: by eye, from pictures of a wood beside every leaf's (2026-12-13). At 256 a near tree's
@@ -455,6 +472,12 @@ mod tests {
         );
         assert!(low.plant > medium.plant && low.leaves > medium.leaves);
         assert!(medium.plant > high.plant && medium.leaves > high.leaves);
+        // the least tuft: a pixel at high, wider the lower
+        assert_eq!(
+            [low, medium, high].map(|steps| steps.tuft()),
+            [3.0, 2.0, 1.0]
+        );
+        assert_eq!(Steps::ALL_IN_FULL.tuft(), 0.0);
         for steps in [medium, high] {
             let others = Steps {
                 plant: low.plant,

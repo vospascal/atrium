@@ -229,4 +229,10 @@ pub trait World {
     /// Erases ways, or the generated path, and says what it did.
     fn erase_way(&mut self, erase: WayErase) -> Result<EditOutcome, String>;
     fn screenshot(&mut self, request: &ShotRequest) -> Result<Shot, String>;
+    /// What a frame of the view costs and draws (`stats.rs`); with `parts`, what each part of it costs
+    /// is measured first by drawing the frame without it (`bench::profile::parts`), which holds the
+    /// window a second or two.
+    fn stats(&mut self, parts: bool) -> Result<crate::stats::Stats, String>;
+    /// Shows the stats panel in the window, or not; a headless world has no window and refuses.
+    fn show_stats(&mut self, on: bool) -> Result<(), String>;
 }

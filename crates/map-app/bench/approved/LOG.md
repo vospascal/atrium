@@ -238,3 +238,15 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-16 `birches-on-a-bog-close-tiles@0.png`: the bog's relief fades out before its edges, its folds lit smooth, no red specks (Pascal: "Approve them")
 - 2026-12-16 `bog-moss-very-close-tiles@0.png`: the bog's lobes are soft bells, no dark arcs, folds lit smooth (Pascal: "Approve them")
 - 2026-12-16 `swatches-every-kind-of-land-tiles@0.png`: the bog's fixes, a wood's moss floor and an orchard's low grass (Pascal: "Approve them")
+- 2026-12-16 `a-wood-and-a-meadow-at-low-quality-tiles@0.png`: each tree is drawn as large as it is where it stands, not as its chunk's nearest point (Pascal: approve them); and the far ground coarse
+- 2026-12-16 `ao-trees-on-a-dike-tiles@0.png`: each tree is drawn as large as it is where it stands, not as its chunk's nearest point (Pascal: approve them); and the far ground coarse
+- 2026-12-16 `crowns-wood-and-orchard-close-tiles@0.png`: each tree is drawn as large as it is where it stands, not as its chunk's nearest point (Pascal: approve them); and the far ground coarse
+- 2026-12-16 `dof-close-and-tilted-tiles@0.png`: each tree is drawn as large as it is where it stands, not as its chunk's nearest point (Pascal: approve them); and the far ground coarse
+- 2026-12-16 `evening-sun-on-a-wood-and-a-meadow-tiles@0.png`: each tree is drawn as large as it is where it stands, not as its chunk's nearest point (Pascal: approve them); and the far ground coarse
+- 2026-12-16 `grass-at-a-wood-under-the-passes-tiles@0.png`: each tree is drawn as large as it is where it stands, not as its chunk's nearest point (Pascal: approve them); and the far ground coarse
+- 2026-12-16 `swatches-every-kind-of-land-tiles@0.png`: each tree is drawn as large as it is where it stands, not as its chunk's nearest point (Pascal: approve them); and the far ground coarse
+- 2026-12-16 `harvested-fields-wide-tiles@0.png`: a far chunk's ground has a cell every 2, 4 or 8 m, its sides at every point (Pascal: approve them)
+- 2026-12-16 `sea-bay-tiles-4ms@0.png`: a far chunk's ground has a cell every 2, 4 or 8 m, its sides at every point (Pascal: approve them)
+- 2026-12-16 `sea-bay-tiles-8ms@0.png`: a far chunk's ground has a cell every 2, 4 or 8 m, its sides at every point (Pascal: approve them)
+- 2026-12-16 `wheat-fields-wide-tiles@0.png`: a far chunk's ground has a cell every 2, 4 or 8 m, its sides at every point (Pascal: approve them)
+- 2026-12-16 `a-wood-and-a-meadow-at-low-quality-tiles@0.png`: far grass at low quality is at least 3 pixels a tuft, fewer and wider (Pascal: approve it)

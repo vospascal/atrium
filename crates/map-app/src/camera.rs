@@ -589,6 +589,32 @@ impl Camera {
             .min_by(f64::total_cmp)
     }
 
+    /// How deep the middle of a ball of `radius` metres round `centre` (east, north, up) is, if any of it
+    /// is in the view: in front of the near plane and inside each edge of the map area. A test of the ball
+    /// against the view's planes, so a ball beside a corner may pass that is not quite in it, never the
+    /// other way.
+    pub fn depth_of_ball(&self, centre: [f64; 3], radius: f64) -> Option<f64> {
+        let (forward, right, up) = self.axes();
+        let position = self.position();
+        let offset = [
+            centre[0] - position[0],
+            centre[1] - position[1],
+            centre[2] - position[2],
+        ];
+        let depth = dot(offset, forward);
+        if depth + radius <= NEAR_METRES {
+            return None;
+        }
+        let focal = self.focal();
+        // each edge's plane through the eye: across is how far out the ball's middle is, slope the edge's
+        let inside = |across: f64, slope: f64| {
+            (across.abs() - depth * slope) / (1.0 + slope * slope).sqrt() <= radius
+        };
+        let inside_both = inside(dot(offset, right), self.area.width / 2.0 / focal)
+            && inside(dot(offset, up), self.area.height / 2.0 / focal);
+        inside_both.then_some(depth)
+    }
+
     /// Pixels to the metre across the screen at a depth.
     pub fn pixels_per_metre_at(&self, depth: f64) -> f64 {
         self.focal() / depth
@@ -1075,6 +1101,38 @@ mod tests {
                     assert!(camera.sight().sees(tiny), "{x},{y} at {east},{north}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_ball_is_in_view_when_any_of_it_is_and_not_when_it_is_behind_or_beside() {
+        let walking = Camera::walking(page(), area(), (100.0, 100.0), 2.0, 90.0, 30.0);
+        for camera in cameras().into_iter().chain([walking]) {
+            let (forward, right, _) = camera.axes();
+            let eye = camera.position();
+            let ahead = |metres: f64, aside: f64| {
+                [
+                    eye[0] + forward[0] * metres + right[0] * aside,
+                    eye[1] + forward[1] * metres + right[1] * aside,
+                    eye[2] + forward[2] * metres + right[2] * aside,
+                ]
+            };
+            let depth = camera
+                .depth_of_ball(ahead(50.0, 0.0), 1.0)
+                .expect("straight ahead");
+            assert!((depth - 50.0).abs() < 1e-6);
+            assert_eq!(camera.depth_of_ball(ahead(-50.0, 0.0), 1.0), None, "behind");
+            // the right edge at 50 m is this far aside; a ball just past it is out, one reaching over it in
+            let edge = 50.0 * camera.area().width / 2.0 / camera.focal();
+            assert_eq!(
+                camera.depth_of_ball(ahead(50.0, edge + 2.0), 1.0),
+                None,
+                "beside"
+            );
+            assert!(
+                camera.depth_of_ball(ahead(50.0, edge + 0.5), 1.0).is_some(),
+                "over the edge"
+            );
         }
     }
 

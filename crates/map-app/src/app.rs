@@ -116,6 +116,7 @@ pub fn run(
         palette_requested: None,
         shown_title: String::new(),
         frame_counter: FrameCounter::default(),
+        stats: crate::stats::Keeper::default(),
         day_ticked: 0.0,
         needs_redraw: false,
         failure: None,
@@ -177,6 +178,8 @@ struct App {
     shown_title: String,
     /// How fast the window draws, said in its title (`frame_rate.rs`).
     frame_counter: FrameCounter,
+    /// The stats panel's readings and whether it is shown (`stats.rs`, key `I`).
+    stats: crate::stats::Keeper,
     /// The window's time the day's clock last moved at.
     day_ticked: f64,
     needs_redraw: bool,
@@ -392,6 +395,20 @@ impl ApplicationHandler<Event> for App {
                     // `0`: the whole map in view again, as the button over the zoom's does
                     if !command && !event.repeat && character == "0" {
                         self.screen.zoom_stepped(crate::scale_bar::Step::Whole);
+                    }
+                    // `I`: the stats panel on and off; shift-I measures what each part of the frame costs
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("i") {
+                        use crate::control::world::World;
+                        let result = if self.modifiers.shift_key() {
+                            self.show_stats(true)
+                                .and_then(|()| self.stats(true).map(|_| ()))
+                        } else {
+                            let shown = self.stats.shown;
+                            self.show_stats(!shown)
+                        };
+                        if let Err(why) = result {
+                            self.session.say(why);
+                        }
                     }
                     // `Q`: the next quality, low after high
                     if !command && !event.repeat && character.eq_ignore_ascii_case("q") {
@@ -931,6 +948,29 @@ impl App {
         self.session.say(note);
     }
 
+    /// The stats panel says what the stats are now (`stats.rs`).
+    fn refresh_stats_panel(&mut self) {
+        let lines = self.current_stats().lines();
+        self.screen.set_stats_lines(Some(lines));
+    }
+
+    /// What a frame costs and draws, from the readings and the frame's counts, without measuring.
+    fn current_stats(&mut self) -> crate::stats::Stats {
+        crate::stats::Stats {
+            frames: self.frame_counter.reading(),
+            processor: self.stats.processor,
+            gpu: self.stats.gpu.clone(),
+            plants: self.screen.plants_counted(),
+            trees: self.screen.trees_counted(),
+            held: self
+                .window
+                .as_ref()
+                .map(|window| crate::stats::held(&window.renderer.held()))
+                .unwrap_or_default(),
+            parts: self.stats.parts.clone(),
+        }
+    }
+
     fn redraw(&mut self) {
         // the scale's number changes a few times between the whole map and the nearest view, and
         // its picture is a millisecond's drawing: done here, before the frame that shows it
@@ -942,6 +982,9 @@ impl App {
                     })
                     .and_then(|()| {
                         crate::day_panel_svg::keep_current(&mut self.screen, &mut window.renderer)
+                    })
+                    .and_then(|()| {
+                        crate::stats_svg::keep_current(&mut self.screen, &mut window.renderer)
                     })
             {
                 self.session.say(why);
@@ -964,6 +1007,10 @@ impl App {
                 window.renderer.draw(&view, width, height, &draws);
                 let recorded = recording.elapsed();
                 window.renderer.queue().present(frame);
+                if self.stats.shown {
+                    let gpu = window.renderer.take_live_times();
+                    self.stats.frame(listed, recorded, gpu);
+                }
                 if self.timings && began.elapsed() > Duration::from_millis(12) {
                     eprintln!(
                         "slow frame: {:.1} ms, the list {:.1}, recorded and submitted {:.1}",
@@ -977,6 +1024,10 @@ impl App {
                         eprintln!("frames: {reading}");
                     }
                     self.show_title();
+                    if self.stats.shown {
+                        self.stats.read();
+                        self.refresh_stats_panel();
+                    }
                 }
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {

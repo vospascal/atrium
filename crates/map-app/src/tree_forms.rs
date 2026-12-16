@@ -80,8 +80,7 @@ pub struct StandSizes {
 }
 
 impl StandSizes {
-    /// Trees with crowns and trunks this wide, in metres, widest crowns first.
-    #[cfg(test)]
+    /// Trees with crowns and trunks this wide, in metres (or pixels), widest crowns first.
     fn of_widths(crowns: &[f64], trunks: &[f64]) -> StandSizes {
         StandSizes {
             crowns: Sizes::of(crowns.iter().copied()),
@@ -126,6 +125,35 @@ impl StandSizes {
             crowns,
         }
     }
+}
+
+/// A tree as a frame sees it: its place among its chunk's trees (`widest_first`), and how wide its
+/// crown and its trunk are on the screen, in pixels, where it stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OnScreen {
+    pub tree: u32,
+    pub crown: f64,
+    pub trunk: f64,
+}
+
+/// What is drawn of trees each judged where it stands (`OnScreen`), by `steps`: the places of those
+/// drawn, the largest on the screen first, and how many of them are drawn in each form, as
+/// `StandSizes::drawn` says it of a chunk's trees all judged at its nearest point. A tree far off in a
+/// chunk one stands in is then drawn as far as it is, not as the near ones.
+pub fn by_screen(mut trees: Vec<OnScreen>, steps: &Steps) -> (Vec<u32>, Drawn) {
+    trees.sort_by(|one, other| other.crown.total_cmp(&one.crown));
+    let sizes = StandSizes::of_widths(
+        &trees.iter().map(|tree| tree.crown).collect::<Vec<_>>(),
+        &trees.iter().map(|tree| tree.trunk).collect::<Vec<_>>(),
+    );
+    // the widths are pixels already: one pixel to the "metre"
+    let drawn = sizes.drawn(1.0, steps);
+    let order = trees
+        .iter()
+        .take(drawn.crowns as usize)
+        .map(|tree| tree.tree)
+        .collect();
+    (order, drawn)
 }
 
 /// What is drawn of a chunk's trees: each number is the first so many of them, the
@@ -281,6 +309,42 @@ mod tests {
         // so far that nothing is a pixel
         let far = trees.drawn(0.05, &Steps::USUAL);
         assert!(far.is_nothing() && far.shadows == 0);
+    }
+
+    #[test]
+    fn trees_judged_each_where_it_stands_are_drawn_as_large_as_each_is_on_the_screen() {
+        // a chunk's widest tree far off (20 pixels), a narrower one near (80) and one too small to see
+        let trees = vec![
+            OnScreen {
+                tree: 0,
+                crown: 20.0,
+                trunk: 2.0,
+            },
+            OnScreen {
+                tree: 1,
+                crown: 80.0,
+                trunk: 8.0,
+            },
+            OnScreen {
+                tree: 2,
+                crown: 0.4,
+                trunk: 0.04,
+            },
+        ];
+        let (order, drawn) = by_screen(trees, &Steps::USUAL);
+        // the near one first and in full, the far one in the middle form, the third not at all
+        assert_eq!(order, vec![1, 0]);
+        assert_eq!(
+            Ball::ALL.map(|ball| drawn.of_form(ball)),
+            [0..1, 1..2, 2..2]
+        );
+        assert_eq!((drawn.crowns, drawn.trunks, drawn.shadows), (2, 2, 2));
+        // as `StandSizes::drawn` says it of the same widths at one pixel to the metre
+        assert_eq!(
+            drawn,
+            StandSizes::of_widths(&[80.0, 20.0, 0.4], &[8.0, 2.0, 0.04]).drawn(1.0, &Steps::USUAL)
+        );
+        assert_eq!(by_screen(Vec::new(), &Steps::USUAL).0, Vec::<u32>::new());
     }
 
     #[test]
