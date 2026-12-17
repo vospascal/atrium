@@ -9,7 +9,8 @@ use crate::image::Image;
 use crate::rasterise;
 use crate::renderer::Renderer;
 use crate::scale_bar::{
-    self, Says, BUTTON, HEIGHT, PADDING, PANEL_HEIGHT, PANEL_TOP, WHOLE_TOP, WIDTH, ZOOM_TOP,
+    self, Says, ABOVE_GROUND, BUTTON, HEIGHT, PADDING, PANEL_HEIGHT, PANEL_TOP, ROW, WHOLE_TOP,
+    WIDTH, ZOOM_TOP,
 };
 use crate::scene::Slot;
 use crate::screen::Screen;
@@ -113,7 +114,7 @@ pub fn write(says: &Says) -> String {
             );
         }
     }
-    // the panel the number and the line are on, a little see-through
+    // the panel the eye's height, the number and the line are on, a little see-through
     let _ = writeln!(
         svg,
         "<rect x=\"0\" y=\"{PANEL_TOP}\" width=\"{WIDTH}\" height=\"{PANEL_HEIGHT}\" rx=\"6\" fill=\"{PAPER}\" fill-opacity=\"0.85\"/>"
@@ -122,8 +123,21 @@ pub fn write(says: &Says) -> String {
         svg,
         "<text x=\"{}\" y=\"{}\" text-anchor=\"end\" dominant-baseline=\"central\" font-size=\"12\" fill=\"{TEXT}\">{label}</text>",
         WIDTH - PADDING,
-        PANEL_TOP + PADDING + 4.0
+        PANEL_TOP + ROW + PADDING + 4.0
     );
+    // over it how far over the ground the eye is: what it is on the left, lighter, the metres on the right
+    if let Some(above) = &says.above_ground {
+        let middle = PANEL_TOP + PADDING + 4.0;
+        let _ = writeln!(
+            svg,
+            "<text x=\"{PADDING}\" y=\"{middle}\" dominant-baseline=\"central\" font-size=\"11\" fill=\"{TEXT}\" fill-opacity=\"0.6\">{ABOVE_GROUND}</text>"
+        );
+        let _ = writeln!(
+            svg,
+            "<text x=\"{}\" y=\"{middle}\" text-anchor=\"end\" dominant-baseline=\"central\" font-size=\"12\" fill=\"{TEXT}\">{above}</text>",
+            WIDTH - PADDING
+        );
+    }
     svg.push_str("</svg>\n");
     svg
 }
@@ -151,8 +165,31 @@ mod tests {
     fn says(label: &str, person: bool) -> Says {
         Says {
             label: label.to_string(),
+            above_ground: None,
             person,
         }
+    }
+
+    #[test]
+    fn the_panel_says_how_far_over_the_ground_the_eye_is_over_the_lines_number() {
+        let svg = write(&Says {
+            above_ground: Some("150 m".to_string()),
+            ..says("114 m", false)
+        });
+        assert_eq!(svg.matches(&format!(">{ABOVE_GROUND}</text>")).count(), 1);
+        let (above, line) = (
+            svg.find(">150 m</text>").unwrap(),
+            svg.find(">114 m</text>").unwrap(),
+        );
+        let row_of = |at: usize| {
+            let text = &svg[svg[..at].rfind("<text").unwrap()..at];
+            let y = text.split(" y=\"").nth(1).unwrap();
+            y[..y.find('"').unwrap()].parse::<f64>().unwrap()
+        };
+        assert_eq!(row_of(line) - row_of(above), ROW);
+        assert!(row_of(above) > PANEL_TOP && row_of(line) < PANEL_TOP + PANEL_HEIGHT);
+        // walking the label is the eye's height and there is no such row
+        assert!(!write(&says(scale_bar::WALKING_LABEL, true)).contains(ABOVE_GROUND));
     }
 
     #[test]

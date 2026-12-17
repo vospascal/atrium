@@ -98,8 +98,8 @@ pub fn description(tool: Tool) -> &'static str {
             map in view again from the tilt and turn the camera has, as the button over them does. walk true is a \
             person standing at east, north with their eyes 1.9 m above the ground, looking along turn; tilt 90 is \
             then level and goes to 120 (30 degrees up); a walk starts at 85. The answer has the \
-            scale the screen shows: the metres of ground its line stands for (the line is always as long, so this number alone says how far in the view is) and the line's length in logical \
-            pixels; and `drawn`: of the trees standing on the map, how many a frame of this view draws seen near and \
+            scale the screen shows: the metres of ground its line stands for (the line is always as long, so this number alone says how far in the view is), the line's length in logical \
+            pixels, and `eye_above_ground`: the metres the eye is over the ground at the point looked at, as the panel says over the line's number; and `drawn`: of the trees standing on the map, how many a frame of this view draws seen near and \
             far, with a trunk and a shadow, and the triangles of it, and from what size in metres a \
             shader's detail is drawn in full at the point looked at and under what size not at all (`world`'s `sizes` are \
             the steps). In a window this moves the person's own view.",

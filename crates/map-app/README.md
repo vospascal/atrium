@@ -57,7 +57,13 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   for a click. The line is always 120 logical pixels long and its number says how many metres of
   ground that is (114 m, 23 m, 4.7 m), so the number alone says how far in the map is seen from: it was the
   longest round number of metres that fitted, its length and its number both changing, and Pascal could not
-  say how far he was zoomed in ("keep the bar this size but change the meters zoom", 2026-12-17). It is the scale **at the point looked at, across the screen**: a tilted view has no one
+  say how far he was zoomed in ("keep the bar this size but change the meters zoom", 2026-12-17). Over that
+  number the panel says **how far over the ground the eye is** ("above ground 225 m"; Pascal the same day:
+  "can we in the zoom meter thing also show distance to ground?"): the camera's height over the ground at
+  the point it looks at (`Screen::eye_above_ground`), which looking straight down is the distance to that
+  ground and tilted is less than it; it is the height the birds' level is a share of. Walking the panel says
+  the eye's height instead. `view` answers it as `scale.eye_above_ground`. The panel's picture is drawn again
+  when either number's text changes, 0.5 ms (measured, at twice the pixels). The line's is the scale **at the point looked at, across the screen**: a tilted view has no one
   scale, and the ground nearer than that point is larger than the line says. The same thing as a tool:
   Over the + and the - is a button of its own that shows the whole map again (the map app's stack, Pascal
   2026-12-13): the page fitted from the tilt and the turn the camera has, the way back after a walk across it;
@@ -630,8 +636,8 @@ from above .. so we can see them when where looking top down flying around and d
   shows more of their level than their room, so they are flown and drawn as many times larger
   (`View::larger`, `Visit::flown_larger`): the circle so many times as wide, the speeds so many times as
   fast, the bird so many times as large, the bank and the time the same. A gull is so as large and as fast
-  in the window from wherever the map is looked at; with a map of 2.4 km whole in the window it is 1.2 km up,
-  flies round a circle of 250 m and is 50 m across. They are of the view, not of the map. One that is out of the window is gone, and is not kept or brought back. When the person comes
+  in the window from wherever the map is looked at; with a map of 70 by 70 tiles whole in the window the eye
+  is 2.08 km over the ground and a gull is 1.04 km up, its circle some 400 m across and the bird 23 to 54 m. They are of the view, not of the map. One that is out of the window is gone, and is not kept or brought back. When the person comes
   nearer than afar, the gulls in sight roll out of their circles and fly on out of the window, and none
   come. Key `B`, `world {"birds": false}`, `--no-birds` on a `--picture` (one asked for with `spawn` comes all the same); the map's window, the headless
   world and a `--picture` start with them, the drawing's layer is without them.

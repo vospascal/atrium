@@ -99,6 +99,10 @@ impl World for App {
         self.screen.scale_bar()
     }
 
+    fn eye_above_ground(&mut self) -> Option<f64> {
+        self.screen.eye_above_ground()
+    }
+
     fn trees_counted(&mut self) -> Counted {
         self.screen.trees_counted()
     }

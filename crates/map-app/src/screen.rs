@@ -811,6 +811,15 @@ impl Screen {
             .map(|camera| 1.0 / camera.pixels_per_metre())
     }
 
+    /// How many metres the eye is over the ground at the point the camera looks at: looking straight down,
+    /// how far that ground is. Nothing before there is a camera.
+    pub fn eye_above_ground(&self) -> Option<f64> {
+        let camera = self.camera.as_ref()?;
+        let looks_at = camera.view();
+        let ground = self.terrain.height_or_paper(looks_at.east, looks_at.north);
+        Some((camera.pass_view().position[2] - ground).max(0.0))
+    }
+
     /// What the scale's picture is to say and at which scale of the screen, if the one in the
     /// renderer is not that (`scale_bar_svg::keep_current`).
     pub fn scale_wanted(&self) -> Option<(scale_bar::Says, f64)> {
@@ -823,6 +832,10 @@ impl Screen {
             } else {
                 bar.label()
             },
+            above_ground: self
+                .eye_above_ground()
+                .filter(|_| !walking)
+                .map(scale_bar::metres_said),
             person: walking || self.placing,
         };
         let held = self

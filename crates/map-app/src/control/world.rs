@@ -225,6 +225,9 @@ pub trait World {
     /// The scale's line as the screen shows it: the metres it stands for and its length in logical
     /// pixels. Nothing before the map is laid out.
     fn scale(&mut self) -> Option<Bar>;
+    /// How many metres the eye is over the ground at the point the camera looks at, as the scale's panel
+    /// says it. Nothing before the map is laid out.
+    fn eye_above_ground(&mut self) -> Option<f64>;
     /// How many metres a pixel is across at the point looked at. Nothing before the map is laid out.
     fn metres_per_pixel(&mut self) -> Option<f64>;
     /// What a frame of the camera's view draws of the trees, counted.

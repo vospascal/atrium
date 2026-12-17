@@ -123,9 +123,15 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     }
     let now = world.camera().unwrap_or(current);
     let (width, height) = world.size();
-    let scale = world.scale().map(
-        |bar| json!({"says": bar.label(), "metres": rounded(bar.metres), "pixels": rounded(bar.pixels)}),
-    );
+    let above_ground = world.eye_above_ground();
+    let scale = world.scale().map(|bar| {
+        json!({
+            "says": bar.label(),
+            "metres": rounded(bar.metres),
+            "pixels": rounded(bar.pixels),
+            "eye_above_ground": above_ground.map(rounded),
+        })
+    });
     let steps = world.state().sizes;
     let detail = world
         .metres_per_pixel()

@@ -467,7 +467,9 @@ bird). Not done: a shadow on the ground, where on the map
 a gull comes and where it flies to, the other three birds, the wingbeat's rate from Pennycuick's tables.
 
 The palette (2026-12-17): a click on the chosen row chooses none, and then the map is looked at and not
-changed (`choose {"choice": "none"}` from a tool).
+changed (`choose {"choice": "none"}` from a tool). The scale's panel also says how far over the ground the
+eye is ("above ground 225 m", Pascal: "can we in the zoom meter thing also show distance to ground?"), and
+`view` answers it.
 
 ## Shaders for what grows (2026-12-12, in progress)
 

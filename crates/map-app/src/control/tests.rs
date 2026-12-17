@@ -412,9 +412,24 @@ mod tools {
         assert_eq!(before["scale"]["says"], "114 m");
         assert_eq!(before["scale"]["metres"].as_f64(), Some(114.286));
         assert_eq!(before["scale"]["pixels"].as_f64(), Some(120.0));
+        // straight down the eye is as far over the ground as it is from it: twice as far as after a step in
+        let above = |answer: &Value| answer["scale"]["eye_above_ground"].as_f64().unwrap();
+        let ground = ask(
+            &mut context,
+            Tool::Probe,
+            json!({"east": before["camera"]["east"], "north": before["camera"]["north"]}),
+        );
+        let ground = ground["ground_height"].as_f64().unwrap();
+        assert!(above(&before) > 300.0, "{}", above(&before));
         let nearer = ask(&mut context, Tool::View, json!({"zoom": "in"}));
         assert_eq!(nearer["camera"]["metres"].as_f64(), Some(200.0));
         assert_eq!(nearer["scale"]["says"], "57 m");
+        assert!(
+            ((above(&before) + ground) / (above(&nearer) + ground) - 2.0).abs() < 1e-3,
+            "{} {} {ground}",
+            above(&before),
+            above(&nearer)
+        );
         assert_eq!(nearer["camera"]["east"], before["camera"]["east"]);
         let back = ask(&mut context, Tool::View, json!({"zoom": "out"}));
         assert_eq!(back["camera"], before["camera"]);

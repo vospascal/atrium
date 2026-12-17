@@ -11,6 +11,11 @@
 //! across the screen: a tilted view has no one scale, and the ground nearer than that point is larger than
 //! the line says.
 //!
+//! Over the line's number the panel says how far over the ground the eye is (Pascal, 2026-12-17: "can we
+//! in the zoom meter thing also show distance to ground?"): the height of the camera over the ground at
+//! the point it looks at, which is also what the birds' level is a share of. Looking straight down it is
+//! the distance to that ground; tilted, the eye is lower than it is far.
+//!
 //! The same steps are the measure of what is worth drawing: a thing of a size is so many pixels
 //! on a screen that has so many to the metre.
 
@@ -43,11 +48,33 @@ pub const WALKING_LABEL: &str = "eye height 1.9 m";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Says {
     pub label: String,
+    /// How far over the ground the eye is, as the panel's upper row says it; none walking, where the
+    /// label says the eye's height.
+    pub above_ground: Option<String>,
     pub person: bool,
 }
 
-/// How tall the panel with the number and the line is.
-pub const PANEL_HEIGHT: f64 = 34.0;
+/// What the upper row is called.
+pub const ABOVE_GROUND: &str = "above ground";
+
+/// How tall the row that says how far over the ground the eye is, is.
+pub const ROW: f64 = 16.0;
+
+/// How tall the panel with the eye's height, the line's number and the line is.
+pub const PANEL_HEIGHT: f64 = 34.0 + ROW;
+
+/// So many metres in the unit and to the figure that keep it short: `1.24 km`, `114 m`, `4.7 m`, `85 cm`.
+pub fn metres_said(metres: f64) -> String {
+    if metres >= 999.5 {
+        format!("{:.2} km", metres / 1000.0)
+    } else if metres >= 9.95 {
+        format!("{metres:.0} m")
+    } else if metres >= 0.995 {
+        format!("{metres:.1} m")
+    } else {
+        format!("{:.0} cm", metres * 100.0)
+    }
+}
 
 /// The picture of the control: the buttons in a stack at its top right, the panel across its bottom.
 pub const WIDTH: f64 = MOST_BAR + 2.0 * PADDING;
@@ -80,18 +107,9 @@ pub fn bar(pixels_per_metre: f64) -> Bar {
 }
 
 impl Bar {
-    /// What is written over the line, in the unit and to the figure that keep it short: `1.24 km`, `114 m`,
-    /// `4.7 m`, `85 cm`.
+    /// What is written over the line: the metres it stands for (`metres_said`).
     pub fn label(&self) -> String {
-        if self.metres >= 999.5 {
-            format!("{:.2} km", self.metres / 1000.0)
-        } else if self.metres >= 9.95 {
-            format!("{:.0} m", self.metres)
-        } else if self.metres >= 0.995 {
-            format!("{:.1} m", self.metres)
-        } else {
-            format!("{:.0} cm", self.metres * 100.0)
-        }
+        metres_said(self.metres)
     }
 
     /// The line and the marks at its two ends, as rectangles of the picture (left, top, width,

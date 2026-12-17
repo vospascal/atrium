@@ -271,6 +271,11 @@ impl World for Headless {
         self.screen.scale_bar()
     }
 
+    fn eye_above_ground(&mut self) -> Option<f64> {
+        self.lay_out();
+        self.screen.eye_above_ground()
+    }
+
     fn trees_counted(&mut self) -> Counted {
         self.lay_out();
         self.screen.trees_counted()
