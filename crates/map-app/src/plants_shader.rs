@@ -31,6 +31,7 @@ pub fn constants() -> String {
     for (name, value) in numbers {
         let _ = writeln!(text, "const {name}: f32 = {value:?};");
     }
+    text.push_str(&plants::bed_constants());
     let counts = [
         // how many tufts a block has room for, and the blocks along a chunk's side
         ("TUFTS_IN_A_BLOCK", plants::tufts_in_a_block()),
@@ -75,6 +76,7 @@ pub fn constants() -> String {
         ("MARRAM", plants::Form::Marram),
         ("WHEAT", plants::Form::Wheat),
         ("BOG", plants::Form::Bog),
+        ("TULIP", plants::Form::Tulip),
     ] {
         let _ = writeln!(text, "const {name}: u32 = {}u;", form as u32);
     }
@@ -94,12 +96,12 @@ mod tests {
         );
         assert!(text.contains("const BLOCKS_ACROSS: u32 = 8u;"), "{text}");
         assert!(
-            text.contains("const ROW_COLOURS: array<vec3<f32>, 11> = "),
+            text.contains("const ROW_COLOURS: array<vec3<f32>, 12> = "),
             "{text}"
         );
         assert!(text.contains("const TUFT_WIDTH: f32 = 0.035;"), "{text}");
         assert!(
-            text.contains("const ROW_FORMS: array<u32, 11> = "),
+            text.contains("const ROW_FORMS: array<u32, 12> = "),
             "{text}"
         );
         assert!(text.contains("const REED: u32 = 1u;"), "{text}");
@@ -107,6 +109,7 @@ mod tests {
         assert!(text.contains("const HEATHER: u32 = 3u;"), "{text}");
         assert!(text.contains("const MARRAM: u32 = 4u;"), "{text}");
         assert!(text.contains("const WHEAT: u32 = 5u;"), "{text}");
+        assert!(text.contains("const TULIP: u32 = 7u;"), "{text}");
         assert!(text.contains("const TRAMLINE_TOLD: f32 = 4.0;"), "{text}");
         assert!(text.contains("const CHUNK_SIDE: f32 = 128.0;"), "{text}");
         assert!(

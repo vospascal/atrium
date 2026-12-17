@@ -29,7 +29,7 @@ struct TuftFragment {
     // metres a pixel is across where it stands
     @location(1) shape: vec3<f32>,
     // a flower's head colour, and in w: a flower (over 0.5), an old reed's plume, lit as its stem is (over 1.5),
-    // heather's flowers, lit as its bush is (over 2.5)
+    // heather's flowers, lit as its bush is (over 2.5), a tulip's flower, which is its bed's colour (over 3.5)
     @location(2) head: vec4<f32>,
     // the colour of its kind of ground, a little lighter or darker for this tuft
     @location(3) own: vec3<f32>,
@@ -210,6 +210,33 @@ const PHACELIA_MAUVE: vec3<f32> = vec3<f32>(0.62, 0.55, 0.82);
 // lines where the drawing under them is the wheat's own gold (by eye, as the sketch draws them)
 const TRACK_SHADE_WIDTH: f32 = 0.5;
 const TRACK_SHADE: f32 = 0.72;
+// tulips (the `TULIP` form, in flower by choice, by eye from Pascal's pictures of a stand of red tulips and of
+// fields in bands of colour): a clump may stand in each cell of a lattice this many metres across, on this share of
+// the places, and the tufts' places within this many metres across of its middle are its flowers, drawn in towards
+// the middle by this share of their way, each a stem and a flower with a broad leaf of its own ("tulips also have
+// leafes", "they are like groups right not just stalks with a flower", "bigger leafs might help"). The clumps stand
+// close, in beds, and none along the edge between two beds, where the path is (`BED_PATH`; "thats packed to tight",
+// of a field covered edge to edge). A tulip is this much wider than a grass tuft at its flower's widest, 7 cm; its
+// foot, where its leaf sheathes it, its stem and its flower's top are these shares of that. The bare stem ends and
+// the flower begins this far along it (11 cm of a 54 cm tulip, a large flower's), and the flower is widest this
+// far along. A leaf's tip is this share of the plant's height out from its foot and that share up, each more or
+// less by a third. Its green is the grey green of a tulip's leaf. A flower is the colour of its bed (`BED_COLOURS`,
+// the drawing's stripes; `bed_across` in `shader.wgsl` says which, bent as the ground's shader bends them), each
+// clump a little lighter or darker by this much.
+const TULIP_SPACING: f32 = 0.22;
+const TULIP_PLANTS: f32 = 0.95;
+const TULIP_GATHER: f32 = 0.32;
+const TULIP_DRAWN_IN: f32 = 0.6;
+const TULIP_WIDTH: f32 = 2.0;
+const TULIP_FOOT: f32 = 1.2;
+const TULIP_STEM: f32 = 0.2;
+const TULIP_TOP: f32 = 0.5;
+const TULIP_STEM_UNTIL: f32 = 0.8;
+const TULIP_WIDEST: f32 = 0.9;
+const TULIP_LEAF_OUT: f32 = 0.5;
+const TULIP_LEAF_UP: f32 = 0.62;
+const TULIP_GREEN: vec3<f32> = vec3<f32>(0.38, 0.56, 0.34);
+const TULIP_SHADE: f32 = 0.12;
 // between the drifts: wavy hair-grass this tall in metres, in this olive, on this share of the tufts' places,
 // and none where a smooth noise this many metres across is above this (bare sand, the drawing's own colour)
 const HEATH_GRASS_HEIGHT: f32 = 0.3;
@@ -497,6 +524,7 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     let dune = form == MARRAM;
     let wheat = form == WHEAT;
     let bog = form == BOG;
+    let tulip = form == TULIP;
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
@@ -519,6 +547,14 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         bush = bush_at(foot.xy, group, BOG_SPACING, BOG_SHARE, BOG_WIDEST * TUFT_GATHER, 1511u);
         if (bush.size > 0.0) {
             let shift = -bush.out * bush.far * 0.5 * BOG_WIDEST * bush.size * (TUFT_GATHER - 1.0);
+            foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+        }
+    }
+    if (tulip) {
+        // a clump: every tuft's place within its reach is a flower of it, drawn in towards its middle
+        bush = bush_at(foot.xy, 1.0, TULIP_SPACING, TULIP_PLANTS, TULIP_GATHER, 1607u);
+        if (bush.size > 0.0) {
+            let shift = -bush.out * bush.far * 0.5 * TULIP_GATHER * bush.size * TULIP_DRAWN_IN;
             foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
         }
     }
@@ -584,6 +620,11 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     if (stubble && unit(second) >= STUBBLE_SHARE) {
         return fragment;
     }
+    // no plant here, or it stands on the path between two beds
+    let beds = bed_across(foot.xy, BED_LIE, BED_BEND);
+    if (tulip && (bush.size <= 0.0 || abs(beds - round(beds)) * BED_LIE.z < 0.5 * BED_PATH)) {
+        return fragment;
+    }
     let in_flower = heather && unit(first) < flowering(bush.pick);
     // (a heath's share of flowers is how far in a drift of heather it is, not meadow flowers)
     let flower = (unit(first) < grown.z && !rush && !heath && !dune && !bog) || cotton;
@@ -608,6 +649,10 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     if (wheat) {
         // a field of wheat stands even
         height = grown.y * (0.92 + 0.16 * unit(second));
+    }
+    if (tulip) {
+        // a bed of one kind of tulip stands nearly even; the plant's own height, the same for each of its tufts
+        height = grown.y * (0.88 + 0.24 * bush.pick);
     }
     if (reed && flower) {
         height = height * OLD_REED_TALLER;
@@ -715,6 +760,33 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     if (level == 4u) {
         side = 0.0;
     }
+    // a tulip's leaf tip: how far out from the foot, on the ground's plane
+    var leaf_out = vec2<f32>(0.0);
+    if (tulip) {
+        // the strip's nine points: a leaf's tip, then two by two the foot, the stem's top, the flower's widest and its
+        // top, so its seven triangles are the leaf, the stem, and the flower as an egg with a blunt top
+        let alongs = array<f32, 5>(0.0, 0.0, TULIP_STEM_UNTIL, TULIP_WIDEST, 1.0);
+        let widths = array<f32, 5>(0.0, TULIP_FOOT, TULIP_STEM, 1.0, TULIP_TOP);
+        let pair = (point + 1u) / 2u;
+        along = alongs[pair];
+        across = width * TULIP_WIDTH * widths[pair];
+        side = select(1.0, -1.0, point % 2u == 1u);
+        if (point == 0u) {
+            let turn = unit(fifth) * 6.2831853;
+            leaf_out = vec2<f32>(cos(turn), sin(turn)) * height * TULIP_LEAF_OUT * (0.67 + 0.66 * unit(sixth));
+            along = TULIP_LEAF_UP * (0.67 + 0.66 * unit(first));
+        }
+        if (far) {
+            // a flower on a stem: one triangle standing on its point, with the area of the stem and the flower
+            let stem = 0.5 * (TULIP_FOOT + TULIP_STEM) * TULIP_STEM_UNTIL;
+            let flower_low = 0.5 * (TULIP_STEM + 1.0) * (TULIP_WIDEST - TULIP_STEM_UNTIL);
+            let flower_high = 0.5 * (1.0 + TULIP_TOP) * (1.0 - TULIP_WIDEST);
+            along = select(1.0, 0.0, point == 8u);
+            side = select(select(1.0, -1.0, point == 0u), 0.0, point == 8u);
+            across = width * TULIP_WIDTH * 2.0 * (stem + flower_low + flower_high);
+            leaf_out = vec2<f32>(0.0);
+        }
+    }
 
     // which way its tip is from over its foot: its patch's way, its own, and the wind's
     let wind_speed = view.wind.x;
@@ -735,6 +807,11 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
             let nod_turn = unit(plant_hash(fourth + 3u)) * 6.2831853;
             lean = lean + vec2<f32>(cos(nod_turn), sin(nod_turn)) * PLUME_NOD;
         }
+    }
+    if (tulip) {
+        // a fleshy stem: its patch and its own lean much less, the wind as much
+        let wind_lean = wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust);
+        lean = (lean - wind_lean) * REED_LEAN + wind_lean;
     }
     if (wheat) {
         // stiff stems: their patch and their own lean much less, the wind as much
@@ -764,7 +841,7 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     // it turns its width to the camera, as a tuft, which is round, does
     let right = normalize(vec3<f32>(view.row_x.xy, 0.0) + vec3<f32>(0.00001, 0.0, 0.0));
     let place = foot
-        + vec3<f32>(lean * along * along * height, height * along * (1.0 - 0.2 * dot(lean, lean) * along))
+        + vec3<f32>(lean * along * along * height + leaf_out, height * along * (1.0 - 0.2 * dot(lean, lean) * along))
         + right * side * across * 0.5;
 
     fragment.clip = project(place);
@@ -801,6 +878,12 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
             fragment.head = vec4<f32>(fragment.own, 0.0);
         }
     }
+    if (tulip) {
+        fragment.own = TULIP_GREEN * (1.0 + shade);
+        // its flower is its bed's colour, this much lighter or darker
+        let flower_shade = 1.0 + (fract(bush.pick * 7.31) - 0.5) * 2.0 * TULIP_SHADE;
+        fragment.head = vec4<f32>(BED_COLOURS[bed_number(beds, BED_COUNT)] * flower_shade, 4.0);
+    }
     if (cotton) {
         fragment.own = MOOR_GREEN * (1.0 + shade);
         fragment.head = vec4<f32>(COTTON_WHITE, 1.0);
@@ -834,13 +917,13 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         let rise = sqrt(max(1.0 - bush.far * bush.far, 0.0));
         surface = normalize(vec3<f32>(bush.out * bush.far * select(TUFT_RELIEF, BUSH_RELIEF, heather), rise));
     }
-    if (wheat) {
-        // a field of wheat is level at its top, lit as the ground under it is, with no mounds
+    if (wheat || tulip) {
+        // a field of wheat, and a bed of tulips, is level at its top, lit as the ground under it is, with no mounds
         surface = vec3<f32>(0.0, 0.0, 1.0);
     }
     let on_ground = normalize(surface.x * along_east + surface.y * along_north + surface.z * normalize(cross(along_east, along_north)));
     fragment.lit = 0.5 + 0.5 * dot(on_ground, view.light.xyz);
-    if (mound.w > DRY_FROM && !rush && !heather && !marram && !wheat) {
+    if (mound.w > DRY_FROM && !rush && !heather && !marram && !wheat && !tulip) {
         // drier grass, gone a little to straw
         fragment.own = mix(fragment.own, DRY, DRY_MIX);
     }
@@ -867,7 +950,7 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
         colour = fragment.head.rgb * mix(PLUME_FOOT, 1.0, (along - HEAD_FROM) / (1.0 - HEAD_FROM));
     }
     // heather in flower: the spike mauve but for its green tip, lit as the bush is
-    if (fragment.head.w > 2.5 && along > SPIKE_FROM && along < GREEN_TIP_FROM) {
+    if (fragment.head.w > 2.5 && fragment.head.w < 3.5 && along > SPIKE_FROM && along < GREEN_TIP_FROM) {
         colour = fragment.head.rgb;
     }
     // the light on its mound, in three hard tones
@@ -885,5 +968,14 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
         colour = fragment.head.rgb;
     }
     // what is too small to see is the drawing's own colour, which is the field's average
-    return vec4<f32>(mix(drawing, colour, detail_seen(fragment.shape.y, fragment.shape.z)), 1.0);
+    var afar = drawing;
+    if (fragment.head.w > 3.5) {
+        // a tulip's flower is its bed's colour, and so is a bed of them too far to see one by one: the ground's
+        // shader paints the bed that colour there, and the drawing's own stripes are straight where the beds bend
+        afar = fragment.head.rgb;
+        if (along > TULIP_STEM_UNTIL) {
+            colour = fragment.head.rgb;
+        }
+    }
+    return vec4<f32>(mix(afar, colour, detail_seen(fragment.shape.y, fragment.shape.z)), 1.0);
 }

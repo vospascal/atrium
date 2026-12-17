@@ -840,6 +840,12 @@ the beach. Measured over the 120 test maps: every map has bulb fields, none besi
 their neighbours are grass 3175 times against 331 for crop and orchard. And a wiel is given up on a map it would leave without a
 ditch (`dispatch.rs`): a wiel keeps the ditches one tile away, and on one 20x16 map that was the only ditch of the polder.
 
+A bulb field is drawn in beds, the four stripes of its pattern, 4 m wide: pink, yellow, purple and red, deep as a field in
+flower is (Pascal 2026-12-17, of pictures of fields in bands of colour: "deeper color"; they were three pale ones).
+`TileKind::beds` says where the beds lie and their colours, read from the pattern itself, so a consumer can stand its flowers
+in them and leave the paths between free. The stripes turn from north towards the west: the ground is drawn in a group turned
+upside down (`scale(1,-1)`), and a pattern lies in the frame of what it fills, so `rotate(20)` is not clockwise on the page.
+
 And the hay round the peat lake is a closed ring at both sizes (`places::LAKE_SIZES`). Tiles lie at 1, 1.73, 2 and 2.65
 tile widths from a centre tile and a tile is in when it is nearer than the radius, so the smaller ring's radius of 2.0 took the six
 tiles at 1.73 and left out the six at exactly 2: six hay tiles that did not touch, each a field of its own, and round the lake a star.

@@ -18,10 +18,12 @@ pub(super) const RULES: KindRules = KindRules {
         swales: None,
     }),
     pattern: Some(Pattern {
-        width: 12.0,
-        height: 12.0,
+        // beds of tulips in flower, 4 m wide: pink, yellow, purple, red, deep as a field in flower is (Pascal
+        // 2026-12-17, of pictures of fields in bands of red, yellow and purple: "deeper color")
+        width: 16.0,
+        height: 16.0,
         rotation: 20.0,
-        content: r##"<rect x="0" y="0" width="4" height="12" fill="#d58fb0"/><rect x="4" y="0" width="4" height="12" fill="#e6d36a"/><rect x="8" y="0" width="4" height="12" fill="#d0604a"/>"##,
+        content: r##"<rect x="0" y="0" width="4" height="16" fill="#e2639f"/><rect x="4" y="0" width="4" height="16" fill="#efc21c"/><rect x="8" y="0" width="4" height="16" fill="#8f52ad"/><rect x="12" y="0" width="4" height="16" fill="#cf3a2e"/>"##,
     }),
     trees: None,
     pools: None,

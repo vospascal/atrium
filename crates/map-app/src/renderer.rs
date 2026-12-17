@@ -60,7 +60,8 @@ struct WorldGpuVertex {
     uv: [f32; 2],
     colour: [u8; 4],
     /// More of what the ground is, apart from `colour` so it never blends into its codes: in red whether it is a
-    /// wood's floor (`Ground::floor`), where a wood meets a bog or a dune; the rest is free.
+    /// wood's floor (`Ground::floor`), where a wood meets a bog or a dune; in green whether it is a bulb
+    /// field (`Ground::bulbs`); the rest is free.
     kind: [u8; 4],
 }
 
@@ -87,7 +88,9 @@ struct ViewUniform {
     /// The colour of the direct light, which what is lit is mixed with, and in w whether anything
     /// is lit: white and 1 for the drawing's own light, the sun's at its hour (`sun.rs`).
     sun: [f32; 4],
-    /// For the bare ground's relief: the sky's share of the light on level ground (`sun::sky_share`).
+    /// For the bare ground's relief: the sky's share of the light on level ground (`sun::sky_share`); then what
+    /// a colour in the shadow of a thing is multiplied by (`sun::Light::shade`), for the shadows the ground's
+    /// shader casts itself (a bulb field's beds on its paths), 1 with no shadows.
     ground: [f32; 4],
 }
 
@@ -1399,7 +1402,12 @@ impl Renderer {
                     (vertex.footing * 255.0).round() as u8,
                     (vertex.tramline * 255.0).round() as u8,
                 ],
-                kind: [if vertex.floor { 255 } else { 0 }, 0, 0, 0],
+                kind: [
+                    if vertex.floor { 255 } else { 0 },
+                    if vertex.bulbs { 255 } else { 0 },
+                    0,
+                    0,
+                ],
             })
             .collect();
         let buffer = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
@@ -2524,9 +2532,9 @@ impl Renderer {
                         sun: [1.0; 4],
                         ground: [
                             crate::sun::sky_share(drawn_light_elevation()) as f32,
-                            0.0,
-                            0.0,
-                            0.0,
+                            1.0,
+                            1.0,
+                            1.0,
                         ],
                     });
                 }
@@ -2626,7 +2634,8 @@ impl Renderer {
                             Some([east, north, up]) => {
                                 view.light = [east, north, up, trees::lit_cosine()];
                                 view.sun = [red, green, blue, 1.0];
-                                view.ground = [light.sky_share, 0.0, 0.0, 0.0];
+                                let [red, green, blue] = light.shade.unwrap_or([1.0; 3]);
+                                view.ground = [light.sky_share, red, green, blue];
                             }
                             // the sun is down: no normal is as near to it as that
                             None => {

@@ -1,0 +1,12 @@
+shows:  Tulips in flower on a bulb field, seen near on real tiles, under an afternoon sun: clumps of them with broad leaves in beds that bend a little, each bed one colour, and paths of grass between with the beds' shadow on them; pasture across a ditch; a breeze from the south west
+scene:  tiles
+seed:   3
+map:
+  bu bu di pa pa
+   bu bu di pa pa
+  bu bu di pa pa
+   bu bu di pa pa
+camera: view=30,-30,16 tilt=62 turn=0
+wind:   4,225
+hour:   15
+times:  0

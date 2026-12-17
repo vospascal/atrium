@@ -44,8 +44,7 @@ pub struct Growth {
     pub flowers: f64,
 }
 
-/// What grows on `kind`, or `None` for a ground with no small plants here (yet: a bog has its
-/// own to come; the bulbs are the drawing's rows).
+/// What grows on `kind`, or `None` for a ground with no small plants here.
 ///
 /// The heights are the usual ones of Dutch grassland, not measured for this map: a grazed
 /// pasture is kept at about a hand's width, a hay field stands knee to thigh high before it is
@@ -74,6 +73,11 @@ pub struct Growth {
 /// (`docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png`, "Zeeduin"): only in the drifts the
 /// generator lays above the beach (`Pieces::drifts`), nowhere else on the sand; in its row too the
 /// field's share of flowers is how far a sample is in a drift.
+///
+/// A bulb field is tulips in flower, as the drawing's stripes of colour have it (in the bulb region late
+/// April; on 1 June they would be headed and green, and are drawn in flower by choice, as the heather is):
+/// 40 to 60 cm in the field for the usual cut and bedding kinds, each a stem with its broad leaves low
+/// down and one flower (`Form::Tulip`).
 pub fn growth(kind: TileKind) -> Option<Growth> {
     let row = ROWS.iter().position(|(grows, ..)| *grows == kind)?;
     let (_, height, flowers, _) = ROWS[row];
@@ -95,7 +99,7 @@ pub const STUBBLE_HEIGHT: f64 = 0.15;
 
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64, Form); 11] = [
+const ROWS: [(TileKind, f64, f64, Form); 12] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Grass),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
@@ -109,6 +113,7 @@ const ROWS: [(TileKind, f64, f64, Form); 11] = [
     // an orchard's floor is mostly low grass (Pascal 2026-12-16: "orchard mostly have just low grass as base"),
     // a pasture's
     (TileKind::Orchard, 0.10, 0.01, Form::Grass),
+    (TileKind::Bulbs, 0.54, 0.0, Form::Tulip),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -144,6 +149,12 @@ pub enum Form {
     /// the white heads of cotton grass, and a scattered head in the wet hollows between them. Sphagnum covers the
     /// ground (`Ground::with_moss`) and has tiny shoots between those plants at close range.
     Bog = 6,
+    /// Tulips in flower (Pascal 2026-12-17: "Tulip Fields are next", with a picture of red tulips, round heads on
+    /// green stems with their leaves, and one of fields in stripes of red, yellow and purple): a stem with its
+    /// broad grey-green leaves low down and one egg-shaped flower at its top, standing even as a crop does. A
+    /// flower is the colour of the drawing's stripe under it, deepened, so a field's stripes from near are the
+    /// drawing's from afar, whatever stripes the generator draws.
+    Tulip = 7,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
@@ -172,6 +183,45 @@ pub const WATER_MARGIN_WIDTH: usize = 5;
 pub const TRAMLINE_TRACKS: f64 = 1.9;
 pub const TRACK_WIDTH: f64 = 0.45;
 pub const SOIL_COLOUR: [u8; 3] = [0xd9, 0xc9, 0xa0];
+/// A bulb field's tulips stand in beds (the tiles' `Beds`, the stripes of the drawing) with a path of grass this many
+/// metres wide along each edge between two of them, half on either side (by eye from Pascal's pictures of fields in
+/// bands of colour with paths between, 2026-12-17: "they are like groups right not just stalks with a flower").
+pub const BED_PATH: f64 = 1.0;
+
+/// The beds are not quite straight: each is moved aside, across its own way, by two slow waves along it, the same
+/// for every bed, so they bend together and none is pinched. Each wave is how far aside at most, in metres, and the
+/// metres along a bed in which it turns one radian (a whole wave is 6.3 times that). By eye (Pascal 2026-12-17:
+/// "little less straight"); a bed leans 8 degrees from straight where both waves are steepest.
+pub const BED_BEND: [f64; 4] = [2.5, 28.0, 0.5, 11.0];
+
+/// The constants of a bulb field's beds as WGSL, for the shader of the plants and of the ground, which both ask
+/// `bed_across` (`shader.wgsl`) where a point is in the beds.
+pub fn bed_constants() -> String {
+    let beds = TileKind::Bulbs.beds().expect("a bulb field lies in beds");
+    let colours: Vec<String> = beds
+        .colours
+        .iter()
+        .map(|colour| {
+            let [red, green, blue] = colour.map(|channel| f64::from(channel) / 255.0);
+            format!("vec3<f32>({red:?}, {green:?}, {blue:?})")
+        })
+        .collect();
+    let [aside, along, second_aside, second_along] = BED_BEND;
+    format!(
+        "const BED_LIE: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});\n\
+         const BED_BEND: vec4<f32> = vec4<f32>({aside:?}, {along:?}, {second_aside:?}, {second_along:?});\n\
+         const BED_PATH: f32 = {BED_PATH:?};\n\
+         const BED_COUNT: i32 = {};\n\
+         const BED_COLOURS: array<vec3<f32>, {}> = array<vec3<f32>, {}>({});\n",
+        beds.east,
+        beds.north,
+        beds.across,
+        colours.len(),
+        colours.len(),
+        colours.len(),
+        colours.join(", ")
+    )
+}
 
 /// Which samples of a piece's field are within `reach` samples of one that `inside` says is not the same field
 /// (another ground, water, a path), looked for within the piece: row by row from the north side, as a field's.
@@ -570,6 +620,79 @@ fn blocks_of(sample: usize, cells: usize) -> impl Iterator<Item = usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The beds the shaders leave paths between are the stripes the drawing has: along a bed the drawing is one
+    /// colour, and a bed further it is another. Asked of the drawing itself, so a pattern turned the other way, or
+    /// of another width, is found.
+    #[test]
+    #[ignore = "lays a map out with the generator and draws its pieces: cargo test -p atrium-map -- --ignored"]
+    fn a_bed_of_a_bulb_field_is_one_stripe_of_the_drawing_and_the_next_bed_another() {
+        use atrium_tiles::{Layout, TileMap};
+
+        let map = TileMap::parse(&["bu bu bu bu bu bu"; 6].join("\n")).unwrap();
+        let pieces = Layout::new(&map, 1).pieces();
+        let beds = TileKind::Bulbs.beds().unwrap();
+        let (mut looked, mut same_along, mut other_across) = (0, 0, 0);
+        for (piece, _) in pieces.fingerprints() {
+            let (Some(svg), Some(grounds)) = (pieces.svg(piece), pieces.grounds(piece)) else {
+                continue;
+            };
+            let picture = crate::rasterise::draw_svg(svg, 1.0).unwrap();
+            let pixels_a_metre = f64::from(picture.width) / atrium_tiles::Piece::SIDE;
+            let (west, top) = piece.corner();
+            let colour = |east: f64, north: f64| {
+                let column = ((east - west) * pixels_a_metre) as usize;
+                let row = ((top - north) * pixels_a_metre) as usize;
+                let at = 4 * (row * picture.width as usize + column);
+                [
+                    picture.pixels[at],
+                    picture.pixels[at + 1],
+                    picture.pixels[at + 2],
+                ]
+            };
+            let near =
+                |one: [u8; 3], other: [u8; 3]| (0..3).all(|at| one[at].abs_diff(other[at]) <= 30);
+            // well inside the field and the piece and off the path the generator lays, and well inside a bed
+            let path = on_the_path(pieces.paths(piece), piece.corner());
+            let all_bulbs = |column: usize, row: usize| {
+                (row - 8..=row + 8).all(|row| {
+                    (column - 8..=column + 8).all(|column| {
+                        grounds.at(column, row) == Some(TileKind::Bulbs)
+                            && !path[row * PlantField::ACROSS + column]
+                    })
+                })
+            };
+            for row in (12..PlantField::ACROSS - 12).step_by(3) {
+                for column in (12..PlantField::ACROSS - 12).step_by(3) {
+                    let (east, north) = (west + column as f64, top - row as f64);
+                    if !all_bulbs(column, row) || beds.from_an_edge(east, north) < 1.0 {
+                        continue;
+                    }
+                    looked += 1;
+                    let here = colour(east, north);
+                    same_along += usize::from(near(
+                        here,
+                        colour(east - 3.0 * beds.north, north + 3.0 * beds.east),
+                    ));
+                    let a_bed_on = colour(
+                        east + beds.across * beds.east,
+                        north + beds.across * beds.north,
+                    );
+                    other_across += usize::from(!near(here, a_bed_on));
+                }
+            }
+        }
+        assert!(looked > 100, "{looked} places looked at");
+        // a height line may cross a place, so nearly all
+        assert!(
+            same_along * 100 >= looked * 95,
+            "{same_along} of {looked} are one colour along a bed"
+        );
+        assert!(
+            other_across * 100 >= looked * 95,
+            "{other_across} of {looked} are another colour a bed on"
+        );
+    }
     use atrium_tiles::WayKind;
 
     #[test]
@@ -693,7 +816,7 @@ mod tests {
     }
 
     #[test]
-    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_tussocks_on_a_bog_low_grass_in_an_orchard_and_nothing_else_yet(
+    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_tulips_on_the_bulbs_tussocks_on_a_bog_low_grass_in_an_orchard_and_nothing_else_yet(
     ) {
         let grown: Vec<TileKind> = TileKind::ALL
             .into_iter()
@@ -707,6 +830,7 @@ mod tests {
                 TileKind::Hay,
                 TileKind::Damp,
                 TileKind::Crop,
+                TileKind::Bulbs,
                 TileKind::Orchard,
                 TileKind::Heath,
                 TileKind::Bog,
@@ -739,6 +863,10 @@ mod tests {
         let wheat = growth(TileKind::Crop).unwrap();
         assert!((0.7..=1.0).contains(&wheat.height));
         assert_eq!(forms().nth(wheat.row), Some(Form::Wheat));
+        // tulips stand 40 to 60 cm in the field
+        let tulips = growth(TileKind::Bulbs).unwrap();
+        assert!((0.4..=0.6).contains(&tulips.height));
+        assert_eq!(forms().nth(tulips.row), Some(Form::Tulip));
         // a pasture is grazed short and a hay field stands tall
         assert!(growth(TileKind::Pasture).unwrap().height < growth(TileKind::Hay).unwrap().height);
         // a row's colour is its kind's in the drawing

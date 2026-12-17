@@ -2077,7 +2077,34 @@ heath, a marsh and a bog can follow as rows.
   that are flowers. Pasture 10 cm and 1 %, a flower meadow 40 cm and 8 %, a hay field 60 cm and 3 %, damp
   grassland 45 cm and 3 %, a dike 20 cm and 4 %. The heights are the real ones (a grazed pasture is kept at
   a hand's width, hay stands knee to thigh high before it is cut); the shares of flowers are by eye. A kind
-  with no row grows nothing here, and the bulbs are the drawing's own rows.
+  with no row grows nothing here.
+- **A bulb field is tulips in flower, in beds** (`Form::Tulip`, 2026-12-17; Pascal: "Tulip Fields are next"): 54 cm,
+  clumps of a few flowers, each a stem with a broad leaf from its foot and an egg-shaped flower in its bed's colour.
+  The beds are the drawing's stripes (the tiles' `TileKind::beds`: where they lie and their colours), with a path
+  of grass a metre wide along each edge between two (`plants::BED_PATH`). What it took: one tulip on every tuft's
+  place over the whole field was "packed to tight", single plants on soil were "just stalks with a flower", and
+  what reads as his pictures of fields is close clumps with big leaves, dark green under them, grass between the
+  beds, deep colours, a shadow on the path and beds that are "little less straight".
+- **The beds are the shaders', not the drawing's.** The drawing has straight stripes; the ground's shader paints
+  each bed its colour and the plants' shader stands the tulips in it, both from `bed_across` in `shader.wgsl`,
+  which bends the beds by two slow waves (`plants::BED_BEND`). The drawing's stripes show only from so far that a
+  bed is not seen, where they are their mean. A tulip too small to see fades to its bed's colour, not to the
+  drawing under it, which is another bed's where they bend.
+- **Under the tulips the ground is leaf green only near and when the view looks between the stems.** From straight
+  above the flowers stand edge on and are not drawn, and from far a bed is a band of colour, so there the ground
+  is the bed's colour; `LEAVES_SEEN_BELOW`, `LEAVES_HIDDEN_ABOVE` and `LEAVES_GAP` in `water.wgsl` say where the
+  one turns into the other. Painted green from every angle and distance the field was a green field from afar.
+- **A bed's shadow on its path is worked out, not cast.** A bed is taken as a block as tall as its tulips, so its
+  shadow reaches that height over the sun's height across the path, in the shade colour the trees' shadows have
+  (`sun::Light::shade`, in the frame's `ground` words). None under the drawing's own light, as the trees have none.
+- **The beds turn the other way than the pattern's text reads.** The drawing has the ground in a group turned
+  upside down (`scale(1,-1)`, metres east and north), and a pattern lies in the frame of what it fills, so
+  `rotate(20)` turns the stripes from north towards the west, not the east. The paths lay across the colours until
+  a picture from above showed it; `a_bed_of_a_bulb_field_is_one_stripe_of_the_drawing_and_the_next_bed_another`
+  asks the drawn pieces themselves.
+- Known gaps of the bulb field: every field has the same beds, 4 m wide at 20 degrees, bending the same way; the
+  tulips themselves take no shadow and cast none on each other; seen from steeply above the flowers are small, as
+  they are upright cards; the paths have the colour of grass and no tufts of it.
 - **The generator says the kind of ground at every metre** (`atrium_tiles::Grounds`, `Pieces::grounds`,
   from `Surface::ground`), on the samples of the heights, and it is in a piece's fingerprint: a hex painted
   from pasture to meadow redraws its chunks' fields. Nothing grows where the generator has water.

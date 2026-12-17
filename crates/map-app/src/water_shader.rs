@@ -84,6 +84,11 @@ pub fn constants() -> String {
     constant("SOIL_RED", f64::from(soil[0]));
     constant("SOIL_GREEN", f64::from(soil[1]));
     constant("SOIL_BLUE", f64::from(soil[2]));
+    // how tall a bulb field's tulips stand: a bed's shadow on the path beside it is that tall a block's
+    constant(
+        "TULIPS_HEIGHT",
+        crate::plants::growth(atrium_tiles::TileKind::Bulbs).map_or(0.0, |tulips| tulips.height),
+    );
     // the ripples the waves leave in the sand of the beach (`sand.rs`)
     let ripple = crate::sand::wave_ripple();
     constant("WAVE_RIPPLE_LENGTH", ripple.length);
@@ -118,6 +123,7 @@ pub fn constants() -> String {
         float(blue)
     );
     // the look: how many numbers, and a function for each (`look.rs`)
+    text.push_str(&crate::plants::bed_constants());
     text.push_str(&crate::look::WATER.wgsl());
     text
 }

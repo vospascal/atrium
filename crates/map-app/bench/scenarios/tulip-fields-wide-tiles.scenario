@@ -1,0 +1,15 @@
+shows:  Bulb fields in flower, seen wide on real tiles: beds of tulips in bands of colour that bend a little, with paths of grass between, by a ditch and pasture
+scene:  tiles
+seed:   2
+map:
+  bu bu bu bu bu di pa pa
+   bu bu bu bu bu di pa pa
+  bu bu bu bu bu di pa pa
+   bu bu bu bu bu di pa pa
+  bu bu bu bu bu di pa pa
+   bu bu bu bu bu di pa pa
+  bu bu bu bu bu di pa pa
+   bu bu bu bu bu di pa pa
+camera: view=80,-130,230 tilt=35 turn=0
+wind:   4,225
+times:  0

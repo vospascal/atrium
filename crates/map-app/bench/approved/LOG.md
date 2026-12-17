@@ -260,3 +260,6 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-16 `birches-on-a-bog-close-tiles@0.png`: the moss's lobes take their middle and size from one hash a cell, so they lie elsewhere; the same moss (Pascal: all of it, approve pictures)
 - 2026-12-16 `bog-moss-very-close-tiles@0.png`: the moss's lobes take their middle and size from one hash a cell, so they lie elsewhere; the same moss (Pascal: all of it, approve pictures)
 - 2026-12-16 `alders-in-a-carr-close-tiles@0.png`: trees drawn before the ground: a few pixels at the roots' edges where root and ground are at equal depth (Pascal: approve pictures)
+- 2026-12-17 `tulips-in-a-bulb-field-close-tiles@0.png`: Pascal 2026-12-17: tulips on the bulb fields, clumps with broad leaves in beds of pink, yellow, purple and red that bend a little, grass paths between, the beds' shadow on them under a 3 pm sun
+- 2026-12-17 `tulip-fields-wide-tiles@0.png`: Pascal 2026-12-17: tulips on the bulb fields, clumps with broad leaves in beds of pink, yellow, purple and red that bend a little, grass paths between, seen wide
+- 2026-12-17 `swatches-every-kind-of-land-tiles@0.png`: Pascal 2026-12-17: tulips on the bulb fields, clumps with broad leaves in beds of pink, yellow, purple and red that bend a little, grass paths between: the bulb tile of the sheet has them

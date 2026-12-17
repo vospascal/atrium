@@ -63,7 +63,8 @@ struct View {
     // white, and in w whether anything is lit: white and 1 for the drawing's own light
     sun: vec4<f32>,
     // for the bare ground's own relief (ripples in sand): in x the sky's share of the light on level
-    // ground (`sun::sky_share`), which is what still lights a face turned from the sun
+    // ground (`sun::sky_share`), which is what still lights a face turned from the sun; in y, z and w
+    // what a colour in the shadow of a thing is multiplied by (`sun::Light::shade`), 1 with no shadows
     ground: vec4<f32>,
 }
 
@@ -88,6 +89,23 @@ fn vertex_screen(vertex: ScreenVertex) -> Fragment {
 // The steps, and every case of them, are settled and tested where the two numbers are made.
 fn detail_seen(metres: f32, footprint: f32) -> f32 {
     return 1.0 - smoothstep(metres * view.detail.x, metres * view.detail.y, footprint);
+}
+
+// Where `world` is in a bulb field's beds, counted in beds across the field: a whole number at each edge between
+// two, and the bed from `n` to `n + 1` has the colour `bed_number` says. `lie` is the direction across the beds
+// (east, north) and a bed's width in metres (the tiles' `Beds`), `bend` how the beds bend (`plants::BED_BEND`).
+// The shader of the ground and of the plants both ask this, so a tulip stands in the bed the ground paints.
+fn bed_across(world: vec2<f32>, lie: vec3<f32>, bend: vec4<f32>) -> f32 {
+    let across = dot(world, lie.xy);
+    let along = dot(world, vec2<f32>(-lie.y, lie.x));
+    let aside = bend.x * sin(along / bend.y) + bend.z * sin(along / bend.w + 1.3);
+    return (across + aside) / lie.z;
+}
+
+// Which of `count` colours the bed at `across` (`bed_across`) has: they come again and again across the field.
+fn bed_number(across: f32, count: i32) -> i32 {
+    let bed = i32(floor(across));
+    return ((bed % count) + count) % count;
 }
 
 // A point of the world as clip coordinates, as the header says.

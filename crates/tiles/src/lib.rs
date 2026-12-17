@@ -56,7 +56,7 @@ pub use api::{PatchSize, Picks, TileMap};
 pub use drift::{Drift, Plant};
 pub use grounds::Grounds;
 pub use heights::Heights;
-pub use kinds::{TileKind, TIDE_RANGE_METRES};
+pub use kinds::{Beds, TileKind, TIDE_RANGE_METRES};
 pub use landmark::{Landmark, LandmarkKind, Mound};
 pub use layout::{Ahead, Kept, LaidAhead, Layout, UPSTREAM_AGES};
 pub use lift::Lift;

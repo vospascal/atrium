@@ -136,6 +136,12 @@ impl Land {
                     && water.is_none_or(|water| water.kind(column, row).is_none())
                     && !path[row * PlantField::ACROSS + column]
             })
+            // a bulb field, where it is not water or a path
+            .with_bulbs(|column, row| {
+                grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Bulbs)
+                    && water.is_none_or(|water| water.kind(column, row).is_none())
+                    && !path[row * PlantField::ACROSS + column]
+            })
             .with_bare_sand(|column, row| {
                 grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sand)
                     && water.is_none_or(|water| water.kind(column, row).is_none())

@@ -86,6 +86,8 @@ struct GroundFragment {
     @location(7) elevation: f32,
     // how much of it is a wood's floor (`Ground::floor`)
     @location(8) floor: f32,
+    // how much of it is a bulb field (`Ground::bulbs`)
+    @location(9) bulbs: f32,
 }
 
 // The colour the drawing has a meadow in (`TileKind::Meadow`'s), which ground grown over with grass the
@@ -97,9 +99,18 @@ const GRASS_GROUND_MOST: f32 = 0.8;
 const FOOTING: vec3<f32> = vec3<f32>(FOOTING_RED / 255.0, FOOTING_GREEN / 255.0, FOOTING_BLUE / 255.0);
 // The bare soil of a tramline's wheel tracks (`plants::SOIL_COLOUR`).
 const SOIL: vec3<f32> = vec3<f32>(SOIL_RED / 255.0, SOIL_GREEN / 255.0, SOIL_BLUE / 255.0);
+// How steeply down the view looks at a bulb field's bed, as the cosine of its angle from straight down, when the
+// leaves under the flowers are all that shows between them (below the first: 41 degrees and flatter) and when none
+// of them do (above the second: 14 degrees and steeper), and the green of the leaves in a bed's shade; by eye from
+// Pascal's pictures of beds of tulips (2026-12-17), dark green under the flowers and grass between the beds.
+const LEAVES_SEEN_BELOW: f32 = 0.75;
+const LEAVES_HIDDEN_ABOVE: f32 = 0.97;
+const TULIP_LEAVES: vec3<f32> = vec3<f32>(0.29, 0.43, 0.26);
+// How wide the gaps between a bed's clumps of tulips are, through which the leaves under them are seen, in metres.
+const LEAVES_GAP: f32 = 0.2;
 
-// The drawn ground with what the drawing does not have on it: grass, a footing, the wheel tracks of a crop's
-// tramlines, their edge softened over a pixel (`footprint`, metres) and fading to their mean where a track is
+// The drawn ground with what the drawing does not have on it: grass, a footing, a bulb field's leaves and paths, the wheel
+// tracks of a crop's tramlines, their edge softened over a pixel (`footprint`, metres) and fading to their mean where a track is
 // narrower than one. `steepness` is how fast the distance to a tramline changes per metre of ground: about 1,
 // but many times that across a triangle of the mesh whose corners lie on two sides of the turn between two
 // lines, from far one way to far the other, where the distance is not a distance and no track is drawn.
@@ -130,7 +141,27 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         * min(1.0, TRACK_WIDTH / max(footprint, 0.001))
         * select(0.0, 1.0, steepness < 3.0);
     let tracked = mix(grown, SOIL, in_the_track);
-    return mix(tracked, FOOTING, fragment.footing);
+    // a bulb field. Its beds are the shader's: the drawing has them straight, and here they bend a little and each
+    // has its colour as far as a bed is seen (from further the drawing's stripes stand for them). In a bed, where
+    // the gaps between its tulips are seen (`LEAVES_GAP`) and the view looks between their stems, the green of their
+    // leaves, and from further its flowers' colour, as a bed far off is a band of colour; seen from above a bed is its flowers, which stand edge on to that view and are not
+    // drawn, so there it is their colour. Along each edge between two beds a path of grass, as far as a path is
+    // seen, with the shadow of the bed on the sun's side on it: a bed is a block as tall as its tulips, and its
+    // top's shadow falls that height over the sun's height away from its edge
+    let beds = bed_across(fragment.world, BED_LIE, BED_BEND);
+    let from_an_edge = (beds - round(beds)) * BED_LIE.z;
+    let flowers = mix(tracked, BED_COLOURS[bed_number(beds, BED_COUNT)], fragment.bulbs * detail_seen(BED_LIE.z, footprint));
+    let down = abs(normalize(view.position.xyz - vec3<f32>(fragment.world, fragment.elevation)).z);
+    let between_the_stems = (1.0 - smoothstep(LEAVES_SEEN_BELOW, LEAVES_HIDDEN_ABOVE, down))
+        * detail_seen(LEAVES_GAP, footprint);
+    let bed = mix(flowers, TULIP_LEAVES, fragment.bulbs * between_the_stems);
+    let on_a_path = clamp(0.5 + (0.5 * BED_PATH - abs(from_an_edge)) / max(footprint, 0.001), 0.0, 1.0)
+        * detail_seen(BED_PATH, footprint);
+    let shadow_reach = TULIPS_HEIGHT * dot(view.light.xy, BED_LIE.xy) / max(view.light.z, 0.05);
+    let in_the_shadow = clamp(0.5 + (abs(from_an_edge + shadow_reach) - 0.5 * BED_PATH) / max(footprint, 0.02), 0.0, 1.0);
+    let path = GRASS_GROUND * mix(vec3<f32>(1.0), view.ground.yzw, in_the_shadow);
+    let with_paths = mix(bed, path, fragment.bulbs * on_a_path);
+    return mix(with_paths, FOOTING, fragment.footing);
 }
 
 // Sphagnum colour and fine relief over the bog's continuous ground mesh. The colour uses larger patches.
@@ -447,6 +478,7 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.world = vertex.position.xy;
     fragment.elevation = vertex.position.z;
     fragment.floor = vertex.kind.x;
+    fragment.bulbs = vertex.kind.y;
     // red is 1 for bare sand and a half for a bog's sphagnum (`renderer.rs`, `set_ground`)
     fragment.bare_sand = clamp(2.0 * vertex.colour.r - 1.0, 0.0, 1.0);
     fragment.moss = min(clamp(2.0 * vertex.colour.r, 0.0, 1.0), 1.0 - fragment.bare_sand);

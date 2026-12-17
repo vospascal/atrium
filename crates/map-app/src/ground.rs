@@ -5,7 +5,8 @@
 //! the mesh carries it to the shader in its vertices' colour, which the ground has no other use for. And how
 //! much of each sample is grown over with grass where the drawing has sand (round the lighthouse's foot,
 //! `landmarks`), which the shader greens the drawn ground by. And how far a crop's tramline is, whose wheel
-//! tracks the shader paints bare soil.
+//! tracks the shader paints bare soil. And which samples are a bulb field, where the shader paints the leaves under
+//! its tulips and the grass of the paths between its beds.
 
 use atrium_tiles::{Grounds, Heights, Piece};
 
@@ -21,6 +22,9 @@ pub struct Ground {
     /// Whether each sample is a wood's floor, which the shader paints with the bog's moss texture in the floor's
     /// own colours (Pascal 2026-12-16: "what you made is good for forest floor").
     floor: Vec<bool>,
+    /// Whether each sample is a bulb field: the drawing has the field in the colours of its flowers, and the shader
+    /// paints the green of the leaves under them and the grass of the paths between its beds.
+    bulbs: Vec<bool>,
     /// How much of each sample is grown over with grass the drawing does not have, 0 to 1.
     grass: Vec<f32>,
     /// How much of each sample is a landmark's concrete footing, 0 to 1.
@@ -47,6 +51,7 @@ impl Ground {
         let bare_sand = vec![false; samples.len()];
         let moss = vec![false; samples.len()];
         let floor = vec![false; samples.len()];
+        let bulbs = vec![false; samples.len()];
         let grass = vec![0.0; samples.len()];
         let footing = vec![0.0; samples.len()];
         let tramline = vec![1.0; samples.len()];
@@ -55,6 +60,7 @@ impl Ground {
             bare_sand,
             moss,
             floor,
+            bulbs,
             grass,
             footing,
             tramline,
@@ -171,6 +177,23 @@ impl Ground {
             }
         }
         self
+    }
+
+    /// The ground with the samples where `bulbs(column, row)` is true a bulb field (`Ground::bulbs`).
+    pub fn with_bulbs(mut self, bulbs: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.bulbs[row * Heights::ACROSS + column] = bulbs(column, row);
+            }
+        }
+        self
+    }
+
+    /// Whether the sample at (`column`, `row`) is a bulb field.
+    pub fn bulbs(&self, column: usize, row: usize) -> bool {
+        column < Heights::ACROSS
+            && row < Heights::ACROSS
+            && self.bulbs[row * Heights::ACROSS + column]
     }
 
     /// Whether the sample at (`column`, `row`) is a wood's floor.
