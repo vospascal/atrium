@@ -183,7 +183,7 @@ fn chance(east: f64, north: f64) -> f64 {
 /// measured against the light's lean (`facing` over its horizontal part), and the change is spread over
 /// half of that, so the round side of a tower goes from lit to shade over a quarter of the way round. A
 /// change over a narrow turn showed every wobble of the lighthouse's decimated wall as a streak.
-fn lit(normal: [f64; 3]) -> [u8; 4] {
+pub fn lit(normal: [f64; 3]) -> [u8; 4] {
     let light = trees::light_direction().map(f64::from);
     let facing = normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2];
     let lean = light[0].hypot(light[1]).max(1e-9);

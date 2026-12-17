@@ -18,7 +18,7 @@ use crate::look::Look;
 use crate::pass_timer::PassTimer;
 use crate::passes_gpu::PassGpu;
 use crate::plants::{self, PlantField};
-use crate::scene::{Cast, Corner, Draw, Slot, Surface, Vertex, BACKGROUND};
+use crate::scene::{Cast, Corner, Draw, Pictured, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
 use crate::shelter::{self, Shelter};
 use crate::terrain::{GroundMesh, WorldVertex};
@@ -28,7 +28,7 @@ use crate::trees_shader;
 use crate::water_field::WaterField;
 use crate::water_shader;
 use crate::wind::Wind;
-use atrium_tiles::{LandmarkKind, Piece};
+use atrium_tiles::Piece;
 
 /// Colours are bytes in the sRGB encoding all the way to the screen, so the
 /// pictures and the target are not sRGB formats: nothing converts, and a
@@ -208,9 +208,9 @@ enum Run {
     Through {
         vertices: Range<u32>,
     },
-    /// A kind of landmark, with its model's picture, from its own buffer (`Renderer::landmarks`).
+    /// A kind of landmark or of bird, with its model's picture, from its own buffer (`Renderer::modelled`).
     Modelled {
-        kind: LandmarkKind,
+        kind: Pictured,
     },
     Shadows {
         piece: Piece,
@@ -264,11 +264,12 @@ pub struct Renderer {
     /// See-through triangles drawn only where something stands before them (`Draw::Through`).
     through_pipeline: wgpu::RenderPipeline,
     modelled_pipeline: wgpu::RenderPipeline,
-    /// Each kind of landmark's triangles as the draw list has them, and the buffer they are in with how many
-    /// vertices: written when the list's are other ones (a chunk came or went), not every frame.
-    landmarks: Vec<(LandmarkKind, Arc<[ModelledVertex]>, wgpu::Buffer, u32)>,
-    /// The pictures of the landmarks' models, by kind (`landmarks`).
-    landmark_pictures: Vec<GpuImage>,
+    /// Each kind of landmark's and of bird's triangles as the draw list has them, and the buffer they are in
+    /// with how many vertices: written when the list's are other ones (for the landmarks when a chunk came or
+    /// went; for the birds every frame, into the buffer they have while they are as many).
+    modelled: Vec<(Pictured, Arc<[ModelledVertex]>, wgpu::Buffer, u32)>,
+    /// The pictures of the models, by `Pictured::place`.
+    model_pictures: Vec<GpuImage>,
     /// Trees seen near, far crowns and trunks (`trees.wgsl`), replaced as a whole when the shader's
     /// text is.
     tree_pipelines: TreePipelines,
@@ -1196,19 +1197,16 @@ impl Renderer {
                 (stride, buffer, indices.len() as u32)
             })
             .collect();
-        let landmark_pictures = LandmarkKind::ALL
+        let model_pictures = Pictured::all()
             .map(|kind| {
                 upload_picture(
                     &gpu,
                     &picture_layout,
                     &sampler,
-                    &crate::landmarks::model(kind)
-                        .colour
-                        .clone()
-                        .with_levels(usize::MAX),
+                    &kind.picture().clone().with_levels(usize::MAX),
                 )
             })
-            .into();
+            .collect();
         Renderer {
             screen_picture_pipeline,
             screen_flat_pipeline,
@@ -1222,8 +1220,8 @@ impl Renderer {
             overlay_pipeline,
             through_pipeline,
             modelled_pipeline,
-            landmarks: Vec::new(),
-            landmark_pictures,
+            modelled: Vec::new(),
+            model_pictures,
             tree_pipelines,
             tree_pipeline_layout: world_flat_layout,
             trunk_shape,
@@ -1777,8 +1775,8 @@ impl Renderer {
             ("the meshes", self.ground_bytes()),
             ("the trees", self.tree_bytes().0),
             (
-                "the landmarks",
-                self.landmarks
+                "the landmarks and the birds",
+                self.modelled
                     .iter()
                     .map(|(.., count)| {
                         u64::from(*count) * std::mem::size_of::<WorldGpuVertex>() as u64
@@ -1786,8 +1784,8 @@ impl Renderer {
                     .sum(),
             ),
             (
-                "the landmarks' pictures",
-                self.landmark_pictures
+                "their pictures",
+                self.model_pictures
                     .iter()
                     .map(|picture| picture.bytes)
                     .sum(),
@@ -1818,45 +1816,53 @@ impl Renderer {
         ]
     }
 
-    /// Keeps a buffer for each kind of landmark in `draws`: the one held while its triangles are the same, a
-    /// new one when they are others; a kind no longer drawn is dropped.
-    fn keep_landmarks(&mut self, draws: &[Draw]) {
-        let wanted: Vec<(LandmarkKind, &Arc<[ModelledVertex]>)> = draws
+    /// Keeps a buffer for each kind of landmark and of bird in `draws`: the one held while its triangles are
+    /// the same, the same one written again when they are others but as many (the birds, which move every
+    /// frame), a new one when they are more or fewer; a kind no longer drawn is dropped.
+    fn keep_modelled(&mut self, draws: &[Draw]) {
+        let wanted: Vec<(Pictured, &Arc<[ModelledVertex]>)> = draws
             .iter()
             .filter_map(|draw| match draw {
                 Draw::Modelled(kind, triangles) => Some((*kind, triangles)),
                 _ => None,
             })
             .collect();
-        let held = std::mem::take(&mut self.landmarks);
-        self.landmarks = wanted
+        let held = std::mem::take(&mut self.modelled);
+        self.modelled = wanted
             .into_iter()
             .map(|(kind, triangles)| {
-                match held.iter().find(|(held_kind, held, ..)| {
-                    *held_kind == kind && Arc::ptr_eq(held, triangles)
-                }) {
-                    Some((_, held, buffer, count)) => (kind, held.clone(), buffer.clone(), *count),
-                    None => {
-                        let vertices: Vec<WorldGpuVertex> = triangles
-                            .iter()
-                            .map(|vertex| WorldGpuVertex {
-                                position: vertex.position,
-                                uv: vertex.uv,
-                                colour: vertex.colour,
-                                kind: [0; 4],
-                            })
-                            .collect();
-                        let buffer = wgpu::util::DeviceExt::create_buffer_init(
-                            &self.gpu.device,
-                            &wgpu::util::BufferInitDescriptor {
-                                label: Some("landmarks"),
-                                contents: bytemuck::cast_slice(&vertices),
-                                usage: wgpu::BufferUsages::VERTEX,
-                            },
-                        );
-                        (kind, triangles.clone(), buffer, vertices.len() as u32)
+                let of_kind = held.iter().find(|(held_kind, ..)| *held_kind == kind);
+                if let Some((_, held, buffer, count)) = of_kind {
+                    if Arc::ptr_eq(held, triangles) {
+                        return (kind, held.clone(), buffer.clone(), *count);
                     }
                 }
+                let vertices: Vec<WorldGpuVertex> = triangles
+                    .iter()
+                    .map(|vertex| WorldGpuVertex {
+                        position: vertex.position,
+                        uv: vertex.uv,
+                        colour: vertex.colour,
+                        kind: [0; 4],
+                    })
+                    .collect();
+                let buffer = match of_kind {
+                    Some((.., buffer, count)) if *count as usize == vertices.len() => {
+                        self.gpu
+                            .queue
+                            .write_buffer(buffer, 0, bytemuck::cast_slice(&vertices));
+                        buffer.clone()
+                    }
+                    _ => wgpu::util::DeviceExt::create_buffer_init(
+                        &self.gpu.device,
+                        &wgpu::util::BufferInitDescriptor {
+                            label: Some("models"),
+                            contents: bytemuck::cast_slice(&vertices),
+                            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        },
+                    ),
+                };
+                (kind, triangles.clone(), buffer, vertices.len() as u32)
             })
             .collect();
     }
@@ -1868,7 +1874,7 @@ impl Renderer {
 
     /// Draws the list into `target`, which is `width` by `height` pixels.
     pub fn draw(&mut self, target: &wgpu::TextureView, width: u32, height: u32, draws: &[Draw]) {
-        self.keep_landmarks(draws);
+        self.keep_modelled(draws);
         // the world is drawn at its own size (`Draw::WorldScale`), and stretched over the window after
         let world_scale = draws.iter().find_map(|draw| match draw {
             Draw::WorldScale(scale) => Some(*scale),
@@ -2342,12 +2348,12 @@ impl Renderer {
                     }
                     Run::Modelled { kind } => {
                         if let Some((_, _, buffer, count)) =
-                            self.landmarks.iter().find(|(held, ..)| held == kind)
+                            self.modelled.iter().find(|(held, ..)| held == kind)
                         {
                             pass.set_pipeline(&self.modelled_pipeline);
                             pass.set_bind_group(
                                 0,
-                                &self.landmark_pictures[*kind as usize].bind_group,
+                                &self.model_pictures[kind.place()].bind_group,
                                 &[],
                             );
                             pass.set_bind_group(1, &self.view_group, &[]);

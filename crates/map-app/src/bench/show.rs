@@ -115,6 +115,7 @@ impl Show {
         // the same for the tide: a scenario that says none keeps the person's
         self.screen.set_tide(scenario.tide.unwrap_or(self.tide));
         self.screen.set_wind(wind);
+        self.screen.set_birds(scenario.birds.clone());
         self.screen.set_debug(debug);
         self.screen.set_look(look);
         self.screen.set_frame_look(frame_look);

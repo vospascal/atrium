@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use atrium_tiles::{Growth, Species, StandingTree};
 
 use crate::bench::shape::Shape;
+use crate::birds::Bird;
 use crate::by_size::Quality;
 use crate::passes::{DepthOfField, Passes};
 use crate::wind::Wind;
@@ -78,6 +79,8 @@ pub struct Scenario {
     pub tide: Option<f64>,
     /// The times it is drawn at, in seconds: the first is the one on the sheet.
     pub times: Vec<f32>,
+    /// The birds that fly over it (`bird:` lines, `birds.rs`), where the times put them.
+    pub birds: Vec<Bird>,
     pub sketch: Option<Sketch>,
     /// The passes over the frame the scenario is judged with (`passes:`), off unless it says.
     pub passes: Passes,
@@ -98,6 +101,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut map: Option<String> = None;
     let mut seed = 1u64;
     let mut area = None;
+    let mut birds = Vec::new();
     let mut shapes = Vec::new();
     let mut trees = Vec::new();
     let mut camera = None;
@@ -170,6 +174,9 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             "tree" => {
                 trees.push(parse_tree(value).map_err(|why| fail(line_number, why))?);
             }
+            "bird" => {
+                birds.push(Bird::parse(value).map_err(|why| fail(line_number, why))?);
+            }
             "camera" => {
                 once(camera.is_some())?;
                 camera = Some(parse_camera(value).map_err(|why| fail(line_number, why))?);
@@ -229,7 +236,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, camera, wind, hour, tide, times, passes, quality, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, camera, wind, hour, tide, times, passes, quality, sketch)"),
                 ))
             }
         }
@@ -283,6 +290,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         hour,
         tide,
         times,
+        birds,
         sketch,
         passes: passes.unwrap_or(Passes::NONE),
         quality: quality.unwrap_or(Quality::High),

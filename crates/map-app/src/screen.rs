@@ -139,6 +139,9 @@ pub struct Screen {
     /// The landmarks on `terrain`, placed when a frame first asks after a chunk came or went: placing them
     /// is a model of a quarter of a million vertices, 1.5 ms, and was done every frame.
     landmarks: std::sync::OnceLock<crate::landmarks::Placed>,
+    /// The birds that fly over the map (`birds.rs`): where each is comes from the living water's time and the
+    /// wind.
+    birds: Vec<crate::birds::Bird>,
     /// The walls along the rim and, walking, the land and sea past it, with what each was made from: made again
     /// only when that changes or a chunk comes or goes, where they were made for every frame.
     walls: Kept<Vec<Side>>,
@@ -254,6 +257,7 @@ impl Screen {
             walked_at: None,
             terrain: Terrain::new(),
             landmarks: std::sync::OnceLock::new(),
+            birds: Vec::new(),
             walls: Kept::default(),
             surroundings: Kept::default(),
             opening: Opening::default(),
@@ -453,10 +457,16 @@ impl Screen {
         self.seconds = seconds;
     }
 
-    /// Whether the picture changes with time: the living water is on and some of it is in sight. A frame
-    /// is drawn again and again for as long as this is so, and not otherwise.
+    /// These birds fly over the map from now on.
+    pub fn set_birds(&mut self, birds: Vec<crate::birds::Bird>) {
+        self.birds = birds;
+    }
+
+    /// Whether the picture changes with time: a bird flies, or the living water is on and some of it is in
+    /// sight. A frame is drawn again and again for as long as this is so, and not otherwise.
     pub fn animating(&self) -> bool {
         self.walk_held.any()
+            || !self.birds.is_empty()
             || self.living
                 && self.camera.as_ref().is_some_and(|camera| {
                     let sight = camera.sight();
@@ -1433,6 +1443,11 @@ impl Screen {
             .walls
             .of(rim.to_vec(), || crate::walls::triangles(rim, &self.terrain));
         let hover_light = self.hover_light();
+        let birds = crate::birds::flying(
+            &self.birds,
+            f64::from(self.seconds),
+            self.wind.towards().map(|part| part * self.wind.speed()),
+        );
         scene::draw_list(&scene::Frame {
             window_height: self.window_height,
             camera: camera.as_ref(),
@@ -1449,6 +1464,7 @@ impl Screen {
             landmarks: self
                 .landmarks
                 .get_or_init(|| crate::landmarks::placed_on(&self.terrain)),
+            birds: &birds,
             sight: sight.as_ref(),
             walls: &walls,
             single_piece,

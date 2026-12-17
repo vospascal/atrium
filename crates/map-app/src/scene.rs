@@ -7,12 +7,14 @@
 //! and the spots stand in the world the same way; the palette and, for `--seams`,
 //! the page in one piece are drawn in window pixels.
 
+use crate::birds::Species;
 use crate::by_size::Steps;
 use crate::camera::Camera;
 use crate::chunks;
 use crate::debug_view::DebugView;
 use crate::geometry::{MetreRect, PixelRect};
 use crate::hidden::{self, Cover};
+use crate::image::Image;
 use crate::look::Look;
 use crate::model::ModelledVertex;
 use crate::passes::PassPlan;
@@ -109,6 +111,39 @@ pub fn world_scale_refusal(world_scale: f64) -> Option<String> {
     })
 }
 
+/// What a `Draw::Modelled`'s triangles are models of, which says whose picture is on them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pictured {
+    Landmark(LandmarkKind),
+    Bird(Species),
+}
+
+impl Pictured {
+    /// Every kind of thing drawn from a model, in the order of `place`.
+    pub fn all() -> impl Iterator<Item = Pictured> {
+        LandmarkKind::ALL
+            .into_iter()
+            .map(Pictured::Landmark)
+            .chain(Species::ALL.into_iter().map(Pictured::Bird))
+    }
+
+    /// Its place among `all`.
+    pub fn place(self) -> usize {
+        match self {
+            Pictured::Landmark(kind) => kind as usize,
+            Pictured::Bird(species) => LandmarkKind::ALL.len() + species as usize,
+        }
+    }
+
+    /// The picture of its model's colour.
+    pub fn picture(self) -> &'static Image {
+        match self {
+            Pictured::Landmark(kind) => &crate::landmarks::model(kind).colour,
+            Pictured::Bird(species) => &crate::birds::rigged(species).model.colour,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Draw {
     /// The camera the world things that follow are seen from, and from what size on the screen
@@ -156,8 +191,9 @@ pub enum Draw {
     /// See-through triangles standing in the world, drawn only where something stands before them: with the
     /// same triangles as an `Overlay`, the part of them that it does not show.
     Through(Vec<WorldVertex>),
-    /// Opaque triangles of the models of a kind of landmark, painted with its picture (`landmarks`).
-    Modelled(LandmarkKind, Arc<[ModelledVertex]>),
+    /// Opaque triangles of the models of a kind of landmark or of bird, painted with its picture (`landmarks`,
+    /// `birds`).
+    Modelled(Pictured, Arc<[ModelledVertex]>),
     /// The shadows on the ground of some of a chunk's trees (`Cast`).
     Shadows { piece: Piece, cast: Cast },
     /// The trees of a chunk that are in view, as much of each as its size on the screen where it
@@ -243,6 +279,8 @@ pub struct Frame<'a> {
     pub terrain: &'a Terrain,
     /// The landmarks on it, placed (`landmarks::placed_on`): made again only when a chunk comes or goes.
     pub landmarks: &'a [(LandmarkKind, Arc<[ModelledVertex]>)],
+    /// The birds in the air at this frame's moment, by species (`birds::flying`): made again every frame.
+    pub birds: &'a [(Species, Arc<[ModelledVertex]>)],
     /// The ground the camera sees, which decides whose trees are drawn: a chunk's
     /// ground is always drawn (the GPU cuts what is off the screen), a tree is
     /// hundreds of triangles. `None` draws every chunk's trees, in full.
@@ -412,12 +450,12 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             if !frame.walls.is_empty() {
                 draws.push(Draw::Solid(frame.walls.to_vec()));
             }
-            draws.extend(
-                frame
-                    .landmarks
-                    .iter()
-                    .map(|(kind, triangles)| Draw::Modelled(*kind, triangles.clone())),
-            );
+            draws.extend(frame.landmarks.iter().map(|(kind, triangles)| {
+                Draw::Modelled(Pictured::Landmark(*kind), triangles.clone())
+            }));
+            draws.extend(frame.birds.iter().map(|(species, triangles)| {
+                Draw::Modelled(Pictured::Bird(*species), triangles.clone())
+            }));
             if !frame.surroundings.is_empty() {
                 draws.push(Draw::Solid(frame.surroundings.clone()));
             }
@@ -1065,6 +1103,7 @@ mod tests {
             chunks: &*CHUNKS,
             terrain: &NO_TERRAIN,
             landmarks: &[],
+            birds: &[],
             walls: &[],
             sight: None,
             single_piece: None,

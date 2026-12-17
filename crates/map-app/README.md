@@ -592,6 +592,66 @@ Known gaps: every post has the number 31 of the model, and every landmark faces 
 own, no outline, no light in the lighthouse by night; seen from a map's width a post is under a pixel, as a real
 one is.
 
+### Birds: the herring gull (2026-12-17)
+
+A bird that flies over the map is drawn from Pascal's model of it, as a landmark is, but its model moves
+(`birds/`: the placing in `mod.rs`, the path in `flight.rs`, the skeleton and clips in `skeleton.rs`, each
+species' model and numbers in a file of its own). Pascal: "the goal is to dont have them detailed in view just
+from above .. so we can see them when where looking top down flying around and doing animations on them".
+
+- **The model** is made in two steps in Blender, both scripts: `scripts/optimize-model.py <scan> <light> 600 512
+  bake` makes it light, and `scripts/rig-bird.py <light> <output> herring-gull` lays it flat at the living
+  bird's wingspan (1.36 m), gives it five bones (the body, a shoulder and a wrist to each wing) and two clips,
+  each a loop: `Glide` and `Flap`, one wingbeat. `art/map/birds/zeemeeuw-overhead.glb`: 600 triangles and a
+  picture of 512 pixels, 0.4 MB, where the scan has 466,404 and the rigged model before it had 8,243 and 11 MB.
+- **The flight** is a gull's over land (`flight::Soaring`): it soars in circles over a place on still wings,
+  banked by the angle a level turn of that speed and radius asks (its tangent is the speed squared over the
+  radius times the pull of the earth: 10 m/s round 25 m is 22 degrees), then flies a straight leg, level and
+  flapping, to a second place and soars there, and back. It flies through the air and the air moves: a circle
+  drifts with the map's wind, and a leg is flown on the heading that gets the bird there in that wind, so
+  across the wind its bill points up the wind of where it goes. With one place it flies back up the wind to
+  where it began, and in still air it only circles. The first flight was one circle flown flapping for four
+  seconds and gliding for three by the clock; Pascal asked whether that is how gulls fly, and it is not: a
+  gull circles when it soars and flaps when it goes somewhere.
+- **Every frame** the pose of that moment is worked out and the model's points moved by it on the processor
+  (`Rigged::skinned`), turned to the heading and bank, lit as a landmark is (`landmarks::lit`) and written into
+  the buffer the species has (`Renderer::keep_modelled`).
+- **In the bench** a scenario stands a bird in the air with a `bird:` line (`gull-soaring-close-tiles`,
+  `gull-flying-back-up-the-wind-tiles`); its window shows it fly, and the keys that change the wind change
+  its flight.
+
+Decisions that look wrong and are right:
+
+- **The points are moved on the processor, not in a shader.** A gull is 619 points that follow at most two
+  bones; a hundred gulls are 62,000 matrix products a frame. It reuses the landmarks' pipeline and vertex
+  whole. A shader's skinning needs a vertex of its own with joints and weights, and a buffer of bone matrices
+  for each bird: worth it at thousands of birds, not before.
+- **There is no clip for a bank, and none for a flight with travel.** The model before this one had six clips
+  (two banks, a single beat, a pass 36.5 m long). A bank is a roll of the whole bird that follows from the turn
+  it flies, and where it goes is the path's: both are worked out, so the model has only what its wings do.
+- **The two clips do not share a pose at their ends.** A wingbeat that starts and ends in the glide's pose
+  makes steady flapping pause at every beat. `Flap` is one beat of steady flapping, and the app mixes the two
+  poses at a change (`Pose::mixed`).
+- **A gull is small from a map's height, as a real one is**: 1.36 m across, about 26 pixels from 88 m. It is
+  not made bigger to be seen.
+- **A round of the flight is worked out again for every frame, from the places and the wind alone**
+  (`Soaring::round`): where the bird is stays a function of the time, so a picture of a moment is the same
+  whenever it is drawn, and a change of the wind needs nothing kept. It is a dozen turns of a few sums.
+- **The bird's bill does not point the way it goes over the ground.** It points the way it flies through the
+  air, and the wind is added: across the wind a real bird crabs, and from above that is what shows the wind.
+
+Known gaps: only the bench has birds (no key, no `world` setting, none placed by the map); one way of flying,
+always turning left, at one height (a soaring bird climbs and a gliding one sinks), and in a wind over 0.6 of
+its own speed it is flown as in that much (`flight::MOST_WIND`: a real gull then hangs on the wind or goes with
+it); a change of the wind moves the bird at once to where that wind's flight has it; the glide's wings are
+straighter than a gull holds them and its head rolls with its body; no shadow on the ground; a bird is not culled when out of sight and does not take the sun's light of the hour
+beyond what a landmark takes. The wingbeat's rate (2.5 a second) is from a search result's summary of a note in
+The Condor (1948), not read; Pennycuick's tables (J. exp. Biol. 150 and 199) could not be opened, and the
+cruising speed (12 m/s) is remembered from Alerstam and others (2007), not looked up. The swing of the wings,
+the soaring speed (10 m/s) and twice round over a place are by eye. The wind is the map's at 10 m, taken as it
+is at the bird's height. The model's body is 0.75 m long at that wingspan, where a herring gull is about 0.57 m: the scan's
+own proportions. The crow, the buzzard and the stork have scans (`docs/sketches/`) and no light model yet.
+
 ## Living water (2026-12-10)
 
 Water the shaders paint over the generator's drawing, a look for each kind. The drawing stays underneath
@@ -1252,6 +1312,11 @@ colour=5f7a3a growth=crown` (the line round the crown is its colour at two third
 and no `shape:` the ground is a plain grey floor, so a shader of what stands is seen alone
 (`crowns-alone-on-a-grey-floor`).
 
+A scene of either kind may have birds in the air, one line each, `bird: herring-gull at=east,north up=metres
+radius=metres to=east,north` (`birds::Bird::parse`): the bird soars in circles of that radius over the place at
+that height, flies to the second place and back if it has one (`to`), and drifts with the scenario's `wind`;
+the `times` say where in its flight it is.
+
 `times` are the clock's seconds; every one gets an approved picture. `hour` (optional) lights the scene by
 the sun at that hour of the day ("Day and night"); without it the light is the drawing's own. `sketch` (optional) is a path from
 the repository's root and the part of it (left, top, right, bottom as fractions) shown beside the
@@ -1505,7 +1570,7 @@ ms; the pictures are the same but for the edge pixels of crowns.
 vertices, the offshore lighthouse 170,000 of them) were placed on the ground and written to the GPU for every
 frame, 1.5 ms of the processor and about 10 MB written; now `Screen` places them when a chunk comes or goes
 (`landmarks::placed_on`) and the renderer keeps a buffer for each kind while its triangles are the same
-(`Renderer::keep_landmarks`). The walls of the rim and, walking, the land and sea past it are kept the same way
+(`Renderer::keep_modelled`). The walls of the rim and, walking, the land and sea past it are kept the same way
 (`screen::Kept`, made again when the rim, the colours or a chunk change). From above the landmarks went from 1.6
 ms to nothing measurable.
 

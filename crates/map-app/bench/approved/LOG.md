@@ -267,3 +267,5 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-17 `tulips-in-a-bulb-field-close-tiles@0.png`: Pascal 2026-12-17: the paths between a bulb field's beds are bare brown soil with a grain, and the field ends in a clean edge with a narrow verge of grass
 - 2026-12-17 `tulip-fields-wide-tiles@0.png`: Pascal 2026-12-17: the paths between a bulb field's beds are bare brown soil with a grain, and the field ends in a clean edge with a narrow verge of grass
 - 2026-12-17 `swatches-every-kind-of-land-tiles@0.png`: Pascal 2026-12-17: the paths between a bulb field's beds are bare brown soil with a grain, and the field ends in a clean edge with a narrow verge of grass
+- 2026-12-17 `gull-soaring-close-tiles@0.1.png`: new: a herring gull soaring in a banked circle on still wings over pasture, approved by Pascal
+- 2026-12-17 `gull-flying-back-up-the-wind-tiles@66.1.png`: new: a herring gull level and flapping on its straight leg back up a light west wind, approved by Pascal

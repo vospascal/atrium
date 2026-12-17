@@ -1,0 +1,12 @@
+shows:  A herring gull soaring in a circle over pasture on real tiles in still air, seen from above it under an afternoon sun: a white and grey bird at its real size, banked into its turn, its wings held still
+scene:  tiles
+seed:   3
+map:
+  pa pa pa
+   pa pa pa
+  pa pa pa
+bird:   herring-gull at=24,-30 up=12 radius=30
+camera: view=54,-24.6,22 tilt=20 turn=0
+wind:   0,225
+hour:   15
+times:  0.1

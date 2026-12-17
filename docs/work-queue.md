@@ -438,18 +438,20 @@ Filled in as steps finish: what to look at, where, and what I was unsure about.
 All twelve steps are done. From here the standing rule holds again: nothing is committed unless
 Pascal says so in that message.
 
-## Overhead gull sketch
+## Birds over the map (2026-12-17, the herring gull built)
 
-`art/map/birds/zeemeeuw-overhead.glb` is a standalone flight asset. It reduces the source
-from 466,404 triangles to 8,243 while retaining the original textures. Alongside the
-six-second glide and flap loop, it has a glide, a single wingbeat, and left and right
-bank clips. The wingbeats use shallow strokes with delayed wrist flex and slight body
-pitch. The banks ease into roll in place so the app can steer the flight path. All five
-in-place clips share a glide pose at their endpoints. The separate eight-second
-`Flight pass` clip adds forward travel and heading changes through two wingbeats,
-a left bank, one more wingbeat, and a final glide. It travels 36.5 m from start to
-finish and is intended for single playback. The exported poses and transitions were
-checked offline. In-app playback remains unverified.
+Pascal: rig the birds (`zeemeeuw`, `crow`, `stork-fly`, `buizerd` in `docs/sketches/`), "starting with zeemeeuw",
+seen only from above, "First you need top optimize the poly count more"; then "Seagull first". Done for the
+gull: `art/map/birds/zeemeeuw-overhead.glb` is 600 triangles (was 8,243, the scan 466,404) with five bones and
+two loops, `Glide` and `Flap`, made by `scripts/optimize-model.py` and the new `scripts/rig-bird.py`; the map app
+reads its skeleton and clips, poses it every frame and flies it as a gull flies (`crates/map-app/src/birds/`,
+README "Birds: the herring gull"): soaring in banked circles on still wings, flapping on a straight leg to a
+second place or back up the wind, its circles drifting with the map's wind (Pascal asked "does this match how
+the seagulls fly ?" of the first flight, a circle flown flapping and gliding by the clock, and then for these
+changes). It flies in the bench only (`bird:` line; scenarios `gull-soaring-close-tiles` and
+`gull-flying-back-up-the-wind-tiles`, both approved by Pascal). Not done: birds in the map's
+own window (a key, a `world` setting, where they fly from the map), a shadow on the ground, the other three
+birds, the wingbeat's rate from Pennycuick's tables.
 
 ## Shaders for what grows (2026-12-12, in progress)
 

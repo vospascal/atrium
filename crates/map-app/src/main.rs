@@ -4,6 +4,7 @@
 
 mod app;
 mod bench;
+mod birds;
 mod by_size;
 mod camera;
 mod camera_input;

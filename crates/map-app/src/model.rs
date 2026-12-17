@@ -36,41 +36,18 @@ const MAGIC: &[u8; 4] = b"glTF";
 const JSON_CHUNK: u32 = 0x4e4f_534a;
 const BINARY_CHUNK: u32 = 0x004e_4942;
 const FLOAT: u64 = 5126;
+const UNSIGNED_BYTE: u64 = 5121;
 const UNSIGNED_SHORT: u64 = 5123;
 const UNSIGNED_INT: u64 = 5125;
 
 impl Model {
     /// The model in a `.glb` file's bytes.
     pub fn read(bytes: &[u8]) -> Result<Model, String> {
-        let word = |at: usize| -> Result<u32, String> {
-            bytes
-                .get(at..at + 4)
-                .map(|four| u32::from_le_bytes([four[0], four[1], four[2], four[3]]))
-                .ok_or_else(|| "the file ends early".to_owned())
-        };
-        if bytes.get(0..4) != Some(MAGIC) || word(4)? != 2 {
-            return Err("it is not a binary glTF 2 file".to_owned());
-        }
-        let (json_length, json_kind) = (word(12)? as usize, word(16)?);
-        if json_kind != JSON_CHUNK {
-            return Err("its first chunk is not JSON".to_owned());
-        }
-        let json: Value = serde_json::from_slice(
-            bytes
-                .get(20..20 + json_length)
-                .ok_or("the file ends early")?,
-        )
-        .map_err(|why| why.to_string())?;
-        let binary_at = 20 + json_length;
-        let (binary_length, binary_kind) = (word(binary_at)? as usize, word(binary_at + 4)?);
-        if binary_kind != BINARY_CHUNK {
-            return Err("its second chunk is not binary".to_owned());
-        }
-        let binary = bytes
-            .get(binary_at + 8..binary_at + 8 + binary_length)
-            .ok_or("the file ends early")?;
-        let file = File { json, binary };
+        Model::from_file(&File::read(bytes)?)
+    }
 
+    /// The model in a `.glb` file that is already opened.
+    pub(crate) fn from_file(file: &File) -> Result<Model, String> {
         let primitive = &file.json["meshes"][0]["primitives"][0];
         let attribute = |name: &str| {
             primitive["attributes"][name]
@@ -143,12 +120,45 @@ impl Model {
     }
 }
 
-struct File<'bytes> {
-    json: Value,
+/// An opened `.glb` file: its JSON and its binary chunk.
+pub(crate) struct File<'bytes> {
+    pub(crate) json: Value,
     binary: &'bytes [u8],
 }
 
-impl File<'_> {
+impl<'bytes> File<'bytes> {
+    /// The JSON and the binary chunk of a `.glb` file's bytes.
+    pub(crate) fn read(bytes: &'bytes [u8]) -> Result<File<'bytes>, String> {
+        let word = |at: usize| -> Result<u32, String> {
+            bytes
+                .get(at..at + 4)
+                .map(|four| u32::from_le_bytes([four[0], four[1], four[2], four[3]]))
+                .ok_or_else(|| "the file ends early".to_owned())
+        };
+        if bytes.get(0..4) != Some(MAGIC) || word(4)? != 2 {
+            return Err("it is not a binary glTF 2 file".to_owned());
+        }
+        let (json_length, json_kind) = (word(12)? as usize, word(16)?);
+        if json_kind != JSON_CHUNK {
+            return Err("its first chunk is not JSON".to_owned());
+        }
+        let json: Value = serde_json::from_slice(
+            bytes
+                .get(20..20 + json_length)
+                .ok_or("the file ends early")?,
+        )
+        .map_err(|why| why.to_string())?;
+        let binary_at = 20 + json_length;
+        let (binary_length, binary_kind) = (word(binary_at)? as usize, word(binary_at + 4)?);
+        if binary_kind != BINARY_CHUNK {
+            return Err("its second chunk is not binary".to_owned());
+        }
+        let binary = bytes
+            .get(binary_at + 8..binary_at + 8 + binary_length)
+            .ok_or("the file ends early")?;
+        Ok(File { json, binary })
+    }
+
     /// The bytes of a buffer view.
     fn view(&self, view: u64) -> Result<&[u8], String> {
         let view = &self.json["bufferViews"][view as usize];
@@ -186,7 +196,7 @@ impl File<'_> {
     }
 
     /// An accessor of floats, `width` to an element.
-    fn floats(&self, accessor: u64, width: usize) -> Result<Vec<Vec<f32>>, String> {
+    pub(crate) fn floats(&self, accessor: u64, width: usize) -> Result<Vec<Vec<f32>>, String> {
         let (bytes, count, component, stride) = self.accessor(accessor)?;
         if component != FLOAT {
             return Err("an attribute is not of floats".to_owned());
@@ -201,6 +211,35 @@ impl File<'_> {
                             .get(at..at + 4)
                             .map(|four| f32::from_le_bytes([four[0], four[1], four[2], four[3]]))
                             .ok_or_else(|| "an attribute is past its view".to_owned())
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// An accessor of unsigned whole numbers of 8 or 16 bits, `width` to an element (the joints a point
+    /// follows).
+    pub(crate) fn unsigned(&self, accessor: u64, width: usize) -> Result<Vec<Vec<u32>>, String> {
+        let (bytes, count, component, stride) = self.accessor(accessor)?;
+        let size = match component {
+            UNSIGNED_BYTE => 1,
+            UNSIGNED_SHORT => 2,
+            _ => return Err("an attribute is not of 8 or 16 bits".to_owned()),
+        };
+        let stride = if stride == 0 { width * size } else { stride };
+        (0..count)
+            .map(|element| {
+                (0..width)
+                    .map(|part| {
+                        let at = element * stride + part * size;
+                        let number = bytes
+                            .get(at..at + size)
+                            .ok_or("an attribute is past its view")?;
+                        Ok(if size == 1 {
+                            u32::from(number[0])
+                        } else {
+                            u32::from(u16::from_le_bytes([number[0], number[1]]))
+                        })
                     })
                     .collect()
             })
