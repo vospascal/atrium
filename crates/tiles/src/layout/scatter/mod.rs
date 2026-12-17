@@ -21,7 +21,7 @@ mod water;
 
 use crate::drift::Drift;
 use crate::layout::chains::Chain;
-use crate::layout::height::Surface;
+use crate::layout::height::{Changed, Surface};
 use crate::layout::lines::Line;
 use crate::layout::path::Path;
 use crate::layout::ponds::Pool;
@@ -30,6 +30,7 @@ use crate::layout::warp::Warp;
 use crate::point::Point;
 use crate::steps::Clock;
 
+pub(crate) use drifts::Cells as DriftCells;
 pub(crate) use pools::Candidate;
 pub(crate) use reeds::REED_HEIGHT;
 pub(crate) use trees::{Tree, TreeClass};
@@ -60,24 +61,50 @@ pub(crate) struct Scatter {
     /// Where the heather grows on the heaths, the marram on the dunes and the grey dune grass behind them: the
     /// heather's drifts, then the marram's, then the dune grass's.
     pub(crate) drifts: Vec<Drift>,
+    /// How many of those each cell of each plant's grid has, the plants in that order (`drifts::Cells`).
+    pub(crate) drift_cells: Vec<DriftCells>,
 }
 
-/// The pools, trees, reeds and drifts of plants of `world`. `of_the_ground` is what a scatter of this world's
-/// ground with other paths found that the paths do not change, when there was one: every pool that may be made
-/// (`Scatter::candidates`), of which the pools are made here, and the drifts (`Scatter::drifts`), which keep off
-/// the water and the wrong ground and not off a path, and are taken as they are. Laying the drifts asks the
-/// height of the ground at a dozen places of every lobe, and was 45 of the 54 ms the layout of a drawn way took
-/// on a 70 by 70 map.
-pub(crate) fn build(
-    world: &World,
-    of_the_ground: Option<(Vec<pools::Candidate>, Vec<Drift>)>,
-    clock: &mut Clock,
-) -> Scatter {
+/// What an earlier scatter found that this one may take.
+pub(crate) enum Earlier<'a> {
+    /// Nothing.
+    Nothing,
+    /// Of this world's ground with other paths, what the paths do not change: every pool that may be made
+    /// (`Scatter::candidates`), of which the pools are made here, and the drifts with their cells, which keep
+    /// off the water and the wrong ground and not off a path, and are taken as they are.
+    OfTheGround {
+        candidates: Vec<pools::Candidate>,
+        drifts: Vec<Drift>,
+        drift_cells: Vec<DriftCells>,
+    },
+    /// Of another ground: its drifts with their cells, and where this world's surface may differ from that
+    /// ground's. A cell's drifts are taken where it does not (`drifts::lay`).
+    OfAnotherGround {
+        drifts: &'a [Drift],
+        drift_cells: &'a [DriftCells],
+        changed: Changed,
+    },
+}
+
+/// The pools, trees, reeds and drifts of plants of `world`, with what `earlier` has of them taken and not made.
+/// Laying the drifts asks the height of the ground at a dozen places of every lobe, and was 45 of the 54 ms the
+/// layout of a drawn way took on a 70 by 70 map, and 40 ms of every painted tile.
+pub(crate) fn build(world: &World, earlier: Earlier, clock: &mut Clock) -> Scatter {
     let nearby = nearby::Nearby::new(world);
-    let (candidates, drifts) = match of_the_ground {
-        Some((candidates, drifts)) => (candidates, Some(drifts)),
-        None => (pools::candidates(world, &nearby), None),
+    let (candidates, drifts, before) = match earlier {
+        Earlier::Nothing => (None, None, None),
+        Earlier::OfTheGround {
+            candidates,
+            drifts,
+            drift_cells,
+        } => (Some(candidates), Some((drifts, drift_cells)), None),
+        Earlier::OfAnotherGround {
+            drifts,
+            drift_cells,
+            changed,
+        } => (None, None, Some((drifts, drift_cells, changed))),
     };
+    let candidates = candidates.unwrap_or_else(|| pools::candidates(world, &nearby));
     let pools = pools::build(&candidates, &nearby);
     clock.step("pools");
     let water = water::Water::new(world, &pools);
@@ -87,14 +114,30 @@ pub(crate) fn build(
     clock.step("rows of trees");
     let reeds = reeds::build(world, &nearby);
     clock.step("reeds");
-    let drifts = drifts.unwrap_or_else(|| {
-        let mut drifts = heather::build(world, &nearby);
+    let (drifts, drift_cells) = drifts.unwrap_or_else(|| {
+        // each plant's drifts of the layout before are those after the plants before it
+        let before = before.as_ref().filter(|(_, cells, _)| cells.len() == 3);
+        let mut begin = 0;
+        let mut before_of = |plant: usize| {
+            before.map(|(drifts, cells, changed)| {
+                let from = begin;
+                begin += cells[plant].drifts();
+                drifts::Before {
+                    changed,
+                    cells: &cells[plant],
+                    drifts: &drifts[from..begin],
+                }
+            })
+        };
+        let (mut drifts, heather) = heather::build(world, &nearby, before_of(0));
         clock.step("heather");
-        drifts.extend(marram::build(world, &nearby));
+        let (laid, marram) = marram::build(world, &nearby, before_of(1));
+        drifts.extend(laid);
         clock.step("marram");
-        drifts.extend(dune_grass::build(world, &nearby));
+        let (laid, dune_grass) = dune_grass::build(world, &nearby, before_of(2));
+        drifts.extend(laid);
         clock.step("dune grass");
-        drifts
+        (drifts, vec![heather, marram, dune_grass])
     });
     Scatter {
         candidates,
@@ -102,5 +145,6 @@ pub(crate) fn build(
         trees,
         reeds,
         drifts,
+        drift_cells,
     }
 }

@@ -253,6 +253,13 @@ impl Prints {
         (self.columns, self.rows)
     }
 
+    /// Where this surface may answer otherwise than the surface of `before` did; `bounds` are
+    /// the map's, which the grid of the samples is laid inside.
+    pub(crate) fn changed_since(&self, before: &Prints, bounds: (Point, Point)) -> Changed {
+        let grid = Grid::new(bounds);
+        Changed::new(self.sampled_again(before), grid.point(0, 0), grid.columns)
+    }
+
     /// For each cell, row after row, whether a point in it may have another height than it had
     /// under the surface of `before`: every cell within `REACH` of a cell whose number differs,
     /// and every cell there is when the two are not of the same grid or differ as a whole.
@@ -279,6 +286,78 @@ impl Prints {
             }
         }
         again
+    }
+}
+
+/// Where a surface may answer otherwise than the surface of an earlier layout did, cell by cell
+/// (`Prints::sampled_again`), asked by place. Outside those cells the height, the ground, the
+/// depth, the distance to a shore and the water lines within `REACH` of a point are what they
+/// were, to the bit, so anything made of those alone can be taken from what was made then: the
+/// heights sampled (`Relief::take`), the shading's rows (`svg/shading.rs`), the drifts of plants
+/// (`scatter/drifts.rs`). A step that is to be taken so must read nothing of the surface past
+/// `REACH` of where it stands, and nothing that is not the surface's.
+#[derive(Debug, Clone)]
+pub(crate) struct Changed {
+    /// For each cell, row after row, whether a point in it may differ.
+    again: Vec<bool>,
+    /// The corner the cells are counted from, in metres, and how many there are each way.
+    left: f64,
+    bottom: f64,
+    columns: usize,
+    rows: usize,
+}
+
+impl Changed {
+    /// The cells `again`, of a grid of samples that starts at `origin` and is `columns` samples wide.
+    pub(super) fn new(again: Vec<bool>, origin: Point, columns: usize) -> Changed {
+        let across = columns.div_ceil(CELL);
+        Changed {
+            rows: if across == 0 { 0 } else { again.len() / across },
+            again,
+            left: origin.x,
+            bottom: origin.y,
+            columns: across,
+        }
+    }
+
+    /// Nothing changed: the same surface, of a grid of `columns` by `rows` samples.
+    pub(super) fn nowhere(origin: Point, columns: usize, rows: usize) -> Changed {
+        let cells = columns.div_ceil(CELL) * rows.div_ceil(CELL);
+        Changed::new(vec![false; cells], origin, columns)
+    }
+
+    /// For each cell, row after row, whether a point in it may differ.
+    pub(super) fn cells(&self) -> &[bool] {
+        &self.again
+    }
+
+    /// Whether the surface may differ at a point of the rows `rows` of the samples' grid, anywhere
+    /// across the map.
+    pub(super) fn in_rows(&self, rows: Range<usize>) -> bool {
+        if self.columns == 0 {
+            return true;
+        }
+        let cells = rows.start / CELL..rows.end.div_ceil(CELL).min(self.rows);
+        self.again[cells.start * self.columns..cells.end * self.columns]
+            .iter()
+            .any(|again| *again)
+    }
+
+    /// Whether the surface may differ at a point of the box from `low` to `high`, in metres. What
+    /// of the box is off the grid is asked of the cells at its side.
+    pub(crate) fn in_box(&self, low: Point, high: Point) -> bool {
+        if self.again.is_empty() {
+            return true;
+        }
+        let cell = |at: f64, origin: f64, count: usize| {
+            (((at - origin) / CELL as f64).floor().max(0.0) as usize).min(count - 1)
+        };
+        let across = cell(low.x, self.left, self.columns)..=cell(high.x, self.left, self.columns);
+        (cell(low.y, self.bottom, self.rows)..=cell(high.y, self.bottom, self.rows)).any(|row| {
+            self.again[row * self.columns + *across.start()..=row * self.columns + *across.end()]
+                .iter()
+                .any(|again| *again)
+        })
     }
 }
 

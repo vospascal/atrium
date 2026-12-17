@@ -47,7 +47,7 @@ pub(crate) struct Lakes {
 
 /// A basin as it was handed to the solver, and the field that came of it: `None` where the water
 /// stands still.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Solve {
     basin: Vec<GridCell>,
     cells: Vec<Cell>,
@@ -72,7 +72,7 @@ fn same_cell(one: &Cell, other: &Cell) -> bool {
 }
 
 /// Every solve of a layout's lakes, kept for the layout after an edit (`Memo`).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Solves {
     solves: Vec<Solve>,
 }

@@ -108,6 +108,9 @@ pub struct Layout {
     /// the paths, kept for the next layout of the same ground with other ways (`Kept`).
     warp: warp::Warp,
     pool_candidates: Vec<scatter::Candidate>,
+    /// How many of `drifts` each cell of each plant's grid has, for the layout after an edit
+    /// (`scatter::Earlier`).
+    drift_cells: Vec<scatter::DriftCells>,
     /// How many of the lakes' solves were taken from the layout before and not solved.
     #[cfg(test)]
     pub(crate) lake_solves_taken: usize,
@@ -118,6 +121,57 @@ pub struct Layout {
     /// from what was kept (`timed_after`) and another for every layout made whole: pieces cut of
     /// layouts with the same number have the same heights, grounds and water under the same drawing.
     ground_id: u64,
+}
+
+/// What a layout made whole takes of the layout of another ground, the one before an edit: the
+/// lakes' solves, of which those of the same basins are taken (`lakes::Memo`), and the drifts of
+/// plants with their cells and the prints of the surface they were laid on, of which those are
+/// taken that stand where the surface is what it was (`scatter::Earlier`).
+#[derive(Debug)]
+struct OfAnotherGround {
+    solves: Solves,
+    prints: height::Prints,
+    drifts: Vec<crate::drift::Drift>,
+    drift_cells: Vec<scatter::DriftCells>,
+}
+
+/// What a layout hands on to the layout of the next map before its own pieces are cut (`Layout::timed_ahead`):
+/// what a layout made whole takes of the one before, and the ground it was laid on, by which a next map that
+/// differs only in its ways is told.
+#[derive(Debug)]
+pub struct Ahead(Box<HandedOn>);
+
+#[derive(Debug)]
+struct HandedOn {
+    ground: TileMap,
+    seed: u64,
+    before: OfAnotherGround,
+}
+
+/// A layout made ahead (`Layout::timed_ahead`): made before the pieces of the layout before it were cut. It
+/// is a layout to cut pieces of only once what was kept of that one is there (`after`).
+#[derive(Debug)]
+pub struct LaidAhead {
+    layout: Layout,
+}
+
+impl LaidAhead {
+    /// What the layout of the next map takes of this one.
+    pub fn ahead(&self) -> Ahead {
+        self.layout.ahead()
+    }
+
+    /// The layout, now that the pieces of the one before it are cut and `kept` is what was kept of that one
+    /// (`None` for the first): `kept` is left as `timed_after` leaves it, to hand to this layout's
+    /// `pieces_timed_after`.
+    pub fn after(self, kept: Option<&mut Kept>) -> Layout {
+        if let Some(kept) = kept {
+            if let Some(ground) = kept.ground.take() {
+                kept.currents = ground.of_another().1;
+            }
+        }
+        self.layout
+    }
 }
 
 /// The number of the next ground laid out whole (`Layout::ground_id`).
@@ -176,13 +230,31 @@ struct Ground {
     lowered_tiles: usize,
     warp: warp::Warp,
     candidates: Vec<scatter::Candidate>,
-    /// The drifts of heather, marram and dune grass: they keep off the water and not off a path.
+    /// The drifts of heather, marram and dune grass, and how many each cell of each plant's grid
+    /// has: they keep off the water and not off a path.
     drifts: Vec<crate::drift::Drift>,
+    drift_cells: Vec<scatter::DriftCells>,
     /// The heights sampled every metre, when they were taken: the same for the same ground.
     relief: OnceLock<Relief>,
     /// The sea's current, when it was solved: the same for the same ground.
     currents: OnceLock<Option<Arc<height::Circulation>>>,
     id: u64,
+}
+
+impl Ground {
+    /// What a layout made whole on another ground takes of this one, and the sea's current solved on it, if
+    /// it was: the pieces of that layout take it when it is solved from the same.
+    fn of_another(self) -> (OfAnotherGround, Option<Arc<height::Circulation>>) {
+        (
+            OfAnotherGround {
+                solves: self.lake_solves,
+                prints: self.surface.prints().clone(),
+                drifts: self.drifts,
+                drift_cells: self.drift_cells,
+            },
+            self.currents.into_inner().flatten(),
+        )
+    }
 }
 
 impl Layout {
@@ -215,15 +287,54 @@ impl Layout {
                 Layout::with_ways_on(map, ground)
             }
             other => {
-                let solves = other.map(|ground| {
+                let before = other.map(|ground| {
+                    let (before, currents) = ground.of_another();
                     if let Some(kept) = kept {
-                        kept.currents = ground.currents.into_inner().flatten();
+                        kept.currents = currents;
                     }
-                    ground.lake_solves
+                    before
                 });
-                Layout::made_whole(map, seed, ground_map, solves)
+                Layout::made_whole(map, seed, ground_map, before)
             }
         }
+    }
+
+    /// What the layout of the next map takes of this one, as it is before its pieces are cut: copies, since the
+    /// pieces are cut of this layout while that one is made (the lakes' solves, the surface's prints and the
+    /// drifts with their cells: a few megabytes of a 70x70 map).
+    pub(crate) fn ahead(&self) -> Ahead {
+        Ahead(Box::new(HandedOn {
+            ground: self.ground.clone(),
+            seed: self.seed,
+            before: OfAnotherGround {
+                solves: self.lake_solves.clone(),
+                prints: self.surface.prints().clone(),
+                drifts: self.drifts.clone(),
+                drift_cells: self.drift_cells.clone(),
+            },
+        }))
+    }
+
+    /// The layout of `map` for `seed` made ahead: with what the layout before handed on (`LaidAhead::ahead`;
+    /// `None` for the first), so before the pieces of that one are cut, which `timed_after` has to wait for
+    /// (Pascal 2026-12-17: a tile painted while the one before was still being made waited for all of it). The
+    /// layout is the same either way. A map that differs from the one before only in its ways is not made
+    /// here: its layout is the ground of that one, heights and all, so it is `timed_after`'s, and `before` is
+    /// given back, as good for the layout after as it was.
+    pub fn timed_ahead(
+        map: &TileMap,
+        seed: u64,
+        before: Option<Ahead>,
+    ) -> Result<(LaidAhead, StepTimes), Ahead> {
+        let ground_map = map.with_ways(Vec::new());
+        let before = match before {
+            Some(ahead) if ahead.0.seed == seed && ahead.0.ground == ground_map => {
+                return Err(ahead)
+            }
+            other => other.map(|ahead| ahead.0.before),
+        };
+        let (layout, steps) = Layout::made_whole(map, seed, ground_map, before);
+        Ok((LaidAhead { layout }, steps))
     }
 
     /// The layout of `map` on `ground`, the layout of the same map without ways: its paths and
@@ -248,6 +359,7 @@ impl Layout {
             warp,
             candidates,
             drifts,
+            drift_cells,
             relief,
             currents,
             id,
@@ -278,7 +390,11 @@ impl Layout {
                 seed,
                 bounds,
             },
-            Some((candidates, drifts)),
+            scatter::Earlier::OfTheGround {
+                candidates,
+                drifts,
+                drift_cells,
+            },
             &mut clock,
         );
         let layout = Layout {
@@ -305,6 +421,7 @@ impl Layout {
             lake_solves_taken: 0,
             warp,
             pool_candidates: scattered.candidates,
+            drift_cells: scattered.drift_cells,
             ground: ground_map,
             seed,
             ground_id: id,
@@ -312,13 +429,13 @@ impl Layout {
         (layout, clock.done())
     }
 
-    /// The layout of `map` made from the start; `ground` is the map without its ways, and `solves`
-    /// the lakes' solves of the layout before, of which those of the same basins are taken.
+    /// The layout of `map` made from the start; `ground` is the map without its ways, and `before`
+    /// what is taken of the layout before, of another ground (`OfAnotherGround`).
     fn made_whole(
         map: &TileMap,
         seed: u64,
         ground: TileMap,
-        solves: Option<Solves>,
+        before: Option<OfAnotherGround>,
     ) -> (Layout, StepTimes) {
         let mut clock = Clock::new();
         let links = links::Links::new(map, seed);
@@ -413,6 +530,15 @@ impl Layout {
         clock.step("surface");
         // the lakes' flow, and through a river's mouth the bed it shapes in rounds, solved again each
         // round (`height/scour.rs`)
+        let (solves, before) = match before {
+            Some(OfAnotherGround {
+                solves,
+                prints,
+                drifts,
+                drift_cells,
+            }) => (Some(solves), Some((prints, drifts, drift_cells))),
+            None => (None, None),
+        };
         let memo = Memo::after(solves);
         let (surface, lakes) = surface.shaped(
             bounds,
@@ -438,7 +564,14 @@ impl Layout {
                 seed,
                 bounds,
             },
-            None,
+            match &before {
+                Some((prints, drifts, drift_cells)) => scatter::Earlier::OfAnotherGround {
+                    drifts,
+                    drift_cells,
+                    changed: surface.prints().changed_since(prints, bounds),
+                },
+                None => scatter::Earlier::Nothing,
+            },
             &mut clock,
         );
         let layout = Layout {
@@ -471,6 +604,7 @@ impl Layout {
             lake_solves_taken,
             warp,
             pool_candidates: scattered.candidates,
+            drift_cells: scattered.drift_cells,
             ground,
             seed,
             ground_id: NEXT_GROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -584,6 +718,7 @@ impl Layout {
             warp,
             pool_candidates,
             drifts,
+            drift_cells,
             ground,
             seed,
             ground_id,
@@ -617,6 +752,7 @@ impl Layout {
                 warp,
                 candidates: pool_candidates,
                 drifts,
+                drift_cells,
                 relief,
                 currents,
                 id: ground_id,

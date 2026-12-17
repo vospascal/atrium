@@ -8,7 +8,7 @@ use crate::drift::{Drift, Plant};
 use crate::kinds::TileKind;
 use crate::point::smoothstep;
 
-use super::drifts::{lay, Planting};
+use super::drifts::{lay, Before, Cells, Planting};
 use super::marram::FROM_HEIGHT;
 use super::nearby::Nearby;
 use super::World;
@@ -30,12 +30,15 @@ const DUNE_GRASS: Planting = Planting {
 /// and every drift kept from that many on.
 const FROM: f64 = 40.0;
 const WHOLE_FROM: f64 = 120.0;
+/// A drift is taken after an edit where the surface within `REACH` of it is what it was (`drifts::lay`).
+const _: () = assert!(WHOLE_FROM <= crate::layout::height::REACH);
 
-pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Drift> {
+pub(super) fn build(world: &World, nearby: &Nearby, before: Option<Before>) -> (Vec<Drift>, Cells) {
     lay(
         world,
         nearby,
         &DUNE_GRASS,
+        before,
         |point| {
             world.surface.ground(point) == Some(TileKind::Sand)
                 && world

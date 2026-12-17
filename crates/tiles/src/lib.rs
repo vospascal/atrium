@@ -58,7 +58,7 @@ pub use grounds::Grounds;
 pub use heights::Heights;
 pub use kinds::{TileKind, TIDE_RANGE_METRES};
 pub use landmark::{Landmark, LandmarkKind, Mound};
-pub use layout::{Kept, Layout, UPSTREAM_AGES};
+pub use layout::{Ahead, Kept, LaidAhead, Layout, UPSTREAM_AGES};
 pub use lift::Lift;
 pub use piece::Piece;
 pub use place::Place;

@@ -25,6 +25,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Over every run of `each_is_the_whole`: the lake solves taken from the layout before, the sea's
 /// currents taken, and the currents solved though there was one before.
 static LAKE_SOLVES_TAKEN: AtomicUsize = AtomicUsize::new(0);
+/// How many layouts were made ahead (`Layout::timed_ahead`).
+static LAID_AHEAD: AtomicUsize = AtomicUsize::new(0);
 static CURRENTS_TAKEN: AtomicUsize = AtomicUsize::new(0);
 static CURRENTS_SOLVED_AGAIN: AtomicUsize = AtomicUsize::new(0);
 /// And of the pieces cut after each edit with the pieces cut before it: how many there were and
@@ -33,6 +35,10 @@ static PIECES: AtomicUsize = AtomicUsize::new(0);
 static PIECES_TAKEN: AtomicUsize = AtomicUsize::new(0);
 static WATERS: AtomicUsize = AtomicUsize::new(0);
 static WATERS_TAKEN: AtomicUsize = AtomicUsize::new(0);
+/// The cells of the plants' grids of the layouts made after another, and how many took their
+/// drifts from it.
+static DRIFT_CELLS: AtomicUsize = AtomicUsize::new(0);
+static DRIFT_CELLS_TAKEN: AtomicUsize = AtomicUsize::new(0);
 /// And of the shading those pieces were cut with: its runs of rows, and how many were taken.
 static SHADING_RUNS: AtomicUsize = AtomicUsize::new(0);
 static SHADING_RUNS_TAKEN: AtomicUsize = AtomicUsize::new(0);
@@ -113,8 +119,29 @@ fn each_is_the_whole(seed: u64, name: &str, maps: &[TileMap]) -> Vec<(usize, usi
     let mut sampled = Vec::new();
     let mut kept: Option<crate::layout::Kept> = None;
     let mut earlier: Option<Pieces> = None;
+    // what the layout before handed on, before anything was cut of it
+    let mut handed_on: Option<crate::layout::Ahead> = None;
     for (step, map) in maps.iter().enumerate() {
-        let (after, _) = Layout::timed_after(map, seed, kept.as_mut());
+        // two steps of three the layout is made ahead, as a program does that lays the next map out while the
+        // pieces of the one before are still being cut; a map that differs only in its ways is not, and
+        // what was handed on stays for the one after it
+        let after = if step % 3 == 0 {
+            let (after, _) = Layout::timed_after(map, seed, kept.as_mut());
+            handed_on = Some(after.ahead());
+            after
+        } else {
+            match Layout::timed_ahead(map, seed, handed_on.take()) {
+                Ok((ahead, _)) => {
+                    handed_on = Some(ahead.ahead());
+                    LAID_AHEAD.fetch_add(1, Ordering::Relaxed);
+                    ahead.after(kept.as_mut())
+                }
+                Err(before) => {
+                    handed_on = Some(before);
+                    Layout::timed_after(map, seed, kept.as_mut()).0
+                }
+            }
+        };
         let whole = Layout::new(map, seed);
         let taken = after.relief_after(kept.as_ref());
         assert!(
@@ -129,6 +156,26 @@ fn each_is_the_whole(seed: u64, name: &str, maps: &[TileMap]) -> Vec<(usize, usi
             after.lake_solves_taken
         );
         LAKE_SOLVES_TAKEN.fetch_add(after.lake_solves_taken, Ordering::Relaxed);
+        // the drifts of plants, each cell's taken from the layout before or laid
+        let cells = |of: fn(&crate::layout::scatter::DriftCells) -> usize| -> usize {
+            after.drift_cells.iter().map(of).sum()
+        };
+        assert!(
+            after.drifts == whole.drifts
+                && after.drift_cells.len() == whole.drift_cells.len()
+                && after
+                    .drift_cells
+                    .iter()
+                    .zip(&whole.drift_cells)
+                    .all(|(after, whole)| after.same_as(whole)),
+            "{name}, seed {seed}, step {step}: the drifts laid after the one before are not the whole ones ({} of {} cells taken)",
+            cells(|cells| cells.taken),
+            cells(|cells| cells.count())
+        );
+        if step > 0 {
+            DRIFT_CELLS.fetch_add(cells(|cells| cells.count()), Ordering::Relaxed);
+            DRIFT_CELLS_TAKEN.fetch_add(cells(|cells| cells.taken), Ordering::Relaxed);
+        }
         // and the sea's current, taken from the layout before or solved
         let currents = after.currents_after(kept.as_ref());
         assert!(
@@ -324,6 +371,15 @@ fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief_lakes
         texts > 0 && texts < pieces && samples > 0 && samples < waters,
         "{texts} of {pieces}, {samples} of {waters}"
     );
+    // and of the drifts' cells some took theirs and some were laid
+    let (cells, taken) = (
+        DRIFT_CELLS.load(Ordering::Relaxed),
+        DRIFT_CELLS_TAKEN.load(Ordering::Relaxed),
+    );
+    eprintln!(
+        "{taken} of {cells} cells of the plants' grids took their drifts from the layout before"
+    );
+    assert!(taken > 0 && taken < cells, "{taken} of {cells}");
     // and of the shading some runs of rows were taken and some were shaded
     let (runs, taken) = (
         SHADING_RUNS.load(Ordering::Relaxed),
@@ -331,4 +387,8 @@ fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief_lakes
     );
     eprintln!("{taken} of {runs} runs of rows of the shading were taken from the pieces before");
     assert!(taken > 0 && taken < runs, "{taken} of {runs}");
+    // and of the layouts some were made ahead of the pieces before them
+    let ahead = LAID_AHEAD.load(Ordering::Relaxed);
+    eprintln!("{ahead} layouts were made ahead");
+    assert!(ahead > 0);
 }

@@ -2767,8 +2767,68 @@ Left, of a usual painted tile (0.44 s): in the layout (0.20 s) the lakes and the
 the chains (19), the pools (12), the path, the flow, the surface and the regions (10 to 11 each) and the dune
 grass (9); in the pieces (0.19 s) the relief (42), the shading (34: 18 the runs shaded again, 14 the strips put
 into their layers and paths), the notes (31), the pieces (30), the currents' questions (26) and the sheet (13).
-The drifts after a tile could be taken cell by cell of their grid where the surface's prints are the same; that
-needs each cell's drifts kept apart and a proof that the distance to the sea reads nothing past `REACH`. Not done.
+The drifts after a tile are taken cell by cell since the section below.
+
+### A step is kept by what it reads: the three keys, and what a new step owes (2026-12-17)
+
+Every step of the layout walks the whole map, so each step added makes every edit slower, on every map, by what
+it costs on the whole of it. A step is therefore kept across an edit by one of three keys, and a new step picks
+one when it is written. Pascal's rule (2026-12-17): choose what still holds when more things are added.
+
+| what the step reads | its key | where |
+|---|---|---|
+| the ground, and nothing of the ways | **the same ground**: taken whole when only the ways differ | `Ground`, `scatter::Earlier::OfTheGround` (the pools' candidates, the drifts, the relief, the lakes) |
+| the surface near where it stands, and nothing else | **`Changed`**: taken wherever the surface's prints say nothing within `REACH` differs | `height/prints.rs`; the heights sampled, the shading's runs of rows, the drifts' cells |
+| something a solver is handed | **the input itself**, compared to the bit | `lakes::Memo`, `Circulation` |
+
+- **`Changed` is one type, made once from the two surfaces' prints** (`Prints::changed_since`), and asked by
+  place (`in_box`) or by rows of samples (`in_rows`). Before, the relief had its own flags and the shading its own
+  index into them; a third copy for the drifts would have been the third chance to get the rounding wrong.
+- **The drifts of a plant are taken cell by cell of its grid** (`drifts::lay`, `drifts::Cells`): with the flat
+  list of drifts, how many each cell gave says which are whose, so nothing is held twice. A cell is taken when
+  `Changed` says nothing may differ in its box grown by how far a drift reaches (`Planting::reach`). A plant
+  that is laid with `lay` is taken so without doing anything for it. What it owes is in `lay`'s own words:
+  `grows` and `keeps` answer from the surface alone and from nothing of it past `REACH` of the place asked
+  (marram and dune grass ask the distance to the sea up to 160 and 120 m; a `const` assertion in each file
+  holds that under `REACH`). A plant that keeps off the paths, the trees or the pools must not be laid there.
+- **What a new step owes**: its key; a line in the run of edits of `layout/tests/kept.rs` that holds what it
+  made after each edit against a layout made whole, with a count that fails the test unless some was taken and
+  some was made; and one run of that test with the key broken on purpose, to see it fail (taking every cell of
+  the drifts blindly fails at the first step of the first run). A step with none of the three keys says in its
+  README entry what it costs per edit on a 70 by 70 map.
+- **A layout can be made ahead: before the pieces of the one before it are cut** (`Layout::timed_ahead`,
+  2026-12-17). `timed_after` needs what was `kept` of the layout before, and that is there only once its pieces
+  are cut (the heights and the sea's current are made with the pieces), so a second edit waited for all of the
+  first. A layout made whole reads of the one before only what that one's layout made (`OfAnotherGround`: the
+  lakes' solves, the surface's prints, the drifts and their cells), so that is handed on as copies (`Ahead`)
+  and the next layout made from it at once; `LaidAhead::after` then leaves `kept` as `timed_after` would, and
+  it is the only way to the layout, so its pieces cannot be cut without it. A map that differs only in its ways
+  is given back: its layout is the kept ground with its heights. What a new step owes for this: what a layout
+  made whole takes of the one before goes in `OfAnotherGround` and nowhere else, and must be made by the
+  layout, not when its pieces are cut. The run of edits makes two layouts of three ahead and holds each
+  against a layout made whole (118 of 178), every count of what is taken the same as with none made ahead.
+
+Things that look wrong and are right:
+
+- *The lakes and the bed are still 53 ms of every tile, though every solve is taken.* Measured: the first bed
+  3.6 ms, seven times the cells of every lake built and held against the solves kept (3.9 ms each, 27 ms), five
+  rounds of the bed (1.9 ms each), the channels 7.9, the prints 5.4. The cells are built to be compared, which is
+  the key ("the input itself"); a print of the map round a lake in their place is the stale key the section on
+  the solves warns against. Not changed.
+- *The pools' candidates (12 ms) are not taken by `Changed`*, though they do not read the paths: they read the
+  warp, which is of the whole map's held lines, and order their troughs over the map.
+
+Measured on a 70x70 start map, 14 cores:
+
+| | before | after |
+|---|---|---|
+| heather, marram and dune grass after a usual painted tile | 43 ms | 2.8 ms |
+| the same after a tile by the beach | 43 ms | 20 ms |
+| the layout of a usual painted tile | 205 ms | 167 to 176 ms |
+| a usual painted tile, in the window, from the edit to the screen | 0.44 to 0.46 s | 0.41 to 0.44 s |
+
+Over the 178 edits of the kept test 2,271,521 of 5,883,028 cells of the plants' grids take their drifts, and
+every drift is that of the layout made whole.
 
 ### After an edit the heights are sampled only where the surface differs (2026-12-10)
 

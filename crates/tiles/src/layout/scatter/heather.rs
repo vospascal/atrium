@@ -5,7 +5,7 @@
 use crate::drift::{Drift, Plant};
 use crate::kinds::TileKind;
 
-use super::drifts::{lay, Planting};
+use super::drifts::{lay, Before, Cells, Planting};
 use super::nearby::Nearby;
 use super::World;
 
@@ -23,11 +23,12 @@ const HEATHER: Planting = Planting {
     salt: 0x6865_6174_0001,
 };
 
-pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Drift> {
+pub(super) fn build(world: &World, nearby: &Nearby, before: Option<Before>) -> (Vec<Drift>, Cells) {
     lay(
         world,
         nearby,
         &HEATHER,
+        before,
         |point| world.surface.ground(point) == Some(TileKind::Heath),
         |_| 1.0,
     )

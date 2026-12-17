@@ -12,7 +12,7 @@ use crate::parallel::in_parallel;
 use crate::point::Point;
 
 use super::contours::{self, extended, Contour, Grid, Inside};
-use super::prints::{Prints, CELL};
+use super::prints::{Changed, Prints, CELL};
 use super::{Surface, DEPTH_CAP};
 
 /// A ground is worth saying the depth of when it goes this deep, in metres.
@@ -140,32 +140,22 @@ impl Samples {
     }
 }
 
-/// Where the surface a relief was taken of is what it was under an earlier layout, as far as a
-/// height looks (`Prints::sampled_again`): there the height, the ground and the depth at every
-/// point are what they were, so what is made of those alone can be taken from what was made then
-/// (the shading's rows, `svg/shading.rs`).
+/// Where the surface a relief was taken of may differ from the surface of an earlier layout
+/// (`Changed`), and which layout that was: what is made of the heights, the ground and the depth
+/// alone can be taken, outside those places, from what was made of that layout (the shading's
+/// rows, `svg/shading.rs`).
 #[derive(Debug, Clone)]
 pub(crate) struct AsBefore {
     /// The number of the ground of that earlier layout (`Layout::ground_id`).
     ground: u64,
-    /// For each cell of `prints::CELL` samples, row after row, whether a point in it may differ.
-    again: Vec<bool>,
-    /// How many cells a row has.
-    across: usize,
+    changed: Changed,
 }
 
 impl AsBefore {
     /// Whether the surface at every point of the rows `rows` of the samples' grid, over the whole
     /// width of the map, is what it was on the ground numbered `ground`.
     pub(crate) fn rows_as_on(&self, ground: u64, rows: Range<usize>) -> bool {
-        if self.ground != ground || self.across == 0 {
-            return false;
-        }
-        let up = self.again.len() / self.across;
-        let cells = rows.start / CELL..(rows.end.div_ceil(CELL)).min(up);
-        !self.again[cells.start * self.across..cells.end * self.across]
-            .iter()
-            .any(|again| *again)
+        self.ground == ground && !self.changed.in_rows(rows)
     }
 }
 
@@ -214,11 +204,13 @@ impl Relief {
         debug_assert_eq!(surface.prints().across(), (across, up));
         let earlier =
             earlier.filter(|earlier| (earlier.columns, earlier.rows) == (grid.columns, grid.rows));
-        let again = earlier.map_or_else(
-            || vec![true; across * up],
-            |earlier| surface.prints().sampled_again(&earlier.prints),
-        );
-        let cells: Vec<usize> = (0..across * up).filter(|cell| again[*cell]).collect();
+        let changed = match earlier {
+            Some(earlier) => surface.prints().changed_since(&earlier.prints, bounds),
+            None => Changed::new(vec![true; across * up], grid.point(0, 0), grid.columns),
+        };
+        let cells: Vec<usize> = (0..across * up)
+            .filter(|cell| changed.cells()[*cell])
+            .collect();
         // The cells are sampled on every core and put in their places: a sample depends on its
         // point alone, and the lowest, the highest and the deepest are the same in any order, so
         // the relief is the same on any machine.
@@ -306,8 +298,7 @@ impl Relief {
             summaries,
             as_before: earlier.map(|earlier| AsBefore {
                 ground: earlier.ground,
-                again,
-                across,
+                changed,
             }),
             #[cfg(test)]
             cells_sampled: (cells.len(), across * up),
@@ -317,14 +308,10 @@ impl Relief {
     /// This relief taken over whole by a later layout of the same ground, the one numbered
     /// `ground`: everywhere the surface is what it was, and nothing was sampled.
     pub(crate) fn taken_over(&mut self, ground: u64) {
-        let (across, up) = (
-            self.samples.grid.columns.div_ceil(CELL),
-            self.samples.grid.rows.div_ceil(CELL),
-        );
+        let grid = &self.samples.grid;
         self.as_before = Some(AsBefore {
             ground,
-            again: vec![false; across * up],
-            across,
+            changed: Changed::nowhere(grid.point(0, 0), grid.columns, grid.rows),
         });
         #[cfg(test)]
         {

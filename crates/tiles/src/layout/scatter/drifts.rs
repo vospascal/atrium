@@ -8,12 +8,18 @@
 //! edge at eight places and halfway out at four may grow its plant and is off the water; one that reaches off
 //! it is tried smaller. All the numbers are by eye.
 //!
+//! After an edit a cell's drift is taken from the layout before when the surface it stands on is what it was
+//! (`Before`, `lay`): a painted tile changes the ground of a few hundred cells of a hundred thousand, and laying
+//! them all again was 40 ms of every tile on a 70 by 70 map. A plant that is laid with `lay` is taken so without
+//! doing anything for it; what it owes is in `lay`'s own words.
+//!
 //! The columns of the grid are laid on all the cores (`parallel.rs`), in their order, so what grows is the same
 //! however many there are: finding the height of the ground at a place, which marram asks, is slow, and laid on
 //! one core marram took 274 ms of the 70 by 70 start map's 1.4 s layout.
 
 use crate::drift::{Drift, Plant};
 use crate::kinds::TileKind;
+use crate::layout::height::Changed;
 use crate::parallel::in_parallel;
 use crate::point::Point;
 use crate::random::cell_unit;
@@ -40,6 +46,56 @@ pub(super) struct Planting {
     pub(super) salt: u64,
 }
 
+impl Planting {
+    /// How far from its cell a drift of the plant can reach, in metres, and more: its middle is in the cell,
+    /// the first lobe reaches its half length from there, and another lobe has its middle on the first's edge
+    /// and is smaller.
+    fn reach(&self) -> f64 {
+        2.0 * self.half_length.1
+    }
+}
+
+/// How many drifts each cell of a plant's grid has: with the plant's drifts, which lie column after column and
+/// in a column row after row, it says which are whose.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Cells {
+    /// The first column and the first row of the grid, and how many rows it has.
+    first: (i64, i64),
+    rows: usize,
+    /// The drifts of each cell, column after column.
+    counts: Vec<u8>,
+    /// How many of the cells took their drifts from the layout before.
+    #[cfg(test)]
+    pub(crate) taken: usize,
+}
+
+impl Cells {
+    /// How many drifts the cells have together.
+    pub(super) fn drifts(&self) -> usize {
+        self.counts.iter().map(|count| usize::from(*count)).sum()
+    }
+
+    /// How many cells there are.
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.counts.len()
+    }
+
+    /// Whether these are the cells of `other`, each with as many drifts, whatever was taken.
+    #[cfg(test)]
+    pub(crate) fn same_as(&self, other: &Cells) -> bool {
+        (self.first, self.rows, &self.counts) == (other.first, other.rows, &other.counts)
+    }
+}
+
+/// The drifts of a plant on the layout before, and where the surface may differ from that layout's.
+#[derive(Clone, Copy)]
+pub(super) struct Before<'a> {
+    pub(super) changed: &'a Changed,
+    pub(super) cells: &'a Cells,
+    pub(super) drifts: &'a [Drift],
+}
+
 /// A drift is one to this many lobes: the first its own ellipse, each other one smaller, from this share to
 /// that of it, its middle out on the first's edge by this share of the way, turned from it by up to this,
 /// either way, in radians; so a drift's outline is irregular, as the photographs' patches are.
@@ -57,33 +113,107 @@ const SALT_KEEP: u64 = 3;
 
 /// The drifts of `planting` on the map of `world`, each lobe where `grows` says its plant may grow at every
 /// place of it that is looked at; of the cells that may have one, `keeps` of their middle are kept, 0 to 1, so a
-/// plant may be thicker in one place than in another.
+/// plant may be thicker in one place than in another. With them, how many each cell has.
+///
+/// A cell whose surface is what it was for `before`, as far as a drift of the plant reaches, takes the drifts it
+/// had there. For that, `grows` and `keeps` must answer from the surface alone (`World::surface`), and from
+/// nothing of it farther than `prints::REACH` from the place they are asked about: that is what `Changed`
+/// vouches for, with the seed and the bounds. One that reads the paths, the trees or the pools must not be laid
+/// here. The run of edits in `layout/tests/kept.rs` holds every drift laid so against a layout made whole.
 pub(super) fn lay(
     world: &World,
     nearby: &Nearby,
     planting: &Planting,
+    before: Option<Before>,
     grows: impl Fn(Point) -> bool + Sync,
     keeps: impl Fn(Point) -> f64 + Sync,
-) -> Vec<Drift> {
+) -> (Vec<Drift>, Cells) {
     if !world
         .regions
         .iter()
         .any(|region| region.ground == planting.ground)
     {
-        return Vec::new();
+        return (Vec::new(), Cells::default());
     }
     let seed = world.seed ^ planting.salt;
     let of = |coordinate: f64| (coordinate / planting.cell).floor() as i64;
     let columns: Vec<i64> = (of(world.bounds.0.x)..=of(world.bounds.1.x)).collect();
     let rows = of(world.bounds.0.y)..=of(world.bounds.1.y);
-    in_parallel(&columns, |&across| {
-        rows.clone()
-            .flat_map(|up| lay_cell(nearby, planting, (&grows, &keeps), seed, across, up))
-            .collect::<Vec<_>>()
-    })
-    .into_iter()
-    .flatten()
-    .collect()
+    let first = (columns[0], *rows.start());
+    let up = rows.clone().count();
+    // of the same grid, and where each column's drifts begin among the plant's
+    let before = before
+        .filter(|before| {
+            (before.cells.first, before.cells.rows) == (first, up)
+                && before.cells.counts.len() == columns.len() * up
+        })
+        .map(|before| {
+            let mut begins = Vec::with_capacity(columns.len());
+            let mut begin = 0;
+            for column in before.cells.counts.chunks(up) {
+                begins.push(begin);
+                begin += column
+                    .iter()
+                    .map(|count| usize::from(*count))
+                    .sum::<usize>();
+            }
+            (before, begins)
+        });
+    let reach = Point::new(planting.reach(), planting.reach());
+    let numbered: Vec<(usize, i64)> = columns.iter().copied().enumerate().collect();
+    let laid = in_parallel(&numbered, |&(column, across)| {
+        let mut drifts = Vec::new();
+        let mut counts = Vec::with_capacity(up);
+        let mut taken = 0;
+        let mut begin = before.as_ref().map_or(0, |(_, begins)| begins[column]);
+        for (row, up_the_grid) in rows.clone().enumerate() {
+            let low = Point::new(across as f64, up_the_grid as f64) * planting.cell;
+            let high = low + Point::new(planting.cell, planting.cell);
+            let had = before
+                .as_ref()
+                .map(|(before, _)| (before, usize::from(before.cells.counts[column * up + row])));
+            match had {
+                Some((before, had)) if !before.changed.in_box(low - reach, high + reach) => {
+                    drifts.extend_from_slice(&before.drifts[begin..begin + had]);
+                    counts.push(had as u8);
+                    taken += 1;
+                }
+                _ => {
+                    let cell = lay_cell(
+                        nearby,
+                        planting,
+                        (&grows, &keeps),
+                        seed,
+                        across,
+                        up_the_grid,
+                    );
+                    counts.push(cell.len() as u8);
+                    drifts.extend(cell);
+                }
+            }
+            begin += had.map_or(0, |(_, had)| had);
+        }
+        (drifts, counts, taken)
+    });
+    let mut cells = Cells {
+        first,
+        rows: up,
+        counts: Vec::with_capacity(columns.len() * up),
+        #[cfg(test)]
+        taken: 0,
+    };
+    let mut drifts = Vec::new();
+    for (of_column, counts, taken) in laid {
+        drifts.extend(of_column);
+        cells.counts.extend(counts);
+        #[cfg(test)]
+        {
+            cells.taken += taken;
+        }
+        #[cfg(not(test))]
+        let _ = taken;
+    }
+    (drifts, cells)
 }
 
 /// The lobes of the drift of one cell of the grid, if it has one.

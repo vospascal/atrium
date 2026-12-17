@@ -72,7 +72,7 @@ pub(crate) use circulation::Circulation;
 pub use circulation::UPSTREAM_AGES;
 pub(crate) use contours::Contour;
 pub(crate) use hills::{Hill, Hills};
-pub(crate) use prints::Prints;
+pub(crate) use prints::{Changed, Prints, REACH};
 pub(crate) use relief::{Earlier, Relief, Samples};
 pub(crate) use swales::Trough;
 
