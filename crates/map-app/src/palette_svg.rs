@@ -10,7 +10,8 @@ const HIGHLIGHT: &str = "#c9d6b8";
 const TEXT: &str = "#2b2b26";
 const OUTLINE: &str = "#00000033";
 
-pub fn write(chosen: Choice) -> String {
+/// The palette with the chosen row highlighted, or none of them.
+pub fn write(chosen: Option<Choice>) -> String {
     let mut svg = String::new();
     let _ = writeln!(
         svg,
@@ -18,7 +19,7 @@ pub fn write(chosen: Choice) -> String {
         palette::height()
     );
     for row in palette::rows() {
-        if row.choice == chosen {
+        if Some(row.choice) == chosen {
             let _ = writeln!(
                 svg,
                 "<rect x=\"6\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"4\" fill=\"{HIGHLIGHT}\"/>",
@@ -55,7 +56,7 @@ mod tests {
 
     #[test]
     fn every_row_is_written_and_only_the_chosen_one_is_highlighted() {
-        let svg = write(Choice::Kind(TileKind::Wood));
+        let svg = write(Some(Choice::Kind(TileKind::Wood)));
         for row in palette::rows() {
             assert!(svg.contains(&format!(">{}</text>", row.choice.label())));
         }
@@ -68,14 +69,23 @@ mod tests {
     }
 
     #[test]
+    fn with_no_row_chosen_every_row_is_written_and_none_is_highlighted() {
+        let svg = write(None);
+        for row in palette::rows() {
+            assert!(svg.contains(&format!(">{}</text>", row.choice.label())));
+        }
+        assert_eq!(svg.matches(HIGHLIGHT).count(), 0);
+    }
+
+    #[test]
     fn a_kind_has_a_swatch_of_its_colour() {
         let [red, green, blue] = TileKind::Lake.colour();
-        assert!(write(Choice::Erase).contains(&format!("#{red:02x}{green:02x}{blue:02x}")));
+        assert!(write(Some(Choice::Erase)).contains(&format!("#{red:02x}{green:02x}{blue:02x}")));
     }
 
     #[test]
     fn the_text_is_a_valid_svg_of_the_strips_size() {
-        let svg = write(Choice::Raise);
+        let svg = write(Some(Choice::Raise));
         assert!(svg.starts_with("<svg "));
         assert!(svg.contains(&format!("width=\"{WIDTH}\"")));
         assert!(svg.trim_end().ends_with("</svg>"));

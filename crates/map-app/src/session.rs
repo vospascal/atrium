@@ -66,7 +66,9 @@ pub struct Session {
     seed: u64,
     map: TileMap,
     history: History,
-    choice: Choice,
+    /// The row of the palette that is chosen; none after a click on the chosen row, and then a click or a
+    /// drag on the map changes nothing.
+    choice: Option<Choice>,
     revision: u64,
     /// Changes the shown blueprint does not include yet, the oldest first.
     unshown: Vec<Unshown>,
@@ -103,7 +105,7 @@ impl Session {
             seed,
             map,
             history: History::default(),
-            choice,
+            choice: Some(choice),
             revision: 0,
             unshown: Vec::new(),
             stroke: None,
@@ -116,13 +118,30 @@ impl Session {
         }
     }
 
-    pub fn choice(&self) -> Choice {
+    /// The row of the palette that is chosen, if one is.
+    pub fn choice(&self) -> Option<Choice> {
         self.choice
     }
 
     /// Chooses a row of the palette. A start of a straight way is forgotten, as a drag is not
     /// carried from one tool to another.
     pub fn choose(&mut self, choice: Choice) {
+        self.chosen(Some(choice));
+    }
+
+    /// No row of the palette is chosen from now on: the map is looked at, and a click or a drag on it
+    /// changes nothing, until a row is chosen again.
+    pub fn choose_none(&mut self) {
+        self.chosen(None);
+    }
+
+    /// A click on a row of the palette: it is chosen, or, if it was the chosen one, none is (Pascal,
+    /// 2026-12-17: "can you also allow deselecting the option").
+    pub fn row_clicked(&mut self, choice: Choice) {
+        self.chosen((self.choice != Some(choice)).then_some(choice));
+    }
+
+    fn chosen(&mut self, choice: Option<Choice>) {
         self.choice = choice;
         self.note = None;
         self.path_tool.forget();
@@ -132,7 +151,7 @@ impl Session {
     /// Applies `choice` once at `place` as a click does, and leaves the choice and the path being
     /// drawn as they were: what the `paint` tool does.
     pub fn paint_once(&mut self, place: Place, choice: Choice) {
-        let chosen = std::mem::replace(&mut self.choice, choice);
+        let chosen = self.choice.replace(choice);
         self.press(place.centre(), false);
         self.release();
         self.choice = chosen;
@@ -162,7 +181,10 @@ impl Session {
     }
 
     pub fn title(&self) -> String {
-        let mut title = format!("Atrium map: {}", self.choice.label());
+        let mut title = format!(
+            "Atrium map: {}",
+            self.choice.map_or("nothing chosen", Choice::label)
+        );
         if let Some(code) = &self.share_code {
             title.push_str(", ");
             title.push_str(code);
@@ -184,9 +206,12 @@ impl Session {
         let place = Place::at(point.0, point.1);
         if take {
             match self.map.kind(place) {
-                Some(kind) => self.choice = Choice::Kind(kind),
+                Some(kind) => self.choice = Some(Choice::Kind(kind)),
                 None => self.note = Some("there is no tile there to take a kind from".into()),
             }
+            return;
+        }
+        if self.choice.is_none() {
             return;
         }
         self.stroke = Some(Stroke {
@@ -287,13 +312,13 @@ impl Session {
         }
         self.note = None;
         match self.choice {
-            Choice::ErasePath => {
+            Some(Choice::ErasePath) => {
                 self.way_erasing = Some(WayErasing {
                     before: self.map.clone(),
                     last_point: point,
                 });
             }
-            Choice::Footpath | Choice::Track => self.path_tool.begin_drag(point),
+            Some(Choice::Footpath | Choice::Track) => self.path_tool.begin_drag(point),
             _ => {}
         }
     }
@@ -302,8 +327,8 @@ impl Session {
     /// eraser takes away what lies between the last point and this one.
     pub fn path_drag_to(&mut self, point: (f64, f64), others: Others) {
         match self.choice {
-            Choice::ErasePath => self.erase_ways_along(point),
-            Choice::Footpath | Choice::Track => {
+            Some(Choice::ErasePath) => self.erase_ways_along(point),
+            Some(Choice::Footpath | Choice::Track) => {
                 self.path_tool.drag_to(point);
                 let line = self
                     .path_tool
@@ -318,7 +343,9 @@ impl Session {
     /// The pointer moved to `point` with no drag going on: with a start set, the straight way from
     /// it to the pointer is shown.
     pub fn path_hover(&mut self, point: (f64, f64), others: Others) {
-        if !matches!(self.choice, Choice::Footpath | Choice::Track) || self.way_erasing.is_some() {
+        if !matches!(self.choice, Some(Choice::Footpath | Choice::Track))
+            || self.way_erasing.is_some()
+        {
             return;
         }
         let line = self
@@ -334,8 +361,8 @@ impl Session {
     /// it was clicked on.
     pub fn path_click(&mut self, point: (f64, f64), others: Others) {
         match self.choice {
-            Choice::ErasePath => self.erase_paths_at(point, others),
-            Choice::Footpath | Choice::Track => {
+            Some(Choice::ErasePath) => self.erase_paths_at(point, others),
+            Some(Choice::Footpath | Choice::Track) => {
                 self.path_tool.finish_drag();
                 match self.path_tool.start() {
                     None => self.path_tool.set_start(point),
@@ -359,8 +386,8 @@ impl Session {
     /// eraser's drag is one step of the history.
     pub fn path_release(&mut self, others: Others) {
         match self.choice {
-            Choice::ErasePath => self.end_way_erasing(),
-            Choice::Footpath | Choice::Track => {
+            Some(Choice::ErasePath) => self.end_way_erasing(),
+            Some(Choice::Footpath | Choice::Track) => {
                 let dragged = self.path_tool.finish_drag();
                 self.show_path(None);
                 let Some(line) =
@@ -389,7 +416,7 @@ impl Session {
     /// Draws the chosen kind of way along `line`. Whether it was drawn: a way the map refuses is
     /// said in the title and changes nothing.
     fn commit_way(&mut self, line: &[(f64, f64)]) -> bool {
-        let Some(kind) = self.choice.way_kind() else {
+        let Some(kind) = self.choice.and_then(Choice::way_kind) else {
             return false;
         };
         let drawn = Way::new(kind, line)
@@ -407,7 +434,7 @@ impl Session {
     /// Shows `line` as the way being drawn, red when the map would refuse it; nothing for none.
     fn show_path(&mut self, line: Option<Vec<(f64, f64)>>) {
         self.path_preview = line.and_then(|line| {
-            let kind = self.choice.way_kind()?;
+            let kind = self.choice.and_then(Choice::way_kind)?;
             let way = Way::new(kind, &line).ok()?;
             Some(Preview {
                 points: way.points(),
@@ -486,7 +513,10 @@ impl Session {
         if !stroke.visited.insert(place) {
             return;
         }
-        match tool::apply(self.choice, &self.map, place) {
+        let Some(choice) = self.choice else {
+            return;
+        };
+        match tool::apply(choice, &self.map, place) {
             Outcome::Changed(map) => {
                 self.note = None;
                 if let Some(stroke) = &mut self.stroke {
@@ -534,7 +564,7 @@ impl Session {
     /// the pointer (`pointer` is a point of the ground) in the kind's colour,
     /// half see-through, over it. Nothing for a tool: they work on tiles.
     pub fn spot_hexes(&self, pointer: Option<(f64, f64)>) -> Vec<FlatHex> {
-        let Choice::Kind(kind) = self.choice else {
+        let Some(Choice::Kind(kind)) = self.choice else {
             return Vec::new();
         };
         let hex = |place: Place, colour: [u8; 3], alpha: u8| {
@@ -571,7 +601,7 @@ impl Session {
     /// 2026-12-17: "bij de duinen werkt het niet"). Nothing for a place with no tile (the spots show those)
     /// and for a tool.
     pub fn hover(&self, pointer: Option<(f64, f64)>) -> Option<Hover> {
-        let Choice::Kind(_) = self.choice else {
+        let Some(Choice::Kind(_)) = self.choice else {
             return None;
         };
         let (east, north) = pointer?;
@@ -800,14 +830,41 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_the_chosen_row_chooses_none_and_then_the_map_is_looked_at_not_changed() {
+        let mut session = session("pa la");
+        assert_eq!(session.choice(), Some(Choice::Kind(TileKind::Wood)));
+        session.row_clicked(Choice::Kind(TileKind::Wood));
+        assert_eq!(session.choice(), None);
+        assert!(session.title().starts_with("Atrium map: nothing chosen"));
+        // a click and a stroke change nothing, no tile lights up and no place is offered
+        let before = session.revision();
+        session.press(centre(0, 0), false);
+        session.drag_to(centre(0, 1));
+        session.release();
+        assert_eq!(session.map, TileMap::parse("pa la").unwrap());
+        assert_eq!(session.revision(), before);
+        assert!(session.hover(Some(centre(0, 0))).is_none());
+        assert!(session.spot_hexes(Some(centre(0, 5))).is_empty());
+        // a click on another row chooses it, and on a row that is not the chosen one that row
+        session.row_clicked(Choice::Raise);
+        assert_eq!(session.choice(), Some(Choice::Raise));
+        session.row_clicked(Choice::Kind(TileKind::Wood));
+        assert_eq!(session.choice(), Some(Choice::Kind(TileKind::Wood)));
+        // with none chosen, taking the kind under the pointer chooses it
+        session.choose_none();
+        session.press(centre(0, 1), true);
+        assert_eq!(session.choice(), Some(Choice::Kind(TileKind::Lake)));
+    }
+
+    #[test]
     fn taking_a_kind_chooses_it_and_changes_nothing() {
         let mut session = session("pa he");
         session.press(centre(0, 1), true);
-        assert_eq!(session.choice(), Choice::Kind(TileKind::Heath));
+        assert_eq!(session.choice(), Some(Choice::Kind(TileKind::Heath)));
         assert_eq!(session.map, TileMap::parse("pa he").unwrap());
         session.press(centre(0, 9), true);
         assert!(session.note.is_some());
-        assert_eq!(session.choice(), Choice::Kind(TileKind::Heath));
+        assert_eq!(session.choice(), Some(Choice::Kind(TileKind::Heath)));
     }
 
     #[test]
@@ -1188,7 +1245,7 @@ mod tests {
         session.path_click(centre(0, 0), &nothing_near);
         session.paint_once(Place::new(0, 2), Choice::Kind(TileKind::Wood));
         assert_eq!(session.map.kind(Place::new(0, 2)), Some(TileKind::Wood));
-        assert_eq!(session.choice(), Choice::Footpath);
+        assert_eq!(session.choice(), Some(Choice::Footpath));
         assert_eq!(session.path_tool.start(), Some(centre(0, 0)));
     }
 

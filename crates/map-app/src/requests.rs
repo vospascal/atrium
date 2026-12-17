@@ -74,6 +74,8 @@ pub struct PictureRequest {
     pub plants: bool,
     /// Whether the trees and their shadows are drawn.
     pub trees: bool,
+    /// Whether the birds that come into the view from afar are drawn (`birds/sky.rs`).
+    pub birds: bool,
     /// The hour of the day the light is the sun's of (`sun.rs`); the drawing's own light without.
     pub hour: Option<f64>,
     /// The tide in hours after high water (`tide.rs`).

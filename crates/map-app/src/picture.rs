@@ -41,6 +41,8 @@ pub fn run(
     state.screen.set_steps(request.steps);
     state.screen.set_plants(request.plants);
     state.screen.set_trees(request.trees);
+    // the chunks are compared with the drawing, over which nothing flies
+    state.screen.set_sky_birds(request.birds && !request.seams);
     state.screen.set_hour(request.hour);
     state.screen.set_tide(request.tide);
     state.screen.set_world_scale(request.world_scale);

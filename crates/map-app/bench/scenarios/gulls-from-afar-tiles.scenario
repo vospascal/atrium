@@ -1,0 +1,15 @@
+shows:  The gulls of the sky over pasture seen from afar, straight down from 150 m, as they come into the map's window: small white birds drawn one and a half to three and a half times life size, each its own, flying some 58 m up and so 30 to 75 pixels across, soaring in a circle or flying on
+scene:  tiles
+seed:   3
+map:
+  pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa
+birds:  on
+camera: view=105,-75,150 tilt=0 turn=0
+wind:   0,225
+hour:   15
+times:  23

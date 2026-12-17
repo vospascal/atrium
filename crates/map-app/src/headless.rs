@@ -15,8 +15,8 @@ use crate::camera::CameraView;
 use crate::clock::Clock;
 use crate::control::survey::Survey;
 use crate::control::world::{
-    Drag, EditOutcome, PointerInfo, Shot, ShotRequest, StateChange, TimeState, WayErase, WindState,
-    World, WorldState,
+    Drag, EditOutcome, PointerInfo, Shot, ShotRequest, Spawn, StateChange, TimeState, WayErase,
+    WindState, World, WorldState,
 };
 use crate::detail::{Next, Want, REST};
 use crate::extent;
@@ -60,7 +60,7 @@ pub struct Headless {
     /// The pieces of the map as of the session revision, made when something asks for them.
     survey: Option<(u64, Arc<Survey>)>,
     /// The palette strip is drawn for this choice and scale.
-    palette: Option<(Choice, f64)>,
+    palette: Option<(Option<Choice>, f64)>,
 }
 
 impl Headless {
@@ -75,6 +75,7 @@ impl Headless {
         let map = map_file::load(source)?;
         let mut screen = Screen::new(f64::from(size.0), f64::from(size.1), scale_factor);
         screen.open_with(Opening::for_source(source, None, None));
+        screen.set_sky_birds(true);
         Ok(Headless {
             session: Session::new(
                 source.blank.is_none().then_some(source.start),
@@ -304,6 +305,7 @@ impl World for Headless {
             sizes: self.screen.steps(),
             plants: self.screen.plants(),
             trees: self.screen.trees(),
+            birds: self.screen.sky_birds(),
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
@@ -377,6 +379,9 @@ impl World for Headless {
         if let Some(trees) = change.trees {
             self.screen.set_trees(trees);
         }
+        if let Some(birds) = change.birds {
+            self.screen.set_sky_birds(birds);
+        }
         if let Some(hour) = change.hour {
             self.screen.set_hour(hour);
         }
@@ -428,12 +433,15 @@ impl World for Headless {
         Ok(self.outcome(before))
     }
 
-    fn choose(&mut self, choice: Choice) -> Result<(), String> {
-        self.session.choose(choice);
+    fn choose(&mut self, choice: Option<Choice>) -> Result<(), String> {
+        match choice {
+            Some(choice) => self.session.choose(choice),
+            None => self.session.choose_none(),
+        }
         Ok(())
     }
 
-    fn choice(&self) -> Choice {
+    fn choice(&self) -> Option<Choice> {
         self.session.choice()
     }
 
@@ -485,6 +493,12 @@ impl World for Headless {
 
     fn show_stats(&mut self, _on: bool) -> Result<(), String> {
         Err("a headless world has no window to show the stats panel in".to_string())
+    }
+
+    fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String> {
+        self.lay_out();
+        self.screen.set_seconds(self.clock.seconds(0.0) as f32);
+        self.screen.call_bird(spawn.what, spawn.at, spawn.size)
     }
 
     fn screenshot(&mut self, request: &ShotRequest) -> Result<Shot, String> {

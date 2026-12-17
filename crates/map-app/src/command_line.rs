@@ -28,7 +28,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--no-generated-path] [--way <kind>=<east>,<north>:<east>,<north>[:...]]...
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
-                  [--quality low|medium|high] [--no-plants] [--no-trees] [--layer <name>] [--hour <0 to 24>] [--tide <hours>]
+                  [--quality low|medium|high] [--no-plants] [--no-trees] [--no-birds] [--layer <name>] [--hour <0 to 24>] [--tide <hours>]
                   [--world-scale <0.5 to 1>]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
@@ -46,7 +46,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                scale and the , and . keys turn it 22.5 degrees; the title says it.
   --control    open the control channel on 127.0.0.1:<port> (0 picks a free port, printed and written to
                <write root>/control-port), off unless given: the tools (view, screenshot, probe, pointer,
-               world, map, paint, undo) driven from outside while the window is open; see `atrium-map mcp`
+               world, map, paint, undo, spawn) driven from outside while the window is open; see `atrium-map mcp`
   --read-root, --write-root   the only folders the tools may read and write (default: the repository,
                and target/map-app/mcp under it)
   --no-water   start with the drawing's own water, without the living water painted over it (the
@@ -70,6 +70,8 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                from half as far, high never (the Q key steps through them in the window)
   --no-plants  with --picture: without the grass and its flowers on the ground
   --no-trees   with --picture: without the trees and their shadows
+  --no-birds   with --picture: without the gulls that come into the view while the map is seen from afar (the B
+               key in the window)
   --layer      with --picture: what the map shows, as the layers' button in the window's bottom left picks it:
                look (everything), drawing (the generator's blueprint without the living water, the grass, the
                trees or the occlusion), or a debug view by its name (as --debug)
@@ -113,6 +115,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   left button   drag turns (sideways) and tilts (up and down) the camera round the point looked at
                 at the middle of the map; a click (a press that moves no more than 4 logical px) applies
                 the chosen kind or tool to the place under the pointer when the button comes up
+  palette       a click on a row chooses it; a click on the chosen row chooses none, and then a click
+                or a stroke on the map changes nothing and no tile lights up, until a row is chosen
   Shift + left  a stroke: applies the choice to every tile the pointer passes while the button is down
   Alt + left    takes the kind of the tile under the pointer as the choice
   middle, right drag  moves along the ground: the ground under the pointer stays under it
@@ -123,6 +127,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   T             top view and 50 degrees, looking at the same point
   W             the living water on and off
   G             the grass and its flowers on and off
+  B             the gulls that come into the window while the map is seen from afar on and off
+  N             a gull comes now, in the middle of the view (the spawn tool; with more things, each in turn)
   H             the day's clock to the next whole hour, the sun and the tide together (from noon);
                 shift-H the drawing's own light
   T             the day's clock runs or stands (the panel at the top); shift-T its next speed
@@ -215,6 +221,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut steps = crate::by_size::Steps::default();
     let mut plants = true;
     let mut trees = true;
+    let mut birds = true;
     let mut hour = None;
     let mut tide = 0.0;
     let mut world_scale = 1.0;
@@ -410,6 +417,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 picture_option_seen = Some("--no-trees");
                 trees = false;
             }
+            "--no-birds" => {
+                picture_option_seen = Some("--no-birds");
+                birds = false;
+            }
             "--layer" => {
                 picture_option_seen = Some("--layer");
                 let name = value("--layer")?;
@@ -424,6 +435,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 living_water = change.living_water.unwrap_or(living_water);
                 plants = change.plants.unwrap_or(plants);
                 trees = change.trees.unwrap_or(trees);
+                birds = change.birds.unwrap_or(birds);
                 passes.occlusion = change.ao.unwrap_or(passes.occlusion);
                 debug = change.debug.unwrap_or(debug);
             }
@@ -607,6 +619,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 steps,
                 plants,
                 trees,
+                birds,
                 hour,
                 tide,
                 world_scale,

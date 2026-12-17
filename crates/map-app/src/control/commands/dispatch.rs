@@ -4,8 +4,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, stats, view, way,
-    world_state,
+    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, spawn, stats, view,
+    way, world_state,
 };
 use super::{Tool, ToolError};
 use crate::by_size::Quality;
@@ -42,6 +42,7 @@ pub(super) fn call(
         Tool::Choose => choose::run(world, arguments),
         Tool::Drag => drag::run(world, arguments),
         Tool::Stats => stats::run(world, arguments),
+        Tool::Spawn => spawn::run(world, arguments),
         Tool::Bench => unreachable!("handled above"),
     }
 }
@@ -62,6 +63,7 @@ impl Tool {
             Tool::Choose => "choose",
             Tool::Drag => "drag",
             Tool::Stats => "stats",
+            Tool::Spawn => "spawn",
             Tool::Bench => "bench",
         }
     }
@@ -82,6 +84,7 @@ pub fn title(tool: Tool) -> &'static str {
         Tool::Choose => "Choose a tool",
         Tool::Drag => "Drag the pointer",
         Tool::Stats => "What a frame costs",
+        Tool::Spawn => "Bring something to life",
         Tool::Bench => "The shader bench",
     }
 }
@@ -95,7 +98,7 @@ pub fn description(tool: Tool) -> &'static str {
             map in view again from the tilt and turn the camera has, as the button over them does. walk true is a \
             person standing at east, north with their eyes 1.9 m above the ground, looking along turn; tilt 90 is \
             then level and goes to 120 (30 degrees up); a walk starts at 85. The answer has the \
-            scale the screen shows: the round number of metres its line stands for and the line's length in logical \
+            scale the screen shows: the metres of ground its line stands for (the line is always as long, so this number alone says how far in the view is) and the line's length in logical \
             pixels; and `drawn`: of the trees standing on the map, how many a frame of this view draws seen near and \
             far, with a trunk and a shadow, and the triangles of it, and from what size in metres a \
             shader's detail is drawn in full at the point looked at and under what size not at all (`world`'s `sizes` are \
@@ -111,7 +114,7 @@ pub fn description(tool: Tool) -> &'static str {
         Tool::Pointer => "What is under the person's mouse pointer now (the same answer as probe), and the last place \
             they clicked, so they can point and say \"here\". A headless world has no pointer.",
         Tool::World => "Get, and set, the wind (wind_speed in m/s at 10 m, wind_from in compass degrees), the time of \
-            the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `plants` switches the grass and its flowers on the ground, `trees` the trees and their shadows. `hour` lights the map by the sun at that hour of the day (0 up to 24, local solar time: 12 is the sun due south; the map is at 53.1 north on the first of June), and the word drawn gives the drawing's own light back. `debug` replaces the water's look with what the shader is \
+            the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `plants` switches the grass and its flowers on the ground, `trees` the trees and their shadows, `birds` the gulls that come into the view while the map is seen from afar (each for 20 to 45 seconds; one out of the view is gone, and nearer than afar those in sight fly off and none come). `hour` lights the map by the sun at that hour of the day (0 up to 24, local solar time: 12 is the sun due south; the map is at 53.1 north on the first of June), and the word drawn gives the drawing's own light back. `debug` replaces the water's look with what the shader is \
             given, in false colour (depth, flow, kind, sea, wetness, filled, detail and more; off for the look), to tell a generator bug \
             from a shader bug; the answer says what the colours mean. `dof` (off, mild, tilt) and `ao` switch the passes over the frame (depth of field, ambient occlusion); the debug views circle and occlusion show them. `look` sets numbers of the water's look (water.look) or the frame's (frame.look) in the running world \
             without touching the file; the answer has every key and its value, which `{}` returns too. `layer` picks what the map shows as the window's layers' panel does: look, drawing or a debug view. `quality` (low, medium, high; \
@@ -149,6 +152,13 @@ pub fn description(tool: Tool) -> &'static str {
             the top left (a screenshot's). A drag of under 4 logical pixels is a click. Without a button the pointer only moves, which \
             shows the preview of a straight path from its start; release false leaves the button down for a screenshot of the preview \
             of a path being drawn, and a drag with the same button goes on with it. Only a window has a pointer.",
+        Tool::Spawn => "Something that lives in the world comes now, because it was asked for: `what` is its name \
+            (today a bird: herring-gull). It comes into sight round `at` ([east, north] in metres), or round the middle \
+            of the view, whether or not birds come by themselves (`world`'s `birds`), and is then one of the world's \
+            own: a gull fades in circling at the height the view's birds fly at, flies on and is gone, `seconds` in \
+            all, and sooner once it is out of the view. `size` draws it that many times life size (its own size if \
+            not said), to judge how large a thing should be drawn. In a window the person sees it come; the `N` key \
+            asks for one too.",
         Tool::Stats => "What a frame of the current view costs and what it draws, as the window's stats panel (key I) says \
             it: the frames a second (`frames`, in a window that is drawing), the processor's time for each frame \
             (`processor`: making the draw list and recording it, mean and worst over half a second), the GPU's time for \
@@ -217,6 +227,16 @@ pub fn schema(tool: Tool) -> Value {
         Tool::Pointer | Tool::Undo => {
             json!({"type": "object", "properties": {}, "additionalProperties": false})
         }
+        Tool::Spawn => json!({
+            "type": "object",
+            "properties": {
+                "what": {"type": "string", "enum": spawn::names(), "description": "the name of what comes"},
+                "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[east, north] in metres: where it comes (a bird: the middle of its circle); the middle of the view if not said"},
+                "size": {"type": "number", "exclusiveMinimum": 0, "maximum": spawn::LARGEST, "description": "how many times life size it is drawn (its own size if not said)"},
+            },
+            "required": ["what"],
+            "additionalProperties": false,
+        }),
         Tool::Stats => json!({
             "type": "object",
             "properties": {
@@ -246,7 +266,7 @@ pub fn schema(tool: Tool) -> Value {
         Tool::Choose => json!({
             "type": "object",
             "properties": {
-                "choice": {"type": "string", "description": "raise, lower, level, erase, footpath, track, erase path, or a kind of tile: pasture, wood, lake, sea, canal, ..."},
+                "choice": {"type": "string", "description": "raise, lower, level, erase, footpath, track, erase path, a kind of tile (pasture, wood, lake, sea, canal, ...), or none: no row chosen, as a click on the chosen row makes it, and then a click or a drag on the map changes nothing"},
             },
             "required": ["choice"],
             "additionalProperties": false,
@@ -275,6 +295,7 @@ pub fn schema(tool: Tool) -> Value {
                 "vsync": {"type": "boolean", "description": "the window's frames wait for the screen's refresh (on, as it starts); off it draws as fast as it can, so its frames a second are what a frame costs (the window's U); refused headless"},
                 "world_scale": {"type": "number", "minimum": crate::scene::WORLD_SCALE_LEAST, "maximum": 1.0, "description": "the share of the window's pixels each way the world is drawn at, then stretched over them, the palette and the panels sharp: 1 all of them; the window starts at 1.5 pixels a point on a retina screen (0.75)"},
                 "trees": {"type": "boolean", "description": "the trees and their shadows"},
+                "birds": {"type": "boolean", "description": "the gulls that come into the view while the map is seen from afar"},
                 "hour": {"description": "the hour of the day the light is the sun's of, from 0 up to 24, or \"drawn\" for the drawing's own light", "anyOf": [{"type": "number", "minimum": 0, "exclusiveMaximum": 24}, {"type": "string", "enum": ["drawn"]}]},
                 "tide": {"type": "number", "minimum": 0, "exclusiveMaximum": crate::tide::PERIOD_HOURS, "description": "the tide, in hours after high water: 0 is high water, where the drawing has the sea, and half a tide (6.21) low water, 1.4 m lower, with the bed it uncovers wet sand; the answer's tide_fall says how far below high water the sea is"},
                 "advance": {"type": "number", "minimum": -48, "maximum": 48, "description": "hours to move the day's clock: the hour of the day and the tide move together by them (after hour and tide, if given), so high water comes about 50 minutes later each day; from the drawing's own light the clock starts at noon"},
@@ -356,6 +377,7 @@ pub fn example(tool: Tool) -> Value {
         Tool::Choose => json!({"choice": "footpath"}),
         Tool::Drag => json!({"button": "left", "pixels": [[400, 300], [460, 320], [520, 310]]}),
         Tool::Stats => json!({"parts": true}),
+        Tool::Spawn => json!({"what": "herring-gull", "at": [334, -345], "size": 3}),
         Tool::Bench => json!({"action": "draw", "scenario": "pond-tiles", "time": 0}),
     }
 }

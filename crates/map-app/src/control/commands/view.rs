@@ -124,7 +124,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     let now = world.camera().unwrap_or(current);
     let (width, height) = world.size();
     let scale = world.scale().map(
-        |bar| json!({"says": bar.label(), "metres": bar.metres, "pixels": rounded(bar.pixels)}),
+        |bar| json!({"says": bar.label(), "metres": rounded(bar.metres), "pixels": rounded(bar.pixels)}),
     );
     let steps = world.state().sizes;
     let detail = world

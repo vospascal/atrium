@@ -116,6 +116,7 @@ impl Show {
         self.screen.set_tide(scenario.tide.unwrap_or(self.tide));
         self.screen.set_wind(wind);
         self.screen.set_birds(scenario.birds.clone());
+        self.screen.set_sky_birds(scenario.sky_birds);
         self.screen.set_debug(debug);
         self.screen.set_look(look);
         self.screen.set_frame_look(frame_look);
@@ -168,6 +169,14 @@ impl Show {
 
     pub fn water_toggled(&mut self) {
         self.screen.water_toggled();
+    }
+
+    /// `B`: the birds of the sky on and off, until the next scenario, which says its own. Returns whether they
+    /// come now.
+    pub fn birds_toggled(&mut self) -> bool {
+        let on = !self.screen.sky_birds();
+        self.screen.set_sky_birds(on);
+        on
     }
 
     /// `G`: the grass and its flowers on and off. Returns whether they are drawn now.

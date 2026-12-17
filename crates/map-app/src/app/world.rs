@@ -13,8 +13,8 @@ use super::App;
 use crate::camera::CameraView;
 use crate::control::survey::Survey;
 use crate::control::world::{
-    Drag, EditOutcome, PointerInfo, Shot, ShotRequest, StateChange, TimeState, WayErase, WindState,
-    World, WorldState,
+    Drag, EditOutcome, PointerInfo, Shot, ShotRequest, Spawn, StateChange, TimeState, WayErase,
+    WindState, World, WorldState,
 };
 use crate::gesture;
 use crate::offscreen;
@@ -131,6 +131,7 @@ impl World for App {
             sizes: self.screen.steps(),
             plants: self.screen.plants(),
             trees: self.screen.trees(),
+            birds: self.screen.sky_birds(),
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
@@ -200,6 +201,9 @@ impl World for App {
         if let Some(trees) = change.trees {
             self.screen.set_trees(trees);
         }
+        if let Some(birds) = change.birds {
+            self.screen.set_sky_birds(birds);
+        }
         if let Some(hour) = change.hour {
             self.screen.set_hour(hour);
         }
@@ -264,13 +268,16 @@ impl World for App {
         Ok(self.edit_outcome(before))
     }
 
-    fn choose(&mut self, choice: Choice) -> Result<(), String> {
-        self.session.choose(choice);
+    fn choose(&mut self, choice: Option<Choice>) -> Result<(), String> {
+        match choice {
+            Some(choice) => self.session.choose(choice),
+            None => self.session.choose_none(),
+        }
         self.after_change();
         Ok(())
     }
 
-    fn choice(&self) -> Choice {
+    fn choice(&self) -> Option<Choice> {
         self.session.choice()
     }
 
@@ -336,6 +343,14 @@ impl World for App {
             self.needs_redraw = true;
         }
         Ok(self.current_stats())
+    }
+
+    fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String> {
+        self.screen
+            .set_seconds(self.clock.seconds(self.now()) as f32);
+        let called = self.screen.call_bird(spawn.what, spawn.at, spawn.size)?;
+        self.needs_redraw = true;
+        Ok(called)
     }
 
     fn show_stats(&mut self, on: bool) -> Result<(), String> {

@@ -105,6 +105,7 @@ pub fn run(
             screen.open_with(Opening::for_source(&source, None, None));
             screen.set_living(living_water);
             screen.set_wind(wind);
+            screen.set_sky_birds(true);
             screen
         },
         window: None,
@@ -118,6 +119,7 @@ pub fn run(
         frame_counter: FrameCounter::default(),
         stats: crate::stats::Keeper::default(),
         day_ticked: 0.0,
+        spawned: 0,
         needs_redraw: false,
         failure: None,
         seen_revision: 0,
@@ -197,7 +199,7 @@ struct App {
     gesture: Option<Gesture>,
     modifiers: ModifiersState,
     /// The choice and scale the palette was last asked to be drawn for.
-    palette_requested: Option<(Choice, f64)>,
+    palette_requested: Option<(Option<Choice>, f64)>,
     shown_title: String,
     /// How fast the window draws, said in its title (`frame_rate.rs`).
     frame_counter: FrameCounter,
@@ -205,6 +207,8 @@ struct App {
     stats: crate::stats::Keeper,
     /// The window's time the day's clock last moved at.
     day_ticked: f64,
+    /// How many times the `N` key asked for something to come to life.
+    spawned: usize,
     needs_redraw: bool,
     failure: Option<String>,
     seen_revision: u64,
@@ -360,6 +364,21 @@ impl ApplicationHandler<Event> for App {
                     if !command && !event.repeat && character.eq_ignore_ascii_case("g") {
                         if let Ok(on) = keys::toggle_plants(self) {
                             println!("grass and flowers: {}", if on { "on" } else { "off" });
+                        }
+                    }
+                    // `N`: one of the things that can come to life comes now, in the middle of the view
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("n") {
+                        let turn = self.spawned;
+                        self.spawned += 1;
+                        match keys::spawn_in_turn(self, turn) {
+                            Ok((what, seconds)) => println!("{what}: here for {seconds:.0} s"),
+                            Err(why) => println!("nothing came: {why}"),
+                        }
+                    }
+                    // `B`: the birds that come into the window from afar on and off
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("b") {
+                        if let Ok(on) = keys::toggle_birds(self) {
+                            println!("birds: {}", if on { "on" } else { "off" });
                         }
                     }
                     if !command && !event.repeat && character.eq_ignore_ascii_case("h") {
@@ -677,7 +696,7 @@ impl App {
             // no button down, or a press of a path tool that may still be a click: a straight way
             // from its start follows the pointer
             None | Some(gesture::Kind::ClickOrDraw) => {
-                if !self.session.choice().draws_paths() {
+                if !self.session.choice().is_some_and(Choice::draws_paths) {
                     return;
                 }
                 if let Some(point) = self.screen.metres_at(position.0, position.1) {
@@ -740,7 +759,7 @@ impl App {
             Region::Palette { logical_y } => {
                 if button == gesture::Button::Left {
                     if let Some(choice) = palette::choice_at(logical_y) {
-                        self.session.choose(choice);
+                        self.session.row_clicked(choice);
                     }
                 }
             }
@@ -785,7 +804,7 @@ impl App {
                     shift: self.modifiers.shift_key(),
                     alt: self.modifiers.alt_key(),
                 };
-                let drawing = self.session.choice().draws_paths();
+                let drawing = self.session.choice().is_some_and(Choice::draws_paths);
                 let gesture =
                     camera_input::pressed(&mut self.screen, button, keys, self.pointer, drawing);
                 if gesture.kind() == gesture::Kind::ClickOrDraw {
@@ -832,7 +851,7 @@ impl App {
                 if let Some(point) = point {
                     self.last_click = Some(point);
                 }
-                if self.session.choice().draws_paths() {
+                if self.session.choice().is_some_and(Choice::draws_paths) {
                     let others = self.other_paths();
                     match point {
                         Some(point) => self.session.path_click(point, &others),

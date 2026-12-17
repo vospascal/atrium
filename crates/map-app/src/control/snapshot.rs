@@ -97,6 +97,9 @@ pub fn redraw_command(
     if !state.trees {
         command.push_str(" --no-trees");
     }
+    if !state.birds {
+        command.push_str(" --no-birds");
+    }
     if let Some(hour) = state.hour {
         command.push_str(&format!(" --hour {hour}"));
     }
@@ -220,6 +223,7 @@ mod tests {
             },
             plants: false,
             trees: false,
+            birds: false,
             hour: Some(19.5),
             tide: 3.0,
             tide_fall: crate::tide::fall(3.0),
@@ -277,6 +281,10 @@ mod tests {
             "the view that was on is on again"
         );
         assert_eq!(picture.steps, state.sizes, "and the steps of what is drawn");
+        assert!(
+            !picture.plants && !picture.trees && !picture.birds,
+            "and what was off is off"
+        );
         assert_eq!(
             picture.world_scale, 0.75,
             "and the share of the pixels the world has"

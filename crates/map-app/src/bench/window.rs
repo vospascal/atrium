@@ -375,6 +375,11 @@ impl Bench {
                         let on = show.plants_toggled();
                         eprintln!("grass and flowers: {}", if on { "on" } else { "off" });
                     }
+                } else if text.eq_ignore_ascii_case("b") {
+                    if let Some(show) = &mut self.show {
+                        let on = show.birds_toggled();
+                        eprintln!("birds: {}", if on { "on" } else { "off" });
+                    }
                 } else if text.eq_ignore_ascii_case("q") {
                     if let Some(show) = &mut self.show {
                         eprintln!("quality {}", show.quality_stepped().name());

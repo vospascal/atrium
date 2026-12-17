@@ -1072,7 +1072,8 @@ impl Renderer {
             false,
             None,
         );
-        // a model painted with its own picture, lit as a solid thing is
+        // a model painted with its own picture, lit as a solid thing is; one seen in part (a bird coming into
+        // sight) covers that share of a pixel's samples
         let modelled_pipeline = pipeline(
             "world modelled",
             &ground_layout,
@@ -1082,7 +1083,7 @@ impl Renderer {
             None,
             wgpu::ColorWrites::COLOR,
             Depth::Solid,
-            false,
+            true,
             None,
         );
         let trees_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

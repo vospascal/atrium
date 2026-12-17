@@ -46,11 +46,18 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
 - **The bench's window has the same controls** (`camera_input.rs`, one implementation for both windows,
   2026-12-13). It had its own and they drifted: a trackpad's two fingers zoomed in the bench, and it could
   not move along the ground at all (Pascal). The bench paints nothing, so its left button is only a turn.
+- **A click on the chosen row of the palette chooses none** (`Session::row_clicked`, 2026-12-17, Pascal: "can
+  you also allow deselecting the option"). The session's choice is an `Option`: with none, a click or a stroke
+  on the map changes nothing, no tile lights up under the pointer and no place past the rim is offered, so the
+  map can be looked at without a kind in hand; the title says "nothing chosen". A click on any row chooses
+  again, and Alt + left still takes the kind under the pointer. `choose {"choice": "none"}` is the same from
+  a tool. `paint` and `--paint` take a row as before: what to paint with is never none.
 - **The scale is in the bottom right corner of the map** (`scale_bar.rs`, 2026-12-11): a line with the
   metres of ground it stands for, and a `+` over a `-` that step the zoom, half or twice the ground across
-  for a click. The line is the longest round number of metres (1, 2 or 5 times a power of ten) that is no
-  longer than 120 logical pixels, so it reads 100 m with the 30x26 map whole in a 1440 wide window and 5 m
-  with 60 m across. It is the scale **at the point looked at, across the screen**: a tilted view has no one
+  for a click. The line is always 120 logical pixels long and its number says how many metres of
+  ground that is (114 m, 23 m, 4.7 m), so the number alone says how far in the map is seen from: it was the
+  longest round number of metres that fitted, its length and its number both changing, and Pascal could not
+  say how far he was zoomed in ("keep the bar this size but change the meters zoom", 2026-12-17). It is the scale **at the point looked at, across the screen**: a tilted view has no one
   scale, and the ground nearer than that point is larger than the line says. The same thing as a tool:
   Over the + and the - is a button of its own that shows the whole map again (the map app's stack, Pascal
   2026-12-13): the page fitted from the tilt and the turn the camera has, the way back after a walk across it;
@@ -167,7 +174,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `detail.rs` | which chunks get a sharper picture and how sharp, the memory budget, what to ask for and what to drop |
 | `palette.rs`, `palette_svg.rs` | the rows and the SVG they are drawn from |
 | `by_size.rs`, `tree_forms.rs` | what is drawn of a thing by its size on the screen: whether, its thin parts, which form; and the trees, the first kind: their forms, their sizes largest first, what is drawn of a chunk's |
-| `scale_bar.rs`, `scale_bar_svg.rs` | the scale in the corner: the line's round length, where its buttons are, a step of the zoom; and its picture |
+| `scale_bar.rs`, `scale_bar_svg.rs` | the scale in the corner: the metres its line stands for, where its buttons are, a step of the zoom; and its picture |
 | `layers.rs`, `layers_svg.rs` | the layers' button in the bottom left corner: the layers (the look, the drawing, each debug view), what choosing one changes, where each button is; and its picture |
 | `command_line.rs`, `shortcut.rs`, `page_frame.rs` | argument parsing, key shortcuts, the frame of the whole drawing (`--seams` only) |
 | `renderer.rs`, `gpu.rs`, `offscreen.rs`, `app.rs`, `workers.rs`, `pipeline.rs`, `piece_draw.rs`, `parallel.rs`, `rasterise.rs`, `seams.rs` | carry it out |
@@ -595,8 +602,8 @@ one is.
 ### Birds: the herring gull (2026-12-17)
 
 A bird that flies over the map is drawn from Pascal's model of it, as a landmark is, but its model moves
-(`birds/`: the placing in `mod.rs`, the path in `flight.rs`, the skeleton and clips in `skeleton.rs`, each
-species' model and numbers in a file of its own). Pascal: "the goal is to dont have them detailed in view just
+(`birds/`: the placing in `mod.rs`, a visit's path in `flight.rs`, which birds are in the window in `sky.rs`,
+the skeleton and clips in `skeleton.rs`, each species' model and numbers in a file of its own). Pascal: "the goal is to dont have them detailed in view just
 from above .. so we can see them when where looking top down flying around and doing animations on them".
 
 - **The model** is made in two steps in Blender, both scripts: `scripts/optimize-model.py <scan> <light> 600 512
@@ -604,21 +611,45 @@ from above .. so we can see them when where looking top down flying around and d
   bird's wingspan (1.36 m), gives it five bones (the body, a shoulder and a wrist to each wing) and two clips,
   each a loop: `Glide` and `Flap`, one wingbeat. `art/map/birds/zeemeeuw-overhead.glb`: 600 triangles and a
   picture of 512 pixels, 0.4 MB, where the scan has 466,404 and the rigged model before it had 8,243 and 11 MB.
-- **The flight** is a gull's over land (`flight::Soaring`): it soars in circles over a place on still wings,
-  banked by the angle a level turn of that speed and radius asks (its tangent is the speed squared over the
-  radius times the pull of the earth: 10 m/s round 25 m is 22 degrees), then flies a straight leg, level and
-  flapping, to a second place and soars there, and back. It flies through the air and the air moves: a circle
-  drifts with the map's wind, and a leg is flown on the heading that gets the bird there in that wind, so
-  across the wind its bill points up the wind of where it goes. With one place it flies back up the wind to
-  where it began, and in still air it only circles. The first flight was one circle flown flapping for four
-  seconds and gliding for three by the clock; Pascal asked whether that is how gulls fly, and it is not: a
-  gull circles when it soars and flaps when it goes somewhere.
+- **The flight** is a gull's over land, as a visit (`flight::Visit`): the bird comes into sight circling, to
+  the left or to the right, soars on still wings, banked into its turn by the angle a level turn of that speed
+  and radius asks (its tangent is the speed squared over the radius times the pull of the earth: 8 m/s round
+  18 m is 20 degrees), then rolls level, flies straight on flapping at 10 m/s, and goes out of sight: 1 to
+  2.75 times round and six seconds flying on, 20 to 45 seconds in all (it was 12 to 19; Pascal in the game:
+  "they are gone to fast leave them like 20~45 sec"). Each visit has its own way round, heading to come on
+  and number of turns, so its own heading to leave on. A gull put in a scenario by hand flies through the
+  air and the air moves: its circle drifts with the map's wind, and flying on the wind is added to where its
+  bill points. The gulls of the sky fly in still air (below).
+- **The birds belong to the view, not to the map** (`birds::Sky`). While the window has room for a gull's
+  circle and a half (54 m of the level the gulls fly at: the map seen from afar), a gull comes into sight
+  every twenty-four seconds or so, its circle somewhere inside the window: one or two in sight most of the
+  time, never more than four. The level they fly at rises with the eye (`sky::View::of`): as high under it as
+  leaves the window 1.6 circles, which is 91 m under an eye that looks straight down, no lower than 25 m over
+  the ground the camera looks at, and no higher than half the eye's height over it. From 150 m the gulls are
+  58 m up at life-size flight. From an eye over 183 m up they are at half its height, and there the window
+  shows more of their level than their room, so they are flown and drawn as many times larger
+  (`View::larger`, `Visit::flown_larger`): the circle so many times as wide, the speeds so many times as
+  fast, the bird so many times as large, the bank and the time the same. A gull is so as large and as fast
+  in the window from wherever the map is looked at; with a map of 2.4 km whole in the window it is 1.2 km up,
+  flies round a circle of 250 m and is 50 m across. They are of the view, not of the map. One that is out of the window is gone, and is not kept or brought back. When the person comes
+  nearer than afar, the gulls in sight roll out of their circles and fly on out of the window, and none
+  come. Key `B`, `world {"birds": false}`, `--no-birds` on a `--picture` (one asked for with `spawn` comes all the same); the map's window, the headless
+  world and a `--picture` start with them, the drawing's layer is without them.
+- **How it came to this.** The first flight was one circle flown flapping for four seconds and gliding for
+  three by the clock; Pascal asked whether that is how gulls fly, and it is not: a gull circles when it soars
+  and flaps when it goes somewhere. The second soared over two places and flew between them, always turning
+  left, and flew back up the wind to end where it began; Pascal: "It can go either way", and "the bird it
+  self can fade in and out and pop up", which takes away the need to end where it began. The third came again
+  and again to a place of the map for 30 to 40 seconds; Pascal: "Like fly for 15 sec or so only from a far if
+  moving out of screen it's gone and if zooming it flys out of screen".
 - **Every frame** the pose of that moment is worked out and the model's points moved by it on the processor
   (`Rigged::skinned`), turned to the heading and bank, lit as a landmark is (`landmarks::lit`) and written into
-  the buffer the species has (`Renderer::keep_modelled`).
-- **In the bench** a scenario stands a bird in the air with a `bird:` line (`gull-soaring-close-tiles`,
-  `gull-flying-back-up-the-wind-tiles`); its window shows it fly, and the keys that change the wind change
-  its flight.
+  the buffer the species has (`Renderer::keep_modelled`). How much of a bird is seen is its colour's alpha; a
+  bird out of sight has no triangles.
+- **In the bench** a scenario has the sky's birds with `birds: on` (`gulls-from-afar-tiles`; key `B` in its
+  window), and may put a bird over a place by hand with a `bird:` line, to see one close
+  (`gull-soaring-close-tiles`, `gull-flying-on-tiles`, `gull-coming-into-sight-tiles`): that one comes again
+  to its place, visit after visit (`flight::Returning`).
 
 Decisions that look wrong and are right:
 
@@ -632,23 +663,86 @@ Decisions that look wrong and are right:
 - **The two clips do not share a pose at their ends.** A wingbeat that starts and ends in the glide's pose
   makes steady flapping pause at every beat. `Flap` is one beat of steady flapping, and the app mixes the two
   poses at a change (`Pose::mixed`).
-- **A gull is small from a map's height, as a real one is**: 1.36 m across, about 26 pixels from 88 m. It is
-  not made bigger to be seen.
-- **A round of the flight is worked out again for every frame, from the places and the wind alone**
-  (`Soaring::round`): where the bird is stays a function of the time, so a picture of a moment is the same
-  whenever it is drawn, and a change of the wind needs nothing kept. It is a dozen turns of a few sums.
+- **A gull is drawn one and a half to three and a half times life size, each its own** (`Form::drawn_at`),
+  the one thing here that is not at its real size.
+  It is 1.36 m across and its circle 36 m: a window with room for the circle shows a life-size gull 21 pixels
+  wide, at any zoom, so long as the gull can be that near the eye, and nearer the eye it crosses the window
+  too fast. At 25 m up it was 16 pixels from 150 m; Pascal: "i think it needs to fly higher", and the level
+  now follows the eye. In the game he then saw none ("i dont see any"): two were
+  there, 18 pixels wide over a meadow. Called in one at a time at life size, three and five times
+  (`spawn`), he found life size "to small", three times "better", then "between live size and 3x", and then: "1.5x and
+  3.5x or something is fine as well just change sizes up bit once a while they dont all are at same height
+  right". So each gull has a size of its own between the two, even over the range, and all still fly at the
+  one level: a larger gull stands for one that flies higher, nearer the eye; it does not fly higher (it
+  would leave the window sooner) or faster across the screen. A gull put in a scenario by hand has its
+  height said and is drawn at the middle, two and a half times. The level had a ceiling of 300 m at first,
+  so that past an eye about 390 m up the gulls got smaller again; on a map of 70 by 70 tiles seen whole they
+  were one to three pixels and he saw none a second time, and the ceiling went.
+- **The gulls of the sky do not go with the wind.** The window shows 58 m of their level (or that many times
+  larger a flight), and a circle that drifted with the map's 4 m/s was out of it in ten seconds and the gull
+  gone: much of "they are gone to fast" was this, not the visit's length. A real soaring gull does drift;
+  these hold their place over the ground.
+- **Half the eye's height, and larger, is Pascal's** ("i think they should fly halve the height", of gulls
+  91 m under an eye 1.3 km up, which swept across the window when the map was moved). Nearer the ground they
+  move with the map more than with the camera. Flying them larger is what keeps them the same in the window;
+  without it they would be a few pixels again. A gull that came for one view flies on when the view gets one
+  and a half times nearer or further (`OTHER_VIEW`, by eye), since it is flown and drawn for the view it came
+  into, and new ones come for the new view.
+- **Something can be asked to come: the `spawn` tool and the `N` key** (`control/commands/spawn.rs`,
+  `Sky::call`). `spawn {"what": "herring-gull", "at": [east, north], "size": 3}` brings one into sight now,
+  round the place or the middle of the view, at a size if one is said, whether or not gulls come by
+  themselves; after that it is a bird of the sky as the others are. It was built to judge the size in the
+  game, one gull at a time. The tool takes a name and not a bird on purpose (Pascal: "try to think not just
+  a gull but any other thing later as well"): what lives in the world later (another bird, an animal on the
+  ground) adds its name to the same list, and `N` calls each in turn. Today the list is the birds' species,
+  and `World::spawn` takes a species; the first thing that is not a bird is what gives it a wider type.
+- **The gull flies at the slow end of what a herring gull does**, 8 m/s soaring and 10 m/s flapping along,
+  where it had 10 and 12. Flying high under the eye made it cross the window's height in under five seconds;
+  Pascal: "it goes to fast i think". Slower than this a gull does not fly, so the next step, if it is still
+  too fast, is not the speed: it is how near the eye it flies.
+- **A bird comes from nowhere and goes nowhere.** It fades in over its place and fades out flying on, a
+  second and a half each. A flight that never leaves sight has to end where it began, which made the gull fly
+  back up the wind after every circle and turn the same way every time; seen from above for a moment, a gull
+  that is there, circles and is gone is what a person sees of one.
+- **What is in the sky is worked out from the clock, and only where a bird came is kept.** The clock is cut
+  into slots of six seconds, and whether a bird comes in a slot, when, where in the window and how it flies
+  are numbers that belong to the slot (`sky::arrival`). So a picture of a moment has the birds a window left
+  open with a still camera has, and the bench's pictures of them can be approved. A bird's place is kept from
+  the moment it came, as the window may have moved since; that is the one thing a picture cannot know, and a
+  picture takes the window as having stood still.
+- **"From afar" is the room the window has, not a height.** The first rule was the eye 35 m over the gulls:
+  the window then shows 22 m of their level and a circle is 36 m across, so every gull was out of the window
+  in a moment and the sky was empty. It cost a picture with no gulls in it to see.
+- **The sky is kept inside the frame's own draw list** (`Screen::draws`, behind a lock), though that only
+  reads the screen otherwise: the birds need the frame's camera and clock together, and the three things that
+  draw a screen (the window, the headless world, the bench) would each have to remember to step them.
+- **A bird put there by hand takes the same time from one coming to the next** (`Returning::period`), though a
+  visit circles for a part of a turn of its own: the one that circles less is out of sight the longer. So
+  which visit a moment is in is a division.
+- **A bird seen in part is a grain, not see-through paint** (`modelled_main` in `shader.wgsl`): it covers
+  that share of each pixel's four samples, moved by half a step from pixel to pixel. Blending would need the
+  birds drawn after everything under them, and the plants are drawn last so that the passes over the frame
+  read the depth before them; a share of the samples needs no order, and the grass under a fading bird is drawn
+  in the samples it leaves. The landmarks share the pipeline and are all seen, which is left exactly as it was.
 - **The bird's bill does not point the way it goes over the ground.** It points the way it flies through the
   air, and the wind is added: across the wind a real bird crabs, and from above that is what shows the wind.
 
-Known gaps: only the bench has birds (no key, no `world` setting, none placed by the map); one way of flying,
-always turning left, at one height (a soaring bird climbs and a gliding one sinks), and in a wind over 0.6 of
-its own speed it is flown as in that much (`flight::MOST_WIND`: a real gull then hangs on the wind or goes with
-it); a change of the wind moves the bird at once to where that wind's flight has it; the glide's wings are
+Known gaps: one species and one way of flying, at one height (a soaring bird climbs and a gliding one sinks),
+and the heading it flies on has nothing to do with the wind or with the map (a real gull goes somewhere: the
+shore, a field being ploughed), nor does where it comes (as likely over the sea as over a wood); no bird comes
+while the horizon is in the window, so none with the camera tilted far, and none walking; in a strong wind it
+still circles and is blown far along (a real gull then hangs on the wind or goes with it); a change of the
+wind moves a bird at once to where that wind's flight has it; a gull over ground higher than the ground the
+camera looks at by more than it flies up flies through it; a gull that came while the eye was higher is
+judged in or out of the window at the level the gulls fly at now, and is gone at once when the eye comes
+down past it quickly; the glide's wings are
 straighter than a gull holds them and its head rolls with its body; no shadow on the ground; a bird is not culled when out of sight and does not take the sun's light of the hour
 beyond what a landmark takes. The wingbeat's rate (2.5 a second) is from a search result's summary of a note in
 The Condor (1948), not read; Pennycuick's tables (J. exp. Biol. 150 and 199) could not be opened, and the
-cruising speed (12 m/s) is remembered from Alerstam and others (2007), not looked up. The swing of the wings,
-the soaring speed (10 m/s) and twice round over a place are by eye. The wind is the map's at 10 m, taken as it
+cruising speed (near 12 m/s, of which the gull flies the slow end, 10) is remembered from Alerstam and others
+(2007), not looked up, and so is the range a gull soars at (8 to 10 m/s). The swing of the wings, the circle
+of 18 m, how a visit's 20 to 45 seconds are shared, the fade, how often a
+gull comes, the room it is left and the least it flies up are by eye. The wind is the map's at 10 m, taken as it
 is at the bird's height. The model's body is 0.75 m long at that wingspan, where a herring gull is about 0.57 m: the scan's
 own proportions. The crow, the buzzard and the stork have scans (`docs/sketches/`) and no light model yet.
 
@@ -1312,10 +1406,11 @@ colour=5f7a3a growth=crown` (the line round the crown is its colour at two third
 and no `shape:` the ground is a plain grey floor, so a shader of what stands is seen alone
 (`crowns-alone-on-a-grey-floor`).
 
-A scene of either kind may have birds in the air, one line each, `bird: herring-gull at=east,north up=metres
-radius=metres to=east,north` (`birds::Bird::parse`): the bird soars in circles of that radius over the place at
-that height, flies to the second place and back if it has one (`to`), and drifts with the scenario's `wind`;
-the `times` say where in its flight it is.
+A scene of either kind may have the birds of the sky, `birds: on`, as the map's window has them (its camera
+must see the map from afar: `birds::Sky`), and birds put over a place by hand, one line each, `bird:
+herring-gull at=east,north up=metres radius=metres` (`birds::Bird::parse`): that bird comes to soar in circles
+of that radius over the place at that height, drifts with the scenario's `wind`, flies on and comes again; the
+`times` say where in its flight it is, and it first comes into sight at time 0.
 
 `times` are the clock's seconds; every one gets an approved picture. `hour` (optional) lights the scene by
 the sun at that hour of the day ("Day and night"); without it the light is the drawing's own. `sketch` (optional) is a path from

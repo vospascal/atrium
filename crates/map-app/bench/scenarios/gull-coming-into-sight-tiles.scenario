@@ -1,0 +1,13 @@
+shows:  The same herring gull three quarters of a second after it began to come into sight, circling to the left: half of it seen, as a fine grain with the grass showing through it, and no hard edge or step in it
+scene:  tiles
+seed:   3
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa pa pa
+   pa pa pa pa pa
+bird:   herring-gull at=60,-45 up=12 radius=18
+camera: view=78.6,-34.9,22 tilt=20 turn=0
+wind:   2,270
+hour:   15
+times:  0.75

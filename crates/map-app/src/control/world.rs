@@ -61,6 +61,8 @@ pub struct WorldState {
     pub plants: bool,
     /// Whether the trees and their shadows are drawn.
     pub trees: bool,
+    /// Whether birds come into the window while the map is seen from afar (`birds/sky.rs`).
+    pub birds: bool,
     /// The hour of the day the light is the sun's of (`sun.rs`), local solar time; `null` is the
     /// drawing's own light.
     pub hour: Option<f64>,
@@ -107,6 +109,7 @@ pub struct StateChange {
     pub sizes: Option<Steps>,
     pub plants: Option<bool>,
     pub trees: Option<bool>,
+    pub birds: Option<bool>,
     /// An hour to light the map by, or `Some(None)` for the drawing's own light again.
     pub hour: Option<Option<f64>>,
     /// The tide in hours after high water.
@@ -183,6 +186,16 @@ pub struct Drag {
     pub release: bool,
 }
 
+/// Something of the world asked to come to life now (the `spawn` tool, the `N` key): what, round which
+/// place in metres east and north (the middle of the view if not said), and how many times life size it is
+/// drawn (its own if not said). What can come today is a bird of a species.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spawn {
+    pub what: crate::birds::Species,
+    pub at: Option<[f64; 2]>,
+    pub size: Option<f64>,
+}
+
 pub trait World {
     /// `"window"` or `"headless"`.
     fn kind(&self) -> &'static str;
@@ -227,9 +240,9 @@ pub trait World {
     fn paint(&mut self, place: Place, choice: Choice) -> Result<EditOutcome, String>;
     fn undo(&mut self) -> Result<EditOutcome, String>;
     /// Chooses a row of the palette as a click on it does: a tool or a kind of tile.
-    fn choose(&mut self, choice: Choice) -> Result<(), String>;
+    fn choose(&mut self, choice: Option<Choice>) -> Result<(), String>;
     /// The row of the palette that is chosen.
-    fn choice(&self) -> Choice;
+    fn choice(&self) -> Option<Choice>;
     /// Moves the pointer over `drag`'s pixels with its button pressed through the window's own input
     /// code, as a person's hand does, and says what it did to the map. A headless world has no
     /// pointer and refuses.
@@ -245,4 +258,6 @@ pub trait World {
     fn stats(&mut self, parts: bool) -> Result<crate::stats::Stats, String>;
     /// Shows the stats panel in the window, or not; a headless world has no window and refuses.
     fn show_stats(&mut self, on: bool) -> Result<(), String>;
+    /// Brings what was asked for to life at the world's moment, and says where it is and for how long.
+    fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String>;
 }

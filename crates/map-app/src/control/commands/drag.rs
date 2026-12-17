@@ -54,7 +54,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
         "changed": outcome.changed,
         "revision": outcome.revision,
         "note": outcome.note,
-        "choice": world.choice().label(),
+        "choice": world.choice().map_or(super::choose::NONE, crate::palette::Choice::label),
         "ways": world.map().ways().len(),
         "generated_path": world.map().has_generated_path(),
         "world": world.kind(),

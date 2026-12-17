@@ -138,12 +138,20 @@ fn flat_main(fragment: Fragment) -> @location(0) vec4<f32> {
     return fragment.colour;
 }
 
-// A model painted with its picture (the landmarks, `landmarks/`): the colour says how it is lit, in red
-// the share of the picture's colour it keeps and in green how much it is mixed with white.
+// A model painted with its picture (the landmarks, `landmarks/`, and the birds, `birds/`): the colour says
+// how it is lit, in red the share of the picture's colour it keeps and in green how much it is mixed with
+// white, and its alpha how much of the model is seen. A model seen in part (a bird as it comes into sight and
+// goes out of it) covers that share of each pixel's samples, the pipeline's alpha to coverage: no order of
+// drawing to keep, and what is drawn after it under it shows in the samples it leaves. Four samples are five
+// steps, so the share is moved by up to half a step either way from pixel to pixel, by interleaved gradient
+// noise (Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare", SIGGRAPH 2014), and the
+// steps are a grain; a model all seen is left as it is.
 @fragment
 fn modelled_main(fragment: Fragment) -> @location(0) vec4<f32> {
     let painted = textureSample(picture, picture_sampler, fragment.uv).rgb;
-    return vec4<f32>(mix(painted * fragment.colour.r, vec3<f32>(1.0), fragment.colour.g), 1.0);
+    let grain = fract(52.9829189 * fract(dot(floor(fragment.clip.xy), vec2<f32>(0.06711056, 0.00583715))));
+    let seen = select(fragment.colour.a + (grain - 0.5) * 0.25, 1.0, fragment.colour.a >= 1.0);
+    return vec4<f32>(mix(painted * fragment.colour.r, vec3<f32>(1.0), fragment.colour.g), seen);
 }
 
 // A number from 0 to 1 belonging to a cell and a salt, for the bog's moss.

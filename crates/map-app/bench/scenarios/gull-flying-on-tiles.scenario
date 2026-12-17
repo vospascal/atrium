@@ -1,0 +1,13 @@
+shows:  A herring gull that has left its circle and flies straight on over pasture in a light wind from the west, seen from above it under an afternoon sun: level, all of it seen, its wings in a beat
+scene:  tiles
+seed:   3
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa pa pa
+   pa pa pa pa pa
+bird:   herring-gull at=60,-45 up=12 radius=18
+camera: view=94.3,-57.8,22 tilt=20 turn=0
+wind:   2,270
+hour:   15
+times:  23.25

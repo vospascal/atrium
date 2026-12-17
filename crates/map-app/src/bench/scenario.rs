@@ -79,8 +79,11 @@ pub struct Scenario {
     pub tide: Option<f64>,
     /// The times it is drawn at, in seconds: the first is the one on the sheet.
     pub times: Vec<f32>,
-    /// The birds that fly over it (`bird:` lines, `birds.rs`), where the times put them.
+    /// The birds put over it by hand (`bird:` lines, `birds.rs`), where the times put them.
     pub birds: Vec<Bird>,
+    /// Whether the birds of the sky come into its view (`birds: on`, `birds/sky.rs`), as they do in the map's
+    /// window; a scenario that does not say has none.
+    pub sky_birds: bool,
     pub sketch: Option<Sketch>,
     /// The passes over the frame the scenario is judged with (`passes:`), off unless it says.
     pub passes: Passes,
@@ -102,6 +105,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut seed = 1u64;
     let mut area = None;
     let mut birds = Vec::new();
+    let mut sky_birds = false;
     let mut shapes = Vec::new();
     let mut trees = Vec::new();
     let mut camera = None;
@@ -174,6 +178,15 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             "tree" => {
                 trees.push(parse_tree(value).map_err(|why| fail(line_number, why))?);
             }
+            "birds" => {
+                sky_birds = match value {
+                    "on" => true,
+                    "off" => false,
+                    other => {
+                        return Err(fail(line_number, format!("birds is on or off, not `{other}`")))
+                    }
+                };
+            }
             "bird" => {
                 birds.push(Bird::parse(value).map_err(|why| fail(line_number, why))?);
             }
@@ -236,7 +249,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, camera, wind, hour, tide, times, passes, quality, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, camera, wind, hour, tide, times, passes, quality, sketch)"),
                 ))
             }
         }
@@ -291,6 +304,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         tide,
         times,
         birds,
+        sky_birds,
         sketch,
         passes: passes.unwrap_or(Passes::NONE),
         quality: quality.unwrap_or(Quality::High),

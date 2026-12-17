@@ -16,6 +16,7 @@ mod paint;
 mod pointer;
 mod probe;
 mod screenshot;
+mod spawn;
 mod stats;
 mod view;
 mod way;
@@ -43,12 +44,13 @@ pub enum Tool {
     Choose,
     Drag,
     Stats,
+    Spawn,
     Bench,
 }
 
 impl Tool {
     /// In the order `tools/list` gives them.
-    pub const ALL: [Tool; 14] = [
+    pub const ALL: [Tool; 15] = [
         Tool::View,
         Tool::Screenshot,
         Tool::Probe,
@@ -62,6 +64,7 @@ impl Tool {
         Tool::Choose,
         Tool::Drag,
         Tool::Stats,
+        Tool::Spawn,
         Tool::Bench,
     ];
 

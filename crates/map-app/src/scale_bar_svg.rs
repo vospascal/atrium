@@ -1,7 +1,7 @@
 //! The scale's picture as an SVG text, drawn by resvg like the palette: the stack of buttons and
-//! the panel with the number. The line under the number is not in it: its length changes with every
-//! step of a wheel, and it is three rectangles the frame draws over the panel (`scene.rs`), so the
-//! picture is drawn again only when the number changes.
+//! the panel with the number. The line under the number is not in it: it is three rectangles the frame
+//! draws over the panel (`scene.rs`). The picture is drawn again when the number changes, which it does
+//! with every step of the zoom that moves it a whole metre (or a tenth under ten metres).
 
 use std::fmt::Write;
 

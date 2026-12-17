@@ -61,6 +61,7 @@ impl Layer {
             plants: Some(on),
             ao: Some(on),
             trees: Some(on),
+            birds: Some(on),
             debug: Some(DebugView::Off),
             ..StateChange::default()
         };

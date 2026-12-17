@@ -128,7 +128,7 @@ mod protocol {
     }
 
     #[test]
-    fn the_tool_list_is_the_fourteen_tools_each_with_a_schema() {
+    fn the_tool_list_is_the_fifteen_tools_each_with_a_schema() {
         let replies = talk(&[r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#]);
         let tools = replies[0]["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools
@@ -151,6 +151,7 @@ mod protocol {
                 "choose",
                 "drag",
                 "stats",
+                "spawn",
                 "bench"
             ]
         );
@@ -407,13 +408,13 @@ mod tools {
     fn view_steps_the_zoom_as_the_scales_buttons_do_and_says_the_scale() {
         let (mut context, _) = laid_out_context("zoom");
         let before = ask(&mut context, Tool::View, json!({"metres": 400, "tilt": 0}));
-        // 420 pixels of map area over 400 m: 120 pixels are 114 m, so the line says 100 m
-        assert_eq!(before["scale"]["says"], "100 m");
-        assert_eq!(before["scale"]["metres"].as_f64(), Some(100.0));
-        assert_eq!(before["scale"]["pixels"].as_f64(), Some(105.0));
+        // 420 pixels of map area over 400 m: the line's 120 pixels are 114 m
+        assert_eq!(before["scale"]["says"], "114 m");
+        assert_eq!(before["scale"]["metres"].as_f64(), Some(114.286));
+        assert_eq!(before["scale"]["pixels"].as_f64(), Some(120.0));
         let nearer = ask(&mut context, Tool::View, json!({"zoom": "in"}));
         assert_eq!(nearer["camera"]["metres"].as_f64(), Some(200.0));
-        assert_eq!(nearer["scale"]["says"], "50 m");
+        assert_eq!(nearer["scale"]["says"], "57 m");
         assert_eq!(nearer["camera"]["east"], before["camera"]["east"]);
         let back = ask(&mut context, Tool::View, json!({"zoom": "out"}));
         assert_eq!(back["camera"], before["camera"]);
@@ -796,6 +797,11 @@ mod tools {
             context.call(Tool::Choose, json!({"choice": "road"})),
             Err(commands::ToolError::InvalidParams(_))
         ));
+        // no row: the title says so, and a row chosen again is the choice again
+        let none = ask(&mut context, Tool::Choose, json!({"choice": "none"}));
+        assert_eq!(none["choice"], "none");
+        let again = ask(&mut context, Tool::Choose, json!({"choice": "wood"}));
+        assert_eq!(again["choice"], "wood");
         // a path tool draws over the map and is not a tile edit: paint says so and changes nothing
         let painted = ask(
             &mut context,
@@ -884,6 +890,51 @@ mod tools {
 
     #[test]
     #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn something_asked_for_comes_to_the_middle_of_the_view_or_to_a_place_at_a_size() {
+        let (mut context, _) = laid_out_context("spawn");
+        ask(
+            &mut context,
+            Tool::World,
+            json!({"birds": false, "time": 40, "paused": true}),
+        );
+        let view = ask(&mut context, Tool::View, json!({"tilt": 0, "metres": 200}));
+        let came = ask(&mut context, Tool::Spawn, json!({"what": "herring-gull"}));
+        assert_eq!(came["what"], "herring-gull");
+        assert!((1.5..=3.5).contains(&came["size"].as_f64().unwrap()));
+        let looks_at = &view["camera"];
+        assert!((came["east"].as_f64().unwrap() - looks_at["east"].as_f64().unwrap()).abs() < 1.0);
+        assert!(
+            (came["north"].as_f64().unwrap() - looks_at["north"].as_f64().unwrap()).abs() < 1.0
+        );
+        assert!((19.5..46.0).contains(&came["seconds"].as_f64().unwrap()));
+        assert!(came["note"].is_null(), "{came}");
+        let came = ask(
+            &mut context,
+            Tool::Spawn,
+            json!({"what": "herring-gull", "at": [320, -330], "size": 3}),
+        );
+        assert_eq!(
+            (came["east"].as_f64(), came["north"].as_f64()),
+            (Some(320.0), Some(-330.0))
+        );
+        assert_eq!(came["size"], 3.0);
+        // from too near for its circle it comes and the answer says it flies on
+        ask(&mut context, Tool::View, json!({"metres": 30}));
+        let came = ask(&mut context, Tool::Spawn, json!({"what": "herring-gull"}));
+        assert!(came["note"].as_str().unwrap().contains("zoom out"));
+        // what is not a thing that can come, and a size that is none, are refused by name
+        for (arguments, says) in [
+            (json!({"what": "dragon"}), "herring-gull"),
+            (json!({"what": "herring-gull", "size": 0}), "life size"),
+            (json!({"what": "herring-gull", "size": 50}), "life size"),
+        ] {
+            let refused = context.call(Tool::Spawn, arguments).unwrap_err();
+            assert!(refused.message().contains(says), "{}", refused.message());
+        }
+    }
+
+    #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_examples_that_need_no_picture_run() {
         let (mut context, _) = laid_out_context("examples");
         for tool in [
@@ -897,6 +948,7 @@ mod tools {
             Tool::Way,
             Tool::EraseWay,
             Tool::Choose,
+            Tool::Spawn,
         ] {
             context
                 .call(tool, commands::example(tool))

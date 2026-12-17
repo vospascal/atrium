@@ -2,7 +2,7 @@
 //! tool are one implementation: the key asks `World::change_state` for what the tool asks it for.
 
 use crate::by_size::{Quality, Steps};
-use crate::control::world::{StateChange, World};
+use crate::control::world::{Spawn, StateChange, World};
 use crate::debug_view::DebugView;
 use crate::layers::Layer;
 use crate::passes::DepthOfField;
@@ -65,6 +65,29 @@ pub fn toggle_plants(world: &mut dyn World) -> Result<bool, String> {
         ..StateChange::default()
     })?;
     Ok(on)
+}
+
+/// `B`: the birds of the sky on and off. Returns whether they come now.
+pub fn toggle_birds(world: &mut dyn World) -> Result<bool, String> {
+    let on = !world.state().birds;
+    world.change_state(&StateChange {
+        birds: Some(on),
+        ..StateChange::default()
+    })?;
+    Ok(on)
+}
+
+/// `N`: the next of the things that can come to life comes now, in the middle of the view (`turn` counts the
+/// times the key was pressed, so with more than one thing they come in turn). Returns its name and for how
+/// many seconds it stays.
+pub fn spawn_in_turn(world: &mut dyn World, turn: usize) -> Result<(&'static str, f64), String> {
+    let what = crate::birds::Species::ALL[turn % crate::birds::Species::ALL.len()];
+    let called = world.spawn(&Spawn {
+        what,
+        at: None,
+        size: None,
+    })?;
+    Ok((what.name(), called.lasts))
 }
 
 /// `V`: the tide an hour later, from high water to low water and back; with shift, high water again.

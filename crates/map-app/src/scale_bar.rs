@@ -3,15 +3,18 @@
 //! that shows the whole map again, then the + and the - that step the zoom. This file is the arithmetic the drawing
 //! (`scale_bar_svg.rs`, `scene.rs`) and a click agree on; sizes are logical pixels.
 //!
-//! The line is as long as a round number of metres is on the screen (1, 2 or 5 times a power of
-//! ten), the longest that fits, so it steps 100 m, 50 m, 20 m, 10 m as the camera comes nearer. The
-//! scale is the one at the point the camera looks at, across the screen: a tilted view has no one
-//! scale, and the ground nearer than that point is larger than the line says.
+//! The line is always as long, and its number says how many metres of ground that length is: 114 m, 23 m,
+//! 4.7 m as the camera comes nearer. So the number alone says how far in the map is seen from, which a
+//! person can say to someone who does not see their screen (Pascal, 2026-12-17: "keep the bar this size
+//! but change the meters zoom"; before that the line was the longest round number of metres that fitted,
+//! and both its length and its number changed). The scale is the one at the point the camera looks at,
+//! across the screen: a tilted view has no one scale, and the ground nearer than that point is larger than
+//! the line says.
 //!
 //! The same steps are the measure of what is worth drawing: a thing of a size is so many pixels
 //! on a screen that has so many to the metre.
 
-/// The longest the line is.
+/// How long the line is.
 pub const MOST_BAR: f64 = 120.0;
 
 /// Space between the picture and the window's right and bottom edges.
@@ -68,33 +71,26 @@ pub struct Bar {
     pub pixels: f64,
 }
 
-/// The line of a screen with `pixels_per_metre`: the longest round number of metres that is no
-/// longer than `MOST_BAR`.
+/// The line of a screen with `pixels_per_metre`: its length, and the metres of ground that is.
 pub fn bar(pixels_per_metre: f64) -> Bar {
-    let most = MOST_BAR / pixels_per_metre;
-    // the power of ten under it; a hair under a power of ten rounds down a whole power, so ten
-    // times it is tried too
-    let power = 10f64.powf(most.log10().floor());
-    let metres = [10.0, 5.0, 2.0, 1.0]
-        .into_iter()
-        .map(|round| round * power)
-        .find(|metres| *metres <= most)
-        .unwrap_or(power);
     Bar {
-        metres,
-        pixels: metres * pixels_per_metre,
+        metres: MOST_BAR / pixels_per_metre,
+        pixels: MOST_BAR,
     }
 }
 
 impl Bar {
-    /// What is written over the line: `100 m`, `2 km`, `50 cm`.
+    /// What is written over the line, in the unit and to the figure that keep it short: `1.24 km`, `114 m`,
+    /// `4.7 m`, `85 cm`.
     pub fn label(&self) -> String {
-        if self.metres >= 1000.0 {
-            format!("{} km", (self.metres / 1000.0).round())
-        } else if self.metres >= 1.0 {
-            format!("{} m", self.metres.round())
+        if self.metres >= 999.5 {
+            format!("{:.2} km", self.metres / 1000.0)
+        } else if self.metres >= 9.95 {
+            format!("{:.0} m", self.metres)
+        } else if self.metres >= 0.995 {
+            format!("{:.1} m", self.metres)
         } else {
-            format!("{} cm", (self.metres * 100.0).round())
+            format!("{:.0} cm", self.metres * 100.0)
         }
     }
 
@@ -182,68 +178,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_line_is_the_longest_round_number_of_metres_that_fits() {
-        // a screen with one pixel to the metre has room for 120 m: 100 m it is
-        assert_eq!(
-            bar(1.0),
-            Bar {
-                metres: 100.0,
-                pixels: 100.0
-            }
-        );
-        for (pixels_per_metre, metres) in [
-            (0.05, 2000.0),
-            (0.1, 1000.0),
-            (0.12, 1000.0),
-            (0.5, 200.0),
-            (2.0, 50.0),
-            (4.0, 20.0),
-            (6.0, 20.0),
-            (12.0, 10.0),
-            (24.0, 5.0),
-            (48.0, 2.0),
-            (200.0, 0.5),
-        ] {
+    fn the_line_is_always_as_long_and_its_metres_are_what_that_length_is_on_the_screen() {
+        for pixels_per_metre in [0.05, 0.1, 0.5, 1.0, 1.05, 4.0, 6.3, 24.0, 200.0] {
             let bar = bar(pixels_per_metre);
-            assert_eq!(bar.metres, metres, "{pixels_per_metre}");
-            assert!(bar.pixels <= MOST_BAR + 1e-9, "{pixels_per_metre}");
-            // never so short that the next round number up would have fitted
-            assert!(bar.pixels > MOST_BAR / 2.5 - 1e-9, "{pixels_per_metre}");
+            assert_eq!(bar.pixels, MOST_BAR);
+            assert!((bar.metres * pixels_per_metre - MOST_BAR).abs() < 1e-9);
         }
+        // 420 pixels of map area over 400 m: the line is 114 m of it
+        assert_eq!(bar(420.0 / 400.0).label(), "114 m");
     }
 
     #[test]
-    fn every_scale_from_the_whole_map_to_the_nearest_has_a_round_line_that_fits() {
-        let mut pixels_per_metre = 0.01;
-        while pixels_per_metre < 100.0 {
-            let bar = bar(pixels_per_metre);
-            assert!(bar.pixels <= MOST_BAR + 1e-9 && bar.pixels > MOST_BAR / 2.5 - 1e-9);
-            let digits = bar.metres / 10f64.powf(bar.metres.log10().round());
-            assert!(
-                [0.1, 0.2, 0.5, 1.0, 2.0, 5.0]
-                    .iter()
-                    .any(|round| (digits - round).abs() < 1e-9),
-                "{} m at {pixels_per_metre}",
-                bar.metres
-            );
-            pixels_per_metre *= 1.07;
-        }
-    }
-
-    #[test]
-    fn the_number_is_said_in_the_unit_that_keeps_it_short() {
+    fn the_number_is_said_in_the_unit_and_to_the_figure_that_keep_it_short() {
         let said = |metres: f64| {
             Bar {
                 metres,
-                pixels: 100.0,
+                pixels: MOST_BAR,
             }
             .label()
         };
-        assert_eq!(said(2000.0), "2 km");
-        assert_eq!(said(1000.0), "1 km");
-        assert_eq!(said(500.0), "500 m");
-        assert_eq!(said(5.0), "5 m");
-        assert_eq!(said(0.5), "50 cm");
+        assert_eq!(said(2400.0), "2.40 km");
+        assert_eq!(said(1238.0), "1.24 km");
+        assert_eq!(said(999.7), "1.00 km");
+        assert_eq!(said(999.4), "999 m");
+        assert_eq!(said(114.3), "114 m");
+        assert_eq!(said(22.6), "23 m");
+        assert_eq!(said(9.96), "10 m");
+        assert_eq!(said(9.94), "9.9 m");
+        assert_eq!(said(4.72), "4.7 m");
+        assert_eq!(said(0.996), "1.0 m");
+        assert_eq!(said(0.85), "85 cm");
     }
 
     #[test]

@@ -139,9 +139,13 @@ pub struct Screen {
     /// The landmarks on `terrain`, placed when a frame first asks after a chunk came or went: placing them
     /// is a model of a quarter of a million vertices, 1.5 ms, and was done every frame.
     landmarks: std::sync::OnceLock<crate::landmarks::Placed>,
-    /// The birds that fly over the map (`birds.rs`): where each is comes from the living water's time and the
-    /// wind.
+    /// The birds put over the map by hand (a scenario's): where each is comes from the living water's time
+    /// and the wind.
     birds: Vec<crate::birds::Bird>,
+    /// Whether birds come into the window while the map is seen from afar, and those that have
+    /// (`birds::Sky`): brought to the frame's moment and view when the frame's draws are asked for.
+    sky_birds: bool,
+    sky: std::sync::Mutex<crate::birds::Sky>,
     /// The walls along the rim and, walking, the land and sea past it, with what each was made from: made again
     /// only when that changes or a chunk comes or goes, where they were made for every frame.
     walls: Kept<Vec<Side>>,
@@ -258,6 +262,8 @@ impl Screen {
             terrain: Terrain::new(),
             landmarks: std::sync::OnceLock::new(),
             birds: Vec::new(),
+            sky_birds: false,
+            sky: std::sync::Mutex::default(),
             walls: Kept::default(),
             surroundings: Kept::default(),
             opening: Opening::default(),
@@ -462,11 +468,78 @@ impl Screen {
         self.birds = birds;
     }
 
-    /// Whether the picture changes with time: a bird flies, or the living water is on and some of it is in
-    /// sight. A frame is drawn again and again for as long as this is so, and not otherwise.
+    /// Birds come into the window while the map is seen from afar, or none do and those in it are gone.
+    pub fn set_sky_birds(&mut self, on: bool) {
+        self.sky_birds = on;
+        if !on {
+            self.sky = std::sync::Mutex::default();
+        }
+    }
+
+    /// Whether birds come into the window while the map is seen from afar.
+    pub fn sky_birds(&self) -> bool {
+        self.sky_birds
+    }
+
+    /// A bird of a species comes into sight now because it was asked for (`birds::Sky::call`): round `at`
+    /// or the middle of what the window shows, drawn `size` times life size or its species' own. It comes
+    /// whether or not birds come by themselves.
+    pub fn call_bird(
+        &mut self,
+        species: crate::birds::Species,
+        at: Option<[f64; 2]>,
+        size: Option<f64>,
+    ) -> Result<crate::birds::Called, String> {
+        let view = self.sky_view().ok_or("there is no camera yet")?;
+        self.sky
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .call(species, size, at, f64::from(self.seconds), &view)
+    }
+
+    /// What the window shows, as the birds of the sky need it (`birds::View`): the level they fly at, by the
+    /// ground the camera looks at and how high the eye is, and the corners of what the window shows of that
+    /// level. Nothing before there is a camera.
+    fn sky_view(&self) -> Option<crate::birds::View> {
+        let camera = self.camera.as_ref()?;
+        let looks_at = camera.view();
+        let area = camera.area();
+        let corners_at = |level: f64| {
+            let corner = |across: f64, down: f64| {
+                camera
+                    .plane_at(
+                        area.left + area.width * across,
+                        area.top + area.height * down,
+                        level,
+                    )
+                    .map(|(east, north)| [east, north])
+            };
+            Some([
+                corner(0.0, 0.0)?,
+                corner(1.0, 0.0)?,
+                corner(1.0, 1.0)?,
+                corner(0.0, 1.0)?,
+            ])
+        };
+        Some(crate::birds::View::of(
+            self.terrain.height_or_paper(looks_at.east, looks_at.north),
+            camera.pass_view().position[2],
+            corners_at,
+        ))
+    }
+
+    /// The wind as the air's movement: metres a second east and north.
+    fn wind_blows(&self) -> [f64; 2] {
+        self.wind.towards().map(|part| part * self.wind.speed())
+    }
+
+    /// Whether the picture changes with time: a bird flies or may come, or the living water is on and some
+    /// of it is in sight. A frame is drawn again and again for as long as this is so, and not otherwise.
     pub fn animating(&self) -> bool {
         self.walk_held.any()
             || !self.birds.is_empty()
+            || self.sky.lock().is_ok_and(|sky| sky.any())
+            || self.sky_birds && self.sky_view().is_some_and(|view| view.afar())
             || self.living
                 && self.camera.as_ref().is_some_and(|camera| {
                     let sight = camera.sight();
@@ -1443,11 +1516,17 @@ impl Screen {
             .walls
             .of(rim.to_vec(), || crate::walls::triangles(rim, &self.terrain));
         let hover_light = self.hover_light();
-        let birds = crate::birds::flying(
-            &self.birds,
-            f64::from(self.seconds),
-            self.wind.towards().map(|part| part * self.wind.speed()),
-        );
+        let birds = {
+            let (seconds, wind) = (f64::from(self.seconds), self.wind_blows());
+            let mut sky = self
+                .sky
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(view) = self.sky_view() {
+                sky.keep(seconds, &view, self.sky_birds);
+            }
+            crate::birds::flying(&self.birds, &sky, seconds, wind)
+        };
         scene::draw_list(&scene::Frame {
             window_height: self.window_height,
             camera: camera.as_ref(),

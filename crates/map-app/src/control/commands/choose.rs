@@ -13,11 +13,17 @@ pub(super) struct Arguments {
     choice: String,
 }
 
-/// The row the arguments name, or what is wrong with them.
-fn choice_of(arguments: &Arguments) -> Result<Choice, ToolError> {
-    Choice::from_label(&arguments.choice).ok_or_else(|| {
+/// What the tool says and takes for no row chosen.
+pub(super) const NONE: &str = "none";
+
+/// The row the arguments name, none of them for `none`, or what is wrong with them.
+fn choice_of(arguments: &Arguments) -> Result<Option<Choice>, ToolError> {
+    if arguments.choice == NONE {
+        return Ok(None);
+    }
+    Choice::from_label(&arguments.choice).map(Some).ok_or_else(|| {
         ToolError::InvalidParams(format!(
-            "`{}` is not a row of the palette: a tool (raise, lower, level, erase, footpath, track, erase path) or a kind of tile (pasture, wood, lake, ...)",
+            "`{}` is not a row of the palette: a tool (raise, lower, level, erase, footpath, track, erase path), a kind of tile (pasture, wood, lake, ...), or none",
             arguments.choice
         ))
     })
@@ -27,7 +33,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     let choice = choice_of(&read(arguments)?)?;
     world.choose(choice)?;
     Ok(json!({
-        "choice": world.choice().label(),
+        "choice": world.choice().map_or(NONE, Choice::label),
         "world": world.kind(),
     }))
 }
@@ -36,7 +42,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
 mod tests {
     use super::*;
 
-    fn choice(value: Value) -> Result<Choice, ToolError> {
+    fn choice(value: Value) -> Result<Option<Choice>, ToolError> {
         choice_of(&read::<Arguments>(value)?)
     }
 
@@ -44,18 +50,26 @@ mod tests {
     fn a_choice_is_a_row_of_the_palette_by_the_name_on_it() {
         assert_eq!(
             choice(json!({"choice": "footpath"})).unwrap(),
-            Choice::Footpath
+            Some(Choice::Footpath)
         );
-        assert_eq!(choice(json!({"choice": "track"})).unwrap(), Choice::Track);
+        assert_eq!(
+            choice(json!({"choice": "track"})).unwrap(),
+            Some(Choice::Track)
+        );
         assert_eq!(
             choice(json!({"choice": "erase path"})).unwrap(),
-            Choice::ErasePath
+            Some(Choice::ErasePath)
         );
-        assert_eq!(choice(json!({"choice": "erase"})).unwrap(), Choice::Erase);
+        assert_eq!(
+            choice(json!({"choice": "erase"})).unwrap(),
+            Some(Choice::Erase)
+        );
         assert!(matches!(
             choice(json!({"choice": "wood"})).unwrap(),
-            Choice::Kind(_)
+            Some(Choice::Kind(_))
         ));
+        // and no row at all, as a click on the chosen row does
+        assert_eq!(choice(json!({"choice": "none"})).unwrap(), None);
         for wrong in [
             json!({"choice": "road"}),
             json!({"choice": "Footpath"}),

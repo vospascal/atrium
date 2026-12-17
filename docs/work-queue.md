@@ -255,8 +255,9 @@ from afar). The bench draws its scenes at 512, as it did. Not seen in the window
 for the few milliseconds until its picture arrives.
 
 The scale in the bottom right corner, done (2026-12-11), asked for by Pascal the same day:
-a line with the round number of metres it stands for (100 m with the 30x26 map whole, down to 2 m at the
-nearest) and a + and a - that step the zoom by two; the same step is `view`'s `zoom`, and `view` answers
+a line with the metres it stands for (since 2026-12-17 the line is always as long and the number is what
+that length is, 114 m or 4.7 m, so that the number says the zoom; it was a round number on a line of
+changing length) and a + and a - that step the zoom by two; the same step is `view`'s `zoom`, and `view` answers
 with the scale (`scale_bar.rs`; the map app's README, under the controls). Seen in pictures and in the
 window through the control channel; the click itself is tested, not tried by hand.
 
@@ -445,13 +446,28 @@ seen only from above, "First you need top optimize the poly count more"; then "S
 gull: `art/map/birds/zeemeeuw-overhead.glb` is 600 triangles (was 8,243, the scan 466,404) with five bones and
 two loops, `Glide` and `Flap`, made by `scripts/optimize-model.py` and the new `scripts/rig-bird.py`; the map app
 reads its skeleton and clips, poses it every frame and flies it as a gull flies (`crates/map-app/src/birds/`,
-README "Birds: the herring gull"): soaring in banked circles on still wings, flapping on a straight leg to a
-second place or back up the wind, its circles drifting with the map's wind (Pascal asked "does this match how
-the seagulls fly ?" of the first flight, a circle flown flapping and gliding by the clock, and then for these
-changes). It flies in the bench only (`bird:` line; scenarios `gull-soaring-close-tiles` and
-`gull-flying-back-up-the-wind-tiles`, both approved by Pascal). Not done: birds in the map's
-own window (a key, a `world` setting, where they fly from the map), a shadow on the ground, the other three
-birds, the wingbeat's rate from Pennycuick's tables.
+README "Birds: the herring gull"). The gulls belong to the view (Pascal: "Like fly for 15 sec or so only
+from a far if moving out of screen it's gone and if zooming it flys out of screen"; before that "It can go
+either way", "the bird it self can fade in and out and pop up"): seen from afar one comes into the window
+every twenty-four seconds or so, fading in as it circles to the left or the right on still wings, holding
+its place whatever the wind, flies straight on flapping and fades out, 20 to 45 seconds (Pascal: "they are
+gone to fast leave them like 20~45 sec"), at the slow end of a gull's speeds (8 m/s
+soaring, 10 flapping; Pascal: "it goes to fast i think"); out of the window it is gone; nearer than
+afar those in sight fly off and none come. In the map's window, the headless world and a `--picture` (key `B`,
+`world {"birds": ...}`, `--no-birds`), and in the bench (`birds: on`, `gulls-from-afar-tiles`; by hand with
+`bird:`, `gull-soaring-close-tiles`, `gull-flying-on-tiles`, `gull-coming-into-sight-tiles`; approved by
+Pascal). They fly as high under the eye as leaves the window room for
+their circle, and no lower than 25 m over the ground (Pascal: "i think it needs to fly higher"; a ceiling of 300 m made them one to three pixels over a 70x70 map and went), and a gull is drawn 1.5 to
+3.5 times life size, each its own (Pascal, in the game: life size "to small"; "1.5x and 3.5x or something
+is fine as well just change sizes up bit once a while"): 30 to 75 pixels wide from wherever the map is
+looked at. From an eye over 183 m up they fly at half its height ("i think they should fly halve the
+height") and are flown and drawn as many times larger as keeps them the same in the window. The `spawn` tool and the `N` key bring one
+on demand, by name, at a place and a size (made for any thing that lives in the world later, not only a
+bird). Not done: a shadow on the ground, where on the map
+a gull comes and where it flies to, the other three birds, the wingbeat's rate from Pennycuick's tables.
+
+The palette (2026-12-17): a click on the chosen row chooses none, and then the map is looked at and not
+changed (`choose {"choice": "none"}` from a tool).
 
 ## Shaders for what grows (2026-12-12, in progress)
 

@@ -249,12 +249,12 @@ impl DetailWorker {
 }
 
 pub struct PaletteWorker {
-    requests: Sender<(Choice, f64)>,
+    requests: Sender<(Option<Choice>, f64)>,
 }
 
 impl PaletteWorker {
     pub fn spawn(deliver: impl Fn(Event) + Send + 'static) -> PaletteWorker {
-        let (requests, inbox) = mpsc::channel::<(Choice, f64)>();
+        let (requests, inbox) = mpsc::channel::<(Option<Choice>, f64)>();
         thread::Builder::new()
             .name("palette".into())
             .spawn(move || {
@@ -270,8 +270,9 @@ impl PaletteWorker {
         PaletteWorker { requests }
     }
 
-    /// Draw the palette with `choice` highlighted at `scale` physical pixels to a logical one.
-    pub fn draw(&self, choice: Choice, scale: f64) {
+    /// Draw the palette with `choice` highlighted, if a row is chosen, at `scale` physical pixels to a
+    /// logical one.
+    pub fn draw(&self, choice: Option<Choice>, scale: f64) {
         let _ = self.requests.send((choice, scale));
     }
 }
