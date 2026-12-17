@@ -40,6 +40,20 @@ impl Pool {
         self.radius + SLACK
     }
 
+    /// A print of all `contains` reads, and of the kind that made the pool.
+    pub(crate) fn print(&self) -> u64 {
+        let mix = |print: u64, bits: u64| (print ^ bits).wrapping_mul(0x0000_0100_0000_01b3);
+        let start = mix(
+            mix(0xcbf2_9ce4_8422_2325, self.source as u64),
+            self.radius.to_bits(),
+        );
+        std::iter::once(&self.centre)
+            .chain(&self.outline)
+            .fold(start, |print, point| {
+                mix(mix(print, point.x.to_bits()), point.y.to_bits())
+            })
+    }
+
     /// Whether `point` is inside the outline of the pool.
     pub(crate) fn contains(&self, point: Point) -> bool {
         point.distance(self.centre) <= self.reach()

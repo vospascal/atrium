@@ -34,7 +34,8 @@
 //! What a cell is, and how strong, is decided by `hill_overlay` and
 //! `water_overlay`, which read numbers and nothing else.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::hex::Hex;
@@ -116,11 +117,22 @@ impl Overlay {
 
 /// What a cell is on: land, open water, or a pond. Each is its own layer of
 /// the drawing, because the water lies over things that land does not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Domain {
     Land,
     OpenWater,
     Pond,
+}
+
+impl Domain {
+    /// Which of the three layers it is.
+    fn layer(self) -> usize {
+        match self {
+            Domain::Land => 0,
+            Domain::OpenWater => 1,
+            Domain::Pond => 2,
+        }
+    }
 }
 
 /// A strip of cells, or a cell cut to the map: a polygon, already a part of the sheet (with its
@@ -177,6 +189,194 @@ struct Run {
     overlay: Overlay,
     first: usize,
     last: usize,
+}
+
+/// The shading's layers as the pieces carry them to the next cut, with what says which run of
+/// rows gave which of their parts: after an edit a run of rows whose ground is what it was takes
+/// its strips from these layers and is not shaded again (`Kept::of`). Nothing of the shading is
+/// held twice for it: a run's strips are found in the layers by counting.
+#[derive(Debug, Clone)]
+pub(super) struct Kept {
+    pub(super) layers: Layers,
+    /// The columns and the rows of the samples' grid the runs are of.
+    grid: (usize, usize),
+    /// The overlays of each layer's paths, in the order of the paths (weakest first, `paths`).
+    overlays: [Vec<Overlay>; 3],
+    /// Every run of `ROWS_PER_JOB` rows, from the first row on.
+    runs: Vec<RunKept>,
+    /// How many of the runs took their strips from the shading before.
+    #[cfg(test)]
+    pub(super) runs_taken: usize,
+}
+
+/// What is kept of one run of rows.
+#[derive(Debug, Clone)]
+struct RunKept {
+    /// A print of the pools that reach the run's rows, in their order: a cell in a pool is not shaded.
+    pools: u64,
+    /// How many strips the run gave each overlay of each layer. A path's parts are the strips of
+    /// its overlay run after run, so a run's are those after the ones of the runs before it.
+    gave: Vec<((Domain, Overlay), usize)>,
+}
+
+impl Kept {
+    /// The shading of the layout of `drawing`, placed as its view sees it. `earlier` is the
+    /// shading of the pieces cut before, in the same view, and the number of the ground they were
+    /// cut of.
+    ///
+    /// A run of rows is taken from `earlier` when all its strips are made of is what it was: the
+    /// height, the ground, the ponds and the deepest bed at every cell of its rows and of the row
+    /// each side that the slope is smoothed over, which the relief says of whole rows
+    /// (`AsBefore::rows_as_on`: the heights are sampled again only where the surface differs, and
+    /// this rests on the same prints), and the pools over it. Shading is 33 ns a cell and a 70 by
+    /// 70 map has 18 million, 48 ms on 14 cores after every painted tile, though a tile changes
+    /// the ground under a few hundred rows of 4,000.
+    pub(super) fn of(drawing: &Drawing, earlier: Option<(&Kept, u64)>) -> Kept {
+        let (layout, view) = (drawing.layout, drawing.view);
+        let relief = layout.relief();
+        let samples = &relief.samples;
+        let wet = &Wet::of(layout);
+        let grid = (samples.columns(), samples.rows());
+        let jobs = runs(samples.rows().saturating_sub(1), ROWS_PER_JOB);
+        let pools = pools_over(layout, samples, jobs.len());
+        let earlier = earlier
+            .filter(|(kept, _)| kept.grid == grid && kept.runs.len() == jobs.len())
+            .zip(relief.as_before.as_ref())
+            .map(|((kept, ground), as_before)| (kept, kept.starts(), ground, as_before));
+        let numbered: Vec<(usize, &Range<usize>)> = jobs.iter().enumerate().collect();
+        // A row is shaded on its own, from what each of its cells is to the runs and the corners
+        // of its strips, on every core, a run of rows per job; the strips are then put into
+        // their layers run by run, in order.
+        #[cfg(test)]
+        let runs_taken = std::sync::atomic::AtomicUsize::new(0);
+        let shaded = in_parallel(&numbered, |(run, rows)| {
+            if let Some((kept, starts, ground, as_before)) = &earlier {
+                // a cell reads its own row of samples and the next, the slope those of the cells
+                // of the row each side, and a sample just outside the map is the mean of those
+                // round it, a row each side again
+                let read = rows.start.saturating_sub(2)..rows.end + 3;
+                if kept.runs[*run].pools == pools[*run] && as_before.rows_as_on(*ground, read) {
+                    #[cfg(test)]
+                    runs_taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return kept.strips_of(*run, &starts[*run]);
+                }
+            }
+            (*rows)
+                .clone()
+                .flat_map(|row| shade_row(layout, wet, samples, row, view))
+                .collect::<Vec<(Domain, Strip)>>()
+        });
+        let mut shading = Shading::default();
+        let mut kept_runs = Vec::with_capacity(shaded.len());
+        let mut overlays: [BTreeSet<Overlay>; 3] = Default::default();
+        for (strips, pools) in shaded.into_iter().zip(pools) {
+            let mut gave: BTreeMap<(Domain, Overlay), usize> = BTreeMap::new();
+            for (domain, strip) in strips {
+                *gave.entry((domain, strip.overlay)).or_default() += 1;
+                overlays[domain.layer()].insert(strip.overlay);
+                shading.strips(domain).push(strip);
+            }
+            kept_runs.push(RunKept {
+                pools,
+                gave: gave.into_iter().collect(),
+            });
+        }
+        Kept {
+            layers: shading.layers(drawing),
+            grid,
+            overlays: overlays.map(|overlays| overlays.into_iter().collect()),
+            runs: kept_runs,
+            #[cfg(test)]
+            runs_taken: runs_taken.into_inner(),
+        }
+    }
+
+    /// This shading for pieces of the same ground with the same pools: all of it, as it is.
+    pub(super) fn taken_whole(&self) -> Kept {
+        Kept {
+            #[cfg(test)]
+            runs_taken: self.runs.len(),
+            ..self.clone()
+        }
+    }
+
+    /// How many runs of rows there are.
+    #[cfg(test)]
+    pub(super) fn runs(&self) -> usize {
+        self.runs.len()
+    }
+
+    /// For each run, where its strips of each overlay it gave any to begin among the parts of
+    /// that overlay's path: after those of the runs before it.
+    fn starts(&self) -> Vec<Vec<usize>> {
+        let mut given: BTreeMap<(Domain, Overlay), usize> = BTreeMap::new();
+        self.runs
+            .iter()
+            .map(|run| {
+                run.gave
+                    .iter()
+                    .map(|(of, count)| {
+                        let given = given.entry(*of).or_default();
+                        let start = *given;
+                        *given += count;
+                        start
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The strips of run `run`, copied out of the layers; `starts` is where each of its overlays'
+    /// begin (`starts`). They come overlay after overlay and not in the order the rows gave them,
+    /// which is the same to the paths: each takes its own overlay's strips in the order they come.
+    fn strips_of(&self, run: usize, starts: &[usize]) -> Vec<(Domain, Strip)> {
+        let mut strips = Vec::new();
+        for (((domain, overlay), count), start) in self.runs[run].gave.iter().zip(starts) {
+            let layer = domain.layer();
+            let path = self.overlays[layer]
+                .binary_search(overlay)
+                .expect("an overlay a run gave strips to is one of its layer's");
+            let Some(Shape::Path(path)) = self.layers[layer]
+                .as_ref()
+                .and_then(|group| group.shapes.get(path))
+            else {
+                unreachable!("a layer has a path for each of its overlays")
+            };
+            strips.extend(path.parts[*start..start + count].iter().map(|part| {
+                (
+                    *domain,
+                    Strip {
+                        overlay: *overlay,
+                        part: part.clone(),
+                    },
+                )
+            }));
+        }
+        strips
+    }
+}
+
+/// For each of `count` runs of `ROWS_PER_JOB` rows of cells, a print of the pools that may hold
+/// the place a cell of the run is read at (its middle, or a corner where the rim cuts it), in the
+/// order of the pools.
+fn pools_over(layout: &Layout, samples: &Samples, count: usize) -> Vec<u64> {
+    let mut prints = vec![0xcbf2_9ce4_8422_2325_u64; count];
+    if count == 0 {
+        return prints;
+    }
+    let bottom = samples.point(0, 0).y;
+    let step = samples.point(0, 1).y - bottom;
+    for pool in &layout.pools {
+        // the rows of cells within its reach, and one more each side
+        let row_of = |north: f64| ((north - bottom) / step).floor();
+        let first = (row_of(pool.centre.y - pool.reach()) - 1.0).max(0.0) as usize / ROWS_PER_JOB;
+        let last = (row_of(pool.centre.y + pool.reach()) + 1.0).max(0.0) as usize / ROWS_PER_JOB;
+        let print = pool.print();
+        for run in prints.iter_mut().take(last + 1).skip(first) {
+            *run = (*run ^ print).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    prints
 }
 
 impl Shading {

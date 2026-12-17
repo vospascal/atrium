@@ -43,6 +43,8 @@ impl Summary {
 /// that layout's surface is the same as this one's was, they are its samples too.
 #[derive(Debug)]
 pub(crate) struct Earlier {
+    /// The number of the ground of the layout they were taken of (`Layout::ground_id`).
+    ground: u64,
     /// What the surface the samples were taken of was, cell by cell.
     prints: Prints,
     columns: usize,
@@ -138,6 +140,35 @@ impl Samples {
     }
 }
 
+/// Where the surface a relief was taken of is what it was under an earlier layout, as far as a
+/// height looks (`Prints::sampled_again`): there the height, the ground and the depth at every
+/// point are what they were, so what is made of those alone can be taken from what was made then
+/// (the shading's rows, `svg/shading.rs`).
+#[derive(Debug, Clone)]
+pub(crate) struct AsBefore {
+    /// The number of the ground of that earlier layout (`Layout::ground_id`).
+    ground: u64,
+    /// For each cell of `prints::CELL` samples, row after row, whether a point in it may differ.
+    again: Vec<bool>,
+    /// How many cells a row has.
+    across: usize,
+}
+
+impl AsBefore {
+    /// Whether the surface at every point of the rows `rows` of the samples' grid, over the whole
+    /// width of the map, is what it was on the ground numbered `ground`.
+    pub(crate) fn rows_as_on(&self, ground: u64, rows: Range<usize>) -> bool {
+        if self.ground != ground || self.across == 0 {
+            return false;
+        }
+        let up = self.again.len() / self.across;
+        let cells = rows.start / CELL..(rows.end.div_ceil(CELL)).min(up);
+        !self.again[cells.start * self.across..cells.end * self.across]
+            .iter()
+            .any(|again| *again)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Relief {
     /// The height on the 1 m grid.
@@ -155,6 +186,9 @@ pub(crate) struct Relief {
     pub(crate) deepest: Vec<(TileKind, f64)>,
     /// What each cell of the grid says, row after row.
     summaries: Vec<Summary>,
+    /// Where the surface is what it was for the earlier relief this one was taken with; `None`
+    /// when it was taken with none, or with one of another grid.
+    pub(crate) as_before: Option<AsBefore>,
     /// How many of those cells were sampled for this relief, and not taken from an earlier one,
     /// and how many there are: what the tests ask, to know that something was taken.
     #[cfg(test)]
@@ -270,14 +304,38 @@ impl Relief {
             highest,
             deepest,
             summaries,
+            as_before: earlier.map(|earlier| AsBefore {
+                ground: earlier.ground,
+                again,
+                across,
+            }),
             #[cfg(test)]
             cells_sampled: (cells.len(), across * up),
         }
     }
 
+    /// This relief taken over whole by a later layout of the same ground, the one numbered
+    /// `ground`: everywhere the surface is what it was, and nothing was sampled.
+    pub(crate) fn taken_over(&mut self, ground: u64) {
+        let (across, up) = (
+            self.samples.grid.columns.div_ceil(CELL),
+            self.samples.grid.rows.div_ceil(CELL),
+        );
+        self.as_before = Some(AsBefore {
+            ground,
+            again: vec![false; across * up],
+            across,
+        });
+        #[cfg(test)]
+        {
+            self.cells_sampled.0 = 0;
+        }
+    }
+
     /// The samples, kept for the relief of a later layout, with the `prints` of the surface they
-    /// were taken of. The relief itself stays, for a later layout of the same ground.
-    pub(crate) fn kept(&self, prints: Prints) -> Earlier {
+    /// were taken of and the number of its `ground`. The relief itself stays, for a later layout
+    /// of the same ground.
+    pub(crate) fn kept(&self, prints: Prints, ground: u64) -> Earlier {
         // The heights as they were sampled: nothing outside the map.
         let Samples {
             grid,
@@ -296,6 +354,7 @@ impl Relief {
             })
             .collect();
         Earlier {
+            ground,
             prints,
             columns: grid.columns,
             rows: grid.rows,

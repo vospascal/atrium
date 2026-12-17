@@ -33,6 +33,9 @@ static PIECES: AtomicUsize = AtomicUsize::new(0);
 static PIECES_TAKEN: AtomicUsize = AtomicUsize::new(0);
 static WATERS: AtomicUsize = AtomicUsize::new(0);
 static WATERS_TAKEN: AtomicUsize = AtomicUsize::new(0);
+/// And of the shading those pieces were cut with: its runs of rows, and how many were taken.
+static SHADING_RUNS: AtomicUsize = AtomicUsize::new(0);
+static SHADING_RUNS_TAKEN: AtomicUsize = AtomicUsize::new(0);
 
 /// What of `cut` is not what it is in `whole`, the pieces of the same map cut with nothing before
 /// them: the first piece that differs in anything it holds, and in what. `None` when they are the
@@ -160,6 +163,9 @@ fn each_is_the_whole(seed: u64, name: &str, maps: &[TileMap]) -> Vec<(usize, usi
             PIECES_TAKEN.fetch_add(pieces.taken, Ordering::Relaxed);
             WATERS.fetch_add(with_water, Ordering::Relaxed);
             WATERS_TAKEN.fetch_add(pieces.waters_taken, Ordering::Relaxed);
+            let (taken, runs) = pieces.shading_runs_taken();
+            SHADING_RUNS.fetch_add(runs, Ordering::Relaxed);
+            SHADING_RUNS_TAKEN.fetch_add(taken, Ordering::Relaxed);
         }
         earlier = Some(pieces);
         kept = Some(after.kept());
@@ -318,4 +324,11 @@ fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief_lakes
         texts > 0 && texts < pieces && samples > 0 && samples < waters,
         "{texts} of {pieces}, {samples} of {waters}"
     );
+    // and of the shading some runs of rows were taken and some were shaded
+    let (runs, taken) = (
+        SHADING_RUNS.load(Ordering::Relaxed),
+        SHADING_RUNS_TAKEN.load(Ordering::Relaxed),
+    );
+    eprintln!("{taken} of {runs} runs of rows of the shading were taken from the pieces before");
+    assert!(taken > 0 && taken < runs, "{taken} of {runs}");
 }

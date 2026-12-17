@@ -62,15 +62,22 @@ pub(crate) struct Scatter {
     pub(crate) drifts: Vec<Drift>,
 }
 
-/// The pools, trees, reeds and drifts of plants of `world`; the pools from `candidates` when they are given, found
-/// for this world's ground with other paths (`Scatter::candidates`), else found again.
+/// The pools, trees, reeds and drifts of plants of `world`. `of_the_ground` is what a scatter of this world's
+/// ground with other paths found that the paths do not change, when there was one: every pool that may be made
+/// (`Scatter::candidates`), of which the pools are made here, and the drifts (`Scatter::drifts`), which keep off
+/// the water and the wrong ground and not off a path, and are taken as they are. Laying the drifts asks the
+/// height of the ground at a dozen places of every lobe, and was 45 of the 54 ms the layout of a drawn way took
+/// on a 70 by 70 map.
 pub(crate) fn build(
     world: &World,
-    candidates: Option<Vec<pools::Candidate>>,
+    of_the_ground: Option<(Vec<pools::Candidate>, Vec<Drift>)>,
     clock: &mut Clock,
 ) -> Scatter {
     let nearby = nearby::Nearby::new(world);
-    let candidates = candidates.unwrap_or_else(|| pools::candidates(world, &nearby));
+    let (candidates, drifts) = match of_the_ground {
+        Some((candidates, drifts)) => (candidates, Some(drifts)),
+        None => (pools::candidates(world, &nearby), None),
+    };
     let pools = pools::build(&candidates, &nearby);
     clock.step("pools");
     let water = water::Water::new(world, &pools);
@@ -80,12 +87,15 @@ pub(crate) fn build(
     clock.step("rows of trees");
     let reeds = reeds::build(world, &nearby);
     clock.step("reeds");
-    let mut drifts = heather::build(world, &nearby);
-    clock.step("heather");
-    drifts.extend(marram::build(world, &nearby));
-    clock.step("marram");
-    drifts.extend(dune_grass::build(world, &nearby));
-    clock.step("dune grass");
+    let drifts = drifts.unwrap_or_else(|| {
+        let mut drifts = heather::build(world, &nearby);
+        clock.step("heather");
+        drifts.extend(marram::build(world, &nearby));
+        clock.step("marram");
+        drifts.extend(dune_grass::build(world, &nearby));
+        clock.step("dune grass");
+        drifts
+    });
     Scatter {
         candidates,
         pools,

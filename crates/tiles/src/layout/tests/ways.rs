@@ -257,6 +257,50 @@ fn the_drawing_draws_a_footpath_across_its_width_and_a_track_as_two_ruts_edges_u
     );
 }
 
+/// The drifts of heather, marram and dune grass keep off the water and the wrong ground and not off a path,
+/// so a layout of the same ground with another way takes them from the one before and lays none: held here
+/// against the drifts of the layout made whole, on a start map that has all three, with a way through its
+/// heath.
+#[test]
+fn a_way_lays_no_drifts_again_and_the_drifts_are_those_of_the_layout_made_whole() {
+    use crate::drift::Plant;
+    let started = crate::fixtures::started_layouts()
+        .iter()
+        .find(|started| (started.columns, started.rows, started.seed) == (30, 26, 1))
+        .expect("a start map of the fixtures");
+    let map = &started.map;
+    for plant in [Plant::Heather, Plant::Marram, Plant::DuneGrass] {
+        assert!(
+            started
+                .layout
+                .drifts
+                .iter()
+                .any(|drift| drift.plant() == plant),
+            "the start map has no {plant:?}"
+        );
+    }
+    // a footpath from a tile of heath to the tile east of it, the first there is that the map takes
+    let with_way = (0..26)
+        .flat_map(|row| (0..29).map(move |column| (row, column)))
+        .filter(|(row, column)| map.kind(Place::new(*row, *column)) == Some(TileKind::Heath))
+        .find_map(|(row, column)| {
+            let way = drawn(
+                WayKind::Footpath,
+                &[centre(row, column), centre(row, column + 1)],
+            );
+            map.with_way(way).ok()
+        })
+        .expect("a way through the heath");
+    let mut kept = Some(Layout::new(map, 1).kept());
+    let (after, steps) = Layout::timed_after(&with_way, 1, kept.as_mut());
+    let steps = steps.to_string();
+    assert!(
+        steps.contains("trees") && !steps.contains("heather") && !steps.contains("marram"),
+        "{steps}"
+    );
+    assert!(after.drifts == Layout::new(&with_way, 1).drifts);
+}
+
 /// A track that reaches a field of crop gives the whole field its tramlines, and a way through it cuts
 /// it in two with a headland each: the grounds of a piece of that field change though the way is drawn
 /// nowhere near it. (Taken from the pieces before because the drawing gave the piece the same, such a

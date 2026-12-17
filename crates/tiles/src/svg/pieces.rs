@@ -37,7 +37,7 @@ use super::format::{number, path_data};
 use super::layers::defs;
 use super::outline::clip_definition;
 use super::palette::{rgb, TRUNK};
-use super::shading::{definition_over, Layers};
+use super::shading::{self, definition_over};
 use super::sheet::{DataStyle, Group, Paint, Part, PathShape, Shape, Sheet, Wrap};
 use super::tree;
 use super::view::View;
@@ -68,9 +68,9 @@ pub struct Pieces {
 /// same ground, and what the water was read from, to say whether it is the same on another.
 #[derive(Debug)]
 pub(super) struct Carried {
-    /// The shading, and a print of the pools it was made with (`pools_print`): it is taken again
-    /// when the pools are the same.
-    pub(super) shading: (u64, Layers),
+    /// The shading, and a print of the pools it was made with (`pools_print`): on the same ground
+    /// it is taken whole when the pools are the same, and else by runs of rows (`shading::Kept`).
+    pub(super) shading: (u64, shading::Kept),
     /// What of the notes is of the ground alone.
     pub(super) notes: OfGround,
     /// What the water's samples were read from that is of the whole map.
@@ -108,9 +108,22 @@ struct Entry {
 impl Pieces {
     /// The shading these pieces were cut with, if they were cut of the ground numbered `ground`
     /// with pools whose print is `pools`.
-    pub(super) fn shading(&self, ground: u64, pools: u64) -> Option<&Layers> {
+    pub(super) fn shading(&self, ground: u64, pools: u64) -> Option<&shading::Kept> {
         (self.ground == ground && self.carried.shading.0 == pools)
             .then_some(&self.carried.shading.1)
+    }
+
+    /// How many runs of rows of the shading took their strips from the pieces before, and how
+    /// many runs there are.
+    #[cfg(test)]
+    pub(crate) fn shading_runs_taken(&self) -> (usize, usize) {
+        let shading = &self.carried.shading.1;
+        (shading.runs_taken, shading.runs())
+    }
+
+    /// The shading these pieces were cut with, and the number of the ground they were cut of.
+    pub(super) fn shading_of_its_ground(&self) -> (&shading::Kept, u64) {
+        (&self.carried.shading.1, self.ground)
     }
 
     /// What of the notes these pieces were cut with is of the ground alone, if they were cut of
@@ -260,6 +273,7 @@ impl Pieces {
         self.carried
             .shading
             .1
+            .layers
             .iter()
             .flatten()
             .flat_map(|group| &group.shapes)
@@ -541,8 +555,7 @@ pub(super) fn pools_print(pools: &[Pool]) -> u64 {
     pools
         .iter()
         .fold(mix(OFFSET, pools.len() as u64), |hash, pool| {
-            let hash = mix(mix(hash, pool.source as u64), pool.radius.to_bits());
-            mix_points(mix_points(hash, &[pool.centre]), &pool.outline)
+            mix(hash, pool.print())
         })
 }
 
@@ -1600,7 +1613,7 @@ mod tests {
             (
                 None,
                 Carried {
-                    shading: (0, [None, None, None]),
+                    shading: (0, shading::Kept::of(&Drawing::new(layout, View::Top), None)),
                     notes: Annotations::new(&Drawing::new(layout, View::Top)).of_ground(),
                     sources: Sources::of(layout),
                 },

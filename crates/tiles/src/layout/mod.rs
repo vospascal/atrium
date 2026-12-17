@@ -176,6 +176,8 @@ struct Ground {
     lowered_tiles: usize,
     warp: warp::Warp,
     candidates: Vec<scatter::Candidate>,
+    /// The drifts of heather, marram and dune grass: they keep off the water and not off a path.
+    drifts: Vec<crate::drift::Drift>,
     /// The heights sampled every metre, when they were taken: the same for the same ground.
     relief: OnceLock<Relief>,
     /// The sea's current, when it was solved: the same for the same ground.
@@ -245,19 +247,16 @@ impl Layout {
             lowered_tiles,
             warp,
             candidates,
+            drifts,
             relief,
             currents,
             id,
         } = ground;
         // the heights are the ground's: taken over whole, nothing sampled for this layout
-        #[cfg(test)]
-        let relief = {
-            let mut relief = relief;
-            if let Some(taken) = relief.get_mut() {
-                taken.cells_sampled.0 = 0;
-            }
-            relief
-        };
+        let mut relief = relief;
+        if let Some(taken) = relief.get_mut() {
+            taken.taken_over(id);
+        }
         let paths: Vec<Path> = generated
             .into_iter()
             .chain(
@@ -279,7 +278,7 @@ impl Layout {
                 seed,
                 bounds,
             },
-            Some(candidates),
+            Some((candidates, drifts)),
             &mut clock,
         );
         let layout = Layout {
@@ -564,7 +563,8 @@ impl Layout {
     /// it to `timed_after` and then to `pieces_timed_after` of that layout, which then make again
     /// only what the edit reaches: the heights sampled every metre where the surface changed (none
     /// are kept of a layout whose pieces were never cut), and of a map that differs only in its
-    /// ways, nothing but the paths and the scatter, the heights taken over whole.
+    /// ways, nothing but the paths and the scatter that keeps off them (the pools, the trees and
+    /// the reeds; not the drifts), the heights taken over whole.
     pub fn kept(self) -> Kept {
         let Layout {
             hexes,
@@ -583,6 +583,7 @@ impl Layout {
             currents,
             warp,
             pool_candidates,
+            drifts,
             ground,
             seed,
             ground_id,
@@ -590,7 +591,7 @@ impl Layout {
         } = self;
         let earlier = relief
             .get()
-            .map(|relief| relief.kept(surface.prints().clone()));
+            .map(|relief| relief.kept(surface.prints().clone(), ground_id));
         let generated = ground
             .has_generated_path()
             .then(|| paths.into_iter().next())
@@ -615,6 +616,7 @@ impl Layout {
                 lowered_tiles,
                 warp,
                 candidates: pool_candidates,
+                drifts,
                 relief,
                 currents,
                 id: ground_id,

@@ -99,8 +99,8 @@ the beach 0.84 to 0.66 s, the first path after a tile 0.42 to 0.22 s. What came 
   hands them on) and the beach, the channels and the mouth's borders by a print of the whole; no window of them.
 - Copying taken text is 1 ms; no `Arc`. The fingerprints went onto every core instead.
 - The crop's tramlines were a bug, as suspected: fixed, with a test that fails on the old rule.
-- The shading (55 ms of every tile) is not taken by D, though the table below said so: it is made whole or not
-  at all, and taking its rows needs the relief's prints as a key and the strips held twice. At most 40 ms.
+- The shading (55 ms of every tile) is not taken by D, though the table below said so. Done after D (below),
+  by runs of rows and with nothing held twice: 34 ms.
 
 As planned:
 
@@ -145,6 +145,20 @@ After D a usual tile is the layout (0.20 s: the lakes 52 ms, the marram 31, the 
 10) and the pieces (0.20 to 0.25 s: the shading 55, the relief 36, the pieces 30 to 55, the notes 27, the
 currents' questions 24). What is left is whole-map by nature (the chains' settling, the tracing of height lines,
 the prints), a step of its own to take in rows (the shading), or needs E.
+
+### After D: the exact leftovers (DONE 2026-12-17)
+
+The same pieces to the bit; the tiles README, "The drifts are the ground's, and the shading is taken by runs of
+rows", has the decisions.
+
+- A drawn way lays no heather, marram or dune grass again (they do not read the paths): the layout of a way 54
+  to 65 ms to 12 to 13 ms, a path on screen 0.14 to 0.17 s to 0.10 s, the first path after a tile 0.22 to 0.135 s.
+- The shading is taken by runs of 8 rows where the relief's prints say the surface is what it was: after a usual
+  tile 55 to 34 ms (a third of the rows lie within the prints' reach of a tile and are shaded again), after a
+  path that takes pools away 59 to 18 ms. A usual tile stays 0.44 to 0.46 s.
+
+Left without E, each some tens of ms of a tile's 0.44 s: the lakes and the bed (54), the relief (42), the drifts
+after a tile (40; cell by cell of their grid, not built), the shading (34), the notes (31).
 
 ## From the search online
 

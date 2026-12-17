@@ -698,8 +698,11 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   samples when all they are read from is the same, 266 to 268 of 270 after a usual tile; a usual tile on screen
   0.67 to 0.44 to 0.49 s, by the beach 0.84 to 0.66 s, the first path after a tile 0.42 to 0.22 s; the 178-edit
   test now holds every piece against a whole cut; a bug found and fixed on the way, a way by a field of crop left
-  far pieces their old tramlines), E what changes the output and needs Pascal's OK. Left of a usual tile's 0.45 s
-  without E: the shading made whole after every tile (55 ms), the lakes and the bed (52), the relief (36).
+  far pieces their old tramlines), after D the exact leftovers (DONE 2026-12-17: a drawn way lays no drifts
+  again, its layout 54 to 13 ms and a path on screen 0.15 to 0.10 s, the first path after a tile 0.22 to 0.135 s;
+  the shading taken by runs of rows, 55 to 34 ms after a tile, which stays 0.44 to 0.46 s), E what changes the
+  output and needs Pascal's OK. Left of a usual tile's 0.44 s without E: the lakes and the bed (54 ms), the
+  relief (42), the drifts after a tile (40), the shading (34), the notes (31).
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

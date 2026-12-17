@@ -2478,7 +2478,8 @@ pieces carry what the next pieces take again:
   more early in the labels made every later piece look changed (24 of 56 pieces were written again for a way that
   reached one).
 - *The shading*, kept with a print of the pools (`pools_print`): taken again on the same ground
-  (`Layout::ground_id`) when the pools are the same.
+  (`Layout::ground_id`) when the pools are the same, and else by runs of rows (since 2026-12-17: "The drifts
+  are the ground's, and the shading is taken by runs of rows", below).
 - *The notes of the heights alone* (`OfGround`: the half-way lines, the ticks, the spot heights); the labels keep
   clear of the paths and trees and are placed again.
 
@@ -2711,13 +2712,63 @@ Measured on a 70x70 start map, 14 cores, in the window (`--timings`), from the e
 | the next path | 0.15 s | 0.14 to 0.17 s |
 | first load | 1.5 s | 1.43 s |
 
-Left, of a usual painted tile (0.45 s): in the layout the lakes and the bed (52 ms), the marram (31), the chains
-(21) and fifteen steps of about 10; in the pieces the shading (55), the relief (36), the pieces (30 to 55), the
-notes (27), the currents' questions (24) and the sheet (10). The shading is made whole or not at all: to take
-its rows it needs a key for a band of rows (the heights, the ground at every cell's middle, the ponds and pools
-there), which is the relief's prints and not the ground's number, and the strips kept by row beside the groups
-they are sorted into, which holds them twice. Not done; it is at most 40 ms. The first path after a painted tile
-is slower than the next one when the path takes pools away: then the shading is made again (59 ms).
+Left then, of a usual painted tile (0.45 s): in the layout the lakes and the bed (52 ms), the marram (31), the
+chains (21) and fifteen steps of about 10; in the pieces the shading (55), the relief (36), the pieces (30 to
+55), the notes (27), the currents' questions (24) and the sheet (10).
+
+### The drifts are the ground's, and the shading is taken by runs of rows (2026-12-17)
+
+Two things an edit still made whole, though the edit could not have changed most or any of them. The same pieces
+to the bit (`made` unchanged).
+
+- **A way lays no drifts.** The heather, the marram and the dune grass keep off the water and the wrong ground
+  and not off a path (`drifts::lay` asks the regions, the surface and the water lines), so a layout of the same
+  ground with other ways takes them from the one before, as it takes the pools' candidates (`Ground::drifts`,
+  `scatter::build`). They were 45 of the 54 to 65 ms the layout of a drawn way took: measured per step, the cost
+  is not the roll or the first look at a place but `fits`, the height of the ground at a dozen places of every
+  lobe tried (marram 277 thread ms of 350, dune grass 80 of 110, heather 21 of 24). A painted tile still lays
+  them all (40 ms): the ground is another.
+- **The shading is taken by runs of rows.** `shading::Kept` is the three layers and, for each run of 8 rows of
+  cells, how many strips it gave each overlay of each layer and a print of the pools over it. A path's parts are
+  the strips of its overlay run after run, so a run's strips are found in the earlier layers by counting and
+  nothing is held twice. A run is taken when the pools over it print the same and the relief says the surface
+  under its rows (and the two rows each side that the slope and the rim's means read) is what it was
+  (`Relief::as_before`, the same `again` of the prints the heights are sampled by, with the number of the ground
+  it compares with). A taken run's strips come overlay after overlay and not in the order its rows gave them:
+  the same to the paths, each of which takes its own overlay's strips in the order they come.
+
+Things that look wrong and are right:
+
+- *A run is whole rows of the map, though a tile changes a few columns of them.* A strip is a run of cells with
+  one overlay along its row and ends where the overlay changes, so what lies left and right of an edit in the
+  same row can not be taken without knowing each strip's place, which the layers do not say.
+- *A tile makes a third of the runs again, not the tenth its own rows are.* The prints hold a point changed
+  within `REACH` (192 m, the bed of the sea) of anything that differs, rounded out to cells of 64 m: about 600 of
+  a 70x70 map's 1,800 rows. That is the heights' rule, and the shading reads nothing the heights do not.
+- *The shading taken whole on the same ground is still there* (`Kept::taken_whole`): it copies three `Arc`s and
+  the runs' counts, and a path that takes no pool away makes nothing.
+
+Measured on a 70x70 start map, 14 cores, in the window (`--timings`), from the edit to the screen:
+
+| | before | after |
+|---|---|---|
+| the layout of a drawn way | 54 to 65 ms | 12 to 13 ms |
+| the shading after a usual painted tile (151 of 225 runs taken) | 55 ms | 34 ms |
+| the shading after a path that takes pools away | 59 ms | 18 ms |
+| the first path after a painted tile | 0.21 to 0.23 s | 0.135 s |
+| the next path | 0.14 to 0.17 s | 0.10 s |
+| a usual painted tile | 0.44 to 0.49 s | 0.44 to 0.46 s |
+| a tile by the beach | 0.66 s | 0.68 s |
+
+Over the 178 edits of the kept test, on its small maps (where `REACH` is most of a map), 3,132 of 15,010 runs
+are taken and none of the pieces cut with them differs from the pieces cut whole.
+
+Left, of a usual painted tile (0.44 s): in the layout (0.20 s) the lakes and the bed (54 ms), the marram (29),
+the chains (19), the pools (12), the path, the flow, the surface and the regions (10 to 11 each) and the dune
+grass (9); in the pieces (0.19 s) the relief (42), the shading (34: 18 the runs shaded again, 14 the strips put
+into their layers and paths), the notes (31), the pieces (30), the currents' questions (26) and the sheet (13).
+The drifts after a tile could be taken cell by cell of their grid where the surface's prints are the same; that
+needs each cell's drifts kept apart and a proof that the distance to the sea reads nothing past `REACH`. Not done.
 
 ### After an edit the heights are sampled only where the surface differs (2026-12-10)
 

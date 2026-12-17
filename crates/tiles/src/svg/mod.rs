@@ -159,14 +159,15 @@ impl Layout {
         let of_ground = notes.of_ground();
         clock.step("notes");
         // The shading is of the heights, the ponds and the pools: the earlier pieces' when they were
-        // cut of the same ground (`Layout::timed_after`) with the same pools.
+        // cut of the same ground (`Layout::timed_after`) with the same pools, and else theirs in
+        // every run of rows the edit left as it was (`shading::Kept::of`).
         let pools = pieces::pools_print(&self.pools);
         let shading = match earlier.and_then(|earlier| earlier.shading(self.ground_id(), pools)) {
-            Some(layers) => layers.clone(),
-            None => Shading::new(&drawing).layers(&drawing),
+            Some(kept) => kept.taken_whole(),
+            None => shading::Kept::of(&drawing, earlier.map(Pieces::shading_of_its_ground)),
         };
         clock.step("shading");
-        let assembled = assemble(&drawing, &notes, &shading, Trees::LeftOut);
+        let assembled = assemble(&drawing, &notes, &shading.layers, Trees::LeftOut);
         // The sheet has its own parts of the notes, and the pieces are cut without them.
         drop(notes);
         clock.step("sheet");
