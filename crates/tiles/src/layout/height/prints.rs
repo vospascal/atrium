@@ -456,7 +456,7 @@ fn bits_of(start: Point, end: Point) -> u64 {
 
 /// What `value` is, as one number: of what it prints as, which names every part of it and tells
 /// two numbers apart when their bits differ.
-fn text(value: &impl Debug) -> u64 {
+pub(super) fn text(value: &impl Debug) -> u64 {
     format!("{value:?}")
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325, |print, byte| {

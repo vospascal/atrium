@@ -1646,7 +1646,7 @@ the drawing, it was this). `draw_chunks` now takes what else to make of a piece 
 | an edit that changes 32 chunks | 360 ms | 57 ms |
 | an edit that changes 4 chunks | 50 ms | 18 ms |
 | first load in the window, layout + pieces + chunks + upload | 4.5 s | 2.45 s |
-| a painted tile in the window, from the edit to the screen | | 1.62 to 1.69 s, all but 25 ms of it the generator (1.12 s since the generator keeps its solves, 0.67 s since its steps stopped doing things many times over: tiles README) |
+| a painted tile in the window, from the edit to the screen | | 1.62 to 1.69 s, all but 25 ms of it the generator (1.12 s since the generator keeps its solves, 0.67 s since its steps stopped doing things many times over, 0.44 to 0.49 s since a piece is taken after any edit: tiles README) |
 
 The land is now the most a chunk costs: 11 ms of thread time a chunk (3.0 s for 270), the drawing 6 ms.
 

@@ -159,6 +159,21 @@ impl Carved {
         (stand < TIDE_RANGE_METRES - 1e-3).then_some(stand)
     }
 
+    /// A print of all `depth_at` and `stand_at` read: the grid and its two values a corner.
+    pub(super) fn print(&self) -> u64 {
+        let mix = |print: u64, bits: u64| (print ^ bits).wrapping_mul(0x0000_0100_0000_01b3);
+        let grid = [
+            self.origin.x.to_bits(),
+            self.origin.y.to_bits(),
+            self.columns as u64,
+            self.rows as u64,
+        ];
+        grid.into_iter()
+            .chain(self.depths.iter().map(|depth| u64::from(depth.to_bits())))
+            .chain(self.stands.iter().map(|stand| u64::from(stand.to_bits())))
+            .fold(0xcbf2_9ce4_8422_2325, mix)
+    }
+
     /// `values` read between the four corners of the cell at `column` and `row`, `across` and `up`
     /// of the way along it.
     fn read(&self, values: &[f32], column: usize, row: usize, across: f64, up: f64) -> f64 {

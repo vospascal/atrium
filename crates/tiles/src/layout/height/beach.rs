@@ -360,6 +360,27 @@ impl Beach {
         SILL + (TIDE_RANGE_METRES - SILL) * ((share - crest) / (1.0 - crest)).min(1.0)
     }
 
+    /// A print of all `stand_at` reads: the shores with, for each segment, whether its chain is a
+    /// shore of sand, the mouths, the muis, the plain stretches and how far out low water is. Not
+    /// `sandy` as it is: it is as long as the map has chains, so it differs after any edit that
+    /// makes a border anywhere, and only the shores' own chains are asked of it.
+    pub(super) fn print(&self) -> u64 {
+        let sandy: Vec<bool> = self
+            .shores
+            .segments()
+            .iter()
+            .map(|segment| self.sandy[segment.owner])
+            .collect();
+        super::prints::text(&(
+            &self.shores,
+            sandy,
+            &self.mouths,
+            &self.muis,
+            &self.plains,
+            self.low_water_out,
+        ))
+    }
+
     /// How far below high water the water at `point` falls at most when the tide is out, where the
     /// beach keeps it: in the trough up to the mui's sill, and in a mui as its water runs out. `None`
     /// where it falls with the tide.

@@ -57,9 +57,9 @@ pub(crate) use chains::Chain;
 pub(crate) use fields::TOLD as TRAMLINE_TOLD;
 use height::Rises;
 pub use height::UPSTREAM_AGES;
-pub(crate) use height::{Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP};
+pub(crate) use height::{Circulation, Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP};
 pub(crate) use index::{spot, PathIndex, Segment, SegmentIndex, SLACK};
-pub(crate) use lakes::Lakes;
+pub(crate) use lakes::{Field as LakeField, Lakes};
 use lakes::{Memo, Solves};
 pub(crate) use lines::{Flow, Line, Origin};
 pub(crate) use path::{CrossingKind, Path};
@@ -529,6 +529,13 @@ impl Layout {
                 )
             })
             .as_deref()
+    }
+
+    /// The sea's current, as `currents` gives it, to hold on to: a later layout's current is this one
+    /// when it is the same `Arc` (`Circulation::solve`).
+    pub(crate) fn currents_shared(&self) -> Option<Arc<height::Circulation>> {
+        self.currents();
+        self.currents.get().cloned().flatten()
     }
 
     /// Whether the sea's current was taken from `kept` and not solved: for the tests of what is kept.

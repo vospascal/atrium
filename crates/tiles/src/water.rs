@@ -14,10 +14,13 @@
 //! the one the 3D model gives the vertices of its water (`flow`). Both are known
 //! only where a sample is: a ditch narrower than a metre may fall between two.
 
+use std::fmt::{self, Debug, Write};
+use std::sync::Arc;
+
 use crate::flow;
 use crate::heights::{grid_of, Heights};
 use crate::kinds::{rules, Role, TileKind, TIDE_RANGE_METRES};
-use crate::layout::{Layout, Line, Origin, Pool};
+use crate::layout::{Circulation, LakeField, Layout, Line, Origin, Pool};
 use crate::piece::Piece;
 use crate::point::Point;
 
@@ -68,6 +71,140 @@ pub struct Water {
     /// seconds ago, in metres at high water; infinite where it did not come over the beach then (not NaN,
     /// which would make a water unequal to itself).
     upstream: Vec<[f32; 2]>,
+    /// A print of what the samples were read from at the piece itself (`Read`).
+    read: u64,
+}
+
+/// What the samples of a piece's water are read from that is of the whole map and not of the
+/// piece: with a piece's own `Read` and its grounds, everything `Water::over` asks the layout.
+#[derive(Debug, Clone)]
+pub(crate) struct Sources {
+    /// The sea's current: the flow of a sample of sea, and where its water came from.
+    currents: Option<Arc<Circulation>>,
+    /// The lakes' fields: the flow of a sample of a lake.
+    lakes: Vec<Arc<LakeField>>,
+    /// Prints of what the tide at a sample of sea and at a sample of a lake is read from
+    /// (`Surface::tide_prints`).
+    tides: (u64, u64),
+}
+
+impl Sources {
+    /// Those of `layout`.
+    pub(crate) fn of(layout: &Layout) -> Sources {
+        Sources {
+            currents: layout.currents_shared(),
+            lakes: layout.lakes.fields().to_vec(),
+            tides: layout.surface.tide_prints(),
+        }
+    }
+
+    /// The lakes' fields that reach into the square of `piece`, in order: the others give its
+    /// samples no flow.
+    fn lakes_over(&self, piece: Piece) -> impl Iterator<Item = &Arc<LakeField>> {
+        let (east, north) = piece.corner();
+        let low = Point::new(east, north - Piece::SIDE);
+        let high = Point::new(east + Piece::SIDE, north);
+        self.lakes
+            .iter()
+            .filter(move |field| field.reaches(low, high))
+    }
+}
+
+/// A number made of the bytes `Debug` writes, with no text kept.
+struct Print(u64);
+
+impl Print {
+    const START: u64 = 0xcbf2_9ce4_8422_2325;
+
+    fn mix(&mut self, bits: u64) {
+        self.0 = (self.0 ^ bits).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+
+    /// Everything `value` prints as, which names every part of it and tells two numbers apart
+    /// when their bits differ.
+    fn take(&mut self, value: &impl Debug) {
+        write!(self, "{value:?}").expect("a print takes any text");
+    }
+}
+
+impl Write for Print {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        for byte in text.bytes() {
+            self.mix(u64::from(byte));
+        }
+        Ok(())
+    }
+}
+
+/// What the water of a piece is read from at the piece itself: which of its samples are outside
+/// the map, which are wet (the sample, where it is and how deep its bed), and the ponds and water
+/// lines that can reach those; and a print of all of it.
+struct Read<'a> {
+    outside: Vec<bool>,
+    wet: Vec<(usize, Point, f64)>,
+    near: Near<'a>,
+    print: u64,
+    /// Whether every wet sample is where the piece's grid of grounds has its sample, to the bit
+    /// (`Grounds::over`): then the ground under each is the one noted there. The pieces along the
+    /// line north 0 with water on it are not: their corner is -0.0 and the sample's place 0.0, and
+    /// that the ground is the same at both is not for this to say, so their water is read again.
+    on_the_grounds: bool,
+}
+
+impl<'a> Read<'a> {
+    fn of(piece: Piece, layout: &'a Layout) -> Read<'a> {
+        let samples = &layout.relief().samples;
+        let grid = grid_of(piece, samples);
+        let (east, north) = piece.corner();
+        let count = Heights::ACROSS * Heights::ACROSS;
+        let mut outside = vec![false; count];
+        // Water is where the bed is under the surface, at 0. The samples outside the map are
+        // not water; asking is_inside first keeps the means given to those just past the rim out.
+        let mut wet: Vec<(usize, Point, f64)> = Vec::new();
+        let mut print = Print(Print::START);
+        let mut on_the_grounds = true;
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                let index = row * Heights::ACROSS + column;
+                let inside =
+                    grid(column, row).filter(|(across, up)| samples.is_inside(*across, *up));
+                let Some((across, up)) = inside else {
+                    outside[index] = true;
+                    // a bed's bits have the sign set, so neither this nor a dry sample's 0 is one
+                    print.mix(1);
+                    continue;
+                };
+                let bed = samples.grown(across, up);
+                if bed < 0.0 {
+                    let point = samples.point(across, up);
+                    on_the_grounds &= point.x.to_bits()
+                        == (east + column as f64 * Heights::STEP).to_bits()
+                        && point.y.to_bits() == (north - row as f64 * Heights::STEP).to_bits();
+                    print.mix(bed.to_bits());
+                    wet.push((index, point, -bed));
+                } else {
+                    print.mix(0);
+                }
+            }
+        }
+        let near = if wet.is_empty() {
+            Near {
+                ponds: Vec::new(),
+                lines: Vec::new(),
+            }
+        } else {
+            Near::of(layout, wet.iter().map(|(_, point, _)| *point))
+        };
+        print.take(&near.ponds);
+        print.take(&near.lines);
+        Read {
+            outside,
+            wet,
+            near,
+            print: print.0,
+            on_the_grounds,
+        }
+    }
 }
 
 impl Water {
@@ -169,45 +306,31 @@ impl Water {
     /// The water over `piece`, with `svg` as its drawing and `over_svg` as what is drawn over it,
     /// read from `layout`.
     pub(crate) fn over(piece: Piece, svg: String, over_svg: String, layout: &Layout) -> Water {
-        let samples = &layout.relief().samples;
-        let grid = grid_of(piece, samples);
+        Water::read(svg, over_svg, layout, Read::of(piece, layout))
+    }
+
+    /// The water with those drawings whose samples are read from `layout` as `read` says.
+    fn read(svg: String, over_svg: String, layout: &Layout, read: Read) -> Water {
+        let Read {
+            outside,
+            wet,
+            near,
+            print,
+            ..
+        } = read;
         let count = Heights::ACROSS * Heights::ACROSS;
         let mut water = Water {
             svg,
             over_svg,
             depths: vec![0.0; count],
             kinds: vec![None; count],
-            outside: vec![false; count],
+            outside,
             flows: vec![[0.0; 2]; count],
             tides: vec![0.0; count],
             falls: vec![TIDE_RANGE_METRES as f32; count],
             upstream: vec![[f32::INFINITY; 2]; count],
+            read: print,
         };
-        // Water is where the bed is under the surface, at 0. The samples outside the map are
-        // not water; asking is_inside first keeps the means given to those just past the rim out.
-        let mut wet: Vec<(usize, Point, f64)> = Vec::new();
-        for row in 0..Heights::ACROSS {
-            for column in 0..Heights::ACROSS {
-                let inside =
-                    grid(column, row).filter(|(across, up)| samples.is_inside(*across, *up));
-                let Some((across, up)) = inside else {
-                    water.outside[row * Heights::ACROSS + column] = true;
-                    continue;
-                };
-                let bed = samples.grown(across, up);
-                if bed < 0.0 {
-                    wet.push((
-                        row * Heights::ACROSS + column,
-                        samples.point(across, up),
-                        -bed,
-                    ));
-                }
-            }
-        }
-        if wet.is_empty() {
-            return water;
-        }
-        let near = Near::of(layout, wet.iter().map(|(_, point, _)| *point));
         for (index, point, depth) in wet {
             let Some((kind, flow)) = near.kind_at(layout, point) else {
                 continue;
@@ -232,6 +355,58 @@ impl Water {
             }
         }
         water
+    }
+
+    /// This water, of `piece`, as it is on `layout`, a layout of another ground on which it is drawn
+    /// as it was (the same text): its samples are taken as they are when all they are read from is
+    /// the same, and read again when not. `same_grounds` says whether the piece's grounds are what
+    /// they were, `before` is what the samples were read from of the whole map and `now` what they
+    /// would be. With the water comes whether its samples were taken.
+    ///
+    /// A sample is read from its bed and from the ponds and lines near it (`Read`, whose print is
+    /// kept), from the ground under it (the piece's grounds, sample for sample), and then by its
+    /// kind: a sample of sea from the current, the beach and the carved channels, a sample of a
+    /// lake from the lakes' fields over the piece and the mouth's borders. With the first three the
+    /// same every sample has the kind it had, so the kinds this water holds say which of the rest
+    /// it asks. Reading is 4 ms a piece of sea, most of it how far the tide falls (the nearest of
+    /// the beach's shores, for every sample), and after an edit inland nothing of it has changed.
+    pub(crate) fn read_again(
+        &self,
+        piece: Piece,
+        layout: &Layout,
+        same_grounds: bool,
+        (before, now): (&Sources, &Sources),
+    ) -> (Water, bool) {
+        let read = Read::of(piece, layout);
+        let has = |kind: WaterKind| self.kinds.contains(&Some(kind));
+        let same_current = match (&before.currents, &now.currents) {
+            (Some(before), Some(now)) => Arc::ptr_eq(before, now),
+            (None, None) => true,
+            _ => false,
+        };
+        let same_sea = || before.tides.0 == now.tides.0 && same_current;
+        let same_lakes = || {
+            let (before_over, now_over): (Vec<_>, Vec<_>) = (
+                before.lakes_over(piece).collect(),
+                now.lakes_over(piece).collect(),
+            );
+            before.tides.1 == now.tides.1
+                && before_over.len() == now_over.len()
+                && before_over
+                    .iter()
+                    .zip(&now_over)
+                    .all(|(before, now)| Arc::ptr_eq(before, now))
+        };
+        if same_grounds
+            && read.on_the_grounds
+            && read.print == self.read
+            && (!has(WaterKind::Sea) || same_sea())
+            && (!has(WaterKind::Lake) || same_lakes())
+        {
+            return (self.clone(), true);
+        }
+        let again = Water::read(self.svg.clone(), self.over_svg.clone(), layout, read);
+        (again, false)
     }
 
     /// `hash` with this water mixed in, its drawing and its samples, for a

@@ -17,6 +17,9 @@ use crate::kinds::TileKind;
 use crate::layout::{Layout, Relief};
 use crate::lift::Lift;
 use crate::parallel::in_parallel;
+use crate::place::Place;
+use crate::svg::Pieces;
+use crate::TileMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Over every run of `each_is_the_whole`: the lake solves taken from the layout before, the sea's
@@ -24,8 +27,56 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static LAKE_SOLVES_TAKEN: AtomicUsize = AtomicUsize::new(0);
 static CURRENTS_TAKEN: AtomicUsize = AtomicUsize::new(0);
 static CURRENTS_SOLVED_AGAIN: AtomicUsize = AtomicUsize::new(0);
-use crate::place::Place;
-use crate::TileMap;
+/// And of the pieces cut after each edit with the pieces cut before it: how many there were and
+/// how many took their text, how many had water and how many took its samples.
+static PIECES: AtomicUsize = AtomicUsize::new(0);
+static PIECES_TAKEN: AtomicUsize = AtomicUsize::new(0);
+static WATERS: AtomicUsize = AtomicUsize::new(0);
+static WATERS_TAKEN: AtomicUsize = AtomicUsize::new(0);
+
+/// What of `cut` is not what it is in `whole`, the pieces of the same map cut with nothing before
+/// them: the first piece that differs in anything it holds, and in what. `None` when they are the
+/// same pieces, to the bit.
+pub(super) fn difference(cut: &Pieces, whole: &Pieces) -> Option<String> {
+    let (prints, prints_whole): (Vec<_>, Vec<_>) =
+        (cut.fingerprints().collect(), whole.fingerprints().collect());
+    if prints.len() != prints_whole.len() {
+        return Some(format!(
+            "{} pieces and not {}",
+            prints.len(),
+            prints_whole.len()
+        ));
+    }
+    prints
+        .iter()
+        .zip(&prints_whole)
+        .find_map(|((piece, print), (piece_whole, print_whole))| {
+            let at = *piece;
+            // heights as text: a height outside the map is NaN, which is not equal to itself
+            let differs = if piece != piece_whole {
+                "which piece it is"
+            } else if cut.svg(at) != whole.svg(at) {
+                "its drawing"
+            } else if format!("{:?}", cut.heights(at)) != format!("{:?}", whole.heights(at)) {
+                "its heights"
+            } else if cut.grounds(at) != whole.grounds(at) {
+                "its grounds"
+            } else if cut.water(at) != whole.water(at) {
+                "its water"
+            } else if cut.trees(at) != whole.trees(at) || cut.reeds(at) != whole.reeds(at) {
+                "its trees or reeds"
+            } else if print != print_whole {
+                "its fingerprint"
+            } else {
+                return None;
+            };
+            Some(format!(
+                "the piece at column {}, row {} differs in {differs}",
+                at.column(),
+                at.row()
+            ))
+        })
+}
 
 /// Everything a relief holds, as text that is the same only when the relief is, to the bit.
 fn all_of(relief: &Relief) -> (Vec<u64>, String) {
@@ -51,11 +102,14 @@ fn all_of(relief: &Relief) -> (Vec<u64>, String) {
 }
 
 /// Lays out each map of `maps` in turn with what was kept of the one before it (the first
-/// with nothing), and holds its relief against the one of a layout that kept nothing. Gives,
-/// for each map after the first, how many cells were sampled and how many there are.
+/// with nothing), and holds its relief against the one of a layout that kept nothing; then cuts
+/// its pieces with the pieces of the one before, and holds every piece against the pieces cut of
+/// the whole layout. Gives, for each map after the first, how many cells were sampled and how
+/// many there are.
 fn each_is_the_whole(seed: u64, name: &str, maps: &[TileMap]) -> Vec<(usize, usize)> {
     let mut sampled = Vec::new();
     let mut kept: Option<crate::layout::Kept> = None;
+    let mut earlier: Option<Pieces> = None;
     for (step, map) in maps.iter().enumerate() {
         let (after, _) = Layout::timed_after(map, seed, kept.as_mut());
         let whole = Layout::new(map, seed);
@@ -88,6 +142,26 @@ fn each_is_the_whole(seed: u64, name: &str, maps: &[TileMap]) -> Vec<(usize, usi
         if step > 0 {
             sampled.push(taken.cells_sampled);
         }
+        // the pieces: a piece takes its text from the piece before when the drawing gives it the
+        // same, and the samples of its water when all they are read from is the same
+        let (pieces, _) = after.pieces_timed_after(kept.as_ref(), earlier.as_ref());
+        if let Some(differing) = difference(&pieces, &whole.pieces()) {
+            panic!(
+                "{name}, seed {seed}, step {step}: cut after the pieces before, {differing} from the piece cut whole ({} taken, {} with their water's samples)",
+                pieces.taken, pieces.waters_taken
+            );
+        }
+        if earlier.is_some() {
+            let with_water = pieces
+                .fingerprints()
+                .filter(|(piece, _)| pieces.water(*piece).is_some())
+                .count();
+            PIECES.fetch_add(pieces.fingerprints().count(), Ordering::Relaxed);
+            PIECES_TAKEN.fetch_add(pieces.taken, Ordering::Relaxed);
+            WATERS.fetch_add(with_water, Ordering::Relaxed);
+            WATERS_TAKEN.fetch_add(pieces.waters_taken, Ordering::Relaxed);
+        }
+        earlier = Some(pieces);
         kept = Some(after.kept());
     }
     sampled
@@ -141,7 +215,8 @@ fn the_pieces_cut_after_an_earlier_layout_are_the_pieces_cut_whole() {
 }
 
 #[test]
-fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief_lakes_and_current() {
+fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief_lakes_current_and_pieces(
+) {
     // Each case is a run of maps, every one an edit of the one before it.
     let mut cases: Vec<(u64, String, Vec<TileMap>)> = Vec::new();
     for seed in [1, 2] {
@@ -232,5 +307,15 @@ fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief_lakes
     assert!(
         lakes > 0 && taken > 0 && again > 0,
         "{lakes}, {taken}, {again}"
+    );
+    // and of the pieces some took their text and some were written, and so with the water's samples
+    let [pieces, texts, waters, samples] =
+        [&PIECES, &PIECES_TAKEN, &WATERS, &WATERS_TAKEN].map(|count| count.load(Ordering::Relaxed));
+    eprintln!(
+        "{texts} of {pieces} pieces took their text from the pieces before; {samples} of {waters} with water took its samples"
+    );
+    assert!(
+        texts > 0 && texts < pieces && samples > 0 && samples < waters,
+        "{texts} of {pieces}, {samples} of {waters}"
     );
 }

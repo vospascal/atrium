@@ -77,6 +77,13 @@ impl Field {
         )
     }
 
+    /// Whether the box of the field shares any ground with the box from `low` to `high`: outside its
+    /// own box a field gives no velocity.
+    pub(crate) fn reaches(&self, low: Point, high: Point) -> bool {
+        let (mine_low, mine_high) = self.corners();
+        mine_low.x <= high.x && mine_high.x >= low.x && mine_low.y <= high.y && mine_high.y >= low.y
+    }
+
     /// The velocity at `point`, `(east, north)` in metres per second; 0 beyond the box.
     pub(crate) fn velocity(&self, point: Point) -> [f64; 2] {
         let (low, high) = self.corners();

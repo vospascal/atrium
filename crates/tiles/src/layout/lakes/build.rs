@@ -203,6 +203,12 @@ impl Lakes {
         Lakes { fields }
     }
 
+    /// The fields, one for each lake that moves, in the order `velocity` adds them: a later
+    /// layout's field is this one when it is the same `Arc` (`Memo`).
+    pub(crate) fn fields(&self) -> &[Arc<Field>] {
+        &self.fields
+    }
+
     /// The velocity of the water at `point`, `(east, north)` in metres per second;
     /// `[0, 0]` where no lake carries water.
     pub(crate) fn velocity(&self, point: Point) -> [f64; 2] {

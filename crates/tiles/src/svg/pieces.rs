@@ -15,7 +15,6 @@
 //! moves. A piece has no paper: the consumer clears to the colour.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use crate::drift::Drift;
 use crate::grounds::Grounds;
@@ -29,7 +28,7 @@ use crate::point::Point;
 use crate::standing::StandingTree;
 use crate::steps::Clock;
 use crate::stretch::Stretch;
-use crate::water::Water;
+use crate::water::{Sources, Water};
 
 use super::annotations::OfGround;
 use super::by_piece::ByPiece;
@@ -55,14 +54,18 @@ pub struct Pieces {
     entries: Vec<Entry>,
     /// The number of the ground of the layout they were cut of (`Layout::ground_id`).
     ground: u64,
-    /// What they were cut with that the pieces of the same ground take again.
+    /// What they were cut with that the next pieces take again.
     carried: Carried,
-    /// How many pieces were taken from the earlier pieces and not written.
+    /// How many pieces took their text from the earlier pieces and were not written.
     #[cfg(test)]
     pub(crate) taken: usize,
+    /// How many of those took the samples of their water too.
+    #[cfg(test)]
+    pub(crate) waters_taken: usize,
 }
 
-/// What pieces are cut with that the next pieces of the same ground take again.
+/// What pieces are cut with that the next pieces take again: the shading and the notes on the
+/// same ground, and what the water was read from, to say whether it is the same on another.
 #[derive(Debug)]
 pub(super) struct Carried {
     /// The shading, and a print of the pools it was made with (`pools_print`): it is taken again
@@ -70,6 +73,8 @@ pub(super) struct Carried {
     pub(super) shading: (u64, Layers),
     /// What of the notes is of the ground alone.
     pub(super) notes: OfGround,
+    /// What the water's samples were read from that is of the whole map.
+    pub(super) sources: Sources,
 }
 
 #[derive(Debug)]
@@ -94,11 +99,10 @@ struct Entry {
     water: Option<Water>,
     fingerprint: u64,
     /// A print of what the drawing and its water gave the piece (`given`): a piece given the same
-    /// on the same ground is written the same.
+    /// is written the same, on whatever ground.
     given: u64,
-    /// The fingerprint of the drawing, its heights and grounds, before the trees, reeds, paths
-    /// and water are mixed in.
-    drawn: u64,
+    /// The fingerprint of the drawing's text alone, which a piece taken with its text keeps.
+    text: u64,
 }
 
 impl Pieces {
@@ -289,9 +293,7 @@ pub(super) fn cut(
     (earlier, carried): (Option<&Pieces>, Carried),
     clock: &mut Clock,
 ) -> Pieces {
-    let shading = &carried.shading;
     let samples = &layout.relief().samples;
-    let earlier = earlier.filter(|earlier| earlier.ground == layout.ground_id());
     let mut standing: BTreeMap<Piece, Vec<StandingTree>> = BTreeMap::new();
     for tree in &layout.trees {
         let (crown, outline) = tree::colours(tree.class);
@@ -385,26 +387,48 @@ pub(super) fn cut(
     // first piece that needs them while the others wait
     layout.fields();
     clock.step("fields of the crop");
-    // The water is made here too: reading its samples is the costly part of a piece's water. A
-    // piece given what it was given on the same ground is taken from the earlier pieces.
-    // The shading is the same wherever its ground and pools are: its groups are printed as that.
-    let shaded = Shaded {
-        layers: &shading.1,
-        print: mix(mix(OFFSET, layout.ground_id()), shading.0),
-    };
+    // A piece's text is written from what the sheets give it and from nothing else (`given`), so a
+    // piece given what an earlier piece was given takes that piece's text, of its drawing and of its
+    // water, whatever was edited elsewhere: turning every number into text is most of what a piece
+    // costs (1.3 s of the 2.3 s of thread time the 270 pieces of a 70x70 map took). What is read of
+    // the layout and not of the sheets is another matter. The water's samples are the ground's (the
+    // bed, the lakes, the lines, the sea), so they are taken on the same ground, and on another when
+    // all they are read from is the same (`Water::read_again`); the grounds are of the scatter and the
+    // paths too (the pools, the tramlines of a field a path cuts), so they are taken only on the same
+    // ground with the same pools where no crop grows.
+    let same_ground = earlier.is_some_and(|earlier| earlier.ground == layout.ground_id());
+    let same_pools = earlier.is_some_and(|earlier| earlier.carried.shading.0 == carried.shading.0);
+    let sources = earlier.map(|earlier| (&earlier.carried.sources, &carried.sources));
     let written = in_parallel(&candidates, |piece| {
-        let of_water = given(*piece, water_sheet, &water_reaching, rings, &shaded, OFFSET);
-        let given = given(*piece, sheet, &reaching, rings, &shaded, of_water);
-        if let Some(entry) = earlier.and_then(|earlier| earlier.entry(*piece)) {
-            if entry.given == given {
-                return Some(Made {
-                    svg: entry.svg.clone(),
-                    water: entry.water.clone(),
-                    grounds: entry.grounds.clone(),
-                    heights: Some((entry.heights.clone(), entry.drawn)),
-                    given,
-                });
-            }
+        let of_water = given(*piece, water_sheet, &water_reaching, rings, margin, OFFSET);
+        let given = given(*piece, sheet, &reaching, rings, margin, of_water);
+        let taken = earlier
+            .and_then(|earlier| earlier.entry(*piece))
+            .filter(|entry| entry.given == given);
+        if let Some(entry) = taken {
+            let grounds = if same_ground && same_pools && !entry.grounds.has_crop() {
+                entry.grounds.clone()
+            } else {
+                Grounds::over(*piece, layout)
+            };
+            let (water, _samples_taken) = match (&entry.water, sources) {
+                (Some(water), _) if same_ground => (Some(water.clone()), true),
+                (Some(water), Some(sources)) => {
+                    let same_grounds = grounds.same_kinds(&entry.grounds);
+                    let (water, taken) = water.read_again(*piece, layout, same_grounds, sources);
+                    (Some(water), taken)
+                }
+                _ => (None, false),
+            };
+            return Some(Made {
+                svg: entry.svg.clone(),
+                text: Some(entry.text),
+                water,
+                grounds,
+                given,
+                #[cfg(test)]
+                samples_taken: _samples_taken,
+            });
         }
         let water_cut = write(*piece, water_sheet, &water_reaching, rings, margin, false);
         let cut = write(*piece, sheet, &reaching, rings, margin, water_cut.is_some())?;
@@ -413,29 +437,66 @@ pub(super) fn cut(
             .map(|(water_cut, over)| Water::over(*piece, water_cut.svg, over, layout));
         Some(Made {
             svg: cut.svg,
+            text: None,
             water,
             grounds: Grounds::over(*piece, layout),
-            heights: None,
             given,
+            #[cfg(test)]
+            samples_taken: false,
         })
     });
     clock.step("pieces written, with their water and grounds");
     #[cfg(test)]
-    let taken = written
-        .iter()
-        .flatten()
-        .filter(|made| made.heights.is_some())
-        .count();
-    // the heights of a piece written afresh, and the fingerprint of its drawing: each piece's own, so on
-    // every core
+    let (taken, waters_taken) = (
+        written
+            .iter()
+            .flatten()
+            .filter(|made| made.text.is_some())
+            .count(),
+        written
+            .iter()
+            .flatten()
+            .filter(|made| made.samples_taken)
+            .count(),
+    );
+    // the heights of each piece and its fingerprint, which reads all of its water's text: each piece's
+    // own, so on every core
     let jobs: Vec<(Piece, Option<Made>)> = candidates.iter().copied().zip(written).collect();
     let fresh = in_parallel(&jobs, |(piece, written)| {
-        let made = written.as_ref().filter(|made| made.heights.is_none())?;
+        let made = written.as_ref()?;
+        let text = made.text.unwrap_or_else(|| fingerprint(&made.svg));
         let heights = Heights::over(*piece, samples);
-        let drawn = made
-            .grounds
-            .mixed_into(heights.mixed_into(fingerprint(&made.svg)));
-        Some((heights, drawn))
+        let hash = made.grounds.mixed_into(heights.mixed_into(text));
+        let hash = standing
+            .get(piece)
+            .into_iter()
+            .flatten()
+            .fold(hash, |hash, tree| tree.mixed_into(hash));
+        let hash = reeds
+            .get(piece)
+            .into_iter()
+            .flatten()
+            .fold(hash, |hash, (east, north)| mix_point(hash, *east, *north));
+        let hash = drifts
+            .get(piece)
+            .into_iter()
+            .flatten()
+            .fold(hash, mix_drift);
+        let hash = landmarks
+            .get(piece)
+            .into_iter()
+            .flatten()
+            .fold(hash, mix_landmark);
+        let hash = paths
+            .get(piece)
+            .into_iter()
+            .flatten()
+            .fold(hash, |hash, stretch| stretch.mixed_into(hash));
+        let fingerprint = made
+            .water
+            .as_ref()
+            .map_or(hash, |water| water.mixed_into(hash));
+        Some((heights, text, fingerprint))
     });
     let entries = jobs
         .into_iter()
@@ -443,47 +504,22 @@ pub(super) fn cut(
         .filter_map(|((piece, made), fresh)| {
             let piece = &piece;
             made.map(|made| {
-                let Made {
-                    svg,
-                    water,
-                    grounds,
-                    heights,
-                    given,
-                } = made;
-                let (heights, drawn) = heights
-                    .or(fresh)
-                    .expect("a piece written afresh has its heights made above");
-                let trees = standing.remove(piece).unwrap_or_default();
-                let reeds = reeds.remove(piece).unwrap_or_default();
-                let drifts = drifts.remove(piece).unwrap_or_default();
-                let landmarks = landmarks.remove(piece).unwrap_or_default();
-                let paths = paths.remove(piece).unwrap_or_default();
-                let with_trees = trees.iter().fold(drawn, |hash, tree| tree.mixed_into(hash));
-                let with_trees = reeds.iter().fold(with_trees, |hash, (east, north)| {
-                    mix_point(hash, *east, *north)
-                });
-                let with_trees = drifts.iter().fold(with_trees, mix_drift);
-                let with_trees = landmarks.iter().fold(with_trees, mix_landmark);
-                let with_trees = paths
-                    .iter()
-                    .fold(with_trees, |hash, stretch| stretch.mixed_into(hash));
-                let fingerprint = water
-                    .as_ref()
-                    .map_or(with_trees, |water| water.mixed_into(with_trees));
+                let (heights, text, fingerprint) =
+                    fresh.expect("a piece that was made has its heights");
                 Entry {
                     piece: *piece,
                     fingerprint,
-                    svg,
+                    svg: made.svg,
                     heights,
-                    grounds,
-                    trees,
-                    reeds,
-                    drifts,
-                    landmarks,
-                    paths,
-                    water,
-                    given,
-                    drawn,
+                    grounds: made.grounds,
+                    trees: standing.remove(piece).unwrap_or_default(),
+                    reeds: reeds.remove(piece).unwrap_or_default(),
+                    drifts: drifts.remove(piece).unwrap_or_default(),
+                    landmarks: landmarks.remove(piece).unwrap_or_default(),
+                    paths: paths.remove(piece).unwrap_or_default(),
+                    water: made.water,
+                    given: made.given,
+                    text,
                 }
             })
         })
@@ -495,6 +531,8 @@ pub(super) fn cut(
         carried,
         #[cfg(test)]
         taken,
+        #[cfg(test)]
+        waters_taken,
     }
 }
 
@@ -508,14 +546,16 @@ pub(super) fn pools_print(pools: &[Pool]) -> u64 {
         })
 }
 
-/// A piece as it was made or taken from the earlier pieces, with its heights and the fingerprint
-/// of its drawing when taken.
+/// A piece as it was made, or taken from the earlier pieces with the fingerprint of its text.
 struct Made {
     svg: String,
+    text: Option<u64>,
     water: Option<Water>,
     grounds: Grounds,
-    heights: Option<(Heights, u64)>,
     given: u64,
+    /// Whether the samples of its water were taken with the text.
+    #[cfg(test)]
+    samples_taken: bool,
 }
 
 /// The start of a print (`given`).
@@ -543,27 +583,72 @@ fn mix_points(hash: u64, points: &[Point]) -> u64 {
         })
 }
 
-/// The shading's layers and a print of what they were made of: the ground's number and the
-/// pools' print, which make the same shading whenever they are the same.
-struct Shaded<'a> {
-    layers: &'a Layers,
-    print: u64,
+/// What a print mixes in for a number that is too near the middle between two hundredths to say
+/// here which it is written as.
+const BETWEEN: u64 = 0x4245_5457;
+
+/// `hash` with `points` mixed in as `DataStyle::written` writes them in `style`, so that the same
+/// print is the same text. Absolute data is every number to two decimals and nothing else, so the
+/// hundredths are mixed in and not the numbers' bits: an end of a dashed height line is placed by
+/// how far along its whole line it is, and comes out a last bit apart (464.4999999999998 for
+/// 464.5000000000002) when that line changed anywhere, which is the same text. A number within a
+/// millionth of the middle between two hundredths is mixed in by its bits: which way it is written
+/// is then not for a multiplication to say. Relative data (`polygon_data`) leaves out points by a
+/// test on the numbers themselves, so there the bits are mixed in.
+fn mix_data(hash: u64, points: &[Point], style: DataStyle, closed: bool) -> u64 {
+    if style == DataStyle::Relative && closed {
+        return mix_points(mix(hash, 1), points);
+    }
+    let written = |hash: u64, value: f64| {
+        let hundredths = value * 100.0;
+        let nearest = hundredths.round();
+        if (hundredths - nearest).abs() < 0.499_999 {
+            mix(hash, nearest as i64 as u64)
+        } else {
+            mix(mix(hash, BETWEEN), value.to_bits())
+        }
+    };
+    points
+        .iter()
+        .fold(mix(mix(hash, 0), points.len() as u64), |hash, point| {
+            written(written(hash, point.x), point.y)
+        })
 }
 
-/// A print of everything `write` writes `piece` from: the parts of `sheet` that may reach into it,
-/// with their groups, shapes and points, and the rings of the map's outline near it, mixed into
-/// `hash`. `write` is a function of these and the piece alone, so a piece with the same print is
-/// written the same; a print is a few hundred times cheaper than the writing, which turns every
-/// number into text. A group of the shading is printed as what it was made of (`Shaded`) and the
-/// numbers of its parts: it is most of the points of a drawing.
+/// What a print mixes in for a part that is written whole, cut as a polygon, or cut as stretches of
+/// a line.
+const WHOLE: u64 = 0x5748_4f4c;
+const POLYGON: u64 = 0x504f_4c59;
+const STRETCH: u64 = 0x5354_5245;
+
+/// A print of everything `write` writes `piece` from, mixed into `hash`: the groups of `sheet` that
+/// reach into it, and of each shape what is written of it, which is the part as it is when it lies
+/// in the piece's grown square (`margin` round it) or is dashed, and else the part cut to that
+/// square, as `path_in` cuts it; then the rings of the map's outline, cut as `rings_in` cuts them.
+/// `write` is a function of these and the piece alone, so a piece with the same print is written
+/// the same, whatever else of the map changed.
+///
+/// The cut is printed and not the whole part: a strip of the shading runs along its row as far as
+/// the tone is the same, a height line and a region's outline cross many pieces, and printed whole
+/// a tile painted at one end of them made every piece along them look changed (all 270 of a 70x70
+/// map after any tile). Cutting is done twice for a piece that is then written, which costs far
+/// less than writing every piece: turning the numbers into text is most of a piece.
+///
+/// The parts of one path are mixed in whatever their order, as `path_in` sorts their text.
 fn given(
     piece: Piece,
     sheet: &Sheet,
     reaching: &Reaching,
     rings: &[Vec<Point>],
-    shaded: &Shaded,
+    margin: f64,
     hash: u64,
 ) -> u64 {
+    let (east, north) = piece.corner();
+    let grown = Window::new(
+        Point::new(east, north - Piece::SIDE),
+        Point::new(east + Piece::SIDE, north),
+    )
+    .grown(margin);
     let mut hash = mix(
         hash,
         (sheet.map.len() as u64) << 1 | u64::from(sheet.labels.is_some()),
@@ -574,32 +659,22 @@ fn given(
         .chunk_by(|one, next| one.group == next.group)
     {
         let index = parts[0].group as usize;
-        let Some(group) = sheet
-            .map
-            .get(index)
-            .map(Arc::as_ref)
-            .or(sheet.labels.as_ref())
-        else {
-            continue;
+        // The labels are in the frame of the page, north down, as `write` takes them.
+        let (group, window) = match sheet.map.get(index) {
+            Some(group) => (group.as_ref(), grown),
+            None => match &sheet.labels {
+                Some(group) => (group, grown.flipped()),
+                None => continue,
+            },
         };
-        hash = mix(hash, index as u64);
-        hash = mix(hash, u64::from(sheet.over.contains(&index)));
-        let layer = sheet.map.get(index).and_then(|group| {
-            shaded.layers.iter().position(|layer| {
-                layer
-                    .as_ref()
-                    .is_some_and(|layer| Arc::ptr_eq(layer, group))
-            })
-        });
-        if let Some(layer) = layer {
-            hash = mix(mix(hash, shaded.print), layer as u64);
-            for part in parts {
-                hash = mix(mix(hash, u64::from(part.shape)), u64::from(part.part));
-            }
-            continue;
-        }
-        hash = mix(
-            hash,
+        // A group none of whose shapes is written leaves nothing in the piece, and a shape none of
+        // whose parts is, nothing in its group: they are not in the print either.
+        let mut of_group = mix(
+            mix(OFFSET, index as u64),
+            u64::from(sheet.over.contains(&index)),
+        );
+        of_group = mix(
+            of_group,
             match group.wrap {
                 Wrap::Bare => 0,
                 Wrap::Clipped => 1,
@@ -607,56 +682,91 @@ fn given(
                 Wrap::Labels => 3,
             },
         );
+        let mut any_shape = false;
         // Where a shape is in its group, and a part in its shape, is left out: a drawing is not
         // written from it, and one shape more early in a group (a label, a clump of reeds) would
         // make every piece with a later one look changed.
         for parts in parts.chunk_by(|one, next| one.shape == next.shape) {
-            hash = mix(hash, SHAPE);
             match &group.shapes[parts[0].shape as usize] {
                 Shape::Path(path) => {
-                    hash = mix_text(hash, &path.attributes);
-                    hash = mix(
-                        hash,
+                    let (mut of_parts, mut any_part) = (0u64, false);
+                    for part in parts {
+                        let shape = &path.parts[part.part as usize];
+                        if !window.touches(shape.low, shape.high) {
+                            continue;
+                        }
+                        if window.holds(shape.low, shape.high) || path.paint == Paint::Dashed {
+                            let print = mix(mix(OFFSET, WHOLE), u64::from(shape.closed));
+                            let print = mix_data(print, &shape.points, shape.style, shape.closed);
+                            of_parts = of_parts.wrapping_add(print);
+                            any_part = true;
+                        } else if shape.closed || path.paint == Paint::Filled {
+                            let polygon = polygon_in(&shape.points, &window);
+                            if polygon.len() >= 3 {
+                                let print =
+                                    mix_data(mix(OFFSET, POLYGON), &polygon, shape.style, true);
+                                of_parts = of_parts.wrapping_add(print);
+                                any_part = true;
+                            }
+                        } else {
+                            // each stretch is a line of the path's text on its own
+                            for stretch in line_in(&shape.points, &window) {
+                                let print = mix(OFFSET, STRETCH);
+                                let print = mix_data(print, &stretch, DataStyle::Absolute, false);
+                                of_parts = of_parts.wrapping_add(print);
+                                any_part = true;
+                            }
+                        }
+                    }
+                    if !any_part {
+                        continue;
+                    }
+                    of_group = mix_text(mix(of_group, SHAPE), &path.attributes);
+                    of_group = mix(
+                        of_group,
                         match path.paint {
                             Paint::Filled => 0,
                             Paint::Line => 1,
                             Paint::Dashed => 2,
                         },
                     );
-                    hash = mix(hash, path.pattern.map_or(u64::MAX, |kind| kind as u64));
-                    for part in parts {
-                        let shape = &path.parts[part.part as usize];
-                        hash = mix(hash, u64::from(shape.closed));
-                        hash = mix(
-                            hash,
-                            match shape.style {
-                                DataStyle::Absolute => 0,
-                                DataStyle::Relative => 1,
-                            },
-                        );
-                        hash = mix_points(hash, &[shape.low, shape.high]);
-                        hash = mix_points(hash, &shape.points);
-                    }
+                    of_group = mix(of_group, path.pattern.map_or(u64::MAX, |kind| kind as u64));
+                    of_group = mix(of_group, of_parts);
                 }
                 Shape::Circle(circle) => {
-                    hash = mix_points(hash, &[circle.centre]);
-                    hash = mix(hash, circle.radius.to_bits());
-                    hash = mix_text(hash, &circle.attributes);
+                    let (low, high) = reach_of(circle.centre, circle.radius);
+                    if !window.touches(low, high) {
+                        continue;
+                    }
+                    of_group = mix_points(mix(of_group, SHAPE), &[circle.centre]);
+                    of_group = mix(of_group, circle.radius.to_bits());
+                    of_group = mix_text(of_group, &circle.attributes);
                 }
                 Shape::Placed(placed) => {
-                    hash = mix_points(hash, &[placed.at]);
-                    hash = mix(hash, placed.reach.to_bits());
-                    hash = mix(hash, u64::from(placed.clipped));
-                    hash = mix_text(hash, &placed.text);
+                    let (low, high) = reach_of(placed.at, placed.reach);
+                    if !window.touches(low, high) {
+                        continue;
+                    }
+                    of_group = mix_points(mix(of_group, SHAPE), &[placed.at]);
+                    of_group = mix(of_group, u64::from(placed.clipped));
+                    of_group = mix_text(of_group, &placed.text);
                 }
             }
+            any_shape = true;
+        }
+        if any_shape {
+            hash = mix(hash, of_group);
         }
     }
-    for number in reaching.rings.of(piece) {
-        hash = mix(hash, u64::from(*number));
-        hash = mix_points(hash, &rings[*number as usize]);
-    }
-    hash
+    let near_rings: Vec<&Vec<Point>> = reaching
+        .rings
+        .of(piece)
+        .iter()
+        .map(|number| &rings[*number as usize])
+        .collect();
+    rings_in(&near_rings, &grown)
+        .iter()
+        .fold(hash, |hash, ring| mix_points(hash, ring))
 }
 
 /// A part of a sheet: the group it is in (the labels come after the groups of the map), its shape
@@ -1082,6 +1192,64 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet, HashSet};
 
     use super::*;
+
+    #[test]
+    fn data_written_the_same_prints_the_same_and_data_written_otherwise_does_not() {
+        let print = |points: &[Point], style: DataStyle, closed: bool| {
+            mix_data(OFFSET, points, style, closed)
+        };
+        // the end of a dashed height line, a last bit apart after an edit far along the line
+        let (one, other) = (
+            [Point::new(464.499_999_999_999_8, -443.492_530_351_753)],
+            [Point::new(464.500_000_000_000_2, -443.492_530_351_753)],
+        );
+        assert_ne!(one[0].x.to_bits(), other[0].x.to_bits());
+        assert_eq!(path_data(&one, false), path_data(&other, false));
+        assert_eq!(
+            print(&one, DataStyle::Absolute, false),
+            print(&other, DataStyle::Absolute, false)
+        );
+        // -0.00 is written 0.00
+        let (below, zero) = ([Point::new(-0.001, 1.0)], [Point::new(0.0, 1.0)]);
+        assert_eq!(path_data(&below, false), path_data(&zero, false));
+        assert_eq!(
+            print(&below, DataStyle::Absolute, false),
+            print(&zero, DataStyle::Absolute, false)
+        );
+        // another hundredth is another text
+        let next = [Point::new(464.51, -443.492_530_351_753)];
+        assert_ne!(path_data(&one, false), path_data(&next, false));
+        assert_ne!(
+            print(&one, DataStyle::Absolute, false),
+            print(&next, DataStyle::Absolute, false)
+        );
+        // half way between two hundredths the bits say, whichever way it is written
+        let (half, by_a_bit) = (
+            [Point::new(1.005, 0.0)],
+            [Point::new(f64::from_bits(1.005_f64.to_bits() + 1), 0.0)],
+        );
+        assert_ne!(
+            print(&half, DataStyle::Absolute, false),
+            print(&by_a_bit, DataStyle::Absolute, false)
+        );
+        // relative data leaves points out by a test on the numbers themselves: there the bits say
+        let ring = |x: f64| {
+            [
+                Point::new(x, 0.0),
+                Point::new(2.0, 0.0),
+                Point::new(2.0, 1.0),
+            ]
+        };
+        assert_ne!(
+            print(&ring(0.499_999_999_999_999_8), DataStyle::Relative, true),
+            print(&ring(0.5), DataStyle::Relative, true)
+        );
+        // and a line of relative style is written absolute
+        assert_eq!(
+            print(&one, DataStyle::Relative, false),
+            print(&other, DataStyle::Relative, false)
+        );
+    }
     use crate::fixtures::started_layouts;
     use crate::hex::SPACING;
     use crate::svg::annotations::Annotations;
@@ -1434,6 +1602,7 @@ mod tests {
                 Carried {
                     shading: (0, [None, None, None]),
                     notes: Annotations::new(&Drawing::new(layout, View::Top)).of_ground(),
+                    sources: Sources::of(layout),
                 },
             ),
             &mut Clock::new(),

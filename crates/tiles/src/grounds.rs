@@ -93,6 +93,17 @@ impl Grounds {
         self.kinds[row * Grounds::ACROSS + column]
     }
 
+    /// Whether a crop grows under any sample: then the tramlines are noted, which are of the field
+    /// as its paths cut it.
+    pub(crate) fn has_crop(&self) -> bool {
+        self.kinds.contains(&Some(TileKind::Crop))
+    }
+
+    /// Whether the ground under every sample is what it is in `other`.
+    pub(crate) fn same_kinds(&self, other: &Grounds) -> bool {
+        self.kinds == other.kinds
+    }
+
     /// The grounds under `piece` of a layout.
     pub(crate) fn over(piece: Piece, layout: &Layout) -> Grounds {
         let (east, north) = piece.corner();

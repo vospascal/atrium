@@ -2468,17 +2468,17 @@ Measured in the window (`--timings`, four drags): the layout 9 to 11 ms (it was 
 129 ms (it was 184 to 202). Kept costs the heights twice, whole and as samples.
 
 **Then only the pieces a way reaches are written** (`pieces_timed_after(kept, earlier)`, the pieces cut before). The
-pieces carry what the next pieces of the same ground (`Layout::ground_id`) take again:
+pieces carry what the next pieces take again:
 
 - *Each piece's print of what it was given* (`given` in `svg/pieces.rs`): the parts of the drawing and of its water
-  that reach into it, with their groups, shapes and points, and the outline's rings near it. A piece is written from
-  these alone, so a piece given the same on the same ground is taken as it was, its drawing, water, grounds, heights
-  and the fingerprint of its drawing; only its trees, reeds and paths are mixed in again. Where a shape is in its group
-  is left out of the print: a drawing is not written from it, and with it one label more early in the labels made
-  every later piece look changed (24 of 56 pieces were written again for a way that reached one).
-- *The shading*, kept with a print of the pools (`pools_print`): taken again when the pools are the same, and its
-  groups printed as what made them (the ground's number, the pools) and not point by point, it being most of a
-  drawing's points.
+  that reach into it, with their groups and shapes and what of them is written, and the outline's rings near it. A
+  piece's text is written from these alone, so a piece given the same takes the text it had, after any edit (since
+  2026-12-17: "A piece is taken after any edit", below, which also says what is taken of its water and grounds).
+  Where a shape is in its group is left out of the print: a drawing is not written from it, and with it one label
+  more early in the labels made every later piece look changed (24 of 56 pieces were written again for a way that
+  reached one).
+- *The shading*, kept with a print of the pools (`pools_print`): taken again on the same ground
+  (`Layout::ground_id`) when the pools are the same.
 - *The notes of the heights alone* (`OfGround`: the half-way lines, the ticks, the spot heights); the labels keep
   clear of the paths and trees and are placed again.
 
@@ -2622,11 +2622,102 @@ What is deliberate and would look wrong to a later reader:
   A face with no cell beyond points at a slot after the last cell that holds 0 for ever, with a conductance of 0:
   it takes exactly nothing from the sum (x - 0 * 0 is x to the bit) and the loop needs no test.
 
-Left, of a usual painted tile (0.6 s): the pieces written with their water and grounds (180 to 195 ms, all of
-them, though 4 changed), the shading (54), the lakes and the bed (50), the heights and fingerprints (41), the
-relief (37, of which 24 the sampling of the changed cells), the notes (27), the marram (27), the currents'
-questions (25) and the chains (20). Of a first load (1.1 s): the relief (330 ms, a height every metre), the pieces
-written (190), the lakes (138) and the currents (120).
+Left then, of a usual painted tile (0.6 s): the pieces written with their water and grounds (180 to 195 ms, all
+of them, though 4 changed) and the heights and fingerprints (41), both since taken away (the next section); the
+shading (54), the lakes and the bed (50), the relief (37, of which 24 the sampling of the changed cells), the notes
+(27), the marram (27), the currents' questions (25) and the chains (20). Of a first load (1.1 s): the relief
+(330 ms, a height every metre), the pieces written (190), the lakes (138) and the currents (120).
+
+### A piece is taken after any edit when what it reads is the same (2026-12-17)
+
+Until now only a drawn way took pieces from the pieces before; a painted tile wrote all 270 pieces of a 70x70 map
+again, though 4 changed (200 ms, and 41 ms of heights and fingerprints). A piece is made of two things, and each
+has its own key now.
+
+**Its text, from the drawing.** `given` prints what `write` writes the piece from, and a piece with the same print
+takes the text it had, of its drawing and of its water, on whatever ground. Three things kept every piece from
+matching after a tile, each found by printing the groups of one far piece before and after:
+
+- The shading was printed as "the ground's number and the pools" and not by its points, it being most of a
+  drawing's points. Any tile is another ground. It is printed by its points now.
+- A shape was printed whole when its box reached the piece. A strip of the shading runs along its row as far as
+  the tone is the same, a height line and a region's outline cross many pieces, and a change at one end made
+  every piece along them look changed. `given` now cuts each part to the piece's square as `path_in` does and
+  prints what is left; a group or a path of which nothing is left is not printed, as it is not written. The
+  cutting is done twice for a piece that is then written, which costs less than writing all of them (the prints
+  are 115 ms of thread time over 270 pieces, they were 45; the writing was 1.3 s).
+- The end of a dashed height line is placed by how far along its whole line it is, and comes out a last bit apart
+  (464.4999999999998 for 464.5000000000002) when the line changed anywhere, which is the same text. Absolute path
+  data is every number to two decimals and nothing else, so `mix_data` prints the hundredths, and the bits only
+  where a number is within a millionth of the middle between two hundredths (which way that is written is not for
+  a multiplication to say). Relative data (`polygon_data`, the shading's) leaves points out by a test on the
+  numbers themselves, so there the bits are printed.
+
+**Its samples, from the layout.** What is read of the layout and not of the sheets has its own rules:
+
+- *The heights* are always read again (9 to 19 ms of thread time for all pieces).
+- *The grounds* are read again on another ground. On the same ground they are taken only with the same pools and
+  where no crop grows: a track that reaches a field of crop gives the whole field its tramlines, and a way through
+  a field cuts it in two, so the grounds of a piece change though the way is drawn nowhere near it. **This was a
+  bug before this round**: such a piece kept the tramlines the field had before the way
+  (`a_way_by_a_field_of_crop_changes_the_tramlines_of_pieces_it_does_not_reach` fails with the old rule).
+- *The water's samples* (depth, kind, flow, the tide's share and fall, where the sea's water came from) are taken
+  on the same ground as before, and on another ground when all they are read from is the same
+  (`Water::read_again`). A sample is read from its bed and from the ponds and water lines near it (`Read`, whose
+  print the water keeps: 15 ms for all pieces), from the ground under it (the piece's grounds, read again and held
+  against the earlier ones sample for sample), and then by its kind: a sample of sea from the current, the beach
+  and the carved channels, a sample of a lake from the lakes' fields over the piece and the mouth's borders
+  (`water::Sources`, which the pieces carry). The current and a lake's field are the same when they are the same
+  `Arc` (round B takes them from the layout before); the beach, the channels and the borders are compared by a
+  print of what `fall_at_most` and `tide_share` read (`Surface::tide_prints`, 2.7 ms). Reading was 0.8 s of thread
+  time for the 192 pieces with water, more than half of it `fall_at_most` (the nearest of the beach's shores for
+  every sample of sea).
+
+What is deliberate and would look wrong to a later reader:
+
+- **The beach's print is not of `Beach` whole.** `sandy` is as long as the map has chains, so it differs after any
+  edit that makes a border anywhere, and with it in the print every piece of sea was read again after a tile
+  inland. Only the shores' own chains are asked of it, so the print holds, for each segment of the shores,
+  whether its chain is sand (`Beach::print`).
+- **The pieces along the line north 0 never take their water's samples.** Their corner is -0.0 and the samples'
+  grid says 0.0, so the point the water asks the ground at and the point the grounds were noted at differ in a
+  bit. That the ground is the same at both is very likely and not proven, so `Read::on_the_grounds` says no. It
+  is 11 pieces of 270, 3 of them sea.
+- **The water's kinds are trusted to say what it asks.** With the bed, the ponds, the lines and the grounds the
+  same, every sample has the kind it had, so a piece with no sample of sea is taken though the beach changed.
+  Do not move the test of the kinds before the test of the print and the grounds.
+- **Taken text is copied, not shared.** Copying the 144 MB of text of all pieces is 1 ms of thread time; an `Arc`
+  would save nothing that can be measured.
+- **Each piece's fingerprint is made on the core that made its heights.** The water's text is part of it, read
+  byte by byte, and on one thread that was most of the 41 ms the step took (now 5; 9 on a first load). The
+  fingerprint of the drawing's text is kept with a piece (`Entry::text`) and taken with it.
+
+The net: the 178 edits of `layout::tests::kept` now cut the pieces after every edit with the pieces before it and
+hold every piece (its drawing, heights, grounds, water, trees, reeds and fingerprint) against the pieces of the
+whole layout: 8,909 of 10,140 pieces took their text, 5,233 of the 8,708 with water took its samples, none
+differs. That test takes 56 s (it took 35), so the tiles' tests take 68 s. `made` is unchanged
+(`79c99d3182012604`, `b64d11c9ebfa18b2`).
+
+Measured on a 70x70 start map, 14 cores, in the window (`--timings`), from the edit to the screen:
+
+| | before | after |
+|---|---|---|
+| pieces written, with their water and grounds, a usual tile (266 to 268 of 270 take their text) | 180 to 205 ms | 30 to 55 ms |
+| heights and fingerprints | 41 ms | 5 ms |
+| the pieces of a usual tile | 425 ms | 200 to 250 ms |
+| a usual painted tile | 0.67 s | 0.44 to 0.49 s (layout 0.20, pieces 0.20 to 0.25, chunks 0.02) |
+| a tile by the beach (32 chunks; the current is solved again, so the sea's pieces are read again) | 0.84 s | 0.66 s |
+| the first path after a painted tile | 0.42 s | 0.21 to 0.23 s |
+| the next path | 0.15 s | 0.14 to 0.17 s |
+| first load | 1.5 s | 1.43 s |
+
+Left, of a usual painted tile (0.45 s): in the layout the lakes and the bed (52 ms), the marram (31), the chains
+(21) and fifteen steps of about 10; in the pieces the shading (55), the relief (36), the pieces (30 to 55), the
+notes (27), the currents' questions (24) and the sheet (10). The shading is made whole or not at all: to take
+its rows it needs a key for a band of rows (the heights, the ground at every cell's middle, the ponds and pools
+there), which is the relief's prints and not the ground's number, and the strips kept by row beside the groups
+they are sorted into, which holds them twice. Not done; it is at most 40 ms. The first path after a painted tile
+is slower than the next one when the path takes pools away: then the shading is made again (59 ms).
 
 ### After an edit the heights are sampled only where the surface differs (2026-12-10)
 

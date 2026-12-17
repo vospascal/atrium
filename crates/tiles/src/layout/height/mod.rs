@@ -63,6 +63,7 @@ use crate::layout::lines::Line;
 use crate::layout::ponds::Pool;
 use crate::layout::regions::Region;
 use crate::meet::Embankment;
+use crate::parallel::in_parallel;
 use crate::point::Point;
 
 use locate::Locator;
@@ -501,6 +502,25 @@ impl Surface {
             .into_iter()
             .flatten()
             .fold(TIDE_RANGE_METRES, f64::min)
+    }
+
+    /// Prints of all `fall_at_most` and `tide_share` answer from, for the whole map: the first of the
+    /// beach and the carved channels, which say how far a sample of sea falls, the second of the
+    /// mouth's borders, which say the tide's share at a sample of a lake. A surface with the same
+    /// prints gives the same answers at every point.
+    pub(crate) fn tide_prints(&self) -> (u64, u64) {
+        let mouth = self.chains.mouth.as_ref();
+        // each is a few milliseconds of a 70x70 map, so each on a core of its own
+        let prints = in_parallel(&[0, 1, 2], |part| match part {
+            0 => prints::text(&self.beach.as_ref().map(beach::Beach::print)),
+            1 => prints::text(
+                &mouth
+                    .and_then(|mouth| mouth.carved.as_ref())
+                    .map(drainage::Carved::print),
+            ),
+            _ => prints::text(&mouth.map(|mouth| &mouth.borders)),
+        });
+        (prints::text(&(prints[0], prints[1])), prints[2])
     }
 
     /// The current the waves drive along the sandy beaches, on the bed of `samples` (`circulation.rs`);

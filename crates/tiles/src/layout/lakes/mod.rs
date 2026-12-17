@@ -19,6 +19,7 @@ mod stretches;
 
 pub(crate) use basin::film;
 pub(crate) use build::{Lakes, Memo, Solves};
+pub(crate) use field::Field;
 
 #[cfg(test)]
 mod tests;

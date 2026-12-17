@@ -4,7 +4,7 @@ Pascal: "i would love if we could make tile creation also faster", "if i start i
 faster then 70x70.. this shouldnt be", "can use some agents to go though all the creation and see how to speed up
 also look online if there any tricks that we can borrow".
 
-Six agents read the creation part by part and one searched for published techniques. Nothing below is built yet.
+Six agents read the creation part by part and one searched for published techniques. Rounds A to D are built (each says so); E is not.
 A figure marked *measured* was measured by the lead; every other gain is an estimate from reading the code and
 must be measured before and after its round.
 
@@ -85,7 +85,24 @@ heights (1 to 2 ms), a parallel matrix product (an iteration is tens of microsec
 | sheet | 38 ms | its layers on every core, added in order | 12 to 15 ms |
 | the lake and current solvers' loops | 217 + 250 ms when they run | flat neighbour tables, three passes an iteration instead of six, the same sums in the same order | 1.5 to 2x |
 
-### D. A piece is taken after any edit when what it reads is the same
+### D. A piece is taken after any edit when what it reads is the same — DONE 2026-12-17
+
+Built (tiles README, "A piece is taken after any edit when what it reads is the same"): after a
+usual tile 266 to 268 of the 270 pieces take their text and nearly all their water's samples; the pieces written
+200 to 30 to 55 ms, the heights and fingerprints 41 to 5 ms, a usual tile on screen 0.67 to 0.44 to 0.49 s, by
+the beach 0.84 to 0.66 s, the first path after a tile 0.42 to 0.22 s. What came out otherwise than planned:
+
+- Printing the shading by its content was not enough: a shape was printed whole, so a strip, a height line or a
+  region's outline changed at one end made every piece along it look changed. The print is of what is cut into
+  the piece; and of the hundredths a number is written as, since a dashed line's end moves by a last bit.
+- The second key is as planned, but the lake's field and the current are compared as the same `Arc` (round B
+  hands them on) and the beach, the channels and the mouth's borders by a print of the whole; no window of them.
+- Copying taken text is 1 ms; no `Arc`. The fingerprints went onto every core instead.
+- The crop's tramlines were a bug, as suspected: fixed, with a test that fails on the old rule.
+- The shading (55 ms of every tile) is not taken by D, though the table below said so: it is made whole or not
+  at all, and taking its rows needs the relief's prints as a key and the strips held twice. At most 40 ms.
+
+As planned:
 
 Today only a drawn way takes pieces; a painted tile writes all 270 (209 ms + 40 ms).
 
@@ -113,19 +130,21 @@ Today only a drawn way takes pieces; a painted tile writes all 270 (209 ms + 40 
 
 ## What it should add up to
 
-| | at the start | after A (measured) | after A and B (measured) | after A to C (measured) | after A to D |
+| | at the start | after A (measured) | after A and B (measured) | after A to C (measured) | after A to D (measured) |
 |---|---|---|---|---|---|
-| first load, 70x70, in the window | 4.5 s | 2.45 s | 2.4 s | 1.5 s | about 1.5 s |
-| a usual painted tile, 70x70, edit to screen | 1.6 s | 1.6 s | 1.12 s | 0.67 s | about 0.3 to 0.4 s |
-| a tile that changes 32 chunks, by the beach | 1.9 s | 1.6 s | 1.45 s | 0.84 s | about 0.5 s |
-| the first path after a painted tile | | | 0.57 s | 0.42 s | about 0.15 s, as the next path |
+| first load, 70x70, in the window | 4.5 s | 2.45 s | 2.4 s | 1.5 s | 1.43 s |
+| a usual painted tile, 70x70, edit to screen | 1.6 s | 1.6 s | 1.12 s | 0.67 s | 0.44 to 0.49 s |
+| a tile that changes 32 chunks, by the beach | 1.9 s | 1.6 s | 1.45 s | 0.84 s | 0.66 s |
+| the first path after a painted tile | | | 0.57 s | 0.42 s | 0.21 to 0.23 s (0.15 when it takes no pools away) |
 
-C came out better than expected (0.5 to 0.6 s was the estimate for A to D together), so D's estimates are
-moved: what D takes away is most of the pieces written (190 ms), the shading (54) and the heights and
-fingerprints (41) of a usual tile.
+D was estimated at 0.3 to 0.4 s for a usual tile and came out at 0.44 to 0.49: it took away the pieces written
+(200 to 30 to 55 ms) and the heights and fingerprints (41 to 5), not the shading (55), and by the beach the
+current is solved again, so the sea's pieces are read again.
 
-After D what is left is whole-map by nature (the chains' settling, the tracing of height lines, the prints) or
-needs E.
+After D a usual tile is the layout (0.20 s: the lakes 52 ms, the marram 31, the chains 21, fifteen steps of about
+10) and the pieces (0.20 to 0.25 s: the shading 55, the relief 36, the pieces 30 to 55, the notes 27, the
+currents' questions 24). What is left is whole-map by nature (the chains' settling, the tracing of height lines,
+the prints), a step of its own to take in rows (the shading), or needs E.
 
 ## From the search online
 

@@ -72,6 +72,7 @@ use crate::kinds::TileKind;
 use crate::layout::{Kept, Layout};
 use crate::meet::Border;
 use crate::steps::{Clock, StepTimes};
+use crate::water::Sources;
 
 use annotations::Annotations;
 use assemble::{assemble, Trees};
@@ -130,10 +131,10 @@ impl Layout {
 
     /// The pieces, as `pieces_timed` makes them, with what was `kept` of the layout the map had
     /// before an edit (`Layout::kept`) and the pieces cut of it, `earlier`: what the edit does not
-    /// reach is taken from there and not made again. A piece of `earlier` is taken as it is when
-    /// this layout is on the same ground (`Layout::timed_after`, a map that differs only in its
-    /// ways) and what the drawing gives the piece is what it gave it then. The pieces are the same
-    /// with them and without, to the bit.
+    /// reach is taken from there and not made again. A piece of `earlier` gives its text when what
+    /// the drawing gives the piece is what it gave it then, after any edit, and the samples of its
+    /// water when all they are read from is the same (`pieces::cut`, `Water::read_again`). The
+    /// pieces are the same with them and without, to the bit.
     pub fn pieces_timed_after(
         &self,
         kept: Option<&Kept>,
@@ -171,6 +172,8 @@ impl Layout {
         clock.step("sheet");
         let rings = outline::clip_rings(&drawing);
         clock.step("clip rings");
+        let sources = Sources::of(self);
+        clock.step("what the water is read from");
         let pieces = pieces::cut(
             &assembled.sheet,
             &assembled.water,
@@ -182,6 +185,7 @@ impl Layout {
                 Carried {
                     shading: (pools, shading),
                     notes: of_ground,
+                    sources,
                 },
             ),
             &mut clock,

@@ -257,6 +257,56 @@ fn the_drawing_draws_a_footpath_across_its_width_and_a_track_as_two_ruts_edges_u
     );
 }
 
+/// A track that reaches a field of crop gives the whole field its tramlines, and a way through it cuts
+/// it in two with a headland each: the grounds of a piece of that field change though the way is drawn
+/// nowhere near it. (Taken from the pieces before because the drawing gave the piece the same, such a
+/// piece kept the tramlines the field had before the way.)
+#[test]
+fn a_way_by_a_field_of_crop_changes_the_tramlines_of_pieces_it_does_not_reach() {
+    let row = |indent: &str| format!("{indent}{}\n", ["cr"; 14].join(" "));
+    let text: String = (0..14)
+        .map(|index| row(if index % 2 == 0 { "" } else { " " }))
+        .collect();
+    let track = drawn(WayKind::Track, &[centre(1, 0), centre(1, 13)]);
+    let across = drawn(WayKind::Footpath, &[centre(0, 6), centre(13, 6)]);
+    let maps = [
+        map_with(&text, &[]).without_generated_path(),
+        map_with(&text, std::slice::from_ref(&track)).without_generated_path(),
+        map_with(&text, &[track.clone(), across]).without_generated_path(),
+        map_with(&text, &[track]).without_generated_path(),
+        map_with(&text, &[]).without_generated_path(),
+    ];
+    let (mut kept, mut earlier) = (None, None::<crate::svg::Pieces>);
+    let (mut taken, mut changed_unreached) = (0, 0);
+    for (index, map) in maps.iter().enumerate() {
+        let (after, _) = Layout::timed_after(map, 2, kept.as_mut());
+        let (pieces, _) = after.pieces_timed_after(kept.as_ref(), earlier.as_ref());
+        if let Some(differing) = super::kept::difference(&pieces, &Layout::new(map, 2).pieces()) {
+            panic!(
+                "map {index}: cut after the pieces before, {differing} from the piece cut whole"
+            );
+        }
+        if let Some(earlier) = &earlier {
+            taken += pieces.taken;
+            // a piece drawn as it was whose grounds are not what they were
+            changed_unreached += pieces
+                .fingerprints()
+                .filter(|(piece, _)| {
+                    earlier.svg(*piece) == pieces.svg(*piece)
+                        && earlier.grounds(*piece) != pieces.grounds(*piece)
+                })
+                .count();
+        }
+        kept = Some(after.kept());
+        earlier = Some(pieces);
+    }
+    assert!(taken > 0, "no piece was taken, so nothing was shown");
+    assert!(
+        changed_unreached > 0,
+        "no piece drawn the same had other grounds: the maps do not show the case"
+    );
+}
+
 #[test]
 fn a_layout_made_after_one_of_the_same_ground_with_other_ways_is_the_layout_made_whole() {
     use crate::svg::Pieces;
@@ -326,10 +376,11 @@ fn a_layout_made_after_one_of_the_same_ground_with_other_ways_is_the_layout_made
     // one erases the generated path, and the last's ground is that one's
     assert_eq!(reused, 5);
     // the pieces a way does not reach are taken from the pieces before and the others written (a
-    // way may reach all six of this small map); none are taken after a map laid out whole
+    // way may reach all six of this small map), also after a map laid out whole: a piece takes its
+    // text when the drawing gives it the same, on whatever ground
     for (index, (taken, all)) in taken.iter().enumerate() {
         match index {
-            0 | 5 => assert_eq!(*taken, 0, "map {index}"),
+            0 => assert_eq!(*taken, 0, "the first map has no pieces before it"),
             _ => assert!(taken < all, "map {index}: {taken} of {all} taken"),
         }
     }
