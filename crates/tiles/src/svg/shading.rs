@@ -123,7 +123,8 @@ enum Domain {
     Pond,
 }
 
-/// A strip of cells, or a cell cut to the map: a polygon with an overlay. Its corners are where
+/// A strip of cells, or a cell cut to the map: a polygon, already a part of the sheet (with its
+/// box, found on the core that shaded the row), with an overlay. Its corners are where
 /// the view puts them on the page, each at the height of the ground there, or of the water over
 /// it: the sheet takes them as they are and they are held once. (As points of the map with a
 /// height each, placed again for the sheet, the shading was held twice, and it is most of what
@@ -131,7 +132,7 @@ enum Domain {
 #[derive(Debug)]
 struct Strip {
     overlay: Overlay,
-    outline: Vec<Point>,
+    part: Part,
 }
 
 /// The shading's three layers as groups of the sheet: the land, the open water and the ponds.
@@ -184,54 +185,20 @@ impl Shading {
         let (layout, view) = (drawing.layout, drawing.view);
         let samples = &layout.relief().samples;
         let wet = &Wet::of(layout);
-        let mut shading = Shading::default();
-        // What each cell is shaded as is worked out on every core, a run of rows per job; the
-        // runs and the cut cells are then put together row by row, in order, as before.
-        let cells = samples.columns().saturating_sub(1);
+        // A row is shaded on its own, from what each of its cells is to the runs and the corners
+        // of its strips, on every core, a run of rows per job; the strips are then put into
+        // their layers row by row, in order, as before.
         let shaded_rows = in_parallel(
             &runs(samples.rows().saturating_sub(1), ROWS_PER_JOB),
             |rows| {
                 rows.clone()
-                    .flat_map(|row| {
-                        (0..cells).map(move |column| shade_cell(layout, wet, samples, column, row))
-                    })
-                    .collect::<Vec<Option<Shaded>>>()
+                    .flat_map(|row| shade_row(layout, wet, samples, row, view))
+                    .collect::<Vec<(Domain, Strip)>>()
             },
         );
-        let mut shaded_cells = shaded_rows.into_iter().flatten();
-        for row in 0..samples.rows().saturating_sub(1) {
-            let mut run: Option<Run> = None;
-            for column in 0..cells {
-                let shaded = shaded_cells.next().expect("a cell per column of every row");
-                let Some(shaded) = shaded else {
-                    shading.finish(run.take(), samples, row, view);
-                    continue;
-                };
-                if !shaded.whole {
-                    shading.finish(run.take(), samples, row, view);
-                    shading.cut(layout, samples, column, row, &shaded, view);
-                    continue;
-                }
-                match &mut run {
-                    Some(open)
-                        if open.domain == shaded.domain
-                            && open.overlay == shaded.overlay
-                            && open.last + 1 == column =>
-                    {
-                        open.last = column;
-                    }
-                    _ => {
-                        shading.finish(run.take(), samples, row, view);
-                        run = Some(Run {
-                            domain: shaded.domain,
-                            overlay: shaded.overlay,
-                            first: column,
-                            last: column,
-                        });
-                    }
-                }
-            }
-            shading.finish(run.take(), samples, row, view);
+        let mut shading = Shading::default();
+        for (domain, strip) in shaded_rows.into_iter().flatten() {
+            shading.strips(domain).push(strip);
         }
         shading
     }
@@ -241,77 +208,6 @@ impl Shading {
             Domain::Land => &mut self.land,
             Domain::OpenWater => &mut self.open_water,
             Domain::Pond => &mut self.ponds,
-        }
-    }
-
-    /// Ends a run: its cells are one strip. Its corners follow the ground along
-    /// both long sides, so that it lies on a slope in a view that shows height;
-    /// water is tinted at the water level.
-    fn finish(&mut self, run: Option<Run>, samples: &Samples, row: usize, view: View) {
-        let Some(run) = run else { return };
-        let corner = |column: usize, row: usize| {
-            view.project(
-                samples.point(column, row),
-                level(run.domain, samples.grown(column, row)),
-            )
-        };
-        let across = run.first..=run.last + 1;
-        let outline = across
-            .clone()
-            .map(|column| corner(column, row))
-            .chain(across.rev().map(|column| corner(column, row + 1)))
-            .collect();
-        self.strips(run.domain).push(Strip {
-            overlay: run.overlay,
-            outline,
-        });
-    }
-
-    /// A cell that the rim cuts: what is left of it inside each hex it touches.
-    fn cut(
-        &mut self,
-        layout: &Layout,
-        samples: &Samples,
-        column: usize,
-        row: usize,
-        shaded: &Shaded,
-        view: View,
-    ) {
-        let low = samples.point(column, row);
-        let high = samples.point(column + 1, row + 1);
-        let square = vec![
-            low,
-            Point::new(high.x, low.y),
-            high,
-            Point::new(low.x, high.y),
-        ];
-        let [low_left, low_right, high_left, high_right] = [
-            samples.grown(column, row),
-            samples.grown(column + 1, row),
-            samples.grown(column, row + 1),
-            samples.grown(column + 1, row + 1),
-        ];
-        // The height in the cell is bilinear in its corners.
-        let height_at = |point: Point| {
-            let (across, up) = (
-                ((point.x - low.x) / (high.x - low.x)).clamp(0.0, 1.0),
-                ((point.y - low.y) / (high.y - low.y)).clamp(0.0, 1.0),
-            );
-            let below = low_left + (low_right - low_left) * across;
-            let above = high_left + (high_right - high_left) * across;
-            level(shaded.domain, below + (above - below) * up)
-        };
-        for hex in hexes_near(layout, &square) {
-            let outline = clip_to_convex(&square, &hex.corner_points());
-            if outline.len() >= 3 {
-                self.strips(shaded.domain).push(Strip {
-                    overlay: shaded.overlay,
-                    outline: outline
-                        .into_iter()
-                        .map(|point| view.project(point, height_at(point)))
-                        .collect(),
-                });
-            }
         }
     }
 
@@ -405,6 +301,135 @@ fn level(domain: Domain, ground: f64) -> f64 {
     match domain {
         Domain::Land => ground,
         Domain::OpenWater | Domain::Pond => 0.0,
+    }
+}
+
+/// The strips of one row of cells, in the order the cells come: runs of whole cells with the
+/// same overlay are one strip, a cell the rim cuts is cut to each hex it touches.
+fn shade_row(
+    layout: &Layout,
+    wet: &Wet,
+    samples: &Samples,
+    row: usize,
+    view: View,
+) -> Vec<(Domain, Strip)> {
+    let mut strips = Vec::new();
+    let mut run: Option<Run> = None;
+    for column in 0..samples.columns().saturating_sub(1) {
+        let Some(shaded) = shade_cell(layout, wet, samples, column, row) else {
+            finish(&mut strips, run.take(), samples, row, view);
+            continue;
+        };
+        if !shaded.whole {
+            finish(&mut strips, run.take(), samples, row, view);
+            cut(&mut strips, layout, samples, column, row, &shaded, view);
+            continue;
+        }
+        match &mut run {
+            Some(open)
+                if open.domain == shaded.domain
+                    && open.overlay == shaded.overlay
+                    && open.last + 1 == column =>
+            {
+                open.last = column;
+            }
+            _ => {
+                finish(&mut strips, run.take(), samples, row, view);
+                run = Some(Run {
+                    domain: shaded.domain,
+                    overlay: shaded.overlay,
+                    first: column,
+                    last: column,
+                });
+            }
+        }
+    }
+    finish(&mut strips, run.take(), samples, row, view);
+    strips
+}
+
+/// Ends a run: its cells are one strip. Its corners follow the ground along
+/// both long sides, so that it lies on a slope in a view that shows height;
+/// water is tinted at the water level.
+fn finish(
+    strips: &mut Vec<(Domain, Strip)>,
+    run: Option<Run>,
+    samples: &Samples,
+    row: usize,
+    view: View,
+) {
+    let Some(run) = run else { return };
+    let corner = |column: usize, row: usize| {
+        view.project(
+            samples.point(column, row),
+            level(run.domain, samples.grown(column, row)),
+        )
+    };
+    let across = run.first..=run.last + 1;
+    let outline = across
+        .clone()
+        .map(|column| corner(column, row))
+        .chain(across.rev().map(|column| corner(column, row + 1)))
+        .collect();
+    strips.push((
+        run.domain,
+        Strip {
+            overlay: run.overlay,
+            part: Part::relative(outline),
+        },
+    ));
+}
+
+/// A cell that the rim cuts: what is left of it inside each hex it touches.
+fn cut(
+    strips: &mut Vec<(Domain, Strip)>,
+    layout: &Layout,
+    samples: &Samples,
+    column: usize,
+    row: usize,
+    shaded: &Shaded,
+    view: View,
+) {
+    let low = samples.point(column, row);
+    let high = samples.point(column + 1, row + 1);
+    let square = vec![
+        low,
+        Point::new(high.x, low.y),
+        high,
+        Point::new(low.x, high.y),
+    ];
+    let [low_left, low_right, high_left, high_right] = [
+        samples.grown(column, row),
+        samples.grown(column + 1, row),
+        samples.grown(column, row + 1),
+        samples.grown(column + 1, row + 1),
+    ];
+    // The height in the cell is bilinear in its corners.
+    let height_at = |point: Point| {
+        let (across, up) = (
+            ((point.x - low.x) / (high.x - low.x)).clamp(0.0, 1.0),
+            ((point.y - low.y) / (high.y - low.y)).clamp(0.0, 1.0),
+        );
+        let below = low_left + (low_right - low_left) * across;
+        let above = high_left + (high_right - high_left) * across;
+        level(shaded.domain, below + (above - below) * up)
+    };
+    for hex in hexes_near(layout, &square) {
+        let outline = clip_to_convex(&square, &hex.corner_points());
+        if outline.len() >= 3 {
+            strips.push((
+                shaded.domain,
+                Strip {
+                    overlay: shaded.overlay,
+                    part: Part::relative(
+                        outline
+                            .into_iter()
+                            .map(|point| view.project(point, height_at(point)))
+                            .collect(),
+                    ),
+                },
+            ));
+        }
     }
 }
 
@@ -650,7 +675,7 @@ fn paths(strips: Vec<Strip>, drawing: &Drawing) -> Vec<Shape> {
         let overlay = overlays
             .binary_search(&strip.overlay)
             .expect("the overlay of a strip is one of the overlays in use");
-        let part = Part::relative(strip.outline);
+        let part = strip.part;
         if !part.points.is_empty() {
             drawing.reach_to(part.low.y);
             drawing.reach_to(part.high.y);
@@ -691,8 +716,8 @@ mod tests {
         pieces
             .iter()
             .find(|piece| {
-                let xs = piece.outline.iter().map(|corner| corner.x);
-                let ys = piece.outline.iter().map(|corner| corner.y);
+                let xs = piece.part.points.iter().map(|corner| corner.x);
+                let ys = piece.part.points.iter().map(|corner| corner.y);
                 let (low_x, high_x) = (
                     xs.clone().fold(f64::INFINITY, f64::min),
                     xs.fold(f64::NEG_INFINITY, f64::max),
@@ -708,8 +733,8 @@ mod tests {
 
     /// The middle of the box round a piece.
     fn middle_of(piece: &Strip) -> Point {
-        let xs = piece.outline.iter().map(|corner| corner.x);
-        let ys = piece.outline.iter().map(|corner| corner.y);
+        let xs = piece.part.points.iter().map(|corner| corner.x);
+        let ys = piece.part.points.iter().map(|corner| corner.y);
         Point::new(
             (xs.clone().fold(f64::INFINITY, f64::min) + xs.fold(f64::NEG_INFINITY, f64::max)) / 2.0,
             (ys.clone().fold(f64::INFINITY, f64::min) + ys.fold(f64::NEG_INFINITY, f64::max)) / 2.0,
@@ -1020,8 +1045,8 @@ mod tests {
         };
         let mut cut = 0;
         for piece in shading.land.iter().chain(&shading.open_water) {
-            assert!(piece.outline.iter().all(|corner| inside(*corner)));
-            cut += usize::from(piece.outline.len() != 4);
+            assert!(piece.part.points.iter().all(|corner| inside(*corner)));
+            cut += usize::from(piece.part.points.len() != 4);
         }
         assert!(!shading.land.is_empty());
         assert!(cut > 0, "the rim cuts some cells in two");

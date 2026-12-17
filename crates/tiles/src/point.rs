@@ -49,15 +49,20 @@ impl Point {
         for ring in rings {
             for (index, from) in ring.iter().enumerate() {
                 let to = ring[(index + 1) % ring.len()];
-                if (from.y > self.y) != (to.y > self.y) {
-                    let across = from.x + (self.y - from.y) / (to.y - from.y) * (to.x - from.x);
-                    if across > self.x {
-                        crossings += 1;
-                    }
+                if self.ray_east_crosses(*from, to) {
+                    crossings += 1;
                 }
             }
         }
         crossings % 2 == 1
+    }
+
+    /// Whether a ray from the point to the east crosses the edge from `from` to `to`: the one test
+    /// of `inside`, for whoever counts the crossings of a ring's edges in another order or of a part
+    /// of them (`svg::ticks::Ring`).
+    pub(crate) fn ray_east_crosses(self, from: Point, to: Point) -> bool {
+        (from.y > self.y) != (to.y > self.y)
+            && from.x + (self.y - from.y) / (to.y - from.y) * (to.x - from.x) > self.x
     }
 
     /// The distance to a line of points; a closed line also has its last

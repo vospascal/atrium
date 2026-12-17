@@ -28,7 +28,7 @@
 
 use std::ops::Range;
 
-use crate::parallel::in_parallel;
+use crate::parallel::{in_parallel, runs};
 use crate::point::Point;
 
 /// The side of a cell of the grid, in metres.
@@ -147,6 +147,68 @@ impl Contour {
     }
 }
 
+/// The cells of the grid are walked in blocks of this many across and up when a level is traced.
+const BLOCK: usize = 16;
+
+/// The lowest and the highest height among the points of each block of cells (the points on the
+/// block's far edges too), so that a level is traced only through the blocks that hold it.
+/// A level passes through a cell only when one of its corners is at or above the level and
+/// another below it, so a block whose lowest is not below the level, or whose highest is below
+/// it, has no piece of that level. (A level crosses a few blocks of a map, and looking for it in
+/// all of its four million cells was the most of what tracing took: 45 ms of the relief after an
+/// edit of a 70 by 70 map went to 17.)
+struct Blocks {
+    across: usize,
+    lowest: Vec<f64>,
+    highest: Vec<f64>,
+}
+
+impl Blocks {
+    /// The lowest and the highest of `heights`, skipping what is NaN (outside the map): such a
+    /// point only takes its cell out of the tracing, and the block then holds the level for its
+    /// other cells.
+    fn of(grid: &Grid, heights: &[f64]) -> Blocks {
+        let (across, up) = (
+            (grid.columns - 1).div_ceil(BLOCK),
+            (grid.rows - 1).div_ceil(BLOCK),
+        );
+        let found = in_parallel(&runs(up, 4), |block_rows| {
+            let mut found = Vec::new();
+            for block_row in block_rows.clone() {
+                let rows = block_row * BLOCK..(block_row * BLOCK + BLOCK).min(grid.rows - 1) + 1;
+                for block_column in 0..across {
+                    let columns = block_column * BLOCK
+                        ..(block_column * BLOCK + BLOCK).min(grid.columns - 1) + 1;
+                    let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
+                    for row in rows.clone() {
+                        for height in &heights
+                            [row * grid.columns + columns.start..row * grid.columns + columns.end]
+                        {
+                            lowest = lowest.min(*height);
+                            highest = highest.max(*height);
+                        }
+                    }
+                    found.push((lowest, highest));
+                }
+            }
+            found
+        });
+        let (lowest, highest) = found.into_iter().flatten().unzip();
+        Blocks {
+            across,
+            lowest,
+            highest,
+        }
+    }
+
+    /// Whether a piece of `level` can be in the block: it has a point below the level and one at
+    /// or above it.
+    fn may_hold(&self, block_column: usize, block_row: usize, level: f64) -> bool {
+        let block = block_row * self.across + block_column;
+        self.lowest[block] < level && level <= self.highest[block]
+    }
+}
+
 /// Which side of a cell a crossing is on: a side is a horizontal or a vertical
 /// step between two grid points, named by its lower-left grid point. (Twelve bytes: a level
 /// of a large map has a million of them.)
@@ -191,9 +253,10 @@ pub(super) fn trace(
         })
         .filter(|(_, halfway, level)| !(*halfway && (interval <= HALFWAY_ABOVE || *level < 0.0)))
         .collect();
+    let blocks = Blocks::of(grid, grown);
     in_parallel(&levels, |(halves, halfway, level)| {
         let mut contours = Vec::new();
-        for mut contour in at_level(grid, grown, *level) {
+        for mut contour in at_level(grid, grown, &blocks, *level) {
             contour.step = halves.div_euclid(2);
             contour.halfway = *halfway;
             contours.extend(clip(contour, &inside));
@@ -213,14 +276,24 @@ pub(crate) struct Inside {
 }
 
 impl Inside {
-    /// The points of `heights` that have a height.
+    /// The points of `heights` that have a height, found on every core a run of words at a time.
     fn of(heights: &[f64]) -> Inside {
-        let mut bits = vec![0u64; heights.len().div_ceil(64)];
-        for (place, height) in heights.iter().enumerate() {
-            if !height.is_nan() {
-                bits[place / 64] |= 1 << (place % 64);
-            }
-        }
+        let words = heights.len().div_ceil(64);
+        let bits = in_parallel(&runs(words, 4096), |run| {
+            run.clone()
+                .map(|word| {
+                    let points = &heights[word * 64..(word * 64 + 64).min(heights.len())];
+                    points
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, height)| !height.is_nan())
+                        .fold(0u64, |bits, (bit, _)| bits | 1 << bit)
+                })
+                .collect::<Vec<u64>>()
+        })
+        .into_iter()
+        .flatten()
+        .collect();
         Inside { bits }
     }
 
@@ -235,26 +308,35 @@ impl Inside {
 /// and which points were inside. A cell with one corner inside then has all four.
 pub(super) fn extended(grid: &Grid, mut heights: Vec<f64>) -> (Vec<f64>, Inside) {
     let inside = Inside::of(&heights);
-    for row in 0..grid.rows {
-        for column in 0..grid.columns {
-            if inside.holds(row * grid.columns + column) {
-                continue;
-            }
-            // Only a point inside is read, and only a point outside is written. The sum starts
-            // where the sum of an iterator of numbers does, which is at minus nothing.
-            let (mut sum, mut known) = (-0.0, 0usize);
-            for up in row.saturating_sub(1)..=(row + 1).min(grid.rows - 1) {
-                for across in column.saturating_sub(1)..=(column + 1).min(grid.columns - 1) {
-                    if inside.holds(up * grid.columns + across) {
-                        sum += heights[up * grid.columns + across];
-                        known += 1;
+    // Only a point inside is read, and only a point outside is written, so the rows are worked
+    // out on every core from the heights as they were sampled and written after.
+    let found = in_parallel(&runs(grid.rows, 32), |rows| {
+        let mut found = Vec::new();
+        for row in rows.clone() {
+            for column in 0..grid.columns {
+                if inside.holds(row * grid.columns + column) {
+                    continue;
+                }
+                // The sum starts where the sum of an iterator of numbers does, which is at minus
+                // nothing.
+                let (mut sum, mut known) = (-0.0, 0usize);
+                for up in row.saturating_sub(1)..=(row + 1).min(grid.rows - 1) {
+                    for across in column.saturating_sub(1)..=(column + 1).min(grid.columns - 1) {
+                        if inside.holds(up * grid.columns + across) {
+                            sum += heights[up * grid.columns + across];
+                            known += 1;
+                        }
                     }
                 }
-            }
-            if known > 0 {
-                heights[row * grid.columns + column] = sum / known as f64;
+                if known > 0 {
+                    found.push((row * grid.columns + column, sum / known as f64));
+                }
             }
         }
+        found
+    });
+    for (place, height) in found.into_iter().flatten() {
+        heights[place] = height;
     }
     (heights, inside)
 }
@@ -324,7 +406,7 @@ fn clip(contour: Contour, inside: &impl Fn(Point) -> bool) -> Vec<Contour> {
         .collect()
 }
 
-fn at_level(grid: &Grid, heights: &[f64], level: f64) -> Vec<Contour> {
+fn at_level(grid: &Grid, heights: &[f64], blocks: &Blocks, level: f64) -> Vec<Contour> {
     let height = |column: usize, row: usize| heights[row * grid.columns + column];
     // Where the line crosses a side, by linear interpolation along it.
     let crossing_point = |side: Crossing| {
@@ -342,52 +424,62 @@ fn at_level(grid: &Grid, heights: &[f64], level: f64) -> Vec<Contour> {
         from + (to - from) * along
     };
 
+    // The cells are visited row after row and, along a row, left to right, as if every cell were
+    // looked at: the order of the pieces decides where a closed line starts. The blocks only say
+    // which stretches of a row have nothing in them.
     let mut pieces: Vec<(Crossing, Crossing)> = Vec::new();
     for row in 0..grid.rows - 1 {
-        for column in 0..grid.columns - 1 {
-            let corners = [
-                height(column, row),
-                height(column + 1, row),
-                height(column + 1, row + 1),
-                height(column, row + 1),
-            ];
-            if corners.iter().any(|value| value.is_nan()) {
+        for block_column in 0..blocks.across {
+            if !blocks.may_hold(block_column, row / BLOCK, level) {
                 continue;
             }
-            let case = corners
-                .iter()
-                .enumerate()
-                .map(|(bit, value)| usize::from(*value >= level) << bit)
-                .sum::<usize>();
-            let side = |vertical: bool, column: usize, row: usize| Crossing {
-                vertical,
-                column: column as u32,
-                row: row as u32,
-            };
-            let bottom = side(false, column, row);
-            let right = side(true, column + 1, row);
-            let top = side(false, column, row + 1);
-            let left = side(true, column, row);
-            let middle_up = corners.iter().sum::<f64>() / 4.0 >= level;
-            match case {
-                1 | 14 => pieces.push((left, bottom)),
-                2 | 13 => pieces.push((bottom, right)),
-                3 | 12 => pieces.push((left, right)),
-                4 | 11 => pieces.push((right, top)),
-                6 | 9 => pieces.push((bottom, top)),
-                7 | 8 => pieces.push((left, top)),
-                5 | 10 => {
-                    // A saddle: the two high corners are joined or not by the middle.
-                    let joined = (case == 5) == middle_up;
-                    if joined {
-                        pieces.push((bottom, right));
-                        pieces.push((left, top));
-                    } else {
-                        pieces.push((left, bottom));
-                        pieces.push((right, top));
-                    }
+            let columns =
+                block_column * BLOCK..(block_column * BLOCK + BLOCK).min(grid.columns - 1);
+            for column in columns {
+                let corners = [
+                    height(column, row),
+                    height(column + 1, row),
+                    height(column + 1, row + 1),
+                    height(column, row + 1),
+                ];
+                if corners.iter().any(|value| value.is_nan()) {
+                    continue;
                 }
-                _ => {}
+                let case = corners
+                    .iter()
+                    .enumerate()
+                    .map(|(bit, value)| usize::from(*value >= level) << bit)
+                    .sum::<usize>();
+                let side = |vertical: bool, column: usize, row: usize| Crossing {
+                    vertical,
+                    column: column as u32,
+                    row: row as u32,
+                };
+                let bottom = side(false, column, row);
+                let right = side(true, column + 1, row);
+                let top = side(false, column, row + 1);
+                let left = side(true, column, row);
+                let middle_up = corners.iter().sum::<f64>() / 4.0 >= level;
+                match case {
+                    1 | 14 => pieces.push((left, bottom)),
+                    2 | 13 => pieces.push((bottom, right)),
+                    3 | 12 => pieces.push((left, right)),
+                    4 | 11 => pieces.push((right, top)),
+                    6 | 9 => pieces.push((bottom, top)),
+                    7 | 8 => pieces.push((left, top)),
+                    5 | 10 => {
+                        // A saddle: the two high corners are joined or not by the middle.
+                        let joined = (case == 5) == middle_up;
+                        if joined {
+                            pieces.push((bottom, right));
+                            pieces.push((left, top));
+                        } else {
+                            pieces.push((left, bottom));
+                            pieces.push((right, top));
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -400,29 +492,28 @@ fn join(
     level: f64,
     crossing_point: impl Fn(Crossing) -> Point,
 ) -> Vec<Contour> {
-    // Every crossing with each piece that ends on it, in the order of the crossings and, at
-    // one crossing, of the pieces: one list, sorted. (A table of a list per crossing was ten
-    // times the pieces themselves, and what the tracing of a level held.)
+    // Every crossing with each piece end that is on it (a piece's number twice over, plus 1 for
+    // its second end), in the order of the crossings and, at one crossing, of the pieces: one
+    // list, sorted. (A table of a list per crossing was ten times the pieces themselves, and
+    // what the tracing of a level held.) `place` says where each piece end is in that list, so
+    // that the pieces that meet at a crossing are found beside it and not by a search.
     let mut at: Vec<(Crossing, u32)> = Vec::with_capacity(pieces.len() * 2);
     for (number, (first, second)) in pieces.iter().enumerate() {
-        at.push((*first, number as u32));
-        at.push((*second, number as u32));
+        at.push((*first, number as u32 * 2));
+        at.push((*second, number as u32 * 2 + 1));
     }
     at.sort_unstable();
-    let pieces_at = |crossing: Crossing| {
-        let from = at.partition_point(|(other, _)| *other < crossing);
-        at[from..]
-            .iter()
-            .take_while(move |(other, _)| *other == crossing)
-            .map(|(_, number)| *number as usize)
-    };
+    let mut place = vec![0u32; at.len()];
+    for (index, (_, end)) in at.iter().enumerate() {
+        place[*end as usize] = index as u32;
+    }
     let mut used = vec![false; pieces.len()];
     let mut contours = Vec::new();
     // Open lines start at a crossing with one piece; whatever is left is a ring.
     let open_starts = at
         .chunk_by(|one, next| one.0 == next.0)
         .filter(|found| found.len() == 1)
-        .map(|found| (found[0].0, found[0].1 as usize));
+        .map(|found| (found[0].0, found[0].1 as usize / 2));
     let ring_starts = (0..pieces.len()).map(|number| (pieces[number].0, number));
     for (is_open, starts) in [
         (true, open_starts.collect::<Vec<_>>()),
@@ -437,9 +528,21 @@ fn join(
             loop {
                 used[piece] = true;
                 let (first, second) = pieces[piece];
-                here = if first == here { second } else { first };
+                let end = usize::from(first == here);
+                here = if end == 1 { second } else { first };
                 crossings.push(here);
-                let Some(next) = pieces_at(here).find(|number| !used[*number]) else {
+                // The first piece end on this crossing, then those after it: the lowest number
+                // that is not used yet.
+                let mut index = place[piece * 2 + end] as usize;
+                while index > 0 && at[index - 1].0 == here {
+                    index -= 1;
+                }
+                let next = at[index..]
+                    .iter()
+                    .take_while(|(other, _)| *other == here)
+                    .map(|(_, end)| *end as usize / 2)
+                    .find(|number| !used[*number]);
+                let Some(next) = next else {
                     break;
                 };
                 piece = next;

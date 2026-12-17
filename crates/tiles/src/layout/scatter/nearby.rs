@@ -6,6 +6,7 @@
 //! (Asking every tree's place about every line and every pool made the scatter of a map of a
 //! hundred thousand tiles take 74 s; a map of 780 does it in 55 ms either way.)
 
+use crate::kinds::TileKind;
 use crate::layout::index::{measured_segments, Discs, PathIndex, SegmentIndex, SLACK};
 use crate::layout::lines::Line;
 use crate::layout::regions::Region;
@@ -175,6 +176,20 @@ impl<'a> Patches<'a> {
         }
     }
 
+    /// The regions of `ground` that `point` is inside, in their order: `holding` with the other
+    /// grounds left out before their boxes are looked at.
+    pub(super) fn holding_of(
+        &self,
+        ground: TileKind,
+        point: Point,
+    ) -> impl Iterator<Item = Held<'_>> + '_ {
+        self.regions
+            .iter()
+            .zip(&self.patches)
+            .filter(move |(region, patch)| region.ground == ground && patch.holds(region, point))
+            .map(|(region, patch)| Held { region, patch })
+    }
+
     /// The regions `point` is inside, in their order.
     pub(super) fn holding(&self, point: Point) -> impl Iterator<Item = Held<'_>> + '_ {
         self.regions
@@ -188,7 +203,6 @@ impl<'a> Patches<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kinds::TileKind;
 
     fn square(low: f64, high: f64) -> Vec<Point> {
         vec![

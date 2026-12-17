@@ -10,6 +10,7 @@
 
 use crate::kinds::{rules, Role};
 use crate::layout::{Layout, Line};
+use crate::parallel::{in_parallel, runs};
 use crate::point::Point;
 
 use super::drawing::Drawing;
@@ -23,6 +24,9 @@ const SPACING: f64 = 15.0;
 const LONGEST_WITHOUT: f64 = 8.0;
 /// How far a chevron is moved along the line to find dry ground, in steps of this many metres.
 const SEARCH_STEP: f64 = 0.5;
+
+/// How many lines one job looks for chevrons along (see `parallel::runs`).
+const LINES_PER_JOB: usize = 4;
 
 /// A chevron, in the map's coordinates: it points along `direction`.
 #[derive(Clone, Copy, Debug)]
@@ -143,13 +147,19 @@ fn chevrons_of(layout: &Layout, line: &Line) -> Vec<Chevron> {
     chevrons
 }
 
-/// Every chevron of the map, line by line.
+/// Every chevron of the map, line by line. The lines do not depend on one another, so a few at a
+/// time are done on every core and put together in the order of the lines (19 ms at 70x70 tiles
+/// when done one after the other).
 pub(super) fn chevrons(layout: &Layout) -> Vec<Chevron> {
-    layout
-        .lines
-        .iter()
-        .flat_map(|line| chevrons_of(layout, line))
-        .collect()
+    in_parallel(&runs(layout.lines.len(), LINES_PER_JOB), |lines| {
+        lines
+            .clone()
+            .flat_map(|line| chevrons_of(layout, &layout.lines[line]))
+            .collect::<Vec<Chevron>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The chevrons, over the water lines and the open water: thin, round, and

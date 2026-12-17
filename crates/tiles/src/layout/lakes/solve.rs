@@ -62,12 +62,17 @@ pub(super) const NORTH: usize = 1;
 pub(super) const WEST: usize = 2;
 pub(super) const SOUTH: usize = 3;
 
-/// No cell, in a list of the cells beside one.
-const NONE: usize = usize::MAX;
-
 /// How small the residual has to be, against what is put in: a hundred thousandth. The speeds that come
 /// out are right to far better than the depth of a lake is known.
 const TOLERANCE: f64 = 1e-5;
+
+/// What the iteration reads of a cell.
+struct Row {
+    diagonal: f64,
+    preconditioner: f64,
+    conductances: [f64; 4],
+    others: [usize; 4],
+}
 
 /// The harmonic mean of two depths: the depth a face carries.
 fn between(one: f64, other: f64) -> f64 {
@@ -128,34 +133,36 @@ pub(super) fn solve(cells: &[Cell], side: f64, friction: bool) -> Option<Solved>
             })
         })
         .collect();
-    let others: Vec<[usize; 4]> = cells
-        .iter()
-        .map(|cell| {
-            cell.beyond.map(|beyond| match beyond {
-                Beyond::Cell(other) => other,
-                _ => NONE,
-            })
-        })
-        .collect();
-    let diagonal: Vec<f64> = conductances
-        .iter()
-        .map(|faces| faces.iter().sum())
-        .collect();
-    let apply = |potential: &[f64], result: &mut [f64]| {
-        for index in 0..count {
-            if cells[index].held {
-                result[index] = potential[index];
-                continue;
-            }
-            let mut sum = diagonal[index] * potential[index];
-            for face in 0..4 {
-                if others[index][face] != NONE {
-                    sum -= conductances[index][face] * potential[others[index][face]];
+    // What the loop reads of a cell lies together: the diagonal, the preconditioner, and the four
+    // faces' conductance and the cell beyond each. A face with no cell beyond points at the slot after
+    // the last cell, which holds 0 for ever and has a conductance of 0, so it takes exactly nothing from
+    // the sum (x - 0 * 0 is x to the bit) and the loop needs no test. A held cell keeps the potential
+    // 0 whatever is done to it, so its row is the identity.
+    let rows: Vec<Row> = (0..count)
+        .map(|index| {
+            let held = cells[index].held;
+            let diagonal: f64 = conductances[index].iter().sum();
+            let mut row = Row {
+                diagonal: if held { 1.0 } else { diagonal },
+                preconditioner: if held || diagonal <= 0.0 {
+                    1.0
+                } else {
+                    1.0 / diagonal
+                },
+                conductances: [0.0; 4],
+                others: [count; 4],
+            };
+            if !held {
+                for (face, beyond) in cells[index].beyond.iter().enumerate() {
+                    if let Beyond::Cell(other) = beyond {
+                        row.conductances[face] = conductances[index][face];
+                        row.others[face] = *other;
+                    }
                 }
             }
-            result[index] = sum;
-        }
-    };
+            row
+        })
+        .collect();
     let rhs: Vec<f64> = (0..count)
         .map(|index| {
             if cells[index].held {
@@ -165,56 +172,63 @@ pub(super) fn solve(cells: &[Cell], side: f64, friction: bool) -> Option<Solved>
             }
         })
         .collect();
-    let preconditioner: Vec<f64> = (0..count)
-        .map(|index| {
-            if cells[index].held || diagonal[index] <= 0.0 {
-                1.0
-            } else {
-                1.0 / diagonal[index]
-            }
-        })
-        .collect();
 
-    let mut potential = vec![0.0; count];
+    // the unknowns and the vectors of the iteration have the extra slot that stays 0
+    let mut potential = vec![0.0; count + 1];
     let mut residual = rhs.clone();
-    let mut preconditioned: Vec<f64> = (0..count)
-        .map(|index| residual[index] * preconditioner[index])
+    residual.push(0.0);
+    let mut preconditioned: Vec<f64> = rows
+        .iter()
+        .zip(&residual)
+        .map(|(row, value)| value * row.preconditioner)
         .collect();
+    preconditioned.push(0.0);
     let mut direction = preconditioned.clone();
-    let mut progress: f64 = (0..count)
-        .map(|index| residual[index] * preconditioned[index])
-        .sum();
-    let start: f64 = rhs.iter().map(|value| value * value).sum::<f64>().sqrt();
-    let mut applied = vec![0.0; count];
+    let mut progress: f64 = (0..count).fold(-0.0, |sum, index| {
+        sum + residual[index] * preconditioned[index]
+    });
+    let mut residual_squared: f64 = rhs.iter().map(|value| value * value).sum();
+    let start = residual_squared.sqrt();
+    let mut applied = vec![0.0; count + 1];
+    // Three passes over the cells an iteration, each adding its sums in the order of the cells: the
+    // product with the matrix and the curvature, then the step, the residual, its square sum and the
+    // preconditioned residual with its product, then the new direction.
     for _ in 0..(20 * count + 200) {
-        let norm: f64 = residual
-            .iter()
-            .map(|value| value * value)
-            .sum::<f64>()
-            .sqrt();
-        if norm <= TOLERANCE * start {
+        if residual_squared.sqrt() <= TOLERANCE * start {
             break;
         }
-        apply(&direction, &mut applied);
-        let curvature: f64 = (0..count)
-            .map(|index| direction[index] * applied[index])
-            .sum();
+        let mut curvature = -0.0;
+        for ((row, own), applied) in rows.iter().zip(&direction).zip(applied.iter_mut()) {
+            let mut sum = row.diagonal * own;
+            for face in 0..4 {
+                sum -= row.conductances[face] * direction[row.others[face]];
+            }
+            *applied = sum;
+            curvature += own * sum;
+        }
         if curvature <= 0.0 {
             break;
         }
         let step = progress / curvature;
-        for index in 0..count {
-            potential[index] += step * direction[index];
-            residual[index] -= step * applied[index];
-            preconditioned[index] = residual[index] * preconditioner[index];
+        residual_squared = -0.0;
+        let mut next = -0.0;
+        for ((((potential, residual), preconditioned), (direction, applied)), row) in potential
+            .iter_mut()
+            .zip(residual.iter_mut())
+            .zip(preconditioned.iter_mut())
+            .zip(direction.iter().zip(applied.iter()))
+            .zip(&rows)
+        {
+            *potential += step * direction;
+            *residual -= step * applied;
+            residual_squared += *residual * *residual;
+            *preconditioned = *residual * row.preconditioner;
+            next += *residual * *preconditioned;
         }
-        let next: f64 = (0..count)
-            .map(|index| residual[index] * preconditioned[index])
-            .sum();
         let share = next / progress;
         progress = next;
-        for index in 0..count {
-            direction[index] = preconditioned[index] + share * direction[index];
+        for (direction, preconditioned) in direction.iter_mut().zip(&preconditioned).take(count) {
+            *direction = preconditioned + share * *direction;
         }
     }
 

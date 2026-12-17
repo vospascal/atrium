@@ -212,6 +212,76 @@ pub(super) fn ticks_of(
     Some((ticks.clone(), outside * 2 > ticks.len()))
 }
 
+/// How many horizontal bands a ring's edges are sorted into, at most, and the fewest edges per band
+/// worth having.
+const MOST_BANDS: usize = 64;
+const EDGES_PER_BAND: usize = 8;
+
+/// A closed line (an open one joined end to start) that answers "is this point inside" as
+/// `Point::inside` does, but looks only at the edges whose height range holds the point's height.
+/// The answer is a count of crossings, so which edges are looked at and in what order changes
+/// nothing; the edges the ray cannot cross are the ones left out. Asking every point of every other
+/// line about every edge of a ring was 474 million edge tests on a 70 by 70 map, about
+/// 60 % of the notes step.
+struct Ring<'a> {
+    points: &'a [Point],
+    low: f64,
+    /// A band's height in metres, zero when the ring has no height.
+    band_height: f64,
+    high: f64,
+    /// For each band, the edges (the point they start at) that reach into it.
+    bands: Vec<Vec<u32>>,
+}
+
+impl<'a> Ring<'a> {
+    /// The ring of `points`, whose lowest and highest `y` are `low` and `high`.
+    fn new(points: &'a [Point], low: f64, high: f64) -> Ring<'a> {
+        let count = (points.len() / EDGES_PER_BAND).clamp(1, MOST_BANDS);
+        let band_height = (high - low) / count as f64;
+        let mut ring = Ring {
+            points,
+            low,
+            high,
+            band_height,
+            bands: vec![Vec::new(); count],
+        };
+        for (index, from) in points.iter().enumerate() {
+            let to = points[(index + 1) % points.len()];
+            for band in ring.band_of(from.y.min(to.y))..=ring.band_of(from.y.max(to.y)) {
+                ring.bands[band].push(index as u32);
+            }
+        }
+        ring
+    }
+
+    /// The band `y` falls in; the order of `y` is kept, so an edge from `y` to `y'` is in every band
+    /// from the one of the lower to the one of the higher.
+    fn band_of(&self, y: f64) -> usize {
+        if self.band_height > 0.0 {
+            (((y - self.low) / self.band_height) as usize).min(self.bands.len() - 1)
+        } else {
+            0
+        }
+    }
+
+    /// Whether `point` is inside, by the even-odd rule of `Point::inside`: a ray to the east
+    /// crosses an odd number of edges. Outside the ring's heights no edge is crossed.
+    fn contains(&self, point: Point) -> bool {
+        if !(point.y >= self.low && point.y <= self.high) {
+            return false;
+        }
+        let mut crossings = 0;
+        for &index in &self.bands[self.band_of(point.y)] {
+            let from = self.points[index as usize];
+            let to = self.points[(index as usize + 1) % self.points.len()];
+            if point.ray_east_crosses(from, to) {
+                crossings += 1;
+            }
+        }
+        crossings % 2 == 1
+    }
+}
+
 /// The ticks of the lines of `contours` that have some, and have no line with
 /// ticks inside them: the half-way lines (`halfway`) on their drawn stretches only.
 ///
@@ -258,7 +328,7 @@ pub(super) fn all(
         in_parallel(&numbered, |&(number, outer)| {
             let outline = &contours[outer.contour];
             let (low, high) = boxes[number];
-            let rings = std::slice::from_ref(&outline.points);
+            let ring = Ring::new(&outline.points, low.y, high.y);
             // A closed line is not crossed by another, so one point of each
             // other line says if it is inside; an open one's chord is crossed,
             // so more are looked at.
@@ -278,7 +348,7 @@ pub(super) fn all(
                             .points
                             .iter()
                             .step_by(every)
-                            .any(|point| point.inside(rings))
+                            .any(|point| ring.contains(*point))
                 },
             )
         });

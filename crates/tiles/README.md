@@ -2522,9 +2522,8 @@ were waiting, none of them the work itself. Each answer is the same (`made` of 7
 - **The heights and fingerprints of the pieces written afresh are made on every core**; a taken piece keeps its own.
 - **The questions the currents put to the beach are asked on every core** (135 ms of the currents', on one).
 
-Left, of an edit on 70x70, after the lakes and the currents are kept (below): every other step is still of the
-whole map. The largest are the pieces written (209 ms), the chains (148), the pools (126), the relief (112) and
-the notes (106); `docs/map-creation-speed-plan.md` has the rounds for them.
+Left, of an edit on 70x70, after the lakes and the currents are kept and the steps below are made faster: every
+step is still of the whole map (`docs/map-creation-speed-plan.md` has the round that takes pieces after any edit).
 
 ### A solve is kept when what it is solved from is the same (2026-12-17)
 
@@ -2563,6 +2562,71 @@ input is the same to the bit, and solved when it is not:
 
 What it costs: the cells of every solve of the last layout are held beside the fields (`Kept::held_bytes` counts
 them), and the currents' two arrays.
+
+### The steps that did a thing many times over, or on one core (2026-12-17)
+
+Each step below is the same to the bit (`made` unchanged), and faster because it stopped doing something again or
+alone. Measured on a 70x70 start map, 14 cores, quiet machine:
+
+| step | before | after |
+|---|---|---|
+| chains | 148 ms | 20 ms |
+| pools | 126 ms | 11 ms |
+| trees | 38 ms | 4.5 ms |
+| notes | 106 ms | 27 ms |
+| shading | 84 ms | 54 ms |
+| sheet | 38 ms | 10.5 ms |
+| relief after an edit | 70 to 120 ms | 36 to 38 ms |
+| lakes and the bed, first load (a lake's solve 31 to 12 ms) | 275 ms | 138 ms |
+| the sea's currents when solved (a round 41 to 47 ms to 13 to 15) | 270 to 290 ms | 110 to 125 ms |
+| first load, layout + pieces | 0.68 + 1.08 s | 0.29 + 0.79 s |
+| a usual painted tile, layout + pieces + its 4 chunks | 0.47 + 0.58 + 0.02 = 1.1 s | 0.20 + 0.39 + 0.02 = 0.6 s |
+| a tile by the beach (32 chunks, the currents solved again) | 1.45 s | 0.20 + 0.55 + 0.05 = 0.8 s |
+
+What is deliberate and would look wrong to a later reader:
+
+- **Chains settle in rounds of a snapshot** (`chains/settle.rs`): every chain is judged against the chains as the
+  round began and the reshaping comes after, in order, so the judging runs on every core. Do not let a reshaped
+  chain be seen by later chains of the same round. **A chain that was not reshaped in the round before is judged
+  only against the chains that were** (`Obstacles::breaks_among_replacements`): it broke nothing then (one that
+  breaks is always reshaped; the rule rests on that), its own line is the same, and a segment's verdict is "any
+  obstacle too near", each obstacle judged alone, so only what moved can add a break. The obstacles keep their
+  first index and hold the reshaped chains in a small second one (`Obstacles::replace`); building the index of
+  everything again was 2.3 ms of a 3.5 ms round, 12 times.
+- **Pools and trees are found a column of cells a job** and joined in column order, which is the order they came
+  out in before and the order the pieces depend on. In `pools::candidates` the search for the nearest shore
+  (`has_swales_near`, nearly all of the 126 ms) comes after "in a patch of the kind, or rolled for a round pool":
+  it cannot be stricter, since a round pool is judged at its warped middle, up to 3.8 m from the cell's point.
+  `Patches::holding_of` asks only the regions of the kind, so the sea's region costs nothing.
+- **Whether a line has another inside it** (`svg/ticks.rs`, `Ring`) is asked of the edges at the point's height
+  only, sorted into at most 64 bands: every point of every other line against every edge of the ring was 474
+  million edge tests, 60% of the notes. The crossing count is a whole number, so which edges are looked at changes
+  nothing; `Ring` and `Point::inside` share the one test (`Point::ray_east_crosses`). This was not among the leads
+  a reading of the code gave (those named the numbers' `clear` test and the labels' overlap, 9 ms together): the
+  parts were timed first.
+- **A `Drawing` is not shared between cores** (its reach and its heights already asked for are a `Cell` and a
+  `RefCell`): the notes hand a job the drawing's outline or samples, and each layer of the sheet is written by a
+  job with a drawing of its own (`svg/assemble.rs`), whose reach is added to the sheet's after, a lowest and a
+  highest. `Layer::ALL` is in the order of cost, so the dearest job starts first; the order the layers are drawn
+  in is the order `assemble` takes them, as before.
+- **A row of the shading is made whole on its core**, cells, runs and strips with their boxes, and the rows joined
+  in order. A flat cell is not skipped before its lookups: it may be a pond or open water with a tint of depth.
+- **A height line is looked for only in the 16 by 16 blocks of cells that hold its level** (`contours.rs`,
+  `Blocks`), but the cells are still visited row after row, left to right: that order decides where a closed line
+  starts. Do not walk block by block. The pieces at a crossing are read beside the piece's place in the sorted
+  list, not searched for.
+- **The two conjugate-gradient solvers add every sum on one thread in the order of the cells**
+  (`lakes/solve.rs`, `circulation.rs` `balance`): a sum in chunks ends in another last bit. So an iteration is
+  three passes instead of seven, over rows that hold a cell's diagonal, conductances and neighbours together, and
+  not spread over cores (an iteration is 16 µs for a lake and 45 µs for the currents, less than starting threads).
+  A face with no cell beyond points at a slot after the last cell that holds 0 for ever, with a conductance of 0:
+  it takes exactly nothing from the sum (x - 0 * 0 is x to the bit) and the loop needs no test.
+
+Left, of a usual painted tile (0.6 s): the pieces written with their water and grounds (180 to 195 ms, all of
+them, though 4 changed), the shading (54), the lakes and the bed (50), the heights and fingerprints (41), the
+relief (37, of which 24 the sampling of the changed cells), the notes (27), the marram (27), the currents'
+questions (25) and the chains (20). Of a first load (1.1 s): the relief (330 ms, a height every metre), the pieces
+written (190), the lakes (138) and the currents (120).
 
 ### After an edit the heights are sampled only where the surface differs (2026-12-10)
 

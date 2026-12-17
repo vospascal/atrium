@@ -690,8 +690,12 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   57 ms; the first load in the window 4.5 to 2.45 s), B the
   currents and the lake solves kept when their input is equal (DONE 2026-12-17: a usual tile on screen 1.65 to
   1.12 s after the edit, the lakes 325 to 52 ms and the currents 280 to 25 ms; a tile by the beach solves the
-  currents again, 1.45 s), C the serial and wasteful steps, D pieces taken
-  after any edit, E what changes the output and needs Pascal's OK.
+  currents again, 1.45 s), C the serial and wasteful steps (DONE 2026-12-17, six agents, a step each: chains
+  148 to 20 ms, pools 126 to 11, notes 106 to 27, sheet 38 to 10, the relief after an edit to 37, both solvers
+  2 to 3 times faster; a usual tile on screen 0.67 s after the edit, by the beach 0.84 s, the first load in the
+  window 2.4 to 1.5 s), D pieces taken
+  after any edit (next: the pieces written are 190 ms of a tile's 0.67 s, and the first path after a painted tile
+  writes them all again, 0.42 s), E what changes the output and needs Pascal's OK.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

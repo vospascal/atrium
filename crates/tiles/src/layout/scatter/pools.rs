@@ -25,9 +25,10 @@
 use crate::kinds::{rules, Role, TileKind};
 use crate::layout::height::Surface;
 use crate::layout::ponds::{lobed, long, Pool};
+use crate::parallel::in_parallel;
 use crate::point::{smoothstep, Point};
 
-use super::grid::{candidate, cells, roll, size, turns, width};
+use super::grid::{candidate, columns, roll, size, turns, width};
 use super::nearby::Nearby;
 use super::World;
 
@@ -92,40 +93,62 @@ pub(super) fn candidates(world: &World, nearby: &Nearby) -> Vec<Candidate> {
             Role::OpenWater(_) | Role::Pool(_) | Role::Line(_) => None,
         };
         let troughs = pool_rules.troughs.zip(swales);
+        // Where a kind has no region there is no patch for a pool's middle to be in.
+        if !world.regions.iter().any(|region| region.ground == kind) {
+            continue;
+        }
         // The cells in a patch of the kind within reach of open water, with the roll that orders them.
-        let mut by_a_trough: Vec<(f64, i64, i64)> = Vec::new();
-        for (across, up) in cells(world.bounds, pool_rules.cell) {
-            let roll = roll(world.seed, across, up);
-            let point = candidate(world.seed, across, up, pool_rules.cell, 1.0);
-            if let Some((_, swales)) = troughs {
-                if world.surface.has_swales_near(point, swales) {
-                    if is_in_patch(point, kind, nearby) {
-                        by_a_trough.push((roll, across, up));
+        // A column of cells at a time, on every core, and the columns joined in their order.
+        let columns = columns(world.bounds, pool_rules.cell);
+        let found = in_parallel(&columns, |(across, ups)| {
+            let mut round: Vec<Candidate> = Vec::new();
+            let mut by_a_trough: Vec<(f64, i64, i64)> = Vec::new();
+            for up in ups.clone() {
+                let across = *across;
+                let roll = roll(world.seed, across, up);
+                let point = candidate(world.seed, across, up, pool_rules.cell, 1.0);
+                if let Some((_, swales)) = troughs {
+                    // Only a cell in a patch, or one that is rolled for a round pool, can come
+                    // to anything: the nearest shore is looked for after these.
+                    let in_patch = is_in_patch(point, kind, nearby);
+                    if !in_patch && roll >= pool_rules.chance {
+                        continue;
                     }
+                    if world.surface.has_swales_near(point, swales) {
+                        if in_patch {
+                            by_a_trough.push((roll, across, up));
+                        }
+                        continue;
+                    }
+                }
+                if roll >= pool_rules.chance {
                     continue;
                 }
-            }
-            if roll >= pool_rules.chance {
-                continue;
-            }
-            let radius = size(world.seed, across, up, pool_rules.radius);
-            let lobes = pool_rules
-                .lobes
-                .map(|depth| (depth, turns(world.seed, across, up)));
-            let pool = lobed(kind, point, radius, lobes, world.warp);
-            if !is_placeable(&pool, kind, nearby) {
-                continue;
-            }
-            if let Some(middle) = pool_rules.middle {
-                let depth = world.surface.depth(pool.centre, kind);
-                let chance = pool_rules.chance * smoothstep(0.0, middle, depth);
-                if roll >= chance || depth < pool.radius + EDGE_GROUND {
+                let radius = size(world.seed, across, up, pool_rules.radius);
+                let lobes = pool_rules
+                    .lobes
+                    .map(|depth| (depth, turns(world.seed, across, up)));
+                let pool = lobed(kind, point, radius, lobes, world.warp);
+                if !is_placeable(&pool, kind, nearby) {
                     continue;
                 }
+                if let Some(middle) = pool_rules.middle {
+                    let depth = world.surface.depth(pool.centre, kind);
+                    let chance = pool_rules.chance * smoothstep(0.0, middle, depth);
+                    if roll >= chance || depth < pool.radius + EDGE_GROUND {
+                        continue;
+                    }
+                }
+                if is_level(&pool, world.surface) {
+                    round.push(Candidate { pool, gap: None });
+                }
             }
-            if is_level(&pool, world.surface) {
-                pools.push(Candidate { pool, gap: None });
-            }
+            (round, by_a_trough)
+        });
+        let mut by_a_trough: Vec<(f64, i64, i64)> = Vec::new();
+        for (round, along_a_trough) in found {
+            pools.extend(round);
+            by_a_trough.extend(along_a_trough);
         }
         if let Some((troughs, swales)) = troughs {
             by_a_trough.sort_by(|first, second| first.0.total_cmp(&second.0));
@@ -158,10 +181,7 @@ pub(super) fn candidates(world: &World, nearby: &Nearby) -> Vec<Candidate> {
 
 /// Whether `point` is in a region of `kind`.
 fn is_in_patch(point: Point, kind: TileKind, nearby: &Nearby) -> bool {
-    nearby
-        .patches
-        .holding(point)
-        .any(|held| held.region.ground == kind)
+    nearby.patches.holding_of(kind, point).next().is_some()
 }
 
 /// Whether every point of the outline of `pool` is in the one region of `kind`
@@ -169,8 +189,8 @@ fn is_in_patch(point: Point, kind: TileKind, nearby: &Nearby) -> bool {
 fn is_inside_patch(pool: &Pool, kind: TileKind, nearby: &Nearby) -> bool {
     nearby
         .patches
-        .holding(pool.centre)
-        .find(|held| held.region.ground == kind)
+        .holding_of(kind, pool.centre)
+        .next()
         .is_some_and(|held| pool.outline.iter().all(|point| held.holds(*point)))
 }
 

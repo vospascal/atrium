@@ -10,7 +10,8 @@
 //! run along the projected line, and leaves out a number that would cover one
 //! already placed. The spot heights are placed first, the line numbers round them.
 
-use crate::layout::Relief;
+use crate::layout::{Contour, Relief};
+use crate::parallel::in_parallel;
 use crate::point::Point;
 
 use super::contour_numbers::{stretches, Taken, RIM_MARGIN};
@@ -75,14 +76,19 @@ impl Annotations {
             });
             // A top is a spot height when it is the top of a ring that is a hilltop
             // (a hill the rim cuts has no top that is known) and stands out of its surroundings.
-            let tops: Vec<Spot> = lines
+            let hilltops: Vec<&LineTicks> = lines
                 .iter()
                 .filter(|line| line.hilltop && relief.contours[line.contour].closed)
-                .filter_map(|line| top_of(&relief.contours[line.contour].points, &relief.samples))
-                .filter(|top| {
+                .collect();
+            // Each ring's top is found from that ring alone: on every core, kept in the order of the lines.
+            let tops: Vec<Spot> = in_parallel(&hilltops, |line| {
+                top_of(&relief.contours[line.contour].points, &relief.samples).filter(|top| {
                     is_prominent(top.height, top.point, |point| layout.surface.height(point))
                 })
-                .collect();
+            })
+            .into_iter()
+            .flatten()
+            .collect();
             OfGround {
                 halfway,
                 lines,
@@ -259,16 +265,25 @@ fn number_the_index_lines(drawing: &Drawing, relief: &Relief, labels: &mut Vec<L
             .map(|tree| (tree.point, tree.radius))
             .collect(),
     );
-    for contour in relief
+    let lines: Vec<(&Contour, String, f64)> = relief
         .contours
         .iter()
         .filter(|contour| contour.is_index() && !contour.below_water())
-    {
-        let text = format!("{}", contour.level);
-        let window = text_width(&text, LABEL_FONT_SIZE) + WINDOW_EXTRA;
-        let sections = stretches(&contour.points, contour.closed, window, |point| {
-            drawing.outline.clear_by(point, RIM_MARGIN) && taken.is_free(point)
-        });
+        .map(|contour| {
+            let text = format!("{}", contour.level);
+            let window = text_width(&text, LABEL_FONT_SIZE) + WINDOW_EXTRA;
+            (contour, text, window)
+        })
+        .collect();
+    // The stretches of a line depend on that line alone (what is placed is asked about after):
+    // they are worked out on every core, and the numbers are placed one line after the other.
+    let outline = &drawing.outline;
+    let stretches_of_lines = in_parallel(&lines, |(contour, _, window)| {
+        stretches(&contour.points, contour.closed, *window, |point| {
+            outline.clear_by(point, RIM_MARGIN) && taken.is_free(point)
+        })
+    });
+    for ((contour, text, _), sections) in lines.iter().zip(stretches_of_lines) {
         for section in sections {
             for stretch in section {
                 let page = drawing.at(stretch.middle, contour.level);
@@ -277,7 +292,7 @@ fn number_the_index_lines(drawing: &Drawing, relief: &Relief, labels: &mut Vec<L
                 let ahead = drawing.at(stretch.middle + stretch.direction, contour.level);
                 let behind = drawing.at(stretch.middle - stretch.direction, contour.level);
                 let angle = readable_angle(ahead - behind);
-                let covers = Rectangle::of_text(page, &text, angle);
+                let covers = Rectangle::of_text(page, text, angle);
                 if labels.iter().any(|label| label.covers.overlaps(&covers)) {
                     continue;
                 }

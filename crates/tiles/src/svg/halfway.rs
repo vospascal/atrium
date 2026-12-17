@@ -16,6 +16,7 @@
 //! along the line each of its points is, and whether the ground there is gentle.
 
 use crate::layout::Contour;
+use crate::parallel::in_parallel;
 use crate::point::Point;
 
 use super::line_walk::{between, distances, length};
@@ -56,33 +57,38 @@ pub(super) struct Halfway {
 pub(super) fn drawn(
     contours: &[Contour],
     interval: f64,
-    slope_at: impl Fn(Point) -> Option<f64>,
+    slope_at: impl Fn(Point) -> Option<f64> + Sync,
 ) -> Vec<Halfway> {
     let limit = gentle_below(interval);
-    contours
+    let lines: Vec<(usize, &Contour)> = contours
         .iter()
         .enumerate()
         .filter(|(_, contour)| contour.is_halfway())
-        .filter_map(|(number, contour)| {
-            let points = &contour.points;
-            let gentle: Vec<bool> = points
-                .iter()
-                .map(|point| slope_at(*point).is_some_and(|slope| slope < limit))
-                .collect();
-            let total = length(points, contour.closed);
-            let ranges = stretches(&distances(points), &gentle, total, contour.closed);
-            let pieces: Vec<Vec<Point>> = ranges
-                .iter()
-                .map(|(from, to)| between(points, contour.closed, *from, *to))
-                .filter(|piece| piece.len() >= 2)
-                .collect();
-            (!pieces.is_empty()).then_some(Halfway {
-                contour: number,
-                ranges,
-                pieces,
-            })
+        .collect();
+    // A line's stretches depend on that line alone: they are worked out on every core and kept in
+    // the order of the lines.
+    in_parallel(&lines, |&(number, contour)| {
+        let points = &contour.points;
+        let gentle: Vec<bool> = points
+            .iter()
+            .map(|point| slope_at(*point).is_some_and(|slope| slope < limit))
+            .collect();
+        let total = length(points, contour.closed);
+        let ranges = stretches(&distances(points), &gentle, total, contour.closed);
+        let pieces: Vec<Vec<Point>> = ranges
+            .iter()
+            .map(|(from, to)| between(points, contour.closed, *from, *to))
+            .filter(|piece| piece.len() >= 2)
+            .collect();
+        (!pieces.is_empty()).then_some(Halfway {
+            contour: number,
+            ranges,
+            pieces,
         })
-        .collect()
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// One run of points that are all gentle or all not: from how far along it

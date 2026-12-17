@@ -8,12 +8,15 @@
 //! the core, and whether the kind has trees there at all (a heath's grow only
 //! round its edge).
 
+use std::ops::RangeInclusive;
+
 use crate::kinds::{rules, TileKind, TreeRules};
 use crate::layout::index::Discs;
 use crate::layout::ponds::Pool;
+use crate::parallel::in_parallel;
 use crate::point::Point;
 
-use super::grid::{candidate, cells, present, size};
+use super::grid::{candidate, columns, present, size};
 use super::nearby::Nearby;
 use super::water::Water;
 use super::World;
@@ -63,7 +66,9 @@ pub(super) fn build(world: &World, nearby: &Nearby, pools: &[Pool], water: &Wate
             .chain(pools)
             .map(|pool| (pool.centre, pool.radius)),
     );
-    let mut trees = Vec::new();
+    // A column of the cells of a kind is a job, on every core. The jobs are in the order the
+    // trees come out in, kind by kind and column by column, and so are their results.
+    let mut jobs: Vec<(TileKind, TreeRules, (i64, RangeInclusive<i64>))> = Vec::new();
     for kind in TileKind::ALL {
         let Some(tree_rules) = rules(kind).trees else {
             continue;
@@ -71,12 +76,19 @@ pub(super) fn build(world: &World, nearby: &Nearby, pools: &[Pool], water: &Wate
         if !world.regions.iter().any(|region| region.ground == kind) {
             continue;
         }
-        trees.extend(grow(world, nearby, &wet, water, kind, tree_rules));
+        for (across, ups) in columns(world.bounds, tree_rules.cell) {
+            jobs.push((kind, tree_rules, (across, ups)));
+        }
     }
-    trees
+    in_parallel(&jobs, |(kind, tree_rules, column)| {
+        grow(world, nearby, &wet, water, *kind, *tree_rules, column)
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
-/// The trees of one kind in its regions.
+/// The trees of one kind in its regions, in one column of its cells.
 fn grow(
     world: &World,
     nearby: &Nearby,
@@ -84,9 +96,11 @@ fn grow(
     water: &Water,
     kind: TileKind,
     tree_rules: TreeRules,
+    (across, ups): &(i64, RangeInclusive<i64>),
 ) -> Vec<Tree> {
     let mut trees = Vec::new();
-    for (across, up) in cells(world.bounds, tree_rules.cell) {
+    for up in ups.clone() {
+        let across = *across;
         if !present(world.seed, across, up, tree_rules.chance) {
             continue;
         }

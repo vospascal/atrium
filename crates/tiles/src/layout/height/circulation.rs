@@ -474,6 +474,14 @@ impl Circulation {
     }
 }
 
+/// A cell of the set-up's equation: its diagonal, and the four places its neighbours are at in the list
+/// of the unknown cells with the conductance of the face to each.
+struct Row {
+    diagonal: f64,
+    conductances: [f64; 4],
+    others: [u32; 4],
+}
+
 /// The current that balances the waves' `push` against the set-up and the bed's friction (`stirring`, mu
 /// in m/s, at each cell), on a grid `columns` wide, where `depth` is wet and the `open` cells hold the
 /// set-up at nothing: div((d push - g d^2 grad eta) / mu) = 0 for eta, then u from eta.
@@ -550,75 +558,121 @@ fn balance(
         .into_iter()
         .filter(|&index| diagonal[index] > 0.0)
         .collect();
-    // each cell's unknown neighbours and their faces' conductance, found once
-    let links: Vec<Vec<(usize, f64)>> = cells
+    // The solve runs on the unknown cells alone, numbered in grid order, so that what a cell reads is
+    // close by. Each has its diagonal, and its up to four unknown neighbours (in the order east, west,
+    // north, south) with the faces' conductance, found once. A missing neighbour points at the slot after
+    // the last cell, which holds 0 for ever, with a conductance of 0: it takes exactly nothing from the
+    // sum (x - 0 * 0 is x to the bit), and the loop needs no test.
+    let mut number = vec![usize::MAX; count];
+    for (place, &index) in cells.iter().enumerate() {
+        number[index] = place;
+    }
+    let missing = cells.len();
+    let rows: Vec<Row> = cells
         .iter()
         .map(|&index| {
-            faces(index)
+            let mut row = Row {
+                diagonal: diagonal[index],
+                conductances: [0.0; 4],
+                others: [missing as u32; 4],
+            };
+            let linked = faces(index)
                 .into_iter()
                 .flatten()
                 .filter(|(other, _)| unknown(*other))
                 .filter_map(|(other, normal)| {
                     face_terms(index, other, normal)
                         .map(|(conductance_face, _)| (other, conductance_face))
-                })
-                .collect()
+                });
+            for (slot, (other, conductance_face)) in linked.enumerate() {
+                // An unknown cell with a wet neighbour has that face's conductance in its diagonal, so
+                // it is above 0 and the cell is numbered; one that is not (a face that carries
+                // nothing) keeps the slot that takes nothing.
+                if number[other] != usize::MAX {
+                    row.conductances[slot] = conductance_face;
+                    row.others[slot] = number[other] as u32;
+                }
+            }
+            row
         })
         .collect();
-    let apply = |values: &[f64], into: &mut [f64]| {
-        for (&index, links) in cells.iter().zip(&links) {
-            let mut sum = diagonal[index] * values[index];
-            for &(other, conductance_face) in links {
-                sum -= conductance_face * values[other];
-            }
-            into[index] = sum;
+    let apply_row = |place: usize, values: &[f64]| -> f64 {
+        let row = &rows[place];
+        let mut sum = row.diagonal * values[place];
+        for slot in 0..4 {
+            sum -= row.conductances[slot] * values[row.others[slot] as usize];
         }
+        sum
     };
-    let dot = |first: &[f64], second: &[f64]| -> f64 {
-        cells
-            .iter()
-            .map(|&index| first[index] * second[index])
-            .sum()
+    let sum_of_products = |first: &[f64], second: &[f64]| -> f64 {
+        (0..missing).fold(-0.0, |sum, place| sum + first[place] * second[place])
     };
-    let precondition = |residual: &[f64], into: &mut [f64]| {
-        for &index in &cells {
-            into[index] = residual[index] / diagonal[index];
-        }
-    };
-    let mut setup = start;
+    let right: Vec<f64> = cells
+        .iter()
+        .map(|&index| right[index])
+        .chain([0.0])
+        .collect();
+    let mut setup_cells: Vec<f64> = cells
+        .iter()
+        .map(|&index| start[index])
+        .chain([0.0])
+        .collect();
     // the residual of the start: right - A setup
-    let mut residual = vec![0.0; count];
-    apply(&setup, &mut residual);
-    for &index in &cells {
-        residual[index] = right[index] - residual[index];
-    }
-    let mut preconditioned = vec![0.0; count];
-    precondition(&residual, &mut preconditioned);
+    let mut residual: Vec<f64> = (0..missing)
+        .map(|place| right[place] - apply_row(place, &setup_cells))
+        .chain([0.0])
+        .collect();
+    let mut preconditioned: Vec<f64> = (0..missing)
+        .map(|place| residual[place] / rows[place].diagonal)
+        .chain([0.0])
+        .collect();
     let mut direction = preconditioned.clone();
-    let mut applied = vec![0.0; count];
-    let mut product = dot(&residual, &preconditioned);
-    let target = 1e-14 * dot(&right, &right).max(1e-30);
-    for _ in 0..cells.len() {
-        apply(&direction, &mut applied);
-        let curvature = dot(&direction, &applied);
+    let mut applied = vec![0.0; missing + 1];
+    let mut product = sum_of_products(&residual, &preconditioned);
+    let target = 1e-14 * sum_of_products(&right, &right).max(1e-30);
+    // Three passes over the cells an iteration, each adding its sums in the order of the cells: the
+    // product with the matrix and the curvature, then the step, the residual, its square sum and the
+    // preconditioned residual with its product, then the new direction.
+    for _ in 0..missing {
+        let mut curvature = -0.0;
+        for ((row, own), applied) in rows.iter().zip(&direction).zip(applied.iter_mut()) {
+            let mut sum = row.diagonal * own;
+            for slot in 0..4 {
+                sum -= row.conductances[slot] * direction[row.others[slot] as usize];
+            }
+            *applied = sum;
+            curvature += own * sum;
+        }
         if curvature <= 0.0 {
             break;
         }
         let step = product / curvature;
-        for &index in &cells {
-            setup[index] += step * direction[index];
-            residual[index] -= step * applied[index];
+        let (mut residual_squared, mut next) = (-0.0, -0.0);
+        for ((((setup, residual), preconditioned), (direction, applied)), row) in setup_cells
+            .iter_mut()
+            .zip(residual.iter_mut())
+            .zip(preconditioned.iter_mut())
+            .zip(direction.iter().zip(&applied))
+            .zip(&rows)
+        {
+            *setup += step * direction;
+            *residual -= step * applied;
+            residual_squared += *residual * *residual;
+            *preconditioned = *residual / row.diagonal;
+            next += *residual * *preconditioned;
         }
-        if dot(&residual, &residual) < target {
+        if residual_squared < target {
             break;
         }
-        precondition(&residual, &mut preconditioned);
-        let next = dot(&residual, &preconditioned);
         let keep = next / product;
         product = next;
-        for &index in &cells {
-            direction[index] = preconditioned[index] + keep * direction[index];
+        for (direction, preconditioned) in direction.iter_mut().zip(&preconditioned).take(missing) {
+            *direction = preconditioned + keep * *direction;
         }
+    }
+    let mut setup = start;
+    for (place, &index) in cells.iter().enumerate() {
+        setup[index] = setup_cells[place];
     }
     // the current at each cell: the mean of the fluxes through its faces, over its depth
     let velocity = (0..count)

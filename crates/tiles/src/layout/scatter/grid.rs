@@ -1,5 +1,7 @@
 //! The world-fixed grid of cells that trees and pools are scattered on.
 
+use std::ops::RangeInclusive;
+
 use crate::point::Point;
 use crate::random::cell_unit;
 
@@ -11,14 +13,18 @@ pub(super) const SALT_CHANCE: u64 = 0x7472_6565_0004;
 pub(super) const SALT_WIDTH: u64 = 0x7472_6565_0005;
 pub(super) const SALT_LOBES: [u64; 3] = [0x7472_6565_0006, 0x7472_6565_0007, 0x7472_6565_0008];
 
-/// The cells of side `cell` that cover the box from `bounds.0` to `bounds.1`.
-pub(super) fn cells(bounds: (Point, Point), cell: f64) -> impl Iterator<Item = (i64, i64)> {
+/// The cells of side `cell` that cover the box from `bounds.0` to `bounds.1`, a column of them
+/// at a time: the column's number across and the numbers up of its cells. Column by column, and
+/// up each, is the order the cells are taken in.
+pub(super) fn columns(bounds: (Point, Point), cell: f64) -> Vec<(i64, RangeInclusive<i64>)> {
     let of = |coordinate: f64| (coordinate / cell).floor() as i64;
     let (across, up) = (
         (of(bounds.0.x), of(bounds.1.x)),
         (of(bounds.0.y), of(bounds.1.y)),
     );
-    (across.0..=across.1).flat_map(move |across| (up.0..=up.1).map(move |up| (across, up)))
+    (across.0..=across.1)
+        .map(|across| (across, up.0..=up.1))
+        .collect()
 }
 
 /// Where the candidate of a cell is: near the middle of it by `jitter` (a
@@ -81,7 +87,10 @@ mod tests {
     #[test]
     fn the_cells_cover_the_box_and_a_chance_of_one_is_always_present() {
         let bounds = (Point::new(-1.0, -1.0), Point::new(10.0, 4.0));
-        let found: Vec<(i64, i64)> = cells(bounds, 5.0).collect();
+        let found: Vec<(i64, i64)> = columns(bounds, 5.0)
+            .into_iter()
+            .flat_map(|(across, ups)| ups.map(move |up| (across, up)))
+            .collect();
         assert_eq!(found.len(), 4 * 2);
         assert!(found.contains(&(-1, -1)) && found.contains(&(2, 0)));
         assert!((0..200).all(|across| present(1, across, 0, 1.0)));

@@ -15,6 +15,7 @@ use crate::layout::chains::obstacles::{crossings_with_itself, Obstacle, Obstacle
 use crate::layout::chains::smooth::{smooth, STEP};
 use crate::layout::curve;
 use crate::layout::warp::Warp;
+use crate::parallel::in_parallel;
 use crate::point::Point;
 
 /// How near another chain may come, in metres.
@@ -177,43 +178,64 @@ fn warped(warp: &Warp, point: Point, wobble: f64) -> Point {
 /// keep clear of besides each other: the lines, the ponds, the rim and the
 /// laid-out borders.
 pub(super) fn settle(grown: &mut [Grown], kept: &[Obstacle], bounds: (Point, Point), warp: &Warp) {
+    let mut set: Vec<Obstacle> = kept
+        .iter()
+        .map(|obstacle| Obstacle {
+            points: obstacle.points,
+            closed: obstacle.closed,
+            clearance: obstacle.clearance,
+        })
+        .collect();
+    for chain in grown.iter() {
+        set.push(Obstacle {
+            points: &chain.line,
+            closed: chain.closed,
+            clearance: CHAIN_CLEARANCE,
+        });
+    }
+    let mut obstacles = Obstacles::new(bounds, &set);
+    drop(set);
+    // The chains that have been reshaped in any round so far: the only ones
+    // whose line is not the one `obstacles` was made from.
+    let mut reshaped = vec![false; grown.len()];
+    let mut reshaped_last_round = vec![true; grown.len()];
     for round in 0..EASED_ROUNDS + 3 {
-        let mut set: Vec<Obstacle> = kept
-            .iter()
-            .map(|obstacle| Obstacle {
-                points: obstacle.points,
-                closed: obstacle.closed,
-                clearance: obstacle.clearance,
-            })
-            .collect();
-        for chain in grown.iter() {
-            set.push(Obstacle {
-                points: &chain.line,
-                closed: chain.closed,
-                clearance: CHAIN_CLEARANCE,
-            });
-        }
-        let obstacles = Obstacles::new(bounds, &set);
-        let mut breaking: Vec<(usize, Vec<usize>)> = Vec::new();
-        for (number, chain) in grown.iter().enumerate() {
+        // Every chain is judged against the chains as the round began, so the
+        // judgements do not depend on each other and run on every core. A chain
+        // that was not reshaped in the round before was found not to break the
+        // rule (one that did is reshaped), and nothing it is judged against has
+        // got nearer but the chains that were reshaped: it is judged against
+        // those only.
+        let numbers: Vec<usize> = (0..grown.len()).collect();
+        let judged = in_parallel(&numbers, |number| {
+            let chain = &grown[*number];
             if chain.strength.iter().all(|strength| *strength == 0.0) {
-                continue;
+                return Vec::new();
             }
-            let mut broken = obstacles.breaks(
-                &chain.line,
-                chain.closed,
-                &chain.baseline,
-                Some(kept.len() + number),
-            );
+            let own = Some(kept.len() + number);
+            if !reshaped_last_round[*number] {
+                return obstacles.breaks_among_replacements(
+                    &chain.line,
+                    chain.closed,
+                    &chain.baseline,
+                    own,
+                );
+            }
+            let mut broken = obstacles.breaks(&chain.line, chain.closed, &chain.baseline, own);
             broken.extend(crossings_with_itself(&chain.line, chain.closed));
-            if !broken.is_empty() {
-                breaking.push((number, broken));
-            }
-        }
+            broken
+        });
+        let breaking: Vec<(usize, Vec<usize>)> = judged
+            .into_iter()
+            .enumerate()
+            .filter(|(_, broken)| !broken.is_empty())
+            .collect();
         if breaking.is_empty() {
             return;
         }
+        reshaped_last_round.fill(false);
         for (number, broken) in breaking {
+            reshaped_last_round[number] = true;
             let chain = &mut grown[number];
             if round < EASED_ROUNDS {
                 chain.ease(&broken);
@@ -221,6 +243,23 @@ pub(super) fn settle(grown: &mut [Grown], kept: &[Obstacle], bounds: (Point, Poi
                 chain.release();
             }
             chain.reshape(warp);
+            reshaped[number] = true;
         }
+        let moved: Vec<(usize, Obstacle)> = grown
+            .iter()
+            .enumerate()
+            .filter(|(number, _)| reshaped[*number])
+            .map(|(number, chain)| {
+                (
+                    kept.len() + number,
+                    Obstacle {
+                        points: &chain.line,
+                        closed: chain.closed,
+                        clearance: CHAIN_CLEARANCE,
+                    },
+                )
+            })
+            .collect();
+        obstacles.replace(&moved);
     }
 }

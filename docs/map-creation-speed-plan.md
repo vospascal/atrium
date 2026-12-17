@@ -62,7 +62,17 @@ print that can forget an input.
 This is also what lets round D take a piece of lake or sea far from the edit: today a lake's flow differs in its
 last bit everywhere when its shore changes anywhere, because it is solved again.
 
-### C. The serial and the wasteful, each the same to the bit
+### C. The serial and the wasteful, each the same to the bit — DONE 2026-12-17
+
+Built by six agents, a step each in its own worktree, each patch read and merged, then measured together on a
+quiet machine (tiles README, "The steps that did a thing many times over, or on one core"): chains 148 to 20 ms,
+pools 126 to 11, trees 38 to 4.5, notes 106 to 27, shading 84 to 54, sheet 38 to 10.5, the relief after an edit
+70–120 to 37, a lake's solve 31 to 12, a round of the currents 44 to 14. The same pieces to the bit. Not done of
+the table below, each measured as not worth it or not provable: the box test before `distance_between` and the
+seven index builds of `laid_out_lines` (6.5 ms in all), the trees' region-box skip (ground does not provably
+imply a region box), the notes' lazy `clear` and label buckets (9 ms together; the time was in the ticks'
+inside test), the shading's flat-cell skip (a flat cell may be water with a tint), the copy of the earlier
+heights (1 to 2 ms), a parallel matrix product (an iteration is tens of microseconds).
 
 | step | now | what | expected |
 |---|---|---|---|
@@ -103,11 +113,16 @@ Today only a drawn way takes pieces; a painted tile writes all 270 (209 ms + 40 
 
 ## What it should add up to
 
-| | at the start | after A (measured) | after A and B (measured) | after A to D |
-|---|---|---|---|---|
-| first load, 70x70 | 4.5 s | 2.45 s | 2.4 s | about 1.9 s |
-| a usual painted tile, 70x70 | 1.6 s | 1.6 s | 1.1 s | about 0.5 to 0.6 s |
-| a tile that changes 32 chunks, by the beach | 1.9 s | 1.6 s | 1.45 s (the currents solved again) | about 0.6 s |
+| | at the start | after A (measured) | after A and B (measured) | after A to C (measured) | after A to D |
+|---|---|---|---|---|---|
+| first load, 70x70, in the window | 4.5 s | 2.45 s | 2.4 s | 1.5 s | about 1.5 s |
+| a usual painted tile, 70x70, edit to screen | 1.6 s | 1.6 s | 1.12 s | 0.67 s | about 0.3 to 0.4 s |
+| a tile that changes 32 chunks, by the beach | 1.9 s | 1.6 s | 1.45 s | 0.84 s | about 0.5 s |
+| the first path after a painted tile | | | 0.57 s | 0.42 s | about 0.15 s, as the next path |
+
+C came out better than expected (0.5 to 0.6 s was the estimate for A to D together), so D's estimates are
+moved: what D takes away is most of the pieces written (190 ms), the shading (54) and the heights and
+fingerprints (41) of a usual tile.
 
 After D what is left is whole-map by nature (the chains' settling, the tracing of height lines, the prints) or
 needs E.

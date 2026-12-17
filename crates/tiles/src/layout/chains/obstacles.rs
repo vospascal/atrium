@@ -26,6 +26,10 @@ const SLACK: f64 = 0.02;
 /// tile apart) that a chain touches at one end would else be touched all along.
 const PIECE: f64 = 4.0;
 
+/// The side of a bucket of the replacements, in metres: few segments, asked
+/// about from all over the map.
+const REPLACEMENT_BUCKET: f64 = 32.0;
+
 /// How near to an obstacle a point of a chain lies for the chain to meet it
 /// there (end on it, or cross it at a door), in metres.
 const MEETS: f64 = 2.0;
@@ -42,7 +46,12 @@ const LEAVES_AT: f64 = 20.0;
 /// A set of obstacles, each a polyline with the clearance to keep from it.
 #[derive(Debug)]
 pub(super) struct Obstacles {
+    bounds: (Point, Point),
     index: SegmentIndex,
+    /// The obstacles that `replace` put in place of the ones `index` was made
+    /// from: `index` still holds the old ones, which are skipped.
+    replaced: Vec<bool>,
+    replacements: Option<SegmentIndex>,
     /// The clearance of each owner, in metres.
     clearance: Vec<f64>,
     widest: f64,
@@ -69,7 +78,10 @@ impl Obstacles {
             })
             .collect();
         Obstacles {
+            bounds,
             index: SegmentIndex::new(bounds, segments),
+            replaced: vec![false; obstacles.len()],
+            replacements: None,
             clearance: obstacles
                 .iter()
                 .map(|obstacle| obstacle.clearance)
@@ -79,6 +91,28 @@ impl Obstacles {
                 .map(|obstacle| obstacle.clearance)
                 .fold(0.0, f64::max),
         }
+    }
+
+    /// Puts `moved`, each with its owner, in place of the obstacles of those
+    /// owners; the ones put in place by an earlier call must be in `moved`
+    /// again. Only the obstacles that changed are made into segments again,
+    /// which is far fewer than all of them when a few of 213 chains are
+    /// reshaped in a round: `new` was 2.3 ms of a 3.5 ms round of `settle`.
+    pub(super) fn replace(&mut self, moved: &[(usize, Obstacle)]) {
+        let segments: Vec<Segment> = moved
+            .iter()
+            .flat_map(|(owner, obstacle)| {
+                self.replaced[*owner] = true;
+                segments_of(obstacle.points, obstacle.closed, *owner)
+                    .into_iter()
+                    .flat_map(cut)
+            })
+            .collect();
+        self.replacements = Some(SegmentIndex::with_buckets(
+            self.bounds,
+            segments,
+            REPLACEMENT_BUCKET,
+        ));
     }
 
     /// The segments of `candidate`, counted from its first point, that come
@@ -91,7 +125,21 @@ impl Obstacles {
         reference: &[Point],
         own: Option<usize>,
     ) -> Vec<usize> {
-        self.broken(candidate, closed, reference, own, false)
+        self.broken(candidate, closed, reference, own, false, false)
+    }
+
+    /// The same as `breaks`, but only for what `replace` has put in: the
+    /// answer for a candidate that is known not to break the rule against
+    /// anything else, because it did not before and has not changed since.
+    /// Obstacles can only add breaks by being new, so this is the whole answer.
+    pub(super) fn breaks_among_replacements(
+        &self,
+        candidate: &[Point],
+        closed: bool,
+        reference: &[Point],
+        own: Option<usize>,
+    ) -> Vec<usize> {
+        self.broken(candidate, closed, reference, own, false, true)
     }
 
     /// The same as `breaks`, for a laid-out chain, which is drawn from node to
@@ -106,7 +154,29 @@ impl Obstacles {
         reference: &[Point],
         own: Option<usize>,
     ) -> Vec<usize> {
-        self.broken(candidate, closed, reference, own, true)
+        self.broken(candidate, closed, reference, own, true, false)
+    }
+
+    /// Calls `visit` with the segments near `point` of the obstacles as they are
+    /// now: those `index` was made from that were not replaced, and the
+    /// replacements; with `only_replacements`, the replacements alone.
+    fn near(
+        &self,
+        point: Point,
+        radius: f64,
+        only_replacements: bool,
+        mut visit: impl FnMut(&Segment),
+    ) {
+        if !only_replacements {
+            self.index.near(point, radius, |segment| {
+                if !self.replaced[segment.owner] {
+                    visit(segment);
+                }
+            });
+        }
+        if let Some(replacements) = &self.replacements {
+            replacements.near(point, radius, visit);
+        }
     }
 
     fn broken(
@@ -116,6 +186,7 @@ impl Obstacles {
         reference: &[Point],
         own: Option<usize>,
         near_meetings: bool,
+        only_replacements: bool,
     ) -> Vec<usize> {
         let before_segments = segments_of(reference, closed, 0);
         // The points where the chain as it was meets an obstacle: where it
@@ -123,7 +194,7 @@ impl Obstacles {
         let mut meetings: Vec<(Point, usize)> = Vec::new();
         if near_meetings {
             for point in reference {
-                self.index.near(*point, MEETS, |piece| {
+                self.near(*point, MEETS, only_replacements, |piece| {
                     if point.distance_to_segment(piece.start, piece.end) <= MEETS
                         && !meetings.contains(&(*point, piece.owner))
                     {
@@ -138,7 +209,7 @@ impl Obstacles {
             let middle = (segment.start + segment.end) * 0.5;
             let radius = segment.start.distance(segment.end) / 2.0 + self.widest;
             let mut breaks = false;
-            self.index.near(middle, radius, |other| {
+            self.near(middle, radius, only_replacements, |other| {
                 if breaks || Some(other.owner) == own {
                     return;
                 }
@@ -364,6 +435,52 @@ mod tests {
         assert!(set
             .breaks_near_meetings(&fence, false, &doors, None)
             .is_empty());
+    }
+
+    #[test]
+    fn a_replaced_obstacle_is_judged_as_the_new_one_and_not_the_old_one() {
+        let ditch = line(&[(-50.0, 0.0), (50.0, 0.0)]);
+        let far = line(&[(-50.0, 40.0), (50.0, 40.0)]);
+        let near = line(&[(-50.0, 12.0), (50.0, 12.0)]);
+        let chain = line(&[(-40.0, 10.0), (40.0, 10.0)]);
+        let reference = line(&[(-40.0, 30.0), (40.0, 30.0)]);
+        let mut set = Obstacles::new(
+            bounds(),
+            &[
+                Obstacle {
+                    points: &ditch,
+                    closed: false,
+                    clearance: 6.0,
+                },
+                Obstacle {
+                    points: &far,
+                    closed: false,
+                    clearance: 6.0,
+                },
+            ],
+        );
+        assert!(set.breaks(&chain, false, &reference, None).is_empty());
+        set.replace(&[(
+            0,
+            Obstacle {
+                points: &near,
+                closed: false,
+                clearance: 6.0,
+            },
+        )]);
+        assert!(!set.breaks(&chain, false, &reference, None).is_empty());
+        assert!(!set
+            .breaks_among_replacements(&chain, false, &reference, None)
+            .is_empty());
+        set.replace(&[(
+            0,
+            Obstacle {
+                points: &far,
+                closed: false,
+                clearance: 6.0,
+            },
+        )]);
+        assert!(set.breaks(&chain, false, &reference, None).is_empty());
     }
 
     #[test]
