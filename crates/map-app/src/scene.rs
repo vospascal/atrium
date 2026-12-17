@@ -515,7 +515,7 @@ const SOLID_CROWN: f64 = 0.85;
 
 fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
     /// What nearer crowns hide of a tree.
-    #[derive(PartialEq)]
+    #[derive(Clone, Copy, PartialEq)]
     enum Hidden {
         Whole,
         Crown,
@@ -643,59 +643,63 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
     // they hide is its trunk alone, and one drawn hides what is behind its crown's outline at `SOLID_CROWN`
     // of it, as deep as its far side
     let mut cover = Cover::new(hidden::COLUMNS, eye.aspect());
-    let tree_box = |tree: &Standing| {
+    // hidden whole, or only its crown: its trunk may show under the nearer crowns, between their trunks
+    let hidden_of = |cover: &Cover, tree: &Standing| {
         let [east, north, foot] = tree.foot;
-        let bottom = (tree.crown_middle - tree.crown_half_height).min(foot);
-        eye.view_rect_round_box(
-            [east - tree.crown_radius, north - tree.crown_radius, bottom],
-            [
-                east + tree.crown_radius,
-                north + tree.crown_radius,
-                foot + tree.top,
-            ],
-        )
+        let (west, east, south, north) = (
+            east - tree.crown_radius,
+            east + tree.crown_radius,
+            north - tree.crown_radius,
+            north + tree.crown_radius,
+        );
+        let crown_bottom = tree.crown_middle - tree.crown_half_height;
+        let covered = |low: [f64; 3], high: [f64; 3]| {
+            eye.view_rect_round_box(low, high)
+                .is_some_and(|(rect, nearest)| cover.hides(rect, nearest))
+        };
+        if covered(
+            [west, south, crown_bottom.min(foot)],
+            [east, north, foot + tree.top],
+        ) {
+            Some(Hidden::Whole)
+        } else if covered(
+            [west, south, crown_bottom],
+            [east, north, tree.crown_middle + tree.crown_half_height],
+        ) {
+            Some(Hidden::Crown)
+        } else {
+            None
+        }
     };
-    let mut nearest_first: Vec<(f64, usize, usize, Option<hidden::ViewRect>)> = Vec::new();
+    // each chunk's trees in one list: where a chunk's first is, and what is hidden of each
+    let mut firsts = Vec::with_capacity(judged.len());
+    let mut nearest_first: Vec<(f64, usize, usize)> = Vec::new();
     for (chunk, judged) in judged.iter().enumerate() {
+        firsts.push(nearest_first.len());
         if let Judged::Waiting { seen, .. } = judged {
             for (at, (_, tree)) in seen.iter().enumerate() {
-                match tree_box(tree) {
-                    Some((rect, nearest)) => nearest_first.push((nearest, chunk, at, Some(rect))),
-                    None => nearest_first.push((0.0, chunk, at, None)),
-                }
+                nearest_first.push((eye.depth_at(tree.centre) - tree.radius, chunk, at));
             }
         }
     }
+    // only a tree drawn seen near is worth the test: a far crown is two triangles, fewer than the test
+    // costs; and only a crown two cells across can cover one wholly
+    let near_from = tree_forms::near_from(&frame.steps);
+    let covers_from = 2.0 * camera.area().width / hidden::COLUMNS as f64 / SOLID_CROWN;
+    let mut hidden_trees: Vec<Option<Hidden>> = vec![None; nearest_first.len()];
     nearest_first.sort_by(|one, other| one.0.total_cmp(&other.0));
-    // hidden whole, or only its crown: its trunk may show under the nearer crowns, between their trunks
-    let mut hidden_trees = std::collections::HashMap::new();
-    for (nearest, chunk, at, rect) in nearest_first {
+    for (_, chunk, at) in nearest_first {
         let Judged::Waiting { seen, .. } = &judged[chunk] else {
             continue;
         };
         let (on_screen, tree) = &seen[at];
-        if rect.is_some_and(|rect| cover.hides(rect, nearest)) {
-            hidden_trees.insert((chunk, at), Hidden::Whole);
-            continue;
+        if on_screen.crown >= near_from {
+            if let Some(hidden) = hidden_of(&cover, tree) {
+                hidden_trees[firsts[chunk] + at] = Some(hidden);
+                continue;
+            }
         }
-        let [east, north, _] = tree.foot;
-        let crown = eye.view_rect_round_box(
-            [
-                east - tree.crown_radius,
-                north - tree.crown_radius,
-                tree.crown_middle - tree.crown_half_height,
-            ],
-            [
-                east + tree.crown_radius,
-                north + tree.crown_radius,
-                tree.crown_middle + tree.crown_half_height,
-            ],
-        );
-        if crown.is_some_and(|(rect, nearest)| cover.hides(rect, nearest)) {
-            hidden_trees.insert((chunk, at), Hidden::Crown);
-            continue;
-        }
-        if on_screen.crown >= frame.steps.thing {
+        if on_screen.crown >= frame.steps.thing.max(covers_from) {
             // the outline of a crown of its radius round and its half height up, seen from the eye's angle
             // over it: as tall as its half height seen level, as its radius from straight above
             let middle = [tree.foot[0], tree.foot[1], tree.crown_middle];
@@ -728,13 +732,13 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
                 let mut trunks_only = Vec::new();
                 let mut hidden_here = 0;
                 for (at, (tree, _)) in seen.into_iter().enumerate() {
-                    let hidden = hidden_trees.get(&(chunk, at));
+                    let hidden = hidden_trees[firsts[chunk] + at];
                     if hidden.is_none() {
                         on_screen.push(tree);
                         continue;
                     }
                     hidden_here += 1;
-                    if hidden == Some(&Hidden::Crown) && tree.trunk >= frame.steps.line {
+                    if hidden == Some(Hidden::Crown) && tree.trunk >= frame.steps.line {
                         trunks_only.push(tree.tree);
                     }
                     if sun.is_some() {

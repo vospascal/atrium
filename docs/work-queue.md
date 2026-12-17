@@ -678,8 +678,14 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   What is not seen is not drawn: trees before the ground (the wood's floor behind crowns 3.5 to 1.3 ms) and
   trees hidden behind nearer crowns left out or drawn as a trunk (`hidden.rs`; over the wood 4,815 near trees
   to 2,640, the picture the same). The stats panel's pass times are what each adds. The moss, crown and
-  alders-in-a-carr pictures approved by Pascal 2026-12-16. Open: the hidden test's CPU cost (the list 0.8 to
-  2.8 ms over the wood). `U` turns vsync off: the window then draws continuously and shows its real fps.
+  alders-in-a-carr pictures approved by Pascal 2026-12-16. The hidden test only of trees drawn near
+  (2026-12-17: the walk's list 2.65 to 2.16 ms, the same trees hidden). `U` turns vsync off: the window then draws continuously and shows its real fps.
+- **A painted tile waits for the whole map's layout** (Pascal 2026-12-17: "i would love if we could make tile
+  creation also faster", "if i start it 20x20 then make a change its faster then 70x70"). First round, the same
+  pieces to the bit (`made` unchanged): a tile on 70x70 2.9 s to 1.6 to 1.9 s, on 20x20 0.38 s, the first load
+  of 70x70 2.8 to 1.9 s for the generator (tiles README, "What an edit waited for"). A drawn way is fast because
+  it keeps the ground (`Layout::timed_after`); a painted tile still lays out and cuts the whole map. Next: keep the
+  lakes and the sea's currents (325 and 292 ms) across an edit that does not reach them, then the pieces.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

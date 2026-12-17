@@ -43,6 +43,8 @@ pub(crate) struct SegmentIndex {
     rows: usize,
     buckets: Vec<Vec<u32>>,
     segments: Vec<Segment>,
+    /// The lowest and the highest corner of the box round every segment; `None` with no segment.
+    extent: Option<(Point, Point)>,
 }
 
 impl SegmentIndex {
@@ -69,6 +71,7 @@ impl SegmentIndex {
             rows,
             buckets: vec![Vec::new(); columns * rows],
             segments: Vec::new(),
+            extent: None,
         };
         for (number, segment) in segments.iter().enumerate() {
             let (first_column, first_row) = index.cell_of(Point::new(
@@ -85,8 +88,32 @@ impl SegmentIndex {
                 }
             }
         }
+        index.extent = segments.iter().fold(None, |extent, segment| {
+            let (low, high) = extent.unwrap_or((segment.start, segment.start));
+            Some((
+                Point::new(
+                    low.x.min(segment.start.x).min(segment.end.x),
+                    low.y.min(segment.start.y).min(segment.end.y),
+                ),
+                Point::new(
+                    high.x.max(segment.start.x).max(segment.end.x),
+                    high.y.max(segment.start.y).max(segment.end.y),
+                ),
+            ))
+        });
         index.segments = segments;
         index
+    }
+
+    /// Whether every segment is farther than `reach` from `point`, known from the box round them all: a
+    /// question from far off, such as the tide's from every sample of a long lake to the border at its
+    /// mouth, is answered without walking the empty rings of buckets between.
+    fn wholly_beyond(&self, point: Point, reach: f64) -> bool {
+        self.extent.is_none_or(|(low, high)| {
+            let across = (low.x - point.x).max(point.x - high.x).max(0.0);
+            let up = (low.y - point.y).max(point.y - high.y).max(0.0);
+            across.hypot(up) > reach + SLACK
+        })
     }
 
     /// The bucket a point is in, the nearest one if it is off the grid.
@@ -146,6 +173,9 @@ impl SegmentIndex {
     /// accepts, or `cap` if none is nearer. It looks in rings of buckets round
     /// the point and stops when the next ring cannot hold anything nearer.
     pub(crate) fn nearest(&self, point: Point, cap: f64, keep: impl Fn(usize) -> bool) -> f64 {
+        if self.wholly_beyond(point, cap) {
+            return cap;
+        }
         let (column, row) = self.cell_of(point);
         let mut nearest = cap;
         let farthest_ring = self.columns.max(self.rows);

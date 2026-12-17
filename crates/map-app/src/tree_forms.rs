@@ -22,6 +22,12 @@ const NEAR_FROM_SIDES: usize = 12;
 /// The triangles of a crown drawn far: a quad (`vertex_far_crown`).
 pub const FAR_CROWN_TRIANGLES: usize = 2;
 
+/// How wide a crown is on the screen, in pixels, from which it is drawn seen near, by `steps`: every crown
+/// when the curve asks for every form in full.
+pub fn near_from(steps: &Steps) -> f64 {
+    by_size::good_up_to(NEAR_FROM_SIDES, steps.curve).unwrap_or(0.0)
+}
+
 /// The sides of a trunk.
 pub const TRUNK_SIDES: usize = 6;
 /// The shadow's parts: round, and rings out from its middle.
@@ -75,10 +81,10 @@ impl StandSizes {
     /// stand, by `steps`.
     pub fn drawn(&self, pixels_per_metre: f64, steps: &Steps) -> Drawn {
         let crowns = self.crowns.at_least(steps.thing, pixels_per_metre);
-        let full = match by_size::good_up_to(NEAR_FROM_SIDES, steps.curve) {
-            Some(pixels) => self.crowns.at_least(pixels, pixels_per_metre).min(crowns),
-            None => crowns,
-        };
+        let full = self
+            .crowns
+            .at_least(near_from(steps), pixels_per_metre)
+            .min(crowns);
         Drawn {
             leafy: self
                 .crowns

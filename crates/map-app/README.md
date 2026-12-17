@@ -1588,6 +1588,11 @@ left out was behind what is drawn. The stats panel counts the hidden trees.
 - **A crown covers its outline, not a cube in its middle**: a cube of half its radius left gaps between the front
   crowns that no tree behind was ever wholly behind (none hidden from the walk, 660 over the wood); the outline at
   85% hid 970 and 2,175.
+- **Only a tree drawn seen near is tested, and only a crown two cells across covers** (2026-12-17): the test
+  took the frame's list from 1.1 to 2.65 ms on the walk, most of it spent on far crowns, which are two triangles,
+  cheaper than the test. A box's corners are its middle plus a step along each axis, not eight projections,
+  and what is hidden is a flat list, not a hash map. The list went to 2.16 ms, with the same trees hidden and the
+  pictures the same to the pixel.
 - **Vsync can be turned off** (`U`, `world {"vsync": false}`), and off the window draws one frame after the
   last however still it stands, so the panel's frames a second are what a frame costs and not the screen's
   120 (Pascal: "we see locked to 8ms 120fps now can we see the actual non vsync fps?"). Headless refuses it:

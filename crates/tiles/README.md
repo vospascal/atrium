@@ -2488,6 +2488,45 @@ written 5, their fingerprints 6), a way on screen in 55 to 71 ms, of which the c
 piece is 17 ms a chunk and the layout 9 to 12 (its trees 7). The pieces hold the shading for the next cut
 (`Pieces::held_bytes` counts it).
 
+### What an edit waited for (2026-12-17)
+
+A painted tile took 2.9 s on a 70x70 start map before anything was on screen, and less on a smaller map, though it
+changes the same few pieces (Pascal: "if i start it 20x20 then make a change its faster then 70x70.. this shouldnt
+be"). Nearly all of it was the whole map laid out and cut again; the 32 chunks it changed were 0.37 s. Five things
+were waiting, none of them the work itself. Each answer is the same (`made` of 70x70 `79c99d3182012604` and of
+30x26 `b64d11c9ebfa18b2`, before and after):
+
+| | before | after |
+|---|---|---|
+| the water of the pieces, thread time | 11.3 s | 1.2 s |
+| the pieces written | 912 ms | 209 ms |
+| the lakes and the bed they shape | 669 ms | 325 ms |
+| the sea's currents | (inside the pieces) | 292 ms |
+| the shading | 165 ms | 84 ms |
+| the heights and fingerprints | 100 ms | 40 ms |
+| a painted tile on 70x70, layout + pieces + its chunks | 1.07 + 1.47 + 0.37 = 2.9 s | 0.73 + 0.84 + 0.36 = 1.9 s |
+| a usual tile on 70x70 (4 chunks) | | 0.73 + 0.82 + 0.05 = 1.6 s |
+| a painted tile on 20x20 | | 0.12 + 0.17 + 0.09 = 0.38 s |
+
+- **The sea's currents are solved before the pieces are written** (`layout.currents()` in `svg/pieces.rs`). They
+  are made on first asking, and the first piece of sea asked while every other piece's thread waited on the lock:
+  half the water's thread time was waiting. The fields of the crop were found the same way already.
+- **A segment index knows the box round all its segments** (`SegmentIndex::wholly_beyond`): asked for the nearest
+  within 250 m from far off, as the tide is from every sample of a long lake to the border at its mouth, it walked
+  every empty ring of 8 m buckets out to 250 m (4,000 buckets) to answer "nothing". Now a point farther than the
+  reach (and `SLACK`) from the box is answered at once, with the same number. This one sped up the water, the
+  shading and the lakes.
+- **The heights under a basin's cells are read on every core** (`Basin::new`): a river's lake has nearly 6,000
+  cells, each a full height, and it is read seven times a layout (the five rounds of the mouth's bed and the two
+  at high and low water); 42 to 5.5 ms each. The lakes are solved on every core too, though one lake is most of it.
+- **The heights and fingerprints of the pieces written afresh are made on every core**; a taken piece keeps its own.
+- **The questions the currents put to the beach are asked on every core** (135 ms of the currents', on one).
+
+Left, of an edit on 70x70: every step is still of the whole map. The largest are the lakes (325 ms: the river's
+lake solved seven times, its conjugate gradients 31 ms a solve), the sea's currents (292 ms: five rounds of waves
+and set-up), the pieces written (209), the chains (148), the pools (126), the relief (112) and the notes (106).
+The lakes and the currents are the same after any edit that does not reach them; keeping them is the next step.
+
 ### After an edit the heights are sampled only where the surface differs (2026-12-10)
 
 The heights sampled every metre were the largest step of an edit (350 ms of 1.2 s at 70x70), and nearly all

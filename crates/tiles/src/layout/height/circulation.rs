@@ -119,24 +119,32 @@ impl Circulation {
         // the distance to the shore and whether the beach is sand, asked at every other cell each way and
         // taken between them for the rest: both change smoothly, and the asking is most of the cost
         let is_node = |place: usize, length: usize| place.is_multiple_of(2) || place + 1 == length;
-        let mut asked: Vec<Option<(f64, f64)>> = vec![None; count];
-        for (index, asked) in asked.iter_mut().enumerate() {
-            let (column, row) = (index % columns, index / columns);
-            if !is_node(column, columns)
-                || !is_node(row, rows)
-                || !near_enough[(row / COARSE) * coarse_columns + column / COARSE]
-            {
-                continue;
-            }
-            let point = centre(index);
-            let distance = beach.distance_to_land(point, reach + 2.0 * CELL);
-            let bar = if distance < reach + 2.0 * CELL {
-                beach.bar_at(point, distance, reach + 2.0 * CELL)
-            } else {
-                0.0
-            };
-            *asked = Some((distance, bar));
-        }
+        // (each cell's own question, so asked on every core, a row at a time)
+        let asked: Vec<Option<(f64, f64)>> =
+            crate::parallel::in_parallel(&crate::parallel::runs(count, columns), |run| {
+                run.clone()
+                    .map(|index| {
+                        let (column, row) = (index % columns, index / columns);
+                        if !is_node(column, columns)
+                            || !is_node(row, rows)
+                            || !near_enough[(row / COARSE) * coarse_columns + column / COARSE]
+                        {
+                            return None;
+                        }
+                        let point = centre(index);
+                        let distance = beach.distance_to_land(point, reach + 2.0 * CELL);
+                        let bar = if distance < reach + 2.0 * CELL {
+                            beach.bar_at(point, distance, reach + 2.0 * CELL)
+                        } else {
+                            0.0
+                        };
+                        Some((distance, bar))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .collect();
         for index in 0..count {
             let (column, row) = (index % columns, index / columns);
             let either = |place: usize, length: usize| {

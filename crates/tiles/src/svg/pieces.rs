@@ -385,6 +385,10 @@ pub(super) fn cut(
     // first piece that needs them while the others wait
     layout.fields();
     clock.step("fields of the crop");
+    // and the sea's currents, which the water of a piece of sea asks for: solved once, here, and not by the
+    // first piece of sea while every other piece's thread waits for it
+    layout.currents();
+    clock.step("the sea's currents");
     // The water is made here too: reading its samples is the costly part of a piece's water. A
     // piece given what it was given on the same ground is taken from the earlier pieces.
     // The shading is the same wherever its ground and pools are: its groups are printed as that.
@@ -426,11 +430,23 @@ pub(super) fn cut(
         .flatten()
         .filter(|made| made.heights.is_some())
         .count();
-    let entries = candidates
-        .iter()
-        .zip(written)
-        .filter_map(|(piece, written)| {
-            written.map(|made| {
+    // the heights of a piece written afresh, and the fingerprint of its drawing: each piece's own, so on
+    // every core
+    let jobs: Vec<(Piece, Option<Made>)> = candidates.iter().copied().zip(written).collect();
+    let fresh = in_parallel(&jobs, |(piece, written)| {
+        let made = written.as_ref().filter(|made| made.heights.is_none())?;
+        let heights = Heights::over(*piece, samples);
+        let drawn = made
+            .grounds
+            .mixed_into(heights.mixed_into(fingerprint(&made.svg)));
+        Some((heights, drawn))
+    });
+    let entries = jobs
+        .into_iter()
+        .zip(fresh)
+        .filter_map(|((piece, made), fresh)| {
+            let piece = &piece;
+            made.map(|made| {
                 let Made {
                     svg,
                     water,
@@ -438,11 +454,9 @@ pub(super) fn cut(
                     heights,
                     given,
                 } = made;
-                let (heights, drawn) = heights.unwrap_or_else(|| {
-                    let heights = Heights::over(*piece, samples);
-                    let drawn = grounds.mixed_into(heights.mixed_into(fingerprint(&svg)));
-                    (heights, drawn)
-                });
+                let (heights, drawn) = heights
+                    .or(fresh)
+                    .expect("a piece written afresh has its heights made above");
                 let trees = standing.remove(piece).unwrap_or_default();
                 let reeds = reeds.remove(piece).unwrap_or_default();
                 let drifts = drifts.remove(piece).unwrap_or_default();

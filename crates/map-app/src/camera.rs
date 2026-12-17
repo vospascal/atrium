@@ -834,6 +834,18 @@ impl Eye {
     /// most, and how deep its nearest point is: the rectangle round its corners. `None` when a corner is
     /// nearer than the near distance, where a rectangle means nothing.
     pub fn view_rect_round_box(&self, low: [f64; 3], high: [f64; 3]) -> Option<(ViewRect, f64)> {
+        // the corners as the middle and a step along each axis, each across, up and deep: a corner is the
+        // middle's three plus or minus each step's, with no product of its own (thousands a frame)
+        let middle = [0, 1, 2].map(|axis| (low[axis] + high[axis]) / 2.0);
+        let (across, up, depth) = self.offset(middle);
+        let steps = [0, 1, 2].map(|axis| {
+            let half = (high[axis] - low[axis]) / 2.0;
+            [
+                self.right[axis] * half,
+                self.up[axis] * half,
+                self.forward[axis] * half,
+            ]
+        });
         let mut rect = ViewRect {
             left: f64::INFINITY,
             right: f64::NEG_INFINITY,
@@ -842,22 +854,25 @@ impl Eye {
         };
         let mut nearest = f64::INFINITY;
         for corner in 0..8 {
-            let pick = |axis: usize| {
-                if corner >> axis & 1 == 0 {
-                    low[axis]
-                } else {
-                    high[axis]
-                }
-            };
-            let (across, up, depth) = self.offset([pick(0), pick(1), pick(2)]);
-            if depth <= NEAR_METRES {
+            let (mut corner_across, mut corner_up, mut corner_depth) = (across, up, depth);
+            for (axis, step) in steps.iter().enumerate() {
+                let sign = if corner >> axis & 1 == 0 { -1.0 } else { 1.0 };
+                corner_across += sign * step[0];
+                corner_up += sign * step[1];
+                corner_depth += sign * step[2];
+            }
+            if corner_depth <= NEAR_METRES {
                 return None;
             }
-            nearest = nearest.min(depth);
-            rect.left = rect.left.min(across / depth / self.slope_across);
-            rect.right = rect.right.max(across / depth / self.slope_across);
-            rect.bottom = rect.bottom.min(up / depth / self.slope_up);
-            rect.top = rect.top.max(up / depth / self.slope_up);
+            nearest = nearest.min(corner_depth);
+            let (x, y) = (
+                corner_across / corner_depth / self.slope_across,
+                corner_up / corner_depth / self.slope_up,
+            );
+            rect.left = rect.left.min(x);
+            rect.right = rect.right.max(x);
+            rect.bottom = rect.bottom.min(y);
+            rect.top = rect.top.max(y);
         }
         Some((rect, nearest))
     }

@@ -463,7 +463,7 @@ impl Layout {
             .map_or([None; 2], |currents| currents.upstream(point))
     }
 
-    fn currents(&self) -> Option<&height::Circulation> {
+    pub(crate) fn currents(&self) -> Option<&height::Circulation> {
         self.currents
             .get_or_init(|| self.surface.circulation(&self.relief().samples))
             .as_ref()

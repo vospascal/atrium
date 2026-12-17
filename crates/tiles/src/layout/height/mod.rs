@@ -395,7 +395,7 @@ impl Surface {
         mut self,
         bounds: (Point, Point),
         lines: &[Line],
-        solve: impl Fn(&Surface, Option<&dyn Fn(Point) -> f64>) -> Flow,
+        solve: impl Fn(&Surface, Option<&(dyn Fn(Point) -> f64 + Sync)>) -> Flow,
         velocity: impl Fn(&Flow, Point) -> [f64; 2],
     ) -> (Surface, Flow) {
         let Some(made) = scour::made(&self) else {

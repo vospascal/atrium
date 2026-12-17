@@ -55,7 +55,7 @@ impl Lakes {
         surface: &Surface,
         hexes: &[Hex],
         seed: u64,
-        low_water: Option<&dyn Fn(Point) -> f64>,
+        low_water: Option<&(dyn Fn(Point) -> f64 + Sync)>,
     ) -> Lakes {
         let rim = Rim::new(hexes);
         let sea_rings: Vec<&Vec<Point>> = regions
@@ -63,21 +63,25 @@ impl Lakes {
             .filter(|region| bed_of(region).is_some_and(|bed| bed.sea))
             .flat_map(|region| &region.rings)
             .collect();
-        let fields = regions
+        // each lake is solved on its own, so on its own core: the fields are the same and in the same order
+        let lakes: Vec<(usize, &Region)> = regions
             .iter()
             .enumerate()
             .filter(|(_, region)| bed_of(region).is_some_and(|bed| !bed.sea))
-            .filter_map(|(index, region)| {
-                let around = Around {
-                    lines,
-                    sea_rings: &sea_rings,
-                    surface,
-                    rim: &rim,
-                    seed,
-                };
-                field_of(index, region, &around, low_water)
-            })
             .collect();
+        let around = Around {
+            lines,
+            sea_rings: &sea_rings,
+            surface,
+            rim: &rim,
+            seed,
+        };
+        let fields = crate::parallel::in_parallel(&lakes, |(index, region)| {
+            field_of(*index, region, &around, low_water)
+        })
+        .into_iter()
+        .flatten()
+        .collect();
         Lakes { fields }
     }
 
@@ -113,7 +117,7 @@ fn field_of(
     index: usize,
     region: &Region,
     around: &Around,
-    low_water: Option<&dyn Fn(Point) -> f64>,
+    low_water: Option<&(dyn Fn(Point) -> f64 + Sync)>,
 ) -> Option<Field> {
     let Around {
         lines,

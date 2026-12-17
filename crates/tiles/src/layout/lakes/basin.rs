@@ -69,24 +69,30 @@ impl Basin {
         region: &Region,
         surface: &Surface,
         rim: &Rim,
-        level: &dyn Fn(Point) -> f64,
+        level: &(dyn Fn(Point) -> f64 + Sync),
     ) -> Basin {
-        let mut cells = Vec::new();
-        let mut depths = Vec::new();
-        for cell in cells_inside(&region.rings) {
-            let centre = centre_of(cell);
-            if let Some(height) = surface.height(centre) {
-                if height < -LEAST_DEPTH {
-                    cells.push(cell);
-                    let level = level(centre);
-                    depths.push(if level > 0.0 {
-                        film(-height - level)
-                    } else {
-                        -height
-                    });
-                }
-            }
-        }
+        // the height under every cell is most of a basin's time (a river's lake has thousands of cells, and
+        // it is read seven times a layout, `height/scour.rs`): read on every core, in runs, kept in order
+        let inside = cells_inside(&region.rings);
+        let read = crate::parallel::in_parallel(&crate::parallel::runs(inside.len(), 64), |run| {
+            inside[run.clone()]
+                .iter()
+                .filter_map(|cell| {
+                    let centre = centre_of(*cell);
+                    let height = surface.height(centre)?;
+                    (height < -LEAST_DEPTH).then(|| {
+                        let level = level(centre);
+                        let depth = if level > 0.0 {
+                            film(-height - level)
+                        } else {
+                            -height
+                        };
+                        (*cell, depth)
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        let (cells, depths): (Vec<Cell>, Vec<f64>) = read.into_iter().flatten().unzip();
         let index: HashMap<Cell, usize> = cells
             .iter()
             .enumerate()
