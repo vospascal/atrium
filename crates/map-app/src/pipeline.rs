@@ -39,13 +39,15 @@ impl LayoutTimes {
 /// How long drawing the chunks took: the time they were drawn in, and the time
 /// the threads spent reading the pieces and drawing them, added up (on several
 /// threads these are more than the time that passed). `water` is of the drawing the part
-/// that drew the pictures of where the water is painted.
+/// that drew the pictures of where the water is painted, and `land` is what making the land the
+/// chunks lie on took (the ground, the plants' and the water's fields), beside the drawing.
 #[derive(Clone, Copy, Default)]
 pub struct DrawTimes {
     pub wall: Duration,
     pub reading: Duration,
     pub drawing: Duration,
     pub water: Duration,
+    pub land: Duration,
     pub chunks: usize,
 }
 
@@ -76,12 +78,13 @@ impl std::fmt::Display for DrawTimes {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "{} chunks read and drawn in {:.0} ms (thread time: reading {:.0} ms, drawing {:.0} ms, of which the water's {:.0} ms)",
+            "{} chunks read and drawn in {:.0} ms (thread time: reading {:.0} ms, drawing {:.0} ms, of which the water's {:.0} ms, the land {:.0} ms)",
             self.chunks,
             milliseconds(self.wall),
             milliseconds(self.reading),
             milliseconds(self.drawing),
-            milliseconds(self.water)
+            milliseconds(self.water),
+            milliseconds(self.land)
         )
     }
 }
@@ -195,9 +198,15 @@ impl Pipeline {
             &plan.draw,
             self.threads,
             &stop,
+            // the land of a chunk is its piece's alone and most of a chunk's time: made on the thread that
+            // draws it, not by this one, one chunk after the other (2.33 s of the 2.34 s that 270 chunks took)
+            |piece| {
+                let started = Instant::now();
+                (Land::of(&pieces, piece), started.elapsed())
+            },
             |piece, drawn| match drawn {
-                Ok(drawn) => {
-                    let Some(land) = Land::of(&pieces, piece) else {
+                Ok((drawn, (land, land_time))) => {
+                    let Some(land) = land else {
                         failure.get_or_insert(format!(
                             "the drawing has no heights for the piece at column {}, row {}",
                             piece.column(),
@@ -210,6 +219,7 @@ impl Pipeline {
                     times.reading += drawn.reading;
                     times.drawing += drawn.drawing;
                     times.water += drawn.water_drawing;
+                    times.land += land_time;
                     times.chunks += 1;
                     deliver(
                         piece,

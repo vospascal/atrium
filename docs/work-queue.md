@@ -684,8 +684,12 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   creation also faster", "if i start it 20x20 then make a change its faster then 70x70"). First round, the same
   pieces to the bit (`made` unchanged): a tile on 70x70 2.9 s to 1.6 to 1.9 s, on 20x20 0.38 s, the first load
   of 70x70 2.8 to 1.9 s for the generator (tiles README, "What an edit waited for"). A drawn way is fast because
-  it keeps the ground (`Layout::timed_after`); a painted tile still lays out and cuts the whole map. Next: keep the
-  lakes and the sea's currents (325 and 292 ms) across an edit that does not reach them, then the pieces.
+  it keeps the ground (`Layout::timed_after`); a painted tile still lays out and cuts the whole map. The plan, from
+  six agents through the creation and one online (`docs/map-creation-speed-plan.md`, nothing of it built): A the
+  app built each chunk's land on one thread (DONE 2026-12-17: 270 chunks 2434 to 386 ms, a 32-chunk edit 360 to
+  57 ms; the first load in the window 4.5 to 2.45 s), B the
+  currents and the lake solves kept when their input is equal, C the serial and wasteful steps, D pieces taken
+  after any edit, E what changes the output and needs Pascal's OK.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the
   heath, and the aerial photograph has young birches and pines scattered across it. Now a heath grows only

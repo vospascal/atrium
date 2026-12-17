@@ -1632,6 +1632,24 @@ The panel is a picture like the other panels, drawn again only when its lines ch
 
 ## Measured (release, this Mac, 14 cores, 13 draw threads unless said)
 
+**The land of a chunk is made on the thread that draws it (2026-12-17).** A chunk needs its picture and its land
+(`Land::of`: the ground, the plants' and the water's fields, the moss round it). The picture was drawn on 13
+threads and the land made by the one thread the chunks are handed to, one chunk after the other: at 70x70 the
+land was 2.33 s of the 2.34 s that 270 chunks took, and 349 of the 352 ms of an edit that changed 32
+(Pascal: "i cant think that actualy rendering the trees or field would make it that much shower"; it was not
+the drawing, it was this). `draw_chunks` now takes what else to make of a piece on the worker (`also`), and
+`--timings` says the land's thread time beside the drawing's. Every chunk is the same (`--patched`: 0 pixels).
+
+| 70x70 | before | after |
+|---|---|---|
+| first load, 270 chunks read and drawn | 2434 ms | 386 ms |
+| an edit that changes 32 chunks | 360 ms | 57 ms |
+| an edit that changes 4 chunks | 50 ms | 18 ms |
+| first load in the window, layout + pieces + chunks + upload | 4.5 s | 2.45 s |
+| a painted tile in the window, from the edit to the screen | | 1.62 to 1.69 s, all but 25 ms of it the generator |
+
+The land is now the most a chunk costs: 11 ms of thread time a chunk (3.0 s for 270), the drawing 6 ms.
+
 30x26 start (780 tiles): a page of 56 pieces. 44x36: 108 pieces. From an edit to the changed chunks being
 in the window, split (`--patched --timings`, which does what the window's thread does without the event loop):
 

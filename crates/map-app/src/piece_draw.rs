@@ -156,21 +156,23 @@ pub fn draw_details(
 }
 
 /// Draws the chunks of `wanted` on `threads` threads, starting them in the
-/// order given, and hands each over as it is done. Once `stop` is set no more
-/// are started.
-pub fn draw_chunks(
+/// order given, and hands each over as it is done, with what `also` makes of the piece on the same
+/// thread: whatever else a chunk needs that is the piece's alone, so that it is not made one chunk
+/// after the other by the thread the chunks are handed to. Once `stop` is set no more are started.
+pub fn draw_chunks<Also: Send>(
     pieces: &Pieces,
     wanted: &[Piece],
     threads: usize,
     stop: &AtomicBool,
-    deliver: impl FnMut(Piece, Result<DrawnChunk, String>),
+    also: impl Fn(Piece) -> Also + Sync,
+    deliver: impl FnMut(Piece, Result<(DrawnChunk, Also), String>),
 ) {
     let mut deliver = deliver;
     in_finishing_order(
         wanted,
         threads,
         stop,
-        |piece| draw_chunk(pieces, *piece),
+        |piece| draw_chunk(pieces, *piece).map(|drawn| (drawn, also(*piece))),
         |piece, drawn| deliver(*piece, drawn),
     );
 }
@@ -223,8 +225,9 @@ mod tests {
             &wanted,
             3,
             &AtomicBool::new(false),
+            |piece| piece,
             |piece, drawn| {
-                assert!(drawn.is_ok());
+                assert_eq!(drawn.map(|(_, also)| also), Ok(piece));
                 assert!(got.insert(piece), "once");
             },
         );
