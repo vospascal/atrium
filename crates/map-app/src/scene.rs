@@ -153,6 +153,9 @@ pub enum Draw {
     Solid(Vec<WorldVertex>),
     /// See-through triangles standing in the world, over what is solid.
     Overlay(Vec<WorldVertex>),
+    /// See-through triangles standing in the world, drawn only where something stands before them: with the
+    /// same triangles as an `Overlay`, the part of them that it does not show.
+    Through(Vec<WorldVertex>),
     /// Opaque triangles of the models of a kind of landmark, painted with its picture (`landmarks`).
     Modelled(LandmarkKind, Arc<[ModelledVertex]>),
     /// The shadows on the ground of some of a chunk's trees (`Cast`).
@@ -209,6 +212,25 @@ pub struct FlatHex {
     pub colour: [u8; 3],
     /// 255 is solid.
     pub alpha: u8,
+    /// The tile is of another kind than the blueprint shows there: the trees the chunks still have on it are
+    /// not drawn, or a tile painted over a wood would lie unseen under the wood until its blueprint came.
+    pub cleared: bool,
+}
+
+impl FlatHex {
+    /// Whether the point is on the hexagon.
+    pub fn holds(&self, east: f64, north: f64) -> bool {
+        hexagon_holds(&self.corners, east, north)
+    }
+}
+
+/// Whether the point is on the hexagon of these corners: on the same side of each of its sides.
+pub fn hexagon_holds(corners: &[(f64, f64); 6], east: f64, north: f64) -> bool {
+    let side_of = |at: usize| {
+        let (from, to) = (corners[at], corners[(at + 1) % 6]);
+        (to.0 - from.0) * (north - from.1) - (to.1 - from.1) * (east - from.0)
+    };
+    (0..6).all(|at| side_of(at) >= 0.0) || (0..6).all(|at| side_of(at) <= 0.0)
 }
 
 pub struct Frame<'a> {
@@ -263,6 +285,10 @@ pub struct Frame<'a> {
     pub passes: Option<PassPlan>,
     /// The circle where a person will stand, while one is being placed (`pin.rs`).
     pub pin: Vec<WorldVertex>,
+    /// The light of the tile under the pointer (`hover.rs`), and the weaker light
+    /// of it that is drawn where trees and plants stand before it: a tile of a wood is found by that one.
+    pub hover: Vec<WorldVertex>,
+    pub hover_through: Vec<WorldVertex>,
     /// The path being drawn, as a ribbon on the ground (`path_preview.rs`).
     pub path_preview: Vec<WorldVertex>,
     /// The sky behind the world, from eye height (`sky.rs`); none from above.
@@ -415,7 +441,13 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                     .map(|(surface, blocks)| Draw::Plants { surface, blocks }),
             );
         }
-        // the person's circle over the grass, which would hide it
+        // the light of the tile under the pointer and the person's circle over the grass, which would hide them
+        if !frame.hover_through.is_empty() {
+            draws.push(Draw::Through(frame.hover_through.clone()));
+        }
+        if !frame.hover.is_empty() {
+            draws.push(Draw::Overlay(frame.hover.clone()));
+        }
         if !frame.pin.is_empty() {
             draws.push(Draw::Overlay(frame.pin.clone()));
         }
@@ -539,6 +571,15 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
         .map(|(towards, _)| towards);
     let drawing_light = frame.light.is_none();
     let eye = camera.eye();
+    // a tree on a tile that is of another kind now is gone, though its chunk has it until the blueprint comes:
+    // not drawn, and no caster of a shadow. Asked only of the trees judged one by one: with no sight to judge
+    // by (the tests) every tree of a chunk is drawn
+    let cleared: Vec<&FlatHex> = frame.flat_hexes.iter().filter(|hex| hex.cleared).collect();
+    let gone = |tree: &Standing| {
+        cleared
+            .iter()
+            .any(|hex| hex.holds(tree.foot[0], tree.foot[1]))
+    };
     let judged = frame
         .chunks
         .iter()
@@ -596,6 +637,9 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
             let mut on_screen = Vec::new();
             let mut casters = Vec::new();
             for (place, tree) in standing.iter().enumerate().take(may_show) {
+                if gone(tree) {
+                    continue;
+                }
                 let place = place as u32;
                 if seen && eye.depth_of_ball(tree.centre, tree.radius).is_some() {
                     // the crown's size where its nearest side is
@@ -1039,6 +1083,8 @@ mod tests {
             water: None,
             passes: None,
             pin: Vec::new(),
+            hover: Vec::new(),
+            hover_through: Vec::new(),
             path_preview: Vec::new(),
             sky: Vec::new(),
             surroundings: Vec::new(),
@@ -1076,7 +1122,7 @@ mod tests {
                 Draw::Mesh { .. } => Thing::Chunk,
                 Draw::Triangles(_) => Thing::Flat,
                 Draw::Solid(_) | Draw::Modelled(..) => Thing::Wall,
-                Draw::Overlay(_) => Thing::Overlay,
+                Draw::Overlay(_) | Draw::Through(_) => Thing::Overlay,
                 Draw::Shadows { .. } => Thing::Shadows,
                 Draw::Trees { .. } => Thing::Trees,
                 Draw::Plants { .. } => Thing::Plants,
@@ -1140,6 +1186,7 @@ mod tests {
             corners,
             colour,
             alpha,
+            cleared: false,
         }
     }
 
@@ -1688,6 +1735,92 @@ mod tests {
         let (by_night, night_trees) = shadows_and_trees(&camera, Some(Light::at(0.0)));
         assert!(by_night.is_empty());
         assert_eq!(night_trees, trees);
+    }
+
+    /// How many of the start map's trees that stand on `hex` are drawn, and how many cast a shadow, in a frame
+    /// that has `hex` as a tile not shown yet, seen from above it by `light`.
+    fn trees_on(hex: FlatHex, light: Option<Light>) -> (usize, usize) {
+        let chunks = started_chunks();
+        let middle = (
+            hex.corners.iter().map(|corner| corner.0).sum::<f64>() / 6.0,
+            hex.corners.iter().map(|corner| corner.1).sum::<f64>() / 6.0,
+        );
+        let camera = Camera::centred(started_page(), area(), middle, 200.0, 0.0, 0.0);
+        let sight = camera.sight();
+        let flat = [hex];
+        let mut with_sight = frame(Some(&camera), &flat, &[]);
+        with_sight.chunks = &chunks;
+        with_sight.terrain = started_terrain();
+        with_sight.sight = Some(&sight);
+        with_sight.light = light;
+        let on_it = |piece: Piece, trees: &[u32]| {
+            let standing = started_terrain()
+                .standing(piece)
+                .expect("a chunk with trees");
+            trees
+                .iter()
+                .filter(|tree| {
+                    let [east, north, _] = standing[**tree as usize].foot;
+                    hex.holds(east, north)
+                })
+                .count()
+        };
+        let (mut drawn, mut casting) = (0, 0);
+        for draw in draw_list(&with_sight) {
+            match draw {
+                Draw::Trees { piece, order, .. } => drawn += on_it(piece, &order),
+                Draw::Shadows {
+                    piece,
+                    cast: Cast::Trees(order),
+                } => casting += on_it(piece, &order),
+                _ => {}
+            }
+        }
+        (drawn, casting)
+    }
+
+    #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn the_trees_on_a_tile_that_is_of_another_kind_now_are_not_drawn_and_cast_no_shadow() {
+        let foot = started_chunks()
+            .iter()
+            .find_map(|chunk| started_terrain().standing(chunk.piece)?.first())
+            .expect("the start map has trees")
+            .foot;
+        let tile = |cleared: bool| FlatHex {
+            cleared,
+            ..hex_at(foot[0], foot[1], [0, 0, 0], 255)
+        };
+        let noon = Some(Light::at(12.0));
+        // a tile that is only waiting for its blueprint (raised, say) keeps its trees
+        for light in [None, noon] {
+            assert!(trees_on(tile(false), light).0 > 0, "{light:?}");
+            assert_eq!(trees_on(tile(true), light), (0, 0), "{light:?}");
+        }
+        assert!(trees_on(tile(false), noon).1 > 0, "its trees cast at noon");
+    }
+
+    #[test]
+    fn a_hexagon_holds_the_points_on_it_whichever_way_round_its_corners_are() {
+        let hex = hex_at(100.0, -100.0, [0, 0, 0], 255);
+        let middle = Place::at(100.0, -100.0).centre();
+        let mut turned = hex;
+        turned.corners.reverse();
+        for hex in [hex, turned] {
+            assert!(hex.holds(middle.0, middle.1));
+            for corner in hex.corners {
+                // a little inside each corner, and as far outside it
+                let towards = |share: f64| {
+                    (
+                        middle.0 + (corner.0 - middle.0) * share,
+                        middle.1 + (corner.1 - middle.1) * share,
+                    )
+                };
+                let (inside, outside) = (towards(0.99), towards(1.01));
+                assert!(hex.holds(inside.0, inside.1));
+                assert!(!hex.holds(outside.0, outside.1));
+            }
+        }
     }
 
     /// The pieces whose trees `draw_list` draws for `camera`, which knows `relief` of the ground.

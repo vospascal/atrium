@@ -124,3 +124,49 @@ path_preview_refused = 0.85 0.20 0.18
 # How opaque the ribbon is, 1 being solid.
 # range: 0 to 1
 path_preview_alpha = 0.55
+
+# The tile under the pointer while a kind is chosen, lit up (`hover.rs`): a thin light line round it, a glow fading
+# from the line toward the middle, a veil standing on the line that fades upward and thin rays in the veil. The line
+# is white and the glow, the veil and the rays a little warmer white. Pascal 2026-12-17, of a blue-green: "i would
+# like more yellow/white lines not blue", and of a yellow: "white is better". On a dune's sand it is at its weakest,
+# and is seen by its line. By eye.
+# range: 0 to 1
+hover_line = 1.0 1.0 0.97
+
+# range: 0 to 1
+hover_mist = 1.0 0.98 0.92
+
+# How opaque the line is, 1 being solid, and how wide: a share of the way from the tile's side to its middle.
+# range: 0 to 1
+hover_line_alpha = 0.95
+
+# range: 0 to 0.5
+hover_line_width = 0.03
+
+# The glow against the line, fading to nothing over its width (a share as the line's).
+# range: 0 to 1
+hover_glow_alpha = 0.45
+
+# range: 0 to 1
+hover_glow_width = 0.25
+
+# The veil at its foot, fading to nothing at its height in metres. No height is no veil and no rays.
+# range: 0 to 1
+hover_veil_alpha = 0.4
+
+# range: 0 to 30
+hover_veil_metres = 12
+
+# Over a tile with trees the veil is at least this many times as high as the tallest of them, so that the box of light
+# is round the trees and its top is seen over their crowns.
+# range: 1 to 3
+hover_veil_over_trees = 1.4
+
+# A ray at its foot; each fades to nothing at its own height, from under half the veil's to a little over it.
+# range: 0 to 1
+hover_ray_alpha = 0.5
+
+# How strong it is where trees and plants stand before it, 1 being as strong as in the open: a tile of a wood is found
+# by this. 0 is none there.
+# range: 0 to 1
+hover_through = 0.7

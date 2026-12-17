@@ -130,6 +130,9 @@ pub fn run(
 
     let started = Instant::now();
     let flat_hexes = state.session.flat_hexes();
+    if !request.seams {
+        state.screen.set_hover(state.session.hover(request.pointer));
+    }
     // the chunks and the page in one piece are compared without anything over them
     let spot_hexes = if request.seams {
         Vec::new()

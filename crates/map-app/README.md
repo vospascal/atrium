@@ -283,15 +283,59 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 - **A chunk is drawn from the sight, not from a rectangle.** The ground the screen shows is a quadrilateral
   once the camera is tilted; `chunks::nearest_first` orders by it and the detail asks for the chunks it
   touches and nothing more.
-- **Five threads of worker, not one.** The refresh and its chunks, the detail (on a thread of its own),
-  the fonts, the palette. Each takes only the newest request: ten edits during a refresh are one refresh
-  after it, and the app asks again when one finishes if the map changed. A refresh in progress is not
-  abandoned for a newer edit: the session asks for one at a time. Skipping a refresh loses nothing, since
-  the pieces drawn are compared with those of the newest map.
+- **Six threads of worker, not one.** The layout, the pieces and their chunks, the detail (on a thread of
+  its own), the fonts, the palette. Each takes only the newest request. A refresh in progress is not abandoned
+  for a newer edit, and a map never laid out loses nothing, since the pieces drawn are compared with those
+  of each map that is.
+- **The layout of the next edit is made while the pieces of the last are cut and drawn** (`pipeline::Layouts`,
+  `workers.rs`, 2026-12-17; Pascal: "when i press on it before its completely rendered i feel does take a
+  longer time"). It was one thread and one refresh at a time, so a press during a refresh waited for all of
+  it. Now the layout thread hands each layout to the thread that cuts and draws and waits until that one takes
+  it: one layout ahead, no more, and the session asks for a changed map at once. Measured on 70x70: a tile
+  alone 0.39 s as before; a second pressed 0.1 s after it 0.85 to 0.65 s; of tiles pressed 0.15 s apart every
+  one now gets a result of its own, one about every 0.17 s where it was a batch every 0.41 s, each 0.4 to 0.65 s
+  after its press. Looks wrong and is right: the layout made beside the pieces is slower than alone (165 to
+  about 250 ms, they share the cores), and the gain is what is left of the overlap. A map that differs only
+  in its ways is laid out by the cutting thread as before (`Laying::Here`), since its layout is the kept
+  ground. The frames stay at 120 a second through all of it (worst 9.6 ms), measured with `stats`.
 - **A step of the history is the map to go back to, not the inverse of each change.** Restoring a tile's
   kind, mark and absence one by one is where undo bugs live; a map is some hundreds of tiles.
 - **The flat hexagon of a change goes when a blueprint of that revision or a later one arrives**, not
   when "a refresh finishes": an edit made during a refresh is still shown flat after it.
+- **A flat hexagon of a tile that is of another kind now has no trees on it** (`FlatHex::cleared`, 2026-12-17).
+  The hexagon lies on the ground, so a tile painted over a wood lay unseen under the wood's crowns until its
+  blueprint came: the one place where a press showed nothing at once, and it was found only by a picture of it
+  (`--paint 53,56=pasture --unrefreshed` on the 70x70 start map). The session keeps, with each change not shown
+  yet, the kind each place was of before, so the blueprint's kind of a place is that of its oldest such change;
+  a tile only raised, lowered or undone back to what is shown keeps its trees, which are still right. The frame
+  leaves those trees out of what it draws and of what casts a shadow (`scene::standing_in_sight`), asked only
+  while a change waits. The small plants of the old kind still stand on the hexagon until the blueprint comes:
+  they are drawn by blocks of 16 m, which a hexagon does not follow. Why it matters: a press made while a
+  refresh runs waits for that one to end (one alone 0.4 s; a second 0.1 s after it 0.85 s; the last of four
+  0.15 s apart 1.1 s, 70x70, before the layout was made ahead), and the flat hexagon is all that is seen of it
+  in that time.
+- **The tile under the pointer lights up while a kind is chosen** (`Session::hover`, `hover.rs`,
+  2026-12-17; Pascal: "when you want to build something on a existing tile i think it should visualy light
+  up", and of six pictures of a tile in a box of light: "bit less strong but styel like this would work"). A
+  thin light line round the tile, a glow fading inward from it, a veil standing on the line that fades upward
+  and a few thin rays in the veil; the numbers are `hover_*` of `frame.look`, set live with
+  `world {"look": {...}}`. What was tried and why it is as it is:
+  - A filled hexagon, in white and in the chosen kind's colour: white was a patch and not a light, and the
+    kind's colour is the colour of the ground as often as not (wood over pasture was hardly seen).
+  - The colour is white, a little warmer for the glow, the veil and the rays than for the line. A
+    blue-green that no ground has was seen best everywhere and a yellow of pollen well on sand, and neither
+    was wanted ("i would like more yellow/white lines not blue", then "white is better"). White is at its
+    weakest on a dune's sand, where it is seen by its line.
+  - A wood's crowns hid all of it, and a weak copy drawn through everything was "hardly visible". So the veil
+    is at least `hover_veil_over_trees` times as high as the tallest tree on the tile (`Screen::hover_light`),
+    a box of light round the trees, and where something stands before the light it is drawn at
+    `hover_through` of its strength (`Draw::Through`, a pipeline that draws only where the depth says hidden,
+    so the light in the open is not made stronger by it).
+  - A tile of the chosen kind was left dark at first, to say that a press there does nothing. With sand
+    chosen the dunes, which are sand, did not light up and it looked broken ("bij de duinen werkt het
+    niet"), so every tile lights up.
+  Nothing for a tool. The rays stand still and are the same on every tile. That the veil is higher over trees is
+  judged on a picture of a wood only: no test has a tile with trees under the pointer.
 - **Painting where there is no tile is refused unless it touches one** (`tool.rs`, from `spots::is_spot`). The
   neighbours are found from `Place::corners`, so the app has no hex arithmetic of its own.
 - **A drag walks the line between two pointer reports** (`stroke.rs`), or a quick drag skips tiles.

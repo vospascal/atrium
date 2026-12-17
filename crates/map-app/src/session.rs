@@ -8,11 +8,12 @@
 //! from the map as of one, and a hexagon goes when a blueprint of its revision
 //! or a later one has arrived.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use atrium_tiles::{Lift, Place, Start, TileKind, TileMap, Way};
 
 use crate::history::{History, Step};
+use crate::hover::Hover;
 use crate::palette::Choice;
 use crate::path_preview::Preview;
 use crate::path_tool::{self, Others, PathTool, ERASE_RADIUS_METRES};
@@ -67,8 +68,8 @@ pub struct Session {
     history: History,
     choice: Choice,
     revision: u64,
-    /// Changes the shown blueprint does not include yet, with the revision each made.
-    unshown: Vec<(u64, Vec<Place>)>,
+    /// Changes the shown blueprint does not include yet, the oldest first.
+    unshown: Vec<Unshown>,
     stroke: Option<Stroke>,
     /// The path tools' start of a straight way and drag (`path_tool.rs`).
     path_tool: PathTool,
@@ -82,7 +83,14 @@ pub struct Session {
     /// The sides of tiles with no tile beside them, where the map has a wall.
     rim: Vec<Side>,
     refresh_requested: Option<u64>,
-    refresh_running: bool,
+}
+
+/// A change the shown blueprint does not include yet.
+struct Unshown {
+    /// The revision the change made.
+    revision: u64,
+    /// The places it changed, each with the kind it was of before.
+    places: Vec<(Place, Option<TileKind>)>,
 }
 
 impl Session {
@@ -105,7 +113,6 @@ impl Session {
             note: None,
             share_code,
             refresh_requested: None,
-            refresh_running: false,
         }
     }
 
@@ -493,9 +500,16 @@ impl Session {
     }
 
     fn changed(&mut self, map: TileMap, places: Vec<Place>) {
+        let places = places
+            .into_iter()
+            .map(|place| (place, self.map.kind(place)))
+            .collect();
         self.map = map;
         self.revision += 1;
-        self.unshown.push((self.revision, places));
+        self.unshown.push(Unshown {
+            revision: self.revision,
+            places,
+        });
         self.share_code = self
             .start
             .as_ref()
@@ -534,6 +548,7 @@ impl Session {
                 }),
                 colour,
                 alpha,
+                cleared: false,
             }
         };
         let mut hexes: Vec<FlatHex> = self
@@ -550,32 +565,53 @@ impl Session {
         hexes
     }
 
-    /// The hexagons that stand in for the blueprint until it catches up.
+    /// The tile under the pointer (`pointer` is a point of the ground), when a kind is chosen: it is lit up
+    /// (`hover.rs`). A tile of the chosen kind too: left dark, as it was at first to say that a press does
+    /// nothing there, the dunes did not light up with sand chosen and the light looked broken (Pascal
+    /// 2026-12-17: "bij de duinen werkt het niet"). Nothing for a place with no tile (the spots show those)
+    /// and for a tool.
+    pub fn hover(&self, pointer: Option<(f64, f64)>) -> Option<Hover> {
+        let Choice::Kind(_) = self.choice else {
+            return None;
+        };
+        let (east, north) = pointer?;
+        let place = Place::at(east, north);
+        self.map.kind(place).map(|_| Hover {
+            corners: place.corners(),
+        })
+    }
+
+    /// The hexagons that stand in for the blueprint until it catches up: one for each changed tile, in the
+    /// colour of what it is now, and cleared of what stands on it where it is of another kind than the
+    /// blueprint shows.
     pub fn flat_hexes(&self) -> Vec<FlatHex> {
-        let places: BTreeSet<Place> = self
-            .unshown
-            .iter()
-            .flat_map(|(_, places)| places.iter().copied())
-            .collect();
-        places
+        // the blueprint shows a place as it was before the first change it does not include
+        let mut shown: BTreeMap<Place, Option<TileKind>> = BTreeMap::new();
+        for (place, before) in self.unshown.iter().flat_map(|change| &change.places) {
+            shown.entry(*place).or_insert(*before);
+        }
+        shown
             .into_iter()
-            .map(|place| FlatHex {
-                corners: place.corners(),
-                colour: flat_colour(self.map.kind(place), self.map.lift(place)),
-                alpha: 255,
+            .map(|(place, shown)| {
+                let kind = self.map.kind(place);
+                FlatHex {
+                    corners: place.corners(),
+                    colour: flat_colour(kind, self.map.lift(place)),
+                    alpha: 255,
+                    cleared: kind != shown,
+                }
             })
             .collect()
     }
 
     /// The map to lay out again, if it has changed since the last time one was
-    /// asked for and none is being laid out. An edit made while one runs is
-    /// picked up by the next ask, once that one is done.
+    /// asked for. An edit made while one is laid out is asked for at once: the
+    /// threads take the newest when they are free (`workers.rs`).
     pub fn next_refresh(&mut self) -> Option<Refresh> {
-        if self.refresh_running || self.refresh_requested == Some(self.revision) {
+        if self.refresh_requested == Some(self.revision) {
             return None;
         }
         self.refresh_requested = Some(self.revision);
-        self.refresh_running = true;
         Some(Refresh {
             revision: self.revision,
             map: self.map.clone(),
@@ -589,14 +625,12 @@ impl Session {
 
     /// A blueprint of the map as of `revision` is shown now.
     pub fn blueprint_arrived(&mut self, revision: u64) {
-        self.refresh_running = false;
-        self.unshown.retain(|(made_at, _)| *made_at > revision);
+        self.unshown.retain(|change| change.revision > revision);
     }
 
     /// The blueprint of the map as of the revision could not be made. The map
     /// is not asked for again until it changes.
     pub fn blueprint_failed(&mut self, why: String) {
-        self.refresh_running = false;
         self.note = Some(why);
     }
 }
@@ -796,22 +830,26 @@ mod tests {
     }
 
     #[test]
-    fn edits_made_while_a_refresh_runs_are_not_lost() {
+    fn an_edit_made_while_a_refresh_runs_is_asked_for_at_once_and_stays_flat_until_its_own_arrives()
+    {
         let mut session = session("pa pa pa");
         let running = session.next_refresh().unwrap().revision;
         session.press(centre(0, 0), false);
         session.release();
-        assert_eq!(session.next_refresh(), None, "one at a time");
+        // not held back until the running one is done: the layout thread is free while its pieces are cut
+        let first = session.next_refresh().expect("asked for at once");
+        assert_eq!(first.revision, 1);
+        assert_eq!(session.next_refresh(), None, "once for each change");
         session.press(centre(0, 1), false);
         session.release();
+        let second = session.next_refresh().expect("and so is the next");
+        assert_eq!(second.revision, 2);
+        assert_eq!(second.map, session.map);
         session.blueprint_arrived(running);
         assert_eq!(session.flat_hexes().len(), 2);
-        let refresh = session
-            .next_refresh()
-            .expect("the changed map is laid out again");
-        assert_eq!(refresh.revision, 2);
-        assert_eq!(refresh.map, session.map);
-        session.blueprint_arrived(refresh.revision);
+        session.blueprint_arrived(first.revision);
+        assert_eq!(session.flat_hexes().len(), 1);
+        session.blueprint_arrived(second.revision);
         assert!(session.flat_hexes().is_empty());
         assert_eq!(session.next_refresh(), None, "nothing changed since");
     }
@@ -846,6 +884,41 @@ mod tests {
         let hexes = session.flat_hexes();
         assert_eq!(hexes.len(), 1);
         assert_eq!(hexes[0].colour, TileKind::Pasture.colour());
+    }
+
+    #[test]
+    fn a_changed_tile_is_cleared_only_while_it_is_of_another_kind_than_the_blueprint_shows() {
+        let mut session = session("pa pa");
+        let shown = session.next_refresh().unwrap().revision;
+        session.blueprint_arrived(shown);
+        let cleared = |session: &Session, place: Place| {
+            session
+                .flat_hexes()
+                .into_iter()
+                .find(|hex| hex.corners == place.corners())
+                .expect("a changed tile")
+                .cleared
+        };
+        session.press(centre(0, 1), false);
+        session.release();
+        assert!(cleared(&session, Place::new(0, 1)), "pasture is wood now");
+        // undone before a blueprint with it came: the tile is what the blueprint shows again
+        session.undo();
+        assert!(!cleared(&session, Place::new(0, 1)));
+        session.redo();
+        assert!(cleared(&session, Place::new(0, 1)));
+        // a raised tile is of the kind it was: what stands on it stays
+        session.choose(Choice::Raise);
+        session.press(centre(0, 0), false);
+        session.release();
+        assert!(!cleared(&session, Place::new(0, 0)));
+        // once the blueprint shows the wood, painting it pasture again clears it
+        let wood = session.next_refresh().unwrap().revision;
+        session.blueprint_arrived(wood);
+        session.choose(Choice::Kind(TileKind::Pasture));
+        session.press(centre(0, 1), false);
+        session.release();
+        assert!(cleared(&session, Place::new(0, 1)));
     }
 
     #[test]
@@ -948,6 +1021,21 @@ mod tests {
         // a pointer on the tile or far away shows no such spot
         assert_eq!(session.spot_hexes(Some(centre(0, 0))).len(), 6);
         assert_eq!(session.spot_hexes(Some(centre(0, 9))).len(), 6);
+    }
+
+    #[test]
+    fn the_tile_under_the_pointer_lights_up_when_a_kind_is_chosen() {
+        let mut session = session("pa wo");
+        let lit = session.hover(Some(centre(0, 0))).expect("a tile");
+        assert_eq!(lit.corners, Place::new(0, 0).corners());
+        // a tile of the chosen kind lights up as any other
+        let same = session.hover(Some(centre(0, 1))).expect("a tile");
+        assert_eq!(same.corners, Place::new(0, 1).corners());
+        // a place with no tile, no pointer and a tool light nothing up
+        assert_eq!(session.hover(Some(centre(0, 2))), None);
+        assert_eq!(session.hover(None), None);
+        session.choose(Choice::Raise);
+        assert_eq!(session.hover(Some(centre(0, 0))), None);
     }
 
     #[test]

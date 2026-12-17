@@ -1,21 +1,23 @@
 //! The threads that draw pictures so the window never waits for them: one lays
-//! maps out, cuts them into pieces and draws the chunks of the pieces that
-//! changed (side by side on several threads, `piece_draw.rs`); one draws the
+//! maps out; one cuts each layout into pieces and draws the chunks of the pieces
+//! that changed (side by side on several threads, `piece_draw.rs`); one draws the
 //! detail of the chunks in view (`detail.rs`), which takes seconds at the
 //! largest and so must not make an edit wait; one reads the system's fonts
 //! once; and one draws the palette (milliseconds, but behind the others it
 //! would wait seconds, and a click on a row must show at once).
 //!
-//! The first takes only the newest of what is asked while it is busy: an edit
-//! made during a refresh is not lost, the app asks for the map as it is when the
-//! refresh is done, but ten edits during one refresh are one refresh after it,
-//! not ten. The pieces it has drawn are compared with those of the newest map,
-//! so skipping a refresh loses nothing either. The detail thread does the same
-//! with its requests, and a new request also stops the one being drawn from
-//! starting more pictures.
+//! The first takes only the newest of what is asked while it is busy: ten edits
+//! during one layout are one layout after it, not ten. It hands each layout to
+//! the second and waits until that one takes it, so it is one layout ahead and
+//! no more: the map of the next edit is laid out while the pieces of the last
+//! are cut and drawn, and an edit made meanwhile is in the layout after. The
+//! second is given every layout, in order (`pipeline::Layouts`); the pieces it
+//! has drawn are compared with those of each, so a map never laid out loses
+//! nothing. The detail thread takes only its newest request too, and a new
+//! request also stops the one being drawn from starting more pictures.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -28,7 +30,7 @@ use crate::image::Image;
 use crate::palette::Choice;
 use crate::palette_svg;
 use crate::piece_draw::draw_details;
-use crate::pipeline::{DrawTimes, Drawn, Laid, Pipeline};
+use crate::pipeline::{DrawTimes, Drawn, Laid, Laying, Layouts, Pipeline};
 use crate::rasterise;
 use crate::sight::Sight;
 
@@ -93,7 +95,13 @@ fn newest(requests: Vec<Rebuild>) -> Option<Rebuild> {
     requests.into_iter().last()
 }
 
-/// The thread that lays maps out and draws their chunks.
+/// A map laid out, for the thread that cuts its pieces and draws its chunks.
+struct LaidOut {
+    request: Rebuild,
+    laying: Laying,
+}
+
+/// The two threads that lay maps out and that cut and draw them.
 pub struct BlueprintWorker {
     requests: Sender<Rebuild>,
 }
@@ -112,9 +120,15 @@ impl BlueprintWorker {
             .spawn(move || fonts(Event::FontsRead(rasterise::load_fonts())))
             .expect("a thread starts");
         let (requests, inbox) = mpsc::channel();
+        // no room in it: the layout thread waits with a layout until the other takes it
+        let (laid, layouts) = mpsc::sync_channel(0);
+        thread::Builder::new()
+            .name("layout".into())
+            .spawn(move || layout_loop(Layouts::new(seed), inbox, laid))
+            .expect("a thread starts");
         thread::Builder::new()
             .name("blueprint".into())
-            .spawn(move || blueprint_loop(Pipeline::new(seed, threads), inbox, deliver))
+            .spawn(move || blueprint_loop(Pipeline::new(seed, threads), layouts, deliver))
             .expect("a thread starts");
         BlueprintWorker { requests }
     }
@@ -128,20 +142,30 @@ impl BlueprintWorker {
     }
 }
 
-fn blueprint_loop(mut pipeline: Pipeline, inbox: Receiver<Rebuild>, deliver: impl Fn(Event)) {
+fn layout_loop(mut layouts: Layouts, inbox: Receiver<Rebuild>, laid: SyncSender<LaidOut>) {
     while let Ok(first) = inbox.recv() {
         let mut requests = vec![first];
         requests.extend(inbox.try_iter());
-        let Some(Rebuild {
+        let Some(request) = newest(requests) else {
+            continue;
+        };
+        let laying = layouts.of(&request.map);
+        if laid.send(LaidOut { request, laying }).is_err() {
+            return;
+        }
+    }
+}
+
+fn blueprint_loop(mut pipeline: Pipeline, layouts: Receiver<LaidOut>, deliver: impl Fn(Event)) {
+    while let Ok(LaidOut { request, laying }) = layouts.recv() {
+        let Rebuild {
             revision,
             map,
             visible,
-        }) = newest(requests)
-        else {
-            continue;
-        };
-        let result = pipeline.rebuild(
+        } = request;
+        let result = pipeline.rebuild_laid(
             &map,
+            laying,
             visible,
             |laid| {
                 deliver(Event::Page {

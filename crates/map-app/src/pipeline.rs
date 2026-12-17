@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atrium_tiles::{Kept, Layout, Piece, Pieces, StepTimes, TileMap};
+use atrium_tiles::{Ahead, Kept, LaidAhead, Layout, Piece, Pieces, StepTimes, TileMap};
 
 use crate::extent::page_of;
 use crate::geometry::MetreRect;
@@ -108,6 +108,46 @@ struct Newest {
     pieces: Arc<Pieces>,
 }
 
+/// A map's layout as it comes to the pipeline that cuts its pieces.
+pub enum Laying {
+    /// Made ahead (`Layouts`), while the pieces of the map before were still cut and drawn.
+    Ahead(Box<LaidAhead>, StepTimes),
+    /// Made by the pipeline itself, with all that it kept of the map before: every map of a program that does
+    /// one thing at a time (the command line), and a map that differs from the one before only in its ways,
+    /// whose layout is that one's ground with its heights, which are there only once its pieces are cut.
+    Here,
+}
+
+/// The layouts of one map after another, each made with what the one before handed on and so without waiting
+/// for the pieces of that one: on a thread of its own, the layout of the next edit is made while the pieces
+/// of the last are cut and its chunks drawn (Pascal 2026-12-17: "when i press on it before its completely
+/// rendered i feel does take a longer time"). The pipeline has to be given every one of them, in order.
+pub struct Layouts {
+    seed: u64,
+    /// What the newest layout handed on.
+    before: Option<Ahead>,
+}
+
+impl Layouts {
+    pub fn new(seed: u64) -> Layouts {
+        Layouts { seed, before: None }
+    }
+
+    /// The layout of `map`, for `Pipeline::rebuild_laid`.
+    pub fn of(&mut self, map: &TileMap) -> Laying {
+        match Layout::timed_ahead(map, self.seed, self.before.take()) {
+            Ok((laid, steps)) => {
+                self.before = Some(laid.ahead());
+                Laying::Ahead(Box::new(laid), steps)
+            }
+            Err(before) => {
+                self.before = Some(before);
+                Laying::Here
+            }
+        }
+    }
+}
+
 pub struct Pipeline {
     seed: u64,
     threads: usize,
@@ -160,9 +200,24 @@ impl Pipeline {
         map: &TileMap,
         visible: Option<Sight>,
         laid_out: impl FnOnce(&Laid),
+        deliver: impl FnMut(Piece, Drawn),
+    ) -> Result<DrawTimes, String> {
+        self.rebuild_laid(map, Laying::Here, visible, laid_out, deliver)
+    }
+
+    /// As `rebuild`, of a map whose layout comes as `laying` says.
+    pub fn rebuild_laid(
+        &mut self,
+        map: &TileMap,
+        laying: Laying,
+        visible: Option<Sight>,
+        laid_out: impl FnOnce(&Laid),
         mut deliver: impl FnMut(Piece, Drawn),
     ) -> Result<DrawTimes, String> {
-        let (layout, layout_steps) = Layout::timed_after(map, self.seed, self.kept.as_mut());
+        let (layout, layout_steps) = match laying {
+            Laying::Ahead(laid, steps) => (laid.after(self.kept.as_mut()), steps),
+            Laying::Here => Layout::timed_after(map, self.seed, self.kept.as_mut()),
+        };
         let (pieces, piece_steps) = layout.pieces_timed_after(self.kept.as_ref(), self.pieces());
         self.kept = Some(layout.kept());
         let pieces = Arc::new(pieces);
@@ -262,11 +317,22 @@ mod tests {
         page: &mut Page,
         map: &TileMap,
     ) -> (Vec<Piece>, Vec<Piece>) {
+        rebuild_laid(pipeline, page, map, Laying::Here)
+    }
+
+    /// As `rebuild`, of a map whose layout comes as `laying` says.
+    fn rebuild_laid(
+        pipeline: &mut Pipeline,
+        page: &mut Page,
+        map: &TileMap,
+        laying: Laying,
+    ) -> (Vec<Piece>, Vec<Piece>) {
         let mut drawn = Vec::new();
         let mut on_page = BTreeSet::new();
         pipeline
-            .rebuild(
+            .rebuild_laid(
                 map,
+                laying,
                 None,
                 |laid| {
                     on_page = laid.on_page.clone();
@@ -345,6 +411,53 @@ mod tests {
         );
         assert!(dropped.is_empty());
         assert_every_chunk_is_its_piece_drawn_afresh(&pipeline, &page);
+    }
+
+    #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn maps_laid_out_ahead_give_the_pieces_of_a_layout_made_whole_and_a_way_is_laid_on_the_kept_ground(
+    ) {
+        // a tile, a way on that map, a tile on the map with the way, the way's map again without the tile
+        let painted = started_map().painted(Place::new(8, 10), TileKind::Wood);
+        let with_way = (0..20)
+            .flat_map(|row| (0..20).map(move |column| Place::new(row, column).centre()))
+            .find_map(|(east, north)| {
+                let way = atrium_tiles::Way::new(
+                    atrium_tiles::WayKind::Footpath,
+                    &[(east - 6.0, north), (east + 6.0, north)],
+                )
+                .ok()?;
+                painted.with_way(way).ok()
+            })
+            .expect("somewhere a footpath can be drawn");
+        let again = with_way.painted(Place::new(5, 5), TileKind::Heath);
+        let maps = [started_map(), &painted, &with_way, &again, &with_way];
+        let mut layouts = Layouts::new(SEED);
+        let mut pipeline = Pipeline::new(SEED, 2);
+        let mut page = Page::new();
+        let mut ahead = Vec::new();
+        for map in maps {
+            // the layout is made before the pieces of the map before are asked for anything more
+            let laying = layouts.of(map);
+            ahead.push(matches!(laying, Laying::Ahead(..)));
+            rebuild_laid(&mut pipeline, &mut page, map, laying);
+            let whole = Layout::new(map, SEED).pieces();
+            assert!(
+                pipeline
+                    .pieces()
+                    .unwrap()
+                    .fingerprints()
+                    .eq(whole.fingerprints()),
+                "the pieces of map {} are those of its layout made whole",
+                ahead.len()
+            );
+            assert_every_chunk_is_its_piece_drawn_afresh(&pipeline, &page);
+        }
+        assert_eq!(
+            ahead,
+            [true, true, false, true, true],
+            "only the map that differs in its ways alone is laid on the ground kept"
+        );
     }
 
     #[test]

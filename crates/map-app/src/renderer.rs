@@ -202,6 +202,9 @@ enum Run {
     Overlay {
         vertices: Range<u32>,
     },
+    Through {
+        vertices: Range<u32>,
+    },
     /// A kind of landmark, with its model's picture, from its own buffer (`Renderer::landmarks`).
     Modelled {
         kind: LandmarkKind,
@@ -255,6 +258,8 @@ pub struct Renderer {
     /// Opaque and see-through triangles in the world.
     solid_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
+    /// See-through triangles drawn only where something stands before them (`Draw::Through`).
+    through_pipeline: wgpu::RenderPipeline,
     modelled_pipeline: wgpu::RenderPipeline,
     /// Each kind of landmark's triangles as the draw list has them, and the buffer they are in with how many
     /// vertices: written when the list's are other ones (a chunk came or went), not every frame.
@@ -342,6 +347,8 @@ enum Depth {
     Solid,
     /// Is hidden by what is nearer and hides nothing.
     Overlay,
+    /// The other way round: drawn only where something nearer hides it, and hides nothing.
+    Hidden,
     /// There is none: drawn over the finished frame, which has one sample and no depth.
     Absent,
 }
@@ -382,6 +389,10 @@ fn build_pipeline(
         Depth::Solid => (depth_stencil(true, wgpu::CompareFunction::Greater), SAMPLES),
         Depth::Overlay => (
             depth_stencil(false, wgpu::CompareFunction::Greater),
+            SAMPLES,
+        ),
+        Depth::Hidden => (
+            depth_stencil(false, wgpu::CompareFunction::LessEqual),
             SAMPLES,
         ),
         Depth::Absent => (None, 1),
@@ -1045,6 +1056,18 @@ impl Renderer {
             false,
             None,
         );
+        let through_pipeline = pipeline(
+            "world through",
+            &world_flat_layout,
+            "vertex_world",
+            &[Some(world_vertices.clone())],
+            "flat_main",
+            premultiplied,
+            wgpu::ColorWrites::ALL,
+            Depth::Hidden,
+            false,
+            None,
+        );
         // a model painted with its own picture, lit as a solid thing is
         let modelled_pipeline = pipeline(
             "world modelled",
@@ -1194,6 +1217,7 @@ impl Renderer {
             ground_water_layout,
             solid_pipeline,
             overlay_pipeline,
+            through_pipeline,
             modelled_pipeline,
             landmarks: Vec::new(),
             landmark_pictures,
@@ -2323,11 +2347,13 @@ impl Renderer {
                             pass.draw(0..*count, 0..1);
                         }
                     }
-                    Run::Solid { vertices } | Run::Overlay { vertices } => {
-                        let pipeline = if matches!(run, Run::Solid { .. }) {
-                            &self.solid_pipeline
-                        } else {
-                            &self.overlay_pipeline
+                    Run::Solid { vertices }
+                    | Run::Overlay { vertices }
+                    | Run::Through { vertices } => {
+                        let pipeline = match run {
+                            Run::Solid { .. } => &self.solid_pipeline,
+                            Run::Through { .. } => &self.through_pipeline,
+                            _ => &self.overlay_pipeline,
                         };
                         if let Some((buffer, _)) = &self.world_buffer {
                             pass.set_pipeline(pipeline);
@@ -2680,6 +2706,12 @@ impl Renderer {
                 Draw::Overlay(triangles) => {
                     world.extend(triangles.iter().map(world_vertex));
                     runs.push(Run::Overlay {
+                        vertices: first_world..world.len() as u32,
+                    });
+                }
+                Draw::Through(triangles) => {
+                    world.extend(triangles.iter().map(world_vertex));
+                    runs.push(Run::Through {
                         vertices: first_world..world.len() as u32,
                     });
                 }

@@ -17,6 +17,7 @@ use crate::debug_view::DebugView;
 use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
+use crate::hover::{self, Hover};
 use crate::land::Land;
 use crate::layers::{self, Layer};
 use crate::look::{self, Look};
@@ -128,6 +129,8 @@ pub struct Screen {
     placing_over: Option<[f64; 3]>,
     /// The path being drawn, shown as a ribbon on the ground (`path_preview.rs`).
     path_preview: Option<Preview>,
+    /// The tile under the pointer while a kind is chosen, lit up (`hover.rs`).
+    hover: Option<Hover>,
     /// The arrows held for walking, and when the person last moved by them.
     walk_held: walk::Held,
     walked_at: Option<Duration>,
@@ -246,6 +249,7 @@ impl Screen {
             placing: false,
             placing_over: None,
             path_preview: None,
+            hover: None,
             walk_held: walk::Held::default(),
             walked_at: None,
             terrain: Terrain::new(),
@@ -1106,6 +1110,52 @@ impl Screen {
         )
     }
 
+    /// The tile under the pointer to light up is `hover`, or none is (`None`).
+    pub fn set_hover(&mut self, hover: Option<Hover>) {
+        self.hover = hover;
+    }
+
+    /// The light of the tile under the pointer, on the ground under it, by the look's numbers. Its veil is as
+    /// high as the look says, and higher over a tile with trees: over their tops by the look's share, so that
+    /// the box of light is round what stands on the tile.
+    fn hover_light(&self) -> Vec<crate::terrain::WorldVertex> {
+        let Some(hover) = &self.hover else {
+            return Vec::new();
+        };
+        let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let look = &self.frame_look;
+        let mut pieces: Vec<Piece> = hover
+            .corners
+            .iter()
+            .map(|(east, north)| Piece::at(*east, *north))
+            .collect();
+        pieces.sort_unstable();
+        pieces.dedup();
+        let tallest_tree = pieces
+            .into_iter()
+            .filter_map(|piece| self.terrain.standing(piece))
+            .flatten()
+            .filter(|tree| scene::hexagon_holds(&hover.corners, tree.foot[0], tree.foot[1]))
+            .map(|tree| tree.top)
+            .fold(0.0, f64::max);
+        hover::light(
+            hover,
+            &hover::Light {
+                line: look.colour("hover_line").map(byte),
+                mist: look.colour("hover_mist").map(byte),
+                line_alpha: byte(look.scalar("hover_line_alpha")),
+                line_width: f64::from(look.scalar("hover_line_width")),
+                glow_alpha: byte(look.scalar("hover_glow_alpha")),
+                glow_width: f64::from(look.scalar("hover_glow_width")),
+                veil_alpha: byte(look.scalar("hover_veil_alpha")),
+                veil_metres: f64::from(look.scalar("hover_veil_metres"))
+                    .max(tallest_tree * f64::from(look.scalar("hover_veil_over_trees"))),
+                ray_alpha: byte(look.scalar("hover_ray_alpha")),
+            },
+            |east, north| self.terrain.height_or_paper(east, north),
+        )
+    }
+
     /// The circle where the person would stand, at a pin's size on the screen.
     fn pin(&self) -> Vec<crate::terrain::WorldVertex> {
         let (Some([east, north, height]), Some(camera)) = (self.placing_over, &self.camera) else {
@@ -1382,6 +1432,7 @@ impl Screen {
         let walls = self
             .walls
             .of(rim.to_vec(), || crate::walls::triangles(rim, &self.terrain));
+        let hover_light = self.hover_light();
         scene::draw_list(&scene::Frame {
             window_height: self.window_height,
             camera: camera.as_ref(),
@@ -1413,6 +1464,11 @@ impl Screen {
             world_scale: self.world_scale,
             plants: self.plants,
             trees: self.trees,
+            hover_through: hover::weaker(
+                &hover_light,
+                f64::from(self.frame_look.scalar("hover_through")),
+            ),
+            hover: hover_light,
             pin: self.pin(),
             path_preview: self.path_ribbon(),
             sky: camera.as_ref().map_or_else(Vec::new, |camera| {

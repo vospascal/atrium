@@ -117,16 +117,133 @@ Today only a drawn way takes pieces; a painted tile writes all 270 (209 ms + 40 
 - To check on the way: a way drawn through a field of crop changes the tramlines of the whole field, and a piece
   the way does not come near takes its old grounds. Possibly a bug today; no test has a crop.
 
-### E. Needs Pascal's OK: these change what is made
+### E. Needs Pascal's OK: these change what is made — PLANNED 2026-12-17, nothing built
 
-- **A better preconditioner for the solves** (modified incomplete Cholesky, Bridson's notes): a few times fewer
-  iterations, the answer different within the solver's tolerance, every lake's water and all pictures re-approved.
-- **Borders that do not carry a change** (the common reason a tile changes pieces 800 m away): today a border is
-  cut in even 3 m steps over its whole length, so a change of its length moves every point. Anchoring the steps to
-  fixed places would keep an edit local; every border of every map moves by less than a step.
-- **Reeds anchored to the ground**, not walked from the start of their line: the same.
-- **No SVG text between the generator and the app**: the pieces' shapes tessellated and drawn directly (lyon is
-  MIT/Apache). Large; it replaces the 209 ms of writing and the 6 ms a chunk of parsing and rasterising.
+Measured before planning, on the 70x70 start map, seed 1, after the leftovers of D (headless, `--paint`,
+`--patched`, `--timings`; the generator's part of an edit is the layout and the pieces):
+
+| the tile painted | what it was | chunks drawn | the sea's current | the lakes | relief | pieces written |
+|---|---|---|---|---|---|---|
+| 26,27 crop; 33,20 wood; 55,55 heath; 50,25 bog; 40,45 lake | land among land or ditches | 1 to 8 | taken (25 ms) | taken (53 ms) | 35 to 60 ms | 29 to 40 ms |
+| 20,50 heath | a stream | 14 | taken | taken | 44 ms | 37 ms |
+| 10,10 wood | heath by the sand | 21 | taken | taken | 93 ms | 159 ms |
+| 30,10 sand | a pond in the dunes | 8 | solved again (124 ms) | taken | 74 ms | 79 ms |
+| 5,6 wood | sea | 32 | solved again (117 ms) | taken | 94 ms | 82 ms |
+| 45,15 wood | a lake by the sea | 56 | solved again (122 ms) | solved again (146 ms) | 107 ms | 150 ms |
+| 35,35 meadow | the big lake | 130 | solved again (128 ms) | taken (59 ms) | 142 ms | 180 ms |
+
+What that says:
+
+- **A usual tile is already local in what it changes** (1 to 8 chunks, 266 to 268 of 270 pieces take their
+  text). Its 0.44 s is not work on what changed: it is the steps that walk the whole map whatever the edit (the
+  layout 205 ms, and of the pieces the relief's prints and height lines, the notes, the shading's strips, the
+  sheet, the currents' questions). That is why 20x20 is faster than 70x70, and none of the four ideas below
+  touches it.
+- **An edit of water is the slow one** (0.7 to 0.9 s): the sea's current is solved again, the lake's field too
+  when the lake changes, and every piece of that water is read again.
+- **The solves** are conjugate gradients with the diagonal as the preconditioner (`lakes/solve.rs`,
+  `height/circulation.rs`). First load: the river's lake seven times, 5,845 cells, 723 to 780 iterations, 12 to
+  15 ms each, 89 ms; the sea five rounds, 17,971 cells, 290 to 491 iterations, 13 to 29 ms each, 89 ms.
+
+The four ideas, with what each is worth now:
+
+| | what it saves, measured or estimated | what changes | work | verdict |
+|---|---|---|---|---|
+| **E1. A better preconditioner** (modified incomplete Cholesky, level 0, for both solves) | the solves about 3 times faster (a few times fewer iterations, each about twice the work): first load 1.43 to about 1.3 s; an edit of water about 60 ms less for the sea, 60 for a lake. A usual tile: nothing, its solves are taken | every lake's and the sea's flow, within the solver's tolerance (1e-5 of what is put in for a lake; the sea is solved to 1e-7, so its last digits). `made` changes; the bench's pictures of water are approved again, most likely the same picture | two solvers, one agent each, a day | **worth doing only for water edits and first load** |
+| **E2. Borders that do not carry a change** | nothing measurable on 70x70 any more: since D a tile far from a changed border takes its text, and a usual tile draws 1 to 8 chunks | every border of every map moves by less than 3 m | middle | **drop**, until a measured edit shows a border carrying a change far |
+| **E3. Reeds anchored to the ground** | the same: nothing measurable | every reed bed | small | **drop**, with E2 |
+| **E4. No SVG text between the generator and the app** | first load about 0.2 s (the text written 180 of the 241 ms, parsed 439 thread ms); an edit about 20 ms | nothing seen, if the tessellation matches resvg's to the pixel, which it will not everywhere | large: a second renderer of every shape | **not now**: the shaders replace the drawing layer by layer anyway (decision of 2026-12-09), and each layer replaced takes its text away |
+
+Not on the first list, and worth more to a painted tile than any of the four:
+
+- **E5. A warm start of a solve that must be made again** (from the field kept of the layout before): an edit of
+  water needs a few tens of iterations, not 750. But then a layout made after an edit is no longer the layout
+  made whole to the bit, only within the tolerance, and the 178-edit test (the proof that keeping is safe) would
+  have to compare with a tolerance. **Not recommended**: it trades the one check that finds every stale key.
+- **F. An edit costs what it touches** (exact, needs no OK, the same pieces to the bit): the whole-map steps taken
+  where their input is the same, largest first: the bed the lakes shape (54 ms; the solves are kept, the rounds
+  round them are not), the drifts after a tile (40), the chains (20), the pools (12), then the reach of the
+  prints by what changed (a land edit far from the sea looks 192 m round itself because the sea's bed could;
+  that is a third of the relief and of the shading), the notes (31) and the currents' questions (26). Each is a
+  round like D's leftovers: a key, a test that fails on a stale key, 10 to 50 ms. Estimated together: a usual
+  tile 0.44 to about 0.25 to 0.30 s. Below that the layout has to be made by region, which is the bigger-maps
+  work (`project: bigger maps later, not no`).
+
+F is begun (2026-12-17, Pascal: "do what you think is the best in the future when we add more things as well"):
+the drifts after a tile are taken cell by cell (43 to 3 ms; a usual tile 0.44 to 0.46 s to 0.41 to 0.44 s), with
+the one type that says where the surface changed (`height::Changed`) now shared by the relief, the shading and
+the drifts, and the rule for a new step written down (tiles README, "A step is kept by what it reads"). Measured
+on the way and left as they are: the lakes and the bed (53 ms, of which 27 is building every lake's cells seven
+times to compare them with the solves kept, which is the key) and the pools' candidates (12 ms; they read the
+warp of the whole map). Next of F, largest first: the chains (20), the reach of the prints by what changed (a
+third of the relief's 42 and the shading's 34), the notes (31), the currents' questions (26).
+
+### A sand tile painted in the sea (measured 2026-12-17, nothing built)
+
+Pascal: "creation is fast now what about adding an sand tile in the middle of the ocean". In the window, 70x70,
+seed 1, sand painted at 5,6, at 5,7 and at 8,3: **0.65 to 0.89 s** from the edit to the screen, against 0.41 to
+0.44 s for a usual tile. Where it goes (the first and the slowest of them):
+
+| | a usual tile | sand in the sea |
+|---|---|---|
+| layout | 170 ms | 180 to 190 ms |
+| relief | 42 ms (72 cells sampled) | 94 to 144 ms (103 to 210 cells sampled, 47 to 127 ms of it) |
+| the sea's current | 26 ms (taken) | 108 to 115 ms (solved again: 89 ms the five rounds, 26 the questions) |
+| shading | 34 ms | 43 to 53 ms |
+| pieces written, with their water | 30 ms | 77 to 180 ms (every piece of the sea reads its water again) |
+| chunks drawn and uploaded | 4, 20 ms | 32 to 73, 70 to 165 ms |
+
+Three things found:
+
+- **The offshore lighthouse jumps.** Sand painted at 5,6 moves it from (120, -137) to (97, -1317), 1.2 km down
+  the coast: it is looked for off the sandy beaches, and the new sand takes its place. So one tile changes the
+  sea's bed in two places far apart (its mound), and the chunks of both are drawn. Whether a landmark should
+  stay where it is until its own place is taken is Pascal's to say; it changes what is made.
+- **The heights are sampled far more widely than they change.** Of the cells sampled again, those that came out
+  other than they were: 2 of 72 for a usual tile, 21 of 103 for the sand in the sea. The prints hold everything
+  changed within 192 m (`REACH`, the sea's bed) of anything that differs, whatever differs. Noting each thing
+  over the cells it can reach itself (a border between two fields 40 m, a shore of the sea 175 m) would sample
+  a handful of cells: about 35 ms of a usual tile (the relief and the shading's rows) and 60 ms or more of the
+  sand in the sea. Exact, but every reach has to be proven from the code that reads it (`land.rs`, `bed.rs`,
+  `swales.rs`, `sections.rs`, `scour.rs`, `drainage.rs`): a round of its own, held by the run of edits.
+- **The current is one solve of the whole coast**, so any sand by the sea solves all of it again and every piece
+  of the sea reads its water again. The solver is at what it can do with the same arithmetic (2.5 ns a cell an
+  iteration). Faster needs E1 (a better preconditioner, about 60 ms less), which changes the water within the
+  solver's tolerance.
+
+Also measured for F and left: the ticks on the height lines are 22 to 25 ms of the notes' 31 and already on
+every core; the height lines are traced over the whole map after every edit, 15 ms.
+
+Recommended order: F first (it is what a painted tile waits for, and it needs no re-approval), E1 when the first
+load or an edit of water is the thing that bothers, E2 to E5 not.
+
+Asked of Pascal: whether E1's change of every water's flow within the solver's tolerance is acceptable (it means
+approving the bench's water pictures again), and whether a painted tile at 0.25 to 0.30 s is the goal or the
+goal is "feels instant", which is a question for the app (show the tile at once, the generator's answer after)
+and not for the generator.
+
+### A press while the last edit is still being made (measured and built 2026-12-17)
+
+Pascal: "when i press on it before its completely rendered i feel does take a longer time". It does, and it is
+waiting in line, not the two edits slowing each other: the app makes one refresh at a time, a press made
+during one starts its own when that one ends, and of several waiting only the newest map is made. On 70x70 a
+tile alone is on screen 0.39 to 0.41 s after the press, a second one pressed 0.1 s after the first 0.85 s, the
+last of four pressed 0.15 s apart 1.1 s; the same tiles pressed one by one took the same time step for step.
+
+What is seen in that time is the flat hexagon of the change, which the app already drew at once for every
+painted tile, however many a drag paints. The one place it did not show was a tile with trees: the hexagon lay
+under them. Built: a tile that is of another kind now is cleared of its trees while it waits
+(`crates/map-app/README.md`, "A flat hexagon of a tile that is of another kind now has no trees on it").
+
+Built after that (Pascal: "you pick optimize the user experience"): the layout of the next edit is made while
+the pieces of the last are cut and drawn, on a thread of its own, one layout ahead (`Layout::timed_ahead` in
+the tiles README, `pipeline::Layouts` in the app's). Nothing is dropped and the pieces are the same to the
+bit. A second tile pressed 0.1 s after the first: 0.85 to 0.65 s. Tiles pressed 0.15 s apart: every one gets
+its own result, one about every 0.17 s where it was a batch every 0.41 s. A tile alone is 0.39 s as before.
+Stopping a refresh for a newer edit was not built: both the layout and the pieces hand what they made to the
+next, so a refresh cut short would have to be made again whole.
+
+Every exact shortening of an edit (F) still shortens all of this with it.
 
 ## What it should add up to
 

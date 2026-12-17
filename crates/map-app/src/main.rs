@@ -29,6 +29,7 @@ mod headless;
 mod held;
 mod hidden;
 mod history;
+mod hover;
 mod image;
 mod land;
 mod landmarks;

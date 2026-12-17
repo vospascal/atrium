@@ -701,7 +701,19 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   far pieces their old tramlines), after D the exact leftovers (DONE 2026-12-17: a drawn way lays no drifts
   again, its layout 54 to 13 ms and a path on screen 0.15 to 0.10 s, the first path after a tile 0.22 to 0.135 s;
   the shading taken by runs of rows, 55 to 34 ms after a tile, which stays 0.44 to 0.46 s), E what changes the
-  output and needs Pascal's OK. Left of a usual tile's 0.44 s without E: the lakes and the bed (54 ms), the
+  output and needs Pascal's OK (PLANNED 2026-12-17 with measurements, nothing built: of its four ideas only the
+  better preconditioner is still worth anything, and only to the first load and to edits of water; a usual tile
+  waits for the whole-map steps, which is exact work, "F" in the plan; F begun 2026-12-17: the drifts after a
+  tile taken cell by cell, 43 to 3 ms, a usual tile 0.41 to 0.44 s, and the rule for a new step in the tiles
+  README, "A step is kept by what it reads"; next the prints' reach by what changed: of the cells sampled again 2 of 72 truly differ. A sand tile painted
+  in the sea measured: 0.65 to 0.89 s; the sea's current is solved again and the offshore lighthouse jumps 1.2 km,
+  both in the plan, both Pascal's to decide. A press while the last edit is still being made waits for it, 0.85 s
+  where one alone is 0.4 s; DONE 2026-12-17: the flat hexagon shown at once is cleared of the old kind's trees,
+  so a tile painted over a wood is seen at once too; the layout of the next edit is made while the pieces of the
+  last are cut and drawn, a second quick press 0.85 to 0.65 s and in a drag a result about every 0.17 s where it
+  was every 0.41 s, the same pieces to the bit; the tile under the pointer lights up while a kind is
+  chosen: a line, a veil and rays of light round it, seen through a wood too).
+  Left of a usual tile's 0.44 s without E: the lakes and the bed (54 ms), the
   relief (42), the drifts after a tile (40), the shading (34), the notes (31).
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the

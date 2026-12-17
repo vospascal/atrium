@@ -942,6 +942,7 @@ impl App {
         };
         self.screen
             .set_path_preview(self.session.path_preview().cloned());
+        self.screen.set_hover(self.session.hover(pointer));
         self.screen.draws(
             &self.session.flat_hexes(),
             &self.session.spot_hexes(pointer),
