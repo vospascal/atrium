@@ -39,7 +39,14 @@ of 352 ms of the 32-chunk edit. The 13 draw threads' own work is 1.9 s of thread
   painted tile of a drag; an edit made while a refresh runs waits for all of it (set the pipeline's `stop` when a
   newer map is wanted).
 
-### B. Keep the solves whose input is the same, by the input itself
+### B. Keep the solves whose input is the same, by the input itself — DONE 2026-12-17
+
+Built (tiles README, "A solve is kept when what it is solved from is the same"): on a usual painted tile the lakes
+and the bed 325 to 50 to 55 ms, the sea's currents 270 to 290 to 24 to 27 ms; the tile on screen 1.62 to 1.69 s
+to 1.12 s after the edit. A tile near the beach solves the currents again (1.45 s). The same pieces to the bit
+(`made` unchanged) and the 178 edits of `layout/tests/kept.rs` hold the lakes and the current against a layout
+made whole. Seen while measuring, for round D: the first way drawn after a painted tile writes every piece again
+(430 ms in the pieces, the next way 100), since the ground is a new one.
 
 The key is equality of what the solver is handed, so there is no reasoning about how far an edit reaches and no
 print that can forget an input.
@@ -96,11 +103,11 @@ Today only a drawn way takes pieces; a painted tile writes all 270 (209 ms + 40 
 
 ## What it should add up to
 
-| | now | after A | after A and B | after A to D |
+| | at the start | after A (measured) | after A and B (measured) | after A to D |
 |---|---|---|---|---|
-| first load, 70x70 | 4.5 s | 2.4 s | 2.3 s | about 1.9 s |
-| a usual painted tile, 70x70 | 1.6 s | 1.6 s | about 1.1 s | about 0.5 to 0.6 s |
-| a tile that changes 32 chunks | 1.9 s | 1.6 s | about 1.1 s | about 0.6 s |
+| first load, 70x70 | 4.5 s | 2.45 s | 2.4 s | about 1.9 s |
+| a usual painted tile, 70x70 | 1.6 s | 1.6 s | 1.1 s | about 0.5 to 0.6 s |
+| a tile that changes 32 chunks, by the beach | 1.9 s | 1.6 s | 1.45 s (the currents solved again) | about 0.6 s |
 
 After D what is left is whole-map by nature (the chains' settling, the tracing of height lines, the prints) or
 needs E.

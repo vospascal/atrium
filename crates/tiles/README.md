@@ -2522,10 +2522,47 @@ were waiting, none of them the work itself. Each answer is the same (`made` of 7
 - **The heights and fingerprints of the pieces written afresh are made on every core**; a taken piece keeps its own.
 - **The questions the currents put to the beach are asked on every core** (135 ms of the currents', on one).
 
-Left, of an edit on 70x70: every step is still of the whole map. The largest are the lakes (325 ms: the river's
-lake solved seven times, its conjugate gradients 31 ms a solve), the sea's currents (292 ms: five rounds of waves
-and set-up), the pieces written (209), the chains (148), the pools (126), the relief (112) and the notes (106).
-The lakes and the currents are the same after any edit that does not reach them; keeping them is the next step.
+Left, of an edit on 70x70, after the lakes and the currents are kept (below): every other step is still of the
+whole map. The largest are the pieces written (209 ms), the chains (148), the pools (126), the relief (112) and
+the notes (106); `docs/map-creation-speed-plan.md` has the rounds for them.
+
+### A solve is kept when what it is solved from is the same (2026-12-17)
+
+After any edit the river's lake was solved seven times again and the sea's currents five rounds again, 0.6 s
+together on a 70x70 map, though most edits touch neither. Both are now taken from the layout before when their
+input is the same to the bit, and solved when it is not:
+
+| a painted tile on 70x70 | before | after |
+|---|---|---|
+| the lakes and the bed they shape | 325 ms | 50 to 55 ms |
+| the sea's currents | 270 to 290 ms | 24 to 27 ms (the questions to the beach, then the comparison) |
+| layout + pieces + its 4 chunks | 0.73 + 0.82 + 0.02 = 1.6 s | 0.47 + 0.55 to 0.61 + 0.02 = 1.1 s |
+| in the window, from the edit to the screen | 1.62 to 1.69 s | 1.12 s |
+| a tile near the beach (32 chunks; the currents are solved again) | 1.6 s | 1.45 s |
+
+- **The key is what the solver is handed, not what the edit was.** A lake's field is a function of the cells
+  given to `solve` and nothing else (which cells, each one's depth, what lies beyond its four faces, what is put
+  in, whether it is held, whether the bed holds the water back), so `lakes::Memo` keeps those with the field and
+  compares them (`lakes/build.rs`). The currents are a function of the grid and of `depth`, `from_land` and `open`
+  once the domain is made, so `Circulation` keeps those and `solve` compares them before its five rounds
+  (`height/circulation.rs`). There is no reasoning about how far an edit reaches and no print that can forget an
+  input: a new thing the solver reads is in the comparison because it is in what the solver reads. Do not replace
+  this with a print of the map round the lake; that is the kind of key that goes stale.
+- **Numbers are compared by their bits**, not with `==`: -0.0 and 0.0 are equal to `==` and give another answer
+  to `1.0 / x`, and a NaN is never equal to itself, which would solve every time.
+- **Where it is carried.** The lake solves of a layout go with its ground into `Kept` and to `timed_after` of the
+  next map (`Layout::lake_solves`); the currents are made when the pieces are cut, so `timed_after` moves them
+  from the ground it could not use into `Kept::currents` and `pieces_timed_after` takes them
+  (`Layout::currents_after`). A layout made with nothing kept solves everything, as before.
+- **The check** is the run of 178 edits of `layout/tests/kept.rs`: each layout made after the one before has the
+  lakes and the current of a layout made whole, to the bit, and the test fails unless some were taken and some
+  solved (2,074 lake solves taken; the current taken 114 times and solved again 67).
+- With it, the first bed of the river's mouth and the cells the low water drains over are read on every core
+  (`scour::made` 64 ms, `drainage::carved`'s cells 45 ms, each cell its own): this is in the first load too
+  (the lakes and the bed 325 to 275 ms).
+
+What it costs: the cells of every solve of the last layout are held beside the fields (`Kept::held_bytes` counts
+them), and the currents' two arrays.
 
 ### After an edit the heights are sampled only where the surface differs (2026-12-10)
 

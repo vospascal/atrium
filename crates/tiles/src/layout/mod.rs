@@ -44,7 +44,7 @@ mod scatter;
 mod sixths;
 mod warp;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::api::TileMap;
 use crate::hex::Hex;
@@ -60,6 +60,7 @@ pub use height::UPSTREAM_AGES;
 pub(crate) use height::{Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP};
 pub(crate) use index::{spot, PathIndex, Segment, SegmentIndex, SLACK};
 pub(crate) use lakes::Lakes;
+use lakes::{Memo, Solves};
 pub(crate) use lines::{Flow, Line, Origin};
 pub(crate) use path::{CrossingKind, Path};
 pub(crate) use ponds::{Pool, PoolIndex};
@@ -100,11 +101,16 @@ pub struct Layout {
     /// The fields of the crop and their tramlines, found when first asked for: they end at the paths too.
     fields: OnceLock<fields::Fields>,
     /// The current the waves drive along the beaches, solved on the relief when first asked for.
-    currents: OnceLock<Option<height::Circulation>>,
+    currents: OnceLock<Option<Arc<height::Circulation>>>,
+    /// Every solve of the lakes this layout was made with, for the layout after an edit (`lakes::Memo`).
+    lake_solves: Solves,
     /// What the scatter and a drawn way are laid with, and every pool that may be made whatever
     /// the paths, kept for the next layout of the same ground with other ways (`Kept`).
     warp: warp::Warp,
     pool_candidates: Vec<scatter::Candidate>,
+    /// How many of the lakes' solves were taken from the layout before and not solved.
+    #[cfg(test)]
+    pub(crate) lake_solves_taken: usize,
     /// The map without its ways, and the seed: what the layout is of, but for the ways.
     ground: TileMap,
     seed: u64,
@@ -125,12 +131,20 @@ static NEXT_GROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 pub struct Kept {
     relief: Option<Earlier>,
     ground: Option<Ground>,
+    /// The sea's current of the layout before, once its ground was found not to be the next map's:
+    /// the next layout takes it when it is solved from the same (`Layout::currents_after`).
+    currents: Option<Arc<height::Circulation>>,
 }
 
 impl Kept {
-    /// How many bytes are kept of the heights, both times. For a program that says where its memory is.
+    /// How many bytes are kept of the heights, both times, and of the lakes' solves. For a program that
+    /// says where its memory is.
     pub fn held_bytes(&self) -> u64 {
-        let earlier = self.relief.as_ref().map_or(0, Earlier::held_bytes);
+        let earlier = self.relief.as_ref().map_or(0, Earlier::held_bytes)
+            + self
+                .ground
+                .as_ref()
+                .map_or(0, |ground| ground.lake_solves.held_bytes());
         let whole = self
             .ground
             .as_ref()
@@ -157,12 +171,15 @@ struct Ground {
     generated: Option<Path>,
     surface: Surface,
     lakes: Lakes,
+    lake_solves: Solves,
     raised_tiles: usize,
     lowered_tiles: usize,
     warp: warp::Warp,
     candidates: Vec<scatter::Candidate>,
     /// The heights sampled every metre, when they were taken: the same for the same ground.
     relief: OnceLock<Relief>,
+    /// The sea's current, when it was solved: the same for the same ground.
+    currents: OnceLock<Option<Arc<height::Circulation>>>,
     id: u64,
 }
 
@@ -183,14 +200,27 @@ impl Layout {
     /// are taken from it and only the paths and the scatter (the pools, trees and reeds, which keep
     /// clear of the paths) are made again (Pascal 2026-12-13: a drawn path took 190 ms to the
     /// screen, 88 of them the layout made whole again). The layout is the same either way.
+    ///
+    /// Of any other map the layout is made whole, and takes of the one before what is solved from the
+    /// same: a lake whose basin is what it was (`lakes::Memo`), here, and the sea's current when the
+    /// pieces are cut (`currents_after`).
     pub fn timed_after(map: &TileMap, seed: u64, kept: Option<&mut Kept>) -> (Layout, StepTimes) {
         let ground_map = map.with_ways(Vec::new());
-        let earlier = kept
-            .and_then(|kept| kept.ground.take())
-            .filter(|ground| ground.seed == seed && ground.map == ground_map);
+        let mut kept = kept;
+        let earlier = kept.as_mut().and_then(|kept| kept.ground.take());
         match earlier {
-            Some(ground) => Layout::with_ways_on(map, ground),
-            None => Layout::made_whole(map, seed, ground_map),
+            Some(ground) if ground.seed == seed && ground.map == ground_map => {
+                Layout::with_ways_on(map, ground)
+            }
+            other => {
+                let solves = other.map(|ground| {
+                    if let Some(kept) = kept {
+                        kept.currents = ground.currents.into_inner().flatten();
+                    }
+                    ground.lake_solves
+                });
+                Layout::made_whole(map, seed, ground_map, solves)
+            }
         }
     }
 
@@ -210,11 +240,13 @@ impl Layout {
             generated,
             surface,
             lakes,
+            lake_solves,
             raised_tiles,
             lowered_tiles,
             warp,
             candidates,
             relief,
+            currents,
             id,
         } = ground;
         // the heights are the ground's: taken over whole, nothing sampled for this layout
@@ -268,7 +300,10 @@ impl Layout {
             lowered_tiles,
             relief,
             fields: OnceLock::new(),
-            currents: OnceLock::new(),
+            currents,
+            lake_solves,
+            #[cfg(test)]
+            lake_solves_taken: 0,
             warp,
             pool_candidates: scattered.candidates,
             ground: ground_map,
@@ -278,8 +313,14 @@ impl Layout {
         (layout, clock.done())
     }
 
-    /// The layout of `map` made from the start; `ground` is the map without its ways.
-    fn made_whole(map: &TileMap, seed: u64, ground: TileMap) -> (Layout, StepTimes) {
+    /// The layout of `map` made from the start; `ground` is the map without its ways, and `solves`
+    /// the lakes' solves of the layout before, of which those of the same basins are taken.
+    fn made_whole(
+        map: &TileMap,
+        seed: u64,
+        ground: TileMap,
+        solves: Option<Solves>,
+    ) -> (Layout, StepTimes) {
         let mut clock = Clock::new();
         let links = links::Links::new(map, seed);
         clock.step("links");
@@ -373,12 +414,18 @@ impl Layout {
         clock.step("surface");
         // the lakes' flow, and through a river's mouth the bed it shapes in rounds, solved again each
         // round (`height/scour.rs`)
+        let memo = Memo::after(solves);
         let (surface, lakes) = surface.shaped(
             bounds,
             &lines,
-            |surface, low_water| Lakes::new(&regions, &lines, surface, &hex_list, seed, low_water),
+            |surface, low_water| {
+                Lakes::new(&regions, &lines, surface, &hex_list, seed, low_water, &memo)
+            },
             Lakes::velocity,
         );
+        #[cfg(test)]
+        let lake_solves_taken = memo.taken();
+        let lake_solves = memo.done();
         clock.step("lakes and the bed they shape");
         let scattered = scatter::build(
             &scatter::World {
@@ -420,6 +467,9 @@ impl Layout {
             relief: OnceLock::new(),
             fields: OnceLock::new(),
             currents: OnceLock::new(),
+            lake_solves,
+            #[cfg(test)]
+            lake_solves_taken,
             warp,
             pool_candidates: scattered.candidates,
             ground,
@@ -464,9 +514,30 @@ impl Layout {
     }
 
     pub(crate) fn currents(&self) -> Option<&height::Circulation> {
+        self.currents_after(None)
+    }
+
+    /// The sea's current, as `currents` gives it, taken with what was `kept` of an earlier layout: its
+    /// current is this layout's when both are solved from the same (`Circulation::solve`). Only the
+    /// first asking takes it, so this is asked before anything else asks for the current.
+    pub(crate) fn currents_after(&self, kept: Option<&Kept>) -> Option<&height::Circulation> {
         self.currents
-            .get_or_init(|| self.surface.circulation(&self.relief().samples))
-            .as_ref()
+            .get_or_init(|| {
+                self.surface.circulation(
+                    &self.relief().samples,
+                    kept.and_then(|kept| kept.currents.as_ref()),
+                )
+            })
+            .as_deref()
+    }
+
+    /// Whether the sea's current was taken from `kept` and not solved: for the tests of what is kept.
+    #[cfg(test)]
+    pub(crate) fn currents_taken_from(&self, kept: &Kept) -> bool {
+        match (self.currents.get(), &kept.currents) {
+            (Some(Some(mine)), Some(theirs)) => Arc::ptr_eq(mine, theirs),
+            _ => false,
+        }
     }
 
     /// The relief, as `relief` gives it, taken with what was `kept` of an earlier layout: where
@@ -498,9 +569,11 @@ impl Layout {
             paths,
             surface,
             lakes,
+            lake_solves,
             raised_tiles,
             lowered_tiles,
             relief,
+            currents,
             warp,
             pool_candidates,
             ground,
@@ -517,6 +590,7 @@ impl Layout {
             .flatten();
         Kept {
             relief: earlier,
+            currents: None,
             ground: Some(Ground {
                 map: ground,
                 seed,
@@ -529,11 +603,13 @@ impl Layout {
                 generated,
                 surface,
                 lakes,
+                lake_solves,
                 raised_tiles,
                 lowered_tiles,
                 warp,
                 candidates: pool_candidates,
                 relief,
+                currents,
                 id: ground_id,
             }),
         }

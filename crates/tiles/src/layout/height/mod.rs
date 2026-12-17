@@ -52,6 +52,8 @@ mod shore;
 mod swales;
 mod water;
 
+use std::sync::Arc;
+
 use crate::kinds::{rules, LineFamily, Role, Swales, TileKind, TIDE_RANGE_METRES};
 use crate::landmark::{Landmark, LandmarkKind};
 use crate::layout::bars::Bar;
@@ -501,9 +503,14 @@ impl Surface {
             .fold(TIDE_RANGE_METRES, f64::min)
     }
 
-    /// The current the waves drive along the sandy beaches, on the bed of `samples` (`circulation.rs`).
-    pub(crate) fn circulation(&self, samples: &Samples) -> Option<Circulation> {
-        Circulation::solve(self.beach.as_ref()?, samples)
+    /// The current the waves drive along the sandy beaches, on the bed of `samples` (`circulation.rs`);
+    /// `earlier` is the current of the map before an edit, taken when it is this map's too.
+    pub(crate) fn circulation(
+        &self,
+        samples: &Samples,
+        earlier: Option<&Arc<Circulation>>,
+    ) -> Option<Arc<Circulation>> {
+        Circulation::solve(self.beach.as_ref()?, samples, earlier)
     }
 
     /// What stands on the map drawn from a model of its own, on the ground of `samples`: the beach posts

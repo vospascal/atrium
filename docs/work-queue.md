@@ -688,7 +688,9 @@ Marram on the dunes (2026-12-15, approved, committed; the foredune round committ
   six agents through the creation and one online (`docs/map-creation-speed-plan.md`, nothing of it built): A the
   app built each chunk's land on one thread (DONE 2026-12-17: 270 chunks 2434 to 386 ms, a 32-chunk edit 360 to
   57 ms; the first load in the window 4.5 to 2.45 s), B the
-  currents and the lake solves kept when their input is equal, C the serial and wasteful steps, D pieces taken
+  currents and the lake solves kept when their input is equal (DONE 2026-12-17: a usual tile on screen 1.65 to
+  1.12 s after the edit, the lakes 325 to 52 ms and the currents 280 to 25 ms; a tile by the beach solves the
+  currents again, 1.45 s), C the serial and wasteful steps, D pieces taken
   after any edit, E what changes the output and needs Pascal's OK.
 - **Later, small bushes and trees on the open heath** (Pascal 2026-12-15: "add it to the todo list for
   later"): `docs/sketches/open-heide-tile.png` has three small dark-green junipers (jeneverbes) out on the

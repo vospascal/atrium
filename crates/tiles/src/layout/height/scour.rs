@@ -208,28 +208,34 @@ impl Scour {
 /// with no mouth.
 pub(super) fn made(surface: &Surface) -> Option<Scour> {
     let grid = Grid::of(surface)?;
-    let (made, tide): (Vec<f32>, Vec<f32>) = (0..grid.count())
-        .map(|index| {
-            let point = grid.centre(index);
-            let sea = match surface.ground(point).map(|ground| rules(ground).role) {
-                Some(Role::OpenWater(bed)) => bed.sea,
-                _ => return (0.0, 0.0),
-            };
-            let height = surface.height(point).unwrap_or(0.0);
-            if height >= 0.0 {
-                return (0.0, 0.0);
-            }
-            // the sea's bed only as the river's is carried on into it (`next`)
-            if sea {
-                return (-height as f32, 0.0);
-            }
-            let tide = surface.tide_share(point, false);
-            if tide > 0.0 {
-                (-height as f32, tide as f32)
-            } else {
-                (0.0, 0.0)
-            }
+    // each cell's own ground and height, so read on every core, in runs kept in order
+    let cell = |index: usize| -> (f32, f32) {
+        let point = grid.centre(index);
+        let sea = match surface.ground(point).map(|ground| rules(ground).role) {
+            Some(Role::OpenWater(bed)) => bed.sea,
+            _ => return (0.0, 0.0),
+        };
+        let height = surface.height(point).unwrap_or(0.0);
+        if height >= 0.0 {
+            return (0.0, 0.0);
+        }
+        // the sea's bed only as the river's is carried on into it (`next`)
+        if sea {
+            return (-height as f32, 0.0);
+        }
+        let tide = surface.tide_share(point, false);
+        if tide > 0.0 {
+            (-height as f32, tide as f32)
+        } else {
+            (0.0, 0.0)
+        }
+    };
+    let (made, tide): (Vec<f32>, Vec<f32>) =
+        crate::parallel::in_parallel(&crate::parallel::runs(grid.count(), 256), |run| {
+            run.clone().map(cell).collect::<Vec<_>>()
         })
+        .into_iter()
+        .flatten()
         .unzip();
     Some(Scour {
         grid,

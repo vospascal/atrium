@@ -21,6 +21,8 @@
 //!
 //! It is solved once a layout, at one tide and one sea (see the README's gaps): a layout knows no wind.
 
+use std::sync::Arc;
+
 use crate::point::Point;
 
 use super::beach::Beach;
@@ -76,12 +78,34 @@ pub(crate) struct Circulation {
     velocity: Vec<[f64; 2]>,
     /// The depth of the water at the reference tide, in metres (0 where dry or outside).
     depth: Vec<f64>,
+    /// How far each cell is from the land (infinite outside the domain) and which cells the sea beyond
+    /// holds: with the grid and `depth`, all the current is solved from, and so what says whether a
+    /// later map's current is this one (`solve`).
+    from_land: Vec<f64>,
+    open: Vec<bool>,
+}
+
+/// Whether two lists of numbers are the same to the bit.
+fn same_bits(one: &[f64], other: &[f64]) -> bool {
+    one.len() == other.len()
+        && one
+            .iter()
+            .zip(other)
+            .all(|(one, other)| one.to_bits() == other.to_bits())
 }
 
 impl Circulation {
     /// The current along the sandy beaches of `beach`, on the bed of `samples`. `None` on a map with no
-    /// beach of sand.
-    pub(super) fn solve(beach: &Beach, samples: &Samples) -> Option<Circulation> {
+    /// beach of sand. `earlier` is the current of the map before an edit: it is this map's too when the
+    /// grid, the depths, the distances to the land and the open cells are the same to the bit, since
+    /// the waves and the balance are solved from those alone, and then it is taken and nothing solved
+    /// (most of the 290 ms the current of a 70x70 map takes, after any edit that leaves the beach and
+    /// the sea's bed as they were).
+    pub(super) fn solve(
+        beach: &Beach,
+        samples: &Samples,
+        earlier: Option<&Arc<Circulation>>,
+    ) -> Option<Arc<Circulation>> {
         let (low, high) = beach.sandy_box()?;
         let reach = DOMAIN * beach.low_water_out();
         let origin = Point::new(
@@ -199,6 +223,17 @@ impl Circulation {
                 || neighbours
                     .iter()
                     .any(|neighbour| neighbour.is_none_or(|other| !from_land[other].is_finite()));
+        }
+        if let Some(earlier) = earlier.filter(|earlier| {
+            earlier.origin.x.to_bits() == origin.x.to_bits()
+                && earlier.origin.y.to_bits() == origin.y.to_bits()
+                && earlier.columns == columns
+                && earlier.rows == rows
+                && earlier.open == open
+                && same_bits(&earlier.depth, &depth)
+                && same_bits(&earlier.from_land, &from_land)
+        }) {
+            return Some(Arc::clone(earlier));
         }
         // the way out to sea: the way the distance to the shore grows, from the distances of the cells
         // beside, or of the cell itself on a side where the next one is out of the domain
@@ -356,13 +391,15 @@ impl Circulation {
                 velocity[index] = [velocity[index][0] * scale, velocity[index][1] * scale];
             }
         }
-        Some(Circulation {
+        Some(Arc::new(Circulation {
             origin,
             columns,
             rows,
             velocity,
             depth,
-        })
+            from_land,
+            open,
+        }))
     }
 
     /// How shallow the bed is that the water at `point` went over, at its shallowest, between each two
@@ -642,7 +679,7 @@ mod tests {
         let (layout, mui) = beach_with_a_mui();
         let circulation = layout
             .surface
-            .circulation(&layout.relief().samples)
+            .circulation(&layout.relief().samples, None)
             .expect("the map has a beach of sand");
         // the trough lies 32 m out from the high-water line, the bar's crest 52 m, and the sea is to the
         // west

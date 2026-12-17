@@ -6,12 +6,24 @@
 //! kind of edit there is is made here, one after the other on the same map, each laid out with
 //! what was kept of the one before, and each relief is held against the one taken of the whole
 //! map: every sample, every height line and every number, to the bit.
+//!
+//! The same runs hold the lakes' flow and the sea's current, which a layout takes from the one
+//! before when they are solved from the same (`lakes::Memo`, `Circulation::solve`): each is held
+//! against the one of a layout made whole, to the bit, and some must have been taken and some solved,
+//! or the runs would show nothing.
 
 use crate::fixtures::started_layouts;
 use crate::kinds::TileKind;
 use crate::layout::{Layout, Relief};
 use crate::lift::Lift;
 use crate::parallel::in_parallel;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Over every run of `each_is_the_whole`: the lake solves taken from the layout before, the sea's
+/// currents taken, and the currents solved though there was one before.
+static LAKE_SOLVES_TAKEN: AtomicUsize = AtomicUsize::new(0);
+static CURRENTS_TAKEN: AtomicUsize = AtomicUsize::new(0);
+static CURRENTS_SOLVED_AGAIN: AtomicUsize = AtomicUsize::new(0);
 use crate::place::Place;
 use crate::TileMap;
 
@@ -42,10 +54,10 @@ fn all_of(relief: &Relief) -> (Vec<u64>, String) {
 /// with nothing), and holds its relief against the one of a layout that kept nothing. Gives,
 /// for each map after the first, how many cells were sampled and how many there are.
 fn each_is_the_whole(seed: u64, name: &str, maps: &[TileMap]) -> Vec<(usize, usize)> {
-    let mut kept = None;
     let mut sampled = Vec::new();
+    let mut kept: Option<crate::layout::Kept> = None;
     for (step, map) in maps.iter().enumerate() {
-        let after = Layout::new(map, seed);
+        let (after, _) = Layout::timed_after(map, seed, kept.as_mut());
         let whole = Layout::new(map, seed);
         let taken = after.relief_after(kept.as_ref());
         assert!(
@@ -53,6 +65,26 @@ fn each_is_the_whole(seed: u64, name: &str, maps: &[TileMap]) -> Vec<(usize, usi
             "{name}, seed {seed}, step {step}: the relief taken after the one before is not the whole one ({:?} cells sampled)",
             taken.cells_sampled
         );
+        // the lakes' flow, with whatever solves were taken from the layout before
+        assert!(
+            format!("{:?}", after.lakes) == format!("{:?}", whole.lakes),
+            "{name}, seed {seed}, step {step}: the lakes laid out after the one before are not the whole ones ({} solves taken)",
+            after.lake_solves_taken
+        );
+        LAKE_SOLVES_TAKEN.fetch_add(after.lake_solves_taken, Ordering::Relaxed);
+        // and the sea's current, taken from the layout before or solved
+        let currents = after.currents_after(kept.as_ref());
+        assert!(
+            format!("{currents:?}") == format!("{:?}", whole.currents()),
+            "{name}, seed {seed}, step {step}: the sea's current after the one before is not the whole one"
+        );
+        if let Some(kept) = kept.as_ref().filter(|_| currents.is_some()) {
+            if after.currents_taken_from(kept) {
+                CURRENTS_TAKEN.fetch_add(1, Ordering::Relaxed);
+            } else {
+                CURRENTS_SOLVED_AGAIN.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         if step > 0 {
             sampled.push(taken.cells_sampled);
         }
@@ -109,7 +141,7 @@ fn the_pieces_cut_after_an_earlier_layout_are_the_pieces_cut_whole() {
 }
 
 #[test]
-fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief() {
+fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief_lakes_and_current() {
     // Each case is a run of maps, every one an edit of the one before it.
     let mut cases: Vec<(u64, String, Vec<TileMap>)> = Vec::new();
     for seed in [1, 2] {
@@ -188,4 +220,17 @@ fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief() {
         });
     eprintln!("{partly} of {steps} edits sampled a part of the map and not all of it");
     assert!(steps >= 150 && partly * 2 >= steps, "{partly} of {steps}");
+    // and the lakes and the sea's current were both taken and solved: the runs held both ways
+    let (lakes, taken, again) = (
+        LAKE_SOLVES_TAKEN.load(Ordering::Relaxed),
+        CURRENTS_TAKEN.load(Ordering::Relaxed),
+        CURRENTS_SOLVED_AGAIN.load(Ordering::Relaxed),
+    );
+    eprintln!(
+        "{lakes} lake solves taken from the layout before; the sea's current taken {taken} times and solved again {again} times"
+    );
+    assert!(
+        lakes > 0 && taken > 0 && again > 0,
+        "{lakes}, {taken}, {again}"
+    );
 }

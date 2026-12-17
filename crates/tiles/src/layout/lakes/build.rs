@@ -18,10 +18,11 @@ use crate::layout::lines::{Flow, Line};
 use crate::layout::regions::Region;
 use crate::point::Point;
 use crate::random::cell_hash;
+use std::sync::{Arc, Mutex};
 
 use super::basin::{Basin, Edge};
 use super::field::Field;
-use super::grid::{centre_of, SIDE};
+use super::grid::{centre_of, Cell as GridCell, SIDE};
 use super::rim::Rim;
 use super::solve::{solve, Beyond, Cell};
 use super::stretches::{roles, Role as StretchRole};
@@ -41,7 +42,122 @@ const TOUCH: f64 = 0.5;
 /// The velocity fields of the lakes of a layout.
 #[derive(Debug)]
 pub(crate) struct Lakes {
-    fields: Vec<Field>,
+    fields: Vec<Arc<Field>>,
+}
+
+/// A basin as it was handed to the solver, and the field that came of it: `None` where the water
+/// stands still.
+#[derive(Debug)]
+struct Solve {
+    basin: Vec<GridCell>,
+    cells: Vec<Cell>,
+    friction: bool,
+    field: Option<Arc<Field>>,
+}
+
+/// Whether two cells are the same to the bit.
+fn same_cell(one: &Cell, other: &Cell) -> bool {
+    let same_beyond = |one: &Beyond, other: &Beyond| match (one, other) {
+        (Beyond::Inflow(one), Beyond::Inflow(other)) => one.to_bits() == other.to_bits(),
+        (one, other) => one == other,
+    };
+    one.depth.to_bits() == other.depth.to_bits()
+        && one.source.to_bits() == other.source.to_bits()
+        && one.held == other.held
+        && one
+            .beyond
+            .iter()
+            .zip(&other.beyond)
+            .all(|(one, other)| same_beyond(one, other))
+}
+
+/// Every solve of a layout's lakes, kept for the layout after an edit (`Memo`).
+#[derive(Debug, Default)]
+pub(crate) struct Solves {
+    solves: Vec<Solve>,
+}
+
+impl Solves {
+    /// How many bytes they hold. For a program that says where its memory is.
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.solves
+            .iter()
+            .map(|solve| {
+                std::mem::size_of_val(solve.basin.as_slice())
+                    + std::mem::size_of_val(solve.cells.as_slice())
+            })
+            .sum()
+    }
+}
+
+/// The solves of the lakes as a layout makes them, after those of the map before an edit. A field
+/// is a function of the basin's cells as they are handed to the solver and of nothing else (which
+/// cells, how deep, what lies beyond each face, what is put in, whether the bed holds the water
+/// back), so a basin whose cells are the same to the bit has the field it had, and it is taken, not
+/// solved: the river's lake of a 70x70 map is solved seven times a layout, 31 ms each, and an edit
+/// away from it changes none of the seven. The key is what the solver reads itself, so there is
+/// nothing an edit could change that the key would miss.
+#[derive(Debug, Default)]
+pub(crate) struct Memo {
+    earlier: Solves,
+    made: Mutex<Vec<Solve>>,
+    #[cfg(test)]
+    taken: std::sync::atomic::AtomicUsize,
+}
+
+impl Memo {
+    /// A memo that takes what it can of `earlier`.
+    pub(crate) fn after(earlier: Option<Solves>) -> Memo {
+        Memo {
+            earlier: earlier.unwrap_or_default(),
+            ..Memo::default()
+        }
+    }
+
+    /// Every solve asked of it, for the next layout.
+    pub(crate) fn done(self) -> Solves {
+        Solves {
+            solves: self.made.into_inner().expect("no solve panicked"),
+        }
+    }
+
+    /// How many solves were taken from the earlier ones.
+    #[cfg(test)]
+    pub(crate) fn taken(&self) -> usize {
+        self.taken.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The field of the basin of `basin` cells, `cells` as the solver takes them.
+    fn field(&self, basin: &[GridCell], cells: Vec<Cell>, friction: bool) -> Option<Arc<Field>> {
+        let earlier = self.earlier.solves.iter().find(|solve| {
+            solve.friction == friction
+                && solve.basin == basin
+                && solve.cells.len() == cells.len()
+                && solve
+                    .cells
+                    .iter()
+                    .zip(&cells)
+                    .all(|(one, other)| same_cell(one, other))
+        });
+        let field = match earlier {
+            Some(solve) => {
+                #[cfg(test)]
+                self.taken
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                solve.field.clone()
+            }
+            None => {
+                solve(&cells, SIDE, friction).map(|solved| Arc::new(Field::new(basin, &solved)))
+            }
+        };
+        self.made.lock().expect("no solve panicked").push(Solve {
+            basin: basin.to_vec(),
+            cells,
+            friction,
+            field: field.clone(),
+        });
+        field
+    }
 }
 
 impl Lakes {
@@ -56,6 +172,7 @@ impl Lakes {
         hexes: &[Hex],
         seed: u64,
         low_water: Option<&(dyn Fn(Point) -> f64 + Sync)>,
+        memo: &Memo,
     ) -> Lakes {
         let rim = Rim::new(hexes);
         let sea_rings: Vec<&Vec<Point>> = regions
@@ -75,6 +192,7 @@ impl Lakes {
             surface,
             rim: &rim,
             seed,
+            memo,
         };
         let fields = crate::parallel::in_parallel(&lakes, |(index, region)| {
             field_of(*index, region, &around, low_water)
@@ -110,6 +228,7 @@ struct Around<'a> {
     surface: &'a Surface,
     rim: &'a Rim,
     seed: u64,
+    memo: &'a Memo,
 }
 
 /// The field of the lake that is `region`, `None` when it stands still.
@@ -118,13 +237,14 @@ fn field_of(
     region: &Region,
     around: &Around,
     low_water: Option<&(dyn Fn(Point) -> f64 + Sync)>,
-) -> Option<Field> {
+) -> Option<Arc<Field>> {
     let Around {
         lines,
         sea_rings,
         surface,
         rim,
         seed,
+        memo,
     } = *around;
     let bed = bed_of(region)?;
     let basin = Basin::new(region, surface, rim, &|point| {
@@ -225,8 +345,7 @@ fn field_of(
             }
         })
         .collect();
-    let solved = solve(&cells, SIDE, low_water.is_some())?;
-    Some(Field::new(&basin.cells, &solved))
+    memo.field(&basin.cells, cells, low_water.is_some())
 }
 
 /// Whether `point` is in the lake or at its shore.

@@ -187,15 +187,21 @@ pub(super) fn carved(
     let centre = |index: usize| grid.centre(index);
 
     // each cell: open water, of the sea or not, and its bed's height above high water
-    let cells: Vec<Option<(bool, f64)>> = (0..grid.count())
-        .map(|index| {
-            let point = centre(index);
-            let Role::OpenWater(bed) = rules(surface.ground(point)?).role else {
-                return None;
-            };
-            let height = surface.height(point)?;
-            (height < 0.0).then_some((bed.sea, height))
+    // (each cell's own, so read on every core, in runs kept in order)
+    let cell = |index: usize| {
+        let point = centre(index);
+        let Role::OpenWater(bed) = rules(surface.ground(point)?).role else {
+            return None;
+        };
+        let height = surface.height(point)?;
+        (height < 0.0).then_some((bed.sea, height))
+    };
+    let cells: Vec<Option<(bool, f64)>> =
+        crate::parallel::in_parallel(&crate::parallel::runs(grid.count(), 256), |run| {
+            run.clone().map(cell).collect::<Vec<_>>()
         })
+        .into_iter()
+        .flatten()
         .collect();
     let sea = |index: usize| {
         cells[index]

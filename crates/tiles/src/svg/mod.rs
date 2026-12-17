@@ -142,6 +142,11 @@ impl Layout {
         let mut clock = Clock::new();
         self.relief_after(kept);
         clock.step("relief");
+        // The sea's currents, which the water of a piece of sea asks for: solved once, here, and not by
+        // the first piece of sea while every other piece's thread waits for it; and taken from the
+        // layout before when they are solved from the same.
+        self.currents_after(kept);
+        clock.step("the sea's currents");
         let drawing = Drawing::new(self, View::Top);
         clock.step("drawing");
         // The notes of the heights alone, and the shading, are the earlier pieces' when they were cut

@@ -385,10 +385,6 @@ pub(super) fn cut(
     // first piece that needs them while the others wait
     layout.fields();
     clock.step("fields of the crop");
-    // and the sea's currents, which the water of a piece of sea asks for: solved once, here, and not by the
-    // first piece of sea while every other piece's thread waits for it
-    layout.currents();
-    clock.step("the sea's currents");
     // The water is made here too: reading its samples is the costly part of a piece's water. A
     // piece given what it was given on the same ground is taken from the earlier pieces.
     // The shading is the same wherever its ground and pools are: its groups are printed as that.
