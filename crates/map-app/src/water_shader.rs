@@ -84,6 +84,10 @@ pub fn constants() -> String {
     constant("SOIL_RED", f64::from(soil[0]));
     constant("SOIL_GREEN", f64::from(soil[1]));
     constant("SOIL_BLUE", f64::from(soil[2]));
+    let bed_soil = crate::plants::BED_SOIL_COLOUR;
+    constant("BED_SOIL_RED", f64::from(bed_soil[0]));
+    constant("BED_SOIL_GREEN", f64::from(bed_soil[1]));
+    constant("BED_SOIL_BLUE", f64::from(bed_soil[2]));
     // how tall a bulb field's tulips stand: a bed's shadow on the path beside it is that tall a block's
     constant(
         "TULIPS_HEIGHT",

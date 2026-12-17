@@ -183,10 +183,15 @@ pub const WATER_MARGIN_WIDTH: usize = 5;
 pub const TRAMLINE_TRACKS: f64 = 1.9;
 pub const TRACK_WIDTH: f64 = 0.45;
 pub const SOIL_COLOUR: [u8; 3] = [0xd9, 0xc9, 0xa0];
-/// A bulb field's tulips stand in beds (the tiles' `Beds`, the stripes of the drawing) with a path of grass this many
+/// A bulb field's tulips stand in beds (the tiles' `Beds`, the stripes of the drawing) with a path of bare soil this many
 /// metres wide along each edge between two of them, half on either side (by eye from Pascal's pictures of fields in
 /// bands of colour with paths between, 2026-12-17: "they are like groups right not just stalks with a flower").
 pub const BED_PATH: f64 = 1.0;
+/// The soil of a bulb field's paths: the brown of the sandy soil bulbs are grown on, damp in the shade of the beds
+/// and paler where the sun dries it; one tone between, by eye from Pascal's photographs of Dutch fields
+/// (2026-12-17: "there is mostly normaly dirt in between them there on brown soil"). Grass was tried first, from
+/// pictures of a game's fields.
+pub const BED_SOIL_COLOUR: [u8; 3] = [0x8c, 0x6b, 0x4d];
 
 /// The beds are not quite straight: each is moved aside, across its own way, by two slow waves along it, the same
 /// for every bed, so they bend together and none is pinched. Each wave is how far aside at most, in metres, and the

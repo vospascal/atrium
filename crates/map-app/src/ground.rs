@@ -22,9 +22,12 @@ pub struct Ground {
     /// Whether each sample is a wood's floor, which the shader paints with the bog's moss texture in the floor's
     /// own colours (Pascal 2026-12-16: "what you made is good for forest floor").
     floor: Vec<bool>,
-    /// Whether each sample is a bulb field: the drawing has the field in the colours of its flowers, and the shader
-    /// paints the green of the leaves under them and the grass of the paths between its beds.
-    bulbs: Vec<bool>,
+    /// How much of the ground round each sample is a bulb field, 0 to 1: the share of the sample and its eight
+    /// neighbours that are. The shader paints the field's beds and paths where this is over a half, which across a
+    /// straight edge of the field is a straight line midway between the last sample in it and the first outside;
+    /// a yes or no at each sample, mixed over the mesh's triangles, smeared the beds' colours a metre out past the
+    /// tulips in a zigzag (Pascal 2026-12-17: "this looks bit off", "at the lines").
+    bulbs: Vec<f32>,
     /// How much of each sample is grown over with grass the drawing does not have, 0 to 1.
     grass: Vec<f32>,
     /// How much of each sample is a landmark's concrete footing, 0 to 1.
@@ -51,7 +54,7 @@ impl Ground {
         let bare_sand = vec![false; samples.len()];
         let moss = vec![false; samples.len()];
         let floor = vec![false; samples.len()];
-        let bulbs = vec![false; samples.len()];
+        let bulbs = vec![0.0; samples.len()];
         let grass = vec![0.0; samples.len()];
         let footing = vec![0.0; samples.len()];
         let tramline = vec![1.0; samples.len()];
@@ -179,21 +182,39 @@ impl Ground {
         self
     }
 
-    /// The ground with the samples where `bulbs(column, row)` is true a bulb field (`Ground::bulbs`).
+    /// The ground with the samples where `bulbs(column, row)` is true a bulb field (`Ground::bulbs`). A sample at
+    /// the chunk's side has fewer neighbours, and its share is of those it has.
     pub fn with_bulbs(mut self, bulbs: impl Fn(usize, usize) -> bool) -> Ground {
+        let mut field = vec![false; Heights::ACROSS * Heights::ACROSS];
         for row in 0..Heights::ACROSS {
             for column in 0..Heights::ACROSS {
-                self.bulbs[row * Heights::ACROSS + column] = bulbs(column, row);
+                field[row * Heights::ACROSS + column] = bulbs(column, row);
+            }
+        }
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                let (mut around, mut of_them) = (0u32, 0u32);
+                for near_row in row.saturating_sub(1)..=(row + 1).min(Heights::ACROSS - 1) {
+                    for near_column in
+                        column.saturating_sub(1)..=(column + 1).min(Heights::ACROSS - 1)
+                    {
+                        around += 1;
+                        of_them += u32::from(field[near_row * Heights::ACROSS + near_column]);
+                    }
+                }
+                self.bulbs[row * Heights::ACROSS + column] = of_them as f32 / around as f32;
             }
         }
         self
     }
 
-    /// Whether the sample at (`column`, `row`) is a bulb field.
-    pub fn bulbs(&self, column: usize, row: usize) -> bool {
-        column < Heights::ACROSS
-            && row < Heights::ACROSS
-            && self.bulbs[row * Heights::ACROSS + column]
+    /// How much of the ground round the sample at (`column`, `row`) is a bulb field (`with_bulbs`).
+    pub fn bulbs(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.bulbs[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
     }
 
     /// Whether the sample at (`column`, `row`) is a wood's floor.
@@ -231,6 +252,30 @@ impl Ground {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bulb_field_is_half_at_its_edge_midway_between_the_last_sample_in_it_and_the_first_outside()
+    {
+        // a field west of a straight edge, and one under a slanting edge
+        let straight = Ground::from_fn(|_, _| 1.0).with_bulbs(|column, _| column < 40);
+        let slanting = Ground::from_fn(|_, _| 1.0).with_bulbs(|column, row| column + row < 90);
+        for row in 5..60 {
+            assert_eq!(straight.bulbs(20, row), 1.0);
+            assert_eq!(straight.bulbs(60, row), 0.0);
+            // a third and two thirds either side of the edge, so a half midway
+            let (inside, outside) = (straight.bulbs(39, row), straight.bulbs(40, row));
+            assert!((inside + outside - 1.0).abs() < 1e-6 && inside > 0.5 && outside < 0.5);
+            // and the same along a slanting edge: no step from row to row
+            let (inside, outside) = (slanting.bulbs(89 - row, row), slanting.bulbs(90 - row, row));
+            assert!((inside + outside - 1.0).abs() < 1e-6 && inside > 0.5 && outside < 0.5);
+        }
+        // at the chunk's side the share is of the neighbours there are
+        assert_eq!(straight.bulbs(0, 0), 1.0);
+        assert_eq!(
+            straight.bulbs(Heights::ACROSS - 1, Heights::ACROSS - 1),
+            0.0
+        );
+    }
 
     #[test]
     fn moss_relief_matches_across_a_chunk_edge_and_leaves_bare_ground_alone() {

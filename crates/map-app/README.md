@@ -2081,10 +2081,13 @@ heath, a marsh and a bog can follow as rows.
 - **A bulb field is tulips in flower, in beds** (`Form::Tulip`, 2026-12-17; Pascal: "Tulip Fields are next"): 54 cm,
   clumps of a few flowers, each a stem with a broad leaf from its foot and an egg-shaped flower in its bed's colour.
   The beds are the drawing's stripes (the tiles' `TileKind::beds`: where they lie and their colours), with a path
-  of grass a metre wide along each edge between two (`plants::BED_PATH`). What it took: one tulip on every tuft's
+  of bare brown soil a metre wide along each edge between two (`plants::BED_PATH`, `BED_SOIL_COLOUR`). What it took: one tulip on every tuft's
   place over the whole field was "packed to tight", single plants on soil were "just stalks with a flower", and
-  what reads as his pictures of fields is close clumps with big leaves, dark green under them, grass between the
-  beds, deep colours, a shadow on the path and beds that are "little less straight".
+  what reads as his pictures of fields is close clumps with big leaves, dark green under them, deep colours, a
+  shadow on the path and beds that are "little less straight". The paths were grass first, from a game's picture,
+  and are soil from his photographs of Dutch fields ("mostly normaly dirt in between them there on brown soil"),
+  with a grain of patches and clods in two tones (`soil_grain` in `water.wgsl`; one flat brown "would need some
+  noise texture").
 - **The beds are the shaders', not the drawing's.** The drawing has straight stripes; the ground's shader paints
   each bed its colour and the plants' shader stands the tulips in it, both from `bed_across` in `shader.wgsl`,
   which bends the beds by two slow waves (`plants::BED_BEND`). The drawing's stripes show only from so far that a
@@ -2097,6 +2100,13 @@ heath, a marsh and a bog can follow as rows.
 - **A bed's shadow on its path is worked out, not cast.** A bed is taken as a block as tall as its tulips, so its
   shadow reaches that height over the sun's height across the path, in the shade colour the trees' shadows have
   (`sun::Light::shade`, in the frame's `ground` words). None under the drawing's own light, as the trees have none.
+- **A bulb field's edge is a half of a smoothed share, not a yes or no at each sample.** A yes or no at the mesh's
+  samples, a metre apart, is mixed over its triangles: the beds' colours smeared a metre out past the tulips in a
+  zigzag, brown where they mixed with the grass (Pascal: "this looks bit off", "at the lines"). `Ground::bulbs` is
+  the share of a sample and its eight neighbours in the field, and the shader's edge is where that is a half, a
+  straight line along a straight edge. That line lies up to half a metre from the drawing's, so a verge of grass
+  0.7 m wide (`FIELD_VERGE`) covers the sliver of the drawing's stripe between
+  (`tulip-field-edge-by-pasture-tiles`). A wood's floor and a bog's moss still have the yes or no.
 - **The beds turn the other way than the pattern's text reads.** The drawing has the ground in a group turned
   upside down (`scale(1,-1)`, metres east and north), and a pattern lies in the frame of what it fills, so
   `rotate(20)` turns the stripes from north towards the west, not the east. The paths lay across the colours until
@@ -2104,7 +2114,7 @@ heath, a marsh and a bog can follow as rows.
   asks the drawn pieces themselves.
 - Known gaps of the bulb field: every field has the same beds, 4 m wide at 20 degrees, bending the same way; the
   tulips themselves take no shadow and cast none on each other; seen from steeply above the flowers are small, as
-  they are upright cards; the paths have the colour of grass and no tufts of it.
+  they are upright cards; the paths are a metre wide where a real field's are half that.
 - **The generator says the kind of ground at every metre** (`atrium_tiles::Grounds`, `Pieces::grounds`,
   from `Surface::ground`), on the samples of the heights, and it is in a piece's fingerprint: a hex painted
   from pasture to meadow redraws its chunks' fields. Nothing grows where the generator has water.

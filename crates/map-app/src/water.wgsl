@@ -86,7 +86,7 @@ struct GroundFragment {
     @location(7) elevation: f32,
     // how much of it is a wood's floor (`Ground::floor`)
     @location(8) floor: f32,
-    // how much of it is a bulb field (`Ground::bulbs`)
+    // how much of the ground round it is a bulb field (`Ground::bulbs`): the field is where this is over a half
     @location(9) bulbs: f32,
 }
 
@@ -102,10 +102,34 @@ const SOIL: vec3<f32> = vec3<f32>(SOIL_RED / 255.0, SOIL_GREEN / 255.0, SOIL_BLU
 // How steeply down the view looks at a bulb field's bed, as the cosine of its angle from straight down, when the
 // leaves under the flowers are all that shows between them (below the first: 41 degrees and flatter) and when none
 // of them do (above the second: 14 degrees and steeper), and the green of the leaves in a bed's shade; by eye from
-// Pascal's pictures of beds of tulips (2026-12-17), dark green under the flowers and grass between the beds.
+// Pascal's pictures of beds of tulips (2026-12-17), dark green under the flowers.
 const LEAVES_SEEN_BELOW: f32 = 0.75;
 const LEAVES_HIDDEN_ABOVE: f32 = 0.97;
 const TULIP_LEAVES: vec3<f32> = vec3<f32>(0.29, 0.43, 0.26);
+// The bare soil of the paths between a bulb field's beds (`plants::BED_SOIL_COLOUR`).
+const BED_SOIL: vec3<f32> = vec3<f32>(BED_SOIL_RED / 255.0, BED_SOIL_GREEN / 255.0, BED_SOIL_BLUE / 255.0);
+// The soil's grain: damp and dry patches this many metres across, lighter or darker by this share, and clods this
+// many metres across in two tones, lighter and darker by that share, so it is not one flat brown (Pascal 2026-12-17:
+// "it would need some noise texture on the brown"). By eye.
+const SOIL_PATCH: f32 = 0.7;
+const SOIL_PATCH_TONE: f32 = 0.1;
+const SOIL_CLOD: f32 = 0.07;
+const SOIL_CLOD_TONE: f32 = 0.06;
+
+// What the soil's colour at `world` is multiplied by for its grain: 1 on average, and 1 where the grain is too
+// small to see.
+fn soil_grain(world: vec2<f32>, footprint: f32) -> f32 {
+    // the two scales turned against each other and the lattice, so neither shows its rows
+    let patches = moss_noise(mat2x2<f32>(0.8, 0.6, -0.6, 0.8) * world / SOIL_PATCH, 931u).x - 0.5;
+    let clods = moss_noise(mat2x2<f32>(0.34, -0.94, 0.94, 0.34) * world / SOIL_CLOD + 17.0, 932u).x;
+    let clod = 2.0 * smoothstep(0.44, 0.56, clods) - 1.0;
+    return 1.0
+        + 2.0 * patches * SOIL_PATCH_TONE * detail_seen(SOIL_PATCH, footprint)
+        + clod * SOIL_CLOD_TONE * detail_seen(SOIL_CLOD, footprint);
+}
+
+// How wide the verge of grass round a bulb field is, in metres: a little over the half metre its edge may be off.
+const FIELD_VERGE: f32 = 0.7;
 // How wide the gaps between a bed's clumps of tulips are, through which the leaves under them are seen, in metres.
 const LEAVES_GAP: f32 = 0.2;
 
@@ -145,22 +169,30 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     // has its colour as far as a bed is seen (from further the drawing's stripes stand for them). In a bed, where
     // the gaps between its tulips are seen (`LEAVES_GAP`) and the view looks between their stems, the green of their
     // leaves, and from further its flowers' colour, as a bed far off is a band of colour; seen from above a bed is its flowers, which stand edge on to that view and are not
-    // drawn, so there it is their colour. Along each edge between two beds a path of grass, as far as a path is
+    // drawn, so there it is their colour. Along each edge between two beds a path of bare soil, as far as a path is
     // seen, with the shadow of the bed on the sun's side on it: a bed is a block as tall as its tulips, and its
     // top's shadow falls that height over the sun's height away from its edge
+    // the field's edge is where a half of the ground round is the field (`Ground::bulbs`, which falls from all to
+    // none over three metres across an edge), a pixel soft
+    let in_the_field = clamp(0.5 + (fragment.bulbs - 0.5) * 3.0 / max(footprint, 0.001), 0.0, 1.0);
+    // round the field a verge of grass `FIELD_VERGE` metres wide: the samples are a metre apart, so the edge found
+    // from them lies up to half a metre from the drawing's, and the sliver between showed the drawing's stripe
+    let on_the_verge = clamp(0.5 + (fragment.bulbs - 0.5 + FIELD_VERGE / 3.0) * 3.0 / max(footprint, 0.001), 0.0, 1.0)
+        * detail_seen(FIELD_VERGE, footprint);
+    let verged = mix(tracked, GRASS_GROUND, on_the_verge);
     let beds = bed_across(fragment.world, BED_LIE, BED_BEND);
     let from_an_edge = (beds - round(beds)) * BED_LIE.z;
-    let flowers = mix(tracked, BED_COLOURS[bed_number(beds, BED_COUNT)], fragment.bulbs * detail_seen(BED_LIE.z, footprint));
+    let flowers = mix(verged, BED_COLOURS[bed_number(beds, BED_COUNT)], in_the_field * detail_seen(BED_LIE.z, footprint));
     let down = abs(normalize(view.position.xyz - vec3<f32>(fragment.world, fragment.elevation)).z);
     let between_the_stems = (1.0 - smoothstep(LEAVES_SEEN_BELOW, LEAVES_HIDDEN_ABOVE, down))
         * detail_seen(LEAVES_GAP, footprint);
-    let bed = mix(flowers, TULIP_LEAVES, fragment.bulbs * between_the_stems);
+    let bed = mix(flowers, TULIP_LEAVES, in_the_field * between_the_stems);
     let on_a_path = clamp(0.5 + (0.5 * BED_PATH - abs(from_an_edge)) / max(footprint, 0.001), 0.0, 1.0)
         * detail_seen(BED_PATH, footprint);
     let shadow_reach = TULIPS_HEIGHT * dot(view.light.xy, BED_LIE.xy) / max(view.light.z, 0.05);
     let in_the_shadow = clamp(0.5 + (abs(from_an_edge + shadow_reach) - 0.5 * BED_PATH) / max(footprint, 0.02), 0.0, 1.0);
-    let path = GRASS_GROUND * mix(vec3<f32>(1.0), view.ground.yzw, in_the_shadow);
-    let with_paths = mix(bed, path, fragment.bulbs * on_a_path);
+    let path = BED_SOIL * soil_grain(fragment.world, footprint) * mix(vec3<f32>(1.0), view.ground.yzw, in_the_shadow);
+    let with_paths = mix(bed, path, in_the_field * on_a_path);
     return mix(with_paths, FOOTING, fragment.footing);
 }
 

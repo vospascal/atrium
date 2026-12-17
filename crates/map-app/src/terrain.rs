@@ -317,8 +317,8 @@ pub struct MeshVertex {
     pub moss: bool,
     /// Whether it is a wood's floor (`Ground::floor`).
     pub floor: bool,
-    /// Whether it is a bulb field (`Ground::bulbs`).
-    pub bulbs: bool,
+    /// How much of the ground round it is a bulb field (`Ground::bulbs`).
+    pub bulbs: f32,
     /// How much of it is grown over with grass the drawing does not have (`Ground::grass`).
     pub grass: f32,
     /// How much of it is a landmark's concrete footing (`Ground::footing`).

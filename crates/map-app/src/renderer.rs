@@ -60,8 +60,8 @@ struct WorldGpuVertex {
     uv: [f32; 2],
     colour: [u8; 4],
     /// More of what the ground is, apart from `colour` so it never blends into its codes: in red whether it is a
-    /// wood's floor (`Ground::floor`), where a wood meets a bog or a dune; in green whether it is a bulb
-    /// field (`Ground::bulbs`); the rest is free.
+    /// wood's floor (`Ground::floor`), where a wood meets a bog or a dune; in green how much of the ground
+    /// round it is a bulb field (`Ground::bulbs`); the rest is free.
     kind: [u8; 4],
 }
 
@@ -1404,7 +1404,7 @@ impl Renderer {
                 ],
                 kind: [
                     if vertex.floor { 255 } else { 0 },
-                    if vertex.bulbs { 255 } else { 0 },
+                    (vertex.bulbs * 255.0).round() as u8,
                     0,
                     0,
                 ],

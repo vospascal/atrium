@@ -574,14 +574,16 @@ width so a tussock reads as one mass (`damp-ground-with-rushes-tiles`). Costs no
 Pascal 2026-12-13. Not done: the banks' tall grass; then heather, cotton grass, marram, the crops and the bulbs.
 
 Tulips on the bulb fields (2026-12-17, approved by Pascal, committed): clumps of tulips 54 cm tall with broad
-leaves, in beds of pink, yellow, purple and red that bend a little, dark leaf green under them, a path of grass a
-metre wide between two beds and the bed's shadow on it (`tulips-in-a-bulb-field-close-tiles`,
+leaves, in beds of pink, yellow, purple and red that bend a little, dark leaf green under them, a path of bare brown soil
+a metre wide between two beds and the bed's shadow on it (`tulips-in-a-bulb-field-close-tiles`,
 `tulip-fields-wide-tiles`; the record is in `crates/map-app/README.md`). The tiles say where the beds lie and their
 colours (`TileKind::beds`), and the bulbs' pattern in the drawing is four deeper stripes for three pale ones, with
 Pascal's word ("deeper color"): the pinned drawing of `svg/water_tests.rs` is the new one. The two scenarios' pictures and the swatches
-sheet, whose bulb tile changed, are approved. Not done: fields with beds of their own
-(width, direction), shadows on the tulips themselves, flowers that show from steeply above, tufts of grass on the
-paths.
+sheet, whose bulb tile changed, are approved. After it, approved and committed: the field's edge is a clean line with a
+narrow verge of grass (`tulip-field-edge-by-pasture-tiles`), where the beds' colours smeared out
+in a zigzag; and the paths are bare brown soil with a grain, not grass (Pascal's photographs of Dutch fields; "perfect"), which
+changed the three approved pictures. Not done: fields with beds of their own
+(width, direction), shadows on the tulips themselves, flowers that show from steeply above.
 
 Heather on the heath (2026-12-15, approved, committed). Pascal chose the heath next and gave
 `docs/sketches/open-heide-tile.png`, photographs, and pictures of single plants.

@@ -1,0 +1,12 @@
+shows:  The edge of a bulb field where it meets pasture with no ditch between, seen near on real tiles, under an afternoon sun: the beds and their paths end in a clean line along the field's edge, where the tulips stop and the grass begins
+scene:  tiles
+seed:   3
+map:
+  bu bu pa pa
+   bu bu pa pa
+  bu bu pa pa
+   bu bu pa pa
+camera: view=51,-40,8 tilt=62 turn=0
+wind:   4,225
+hour:   15
+times:  0
