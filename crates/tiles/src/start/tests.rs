@@ -526,14 +526,8 @@ fn the_wiel_lies_in_grass_and_the_willow_lane_runs_over_grass_only_and_not_throu
             let Built { map, plan } = build(&start, seed);
             let kinds = kinds_of(&map);
             let field = |hex: Hex| {
-                polder::field_at(
-                    &plan.polders,
-                    hex,
-                    plan.frame.site(hex),
-                    &plan.belts,
-                    &plan.river,
-                )
-                .expect("a wiel and a lane lie in a polder")
+                polder::field_at(&plan.polders, hex, &plan.frame, &plan.belts, &plan.river)
+                    .expect("a wiel and a lane lie in a polder")
             };
             for place in &plan.places {
                 match place {

@@ -91,7 +91,7 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
 | pool | `po` pond |
 | line, water | `st` stream (winding, 3 m), `di` ditch (straight, 2 m), `cn` canal (straight, 8 m) |
 | line, raised | `dk` dike (winding, 4 m crest) |
-| line, planted | `wi` willows (straight, 2.5 m lane, pollard willows every 7 m on both sides) |
+| line, planted | `wi` willows (straight, 2.5 m lane, grown weeping willows 12 m tall every 14 m on both sides, the sides 8 m apart) |
 
 ## The model
 
@@ -362,8 +362,8 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
 - **Tilted, the block has a cut face.** Under every south-facing rim edge the soil is drawn from the
   ground down to a flat base 1.5 m under the lowest height, with water over its bed where the rim
   cuts a lake, the sea or a ditch; and a tree stands: a shadow, a trunk and a crown whose top is at its
-  height (from the same size value as its crown; scrub 0.4 times, a kind's core 1.3 times, a pollard
-  willow 4 m). A hedge, scrub or alders (1.8, 1.2 and 5 m) is drawn on the ground in a darker tone
+  height (from the same size value as its crown; scrub 0.4 times, a kind's core 1.3 times, a lane's
+  willow 12 m). A hedge, scrub or alders (1.8, 1.2 and 5 m) is drawn on the ground in a darker tone
   and again lifted; reeds are upright strokes of 1.5 m.
 - **Patch depth is how far a point is inside its patch**: the distance to the nearest chain of its
   region's ground, at most 40 m. The same distance is the bed's depth and what the trees read: scrub
@@ -851,6 +851,40 @@ tile widths from a centre tile and a tile is in when it is nearer than the radiu
 tiles at 1.73 and left out the six at exactly 2: six hay tiles that did not touch, each a field of its own, and round the lake a star.
 It is 2.1, twelve tiles. That changed start maps, so `START_VERSION` is 4 (3 was the bulb fields).
 
+And a parcel is the strip between two ditches, all of it (2026-12-18, Pascal, of bulb fields a ditch ran through and
+of single bulb tiles: "there mostly full fields", "the smaller pieces here as well"). A parcel was counted in threes
+from the polder's first line, whatever line the ditches were on, so in two polders of three a ditch ran down the middle
+of every parcel; and a parcel was bulbs tile by tile, as far as the band reached, which left corners of a tile or two.
+Now a parcel is the ditch's line and the two lines of fields after it (`polder::parcel`), it is in the bulb band if any of
+its tiles is, and then all of it is bulbs but the tiles within one of the wood belt or the sand country. That changed start
+maps, so `START_VERSION` is 5: every share code made before is refused.
+
+**Bulb fields are farmed** (`layout/beds.rs`, `Grounds::beds`, 2026-12-18; Pascal: "farmers plant these efficently thats
+not diagonal", "if it cant fit a whole row width then might be better not to do tulips", and his sketch of a bulb field:
+the beds, a strip of bare soil, the grass of the bank, the ditch). The layout finds each field of bulbs as it finds a
+crop's (`fields::Grid`: the bulbs' ground on a grid of 2 m, cut where a line or a path runs, and what hangs together is a
+field), and says for every sample of bulbs' ground what it is:
+
+- *in no field*: within 3 m of water (the bank), at the foot of a dike, at a path's verge, or in a piece under 400 m²
+  or one no whole bed fits in. Grass, for whoever draws it.
+- *the headland*: in a field, but no bed is planted there. Bare soil.
+- *a bed*: planted. A bed is planted at a point only if, across the whole of its 4 m there, it lies 3 m or more inside the
+  field's edge: so a bed is whole or is not there, it ends square, and where a field's side slants the beds end in steps.
+
+The beds of a field run along the edge it lies along most: of the stretches of line and path the field ends at that run
+within 30° of the field's own long way, the way that has the most metres of them within 5° of it (20 m at least); a field
+that lies along nothing runs its beds along its own long way (the main axis of its cells). What it cost to learn: the
+long way alone leans a few degrees off the ditch wherever the field's outline has a corner cut off, and the beds then end
+in steps all along the ditch; and the mean of every edge near the long way put the beds of a field between a ditch and a
+slanting dike at an angle between the two, along neither ("this is weird there still on a angle", "the ones touching the
+dyke"). The way across the beds is one of 1024 steps of a half turn (`Grounds::BED_DIRECTIONS`, `Grounds::bed_across`), so
+the tiles' own count of beds and a consumer's are of the same number; beds are counted from the map's corner along that
+way, with no start of their own, so a field's first bed may begin up to a bed's width inside its headland. The numbers (bank
+3 m, headland 3 m, 400 m², 30°, 5°, 20 m) are by eye. A piece with bulbs is not carried over an edit, as one with a crop is
+not (`Grounds::has_fields`): a ditch drawn three tiles away turns its beds. Known gap: the drawing still has its stripes
+one way over every bulb field, 20° off north (`kinds/bulbs.rs`), so the drawing and the beds do not agree; and a crop
+still grows up a dike's slope, which the bulbs now keep off.
+
 `START_VERSION` (in `entry.rs`) is written into every share code. A test freezes the text of the start map of three (size, seed) pairs
 as snapshots (`src/start/snapshots/`, kept with `insta`, the crate's one development dependency); when it fails, the start rules changed
 what a seed makes, and `START_VERSION` has to be raised in the same change (that is what the comment on the test says), because every code
@@ -885,7 +919,7 @@ before it left):
 | `frame.rs`, `axis.rs`, `noise.rs`, `canvas.rs` | the mirrored plane, the three hex axes, the seeded noise and dice, the tiles with what is already claimed |
 | `belts.rs` | the widths of the north-south belts |
 | `coast.rs`, `dunes.rs` | sea, beach, the sand tile the foredune stands on (the height makes the dune: `layout/height/foredune.rs`); the dune valley (lowered sand, a few ponds that never touch), the lee (heath or sand by noise, raised by noise), the wood belt |
-| `polder.rs` | the fields of the two polders in parcels four tiles long between ditch lines, bulb fields in a band inland among the grass |
+| `polder.rs` | the fields of the two polders in parcels four tiles long, each the strip between two ditches, bulb fields by the whole parcel in a band inland among the grass |
 | `sand_country.rs` | heath and wood on sand, some raised, and a meadow strip one tile wide along the river |
 | `river.rs` | the winding river, two tiles wide inland, widening over the dunes into the mouth; sea and lake tiles |
 | `marsh.rs`, `dikes.rs` | the salt marsh on the first stretch of one bank; one dike per bank as a thin chain from the high ground to the sand country; the wet foreland between dike and river, found by flooding |
@@ -2930,7 +2964,7 @@ pools); they do not yet.
 - Trees do not avoid each other, so a lane's willows overlap the trees of a wood it runs through or
   beside. The row is cut only where the path crosses it, never for a gate or a bridge elsewhere.
 - A planted lane has no height of its own (a lane on a slope is the slope) and no verge or ditch beside
-  it. A willow's crown is a plain circle: no pollard head.
+  it. A willow's crown is a plain circle in the drawing.
 - A contour's last metre before the rim is a constant extension of the nearest samples, not the
   true height there, and a segment of a contour (about a metre) that leaves the map and comes back
   between two vertices that are both inside is not cut: it needs a rim notch smaller than a cell.

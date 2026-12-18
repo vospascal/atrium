@@ -217,7 +217,7 @@ fn a_bridge_is_as_long_as_the_water_it_spans_and_two_and_a_half_metres_more() {
 }
 
 #[test]
-fn a_lane_is_a_pale_track_under_the_water_lines_and_its_willows_are_small_grey_green_crowns() {
+fn a_lane_is_a_pale_track_under_the_water_lines_and_its_willows_are_grey_green_crowns() {
     let map = TileMap::parse("pa wi wi wi wi pa\n pa pa pa di di pa\n").unwrap();
     let svg = Layout::new(&map, 2).svg(View::Top);
     let lane = svg
@@ -226,7 +226,7 @@ fn a_lane_is_a_pale_track_under_the_water_lines_and_its_willows_are_small_grey_g
     let water = svg.find("stroke=\"#8fb0ad\"").expect("a ditch");
     assert!(lane < water);
     let crown = format!(
-        "r=\"1.80\" fill=\"{ROW_TREE_FILL}\" fill-opacity=\"0.85\" stroke=\"{ROW_TREE_EDGE}\""
+        "r=\"5.00\" fill=\"{ROW_TREE_FILL}\" fill-opacity=\"0.85\" stroke=\"{ROW_TREE_EDGE}\""
     );
     assert!(svg.matches(&crown).count() >= 6, "willows beside the lane");
     // The legend lists the kind like the others.

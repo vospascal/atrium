@@ -602,8 +602,24 @@ Pascal's word ("deeper color"): the pinned drawing of `svg/water_tests.rs` is th
 sheet, whose bulb tile changed, are approved. After it, approved and committed: the field's edge is a clean line with a
 narrow verge of grass (`tulip-field-edge-by-pasture-tiles`), where the beds' colours smeared out
 in a zigzag; and the paths are bare brown soil with a grain, not grass (Pascal's photographs of Dutch fields; "perfect"), which
-changed the three approved pictures. Not done: fields with beds of their own
-(width, direction), shadows on the tulips themselves, flowers that show from steeply above.
+changed the three approved pictures. Not done: shadows on the tulips themselves, flowers that show from steeply above.
+
+Bulb fields as farmed fields (2026-12-18, approved by Pascal, committed): on a start map a parcel is the whole strip
+between two ditches and bulbs are laid by the parcel (`START_VERSION` 5: share codes made before are refused); the
+tiles find each field of bulbs and say where its bank, its headland and its whole beds are and which way the beds lie,
+along the ditch, dike or path the field lies along most (`layout/beds.rs`, `Grounds::beds`); the map app draws grass on
+the bank, bare soil on the headland and straight beds with tulips, and no tulip stands in the reed, on a dike's slope or
+in part of a bed (`tulips-by-a-ditch-and-a-dike-tiles`). The beds no longer bend. The records are in the two READMEs.
+Open: the drawing's stripes still lie one way over every bulb field; a crop still grows up a dike's slope. And Pascal
+saw "a strange edge" by a bulb field's bank on closing the session (2026-12-18), not yet looked at: ask him where, or
+look at the soil's frayed edge to the bank's grass, where the grass's flat ground shows as a rim past its last tufts.
+
+A lane's willows are grown weeping willows (2026-12-18, approved by Pascal, committed; Pascal: "way to small", "10–25+ m
+is more normal", "current tree model is more the distance version", "space them out bit more so there not in to each
+other"): 12 m tall and 10 m across where they were 4 m pollards, 14 m apart along each side with the sides 8 m apart, and
+drawn as the weeping willow of his sketch (`Species::WeepingWillow`), not the plain willow of five clumps. Open: nothing
+on a map grows the plain willow (`Growth::Willow`) any more; it is still in the bench (`willows-alone-on-a-grey-floor`,
+`every-tree-in-a-line-on-a-grey-floor`) and the trees' shader, to be taken out.
 
 Heather on the heath (2026-12-15, approved, committed). Pascal chose the heath next and gave
 `docs/sketches/open-heide-tile.png`, photographs, and pictures of single plants.

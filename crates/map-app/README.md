@@ -2246,19 +2246,44 @@ heath, a marsh and a bog can follow as rows.
   with no row grows nothing here.
 - **A bulb field is tulips in flower, in beds** (`Form::Tulip`, 2026-12-17; Pascal: "Tulip Fields are next"): 54 cm,
   clumps of a few flowers, each a stem with a broad leaf from its foot and an egg-shaped flower in its bed's colour.
-  The beds are the drawing's stripes (the tiles' `TileKind::beds`: where they lie and their colours), with a path
+  The beds' width and colours are the drawing's stripes' (the tiles' `TileKind::beds`), with a path
   of bare brown soil a metre wide along each edge between two (`plants::BED_PATH`, `BED_SOIL_COLOUR`). What it took: one tulip on every tuft's
   place over the whole field was "packed to tight", single plants on soil were "just stalks with a flower", and
   what reads as his pictures of fields is close clumps with big leaves, dark green under them, deep colours, a
-  shadow on the path and beds that are "little less straight". The paths were grass first, from a game's picture,
+  shadow on the path. The paths were grass first, from a game's picture,
   and are soil from his photographs of Dutch fields ("mostly normaly dirt in between them there on brown soil"),
   with a grain of patches and clods in two tones (`soil_grain` in `water.wgsl`; one flat brown "would need some
   noise texture").
-- **The beds are the shaders', not the drawing's.** The drawing has straight stripes; the ground's shader paints
-  each bed its colour and the plants' shader stands the tulips in it, both from `bed_across` in `shader.wgsl`,
-  which bends the beds by two slow waves (`plants::BED_BEND`). The drawing's stripes show only from so far that a
-  bed is not seen, where they are their mean. A tulip too small to see fades to its bed's colour, not to the
-  drawing under it, which is another bed's where they bend.
+- **A bulb field is a farmed field: beds along its ditch, bare soil round them, grass on the bank** (2026-12-18;
+  Pascal, of tulips standing in a ditch's reed, up a dike's slope, in slivers of a bed and in stripes that ran one
+  way over every field: "a 2 meter dirt perimeter or something fading in to grass in to reeds not tulips in the
+  reeds", "if it cant fit a whole row width then might be better not to do tulips", "farmers plant these efficently
+  thats not diagonal", and his sketch: beds, a strip of soil, the bank's grass, the ditch). The tiles say what every
+  sample of bulbs' ground is (`Grounds::beds`: in no field, a field's headland, or a planted bed, and which way across
+  the field's beds lie; the rules are in the tiles' README), and `Land::of` hands it on as `ground::BulbGround`:
+  the bank grows a meadow's grass without flowers on grass ground (so does the ground under the bank's reed and a
+  metre round it), the headland grows nothing on bare soil, and a bed grows tulips.
+  - *The ground* carries how far into a field it is as one number a vertex (`Ground::bulbs`: the mean over a sample
+    and its eight neighbours of 0, a third, two thirds and 1 for other ground, bank, headland and bed), and the shader
+    draws the grass over a sixth, the soil over a half and the beds over five sixths: each edge a straight line midway
+    between two samples, a pixel soft. One number and three thresholds, where three shares would be three attributes;
+    it holds because the parts lie in that order, bank outside headland outside beds. The soil's edge to the grass is
+    frayed by a noise 0.7 m across and reaches 0.4 m under the bank's last grass, whose tufts thin out there: a clean
+    line showed the grass's own flat ground past them as a rim.
+  - *The beds' way* is the field's, one of 1024 steps, in two free bytes of the vertex (`Ground::bed_direction`),
+    carried two samples out of each field so every corner of a triangle a bed is painted on has it, and taken flat,
+    not mixed between corners. Two fields with different ways closer than four metres would show the wrong way on the
+    strip between them; a bank and two headlands lie between any two, 6 m at the least.
+  - *The tulips* are told the way in the plant field's share of flowers, which a tulip has no use for (a whole number
+    to 1023 is exact in a half float), read from the nearest sample, never mixed.
+  - Both shaders ask `bed_across` in `shader.wgsl` with that way, and the tiles count beds the same way from the map's
+    corner (`Grounds::bed_across`), so a tulip stands in the bed the ground paints and both stop where the tiles say
+    the bed does.
+  - The beds are straight. They bent in two slow waves for a day ("little less straight", said of stripes that ran one
+    way over the map); a bed that bends does not lie along a straight ditch.
+  - Known gap: the drawing still has its stripes one way over every bulb field, so from as far as a bed is not seen the
+    shader paints a planted field the mean of the beds' colours (`BED_MEAN`) over them, and the far ground's picture of
+    the drawing, where it shows, has the old stripes.
 - **Under the tulips the ground is leaf green only near and when the view looks between the stems.** From straight
   above the flowers stand edge on and are not drawn, and from far a bed is a band of colour, so there the ground
   is the bed's colour; `LEAVES_SEEN_BELOW`, `LEAVES_HIDDEN_ABOVE` and `LEAVES_GAP` in `water.wgsl` say where the

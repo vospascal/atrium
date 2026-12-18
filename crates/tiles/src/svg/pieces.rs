@@ -420,7 +420,7 @@ pub(super) fn cut(
             .and_then(|earlier| earlier.entry(*piece))
             .filter(|entry| entry.given == given);
         if let Some(entry) = taken {
-            let grounds = if same_ground && same_pools && !entry.grounds.has_crop() {
+            let grounds = if same_ground && same_pools && !entry.grounds.has_fields() {
                 entry.grounds.clone()
             } else {
                 Grounds::over(*piece, layout)

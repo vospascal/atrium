@@ -7,6 +7,12 @@
 //! more inland near grass fields". (An earlier rule put them in the strip
 //! nearest the dunes, as in the Bollenstreek, and the picture read as tulips
 //! behind the beach.)
+//!
+//! A parcel is one kind from ditch to ditch and end to end (Pascal 2026-12-18, of bulb fields
+//! with a ditch through their middle that stopped half way to the next, cut off aslant by the
+//! band: "there mostly full fields"). Its strip is a ditch's line and the two lines after it,
+//! which was any three lines, so a ditch ran through the middle of two parcels in three; and a
+//! parcel is in the bulb band if any of it is, which was asked of each tile.
 
 use crate::hex::Hex;
 use crate::kinds::TileKind;
@@ -15,7 +21,7 @@ use crate::random::cell_unit;
 use super::axis::Axis;
 use super::belts::Belts;
 use super::canvas::Canvas;
-use super::frame::{Side, Site};
+use super::frame::{Frame, Side, Site};
 use super::noise::Dice;
 use super::river::River;
 
@@ -25,6 +31,8 @@ const SALT_PARCELS: u64 = 0x50415243;
 /// How many tiles apart the ditches lie, and how long a parcel is along them.
 pub(super) const DITCH_SPACING: i32 = 3;
 const PARCEL_LENGTH: i32 = 4;
+/// How far every tile of a parcel of bulbs lies from the wood belt and from the sand country, in tiles at least.
+const CLEAR_OF_THE_BELTS: f64 = 1.0;
 
 /// The kinds a parcel can be and how much of the polder each is, before they are scaled.
 const MIX: [(TileKind, f64, f64); 5] = [
@@ -82,12 +90,37 @@ impl Polder {
         site.x >= belts.wood_end && site.x < belts.sand_start && river.side_of(site) == self.side
     }
 
-    /// The roll of the parcel a hex is in: the same for every hex of the strip between two ditches
-    /// and four tiles along.
+    /// The parcel a hex is in: which strip between two ditches (a ditch's line and the two after it),
+    /// and which stretch of four tiles along it.
+    fn parcel(&self, hex: Hex) -> (i32, i32) {
+        (
+            (self.axis.index(hex) - self.ditch_offset).div_euclid(DITCH_SPACING),
+            self.axis.along(hex).div_euclid(PARCEL_LENGTH),
+        )
+    }
+
+    /// The roll of the parcel a hex is in: the same for every hex of it.
     fn parcel_roll(&self, hex: Hex) -> f64 {
-        let band = self.axis.index(hex).div_euclid(DITCH_SPACING);
-        let block = self.axis.along(hex).div_euclid(PARCEL_LENGTH);
-        cell_unit(self.seed, i64::from(band), i64::from(block), SALT_PARCELS)
+        let (strip, stretch) = self.parcel(hex);
+        cell_unit(
+            self.seed,
+            i64::from(strip),
+            i64::from(stretch),
+            SALT_PARCELS,
+        )
+    }
+
+    /// Every hex of the parcel `hex` is in: its ditch's line and its two lines of field, end to end.
+    fn parcel_hexes(&self, hex: Hex) -> impl Iterator<Item = Hex> + '_ {
+        let (strip, stretch) = self.parcel(hex);
+        (0..DITCH_SPACING).flat_map(move |line| {
+            (0..PARCEL_LENGTH).map(move |along| {
+                self.axis.hex(
+                    strip * DITCH_SPACING + self.ditch_offset + line,
+                    stretch * PARCEL_LENGTH + along,
+                )
+            })
+        })
     }
 
     fn parcel_kind(&self, roll: f64) -> TileKind {
@@ -112,11 +145,23 @@ pub(super) fn draw(canal_axis: Option<Axis>, seed: u64) -> [Polder; 2] {
     ]
 }
 
-/// The kind of field the polder's parcel has at `hex`: in the bulb band a parcel is bulbs by
-/// the polder's share, and every other parcel is a roll of the seed's mix.
-fn field(polder: &Polder, hex: Hex, site: Site, belts: &Belts) -> TileKind {
+/// The kind of field the polder's parcel has at `hex`: a parcel that reaches into the bulb band is
+/// bulbs by the polder's share, and every other parcel is a roll of the seed's mix.
+fn field(polder: &Polder, hex: Hex, frame: &Frame, belts: &Belts) -> TileKind {
     let roll = polder.parcel_roll(hex);
-    if site.x < belts.bulb_start || site.x >= belts.bulb_end {
+    // a parcel that reaches into the bulb band is in it, all of it, if all of it lies a tile clear of the wood
+    // belt and of the sand country, so no bulb field is beside them
+    let sites: Vec<Site> = polder
+        .parcel_hexes(hex)
+        .map(|hex| frame.site(hex))
+        .collect();
+    let in_the_band = sites
+        .iter()
+        .any(|site| site.x >= belts.bulb_start && site.x < belts.bulb_end);
+    let site = frame.site(hex);
+    let clear = site.x >= belts.wood_end + CLEAR_OF_THE_BELTS
+        && site.x < belts.sand_start - CLEAR_OF_THE_BELTS;
+    if !in_the_band || !clear {
         return polder.parcel_kind(roll);
     }
     if roll < polder.bulb_share {
@@ -132,14 +177,14 @@ fn field(polder: &Polder, hex: Hex, site: Site, belts: &Belts) -> TileKind {
 pub(super) fn field_at(
     polders: &[Polder; 2],
     hex: Hex,
-    site: Site,
+    frame: &Frame,
     belts: &Belts,
     river: &River,
 ) -> Option<TileKind> {
     polders
         .iter()
-        .find(|polder| polder.contains(site, belts, river))
-        .map(|polder| field(polder, hex, site, belts))
+        .find(|polder| polder.contains(frame.site(hex), belts, river))
+        .map(|polder| field(polder, hex, frame, belts))
 }
 
 pub(super) fn paint_fields(
@@ -150,7 +195,7 @@ pub(super) fn paint_fields(
 ) {
     let frame = *canvas.frame();
     for hex in frame.hexes() {
-        if let Some(kind) = field_at(polders, hex, frame.site(hex), belts, river) {
+        if let Some(kind) = field_at(polders, hex, &frame, belts, river) {
             canvas.paint(hex, kind);
         }
     }

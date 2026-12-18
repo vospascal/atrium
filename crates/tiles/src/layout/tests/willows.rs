@@ -43,8 +43,8 @@ fn a_lane_through_pasture_has_trees_on_both_sides_seven_metres_apart_and_two_fro
 
         let trees = row_trees(&layout);
         for tree in &trees {
-            assert_eq!(tree.radius, 1.8);
-            assert!(((tree.point.y - middle_y).abs() - 2.0).abs() < 1e-9);
+            assert_eq!(tree.radius, 5.0);
+            assert!(((tree.point.y - middle_y).abs() - 4.0).abs() < 1e-9);
         }
         let mut sides: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
         for tree in &trees {
@@ -60,17 +60,17 @@ fn a_lane_through_pasture_has_trees_on_both_sides_seven_metres_apart_and_two_fro
             // The path may cross the lane and leave a gap, so the distance
             // between neighbours is a whole number of spacings.
             for pair in side.windows(2) {
-                let spacings = (pair[1] - pair[0]) / 7.0;
+                let spacings = (pair[1] - pair[0]) / 14.0;
                 assert!(
-                    (spacings - spacings.round()).abs() < 0.01 / 7.0 && spacings.round() >= 1.0,
+                    (spacings - spacings.round()).abs() < 0.01 / 14.0 && spacings.round() >= 1.0,
                     "seed {seed}: {} m between trees",
                     pair[1] - pair[0]
                 );
             }
         }
         // The two sides are staggered by half the spacing.
-        let offset = (sides[0][0] - sides[1][0]).rem_euclid(7.0);
-        assert!((offset - 3.5).abs() < 1e-6, "seed {seed}: offset {offset}");
+        let offset = (sides[0][0] - sides[1][0]).rem_euclid(14.0);
+        assert!((offset - 7.0).abs() < 1e-6, "seed {seed}: offset {offset}");
     }
 }
 
@@ -100,13 +100,14 @@ fn the_trees_of_a_lane_are_the_same_whichever_seed_lays_it_out_when_nothing_is_n
 #[test]
 fn no_row_tree_stands_in_water_or_near_a_water_line_or_pond_the_lane_runs_into() {
     // The lane ends against a ditch, a stream or a pond; the same lane beside
-    // pasture has trees where these maps leave them out.
+    // pasture has no fewer trees. (When the trees stood 7 m apart, the first 1.75 m from the lane's end, these
+    // maps left some out; at 14 m apart the first stands 3.5 m from the end, clear of the water by itself.)
     let ends: [(&[TileKind], &str); 3] = [
         (&[TileKind::Ditch, TileKind::Ditch], "ditch"),
         (&[TileKind::Stream, TileKind::Stream], "stream"),
         (&[TileKind::Pond], "pond"),
     ];
-    let mut left_out = 0;
+    let mut stood = 0;
     for (kinds, name) in ends {
         for length in 3..=6 {
             let build = |beyond: &[TileKind]| {
@@ -122,7 +123,7 @@ fn no_row_tree_stands_in_water_or_near_a_water_line_or_pond_the_lane_runs_into()
             let without = Layout::new(&build(&vec![TileKind::Pasture; kinds.len()]), 1);
             let (near, far) = (row_trees(&with_water), row_trees(&without));
             assert!(near.len() <= far.len(), "{name}, {length}");
-            left_out += far.len() - near.len();
+            stood += near.len();
             for tree in near {
                 for line in with_water
                     .lines
@@ -146,7 +147,7 @@ fn no_row_tree_stands_in_water_or_near_a_water_line_or_pond_the_lane_runs_into()
             }
         }
     }
-    assert!(left_out > 3, "only {left_out} trees were left out");
+    assert!(stood > 100, "only {stood} trees were looked at");
 }
 
 #[test]

@@ -297,7 +297,8 @@ mod tools {
         assert_eq!(canal["water"]["depth"], 1.0);
         let map = ask(&mut context, Tool::Map, json!({}));
         let pastures = map["counts"]["pasture"].as_u64().unwrap();
-        assert_eq!(pastures, 75);
+        // (75 before bulbs were laid by the whole parcel, start version 5)
+        assert_eq!(pastures, 56);
         let mut checked = 0;
         for row in 0..26 {
             for column in 0..30 {

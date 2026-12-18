@@ -29,6 +29,10 @@ pub struct Grounds {
     tramlines: Vec<u8>,
     /// Whether each sample is in a harvested field; empty for a piece with no crop.
     harvested: Vec<bool>,
+    /// What each sample is of a planted field of bulbs: `NO_BULB_FIELD` in none, else which way across its
+    /// beds lie (`Grounds::BED_DIRECTIONS` steps) and, `PLANTED` more, that a bed is planted there; empty for a
+    /// piece with no bulbs.
+    beds: Vec<u16>,
     /// Whether each sample is in a pool of a bog or damp ground (water the generator gives no depth); empty for a
     /// piece no pool reaches.
     pooled: Vec<bool>,
@@ -37,11 +41,26 @@ pub struct Grounds {
 /// The step a sample's distance to a tramline is held in, in metres: from `-TRAMLINE_TOLD` to `TRAMLINE_TOLD`
 /// in 250 steps.
 const TRAMLINE_STEP: f64 = 2.0 * Grounds::TRAMLINE_TOLD / 250.0;
+/// What a sample in no planted field of bulbs holds, and what is added to a direction where a bed is planted.
+const NO_BULB_FIELD: u16 = u16::MAX;
+const PLANTED: u16 = 0x4000;
+
+/// What a sample of a planted field of bulbs is (`Grounds::beds`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BedsAt {
+    /// Which way across the beds of its field lie: so many steps of `Grounds::BED_DIRECTIONS` in a half turn,
+    /// from east counter-clockwise (`Grounds::bed_across`).
+    pub direction: u16,
+    /// Whether a bed is planted here; where not, it is the headland's bare soil.
+    pub planted: bool,
+}
 const NO_FIELD: u8 = u8::MAX;
 
 impl Grounds {
     /// How many samples there are along a side: both ends are counted.
     pub const ACROSS: usize = Heights::ACROSS;
+    /// How many ways across the beds of a field of bulbs can lie: so many steps in a half turn.
+    pub const BED_DIRECTIONS: u16 = crate::layout::BED_DIRECTIONS;
     /// How far from a tramline's middle a distance is told, in metres: past it, only that it is far.
     pub const TRAMLINE_TOLD: f64 = crate::layout::TRAMLINE_TOLD;
 
@@ -84,6 +103,31 @@ impl Grounds {
                 .unwrap_or(false)
     }
 
+    /// What the sample `column` from the west side and `row` from the north side is of a field of bulbs, or
+    /// `None` where it is in none: not bulbs, the bank along water, a path or a dike, where the field ends, or a
+    /// corner too small to plant. In a field a bed of bulbs is planted there, or it is the headland of bare soil
+    /// round the beds and at their ends.
+    pub fn beds(&self, column: usize, row: usize) -> Option<BedsAt> {
+        if column >= Grounds::ACROSS || row >= Grounds::ACROSS {
+            return None;
+        }
+        let told = *self.beds.get(row * Grounds::ACROSS + column)?;
+        (told != NO_BULB_FIELD).then_some(BedsAt {
+            direction: told % PLANTED,
+            planted: told >= PLANTED,
+        })
+    }
+
+    /// The way across the beds that is `direction` steps (`BedsAt::direction`), of length 1: its part east and
+    /// its part north. A point's metres east times the one plus its metres north times the other, over a bed's
+    /// width (`TileKind::beds`), is a whole number at each edge between two beds, and the bed from `n` to
+    /// `n + 1` has the `n`th of the beds' colours, again and again: the beds of every field are counted from the
+    /// map's own corner.
+    pub fn bed_across(direction: u16) -> (f64, f64) {
+        let across = crate::layout::bed_across(direction);
+        (across.x, across.y)
+    }
+
     /// The ground at the sample `column` from the west side and `row` from the
     /// north side, or `None` outside the map and beyond the last column or row.
     pub fn at(&self, column: usize, row: usize) -> Option<TileKind> {
@@ -93,10 +137,10 @@ impl Grounds {
         self.kinds[row * Grounds::ACROSS + column]
     }
 
-    /// Whether a crop grows under any sample: then the tramlines are noted, which are of the field
-    /// as its paths cut it.
-    pub(crate) fn has_crop(&self) -> bool {
-        self.kinds.contains(&Some(TileKind::Crop))
+    /// Whether a crop or bulbs grow under any sample: then the tramlines or the beds are noted, which are of
+    /// the field as its water and paths cut it.
+    pub(crate) fn has_fields(&self) -> bool {
+        self.kinds.contains(&Some(TileKind::Crop)) || self.kinds.contains(&Some(TileKind::Bulbs))
     }
 
     /// Whether the ground under every sample is what it is in `other`.
@@ -142,6 +186,28 @@ impl Grounds {
         } else {
             (Vec::new(), Vec::new())
         };
+        let beds = if kinds.contains(&Some(TileKind::Bulbs)) {
+            let fields = layout.bulb_fields();
+            kinds
+                .iter()
+                .enumerate()
+                .map(|(sample, kind)| {
+                    let (column, row) = (sample % Grounds::ACROSS, sample / Grounds::ACROSS);
+                    let point = Point::new(
+                        east + column as f64 * Heights::STEP,
+                        north - row as f64 * Heights::STEP,
+                    );
+                    (*kind == Some(TileKind::Bulbs))
+                        .then(|| fields.at(point))
+                        .flatten()
+                        .map_or(NO_BULB_FIELD, |at| {
+                            at.direction + if at.planted { PLANTED } else { 0 }
+                        })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let side = (Grounds::ACROSS - 1) as f64 * Heights::STEP;
         let near: Vec<_> = layout
             .pools
@@ -172,6 +238,7 @@ impl Grounds {
             kinds,
             tramlines,
             harvested,
+            beds,
             pooled,
         }
     }
@@ -181,6 +248,7 @@ impl Grounds {
         std::mem::size_of_val(self.kinds.as_slice())
             + self.tramlines.len()
             + self.harvested.len()
+            + std::mem::size_of_val(self.beds.as_slice())
             + self.pooled.len()
     }
 
@@ -195,6 +263,9 @@ impl Grounds {
         });
         let hash = self.harvested.iter().fold(hash, |hash, harvested| {
             (hash ^ u64::from(*harvested)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        let hash = self.beds.iter().fold(hash, |hash, told| {
+            (hash ^ u64::from(*told)).wrapping_mul(0x0000_0100_0000_01b3)
         });
         self.pooled.iter().fold(hash, |hash, pooled| {
             (hash ^ u64::from(*pooled)).wrapping_mul(0x0000_0100_0000_01b3)

@@ -39,6 +39,15 @@ impl Axis {
         }
     }
 
+    /// The hex on the line `index` that is `along` far along it: `index` and `along` the other way round.
+    pub(super) fn hex(self, index: i32, along: i32) -> Hex {
+        match self {
+            Axis::Row => Hex::new(along, index),
+            Axis::Rising => Hex::new(along, index - along),
+            Axis::Falling => Hex::new(index, along),
+        }
+    }
+
     /// A direction that runs along the axis.
     pub(super) fn direction(self) -> usize {
         match self {
@@ -64,6 +73,7 @@ mod tests {
             }
             assert_eq!(Axis::of_direction(axis.direction()), axis);
             assert_eq!(Axis::of_direction(axis.direction() + 3), axis);
+            assert_eq!(axis.hex(axis.index(hex), axis.along(hex)), hex);
         }
     }
 

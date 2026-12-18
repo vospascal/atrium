@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use atrium_tiles::{Grounds, Landmark, Piece, Pieces, Plant, StandingTree, TileKind};
 
-use crate::ground::Ground;
+use crate::ground::{BulbGround, Ground};
 use crate::plants::{self, PlantField};
 use crate::water_field::WaterField;
 
@@ -92,6 +92,28 @@ impl Land {
             .zip(&by_the_water)
             .map(|(edge, water)| *edge || *water)
             .collect();
+        // a bulb field: its beds and the headland of bare soil round them as the tiles lay them, and grass on its
+        // bank (bulbs' ground in no planted field, and round the bank's reed), where it is not water or a path
+        let bulbs = |column: usize, row: usize| {
+            let grounds = grounds?;
+            if grounds.at(column, row) != Some(TileKind::Bulbs)
+                || !dry(column, row)
+                || path[row * PlantField::ACROSS + column]
+            {
+                return None;
+            }
+            Some(match grounds.beds(column, row) {
+                Some(_)
+                    if reed[row * PlantField::ACROSS + column]
+                        || by_the_reed[row * PlantField::ACROSS + column] =>
+                {
+                    BulbGround::Bank
+                }
+                Some(beds) if beds.planted => BulbGround::Bed(beds.direction),
+                Some(beds) => BulbGround::Headland(beds.direction),
+                None => BulbGround::Bank,
+            })
+        };
         // a bog's tussocks and cotton grass keep off the pool's rim, which the shader frays in and out by about a
         // metre (`POOL_FRAY` in `water.wgsl`), so none stands in the water; only reed stands at its edge
         let by_a_pool = grounds.map(|grounds| {
@@ -137,11 +159,7 @@ impl Land {
                     && !path[row * PlantField::ACROSS + column]
             })
             // a bulb field, where it is not water or a path
-            .with_bulbs(|column, row| {
-                grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Bulbs)
-                    && water.is_none_or(|water| water.kind(column, row).is_none())
-                    && !path[row * PlantField::ACROSS + column]
-            })
+            .with_bulbs(bulbs)
             .with_bare_sand(|column, row| {
                 grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sand)
                     && water.is_none_or(|water| water.kind(column, row).is_none())
@@ -178,6 +196,22 @@ impl Land {
                 return None;
             }
             let growth = plants::growth(kind)?;
+            if kind == TileKind::Bulbs {
+                return match bulbs(column, row)? {
+                    // the bank is plain grass, as a crop's is
+                    BulbGround::Bank => Some(plants::Growth {
+                        flowers: 0.0,
+                        ..plants::growth(TileKind::Meadow)?
+                    }),
+                    // the headland is bare soil
+                    BulbGround::Headland(_) => None,
+                    // a bed's tulips are told which way across their field's beds lie in their share of flowers
+                    BulbGround::Bed(direction) => Some(plants::Growth {
+                        flowers: f64::from(direction),
+                        ..growth
+                    }),
+                };
+            }
             if kind == TileKind::Crop && on_the_bank[row * PlantField::ACROSS + column] {
                 // the ditch's bank is plain grass
                 return Some(plants::Growth {

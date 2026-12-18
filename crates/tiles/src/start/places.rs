@@ -251,7 +251,7 @@ impl Land<'_> {
 
     /// Whether the polders grow grass at `hex`: pasture, meadow, hay or damp, and not bulbs, crop or an orchard.
     fn is_grass(&self, polders: &[Polder; 2], hex: Hex) -> bool {
-        polder::field_at(polders, hex, self.frame.site(hex), self.belts, self.river).is_some_and(
+        polder::field_at(polders, hex, self.frame, self.belts, self.river).is_some_and(
             |kind| matches!(rules(kind).role, Role::Ground(land) if land.class == Class::Grass),
         )
     }

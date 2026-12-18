@@ -24,6 +24,7 @@
 //! 9. `scatter`: pools, trees, reeds, and drifts of heather and marram.
 
 mod bars;
+mod beds;
 mod chains;
 mod creeks;
 mod curve;
@@ -53,6 +54,7 @@ use crate::lift::Lift;
 use crate::point::Point;
 use crate::steps::{Clock, StepTimes};
 
+pub(crate) use beds::{across as bed_across, DIRECTIONS as BED_DIRECTIONS};
 pub(crate) use chains::Chain;
 pub(crate) use fields::TOLD as TRAMLINE_TOLD;
 use height::Rises;
@@ -100,6 +102,7 @@ pub struct Layout {
     relief: OnceLock<Relief>,
     /// The fields of the crop and their tramlines, found when first asked for: they end at the paths too.
     fields: OnceLock<fields::Fields>,
+    bulb_fields: OnceLock<beds::BulbFields>,
     /// The current the waves drive along the beaches, solved on the relief when first asked for.
     currents: OnceLock<Option<Arc<height::Circulation>>>,
     /// Every solve of the lakes this layout was made with, for the layout after an edit (`lakes::Memo`).
@@ -415,6 +418,7 @@ impl Layout {
             lowered_tiles,
             relief,
             fields: OnceLock::new(),
+            bulb_fields: OnceLock::new(),
             currents,
             lake_solves,
             #[cfg(test)]
@@ -598,6 +602,7 @@ impl Layout {
                 .count(),
             relief: OnceLock::new(),
             fields: OnceLock::new(),
+            bulb_fields: OnceLock::new(),
             currents: OnceLock::new(),
             lake_solves,
             #[cfg(test)]
@@ -622,6 +627,13 @@ impl Layout {
     pub(crate) fn fields(&self) -> &fields::Fields {
         self.fields
             .get_or_init(|| fields::Fields::new(&self.regions, &self.lines, &self.paths, self.seed))
+    }
+
+    /// The fields of bulbs, cut by their water, paths and dikes, and the beds in them (`beds.rs`), found when
+    /// first asked for.
+    pub(crate) fn bulb_fields(&self) -> &beds::BulbFields {
+        self.bulb_fields
+            .get_or_init(|| beds::BulbFields::new(&self.regions, &self.lines, &self.paths))
     }
 
     /// What sampling the height on a 1 m grid shows. It is taken when first

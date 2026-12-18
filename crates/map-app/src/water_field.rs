@@ -779,19 +779,23 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn a_piece_with_pools_and_no_wet_sample_has_a_field_that_says_nothing() {
-        let pieces = large_pieces();
-        let dry = pieces
-            .fingerprints()
-            .filter_map(|(piece, _)| pieces.water(piece).map(|water| (piece, water)))
-            .find(|(_, water)| {
-                (0..Heights::ACROSS)
-                    .all(|row| (0..Heights::ACROSS).all(|column| water.kind(column, row).is_none()))
-            });
-        // the start map has such a piece: its water is a margin or a pool the samples miss
-        let (piece, _) = dry.expect("a piece with water and no wet sample");
-        let field = WaterField::of(pieces, piece).unwrap();
+        // a piece whose water is a margin or a pool the samples miss, and no water near it. (It was a piece
+        // of the start map until that map changed and had none whose neighbours were all dry too: a field
+        // holds a margin of its neighbours' water.)
+        struct MissedBySamples;
+        impl WaterGrid for MissedBySamples {
+            fn has_water(&self, _: Piece) -> bool {
+                true
+            }
+            fn at(&self, _: i32, _: i32) -> Option<GridWater> {
+                None
+            }
+            fn is_map(&self, _: i32, _: i32) -> bool {
+                true
+            }
+        }
+        let field = WaterField::from_grid(&MissedBySamples, Piece::new(2, 3)).unwrap();
         assert_eq!(field.wet_bounds(), None);
         assert!(field.bytes().iter().all(|byte| *byte == 0));
     }

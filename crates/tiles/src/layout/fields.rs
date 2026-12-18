@@ -32,9 +32,9 @@ use crate::random::cell_unit;
 use crate::way::WayKind;
 
 /// The side of a cell of the grid the fields are found on, in metres.
-const CELL: f64 = 2.0;
+pub(super) const CELL: f64 = 2.0;
 /// How far from water or a path a field ends, past its half width, in metres: the bank, or the verge.
-const CUT_PAST: f64 = 1.0;
+pub(super) const CUT_PAST: f64 = 1.0;
 /// A field smaller than this many square metres has no tramlines: a corner left between ditches.
 const SMALLEST_FIELD: f64 = 2_000.0;
 /// The share of the fields a track reaches that are harvested (Pascal 2026-12-15: some fields by the seed), and
@@ -85,19 +85,141 @@ pub(crate) struct Fields {
     bales: Vec<(Point, f64)>,
 }
 
-/// One region of crop on the grid: which field each cell is in, and how far it is from the field's edge.
+/// One region of crop on the grid, and how each of its fields is driven.
 #[derive(Debug)]
 struct Area {
+    grid: Grid,
+    /// How each field is driven, by its number less one.
+    plans: Vec<Option<Plan>>,
+}
+
+/// One region of farmed ground on the grid: which field each cell is in, and how far it is from the field's
+/// edge. A crop's fields and a bulb field's (`beds.rs`) are found the same way.
+#[derive(Debug)]
+pub(super) struct Grid {
     /// The south-west corner of the first cell, in metres.
     corner: Point,
     columns: usize,
     rows: usize,
     /// The field of each cell, from 1, row by row from the south; 0 for a cell in no field.
     field: Vec<u16>,
-    /// How far each cell's middle is from its field's edge, in metres.
+    /// How many fields there are.
+    count: u16,
+    /// How far each cell's middle is from its field's edge, in metres, with the field's corners rounded
+    /// (`smoothed`): what a tractor's headland follows.
     edge: Vec<f32>,
-    /// How each field is driven, by its number less one.
-    plans: Vec<Option<Plan>>,
+    /// How far each cell's middle is from the middle of the nearest cell not in its field, in metres, as it is:
+    /// half a cell more than to the field's edge.
+    out_of_field: Vec<f32>,
+}
+
+impl Grid {
+    /// The fields of `region`: its ground less every cell within reach of one of the `cuts` (their lines and how
+    /// far from each a field ends), and what hangs together of the rest a field. `None` for a region of no rings.
+    pub(super) fn of(region: &Region, cuts: &[(Vec<Point>, f64)]) -> Option<Grid> {
+        let points = region.rings.iter().flatten();
+        let (low, high) = points.fold(
+            (
+                Point::new(f64::INFINITY, f64::INFINITY),
+                Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+            ),
+            |(low, high), point| {
+                (
+                    Point::new(low.x.min(point.x), low.y.min(point.y)),
+                    Point::new(high.x.max(point.x), high.y.max(point.y)),
+                )
+            },
+        );
+        if !low.x.is_finite() {
+            return None;
+        }
+        // a cell of no field all round, so every field has an edge on the grid
+        let corner = Point::new(low.x - CELL, low.y - CELL);
+        let columns = ((high.x - corner.x) / CELL).ceil() as usize + 2;
+        let rows = ((high.y - corner.y) / CELL).ceil() as usize + 2;
+        let mut inside = inside_rings(&region.rings, corner, columns, rows);
+        for (line, reach) in cuts {
+            cut(&mut inside, line, *reach, corner, columns, rows);
+        }
+        let (field, count) = hanging_together(&inside, columns, rows);
+        let out_of_field = distance_to_edge(&field, columns, rows);
+        let edge = smoothed(&out_of_field, &field, columns, rows);
+        Some(Grid {
+            corner,
+            columns,
+            rows,
+            field,
+            count,
+            edge,
+            out_of_field,
+        })
+    }
+
+    /// How many fields there are: they are numbered from 1.
+    pub(super) fn count(&self) -> u16 {
+        self.count
+    }
+
+    /// The middle of each cell of the field `number` and how far it is from the field's edge, row by row from
+    /// the south.
+    pub(super) fn cells(&self, number: u16) -> Vec<(Point, f32)> {
+        (0..self.rows)
+            .flat_map(|row| (0..self.columns).map(move |column| (column, row)))
+            .filter(|(column, row)| self.field[row * self.columns + column] == number)
+            .map(|(column, row)| {
+                (
+                    Point::new(
+                        self.corner.x + (column as f64 + 0.5) * CELL,
+                        self.corner.y + (row as f64 + 0.5) * CELL,
+                    ),
+                    self.edge[row * self.columns + column],
+                )
+            })
+            .collect()
+    }
+
+    /// The number of the field `point`'s nearest cell is in, 0 for none; `None` off the grid.
+    pub(super) fn field_at(&self, point: Point) -> Option<u16> {
+        let column = ((point.x - self.corner.x) / CELL - 0.5).round();
+        let row = ((point.y - self.corner.y) / CELL - 0.5).round();
+        if column < 0.0 || row < 0.0 || column as usize >= self.columns || row as usize >= self.rows
+        {
+            return None;
+        }
+        Some(self.field[row as usize * self.columns + column as usize])
+    }
+
+    /// How far `point` is from the edge of its field as it is, corners and all, between the cells round it; 0 or
+    /// less outside a field.
+    pub(super) fn inside_by(&self, point: Point) -> Option<f64> {
+        self.between(&self.out_of_field, point)
+            .map(|out| out - CELL / 2.0)
+    }
+
+    /// How far `point` is from the edge of its field with its corners rounded, between the cells round it.
+    pub(super) fn edge_at(&self, point: Point) -> Option<f64> {
+        self.between(&self.edge, point)
+    }
+
+    /// What `values` (one a cell) are at `point`, between the cells round it.
+    fn between(&self, values: &[f32], point: Point) -> Option<f64> {
+        let column = (point.x - self.corner.x) / CELL - 0.5;
+        let row = (point.y - self.corner.y) / CELL - 0.5;
+        if column < 0.0 || row < 0.0 {
+            return None;
+        }
+        let (first_column, first_row) = (column.floor() as usize, row.floor() as usize);
+        if first_column + 1 >= self.columns || first_row + 1 >= self.rows {
+            return None;
+        }
+        let (east, north) = (column.fract(), row.fract());
+        let at = |column: usize, row: usize| f64::from(values[row * self.columns + column]);
+        let south =
+            at(first_column, first_row) * (1.0 - east) + at(first_column + 1, first_row) * east;
+        let northern = at(first_column, first_row + 1) * (1.0 - east)
+            + at(first_column + 1, first_row + 1) * east;
+        Some(south * (1.0 - north) + northern * north)
+    }
 }
 
 /// How a field is driven: the way across its passes, and where along that way the first pass is.
@@ -176,50 +298,10 @@ impl Area {
         tracks: &[(Vec<Point>, f64)],
         seed: u64,
     ) -> Option<Area> {
-        let points = region.rings.iter().flatten();
-        let (low, high) = points.fold(
-            (
-                Point::new(f64::INFINITY, f64::INFINITY),
-                Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-            ),
-            |(low, high), point| {
-                (
-                    Point::new(low.x.min(point.x), low.y.min(point.y)),
-                    Point::new(high.x.max(point.x), high.y.max(point.y)),
-                )
-            },
-        );
-        if !low.x.is_finite() {
-            return None;
-        }
-        // a cell of no field all round, so every field has an edge on the grid
-        let corner = Point::new(low.x - CELL, low.y - CELL);
-        let columns = ((high.x - corner.x) / CELL).ceil() as usize + 2;
-        let rows = ((high.y - corner.y) / CELL).ceil() as usize + 2;
-        let middle = |column: usize, row: usize| {
-            Point::new(
-                corner.x + (column as f64 + 0.5) * CELL,
-                corner.y + (row as f64 + 0.5) * CELL,
-            )
-        };
-        let mut inside = inside_rings(&region.rings, corner, columns, rows);
-        for (line, reach) in cuts {
-            cut(&mut inside, line, *reach, corner, columns, rows);
-        }
-        let (field, count) = hanging_together(&inside, columns, rows);
-        let edge = smoothed(
-            &distance_to_edge(&field, columns, rows),
-            &field,
-            columns,
-            rows,
-        );
-        let plans = (1..=count)
+        let grid = Grid::of(region, cuts)?;
+        let plans = (1..=grid.count())
             .map(|number| {
-                let cells: Vec<(Point, f32)> = (0..rows)
-                    .flat_map(|row| (0..columns).map(move |column| (column, row)))
-                    .filter(|(column, row)| field[row * columns + column] == number)
-                    .map(|(column, row)| (middle(column, row), edge[row * columns + column]))
-                    .collect();
+                let cells = grid.cells(number);
                 // harvested or not by the seed and where the field lies, so a field keeps its state when a
                 // way drawn elsewhere renumbers the fields
                 let count = cells.len() as f64;
@@ -235,33 +317,15 @@ impl Area {
                 plan(&cells, tracks).map(|plan| Plan { harvested, ..plan })
             })
             .collect();
-        Some(Area {
-            corner,
-            columns,
-            rows,
-            field,
-            edge,
-            plans,
-        })
+        Some(Area { grid, plans })
     }
 
     /// The plan of the field `point` is in, if it has one.
     fn plan_at(&self, point: Point) -> Option<&Plan> {
-        let number = self.field_at(point)?;
+        let number = self.grid.field_at(point)?;
         self.plans
             .get(usize::from(number).checked_sub(1)?)?
             .as_ref()
-    }
-
-    /// The number of the field `point`'s nearest cell is in, 0 for none; `None` off the grid.
-    fn field_at(&self, point: Point) -> Option<u16> {
-        let column = ((point.x - self.corner.x) / CELL - 0.5).round();
-        let row = ((point.y - self.corner.y) / CELL - 0.5).round();
-        if column < 0.0 || row < 0.0 || column as usize >= self.columns || row as usize >= self.rows
-        {
-            return None;
-        }
-        Some(self.field[row as usize * self.columns + column as usize])
     }
 
     /// The round bales of this area's harvested fields: along windrows `WINDROW` apart down the field's long
@@ -276,14 +340,14 @@ impl Area {
             };
             let number = (index + 1) as u16;
             let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-            for row in 0..self.rows {
-                for column in 0..self.columns {
-                    if self.field[row * self.columns + column] != number {
+            for row in 0..self.grid.rows {
+                for column in 0..self.grid.columns {
+                    if self.grid.field[row * self.grid.columns + column] != number {
                         continue;
                     }
                     let middle = Point::new(
-                        self.corner.x + (column as f64 + 0.5) * CELL,
-                        self.corner.y + (row as f64 + 0.5) * CELL,
+                        self.grid.corner.x + (column as f64 + 0.5) * CELL,
+                        self.grid.corner.y + (row as f64 + 0.5) * CELL,
                     );
                     let place = [
                         middle.x * plan.across.x + middle.y * plan.across.y,
@@ -308,8 +372,9 @@ impl Area {
                         plan.across.x * across + plan.long.x * along,
                         plan.across.y * across + plan.long.y * along,
                     );
-                    let clear = self.field_at(point) == Some(number)
+                    let clear = self.grid.field_at(point) == Some(number)
                         && self
+                            .grid
                             .edge_at(point)
                             .is_some_and(|edge| edge > MARGIN + BALE_CLEAR)
                         && self
@@ -329,45 +394,26 @@ impl Area {
         bales
     }
 
-    /// How far `point` is from the edge of its field, between the cells round it.
-    fn edge_at(&self, point: Point) -> Option<f64> {
-        let column = (point.x - self.corner.x) / CELL - 0.5;
-        let row = (point.y - self.corner.y) / CELL - 0.5;
-        if column < 0.0 || row < 0.0 {
-            return None;
-        }
-        let (first_column, first_row) = (column.floor() as usize, row.floor() as usize);
-        if first_column + 1 >= self.columns || first_row + 1 >= self.rows {
-            return None;
-        }
-        let (east, north) = (column.fract(), row.fract());
-        let at = |column: usize, row: usize| f64::from(self.edge[row * self.columns + column]);
-        let south =
-            at(first_column, first_row) * (1.0 - east) + at(first_column + 1, first_row) * east;
-        let northern = at(first_column, first_row + 1) * (1.0 - east)
-            + at(first_column + 1, first_row + 1) * east;
-        Some(south * (1.0 - north) + northern * north)
-    }
-
     fn tramline(&self, point: Point) -> Option<f64> {
-        let column = (point.x - self.corner.x) / CELL - 0.5;
-        let row = (point.y - self.corner.y) / CELL - 0.5;
+        let column = (point.x - self.grid.corner.x) / CELL - 0.5;
+        let row = (point.y - self.grid.corner.y) / CELL - 0.5;
         if column < 0.0 || row < 0.0 {
             return None;
         }
         let (first_column, first_row) = (column.floor() as usize, row.floor() as usize);
-        if first_column + 1 >= self.columns || first_row + 1 >= self.rows {
+        if first_column + 1 >= self.grid.columns || first_row + 1 >= self.grid.rows {
             return None;
         }
         let nearest = (column.round() as usize, row.round() as usize);
-        let number = self.field[nearest.1 * self.columns + nearest.0];
+        let number = self.grid.field[nearest.1 * self.grid.columns + nearest.0];
         let plan = self
             .plans
             .get(usize::from(number).checked_sub(1)?)?
             .as_ref()?;
         // the distance to the edge between the four cells round the point, those of no field at 0
         let (east, north) = (column.fract(), row.fract());
-        let at = |column: usize, row: usize| f64::from(self.edge[row * self.columns + column]);
+        let at =
+            |column: usize, row: usize| f64::from(self.grid.edge[row * self.grid.columns + column]);
         let south =
             at(first_column, first_row) * (1.0 - east) + at(first_column + 1, first_row) * east;
         let northern = at(first_column, first_row + 1) * (1.0 - east)
@@ -458,18 +504,7 @@ fn plan(cells_and_edges: &[(Point, f32)], tracks: &[(Vec<Point>, f64)]) -> Optio
     let passes = cells_and_edges
         .iter()
         .any(|(_, edge)| f64::from(*edge) > HEADLAND + BOOM / 2.0);
-    let count = cells.len() as f64;
-    let mean = cells.iter().fold(Point::new(0.0, 0.0), |sum, cell| {
-        Point::new(sum.x + cell.x / count, sum.y + cell.y / count)
-    });
-    let (mut east_east, mut east_north, mut north_north) = (0.0, 0.0, 0.0);
-    for cell in &cells {
-        let (east, north) = (cell.x - mean.x, cell.y - mean.y);
-        east_east += east * east;
-        east_north += east * north;
-        north_north += north * north;
-    }
-    let long_way = 0.5 * (2.0 * east_north).atan2(east_east - north_north);
+    let long_way = long_way(&cells);
     let across = Point::new(-long_way.sin(), long_way.cos());
     let least = cells
         .iter()
@@ -483,6 +518,23 @@ fn plan(cells_and_edges: &[(Point, f32)], tracks: &[(Vec<Point>, f64)]) -> Optio
         entry,
         harvested: false,
     })
+}
+
+/// Which way a field of these cells' middles is long, counter-clockwise from east in radians: the way its cells
+/// spread most (the main axis of their spread).
+pub(super) fn long_way(cells: &[Point]) -> f64 {
+    let count = cells.len() as f64;
+    let mean = cells.iter().fold(Point::new(0.0, 0.0), |sum, cell| {
+        Point::new(sum.x + cell.x / count, sum.y + cell.y / count)
+    });
+    let (mut east_east, mut east_north, mut north_north) = (0.0, 0.0, 0.0);
+    for cell in cells {
+        let (east, north) = (cell.x - mean.x, cell.y - mean.y);
+        east_east += east * east;
+        east_north += east * north;
+        north_north += north * north;
+    }
+    0.5 * (2.0 * east_north).atan2(east_east - north_north)
 }
 
 /// The way in to a field of these cells' middles from the nearest of the `tracks`, or `None` where none comes
@@ -967,7 +1019,8 @@ mod tests {
                 "{at:?}"
             );
             assert!(
-                area.edge_at(*at)
+                area.grid
+                    .edge_at(*at)
                     .is_some_and(|edge| edge > MARGIN + BALE_CLEAR),
                 "{at:?}"
             );

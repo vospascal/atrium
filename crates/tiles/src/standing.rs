@@ -27,9 +27,9 @@ const SHORTEST_TRUNK: f64 = 0.05;
 /// with small clumps of leaves along it, as the sketches' bog birches are; or an alder, a straight
 /// trunk on spreading roots forking into a few upright limbs with clumps along them, as the
 /// sketches' carr is; or a tree of Pascal's reference sheets (`Species`), each drawn by its own row of
-/// numbers, of which a wood is a mix. The willows of a lane are pollards in life ("knotwilgen");
-/// they are drawn as willows, by Pascal's reference picture (2026-12-12). Its proportions from afar are the
-/// same either way.
+/// numbers, of which a wood is a mix. The willows of a lane are of those: weeping willows
+/// (`Species::WeepingWillow`; Pascal 2026-12-18, of the plain willow they were: "current tree model is more
+/// the distance version", "we need slightly more details").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Growth {
     Crown,
@@ -77,11 +77,11 @@ impl StandingTree {
             crown,
             outline,
             trunk,
-            // the only trees in a row are the willows of a lane; a heath's trees are pines, an
+            // the only trees in a row are the weeping willows of a lane; a heath's trees are pines, an
             // orchard's apple trees, a bog's birches, a carr's alders; a wood's are a mix of its
             // trees but for the scrub at its edge, which keeps the plain crown
             growth: match (tree.class, tree.kind) {
-                (TreeClass::Row, _) => Growth::Willow,
+                (TreeClass::Row, _) => Growth::Species(Species::WeepingWillow),
                 (_, TileKind::Heath) => Growth::Pine,
                 (_, TileKind::Orchard) => Growth::Apple,
                 (_, TileKind::Bog) => Growth::Birch,
@@ -244,7 +244,11 @@ mod tests {
     #[test]
     fn each_kind_of_land_grows_its_own_tree_and_a_wood_a_mix_of_species() {
         for (class, kind, growth) in [
-            (TreeClass::Row, TileKind::Willows, Growth::Willow),
+            (
+                TreeClass::Row,
+                TileKind::Willows,
+                Growth::Species(Species::WeepingWillow),
+            ),
             (TreeClass::Plain, TileKind::Heath, Growth::Pine),
             (TreeClass::Scrub, TileKind::Wood, Growth::Crown),
             (TreeClass::Plain, TileKind::Orchard, Growth::Apple),

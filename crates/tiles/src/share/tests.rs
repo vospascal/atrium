@@ -586,7 +586,7 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     // erased and a track of four points.
     let code = Code {
         format_version: 3,
-        start_version: 4,
+        start_version: 5,
         columns: 30,
         rows: 26,
         seed: 7,
@@ -633,7 +633,7 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     assert_eq!(format::decode(KNOWN_CODE).unwrap(), code);
 }
 
-const KNOWN_CODE: &str = "6kht6-wgk81-gqga1-b8n6w-w2124-naqvm-zztpt-wzmsj-x12ja";
+const KNOWN_CODE: &str = "6qht6-wgk81-gqga1-b8n6w-w2124-naqvm-zztpt-wzmsj-x1gn9";
 
 /// A way drawn by hand from `from` to `to`: a wavering line, smoothed as the window smooths one.
 fn drawn_way(kind: WayKind, from: (f64, f64), to: (f64, f64)) -> Way {

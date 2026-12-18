@@ -1,0 +1,12 @@
+shows:  A bulb field with a ditch through it and a dike along it, seen near on real tiles under an afternoon sun: the tulips keep back from the water and from the dike, with bare soil, then grass, then the bank's reed between, and none stand in the water, in the reed or on the dike's slope
+scene:  tiles
+seed:   3
+map:
+  bu bu di bu dk pa
+   bu bu di bu dk pa
+  bu bu di bu dk pa
+   bu bu di bu dk pa
+camera: view=62,-52,26 tilt=62 turn=8
+wind:   4,225
+hour:   15
+times:  0

@@ -221,7 +221,7 @@ const TRACK_SHADE: f32 = 0.72;
 // the flower begins this far along it (11 cm of a 54 cm tulip, a large flower's), and the flower is widest this
 // far along. A leaf's tip is this share of the plant's height out from its foot and that share up, each more or
 // less by a third. Its green is the grey green of a tulip's leaf. A flower is the colour of its bed (`BED_COLOURS`,
-// the drawing's stripes; `bed_across` in `shader.wgsl` says which, bent as the ground's shader bends them), each
+// the drawing's stripes; `bed_across` in `shader.wgsl` says which, as the ground's shader asks it), each
 // clump a little lighter or darker by this much.
 const TULIP_SPACING: f32 = 0.22;
 const TULIP_PLANTS: f32 = 0.95;
@@ -488,7 +488,8 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     let south_east = textureLoad(plant_field, cell + vec2<i32>(1, 1), 0);
     let grown = mix(mix(north_west, north_east, within.x), mix(south_west, south_east, within.x), within.y);
     // which kind of ground it is on is the nearest sample's, since a kind is not a number to mix
-    let row = i32(textureLoad(plant_field, vec2<i32>(metres + 0.5), 0).w + 0.5) - 1;
+    let nearest = textureLoad(plant_field, vec2<i32>(metres + 0.5), 0);
+    let row = i32(nearest.w + 0.5) - 1;
     if (grown.y <= 0.01 || row < 0) {
         return fragment;
     }
@@ -621,8 +622,9 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         return fragment;
     }
     // no plant here, or it stands on the path between two beds
-    let beds = bed_across(foot.xy, BED_LIE, BED_BEND);
-    if (tulip && (bush.size <= 0.0 || abs(beds - round(beds)) * BED_LIE.z < 0.5 * BED_PATH)) {
+    // (which way across its field's beds lie is told in the tulips' share of flowers, the nearest sample's)
+    let beds = bed_across(foot.xy, bed_lie(nearest.z, BED_DIRECTIONS), BED_WIDTH);
+    if (tulip && (bush.size <= 0.0 || abs(beds - round(beds)) * BED_WIDTH < 0.5 * BED_PATH)) {
         return fragment;
     }
     let in_flower = heather && unit(first) < flowering(bush.pick);

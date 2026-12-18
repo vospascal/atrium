@@ -1,10 +1,10 @@
-shows:  Willows seen near on real tiles: willow lanes between pastures, as the generator lays them
+shows:  A willow lane between pastures on real tiles, as the generator lays it: grown weeping willows 12 m tall, 14 m apart along each side of the lane and clear of each other, none where the path crosses
 scene:  tiles
 map:
   pa wi pa
    pa wi pa
   pa wi pa
-camera: view=40,-28,45 tilt=50 turn=0
+camera: view=40,-28,100 tilt=50 turn=0
 wind:   4,225
 times:  0
 sketch: docs/sketches/dutch-3d-layouts-dijk-and-heath.png crop=0.048,0.231,0.231,0.415

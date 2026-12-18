@@ -317,8 +317,10 @@ pub struct MeshVertex {
     pub moss: bool,
     /// Whether it is a wood's floor (`Ground::floor`).
     pub floor: bool,
-    /// How much of the ground round it is a bulb field (`Ground::bulbs`).
+    /// How far into a bulb field the ground round it is (`Ground::bulbs`).
     pub bulbs: f32,
+    /// Which way across the beds of the bulb field there lie (`Ground::bed_direction`).
+    pub bed_direction: u16,
     /// How much of it is grown over with grass the drawing does not have (`Ground::grass`).
     pub grass: f32,
     /// How much of it is a landmark's concrete footing (`Ground::footing`).
@@ -490,6 +492,7 @@ impl GroundMesh {
                     moss: heights.moss(column, row),
                     floor: heights.floor(column, row),
                     bulbs: heights.bulbs(column, row),
+                    bed_direction: heights.bed_direction(column, row),
                     grass: heights.grass(column, row),
                     footing: heights.footing(column, row),
                     tramline: heights.tramline(column, row),

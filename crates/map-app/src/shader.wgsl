@@ -91,15 +91,20 @@ fn detail_seen(metres: f32, footprint: f32) -> f32 {
     return 1.0 - smoothstep(metres * view.detail.x, metres * view.detail.y, footprint);
 }
 
+// The way across the beds of a bulb field (east, north, of length 1) from the field's direction: so many of
+// `directions` steps of a half turn from east, counter-clockwise (the tiles' `Grounds::bed_across`).
+fn bed_lie(direction: f32, directions: f32) -> vec2<f32> {
+    let angle = direction * 3.14159265358979 / directions;
+    return vec2<f32>(cos(angle), sin(angle));
+}
+
 // Where `world` is in a bulb field's beds, counted in beds across the field: a whole number at each edge between
-// two, and the bed from `n` to `n + 1` has the colour `bed_number` says. `lie` is the direction across the beds
-// (east, north) and a bed's width in metres (the tiles' `Beds`), `bend` how the beds bend (`plants::BED_BEND`).
-// The shader of the ground and of the plants both ask this, so a tulip stands in the bed the ground paints.
-fn bed_across(world: vec2<f32>, lie: vec3<f32>, bend: vec4<f32>) -> f32 {
-    let across = dot(world, lie.xy);
-    let along = dot(world, vec2<f32>(-lie.y, lie.x));
-    let aside = bend.x * sin(along / bend.y) + bend.z * sin(along / bend.w + 1.3);
-    return (across + aside) / lie.z;
+// two, and the bed from `n` to `n + 1` has the colour `bed_number` says. `lie` is the way across the beds
+// (`bed_lie`) and `width` a bed's width in metres (the tiles' `Beds`): the beds of every field are counted from
+// the map's own corner, as the tiles count them where they say which are planted. The shader of the ground and
+// of the plants both ask this, so a tulip stands in the bed the ground paints.
+fn bed_across(world: vec2<f32>, lie: vec2<f32>, width: f32) -> f32 {
+    return dot(world, lie) / width;
 }
 
 // Which of `count` colours the bed at `across` (`bed_across`) has: they come again and again across the field.

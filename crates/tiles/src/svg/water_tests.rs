@@ -264,9 +264,11 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // what it was. And once more when a bog's pools were lobed (`ponds::lobed`; it was 0xf90b_e6f3_cb8c_14e4): the
     // pools' outlines bulge and bay. And once more when their peat water was drawn lighter, #65594c for #3d3326
     // (it was 0x14cb_9fbf_4771_bdb6). And once more when the bulb fields got deeper colours and a purple bed
-    // (`kinds/bulbs.rs`; it was 0x90e0_0d78_c5cf_c2a4): the pattern of the bulbs, four stripes for three.
+    // (`kinds/bulbs.rs`; it was 0x90e0_0d78_c5cf_c2a4): the pattern of the bulbs, four stripes for three. And
+    // once more when a start map's bulbs were laid by whole parcels, a parcel being the strip between two
+    // ditches (`start/polder.rs`, start version 5; it was 0xe05a_4c84_e204_4150): which tiles are bulbs.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0xe05a_4c84_e204_4150);
+    assert_eq!(hash_of_texts(&pieces), 0x971a_b1a2_26b0_2bbd);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;
@@ -278,8 +280,9 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // before the dunes' drifts of marram, 477_584 bytes of pale green shapes, 9 % of it; 5_539_434 before
     // the marram thinned out behind the foredune and grey dune grass came behind it, 10_595 fewer; 5_528_839
     // before a bog's pools were lobed, their outlines' numbers 165 bytes longer; 5_529_004 before the bulb
-    // fields' fourth bed, a rect of 57 bytes in their pattern.)
-    assert_eq!(whole.len(), 5_529_061);
+    // fields' fourth bed, a rect of 57 bytes in their pattern; 5_529_061 before the bulbs were laid by whole
+    // parcels, 7_907 fewer.)
+    assert_eq!(whole.len(), 5_521_154);
 }
 
 #[test]

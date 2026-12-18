@@ -193,38 +193,44 @@ pub const BED_PATH: f64 = 1.0;
 /// pictures of a game's fields.
 pub const BED_SOIL_COLOUR: [u8; 3] = [0x8c, 0x6b, 0x4d];
 
-/// The beds are not quite straight: each is moved aside, across its own way, by two slow waves along it, the same
-/// for every bed, so they bend together and none is pinched. Each wave is how far aside at most, in metres, and the
-/// metres along a bed in which it turns one radian (a whole wave is 6.3 times that). By eye (Pascal 2026-12-17:
-/// "little less straight"); a bed leans 8 degrees from straight where both waves are steepest.
-pub const BED_BEND: [f64; 4] = [2.5, 28.0, 0.5, 11.0];
-
 /// The constants of a bulb field's beds as WGSL, for the shader of the plants and of the ground, which both ask
-/// `bed_across` (`shader.wgsl`) where a point is in the beds.
+/// `bed_across` (`shader.wgsl`) where a point is in the beds: a bed's width, how many ways across a field's beds
+/// can lie (the tiles' `Grounds::BED_DIRECTIONS`), the path, the beds' colours and their mean, which is the
+/// colour of a planted field from so far that a bed is not seen.
+///
+/// The beds are straight and lie as their field does (the tiles' `beds.rs`). They bent in two slow waves for a
+/// day (Pascal 2026-12-17: "little less straight", of stripes that ran one way over the whole map); a bed that
+/// bends does not lie along a straight ditch, and the next day's word was "farmers plant these efficiently".
 pub fn bed_constants() -> String {
     let beds = TileKind::Bulbs.beds().expect("a bulb field lies in beds");
-    let colours: Vec<String> = beds
+    let shares: Vec<[f64; 3]> = beds
         .colours
         .iter()
-        .map(|colour| {
-            let [red, green, blue] = colour.map(|channel| f64::from(channel) / 255.0);
-            format!("vec3<f32>({red:?}, {green:?}, {blue:?})")
-        })
+        .map(|colour| colour.map(|channel| f64::from(channel) / 255.0))
         .collect();
-    let [aside, along, second_aside, second_along] = BED_BEND;
+    let colours: Vec<String> = shares
+        .iter()
+        .map(|[red, green, blue]| format!("vec3<f32>({red:?}, {green:?}, {blue:?})"))
+        .collect();
+    let mean: [f64; 3] = std::array::from_fn(|channel| {
+        shares.iter().map(|colour| colour[channel]).sum::<f64>() / shares.len() as f64
+    });
     format!(
-        "const BED_LIE: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});\n\
-         const BED_BEND: vec4<f32> = vec4<f32>({aside:?}, {along:?}, {second_aside:?}, {second_along:?});\n\
+        "const BED_WIDTH: f32 = {:?};\n\
+         const BED_DIRECTIONS: f32 = {:?};\n\
          const BED_PATH: f32 = {BED_PATH:?};\n\
          const BED_COUNT: i32 = {};\n\
-         const BED_COLOURS: array<vec3<f32>, {}> = array<vec3<f32>, {}>({});\n",
-        beds.east,
-        beds.north,
+         const BED_COLOURS: array<vec3<f32>, {}> = array<vec3<f32>, {}>({});\n\
+         const BED_MEAN: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});\n",
         beds.across,
+        f64::from(atrium_tiles::Grounds::BED_DIRECTIONS),
         colours.len(),
         colours.len(),
         colours.len(),
-        colours.join(", ")
+        colours.join(", "),
+        mean[0],
+        mean[1],
+        mean[2],
     )
 }
 
