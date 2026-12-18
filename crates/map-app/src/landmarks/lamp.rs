@@ -28,7 +28,8 @@ pub enum Character {
 /// The sectors of a fixed light: from and to which bearing from the lamp each is, in degrees counter-clockwise
 /// from the way the tower is turned (`Landmark::turn`, east when it is not), and its colour. A light of the
 /// Weser's mouth (Alte Weser, "F WRG", Wikipedia): white along the way in, red and green to either side; the
-/// bearings are by eye, as the map has no fairway, and it is dark towards the land behind.
+/// bearings are by eye, as the map has no fairway, and it is dark towards the land behind. The generator turns the
+/// tower to face out to sea from the beach it stands off.
 pub const SECTORS: [(f64, f64, [f32; 3]); 3] = [
     (-15.0, 15.0, [1.0, 0.96, 0.86]),
     (15.0, 120.0, [1.0, 0.25, 0.18]),

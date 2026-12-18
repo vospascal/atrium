@@ -5,7 +5,7 @@
 //! <cylinder>`): 24 sides, 0.464 across its radius and 0.873 long along x, round its middle as the scan is, its
 //! edges bevelled 6 cm in 2 steps and smoothed at 35°, made in Blender with `primitive_cylinder_add`.
 
-use super::{Form, Stands};
+use super::{Casts, Form, Stands};
 
 /// A round baler rolls bales 1.2 to 1.8 m across and 1.2 m wide; 1.5 m across is the common size for straw. The
 /// model lies on its round side with its axis east-west, and `Landmark::turn` turns it from there. It sinks 5 cm
@@ -17,6 +17,7 @@ pub const FORM: Form = Form {
     sunk: 0.05,
     stands: Stands::OnTheGround,
     shaded: true,
+    casts: Casts::Lying,
 };
 
 #[cfg(test)]

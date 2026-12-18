@@ -4,7 +4,7 @@
 //! `bake paint 34.7 onto ...`, a picture of 2048; `art/map/models/eierland-lighthouse.glb`).
 
 use super::lamp::{Beacon, Character};
-use super::{Form, Stands};
+use super::{Casts, Form, Stands};
 
 /// The tower is 34.7 m high (Wikipedia, "Eierland Lighthouse"), so as the model is proportioned about
 /// 8 m across. It stands on its foundation 0.5 m into the dune, its foot at the lowest of the ground
@@ -16,6 +16,7 @@ pub const FORM: Form = Form {
     sunk: 0.5,
     stands: Stands::OnTheGround,
     shaded: false,
+    casts: Casts::Upright,
 };
 
 /// Its light: "Fl(2) W 10s", a group of two white flashes every ten seconds, seen 29 nautical miles (Wikipedia,

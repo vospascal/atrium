@@ -304,3 +304,8 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-18 `slufter-at-high-tide-tiles@0.png`: Pascal 2026-12-18: looks good, a slufter at high tide
 - 2026-12-18 `zwin-at-low-tide-tiles@0.png`: Pascal 2026-12-18: looks good, the slufter's sand washed in along its main channel
 - 2026-12-18 `slufter-at-high-tide-tiles@0.png`: Pascal 2026-12-18: looks good, the slufter's sand washed in along its main channel
+- 2026-12-18 `zwin-at-low-tide-tiles@0.png`: Pascal 2026-12-18: commit; the slufter's sand has ragged edges
+- 2026-12-18 `slufter-at-high-tide-tiles@0.png`: Pascal 2026-12-18: commit; the slufter's sand has ragged edges
+- 2026-12-18 `offshore-lighthouse-at-night-tiles@0.png`: Pascal 2026-12-18: commit; the offshore lighthouse faces out to sea, the posts square to the shore
+- 2026-12-18 `sea-bay-tiles-4ms@0.png`: Pascal 2026-12-18: commit; the offshore lighthouse faces out to sea, the posts square to the shore
+- 2026-12-18 `sea-bay-tiles-8ms@0.png`: Pascal 2026-12-18: commit; the offshore lighthouse faces out to sea, the posts square to the shore

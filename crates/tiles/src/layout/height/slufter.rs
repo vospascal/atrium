@@ -35,19 +35,25 @@ const WAVELENGTH: f64 = 30.0;
 /// salt meadow: three hexes and five, by eye. De Slufter's sand plain by its mouth is some 600 m of a basin
 /// some 3 km long (its map), a fifth of it; on a map of hexes a basin is a few hundred metres, and a fifth of
 /// that was a strip.
-const SAND_ALL: f64 = 90.0;
-const SAND_NONE: f64 = 150.0;
+const SAND_ALL: f64 = 110.0;
+const SAND_NONE: f64 = 130.0;
 /// The sand is washed in along its main channel too, further than that (Pascal's map of De Slufter has sand along
 /// its main channel, his aerial photograph sand flats on both sides of it): within `BANK_ALL` metres of the main
 /// channel all sand, none by `BANK_NONE`, out to `REACH_ALL` metres from where the zwin comes out and none by
 /// `REACH_NONE`. By eye. Along every creek, a marsh's creeks some 40 m apart, the sand covered all of it; the
 /// creeks' widths do not tell the main one, as all but the one that comes out are as wide.
-const BANK_ALL: f64 = 15.0;
-const BANK_NONE: f64 = 40.0;
-/// How near a creek's end is to another creek's line for it to run into it, in metres.
-const JOINS: f64 = 3.0;
+const BANK_ALL: f64 = 22.0;
+const BANK_NONE: f64 = 32.0;
 const REACH_ALL: f64 = 250.0;
 const REACH_NONE: f64 = 350.0;
+/// The sand's edge is ragged, as the banks on the map of De Slufter are, not a smooth fade: each of those
+/// distances is moved by up to this many metres either way, by a noise of `RAGGED_WAVELENGTH` metres and a
+/// finer one at a third of it, half as strong; and so its fade is short, 20 m round the mouth and 10 m along the
+/// channel. By eye: with a fade of 60 m and no noise the plain was a smooth ring.
+const RAGGED: f64 = 30.0;
+const RAGGED_WAVELENGTH: f64 = 40.0;
+/// How near a creek's end is to another creek's line for it to run into it, in metres.
+const JOINS: f64 = 3.0;
 /// How wide a drift of sea lavender is, in metres, and how much of the meadow is in one: about a third, by eye
 /// from Pascal's photograph of the meadow in flower (July and August, texel.net; drawn in flower by choice, as
 /// the heather is).
@@ -57,6 +63,7 @@ const LAVENDER_FULL: f64 = 0.5;
 /// Tells the noises of the floor and of the sea lavender apart from every other use of the seed.
 const SALT_FLOOR: u64 = 0x736c_7566_7465_7201;
 const SALT_LAVENDER: u64 = 0x736c_7566_7465_7202;
+const SALT_RAGGED: u64 = 0x736c_7566_7465_7203;
 
 /// The zwin that drains the marsh of `ground` that `point` is in, if it is a slufter.
 pub(super) fn draining(surface: &Surface, point: Point, ground: TileKind) -> Option<&Zwin> {
@@ -178,15 +185,29 @@ pub(super) fn wander(surface: &Surface, point: Point) -> f64 {
 
 /// How much of a slufter's floor at `point`, which `zwin` drains, is the sea's bare sand, from 0 to 1: all
 /// of it by the mouth, none in the salt meadow.
-pub(super) fn sand(point: Point, zwin: &Zwin) -> f64 {
+pub(super) fn sand(surface: &Surface, point: Point, zwin: &Zwin) -> f64 {
     let from_the_mouth = point.distance(zwin.at);
-    let plain = 1.0 - smoothstep(SAND_ALL, SAND_NONE, from_the_mouth);
-    if from_the_mouth >= REACH_NONE || plain >= 1.0 {
+    if from_the_mouth >= REACH_NONE + RAGGED * 1.5 {
+        return 0.0;
+    }
+    let noise = |wavelength: f64| {
+        value_noise(
+            surface.seed,
+            point.x / wavelength,
+            point.y / wavelength,
+            SALT_RAGGED,
+        )
+    };
+    let ragged = RAGGED * (noise(RAGGED_WAVELENGTH) + 0.5 * noise(RAGGED_WAVELENGTH / 3.0));
+    let plain = 1.0 - smoothstep(SAND_ALL, SAND_NONE, from_the_mouth + ragged);
+    if plain >= 1.0 {
         return plain;
     }
-    let from_a_creek = zwin.channels.nearest(point, BANK_NONE, |_| true);
-    let bank = (1.0 - smoothstep(BANK_ALL, BANK_NONE, from_a_creek))
-        * (1.0 - smoothstep(REACH_ALL, REACH_NONE, from_the_mouth));
+    let from_a_creek = zwin
+        .channels
+        .nearest(point, BANK_NONE + RAGGED * 1.5, |_| true);
+    let bank = (1.0 - smoothstep(BANK_ALL, BANK_NONE, from_a_creek + ragged))
+        * (1.0 - smoothstep(REACH_ALL, REACH_NONE, from_the_mouth + ragged));
     plain.max(bank)
 }
 

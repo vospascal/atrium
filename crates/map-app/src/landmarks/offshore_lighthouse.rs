@@ -8,7 +8,7 @@
 //! (`atrium_tiles::Mound`), so the water breaks on them.
 
 use super::lamp::{Beacon, Character};
-use super::{Form, Stands};
+use super::{Casts, Form, Stands};
 
 /// Its top is about 31 m over low water (ingenieur.de, 2025, from the 2019 survey of the tower), and the
 /// foot of its tower is at low water; as the model is proportioned 13.4 m across at the foot.
@@ -19,6 +19,7 @@ pub const FORM: Form = Form {
     sunk: 0.0,
     stands: Stands::OnItsMound,
     shaded: false,
+    casts: Casts::Upright,
 };
 
 /// Its light. The Roter Sand itself has been dark since 1986 and is a day mark now (Wikipedia, "Roter Sand

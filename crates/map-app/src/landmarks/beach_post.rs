@@ -2,7 +2,7 @@
 //! map in Blender (`scripts/optimize-model.py`: 600 triangles and a picture of 512 pixels, from 210 000 and
 //! three of 2048; `art/map/models/strandpaal.glb`).
 
-use super::{Form, Stands};
+use super::{Casts, Form, Stands};
 
 /// A post is 4 to 5 m long and 20 to 25 cm square, and stands 1 to 2.5 m out of the sand, which shifts
 /// round it (Pascal, 2026-12-14); the height within that by eye, near the model's own proportion (1.90
@@ -15,6 +15,7 @@ pub const FORM: Form = Form {
     sunk: 0.15,
     stands: Stands::OnTheGround,
     shaded: false,
+    casts: Casts::Upright,
 };
 
 #[cfg(test)]

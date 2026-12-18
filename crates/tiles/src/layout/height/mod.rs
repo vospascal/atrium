@@ -390,8 +390,17 @@ impl Surface {
             seed,
             prints: Prints::none(),
         };
+        // turned to face out to sea, the way from the beach it stands off: its light's white sector shines out
+        // along the way in, and it is dark towards the land (`lamp::SECTORS` in the map app)
         surface.in_the_water = offshore_site(&surface, bounds)
-            .map(|at| Landmark::new(LandmarkKind::OffshoreLighthouse, at.x, at.y))
+            .map(|(at, out)| {
+                Landmark::turned(
+                    LandmarkKind::OffshoreLighthouse,
+                    at.x,
+                    at.y,
+                    out.y.atan2(out.x),
+                )
+            })
             .into_iter()
             .collect();
         surface.prints = Prints::of(&surface, bounds);
@@ -514,7 +523,7 @@ impl Surface {
     pub(crate) fn slufter_floor(&self, point: Point) -> Option<(f64, f64)> {
         let zwin = self.slufter_at(point)?;
         Some((
-            slufter::sand(point, zwin),
+            slufter::sand(self, point, zwin),
             slufter::sea_lavender(self, point),
         ))
     }
@@ -610,7 +619,15 @@ impl Surface {
                     .height_at(post.at)
                     .is_some_and(|height| height > 0.2)
             })
-            .map(|post| Landmark::new(LandmarkKind::BeachPost, post.at.x, post.at.y))
+            // square to the shore, as a post is set, so its faces look up and down the beach and out to sea
+            .map(|post| {
+                Landmark::turned(
+                    LandmarkKind::BeachPost,
+                    post.at.x,
+                    post.at.y,
+                    post.landward.y.atan2(post.landward.x),
+                )
+            })
             .collect();
         landmarks.extend(lighthouse(&beach.posts, samples));
         let stretches = [
@@ -1008,8 +1025,9 @@ const OFFSHORE_LEAST: f64 = 80.0;
 /// at the place whose nearer side, a shore or the map's rim, is farthest (the sea runs on past the rim,
 /// so the place farthest from a shore alone is on it), if that is `OFFSHORE_LEAST` away. The Roter Sand
 /// stands on a sandbank in open water off the Weser's mouth (Pascal: "this can only be placed offshore").
-/// The first of equal distances, so the same map has it in the same place.
-fn offshore_site(surface: &Surface, bounds: (Point, Point)) -> Option<Point> {
+/// The first of equal distances, so the same map has it in the same place. With it, the way out to sea from that
+/// post's beach (a unit length).
+fn offshore_site(surface: &Surface, bounds: (Point, Point)) -> Option<(Point, Point)> {
     let beach = surface.beach.as_ref()?;
     let Role::OpenWater(bed) = rules(TileKind::Sea).role else {
         return None;
@@ -1036,7 +1054,7 @@ fn offshore_site(surface: &Surface, bounds: (Point, Point)) -> Option<Point> {
             .fold(cap, f64::min)
     };
     let steps = ((OFFSHORE_OUT.1 - OFFSHORE_OUT.0) / OFFSHORE_STEP) as usize;
-    let mut best: Option<(f64, Point)> = None;
+    let mut best: Option<(f64, Point, Point)> = None;
     for post in &beach.posts {
         for step in 0..=steps {
             let at = post.at - post.landward * (OFFSHORE_OUT.0 + step as f64 * OFFSHORE_STEP);
@@ -1046,13 +1064,13 @@ fn offshore_site(surface: &Surface, bounds: (Point, Point)) -> Option<Point> {
             let open = surface
                 .distance_to_shore_of(at, TileKind::Sea, cap)
                 .min(from_rim(at));
-            if best.is_none_or(|(widest, _)| open > widest) {
-                best = Some((open, at));
+            if best.is_none_or(|(widest, ..)| open > widest) {
+                best = Some((open, at, post.landward * -1.0));
             }
         }
     }
-    best.filter(|(open, _)| *open >= OFFSHORE_LEAST)
-        .map(|(_, at)| at)
+    best.filter(|(open, ..)| *open >= OFFSHORE_LEAST)
+        .map(|(_, at, out)| (at, out))
 }
 
 impl Surface {
@@ -1198,7 +1216,10 @@ mod tests {
             for y in (low.y as i64..high.y as i64).step_by(5) {
                 let point = Point::new(x as f64, y as f64);
                 let far = point.distance(zwin.at) > 200.0;
-                let sand = layout.surface.slufter_floor(point).map_or(0.0, |(sand, _)| sand);
+                let sand = layout
+                    .surface
+                    .slufter_floor(point)
+                    .map_or(0.0, |(sand, _)| sand);
                 tongue += usize::from(far && sand > 0.99);
             }
         }

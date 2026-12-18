@@ -8,7 +8,7 @@
 //! there (`Landmark::bed`), so a groyne's poles go down into the sea with the bed and the high water covers them
 //! out where it is deep.
 
-use super::{Form, Stands};
+use super::{Casts, Form, Stands};
 
 /// The model is in metres, along x as the stretch runs: 2.39 m long its longest pole, the poles 20 to 25 cm across.
 /// Each pole stands on the bed under it, which the generator says falls along the stretch (`Bed::rise`): standing at
@@ -21,6 +21,8 @@ pub const FORM: Form = Form {
     sunk: 0.4,
     stands: Stands::AlongTheGround,
     shaded: false,
+    // a stretch of poles casts none of its own yet: its poles are not one shape (map-app README, "Landmarks")
+    casts: Casts::Nothing,
 };
 
 #[cfg(test)]

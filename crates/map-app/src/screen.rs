@@ -141,6 +141,8 @@ pub struct Screen {
     landmarks: std::sync::OnceLock<crate::landmarks::Placed>,
     /// The lighthouses' lamps on `terrain`, found with the landmarks.
     lamps: std::sync::OnceLock<Vec<crate::landmarks::Lamp>>,
+    /// What casts the landmarks' shadows by the sun, found with the landmarks.
+    casters: std::sync::OnceLock<Arc<[crate::trees::TreeInstance]>>,
     /// The birds put over the map by hand (a scenario's): where each is comes from the living water's time
     /// and the wind.
     birds: Vec<crate::birds::Bird>,
@@ -245,6 +247,7 @@ impl Screen {
     fn forget_what_stands_on_the_chunks(&mut self) {
         self.landmarks = std::sync::OnceLock::new();
         self.lamps = std::sync::OnceLock::new();
+        self.casters = std::sync::OnceLock::new();
         self.walls.forget();
         self.surroundings.forget();
     }
@@ -265,6 +268,7 @@ impl Screen {
             terrain: Terrain::new(),
             landmarks: std::sync::OnceLock::new(),
             lamps: std::sync::OnceLock::new(),
+            casters: std::sync::OnceLock::new(),
             birds: Vec::new(),
             sky_birds: false,
             sky: std::sync::Mutex::default(),
@@ -1560,6 +1564,9 @@ impl Screen {
             landmarks: self
                 .landmarks
                 .get_or_init(|| crate::landmarks::placed_on(&self.terrain)),
+            casters: self
+                .casters
+                .get_or_init(|| crate::landmarks::casters_on(&self.terrain).into()),
             birds: &birds,
             sight: sight.as_ref(),
             walls: &walls,

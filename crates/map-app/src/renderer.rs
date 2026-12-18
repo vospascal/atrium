@@ -2630,6 +2630,13 @@ impl Renderer {
                     piece: *piece,
                     vertices: trees * (tree_forms::shadow_triangle_count() * 3) as u32,
                 }),
+                Draw::Casters(casters) => {
+                    let first = trees.len() as u32;
+                    trees.extend(casters.iter().copied());
+                    runs.push(Run::SunShadows {
+                        trees: first..trees.len() as u32,
+                    });
+                }
                 Draw::Shadows {
                     piece,
                     cast: Cast::Trees(order),

@@ -39,6 +39,21 @@ pub struct Form {
     /// Whether it lies on a patch of its own shade (`shade_under`): a thing low on the ground that the plants
     /// round it would otherwise show standing on nothing.
     pub shaded: bool,
+    /// What shape casts its shadow by the sun (`casters_on`).
+    pub casts: Casts,
+}
+
+/// The shape a landmark's shadow by the sun is cast by, in the trees' shadow pass (`passes.wgsl`, `fs_shadow`),
+/// as a crown and a trunk are: the pass tests a way to the sun against an ellipsoid and an upright cylinder, so a
+/// landmark is given as one of those, of its model's size.
+pub enum Casts {
+    /// An upright cylinder as high as it stands and as wide as its model is round its middle half of its height,
+    /// with its top rounded: a post, a lighthouse's tower.
+    Upright,
+    /// An ellipsoid as high and, on average, as wide as it: a round bale lying on the field.
+    Lying,
+    /// None of its own.
+    Nothing,
 }
 
 /// What a landmark's foot stands on.
@@ -121,6 +136,82 @@ pub fn triangles(terrain: &Terrain) -> Vec<(LandmarkKind, Vec<ModelledVertex>)> 
     }
     by_kind.sort_by_key(|(kind, _)| *kind);
     by_kind
+}
+
+/// What casts the sun's shadow of each landmark on `terrain`'s held chunks that casts one (`Casts`), as the trees'
+/// shadow pass is given a tree: no colours, as the pass only reads the shape.
+pub fn casters_on(terrain: &Terrain) -> Vec<trees::TreeInstance> {
+    terrain
+        .landmarks()
+        .filter_map(|landmark| {
+            let kind = landmark.kind();
+            let form = form(kind);
+            let foot = foot(kind, landmark.east(), landmark.north(), |east, north| {
+                terrain.height_or_paper(east, north)
+            });
+            let height = form.height as f32;
+            let (radius, middle, half, trunk_radius, trunk_height) = match form.casts {
+                Casts::Nothing => return None,
+                Casts::Upright => {
+                    let radius = upright_radius(kind) as f32;
+                    (radius, height - radius, radius, radius, height - radius)
+                }
+                Casts::Lying => {
+                    let half = height / 2.0;
+                    (lying_radius(kind) as f32, half, half, 0.0, 0.0)
+                }
+            };
+            Some(trees::TreeInstance {
+                foot: [landmark.east() as f32, landmark.north() as f32, foot as f32],
+                radius,
+                crown_middle: middle,
+                crown_half_height: half,
+                trunk_radius,
+                trunk_height,
+                trunk_sink: 0.0,
+                crown_colour: [0; 4],
+                outline_colour: [0; 4],
+                trunk_colour: [0; 4],
+                growth: 0.0,
+            })
+        })
+        .collect()
+}
+
+/// How far a landmark's model reaches from its upright axis round the middle half of its height, as it stands: the
+/// middle of how far its points there reach, so a gallery, a lantern or a door's step does not make its tower wider.
+fn upright_radius(kind: LandmarkKind) -> f64 {
+    let (model, form) = (model(kind), form(kind));
+    let (least, most) = model.bounds();
+    let tall = (form.height + form.sunk) / f64::from(most[1] - least[1]);
+    let across = f64::from((most[0] - least[0]).max(most[2] - least[2]));
+    let wide = form.width.map_or(tall, |width| width / across);
+    let (centre_x, centre_z) = ((least[0] + most[0]) / 2.0, (least[2] + most[2]) / 2.0);
+    let (low, high) = (
+        least[1] + 0.25 * (most[1] - least[1]),
+        least[1] + 0.75 * (most[1] - least[1]),
+    );
+    let mut reaches: Vec<f32> = model
+        .points
+        .iter()
+        .filter(|point| (low..=high).contains(&point.position[1]))
+        .map(|point| (point.position[0] - centre_x).hypot(point.position[2] - centre_z))
+        .collect();
+    if reaches.is_empty() {
+        return rim(kind);
+    }
+    reaches.sort_by(f32::total_cmp);
+    f64::from(reaches[reaches.len() / 2]) * wide
+}
+
+/// How far a lying landmark reaches from its middle across, on average over its two ways across, as it stands.
+fn lying_radius(kind: LandmarkKind) -> f64 {
+    let (model, form) = (model(kind), form(kind));
+    let (least, most) = model.bounds();
+    let tall = (form.height + form.sunk) / f64::from(most[1] - least[1]);
+    let across = f64::from((most[0] - least[0]).max(most[2] - least[2]));
+    let wide = form.width.map_or(tall, |width| width / across);
+    f64::from((most[0] - least[0]) + (most[2] - least[2])) / 4.0 * wide
 }
 
 /// The lamps of the lighthouses on `terrain`'s held chunks: each in the middle of its lantern over the tower's
@@ -451,6 +542,28 @@ mod tests {
         // the tower 34.7 m high is about 8 m across, as the real one
         let tower = width(LandmarkKind::Lighthouse);
         assert!((6.0..10.0).contains(&tower), "{tower}");
+    }
+
+    #[test]
+    fn a_tower_casts_its_shadow_as_wide_as_its_middle_and_a_bale_as_wide_as_it_is() {
+        // a tower is narrower round its middle than its foot with its footing and steps, and is most of it; a post
+        // is 0.25 m, a bale 1.45 m high and about as long
+        let lighthouse = upright_radius(LandmarkKind::Lighthouse);
+        let foot = rim(LandmarkKind::Lighthouse);
+        assert!(
+            lighthouse < foot && lighthouse > 0.6 * foot,
+            "{lighthouse} of {foot}"
+        );
+        let post = upright_radius(LandmarkKind::BeachPost);
+        // (its points are its corners, so the cylinder is as wide as the square post seen corner on, 0.35 m)
+        assert!((0.12..=0.18).contains(&post), "{post}");
+        let bale = lying_radius(LandmarkKind::RoundBale);
+        assert!((0.5..=0.9).contains(&bale), "{bale}");
+        // a groyne casts none of its own
+        assert!(matches!(
+            form(LandmarkKind::GroynePoles).casts,
+            Casts::Nothing
+        ));
     }
 
     #[test]

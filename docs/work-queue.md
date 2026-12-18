@@ -360,7 +360,10 @@ Next, his asks, in this order unless he says otherwise:
    dunes to the sea drains through a channel over the beach to past low water, the dunes rounded into the gap,
    and the marsh behind it is a slufter the tide comes in over and leaves: a sand plain by the mouth, salt
    meadow with drifts of sea lavender beyond (tiles README, "A zwin and its slufter"; scenarios
-   `zwin-at-low-tide-tiles`, `slufter-at-high-tide-tiles`; awaiting Pascal's look). Still to do: the current
+   `zwin-at-low-tide-tiles`, `slufter-at-high-tide-tiles`; approved by Pascal, committed 2026-12-18). Then, working off the open items: the slufter's
+   sand has ragged edges; the landmarks cast the sun's shadow (posts, lighthouses, bales; map-app README,
+   "Landmarks"); the posts stand square to the shore, with no number on them (Pascal: "They dont need numbers"),
+   and the offshore lighthouse faces out to sea (approved, committed 2026-12-18). Still to do: the current
    with the wind and the tide, and how many muis are open after calm or storm.
    Pascal 2026-12-14: the beach posts stand: one every 250 m, all as the main post (hoofdstrandpaal), drawn from a
    light copy of `docs/sketches/strandpaal.glb` made in Blender (`scripts/optimize-model.py`, 460 KB from 14 MB;
@@ -369,8 +372,8 @@ Next, his asks, in this order unless he says otherwise:
    stands too (committed 2026-12-15), out at sea on a mound of stones the generator raises the sea's bed to (`Mound`), so
    the waves break round it; the scan's photograph baked onto Pascal's light version of it, with stones added in Blender
    (4.6 MB, 48 600 triangles and 8000 of stones, a picture of 2048; black specks on its gallery and railings
-   where the bake missed are still to fix). The two sea-bay bench pictures have it in them, approved by Pascal 2026-12-15. Still to do: the smaller
-   posts' own look if they differ, their own numbers (all show 31), which way landmarks face, their shadows. The
+   where the bake missed are still to fix). The two sea-bay bench pictures have it in them, approved by Pascal 2026-12-15. Since 2026-12-18 the
+   posts have no number, face square to the shore and cast shadows, as the lighthouses and bales do. The
    lighthouses' lights by night (2026-12-18, map-app README, "Landmarks"): Eierland's two turning beams, the
    offshore one's fixed white, red and green sectors. A far and a near model of each (Pascal: "one far away one close by model ... if
    that helps in general"): not needed yet (the posts are 1800 vertices each, the lighthouse 45 000, built each

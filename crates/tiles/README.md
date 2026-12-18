@@ -2089,11 +2089,13 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
       is gone at low tide (all the tide reaches it, and it falls to the bottom), and it lies still, as the waves
       break on the sand of its mouth; as the sea's water it had the sea's swell, which came in through the gap
       and broke on the flats. The drawing fills it with the sea's own colour cell by cell (`shading.rs`,
-      `Tone::Sea`), so a consumer that paints its water where the drawing has water paints it there. Within 90 m
-      of where the zwin comes out, fading to none by 150 m, it is the sea's bare sand (`SAND_ALL`, `SAND_NONE`:
+      `Tone::Sea`), so a consumer that paints its water where the drawing has water paints it there. Within 110 m
+      of where the zwin comes out, fading to none by 130 m, it is the sea's bare sand (`SAND_ALL`, `SAND_NONE`:
       De Slufter's sand plain is a fifth of its length, which on a map of hexes was a strip), and it is washed
-      in along the main channel as a tongue, 15 m either side of it and fading by 40 m, out to 250 m from the
-      mouth and none by 350 m (`BANK_*`, `REACH_*`, as on Pascal's map of De Slufter). The main channel is the
+      in along the main channel as a tongue, 22 m either side of it and fading by 32 m, out to 250 m from the
+      mouth and none by 350 m (`BANK_*`, `REACH_*`, as on Pascal's map of De Slufter). Each of those distances
+      is moved by up to 30 m either way by a noise of 40 m and one of a third of that (`RAGGED`), so the sand's
+      edge is ragged, as the banks on the map are; with a fade of 60 m and no noise it was a smooth ring. The main channel is the
       creek that comes out and, up from it at every join, the creek that drains the most, by the length of
       creek above it (`slufter::channels`): the creeks' widths do not tell it, as all but the one that comes
       out are as wide, and sand along every creek, some 40 m apart, covered the whole meadow. Beyond, salt
@@ -2112,8 +2114,8 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     the start map); a slufter costs its pieces about 30 ms on the test map (153 ms for 36 pieces), the region of
     every sample of its box asked again. Known gaps: the channel is straight-sided and of one width, does not
     meander on the beach, and does not move with the storms; the slufter's water stands at high water's level
-    over the whole of it at once, and comes in only by the tide's level, not along its creeks first; the sand's edge
-    is a smooth fade, not the ragged banks of washed-in sand De Slufter's map has.
+    over the whole of it at once, and comes in only by the tide's level, not along its creeks first (in a basin of
+    a few hundred metres the tide's lag would be minutes; the creeks, lowest, fill first as it is).
   - *The lighthouse* (`LandmarkKind::Lighthouse`; Pascal: "now do the eierland lighthouse", his model of it).
     One on a map at most, on the highest ground behind its sandy beaches: looked for square to the shore behind
     every beach post, from 40 to 500 m, every 5 m, if it is at least 4 m over high water (a dune, not the beach;
@@ -2125,7 +2127,10 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     only be placed offshore so it is standing on top of stones"). One on a map at most, out at sea off its sandy
     beaches: looked for square to the shore in front of every beach post, from 60 to 1500 m, every 10 m, at the
     place whose nearer side, a shore or the map's rim, is farthest, if that is 80 m (by eye). Farthest from a
-    shore alone put it on the rim, as the sea runs on past it: on the 70 by 70 map the sea is a strip 250 m wide.
+    shore alone put it on the rim, as the sea runs on past it: on the 70 by 70 map the sea is a strip 250 m wide. It
+    is turned to face out to sea, the way from the beach of the post it stands off (2026-12-18), so the map app's
+    white sector of its light shines out to sea; it faced east on every map. The beach posts are turned square to
+    their shore.
   - *Landmarks in the water stand on a mound of the sea's bed* (`Mound`, `LandmarkKind::mound`). The generator
     raises the bed to it under each, before the water is worked out, so the water knows the landmark is there: it
     is shallow over the mound, the waves break round it and the current goes round it. The mound is a heap of

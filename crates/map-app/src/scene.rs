@@ -24,7 +24,7 @@ use crate::sight::Sight;
 use crate::sun::Light;
 use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::{self, Drawn, OnScreen};
-use crate::trees::Standing;
+use crate::trees::{Standing, TreeInstance};
 use crate::wind::Wind;
 use atrium_tiles::{LandmarkKind, Piece};
 use std::sync::Arc;
@@ -196,6 +196,8 @@ pub enum Draw {
     Modelled(Pictured, Arc<[ModelledVertex]>),
     /// The shadows on the ground of some of a chunk's trees (`Cast`).
     Shadows { piece: Piece, cast: Cast },
+    /// The shadows by the sun of the landmarks (`landmarks::casters_on`), cast in the trees' pass.
+    Casters(Arc<[TreeInstance]>),
     /// The trees of a chunk that are in view, as much of each as its size on the screen where it
     /// stands asks for (`tree_forms::by_screen`): `order` holds their places among the chunk's trees
     /// (`widest_first`), the largest on the screen first, and `drawn` how many of them are drawn in
@@ -279,6 +281,8 @@ pub struct Frame<'a> {
     pub terrain: &'a Terrain,
     /// The landmarks on it, placed (`landmarks::placed_on`): made again only when a chunk comes or goes.
     pub landmarks: &'a [(LandmarkKind, Arc<[ModelledVertex]>)],
+    /// What casts the landmarks' shadows by the sun (`landmarks::casters_on`): made again with them.
+    pub casters: &'a Arc<[TreeInstance]>,
     /// The birds in the air at this frame's moment, by species (`birds::flying`): made again every frame.
     pub birds: &'a [(Species, Arc<[ModelledVertex]>)],
     /// The ground the camera sees, which decides whose trees are drawn: a chunk's
@@ -460,6 +464,13 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                 draws.push(Draw::Solid(frame.surroundings.clone()));
             }
             draws.extend(shadows);
+            // the landmarks' shadows by the sun: few, so all of them, each one's box clipped to the screen
+            let sun_casts = frame
+                .light
+                .is_some_and(|light| light.towards.is_some() && light.shade.is_some());
+            if sun_casts && !frame.casters.is_empty() {
+                draws.push(Draw::Casters(frame.casters.clone()));
+            }
         }
         let draped = triangles_on_ground(frame.flat_hexes, frame.terrain, DRAPE_PARTS);
         if !draped.is_empty() {
@@ -1097,12 +1108,15 @@ mod tests {
         spots: &'a [FlatHex],
     ) -> Frame<'a> {
         static NO_TERRAIN: std::sync::LazyLock<Terrain> = std::sync::LazyLock::new(Terrain::new);
+        static NO_CASTERS: std::sync::LazyLock<Arc<[TreeInstance]>> =
+            std::sync::LazyLock::new(|| Arc::from([]));
         Frame {
             window_height: 700.0,
             camera,
             chunks: &*CHUNKS,
             terrain: &NO_TERRAIN,
             landmarks: &[],
+            casters: &NO_CASTERS,
             birds: &[],
             walls: &[],
             sight: None,
@@ -1162,7 +1176,7 @@ mod tests {
                 Draw::Triangles(_) => Thing::Flat,
                 Draw::Solid(_) | Draw::Modelled(..) => Thing::Wall,
                 Draw::Overlay(_) | Draw::Through(_) => Thing::Overlay,
-                Draw::Shadows { .. } => Thing::Shadows,
+                Draw::Shadows { .. } | Draw::Casters(_) => Thing::Shadows,
                 Draw::Trees { .. } => Thing::Trees,
                 Draw::Plants { .. } => Thing::Plants,
                 Draw::Light(_) => Thing::Light,

@@ -506,8 +506,10 @@ size in a file of its own).
 - *The beach post* (strandpaal, `beach_post.rs`): 2.2 m over the sand and 0.25 m wide, going 0.15 m into it. A
   real one is 4 to 5 m long and 20 to 25 cm square and stands 1 to 2.5 m out of the sand, which shifts round it
   (Pascal); the height within that is near the model's own proportion (1.90 to 0.22), stretched a little to it.
-  A light copy of `docs/sketches/strandpaal.glb` (`art/map/models/strandpaal.glb`, 460 KB from 14 MB): 600
-  triangles from 210 000, its own picture scaled to 512 pixels.
+  A light copy of `docs/sketches/strandpaal.glb` (`art/map/models/strandpaal.glb`, 446 KB from 14 MB): 600
+  triangles from 210 000, its own picture scaled to 512 pixels. Its red head has no number (Pascal 2026-12-18:
+  "They dont need numbers"): the model's four "31"s were painted over in its picture with the red round them,
+  a light pixel among mostly red ones and two pixels round it taking the mean of the red within 9 pixels.
 - *The lighthouse* (`lighthouse.rs`): the Eierland lighthouse, 34.7 m high (Wikipedia, "Eierland Lighthouse"),
   as wide as the model is for that, about 8 m, 0.5 m into the dune. A light copy of
   `docs/sketches/eierland-lighthouse.glb` (`art/map/models/eierland-lighthouse.glb`, 1.4 MB from 30 MB): Pascal's
@@ -644,11 +646,26 @@ frame each frame (`lamp::told`); the pass that adds them runs only then.
 - *A fixed light's haze falls off exponentially, in a thin slab at the lamp's height.* Over a dark night in
   linear colour a hundredth of the light shows: a fall as the distance, then as its square, lit the sea out to the
   map's edge 500 m away, as a fan of coloured searchlights. The slab and `sector_metres` keep it round the tower.
-- By eye: the lamp's height in each model (`lamp_at`), the sectors' bearings (they turn with the tower, and every
-  landmark faces the same way), every number of `frame.look`'s lamp lines.
+- By eye: the lamp's height in each model (`lamp_at`), the sectors' bearings (they turn with the tower, which faces
+  out to sea), every number of `frame.look`'s lamp lines.
 
-Known gaps: every post has the number 31 of the model, and every landmark faces the same way; no shadow of their
-own, no outline; the lights do not light the ground or the waves; seen from a map's width a post is under a pixel,
+- *Their shadows by the sun* (2026-12-18, Pascal: "things should have shadow default"): a landmark casts its
+  shadow in the trees' pass (`passes.wgsl`, `fs_shadow`; `landmarks::casters_on`, `Casts`), given as a tree is: a
+  post and a lighthouse as an upright cylinder of its height with a rounded top, as wide as its model reaches
+  round the middle half of its height (the middle of its points' reaches, so the gallery, the lantern and the
+  footing do not widen it; a square post's points are its corners, so it casts as wide as seen corner on), a bale
+  as an ellipsoid of its size. The pass already keeps a tower out of its own shadow. They are found with the
+  landmarks when a chunk comes or goes, and all of them are asked for when the sun casts: there are few, and
+  each one's box is clipped to the screen. A groyne's poles cast none (a stretch is not one shape), nor its
+  stones, which are the bed's.
+
+- *Which way they face* (2026-12-18): a post is set square to the shore, its faces up and down the beach and out
+  to sea; the offshore lighthouse faces out to sea from the beach it stands off, so its white sector shines out
+  along the way in and it is dark towards the land (it faced east on every map, which on the sea-bay scenario was
+  the beach). A bale lies as the generator turns it; the Eierland lighthouse faces east, its beams turning.
+
+Known gaps: the Eierland lighthouse's door does not face the land; a
+groyne's poles cast no shadow; no outline; the lights do not light the ground or the waves; seen from a map's width a post is under a pixel,
 as a real one is.
 
 ### Birds: the herring gull (2026-12-17)

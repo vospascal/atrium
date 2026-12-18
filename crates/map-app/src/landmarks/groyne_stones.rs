@@ -10,7 +10,7 @@
 //! boulders' tops stand out of the sheet of the sea at every tide; what is under the sheet is hidden, and the dam's
 //! sides lower down are painted on the bed (`water.wgsl`, `groyne_stones`).
 
-use super::{Form, Stands};
+use super::{Casts, Form, Stands};
 
 /// The model is in metres, its crest at 0: the boulders reach 1.24 m over it and 0.78 m under it, down the top of
 /// the sides. Each stands on the bed under it, as a groyne of poles does (`groyne_poles.rs`). Not shaded: the heap
@@ -22,6 +22,8 @@ pub const FORM: Form = Form {
     sunk: 0.78,
     stands: Stands::AlongTheGround,
     shaded: false,
+    // its stones are the bed's, which the ground's light shades
+    casts: Casts::Nothing,
 };
 
 #[cfg(test)]
