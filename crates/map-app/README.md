@@ -613,7 +613,10 @@ frame each frame (`lamp::told`); the pass that adds them runs only then.
 - *The light is added over the frame, along each pixel's ray, not cast.* The lantern is a glow round the ray's
   nearest point to the lamp, in front of what the pixel shows; a beam is a cone, bright where the ray passes close
   to its line, and flashes the lantern when it points at the eye. Nothing is lit by it on the ground: at the
-  lantern's height a beam passes over the map.
+  lantern's height a beam passes over the map. The sky is light too: walking, the frame's sky has a branch of
+  its own, which returned before the lamps were added, so from the beach a lantern had no glow and no beam
+  (Pascal: "from close by the lighthouse not working"). The glow shows on the lantern's glass, which the model
+  has in front of the lamp (`LANTERN_GLASS`).
 - *A fixed light's haze falls off exponentially, in a thin slab at the lamp's height.* Over a dark night in
   linear colour a hundredth of the light shows: a fall as the distance, then as its square, lit the sea out to the
   map's edge 500 m away, as a fan of coloured searchlights. The slab and `sector_metres` keep it round the tower.

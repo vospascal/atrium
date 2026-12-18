@@ -313,9 +313,11 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         return base;
     }
     let z = depth_at(at);
-    // the sky, where nothing was drawn: its own colour for the hour, not darkened with the land
+    // the sky, where nothing was drawn: its own colour for the hour, not darkened with the land, with the lamps'
+    // glow and beams on it (seen walking, a lantern and its beams stand against the sky)
     if (z >= FAR_FROM && params.sky.w > 0.5) {
-        return vec4<f32>(min(base.rgb / max(params.sky.rgb, vec3<f32>(1.0e-3)), vec3<f32>(1.0)), base.a);
+        let sky = min(base.rgb / max(params.sky.rgb, vec3<f32>(1.0e-3)), vec3<f32>(1.0));
+        return vec4<f32>(min(sky + lamp_light(at, z), vec3<f32>(1.0)), base.a);
     }
     var term = 1.0;
     if (z < FAR_FROM && params.ao.w > 0.5) {
@@ -352,6 +354,9 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 const LAMP_WHITE: vec3<f32> = vec3<f32>(1.0, 0.95, 0.82);
 // How wide a lamp is, in metres: a beam starts this wide (by eye, a lantern's lens).
 const LAMP_SIZE: f32 = 1.0;
+// How far round its lamp a lantern's glass is, in metres: the glow is seen on the glass, which stands in front of
+// the lamp (by eye, the lanterns of the two models).
+const LANTERN_GLASS: f32 = 1.5;
 
 // The colour of a light of sectors seen at `bearing` radians from its tower's way, black outside its sectors.
 fn sector_colour(bearing: f32) -> vec3<f32> {
@@ -385,7 +390,7 @@ fn lamp_light(at: vec2<i32>, z: f32) -> vec3<f32> {
         let lamp = place.xyz;
         // the lantern's glow: the way's nearest point to the lamp, where it is before what the pixel shows
         let along = dot(lamp - eye, way);
-        if (along > 0.0 && along < reach) {
+        if (along > 0.0 && along < reach + LANTERN_GLASS) {
             let off = length(eye + way * along - lamp);
             let glow_metres = frame_lamp_glow_metres();
             var glow = frame_lamp_glow() * glow_metres * glow_metres / (glow_metres * glow_metres + off * off);
