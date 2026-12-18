@@ -163,6 +163,11 @@ struct GpuCover {
     bytes: u64,
 }
 
+/// How many textures a chunk's water has of what its sea's current is made of (`WaterField::current_bytes`), and
+/// the binding of the water's group the first is at.
+const CURRENT_TEXTURES: usize = crate::water_field::CURRENT_TEXTURES;
+const FIRST_CURRENT_BINDING: u32 = 5;
+
 /// A chunk's water on the GPU (`water.wgsl`): its field, and the picture of where it is painted,
 /// the chunk's own and, once there is one, the sharper one of its detail.
 struct GpuWater {
@@ -171,11 +176,11 @@ struct GpuWater {
     /// How much of the tide's fall reaches each texel of the field, and how far it falls at most.
     tide: wgpu::TextureView,
     _tide_texture: wgpu::Texture,
-    /// What the sea's current is made of beyond the field's flow: the parts at the other tides, and the
-    /// angled parts; the renderer's texel of nothing where the chunk has none.
-    current_tides: wgpu::TextureView,
-    current_angles: wgpu::TextureView,
-    current_textures: Option<[wgpu::Texture; 2]>,
+    /// What the sea's current is made of beyond the field's flow (`WaterField::current_bytes`): the parts at
+    /// the other tides, and the angled parts at each tide; the renderer's texel of nothing where the chunk has
+    /// none.
+    currents: [wgpu::TextureView; CURRENT_TEXTURES],
+    current_textures: Option<Vec<wgpu::Texture>>,
     base: GpuCover,
     detail: Option<GpuCover>,
 }
@@ -301,7 +306,10 @@ pub struct Renderer {
     view_buffer: wgpu::Buffer,
     /// What the wind makes of the water (`water_shader::world`), and the wind it was made for.
     water_world_buffer: wgpu::Buffer,
-    water_world_wind: Option<Wind>,
+    /// The wind and the days since a storm the water's uniform was last written for.
+    water_world_wind: Option<(Wind, Option<u32>)>,
+    /// The tides of the sea's current last written to the water's uniform.
+    water_tides: Option<atrium_tiles::CurrentTides>,
     /// The look the buffer holds after the wind's numbers (`look.rs`).
     water_look: Option<Arc<Look>>,
     /// Where the sea's waves get to (`shelter.rs`): one small texture for the whole map, and the
@@ -856,9 +864,12 @@ impl Renderer {
                     },
                     count: None,
                 },
-                // what the sea's current is made of beyond its flow (`WaterField::current_bytes`)
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
+            ]
+            .into_iter()
+            // what the sea's current is made of beyond its flow (`WaterField::current_bytes`), from binding 5
+            .chain(
+                (0..CURRENT_TEXTURES as u32).map(|texture| wgpu::BindGroupLayoutEntry {
+                    binding: FIRST_CURRENT_BINDING + texture,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -866,18 +877,9 @@ impl Renderer {
                         multisampled: false,
                     },
                     count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 6,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-            ],
+                }),
+            )
+            .collect::<Vec<_>>(),
         });
         let layout = |label: &str, groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1288,6 +1290,7 @@ impl Renderer {
             view_buffer,
             water_world_buffer,
             water_world_wind: None,
+            water_tides: None,
             passes: None,
             timer: None,
             water_look: None,
@@ -1676,25 +1679,28 @@ impl Renderer {
             8,
             field.tide_bytes(),
         );
-        let (current_tides, current_angles, current_textures) = match field.current_bytes() {
-            Some((tides, angles)) => {
-                let (tides_texture, tides) = self.field_texture(
-                    "water current at the tides",
-                    wgpu::TextureFormat::Rgba16Float,
-                    8,
-                    tides,
-                );
-                let (angles_texture, angles) = self.field_texture(
-                    "water current of angled waves",
-                    wgpu::TextureFormat::Rgba16Float,
-                    8,
-                    angles,
-                );
-                (tides, angles, Some([tides_texture, angles_texture]))
+        let (currents, current_textures) = match field.current_bytes() {
+            Some(bytes) => {
+                let made = bytes.map(|bytes| {
+                    self.field_texture(
+                        "water current's parts",
+                        wgpu::TextureFormat::Rgba16Float,
+                        8,
+                        bytes,
+                    )
+                });
+                let views = made.each_ref().map(|(_, view)| view.clone());
+                (
+                    views,
+                    Some(made.into_iter().map(|(texture, _)| texture).collect()),
+                )
             }
-            None => (self.no_current.clone(), self.no_current.clone(), None),
+            None => (
+                [(); CURRENT_TEXTURES].map(|_| self.no_current.clone()),
+                None,
+            ),
         };
-        let base = self.cover([&view, &tide, &current_tides, &current_angles], cover);
+        let base = self.cover(&view, &tide, &currents, cover);
         self.waters.insert(
             key,
             GpuWater {
@@ -1702,8 +1708,7 @@ impl Renderer {
                 _field_texture: texture,
                 tide,
                 _tide_texture: tide_texture,
-                current_tides,
-                current_angles,
+                currents,
                 current_textures,
                 base,
                 detail: None,
@@ -1717,15 +1722,7 @@ impl Renderer {
         let Some(water) = self.waters.get(&key) else {
             return;
         };
-        let detail = self.cover(
-            [
-                &water.field,
-                &water.tide,
-                &water.current_tides,
-                &water.current_angles,
-            ],
-            cover,
-        );
+        let detail = self.cover(&water.field, &water.tide, &water.currents, cover);
         if let Some(water) = self.waters.get_mut(&key) {
             water.detail = Some(detail);
         }
@@ -1777,8 +1774,13 @@ impl Renderer {
 
     /// The picture of where water is painted, held together with a chunk's field, its tide and its sea's
     /// current's parts at the tides and of angled waves.
-    fn cover(&self, field: [&wgpu::TextureView; 4], levels: &[Image]) -> GpuCover {
-        let [field, tide, current_tides, current_angles] = field;
+    fn cover(
+        &self,
+        field: &wgpu::TextureView,
+        tide: &wgpu::TextureView,
+        currents: &[wgpu::TextureView; CURRENT_TEXTURES],
+        levels: &[Image],
+    ) -> GpuCover {
         let texture = self.upload_levels(levels, "water picture");
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = self
@@ -1808,15 +1810,18 @@ impl Renderer {
                         binding: 4,
                         resource: wgpu::BindingResource::TextureView(tide),
                     },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: wgpu::BindingResource::TextureView(current_tides),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: wgpu::BindingResource::TextureView(current_angles),
-                    },
-                ],
+                ]
+                .into_iter()
+                .chain(
+                    currents
+                        .iter()
+                        .zip(0..)
+                        .map(|(view, texture)| wgpu::BindGroupEntry {
+                            binding: FIRST_CURRENT_BINDING + texture,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        }),
+                )
+                .collect::<Vec<_>>(),
             });
         GpuCover {
             bind_group,
@@ -1830,7 +1835,7 @@ impl Renderer {
     pub fn water_bytes(&self) -> (u64, u64) {
         // the field's four half floats and the tide's two, a texel
         let field = (WaterField::ACROSS * WaterField::ACROSS * (8 + 8)) as u64;
-        let current = (WaterField::ACROSS * WaterField::ACROSS * (8 + 8)) as u64;
+        let current = (WaterField::ACROSS * WaterField::ACROSS * 8 * CURRENT_TEXTURES) as u64;
         (
             self.waters
                 .values()
@@ -1996,18 +2001,32 @@ impl Renderer {
                 .write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(&view));
         }
         // a new wind is a few hundred bytes written over the old: nothing else changes with it
-        let (wind, look, shelter) = match draws.iter().find_map(|draw| match draw {
+        let (wind, look, shelter, tides) = match draws.iter().find_map(|draw| match draw {
             Draw::Water {
                 wind,
                 look,
                 shelter,
+                tides,
+                days_since_storm,
                 ..
-            } => Some((*wind, look, shelter)),
+            } => Some(((*wind, *days_since_storm), look, shelter, *tides)),
             _ => None,
         }) {
-            Some((wind, look, shelter)) => (Some(wind), Some(look), Some(shelter)),
-            None => (None, None, None),
+            Some((wind, look, shelter, tides)) => {
+                (Some(wind), Some(look), Some(shelter), Some(tides))
+            }
+            None => (None, None, None, None),
         };
+        // the map's tides of the sea's current, after the shelter's place: they change with the days since a
+        // storm
+        if let Some(tides) = tides.filter(|tides| self.water_tides != Some(*tides)) {
+            self.gpu.queue.write_buffer(
+                &self.water_world_buffer,
+                ((water_shader::WIND_VECS + 1) * 16) as u64,
+                bytemuck::cast_slice(&water_shader::tides(&tides)),
+            );
+            self.water_tides = Some(tides);
+        }
         // a new shelter (the wind turned, or a chunk changed) is 64 kB written over the old
         if let Some(shelter) = shelter.filter(|shelter| {
             !self
@@ -2055,7 +2074,7 @@ impl Renderer {
             self.gpu.queue.write_buffer(
                 &self.water_world_buffer,
                 0,
-                bytemuck::cast_slice(&water_shader::world(wind)),
+                bytemuck::cast_slice(&water_shader::world(wind.0, wind.1)),
             );
             self.water_world_wind = Some(wind);
         }

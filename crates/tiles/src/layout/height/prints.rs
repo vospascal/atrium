@@ -91,6 +91,9 @@ impl Prints {
             beach,
             in_the_water,
             seed,
+            // the current's, not the ground's: no height of the surface reads them
+            current_tides: _,
+            days_since_storm: _,
             prints: _,
         } = surface;
         let ChainField {

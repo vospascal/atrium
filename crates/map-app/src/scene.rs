@@ -26,6 +26,7 @@ use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::{self, Drawn, OnScreen};
 use crate::trees::{Standing, TreeInstance};
 use crate::wind::Wind;
+use atrium_tiles::CurrentTides;
 use atrium_tiles::{LandmarkKind, Piece};
 use std::sync::Arc;
 
@@ -162,9 +163,13 @@ pub enum Draw {
         look: Arc<Look>,
         /// Where the sea's waves get to under that wind (`shelter.rs`).
         shelter: Arc<Shelter>,
+        /// The tides the map's sea current was solved at (`sea_current.rs`).
+        tides: CurrentTides,
+        /// The days since a storm the map says, whose swell the sea has (`waves::storm_swell`).
+        days_since_storm: Option<u32>,
     },
     /// The passes over the finished frame that are on (`passes.rs`); not in the list when none is.
-    Passes(PassPlan),
+    Passes(Box<PassPlan>),
     /// What follows (pictures and flat triangles in window pixels) is drawn over the finished
     /// frame: the passes over the frame do not blur or shade it, and it has the window's every pixel
     /// (`WorldScale`). The palette and the controls.
@@ -360,6 +365,8 @@ pub struct LivingWater {
     pub debug: DebugView,
     pub look: Arc<Look>,
     pub shelter: Arc<Shelter>,
+    pub tides: CurrentTides,
+    pub days_since_storm: Option<u32>,
 }
 
 pub fn draw_list(frame: &Frame) -> Vec<Draw> {
@@ -367,7 +374,7 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
     if let Some(camera) = frame.camera {
         draws.push(Draw::View(*camera, frame.steps));
         if let Some(plan) = frame.passes.clone() {
-            draws.push(Draw::Passes(plan));
+            draws.push(Draw::Passes(Box::new(plan)));
         }
         if let Some(light) = frame.light {
             draws.push(Draw::Light(light));
@@ -380,6 +387,8 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                 debug: water.debug,
                 look: water.look,
                 shelter: water.shelter,
+                tides: water.tides,
+                days_since_storm: water.days_since_storm,
             });
         }
         // behind everything: the ground and what stands on it cover it
@@ -1295,7 +1304,7 @@ mod tests {
             (1440, 900),
             None,
             None,
-            [[0.0; 4]; 8],
+            [[0.0; 4]; crate::landmarks::LAMP_WORDS * crate::landmarks::MOST_LAMPS],
         );
         let draws = draw_list(&with);
         assert!(
@@ -1319,6 +1328,8 @@ mod tests {
             debug: DebugView::Depth,
             look: look.clone(),
             shelter: shelter.clone(),
+            tides: CurrentTides::default(),
+            days_since_storm: None,
         });
         let draws = draw_list(&with);
         assert_eq!(draws[0], Draw::View(camera, Steps::ALL_IN_FULL));
@@ -1331,6 +1342,8 @@ mod tests {
                 debug: DebugView::Depth,
                 look,
                 shelter,
+                tides: CurrentTides::default(),
+                days_since_storm: None,
             }
         );
         let without = draw_list(&frame(Some(&camera), &[], &[]));

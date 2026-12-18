@@ -363,22 +363,34 @@ Next, his asks, in this order unless he says otherwise:
    `zwin-at-low-tide-tiles`, `slufter-at-high-tide-tiles`; approved by Pascal, committed 2026-12-18). Then, working off the open items: the slufter's
    sand has ragged edges; the landmarks cast the sun's shadow (posts, lighthouses, bales; map-app README,
    "Landmarks"); the posts stand square to the shore, with no number on them (Pascal: "They dont need numbers"),
-   and the offshore lighthouse faces out to sea (approved, committed 2026-12-18). Since then (2026-12-18, not
-   committed, awaiting Pascal's look): the zwin's channel winds over the beach and flares out to the low-water
+   and the offshore lighthouse faces out to sea (approved, committed 2026-12-18). Since then (approved by Pascal,
+   committed 2026-12-18): the zwin's channel winds over the beach and flares out to the low-water
    line; the current goes with the wind and the tide (tiles README, "Solved in parts"; map-app README, "The sea's
    current goes with the wind and the tide"); how many muis are open follows a setting saved with the map, the
    days since a storm (`storm 5`; the `S` key, the `storm` tool, `--storm`), the bar further out and lower with
    few wide muis just after a storm, the usual beach from five to fourteen days, welded with most muis filled
-   after six weeks (tiles README, "The days since a storm"; the share code does not carry it yet).
+   after six weeks (tiles README, "The days since a storm"; the share code carries it since format 4, 2026-12-18). Then (2026-12-18): the current along the shore of waves at an angle is solved at four tides down to low water, not
+   the middle one's at all, as the jet along the bar moves out as the tide falls, and the beach has that
+   current once the bar has dried, where it had none. Then (2026-12-18; Pascal chose all four coast items):
+   the tides the current is solved at follow the bar's crest the days since a storm leave; a sea too small to
+   break over the bar runs little rip until the tide has fallen (the share of a Rayleigh sea that breaks over the
+   crest); a storm leaves a swell that settles over the days after; the share code carries the days (format 4);
+   the lighthouses' light falls on what faces it by their real brightness, which on the start map is nowhere:
+   their beams reach the ground about a kilometre out, past its edge (map-app README, "The lighthouses shine by
+   night"). Seen then, not from this: in a strong wind the
+   breaking crests over the river mouth's banks on the start map are jagged (`--view 120,-330,260 --tilt 55
+   --turn 90 --wind 11,225`).
    Pascal 2026-12-14: the beach posts stand: one every 250 m, all as the main post (hoofdstrandpaal), drawn from a
    light copy of `docs/sketches/strandpaal.glb` made in Blender (`scripts/optimize-model.py`, 460 KB from 14 MB;
    map-app README, "Landmarks"). The Eierland lighthouse stands too (committed 2026-12-15), on the highest dune behind
    the beach, grass grown round its foot and the ground under it greened, a concrete footing round it, the scan painted and baked onto Pascal's light version of it (1.4 MB, 24 000 triangles). The offshore lighthouse
    stands too (committed 2026-12-15), out at sea on a mound of stones the generator raises the sea's bed to (`Mound`), so
    the waves break round it; the scan's photograph baked onto Pascal's light version of it, with stones added in Blender
-   (4.6 MB, 48 600 triangles and 8000 of stones, a picture of 2048; black specks on its gallery and railings
-   where the bake missed are still to fix). The two sea-bay bench pictures have it in them, approved by Pascal 2026-12-15. Since 2026-12-18 the
-   posts have no number, face square to the shore and cast shadows, as the lighthouses and bales do. The
+   (4.6 MB, 48 600 triangles and 8000 of stones, a picture of 2048; the black specks on its gallery and railings
+   painted over 2026-12-18, `scripts/repaint-model-top.py`). The two sea-bay bench pictures have it in them, approved by Pascal 2026-12-15. Since 2026-12-18 the
+   posts have no number, face square to the shore and cast shadows, as the lighthouses and bales do. Then (2026-12-18, approved by
+   Pascal 2026-12-19) a groyne's poles cast their shadows, each pole its own, and the Eierland lighthouse has
+   its door to the land. The
    lighthouses' lights by night (2026-12-18, map-app README, "Landmarks"): Eierland's two turning beams, the
    offshore one's fixed white, red and green sectors. A far and a near model of each (Pascal: "one far away one close by model ... if
    that helps in general"): not needed yet (the posts are 1800 vertices each, the lighthouse 45 000, built each

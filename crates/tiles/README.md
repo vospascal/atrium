@@ -961,9 +961,14 @@ The text is Crockford base32 in lower case in groups of five with `-`; reading i
 | per change, sorted by position (row-major, `(row + reach north) * width + (column + reach west)` with `width = reach west + columns + reach east`): the gap to the previous position | a varint |
 | per change: the tile | 5 bits kind (0 no tile; 1..21 by the frozen `KINDS` table in `tile_code.rs`) and 2 bits mark (none, raised, lowered; 3 is refused) |
 | the paths (`way_code.rs`): whether the generated path is erased, how many ways, and per way its kind (by the frozen `WAY_KINDS`, footpath 0, track 1), its points beyond two, and its points in whole decimetres: the first as it is, the second as the step from it, every later one as how much its step differs from the one before | 1 bit, then varints; a point's two numbers folded (0, -1, 1, -2 as 0, 1, 2, 3) and in groups of 1 bit |
+| the days since a storm: 0 when the map does not say, else one more than the days | a varint |
 | zeros up to a multiple of 5 bits, then a CRC-16/CCITT (poly 0x1021, init 0xFFFF) over every bit before it, the zeros included | 16, then the group of five bits is done |
 
-This is format 3 (2026-12-13): it holds the paths, which a map shared as format 2 lost (Pascal: "fix it"). Every
+This is format 4 (2026-12-18): it holds the days since a storm after the paths (`storm 5` in the text; Pascal chose
+"storm in share code", knowing that it refuses every code made before). Every code grew by 4 bits, a character at
+most: 5 days is 8 bits.
+
+Format 3 (2026-12-13) holds the paths, which a map shared as format 2 lost (Pascal: "fix it"). Every
 code grew by 5 bits, a character at most. A drawn way is smoothed and has a point every metre, so a step is about the
 step before and the difference is most often nothing: written in groups of one bit, 0 costs 2 bits. Measured on 596 m
 of drawn ways on a 30x26 start: a character a metre (groups of two bits gave 1.25, the code's usual three 1.64), so a
@@ -982,9 +987,6 @@ by hand in the text of the 30x26 seed 11 start gave a code of 27 characters with
 Why a CRC and not a hash: a CRC-16 detects every burst of 16 bits or fewer, and one changed character is a burst of five, so every
 single-character mistake is refused, which a test proves for three codes rather than hoping for it with a hash. The mistyped letters
 `o`, `i`, `l` are read as digits so they never cost the person a refusal.
-
-**Known gap (2026-12-18):** a code does not carry the days since a storm (`storm 5` in the text), so a map shared and read
-back has none. A place for it is a new format version, which refuses every code made before; not made until asked.
 
 **Decisions that look wrong and are right** (they are also in that section below): the kind numbers have their own table, not the order of
 `TileKind::ALL`, because a new kind put in the middle of `ALL` would silently change what every code means; the checksum covers the
@@ -2015,27 +2017,44 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     1 to 2 m/s, set-up 0.24 m.
   - *Solved in parts, for the consumer's tide and sea* (`SeaCurrent`, `Water::sea_current`; Pascal 2026-12-18: the
     current "with the wind and the tide", "Tide, height, angle"). A layout knows no wind and no time, so the
-    current is solved for waves of `CURRENT_WAVE_HEIGHT` (1 m) square to the shore at each tide of `CURRENT_FALLS`
-    (high water, 0.2 and 0.3 m below it, on a core each), and at the middle one the current along the shore of
-    waves at an angle, in two parts linear in the waves' way: a wave at an angle pushes the water along the shore
+    current is solved for waves of `CURRENT_WAVE_HEIGHT` (1 m) square to the shore at three tides (`CurrentTides`:
+    high water, and a half and three quarters of the way down to where the bar's crest dries; 0, 0.21 and 0.31 m
+    on the usual beach, on a core each), and at four (high water, the last of those, a third of the way on from
+    the crest's drying to low water, and low water) the current along the shore of waves at an angle, in two
+    parts linear in the waves' way: a wave at an angle pushes the water along the shore
     by its push times the sine of its angle, which as it shallows goes as its speed (Snell), so the push is the sine
     in deep water, a sum of the waves' way east and north, times the push of the square wave times sqrt(g d) over
     their speed in deep water. With the friction held at the square wave's (as Longuet-Higgins 1970 takes it) each
     part is linear in its push and is solved once; the consumer adds them for its waves (the map app:
     `sea_current.rs`, which also lets the friction go with the current that comes out, and scales the whole by the
     waves' height). On the straight test beach waves of 6 s from 45 degrees drive the water along the bar at 1.2 to
-    1.6 m/s with the square wave's friction, 0.03 to 0.05 out past the breakers. Below 0.3 m the current fades to
-    nothing by `CURRENT_GONE_FALL`, 0.4 m, where the bar's crest dries (on every beach: it is laid by shares of the
-    way to low water): solved with the crest dry it ran in through the mui and not out, as the solve carries no
+    1.6 m/s with the square wave's friction at the middle tide, 0.03 to 0.05 out past the breakers. Each tide's
+    angled parts are solved with its own waves and friction, because the jet along the bar moves out as the tide
+    falls and the waves break further out: 55 m out (the bar's landward side) 1.8 m/s at high water and 1.0 at
+    0.3 m, 65 m out (its seaward side) 0.4 and 1.7, so the middle tide's at every tide, as it was first, was a third
+    off at high water. And it runs at every tide down to low water, where first the beach had no current once the
+    bar dried: it needs no water over the bar, as it runs where the waves break, at 0.7 m on the bar's seaward
+    side (1.2 m/s 65 m out) and at low water out on the beach's slope (0.15 to 0.35 from 90 to 160 m out), none on
+    the dry bar (2026-12-18, measured). Below the bar's crest the square current, which is left out there, holds
+    nothing of it back. The domain reaches 2.6 of the way to the low-water line, past where waves of a metre
+    start to break at low water (about 2.2 of it). Below the last of its tides the square current fades to
+    nothing by where the bar's crest dries, `CurrentTides::gone`: solved with the crest dry it ran in through the mui and not out, as the solve carries no
     water over dry sand, and the swash that feeds a rip over an awash bar is not in it. The rip out through a mui
     runs 1.2 m/s at high water and 1.0 at the two lower tides on the test beach: a metre's sea breaks over the bar
-    all that time. A piece's water holds the parts only where it has any (most pieces have none). 31 ms the
-    three tides and the two angles of the test beach of the map app's bench, the first time a piece's water asks;
+    all that time. The tides follow the crest the days since a storm leave (`BarState::crest_fall`: 0.42 m below
+    high water on the usual beach, 0.65 just after a storm, the bar further out and lower, 0.55 welded): fixed at
+    the usual beach's, a bar after a storm lost its rips while it was still covered. A map's pieces say them
+    (`Pieces::current_tides`), for the consumer to put the current together between. A piece's water holds the
+    parts only where it has any (most pieces have none). 31 ms the
+    three tides and the two angles of the test beach of the map app's bench, the first time a piece's water asks
+    (27 ms on the start map with the angles of four tides, as with the middle one's: the five tides and eight
+    angles run side by side);
     kept after an edit that leaves the beach's bed as it was.
-    Known gaps: the angled parts are of the middle tide at every tide; the waves' height only scales the current,
-    so a small sea that would not break over the bar at high water still runs a rip; the foam carried upstream
-    (`Water::upstream`) is followed back along the square current; at low tide, the bar dry, the beach has no
-    current, where the waves that break at the low-water line would drive one along it.
+    Known gaps: a sea of another height breaks elsewhere than the solved one, which the consumer takes in only as
+    how much of it breaks over the crest (the map app's `sea_current.rs`), so a small sea's current along the shore
+    stays where a metre's runs; the foam carried upstream (`Water::upstream`) is followed back along the square
+    current; below the bar's crest only the current along the shore is solved, so waves square to the shore drive
+    none there (the set-up's rips run backwards over a dry crest, see `CurrentTides::gone`).
   - *Each sample says how shallow the bed was upstream* (`Water::upstream`, `UPSTREAM_AGES`): the current followed back
     from 15 to 35 and from 35 to 60 s ago, the shallowest bed at high water in each. The map app finds from it how much
     of the waves broke there at its tide and sea, and so how much foam the current carries past the bar.
@@ -2199,9 +2218,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
       sea's shores of sand: the state is part of the shores' prints (`prints.rs`, `BEACH_SHORE`), not of the
       whole surface's. `layout/tests/kept.rs` runs every stage, a tile painted at one and the setting taken away
       against layouts made whole.
-    - *Known gaps.* The share code (`TileMap::shared`) does not carry the days: a map shared and read back has
-      none, as its format has no place for them (a place means a new format version, which refuses every code
-      made before); the map's text does. The state is one for the whole map, all its beaches. The bar's shift is
+    - *Known gaps.* The state is one for the whole map, all its beaches. The bar's shift is
       the same everywhere along a beach and the muis of the days do not migrate along the shore (Quartel found open
       rips moving 4.6 m a day, filled ones 2.4). The current is solved for its reference sea whatever the
       days: the muis' channels follow the days, and so the current through them, but not the waves' heights that

@@ -88,7 +88,7 @@ const DRY_SAMPLE: Sample = Sample {
 /// The parts of no current at all.
 const NO_CURRENT: SeaCurrent = SeaCurrent {
     square: [[0.0; 2]; 3],
-    angled: [[0.0; 2]; 2],
+    angled: [[[0.0; 2]; 2]; atrium_tiles::ANGLED_TIDES],
 };
 
 /// What a sample says of the bed upstream where its water did not come over a beach: a depth no wave
@@ -129,16 +129,19 @@ pub struct WaterField {
     tides: Vec<[u16; 4]>,
     /// What the sea's current is made of beyond the square current at the middle tide, which is the flow of
     /// `texels` (`sea_current.rs`): its square current at the first and at the last tide of
-    /// `atrium_tiles::CURRENT_FALLS` less that one, east and north each, and its angled parts, east and north
-    /// of the first and then of the second: two textures of four half floats. `None` where no texel has
-    /// any, most chunks, which are drawn with a texel of nothing.
+    /// `CurrentTides::square` less that one, east and north each, and then for each tide of
+    /// `CurrentTides::angled` its angled parts, east and north of the first and then of the second:
+    /// `CURRENT_TEXTURES` textures of four half floats. `None` where no texel has any, most chunks, which are drawn with a texel of nothing.
     currents: Option<CurrentTexels>,
     wet: Option<MetreRect>,
 }
 
-/// The texels of the two textures of what the sea's current is made of beyond the flow: at the other tides,
-/// and of angled waves (`WaterField::current_bytes`).
-type CurrentTexels = (Vec<[u16; 4]>, Vec<[u16; 4]>);
+/// How many textures of what the sea's current is made of beyond the flow a chunk's water has: one of the
+/// other tides, and one of angled waves for each tide they are solved at.
+pub const CURRENT_TEXTURES: usize = 1 + atrium_tiles::ANGLED_TIDES;
+
+/// The texels of the textures of what the sea's current is made of beyond the flow (`WaterField::currents`).
+type CurrentTexels = [Vec<[u16; 4]>; CURRENT_TEXTURES];
 
 /// What a water is at one metre of the ground: which kind, how deep and how fast it runs.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -331,25 +334,27 @@ impl WaterField {
         carried_past_the_rim(&mut filled_padded, side, CARRIED_METRES);
         let mut texels = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
         let mut tides = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
-        let mut current_tides = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
-        let mut current_angles = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
+        let mut currents: CurrentTexels =
+            [(); CURRENT_TEXTURES].map(|_| Vec::with_capacity(Self::ACROSS * Self::ACROSS));
         let first = reach - MARGIN_METRES;
         for row in 0..Self::ACROSS {
             for column in 0..Self::ACROSS {
                 let sample = filled_padded[(row + first) * side + column + first];
                 let SeaCurrent { square, angled } = sample.current;
-                current_tides.push([
+                currents[0].push([
                     half_bits(square[0][0] - square[1][0]),
                     half_bits(square[0][1] - square[1][1]),
                     half_bits(square[2][0] - square[1][0]),
                     half_bits(square[2][1] - square[1][1]),
                 ]);
-                current_angles.push([
-                    half_bits(angled[0][0]),
-                    half_bits(angled[0][1]),
-                    half_bits(angled[1][0]),
-                    half_bits(angled[1][1]),
-                ]);
+                for (tide, ways) in angled.iter().enumerate() {
+                    currents[1 + tide].push([
+                        half_bits(ways[0][0]),
+                        half_bits(ways[0][1]),
+                        half_bits(ways[1][0]),
+                        half_bits(ways[1][1]),
+                    ]);
+                }
                 tides.push([
                     half_bits(sample.tide),
                     half_bits(sample.fall_at_most),
@@ -369,8 +374,10 @@ impl WaterField {
             }
         }
         let any = |texels: &[[u16; 4]]| texels.iter().flatten().any(|bits| bits & 0x7fff != 0);
-        let currents = (any(&current_tides) || any(&current_angles))
-            .then_some((current_tides, current_angles));
+        let currents = currents
+            .iter()
+            .any(|texels| any(texels))
+            .then_some(currents);
         Some(WaterField {
             texels,
             tides,
@@ -390,12 +397,14 @@ impl WaterField {
         bytemuck::cast_slice(&self.tides)
     }
 
-    /// What the sea's current is made of beyond its flow, as bytes for two textures of four channels of the
-    /// same size, or `None` where no texel has any.
-    pub fn current_bytes(&self) -> Option<(&[u8], &[u8])> {
-        self.currents
-            .as_ref()
-            .map(|(tides, angles)| (bytemuck::cast_slice(tides), bytemuck::cast_slice(angles)))
+    /// What the sea's current is made of beyond its flow, as bytes for `CURRENT_TEXTURES` textures of four
+    /// channels of the same size (`WaterField::currents`), or `None` where no texel has any.
+    pub fn current_bytes(&self) -> Option<[&[u8]; CURRENT_TEXTURES]> {
+        self.currents.as_ref().map(|currents| {
+            currents
+                .each_ref()
+                .map(|texels| bytemuck::cast_slice(texels))
+        })
     }
 
     /// The ground that has water in it that moves, or `None` if no sample has: the water

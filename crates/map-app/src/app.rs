@@ -543,6 +543,8 @@ impl App {
                     self.screen
                         .page_arrived(revision, laid.extent, laid.on_page, &laid.draw)
                 {
+                    self.screen
+                        .set_map_sea(crate::screen::MapSea::of(&laid.pieces));
                     if let Some(window) = &mut self.window {
                         for piece in change.dropped {
                             window.renderer.remove_chunk(piece);

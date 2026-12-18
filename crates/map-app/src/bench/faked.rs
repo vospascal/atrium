@@ -233,6 +233,7 @@ pub fn staged(area: [f64; 4], shapes: &[Shape], trees: &[StandingTree]) -> Stage
         }),
         pieces,
         chunks,
+        map_sea: crate::screen::MapSea::default(),
     }
 }
 

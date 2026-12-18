@@ -316,3 +316,11 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-18 `sea-generator-beach-4ms@0.png`: the sea's current is put together for the tide, the wind's waves and their height (Pascal 2026-12-18: looks good)
 - 2026-12-18 `zwin-at-low-tide-tiles@0.png`: the zwin's channel winds over the beach and flares out to low water, and the sea's current goes with the tide and the wind (Pascal 2026-12-18: looks good)
 - 2026-12-18 `slufter-at-high-tide-tiles@0.png`: the zwin's channel winds over the beach and flares out to low water, and the sea's current goes with the tide and the wind (Pascal 2026-12-18: looks good)
+- 2026-12-18 `dunes-from-the-sea-inland-wide-tiles@0.png`: Pascal approved 2026-12-19: landmark shadows, door to the land, repainted offshore lantern, gentle-sea rip, storm-following current tides
+- 2026-12-18 `lighthouse-at-night-tiles@0.png`: Pascal approved 2026-12-19: landmark shadows, door to the land, repainted offshore lantern, gentle-sea rip, storm-following current tides
+- 2026-12-18 `lighthouse-at-night-tiles@1.5.png`: Pascal approved 2026-12-19: landmark shadows, door to the land, repainted offshore lantern, gentle-sea rip, storm-following current tides
+- 2026-12-18 `lighthouse-at-night-tiles@4.png`: Pascal approved 2026-12-19: landmark shadows, door to the land, repainted offshore lantern, gentle-sea rip, storm-following current tides
+- 2026-12-18 `offshore-lighthouse-at-night-tiles@0.png`: Pascal approved 2026-12-19: landmark shadows, door to the land, repainted offshore lantern, gentle-sea rip, storm-following current tides
+- 2026-12-18 `pole-groyne-at-low-tide-tiles@0.png`: Pascal approved 2026-12-19: landmark shadows, door to the land, repainted offshore lantern, gentle-sea rip, storm-following current tides
+- 2026-12-18 `sea-bay-tiles-4ms@0.png`: Pascal approved 2026-12-19: landmark shadows, door to the land, repainted offshore lantern, gentle-sea rip, storm-following current tides
+- 2026-12-18 `sea-generator-beach-4ms@0.png`: Pascal approved 2026-12-19: landmark shadows, door to the land, repainted offshore lantern, gentle-sea rip, storm-following current tides

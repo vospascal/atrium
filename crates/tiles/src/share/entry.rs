@@ -16,9 +16,8 @@ impl TileMap {
     /// crafted from. A map that has nothing to do with it can be shared too, it only costs more:
     /// every tile that differs is in the code. The code is made of the digits and letters of
     /// Crockford's base32 in lower case, in groups of five joined by `-`, with a checksum, and
-    /// `TileMap::from_shared` reads it back to an equal map, except that the days since a storm are not in it
-    /// (`TileMap::days_since_storm`; the share code's README says why). It stands for the start rules of
-    /// this version of the crate: after they change it is refused.
+    /// `TileMap::from_shared` reads it back to an equal map, the days since a storm included. It stands for the
+    /// start rules of this version of the crate: after they change it is refused.
     pub fn shared(&self, start: &Start, seed: u64) -> String {
         let changes = diff::changes(&TileMap::started(start, seed), self);
         format::encode(&format::Code {
@@ -33,6 +32,7 @@ impl TileMap {
                 generated_erased: !self.has_generated_path(),
                 ways: self.ways().to_vec(),
             },
+            days_since_storm: self.days_since_storm(),
         })
     }
 
@@ -53,6 +53,8 @@ impl TileMap {
         } else {
             tiles
         };
-        tiles.with_ways_as_they_are(code.paths.ways)
+        Ok(tiles
+            .with_ways_as_they_are(code.paths.ways)?
+            .with_days_since_storm(code.days_since_storm))
     }
 }

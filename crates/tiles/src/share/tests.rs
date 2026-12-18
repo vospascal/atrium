@@ -109,14 +109,15 @@ fn a_start_map_shared_with_its_own_start_and_seed_is_a_short_code_that_reads_bac
         let map = TileMap::started(&start, seed);
         let code = map.shared(&start, seed);
         longest = longest.max(characters(&code));
-        // 13 characters for a seed under 8 and 14 for one under 64 (44 or 48 bits of header, 5 of
-        // paths and the checksum, in characters of five bits): a seed under 8 is 4 bits and under
-        // 64 is 8. It was 12 for both in format 1, which had one number for how far a map reaches
-        // and not three, and 12 and 13 in format 2, which had no paths.
+        // 14 characters for a seed under 8 and 15 for one under 64 (44 or 48 bits of header, 5 of
+        // paths, 4 of the days since a storm and the checksum, in characters of five bits): a seed
+        // under 8 is 4 bits and under 64 is 8. It was 12 for both in format 1, which had one number
+        // for how far a map reaches and not three, 12 and 13 in format 2, which had no paths, and
+        // 13 and 14 in format 3, which had no days since a storm.
         assert!(characters(&code) <= 16, "seed {seed}: {code}");
         assert_eq!(TileMap::from_shared(&code).unwrap(), map, "seed {seed}");
     }
-    assert_eq!(longest, 14);
+    assert_eq!(longest, 15);
 }
 
 #[test]
@@ -250,7 +251,7 @@ fn every_kind_with_every_mark_it_can_carry_reads_back_and_the_kind_numbers_are_t
     for kind in TileKind::ALL {
         assert!(KINDS.contains(&kind), "{kind:?} has no number in a code");
     }
-    assert_eq!(FORMAT_VERSION, 3);
+    assert_eq!(FORMAT_VERSION, 4);
     let mut text = String::new();
     for kind in KINDS {
         let code = crate::kinds::rules(kind).code;
@@ -368,8 +369,9 @@ fn forged(header: [u64; 9], body: impl FnOnce(&mut BitWriter)) -> String {
         writer.write_number(number);
     }
     body(&mut writer);
-    // no paths: the generated path is not erased and no way is drawn
+    // no paths: the generated path is not erased and no way is drawn; no days since a storm
     writer.write(0, 1);
+    writer.write_number(0);
     writer.write_number(0);
     format::seal(writer)
 }
@@ -392,6 +394,7 @@ fn a_code_with_another_start_version_is_refused_with_the_message_about_an_older_
         reach: Reach::default(),
         changes: Vec::new(),
         paths: Paths::default(),
+        days_since_storm: None,
     };
     assert_eq!(TileMap::from_shared(&format::encode(&honest)).unwrap(), map);
     let older = format::encode(&Code {
@@ -481,12 +484,13 @@ fn a_start_the_start_maps_refuse_a_position_off_the_map_a_tile_that_is_no_kind_a
         }),
         "leaves the tile as the start map has it",
     );
-    // More bits than the code says, after its paths.
+    // More bits than the code says, after its paths and its days since a storm.
     let mut writer = BitWriter::default();
     for number in header(0) {
         writer.write_number(number);
     }
     writer.write(0, 1);
+    writer.write_number(0);
     writer.write_number(0);
     writer.write(0b1, 3);
     refused(format::seal(writer), "more in it than it says");
@@ -583,9 +587,10 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     // Format 2 (2026-12-09) counts how far a map reaches to the north and the west as well as to
     // the east, so the known code has a tile two rows north and one column west of the start.
     // Format 3 (2026-12-13) holds the paths after the tiles: the known code has the generated path
-    // erased and a track of four points.
+    // erased and a track of four points. Format 4 (2026-12-18) holds the days since a storm after the
+    // paths: the known code says 5.
     let code = Code {
-        format_version: 3,
+        format_version: 4,
         start_version: 5,
         columns: 30,
         rows: 26,
@@ -628,12 +633,13 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
             )
             .unwrap()],
         },
+        days_since_storm: Some(5),
     };
     assert_eq!(format::encode(&code), KNOWN_CODE);
     assert_eq!(format::decode(KNOWN_CODE).unwrap(), code);
 }
 
-const KNOWN_CODE: &str = "6qht6-wgk81-gqga1-b8n6w-w2124-naqvm-zztpt-wzmsj-x1gn9";
+const KNOWN_CODE: &str = "8qht6-wgk81-gqga1-b8n6w-w2124-naqvm-zztpt-wzmsj-xdts1";
 
 /// A way drawn by hand from `from` to `to`: a wavering line, smoothed as the window smooths one.
 fn drawn_way(kind: WayKind, from: (f64, f64), to: (f64, f64)) -> Way {
@@ -724,6 +730,7 @@ fn a_code_with_a_way_into_open_water_or_of_no_kind_is_refused_in_words() {
                 generated_erased: false,
                 ways,
             },
+            days_since_storm: None,
         })
     };
     let into = Way::new(
@@ -748,6 +755,38 @@ fn a_code_with_a_way_into_open_water_or_of_no_kind_is_refused_in_words() {
         .to_string();
     assert!(
         message.contains("is not the number of a kind of way"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_code_carries_the_days_since_a_storm_and_a_map_that_says_none_has_none() {
+    let start = start(20, 16);
+    let map = TileMap::started(&start, 1);
+    for days in [None, Some(0), Some(1), Some(56), Some(u32::MAX)] {
+        let said = map.with_days_since_storm(days);
+        let back = TileMap::from_shared(&said.shared(&start, 1)).unwrap();
+        assert_eq!(back.days_since_storm(), days);
+        assert_eq!(back, said);
+    }
+    // a day costs no more than a character over a map that says none
+    assert!(
+        characters(&map.with_days_since_storm(Some(5)).shared(&start, 1))
+            <= characters(&map.shared(&start, 1)) + 1
+    );
+    // a number of days beyond any day is refused in words
+    let mut writer = BitWriter::default();
+    for number in header(0) {
+        writer.write_number(number);
+    }
+    writer.write(0, 1);
+    writer.write_number(0);
+    writer.write_number(u64::from(u32::MAX) + 2);
+    let message = TileMap::from_shared(&format::seal(writer))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("too many to be a number of days"),
         "{message}"
     );
 }

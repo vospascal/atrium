@@ -17,6 +17,8 @@ pub struct Staged {
     pub extent: MetreRect,
     pub pieces: BTreeSet<Piece>,
     pub chunks: Vec<(Piece, Drawn)>,
+    /// What its sea is besides the wind's (`Screen::set_map_sea`).
+    pub map_sea: crate::screen::MapSea,
 }
 
 impl Staged {
@@ -28,6 +30,7 @@ impl Staged {
         }
         let drawn: Vec<Piece> = self.chunks.iter().map(|(piece, _)| *piece).collect();
         screen.page_arrived(1, self.extent, self.pieces, &drawn);
+        screen.set_map_sea(self.map_sea);
         for (piece, chunk) in self.chunks {
             if screen.chunk_arrived(piece, &chunk.land) {
                 renderer.set_chunk(piece, &chunk.levels);

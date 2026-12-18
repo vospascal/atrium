@@ -180,6 +180,58 @@ pub fn sea_state(speed: f64, fetch_metres: f64) -> SeaState {
     }
 }
 
+/// The root mean square slope of the sea's waves under a wind of `speed` m/s: Cox and Munk's (1954) clean
+/// surface, a mean square slope of 0.003 + 5.12e-3 U (their wind at 12.5 m, taken here as at 10 m; their scatter
+/// is about 0.004). What of the waves faces a light low over the sea, as a lighthouse's beam is
+/// (`landmarks/lamp.rs`).
+pub fn sea_slope(speed: f64) -> f64 {
+    (0.003 + 5.12e-3 * speed.max(0.0)).sqrt()
+}
+
+/// The height of the swell a storm leaves on the Dutch coast on the day it passes, in metres, and its period in
+/// seconds: by eye, within the one to two metres of the swell the days after a north-westerly storm bring, which
+/// has crossed the North Sea from the storm and is longer than the wind's sea of a calm day.
+pub const STORM_SWELL: SeaState = SeaState {
+    height: 1.5,
+    period: 8.0,
+};
+
+/// How many days the storm's swell takes to fall to half its height: by eye, between how fast it falls in the
+/// North Sea as the storm's low moves away (over about 12 hours, Bell et al. 2017) and how long swell keeps its
+/// energy over the open ocean (days, Ardhuin et al. 2009), as the southern North Sea is shallow and its bed takes
+/// it. So the storm's swell is a metre and a half the day it passes, 0.4 m two days on and gone by a week.
+pub const STORM_SWELL_HALVES_IN_DAYS: f64 = 1.0;
+
+/// The swell a storm `days_since_storm` ago leaves: none on a map that does not say, and none from a week.
+pub fn storm_swell(days_since_storm: Option<u32>) -> SeaState {
+    let none = SeaState {
+        height: 0.0,
+        period: STORM_SWELL.period,
+    };
+    match days_since_storm {
+        Some(days) if days < 7 => SeaState {
+            height: STORM_SWELL.height * 0.5_f64.powf(f64::from(days) / STORM_SWELL_HALVES_IN_DAYS),
+            ..STORM_SWELL
+        },
+        _ => none,
+    }
+}
+
+/// The sea of the wind's waves `wind` and a swell `swell` together, as one: their energies added, so the
+/// heights as the root of the sum of their squares, and the period of each weighed by its energy. The drawing
+/// has one sea, which goes the wind's way.
+pub fn with_swell(wind: SeaState, swell: SeaState) -> SeaState {
+    let (wind_energy, swell_energy) = (wind.height * wind.height, swell.height * swell.height);
+    let energy = wind_energy + swell_energy;
+    if energy <= 0.0 {
+        return wind;
+    }
+    SeaState {
+        height: energy.sqrt(),
+        period: (wind_energy * wind.period + swell_energy * swell.period) / energy,
+    }
+}
+
 /// How far over open water a wind from each point of the compass has blown before it reaches the
 /// Dutch coast, in metres, the fetch the sea of the map is raised over: eight points from north,
 /// clockwise. These are my reading of the North Sea's shape, not computed from a chart (the SPM

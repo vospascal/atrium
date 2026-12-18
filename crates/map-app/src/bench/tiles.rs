@@ -55,10 +55,13 @@ pub fn staged(map_text: &str, seed: u64) -> Result<Staged, String> {
     if let Some(why) = failure {
         return Err(why);
     }
+    let map_sea =
+        crate::screen::MapSea::of(pipeline.pieces().ok_or("the pipeline kept no pieces")?);
     Ok(Staged {
         extent,
         pieces,
         chunks,
+        map_sea,
     })
 }
 

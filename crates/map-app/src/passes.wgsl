@@ -43,9 +43,10 @@ struct Params {
     haze: vec4<f32>,
     // walking, the light's tint the sky is freed of, and 1
     sky: vec4<f32>,
-    // the lighthouses' lamps, two words each (`landmarks/lamp.rs`, `Told`): the lamp's place and how much it
-    // shows; 0, the way its first beam points, the turn from one to the next and how many, or 1 and its tower's way
-    lamps: array<vec4<f32>, 8>,
+    // the lighthouses' lamps, three words each (`landmarks/lamp.rs`, `Told`): the lamp's place and how much it
+    // shows; 0, the way its first beam points, the turn from one to the next and how many, or 1 and its tower's
+    // way; how bright its white is (candela) and the root mean square slope of the sea's waves
+    lamps: array<vec4<f32>, LAMP_VECS>,
     look: array<vec4<f32>, FRAME_LOOK_VECS>,
 }
 
@@ -331,6 +332,9 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let shadowed = textureLoad(shadow_mask, at, 0).x;
         colour = colour * mix(vec3<f32>(1.0), params.shade.rgb, shadowed);
     }
+    if (z < FAR_FROM) {
+        colour = colour * (vec3<f32>(1.0) + lamps_falling(at, z) / frame_lamp_night_lux());
+    }
     // Koschmieder's law: what is d away keeps exp(-3.912 d / V) of its own colour and is the air's for the rest,
     // V the visibility, at which a black thing has 2 % of its contrast left. The sky is drawn, not faded.
     if (params.haze.w > 0.0 && z < FAR_FROM) {
@@ -347,8 +351,8 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 // The haze lit by a lighthouse's light, along the way from the eye through a pixel to what it shows (or, where it
 // shows the sky, far beyond): the air scatters a little of the light towards the eye wherever the way passes
 // through the light, so the lantern glows and a turning light's beams are pale shafts out from it. Worked out at the
-// point of the way nearest the lamp or the beam's middle; the ground under a beam is not lit (it is aimed at the
-// horizon from tens of metres up). How bright and how far are of the look (`frame.look`).
+// point of the way nearest the lamp or the beam's middle. The light falling on what a pixel shows is
+// `lamps_falling`'s. How bright and how far are of the look (`frame.look`).
 
 // The colour of a turning light's white: a little warm, as a lamp's is (by eye).
 const LAMP_WHITE: vec3<f32> = vec3<f32>(1.0, 0.95, 0.82);
@@ -358,16 +362,88 @@ const LAMP_SIZE: f32 = 1.0;
 // the lamp (by eye, the lanterns of the two models).
 const LANTERN_GLASS: f32 = 1.5;
 
-// The colour of a light of sectors seen at `bearing` radians from its tower's way, black outside its sectors.
-fn sector_colour(bearing: f32) -> vec3<f32> {
+// The light of a light of sectors seen at `bearing` radians from its tower's way: its colour, and how bright it is
+// in candela; none outside its sectors.
+fn sector_light(bearing: f32) -> vec4<f32> {
     let turned = atan2(sin(bearing), cos(bearing));
     for (var index = 0; index < SECTOR_COUNT; index = index + 1) {
         let bounds = SECTORS[2 * index];
         if (turned >= bounds.x && turned < bounds.y) {
-            return SECTORS[2 * index + 1].rgb;
+            return SECTORS[2 * index + 1];
         }
     }
-    return vec3<f32>(0.0);
+    return vec4<f32>(0.0);
+}
+
+// The lighthouses' light falling on what a pixel shows, in lux, per colour: each lamp's intensity in the
+// direction of the point over the square of its distance (`landmarks/lamp.rs`, `intensity`), times how much the
+// surface faces it. A beam is aimed level at the horizon, as a lens's light is, its light falling off below it as
+// it does to its sides (`beam_spread`), so the ground near a tower, far under its beam, takes little, and further
+// out what faces the lamp takes it. The surface's way is the depth's: the slope of what the pixel and its
+// neighbours show. A level surface is a sea's: its waves' faces turned every way by the sea's slope (the Cox
+// and Munk sea of the wind, the third word), and the light falling on them is the mean of what each takes.
+fn lamps_falling(at: vec2<i32>, z: f32) -> vec3<f32> {
+    let point = world_at(at, z);
+    // the surface's way from the points of the next pixels across and down, the nearer of each pair
+    let left = world_at(at - vec2<i32>(1, 0), depth_at(at - vec2<i32>(1, 0)));
+    let right = world_at(at + vec2<i32>(1, 0), depth_at(at + vec2<i32>(1, 0)));
+    let above = world_at(at - vec2<i32>(0, 1), depth_at(at - vec2<i32>(0, 1)));
+    let below = world_at(at + vec2<i32>(0, 1), depth_at(at + vec2<i32>(0, 1)));
+    var across = right - point;
+    if (length(point - left) < length(across)) {
+        across = point - left;
+    }
+    var down = below - point;
+    if (length(point - above) < length(down)) {
+        down = point - above;
+    }
+    var normal = normalize(cross(down, across));
+    if (normal.z < 0.0) {
+        normal = -normal;
+    }
+    var light = vec3<f32>(0.0);
+    for (var index = 0; index < LAMPS; index = index + 1) {
+        let place = params.lamps[LAMP_WORDS * index];
+        let character = params.lamps[LAMP_WORDS * index + 1];
+        let bright = params.lamps[LAMP_WORDS * index + 2];
+        if (place.w <= 0.0) {
+            continue;
+        }
+        let to_lamp = place.xyz - point;
+        let distance = length(to_lamp);
+        if (distance < LANTERN_GLASS) {
+            continue;
+        }
+        let towards = to_lamp / distance;
+        let spread = radians(frame_beam_spread());
+        // how far below the level of the lamp the point is, seen from it
+        let under = atan2(to_lamp.z, length(to_lamp.xy));
+        let below_beam = exp(-(under * under) / (spread * spread));
+        let bearing = atan2(-to_lamp.y, -to_lamp.x);
+        var colour = vec3<f32>(0.0);
+        if (character.x > 0.5) {
+            let sector = sector_light(bearing - character.y);
+            colour = sector.rgb * sector.w;
+        } else {
+            var in_beam = 0.0;
+            for (var beam = 0; beam < i32(character.w); beam = beam + 1) {
+                let turned = bearing - (character.y - f32(beam) * character.z);
+                let off_beam = atan2(sin(turned), cos(turned));
+                in_beam = max(in_beam, exp(-(off_beam * off_beam) / (spread * spread)));
+            }
+            colour = LAMP_WHITE * bright.x * in_beam;
+        }
+        // how much the surface faces the lamp, its waves turned by slopes of the sea's root mean square slope
+        // across the way to the lamp: the mean of the cosine over a normal spread of slopes, where a face is lit
+        let facing = dot(normal, towards);
+        let side = sqrt(max(1.0 - facing * facing, 0.0));
+        let slope = max(bright.y * side, 1.0e-4);
+        let ratio = facing / slope;
+        let lit_share = 1.0 / (1.0 + exp(-1.702 * ratio));
+        let mean = facing * lit_share + slope * 0.39894 * exp(-0.5 * ratio * ratio);
+        light = light + colour * below_beam * max(mean, 0.0) / (distance * distance) * place.w;
+    }
+    return light;
 }
 
 fn lamp_light(at: vec2<i32>, z: f32) -> vec3<f32> {
@@ -382,8 +458,8 @@ fn lamp_light(at: vec2<i32>, z: f32) -> vec3<f32> {
     }
     var light = vec3<f32>(0.0);
     for (var index = 0; index < LAMPS; index = index + 1) {
-        let place = params.lamps[2 * index];
-        let character = params.lamps[2 * index + 1];
+        let place = params.lamps[LAMP_WORDS * index];
+        let character = params.lamps[LAMP_WORDS * index + 1];
         if (place.w <= 0.0) {
             continue;
         }
@@ -398,7 +474,7 @@ fn lamp_light(at: vec2<i32>, z: f32) -> vec3<f32> {
             if (character.x > 0.5) {
                 // a light of sectors: the glow is the colour of the sector the eye is in
                 let towards_eye = eye.xy - lamp.xy;
-                colour = sector_colour(atan2(towards_eye.y, towards_eye.x) - character.y);
+                colour = sector_light(atan2(towards_eye.y, towards_eye.x) - character.y).rgb;
             } else {
                 // a turning light flashes while one of its beams points at the eye
                 let towards_eye = eye.xy - lamp.xy;
@@ -427,7 +503,7 @@ fn lamp_light(at: vec2<i32>, z: f32) -> vec3<f32> {
                     // only goes as the distance lit the sea to the map's edge
                     let falls = exp(-out / frame_sector_metres());
                     let through = min(1.0 / abs(way.z), 6.0);
-                    let colour = sector_colour(atan2(point.y - lamp.y, point.x - lamp.x) - character.y);
+                    let colour = sector_light(atan2(point.y - lamp.y, point.x - lamp.x) - character.y).rgb;
                     light = light + colour * frame_sector_glow() * falls * through * place.w;
                 }
             }

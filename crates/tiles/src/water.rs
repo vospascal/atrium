@@ -454,10 +454,13 @@ impl Water {
         let hash = self.flows.iter().flatten().fold(hash, |hash, component| {
             mix(hash, u64::from(component.to_bits()))
         });
-        let currents = self
-            .currents
-            .iter()
-            .flat_map(|current| current.square.iter().chain(&current.angled).flatten());
+        let currents = self.currents.iter().flat_map(|current| {
+            current
+                .square
+                .iter()
+                .chain(current.angled.iter().flatten())
+                .flatten()
+        });
         self.tides
             .iter()
             .chain(&self.falls)

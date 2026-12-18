@@ -26,10 +26,13 @@
 // its water falls at most, in metres
 @group(2) @binding(4) var water_tide: texture_2d<f32>;
 // what the sea's current is made of beyond the field's flow (`sea_current`): at the first and at the last tide the
-// generator solved it at, less at the middle one, east and north each; and of angled waves, east and north for
-// their way east and then for their way north
+// generator solved it at, less at the middle one, east and north each; and of angled waves at each of the four
+// tides of `world.tides[1]`, east and north for their way east and then for their way north
 @group(2) @binding(5) var water_current_tides: texture_2d<f32>;
-@group(2) @binding(6) var water_current_angles: texture_2d<f32>;
+@group(2) @binding(6) var water_current_angles_0: texture_2d<f32>;
+@group(2) @binding(7) var water_current_angles_1: texture_2d<f32>;
+@group(2) @binding(8) var water_current_angles_2: texture_2d<f32>;
+@group(2) @binding(9) var water_current_angles_3: texture_2d<f32>;
 
 // What the wind makes of the water, in the order `water_shader::world` writes it.
 struct WaterWorld {
@@ -50,6 +53,10 @@ struct WaterWorld {
     current: array<vec4<f32>, CURRENT_VECS>,
     // where the grid of the shelter is: its west and north sides in metres, one over its width and its height
     shelter: vec4<f32>,
+    // the map's tides of the sea's current, in metres below high water (`water_shader::tides`): the three the
+    // current square to the shore was solved at and the one its bar's crest dries at; the four the current
+    // along the shore was
+    tides: array<vec4<f32>, 2>,
     // the look: a vec4 for each key of `water.look`, in the file's order
     look: array<vec4<f32>, LOOK_VECS>,
 }
@@ -755,8 +762,9 @@ fn field_at(uv: vec2<f32>) -> vec4<f32> {
 // The current here, east and north in metres a second, for the tide and the sea of the moment. A river's, a
 // lake's and any other water's is the field's flow; the sea's along a sandy beach is put together from the parts
 // the generator solved it in, for waves of CURRENT_WAVE_HEIGHT: square to the shore at three tides, the field's
-// flow at the middle one, and the current along the shore of waves at an angle; none once the bar has dried. This is `sea_current::current`,
-// which has the rule as numbers and says why, kept equal to it by reading.
+// flow at the middle one, none once the bar has dried; and the current along the shore of waves at an angle at four
+// tides down to low water. This is `sea_current::current`, which has the rule as numbers and says why, kept equal
+// to it by reading.
 fn current_at(point: vec2<f32>, uv: vec2<f32>) -> vec2<f32> {
     let field = field_at(uv);
     let sea_share = saturate(field.w - 1.0);
@@ -764,31 +772,66 @@ fn current_at(point: vec2<f32>, uv: vec2<f32>) -> vec2<f32> {
         return field.yz;
     }
     let tides = textureSampleLevel(water_current_tides, water_data_sampler, uv, 0.0);
-    let angles = textureSampleLevel(water_current_angles, water_data_sampler, uv, 0.0);
-    // square to the shore: between the tides round the tide of the moment, the last one's below them
+    // square to the shore: between the tides round the tide of the moment, the last one's below them, fading
+    // to nothing as the bar's crest dries
     let fall = view.water.z;
-    var square = field.yz + tides.xy * (1.0 - saturate((fall - CURRENT_FALL_HIGH) / (CURRENT_FALL_MIDDLE - CURRENT_FALL_HIGH)));
-    if (fall > CURRENT_FALL_MIDDLE) {
-        square = field.yz + tides.zw * saturate((fall - CURRENT_FALL_MIDDLE) / (CURRENT_FALL_LOW - CURRENT_FALL_MIDDLE));
+    let square_at = world.tides[0];
+    let angled_at = world.tides[1];
+    var solved = field.yz + tides.xy * (1.0 - saturate((fall - square_at.x) / (square_at.y - square_at.x)));
+    if (fall > square_at.y) {
+        solved = field.yz + tides.zw * saturate((fall - square_at.y) / (square_at.z - square_at.y));
+    }
+    solved *= 1.0 - saturate((fall - square_at.z) / (square_at.w - square_at.z));
+    // driven by the waves breaking over the bar's crest: as many as break there of this sea, over those of the
+    // sea it was solved for
+    let height = world.sea.x * reached(point);
+    let over_the_crest = square_at.w - fall;
+    let square = solved * (breaking_over(height, over_the_crest) / breaking_over(CURRENT_WAVE_HEIGHT, over_the_crest));
+    // the angled parts between the two of their tides round the tide of the moment, from high to low water
+    var angles = mix(
+        textureSampleLevel(water_current_angles_0, water_data_sampler, uv, 0.0),
+        textureSampleLevel(water_current_angles_1, water_data_sampler, uv, 0.0),
+        saturate((fall - angled_at.x) / (angled_at.y - angled_at.x)),
+    );
+    if (fall > angled_at.y) {
+        angles = mix(
+            textureSampleLevel(water_current_angles_1, water_data_sampler, uv, 0.0),
+            textureSampleLevel(water_current_angles_2, water_data_sampler, uv, 0.0),
+            saturate((fall - angled_at.y) / (angled_at.z - angled_at.y)),
+        );
+    }
+    if (fall > angled_at.z) {
+        angles = mix(
+            textureSampleLevel(water_current_angles_2, water_data_sampler, uv, 0.0),
+            textureSampleLevel(water_current_angles_3, water_data_sampler, uv, 0.0),
+            saturate((fall - angled_at.z) / (angled_at.w - angled_at.z)),
+        );
     }
     // and along it for waves at an angle, the wind's way, over their speed in deep water
     let deep_speed = GRAVITY * world.sea.y / TAU;
     let way = world.wind.yz;
     let linear = square + (way.x * angles.xy + way.y * angles.zw) / deep_speed;
     let linear_speed = length(linear);
-    let height = world.sea.x * reached(point);
     if (linear_speed <= 0.0 || height <= 0.0) {
         return field.yz * (1.0 - sea_share);
     }
     // held back by the bed as hard as the current that comes out, and scaled for the waves' height
     let stirring = current_stirring(field.x - fall);
-    let push = linear_speed * length(vec2<f32>(stirring, length(square)));
+    let push = linear_speed * length(vec2<f32>(stirring, length(solved)));
     let squared = stirring * stirring;
     let speed = sqrt(max((sqrt(squared * squared + 4.0 * push * push) - squared) / 2.0, 0.0));
-    // and below the last tide it was solved at fading to nothing as the bar's crest dries
-    let left = 1.0 - saturate((fall - CURRENT_FALL_LOW) / (CURRENT_GONE_FALL - CURRENT_FALL_LOW));
-    let sea = linear * (speed / linear_speed * sqrt(height / CURRENT_WAVE_HEIGHT) * left);
+    let sea = linear * (speed / linear_speed * sqrt(height / CURRENT_WAVE_HEIGHT));
     return mix(field.yz, sea, sea_share);
+}
+
+// The share of a Rayleigh sea of significant height `height` that breaks in water `depth` deep, as `breaking_in`
+// takes it (`sea_current::breaking_share`).
+fn breaking_over(height: f32, depth: f32) -> f32 {
+    if (height <= 0.0) {
+        return 0.0;
+    }
+    let ratio = BREAKER_INDEX * max(depth, 0.0) / (height * 0.70710678);
+    return exp(-ratio * ratio);
 }
 
 // The 2 u_m / pi of the bed's friction in water `depth` deep under the sea the generator solved the current for:

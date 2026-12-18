@@ -597,9 +597,16 @@ photograph baked on, on a picture of 2048: `optimize-model.py ... bake stones 31
 the photograph's real look more than the flat paint, `paint 31`, which the Eierland one has). Made from a clean
 light model its railings, panels and ribs are crisp, where every decimation of the scan, at 15 000, 25 000 or
 35 000 triangles, left them lumpy, and so did AutoRemesher's quad remeshing at up to 75 000 (it follows the
-scan's wobbly railings). Known gap: black specks on the red gallery and the railings, where the photograph's
-bake found nothing or a triangle was too small to bake; the painted bake's second long reach and its patch of
-small triangles are not yet done for a photograph. What follows is how the decimated one got as far as it did. At 1024, unwrapped as the
+scan's wobbly railings). Its gallery and railings had black specks: the light version has thousands of small
+triangles there, each baked to a small piece of the picture from one spot of the photograph, and on a rivet, a
+shadow or a gap between the railing's bars that spot is dark. Pascal's light version is no longer on disk, so
+the model was not baked again: `scripts/repaint-model-top.py` paints over the dark of each triangle from the
+tower's top to the lantern's glass in the flat paint of the scan's face it looks at (`model_paint.py`, the
+paints `paint` sorts the scan into), keeping the photograph's red and white, the glass, the lantern and the
+tower as they were, and fills the picture's empty space between its pieces so it cannot run into them as the
+picture is made smaller (2026-12-18, Pascal: "solve any issues you see"). Painting each triangle over whole
+put red tongues on the white under the corbels, where the scan's photograph has red run into it, and made the
+lantern's glass a checker. What follows is how the decimated one got as far as it did. At 1024, unwrapped as the
 Eierland one was, the tower was blurred (Pascal: "texture very low quality"): the light mesh's thousands of small
 pieces, each with its margin round it, left the tower 19 % of the picture, and the stones took a third. Now the
 pieces are joined at up to 80 degrees and packed tight (57 %), the stones have a strip of 12 % of their own, and
@@ -638,14 +645,27 @@ under it, the end of civil twilight (`sun::Light::lamps`, by eye). The four lamp
 frame each frame (`lamp::told`); the pass that adds them runs only then.
 - *The light is added over the frame, along each pixel's ray, not cast.* The lantern is a glow round the ray's
   nearest point to the lamp, in front of what the pixel shows; a beam is a cone, bright where the ray passes close
-  to its line, and flashes the lantern when it points at the eye. Nothing is lit by it on the ground: at the
-  lantern's height a beam passes over the map. The sky is light too: walking, the frame's sky has a branch of
+  to its line, and flashes the lantern when it points at the eye. The sky is light too: walking, the frame's sky has a branch of
   its own, which returned before the lamps were added, so from the beach a lantern had no glow and no beam
   (Pascal: "from close by the lighthouse not working"). The glow shows on the lantern's glass, which the model
   has in front of the lamp (`LANTERN_GLASS`).
 - *A fixed light's haze falls off exponentially, in a thin slab at the lamp's height.* Over a dark night in
   linear colour a hundredth of the light shows: a fall as the distance, then as its square, lit the sea out to the
   map's edge 500 m away, as a fan of coloured searchlights. The slab and `sector_metres` keep it round the tower.
+- *The light falls on what faces it, by the light's real brightness* (`lamps_falling` in `passes.wgsl`; Pascal
+  2026-12-18 chose "lights on the ground"). Each light's intensity is its nominal range by IALA's rule from
+  Allard's law (`lamp::intensity`): the Eierland's 29 miles is 3.6 million candela, the Alte Weser's white 23 miles
+  370 000 (its list gives 424 000), red 19 and green 17 miles a fifth and a tenth of that. A point takes the
+  intensity towards it over the square of its distance, times how much it faces the lamp: its way from the depth
+  of the pixel and its neighbours, and a level surface's faces turned every way by the waves' slope, Cox and Munk's
+  sea of the wind (`waves::sea_slope`; 0.15 at 4 m/s), so the waves' faces towards the lamp take it. The beam is
+  aimed level, its light falling off below it as to its sides (`beam_spread`, 2°), and the lit colour is the
+  drawn one times one more than the lux over the night's (`lamp_night_lux`, 0.1, a moonlit night, by eye).
+  Measured, it lights nothing on the start map: from a lamp 50 m up, the beam reaches the ground about a
+  kilometre out, past the edge of a map 1.35 km across, and at 600 m it has under a hundredth of its light left
+  below it. A night ten times darker changed no pixel; a beam five times deeper (10°, a test only) floods the land
+  north east of the tower. As at a real lighthouse: near the tower the beams sweep overhead and the ground stays
+  dark. Cost: four depth reads and a loop over the lamps a pixel, at night only.
 - By eye: the lamp's height in each model (`lamp_at`), the sectors' bearings (they turn with the tower, which faces
   out to sea), every number of `frame.look`'s lamp lines.
 
@@ -656,16 +676,23 @@ frame each frame (`lamp::told`); the pass that adds them runs only then.
   footing do not widen it; a square post's points are its corners, so it casts as wide as seen corner on), a bale
   as an ellipsoid of its size. The pass already keeps a tower out of its own shadow. They are found with the
   landmarks when a chunk comes or goes, and all of them are asked for when the sun casts: there are few, and
-  each one's box is clipped to the screen. A groyne's poles cast none (a stretch is not one shape), nor its
-  stones, which are the bed's.
+  each one's box is clipped to the screen. A groyne's stretch of poles casts each pole as an upright of its own
+  (`Casts::EachPiece`), standing on the bed under it as high as it stands out of it and as wide as it is: the
+  poles are the model's pieces, its points joined by its triangles and by being at the same place (the
+  model's points are split where its picture is, so a pole came out as twelve pieces), less each pole's flat
+  cap under its foot; 90 a stretch of ten metres, the few broken off short among them. Lit poles touching in a
+  row shade the sand as a fence does, and between the two rows. The trees' pass took 0.02 to 0.12 ms a frame on
+  the start map with them. A groyne's stones cast none: they are the bed's.
 
 - *Which way they face* (2026-12-18): a post is set square to the shore, its faces up and down the beach and out
   to sea; the offshore lighthouse faces out to sea from the beach it stands off, so its white sector shines out
   along the way in and it is dark towards the land (it faced east on every map, which on the sea-bay scenario was
-  the beach). A bale lies as the generator turns it; the Eierland lighthouse faces east, its beams turning.
+  the beach). A bale lies as the generator turns it; the Eierland lighthouse has its door to the land, the way from the
+  beach post it was found behind (`lighthouse` in the generator's `height/mod.rs`; the model's door, its porch
+  and steps at the foot, is to its south), its beams turning.
 
-Known gaps: the Eierland lighthouse's door does not face the land; a
-groyne's poles cast no shadow; no outline; the lights do not light the ground or the waves; seen from a map's width a post is under a pixel,
+Known gaps: no outline; no light leaks from the lantern below its beams (a real lens spills some, for which I found
+no figure), so at the map's scale the light on the ground is not seen; seen from a map's width a post is under a pixel,
 as a real one is.
 
 ### Birds: the herring gull (2026-12-17)
@@ -871,6 +898,17 @@ How it is made, in the order the data goes:
   relations cross at gF/U_A^2 of about 23,100). The test reproduces the manual's worked example (U_A 34.5 m/s,
   10 km: 1.75 m and 4.4 s; 100 km: T 9.4 s). CEM II-2 has a newer friction-velocity form; I took the SPM's
   because it is the one I could check against its worked numbers.
+- **A storm's swell** (`waves.rs`, `storm_swell`, `with_swell`; Pascal 2026-12-18 chose "storm raises the sea"):
+  a map that says the days since a storm has the storm's swell on top of the wind's sea, 1.5 m and 8 s the day it
+  passes, its height halving each day and gone from a week (0.75 m a day on, 0.38 two days on). The two add by
+  their energy, the heights as the root of the sum of their squares and the period of each weighed by its energy,
+  and the drawing has one sea, which goes the wind's way. Every number of it is by eye, kept between what I could
+  find: in the North Sea the height falls over about 12 hours as the storm's low moves away (Bell et al. 2017,
+  JGR Oceans), and over the open ocean swell keeps its energy for days (Ardhuin et al. 2009, GRL); I found no
+  decay measured on the Dutch coast. It reaches the shader's sea (`water_shader::world`, written again when the
+  wind or the days change), so the surf, the current's breaking over the bar and the foam all have it. Known
+  gaps: the swell comes the wind's way and not the storm's (north-west); the drawing does not know a swell from a
+  wind sea, so a calm day after a storm shows a calm's ripples on a storm's breakers.
 - **The fetch** is a number per compass point of the wind (`COMPASS_FETCH_METRES`, interpolated in the
   logarithm between points): N 600 km, NE 300 km, E 300 m, SE 300 m, S 100 km, SW 150 km, W 190 km, NW 450 km.
   This is my reading of the geography for a Dutch coast facing west (the North Sea to the west and north,
@@ -2792,8 +2830,14 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
   `sea_current.rs`; Pascal 2026-12-18: "Tide, height, angle"). The generator solves a beach's current in parts
   (tiles README, "Solved in parts"); the shader puts them together for the moment, everywhere it reads a flow (the
   marks, the waves a current raises, the foam it carries, the `flow` debug view): the current square to the shore
-  between the two tides round the tide's fall, fading to nothing as the bar's crest dries (0.3 to 0.4 m below high
-  water); plus the current along the shore of the wind's waves, the wind's way over their speed in deep water
+  between the two tides round the tide's fall, fading to nothing as the bar's crest dries (on the usual beach 0.31
+  to 0.42 m below high water; the tides are the map's, `Pieces::current_tides`, and follow the days since a storm:
+  the water's uniform holds them, written when they change), and as strong as the share of the sea that breaks over
+  the crest makes it: a rip is driven by the waves breaking over the bar and not in the mui, so it goes with the
+  share of a Rayleigh sea higher than the crest's depth bears, exp(-(gamma d / H_rms)^2) (as the surf is drawn,
+  `breaking_in`), over that share of the solved sea (Pascal: a sea that would not break over the bar at high water
+  ran a rip). A sea of 0.3 m runs a seventh of its rip at high water over the usual crest and nine tenths at the
+  lowest tide solved: a calm day's rips come with the falling tide; plus the current along the shore of the wind's waves, the wind's way over their speed in deep water
   (g T / 2 pi). The bed holds a faster current back harder (c_f sqrt((2 u_m / pi)^2 + u^2)), which the parts, solved
   with the friction of the square current, do not know: the current u that comes out has u sqrt(a^2 + u^2) what the
   parts' sum had, a = 2 u_m / pi from the reference sea's orbital speed at the depth. So waves square to the shore
@@ -2801,9 +2845,12 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
   0.8 (along the bar at Egmond up to about 1 m/s in a storm, Ruessink et al. 2001). The whole goes as the square
   root of the waves' height there over the solved metre (the sea's height times what reaches the place,
   `shelter.rs`: Longuet-Higgins 1970, the current as the orbital speed where the waves break), nothing where no
-  waves come. The parts beyond the field's flow are two more `Rgba16Float` textures of a chunk's water (bindings 5
-  and 6: at the other tides less the middle one's, and the angled parts), a shared texel of nothing for a chunk with
-  none; `probe` says the parts at a sample (`sea_current`). No measurable cost on the GPU: the water took 4.8 to 7.8
+  waves come. The angled parts are taken between the tides round the tide of the moment of the four they are
+  solved at (`CurrentTides::angled`, high to low water), and the square current fades as the bar's crest dries, so below it
+  the beach has the current along the shore alone. The parts beyond the field's flow are five more `Rgba16Float`
+  textures of a chunk's water (bindings 5 to 9: at the other tides less the middle one's, and the angled parts at
+  each of their tides), a shared texel of nothing for a chunk with none: 42 MB of the water's on the start map,
+  from 30 with the middle tide's alone; `probe` says the parts at a sample (`sea_current`). No measurable cost on the GPU: the water took 4.8 to 7.8
   ms of a frame over the test beach with it and without, the noise between runs larger than any difference.
 - **Waves feel the current** (`wave_current.rs`; Pascal: the white water at a mui "should be part of the simulation").
   A wave running into a current against it is slowed and shortened, and the energy coming from behind piles up in
@@ -3015,6 +3062,9 @@ out again. Three ways to the one implementation (`Session::set_days_since_storm`
   `{"clear": true}` says nothing again, `{}` only reads; the answer has `days_since_storm`, whether the map changed
   and the revision, and `map` answers `days_since_storm` too. The same days say it twice: no step and a note.
 - **`--storm <days>`** with `--picture`, after the paints and the ways. A map file says it in its own line.
+
+The days also give the sea a storm's swell, settling over the days after (see "A storm's swell", above), and move
+the tides the beach's current is solved at with the bar's crest (tiles README, "Solved in parts").
 
 To see it: `--tide 6.21` (low water) with `--tilt 0` over a long beach, once with `--storm 1` and once with `--storm 56`;
 the trough's pool and the muis show most at low tide. No bench scenario has it yet (a scenario's map text can carry the

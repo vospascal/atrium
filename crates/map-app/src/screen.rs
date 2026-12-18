@@ -116,6 +116,24 @@ pub struct PageChange {
     pub detail_dropped: Vec<Piece>,
 }
 
+/// What a map's sea is besides the wind's, which comes with its pieces: the tides its current was solved at
+/// (`atrium_tiles::Pieces::current_tides`) and the days since a storm, whose swell it has (`waves::storm_swell`).
+/// A scene of no map's has the usual beach's tides and no storm.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MapSea {
+    pub tides: atrium_tiles::CurrentTides,
+    pub days_since_storm: Option<u32>,
+}
+
+impl MapSea {
+    pub fn of(pieces: &atrium_tiles::Pieces) -> MapSea {
+        MapSea {
+            tides: pieces.current_tides(),
+            days_since_storm: pieces.days_since_storm(),
+        }
+    }
+}
+
 pub struct Screen {
     window_width: f64,
     window_height: f64,
@@ -136,6 +154,8 @@ pub struct Screen {
     walked_at: Option<Duration>,
     /// The heights of the chunks that are shown.
     terrain: Terrain,
+    /// What the shown map's sea is besides the wind's.
+    map_sea: MapSea,
     /// The landmarks on `terrain`, placed when a frame first asks after a chunk came or went: placing them
     /// is a model of a quarter of a million vertices, 1.5 ms, and was done every frame.
     landmarks: std::sync::OnceLock<crate::landmarks::Placed>,
@@ -266,6 +286,7 @@ impl Screen {
             walk_held: walk::Held::default(),
             walked_at: None,
             terrain: Terrain::new(),
+            map_sea: MapSea::default(),
             landmarks: std::sync::OnceLock::new(),
             lamps: std::sync::OnceLock::new(),
             casters: std::sync::OnceLock::new(),
@@ -992,6 +1013,11 @@ impl Screen {
         })
     }
 
+    /// What the shown map's sea is besides the wind's, which comes with its pieces.
+    pub fn set_map_sea(&mut self, map_sea: MapSea) {
+        self.map_sea = map_sea;
+    }
+
     /// A chunk arrived. This says whether it counts, and is then to be given to
     /// the renderer.
     pub fn chunk_arrived(&mut self, piece: Piece, land: &Land) -> bool {
@@ -1615,6 +1641,8 @@ impl Screen {
                 debug: self.debug.for_water(),
                 look: self.look.clone(),
                 shelter: self.sheltered.under(self.wind.towards()),
+                tides: self.map_sea.tides,
+                days_since_storm: self.map_sea.days_since_storm,
             }),
             passes: camera.as_ref().and_then(|camera| {
                 let view = camera.pass_view();
@@ -1624,6 +1652,7 @@ impl Screen {
                     f64::from(self.seconds),
                     self.hour.map_or(0.0, |hour| Light::at(hour).lamps),
                     [view.position[0], view.position[1]],
+                    crate::waves::sea_slope(self.wind.speed()),
                 );
                 passes::plan(
                     self.passes,

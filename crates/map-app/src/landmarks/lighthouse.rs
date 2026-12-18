@@ -30,6 +30,7 @@ pub const BEACON: Beacon = Beacon {
         apart: std::f64::consts::TAU * 1.5 / 10.0,
         period: 10.0,
     },
+    range_miles: 29.0,
 };
 
 /// How far the concrete round the lighthouse's foot reaches past its wall, in metres. A lighthouse on land

@@ -461,9 +461,14 @@ impl Beach {
     }
 
     /// Where the bar and its trough begin and end, as shares of the way from the high-water line to the
-    /// low-water line: `FROM` and `TO`, moved by the days since a storm.
+    /// low-water line (`BarState::span`).
     fn span(&self) -> (f64, f64) {
-        (FROM + self.state.shift, TO + self.state.shift)
+        self.state.span()
+    }
+
+    /// How deep below high water the bar's crest stands where the bar is whole (`BarState::crest_fall`).
+    pub(super) fn crest_fall(&self) -> f64 {
+        self.state.crest_fall()
     }
 
     /// Half the width of a mui's channel, in metres.
@@ -697,30 +702,15 @@ impl Beach {
         with_bar + mui * (channel - with_bar)
     }
 
-    /// How much deeper the trough and how much shallower the bar make the bed, `share` of the way out:
-    /// one wave of a sine, faded in and out at its ends with no slope there, deeper landward and
-    /// shallower seaward, scaled so the crest stands `BAR_RELIEF` (as much of it as the days since a storm
-    /// leave) above the trough's bottom.
+    /// How much deeper the trough and how much shallower the bar make the bed, `share` of the way out
+    /// (`BarState::relief`).
     fn relief(&self, share: f64) -> f64 {
-        let (from, to) = self.span();
-        let along = (share - from) / (to - from);
-        if !(0.0..=1.0).contains(&along) {
-            return 0.0;
-        }
-        let shape = |along: f64| {
-            (2.0 * std::f64::consts::PI * along).sin() * (std::f64::consts::PI * along).sin()
-        };
-        // the shape's deepest and shallowest, and the base's own fall between them
-        let (deepest, shallowest) = (shape(TROUGH), shape(CREST));
-        let base_fall = (CREST - TROUGH) * (to - from) * TIDE_RANGE_METRES;
-        let amplitude = (BAR_RELIEF * self.state.relief + base_fall) / (deepest - shallowest);
-        amplitude * shape(along)
+        self.state.relief_at(share)
     }
 
     /// The share of the way out where the bar's crest is.
     fn crest(&self) -> f64 {
-        let (from, to) = self.span();
-        from + CREST * (to - from)
+        self.state.crest()
     }
 
     /// The floor of a mui's channel below high water, `share` of the way out: from the trough's bottom
@@ -828,6 +818,48 @@ impl Beach {
             1.2 * self.low_water_out + self.mui_half_width() + MUI_SIDE,
             self.state,
         )
+    }
+}
+
+/// The bar's shape across the beach, which is the state the days since a storm leave it in.
+impl BarState {
+    /// Where the bar and its trough begin and end, as shares of the way from the high-water line to the
+    /// low-water line: `FROM` and `TO`, moved by the days since a storm.
+    fn span(&self) -> (f64, f64) {
+        (FROM + self.shift, TO + self.shift)
+    }
+
+    /// How much deeper the trough and how much shallower the bar make the bed, `share` of the way out:
+    /// one wave of a sine, faded in and out at its ends with no slope there, deeper landward and
+    /// shallower seaward, scaled so the crest stands `BAR_RELIEF` (as much of it as the days since a storm
+    /// leave) above the trough's bottom.
+    fn relief_at(&self, share: f64) -> f64 {
+        let (from, to) = self.span();
+        let along = (share - from) / (to - from);
+        if !(0.0..=1.0).contains(&along) {
+            return 0.0;
+        }
+        let shape = |along: f64| {
+            (2.0 * std::f64::consts::PI * along).sin() * (std::f64::consts::PI * along).sin()
+        };
+        // the shape's deepest and shallowest, and the base's own fall between them
+        let (deepest, shallowest) = (shape(TROUGH), shape(CREST));
+        let base_fall = (CREST - TROUGH) * (to - from) * TIDE_RANGE_METRES;
+        let amplitude = (BAR_RELIEF * self.relief + base_fall) / (deepest - shallowest);
+        amplitude * shape(along)
+    }
+
+    /// The share of the way out where the bar's crest is.
+    fn crest(&self) -> f64 {
+        let (from, to) = self.span();
+        from + CREST * (to - from)
+    }
+
+    /// How deep below high water the bar's crest stands where the bar is whole, in metres: the tide it dries
+    /// at. 0.42 m on the usual beach, 0.65 just after a storm (the bar further out and lower) and 0.55 welded.
+    pub(super) fn crest_fall(&self) -> f64 {
+        let crest = self.crest();
+        crest * TIDE_RANGE_METRES + self.relief_at(crest)
     }
 }
 

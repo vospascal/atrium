@@ -29,4 +29,5 @@ pub const FORM: Form = Form {
 pub const BEACON: Beacon = Beacon {
     lamp_at: 0.84,
     character: Character::Sectors,
+    range_miles: 23.0,
 };

@@ -20,13 +20,16 @@
 //!   on a grid of `CELL` metres, eta 0 out at sea where the domain ends and no water through its sides.
 //!
 //! A layout knows no wind and no time, so it is solved for a consumer to put together for its own (`SeaCurrent`):
-//! for waves of `CURRENT_WAVE_HEIGHT` square to the shore at each tide of `CURRENT_FALLS`, and at the middle one
-//! the current along the shore of waves at an angle, in two parts linear in the waves' way.
+//! for waves of `CURRENT_WAVE_HEIGHT` square to the shore at three tides while the bar is covered, and at four
+//! tides down to low water the current along the shore of waves at an angle, in two parts linear in the waves'
+//! way (`CurrentTides`).
 
 use std::sync::Arc;
 
+use crate::kinds::TIDE_RANGE_METRES;
 use crate::point::Point;
 
+use super::bar_state::BarState;
 use super::beach::Beach;
 use super::relief::Samples;
 
@@ -34,25 +37,69 @@ use super::relief::Samples;
 const CELL: f64 = 4.0;
 
 /// How far out from the high-water line the domain reaches, as a multiple of the way to the low-water
-/// line: past the bar and the plume, where the set-up is held at nothing.
+/// line: past the bar and the plume, where the set-up is held at nothing, and past where waves of
+/// `REFERENCE_HEIGHT` start to break at low water (about 2.2 of the way on the generator's beach).
 const DOMAIN: f64 = 2.6;
 
-/// The tides the current is solved at, in metres below high water, from high water, the bar's crest
-/// `CURRENT_GONE_FALL` under, to the bar just covered. A consumer takes the current between them at its tide.
-/// On the generator's test beach the rip out through a mui runs 1.2 m/s at high water and 1.0 at the other
-/// two: a sea of a metre breaks over the bar all that time.
-pub const CURRENT_FALLS: [f64; 3] = [0.0, 0.2, 0.3];
+/// How many tides the current along the shore of waves at an angle is solved at (`CurrentTides::angled`).
+pub const ANGLED_TIDES: usize = 4;
 
-/// The tide at which the bar's crest dries, in metres below high water: on every beach (the bar is laid by
-/// shares of the way to low water). Below the last of `CURRENT_FALLS` the current fades to nothing by it.
-/// Solved with the crest dry, the current ran in through the mui and not out (1 m/s, at 0.4 and at 0.6 m): the
-/// solve carries no water over dry sand, and what feeds a rip when its bar is awash is the swash that runs over
-/// it (MacMahan, Thornton and Reniers 2006 find a rip strongest when its bar is shallowest). So the current of a
-/// bar that dries is left out, not run backwards.
-pub const CURRENT_GONE_FALL: f64 = 0.4;
+/// The tides the current of a map is solved at, in metres below high water. They follow the bar's crest, which
+/// the days since a storm move (`BarState::crest_fall`: 0.42 m below high water on the usual beach, 0.65 just
+/// after a storm, 0.55 once the bar has welded), so a bar after a storm is solved while it is covered as the
+/// usual one is. A consumer takes the current between them at its tide.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CurrentTides {
+    /// The current square to the shore: at high water, and a half and three quarters of the way down to the
+    /// crest's drying. On the generator's test beach the rip out through a mui runs 1.2 m/s at high water and
+    /// 1.0 at the other two: a sea of a metre breaks over the bar all that time.
+    pub square: [f64; 3],
+    /// The tide the bar's crest dries at: below the last of `square` the square current fades to nothing by it.
+    /// Solved with the crest dry, the current ran in through the mui and not out (1 m/s, at 0.4 and at 0.6 m on
+    /// the usual beach): the solve carries no water over dry sand, and what feeds a rip when its bar is awash is
+    /// the swash that runs over it (MacMahan, Thornton and Reniers 2006 find a rip strongest when its bar is
+    /// shallowest). So the current of a bar that dries is left out, not run backwards.
+    pub gone: f64,
+    /// The current along the shore of waves at an angle: at high water, the last of `square`, a third of the
+    /// way from the crest's drying to low water, and low water. It needs no water over the bar, as it runs where
+    /// the waves break, on the bar while it is covered and on the beach's slope beyond it at low water.
+    pub angled: [f64; ANGLED_TIDES],
+}
 
-/// The tide of the current a single sample says (`Water::flow`, `Circulation::upstream`): the middle one.
-pub(super) const REFERENCE_FALL: f64 = CURRENT_FALLS[1];
+impl Default for CurrentTides {
+    /// The usual beach's, of a map that says nothing of the days since a storm.
+    fn default() -> CurrentTides {
+        CurrentTides::after(None)
+    }
+}
+
+impl CurrentTides {
+    /// The tides for a bar whose crest dries `crest` metres below high water.
+    pub(super) fn with_crest(crest: f64) -> CurrentTides {
+        let square = [0.0, 0.5 * crest, 0.75 * crest];
+        CurrentTides {
+            square,
+            gone: crest,
+            angled: [
+                0.0,
+                square[2],
+                crest + (TIDE_RANGE_METRES - crest) / 3.0,
+                TIDE_RANGE_METRES,
+            ],
+        }
+    }
+
+    /// The tides of a map `days_since_storm` after a storm (`TileMap::days_since_storm`), whether it has a beach
+    /// of sand or not.
+    pub(crate) fn after(days_since_storm: Option<u32>) -> CurrentTides {
+        CurrentTides::with_crest(BarState::after(days_since_storm).crest_fall())
+    }
+
+    /// The tide of the current a single sample says (`Water::flow`, `Circulation::upstream`): the middle one.
+    fn reference(&self) -> f64 {
+        self.square[1]
+    }
+}
 
 /// The significant height of the waves the current is solved for, in metres: a round figure for the Dutch
 /// coast's sea on an ordinary day. A consumer with another sea scales it (`SeaCurrent`).
@@ -93,11 +140,13 @@ pub(crate) struct Circulation {
     columns: usize,
     rows: usize,
     /// East and north, in metres a second, at each cell's middle: the current of the waves square to the
-    /// shore at each tide of `CURRENT_FALLS`.
+    /// shore at each tide of `tides.square`.
     square: [Vec<[f64; 2]>; 3],
-    /// The current along the shore of waves at an angle, at the middle tide, for the waves' way east and
-    /// for their way north (`SeaCurrent::angled`).
-    angled: [Vec<[f64; 2]>; 2],
+    /// The current along the shore of waves at an angle at each tide of `tides.angled`, for the waves' way
+    /// east and for their way north (`SeaCurrent::angled`).
+    angled: [[Vec<[f64; 2]>; 2]; ANGLED_TIDES],
+    /// The tides they were solved at.
+    tides: CurrentTides,
     /// The depth of the water at the reference tide, in metres (0 where dry or outside).
     depth: Vec<f64>,
     /// How deep the bed lies below high water at each cell of the domain (0 outside it), and how far each
@@ -118,14 +167,15 @@ struct Square {
 }
 
 /// What the sea's current at a point is made of: east and north, in metres a second, for waves of
-/// `CURRENT_WAVE_HEIGHT` square to the shore at each tide of `CURRENT_FALLS`, and the current along the shore
+/// `CURRENT_WAVE_HEIGHT` square to the shore at each tide of `CurrentTides::square`, and the current along the shore
 /// for each metre a second of the waves' way east (the first) and north (the second) over their speed in
-/// deep water. Waves of that height going the way (east, north), a unit length, at c in deep water, at the
-/// middle tide, drive `square[1] + (east * angled[0] + north * angled[1]) / c`.
+/// deep water at each tide of `CurrentTides::angled`. Waves of that height going the way (east, north), a unit length,
+/// at c in deep water, drive the square current at the tide plus (east * angled[0] + north * angled[1]) / c,
+/// the angled parts at the tide.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SeaCurrent {
     pub square: [[f32; 2]; 3],
-    pub angled: [[f32; 2]; 2],
+    pub angled: [[[f32; 2]; 2]; ANGLED_TIDES],
 }
 
 /// Whether two lists of numbers are the same to the bit.
@@ -151,6 +201,7 @@ impl Circulation {
     ) -> Option<Arc<Circulation>> {
         let (low, high) = beach.sandy_box()?;
         let reach = DOMAIN * beach.low_water_out();
+        let tides = CurrentTides::with_crest(beach.crest_fall());
         let origin = Point::new(
             ((low.x - reach) / CELL).floor() * CELL,
             ((low.y - reach) / CELL).floor() * CELL,
@@ -405,9 +456,15 @@ impl Circulation {
                     .collect();
                 let orbital;
                 (push, orbital) = waves(&total);
+                // below the bar's crest the square current is left out (`CurrentTides::gone`), so it holds
+                // nothing back of the current along the shore either
+                let kept = *fall < tides.gone;
                 stirring = (0..count)
                     .map(|index| {
-                        let current = taken.as_ref().map_or(0.0, |taken| taken[index]);
+                        let current = taken
+                            .as_ref()
+                            .filter(|_| kept)
+                            .map_or(0.0, |taken| taken[index]);
                         FRICTION * (orbital[index] * 2.0 / std::f64::consts::PI).hypot(current)
                     })
                     .collect();
@@ -431,11 +488,18 @@ impl Circulation {
                 open,
             }
         };
-        // the three tides on a core each: each is as costly as the others
-        let [high, middle, low]: [Square; 3] = crate::parallel::in_parallel(&CURRENT_FALLS, square)
-            .try_into()
-            .unwrap_or_else(|_| unreachable!("a current for each of the three tides"));
-        // The current along the shore of waves at an angle, at the middle tide. A wave that comes in at an
+        // the tides of both lists on a core each: each is as costly as the others
+        let mut falls: Vec<f64> = tides.square.iter().chain(&tides.angled).copied().collect();
+        falls.sort_by(f64::total_cmp);
+        falls.dedup();
+        let solved = crate::parallel::in_parallel(&falls, square);
+        let at = |fall: f64| {
+            &solved[falls
+                .iter()
+                .position(|solved| *solved == fall)
+                .expect("each tide solved")]
+        };
+        // The current along the shore of waves at an angle, at each tide. A wave that comes in at an
         // angle pushes the water along its way as it breaks, so along the shore as well as up it: by its push
         // times the sine of its angle to the shore's square there, which as it shallows turns towards the
         // square, the sine going as its speed (Snell): sin(theta) = sin(theta_deep) sqrt(g d) / c_deep. The
@@ -445,13 +509,23 @@ impl Circulation {
         // consumer knows). The friction is held at the waves' square to the shore, so each is linear in its
         // push: those two currents are solved once and added in any proportion (Longuet-Higgins 1970 takes the
         // friction so). What the waves push up the shore is the square current's, as cos(theta) is near 1 where
-        // they break.
-        let angled: Vec<Vec<[f64; 2]>> = crate::parallel::in_parallel(&[0_usize, 1], |way| {
+        // they break. Each tide's with its own waves and friction: the jet along the bar moves out as the tide
+        // falls, as the breakers do (on the test beach, 45 degrees, 55 m out 1.7, 1.2 and 1.0 m/s at the three
+        // tides, 65 m out 0.5, 1.6 and 1.7: the middle tide's at every tide was a third off at high water).
+        // Below the bar's crest it runs on the bar's seaward side and then on the slope beyond, as the
+        // breakers go out with the tide.
+        let jobs: Vec<(f64, usize)> = tides
+            .angled
+            .iter()
+            .flat_map(|fall| [(*fall, 0), (*fall, 1)])
+            .collect();
+        let mut angled = crate::parallel::in_parallel(&jobs, |(fall, way)| {
+            let waves = at(*fall);
             let push: Vec<[f64; 2]> = (0..count)
                 .map(|index| {
-                    let [push_east, push_north] = middle.push[index];
+                    let [push_east, push_north] = waves.push[index];
                     let force = push_east.hypot(push_north);
-                    let water = middle.total[index];
+                    let water = waves.total[index];
                     if water <= 0.0 || force == 0.0 {
                         return [0.0, 0.0];
                     }
@@ -466,24 +540,26 @@ impl Circulation {
             balance(
                 columns,
                 rows,
-                &middle.total,
+                &waves.total,
                 &push,
-                &middle.stirring,
-                &middle.open,
+                &waves.stirring,
+                &waves.open,
                 start,
             )
             .0
-        });
-        let [east, north]: [Vec<[f64; 2]>; 2] = angled
-            .try_into()
-            .unwrap_or_else(|_| unreachable!("a current for each way"));
+        })
+        .into_iter();
+        let angled = [(); ANGLED_TIDES]
+            .map(|_| [(); 2].map(|_| angled.next().expect("a current for each tide and way")));
+        let square = tides.square.map(|fall| at(fall).velocity.clone());
         Some(Arc::new(Circulation {
             origin,
             columns,
             rows,
-            square: [high.velocity, middle.velocity, low.velocity],
-            angled: [east, north],
-            depth: depth_at(REFERENCE_FALL),
+            square,
+            angled,
+            depth: depth_at(tides.reference()),
+            tides,
             bed,
             from_land,
         }))
@@ -514,7 +590,7 @@ impl Circulation {
             let Some(water) = self.depth_at(place) else {
                 break;
             };
-            let high_water = water + REFERENCE_FALL;
+            let high_water = water + self.tides.reference();
             shallowest[window] =
                 Some(shallowest[window].map_or(high_water, |was: f64| was.min(high_water)));
         }
@@ -550,7 +626,10 @@ impl Circulation {
                 narrow(&self.square[1]),
                 narrow(&self.square[2]),
             ],
-            angled: [narrow(&self.angled[0]), narrow(&self.angled[1])],
+            angled: self
+                .angled
+                .each_ref()
+                .map(|ways| ways.each_ref().map(|field| narrow(field))),
         }
     }
 
@@ -890,6 +969,27 @@ mod tests {
     }
 
     #[test]
+    fn the_tides_follow_the_bar_the_days_since_a_storm_leave() {
+        // the usual beach's crest dries 0.42 m below high water, so its current is solved at 0, 0.21 and 0.31
+        let usual = super::CurrentTides::after(None);
+        assert!((usual.gone - 0.42).abs() < 0.01, "{usual:?}");
+        assert!((usual.square[1] - 0.21).abs() < 0.01 && (usual.square[2] - 0.31).abs() < 0.01);
+        assert_eq!(usual.angled[3], crate::kinds::TIDE_RANGE_METRES);
+        // just after a storm the bar lies further out and lower, so it is covered longer; welded, between
+        let storm = super::CurrentTides::after(Some(0));
+        let welded = super::CurrentTides::after(Some(60));
+        assert!((storm.gone - 0.65).abs() < 0.01, "{storm:?}");
+        assert!((welded.gone - 0.55).abs() < 0.01, "{welded:?}");
+        assert_eq!(super::CurrentTides::after(Some(10)), usual);
+        // every list from high water down
+        for tides in [usual, storm, welded] {
+            assert!(tides.square.windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(tides.angled.windows(2).all(|pair| pair[0] < pair[1]));
+            assert!(tides.square[2] < tides.gone);
+        }
+    }
+
+    #[test]
     fn the_rip_runs_out_at_every_tide_it_is_solved_at_and_the_bar_dries_at_the_tide_it_fades_by() {
         let (layout, _, mui, side) = beach_with_a_groyne();
         let samples = &layout.relief().samples;
@@ -903,13 +1003,13 @@ mod tests {
             assert!(east < -0.6, "{parts:?}");
         }
         // the bar's crest away from the mui, its least depth across the beach, lies as deep below high water
-        // as the tide the current fades out by
+        // as the tide the square current fades out by
         let crest = (30..80)
             .filter_map(|out| {
                 samples.height_at(Point::new(mui.x - f64::from(out), mui.y + side * 120.0))
             })
             .fold(f64::NEG_INFINITY, f64::max);
-        assert!((-crest - super::CURRENT_GONE_FALL).abs() < 0.05, "{crest}");
+        assert!((-crest - circulation.tides.gone).abs() < 0.05, "{crest}");
     }
 
     #[test]
@@ -922,21 +1022,33 @@ mod tests {
         // waves of 6 s from the south west, going north east in to the beach, which faces west
         let deep_speed = super::GRAVITY * 6.0 / std::f64::consts::TAU;
         let way = [std::f64::consts::FRAC_1_SQRT_2; 2];
-        let along_the_shore = |out: f64, along: f64| {
+        let along_the_shore = |tide: usize, out: f64, along: f64| {
             let parts = circulation.parts(Point::new(mui.x - out, mui.y + side * along));
-            (way[0] * f64::from(parts.angled[0][1]) + way[1] * f64::from(parts.angled[1][1]))
-                / deep_speed
+            let ways = parts.angled[tide];
+            (way[0] * f64::from(ways[0][1]) + way[1] * f64::from(ways[1][1])) / deep_speed
         };
-        // over the bar away from the mui, north (measured 1.2 to 1.6 m/s, before the friction of that current
-        // holds it back: the map app's `sea_current`)
+        // over the bar away from the mui, north, before the friction of that current holds it back (the map
+        // app's `sea_current`); the jet moves out as the tide falls: at high water on the bar's landward side
+        // (measured 1.8 m/s 55 m out, 0.4 at 65), with the bar just covered on its seaward side (1.0 and 1.7)
         for along in [60.0, 120.0] {
-            for out in [55.0, 65.0] {
-                let north = along_the_shore(out, along);
-                assert!(north > 0.8, "{out} {along} {north}");
-            }
+            assert!(along_the_shore(0, 55.0, along) > 1.2);
+            assert!(along_the_shore(0, 65.0, along) < 0.6);
+            assert!(along_the_shore(1, 55.0, along) > 0.8);
+            assert!(along_the_shore(1, 65.0, along) > 1.4);
         }
-        // out past the breakers almost nothing (0.03 to 0.05)
-        assert!(along_the_shore(100.0, 120.0).abs() < 0.1);
+        // the bar dry, on its seaward slope (measured 1.2 m/s 65 m out at 0.7 m below high water), and at low
+        // water out on the beach's slope where the waves break then (0.2 to 0.3 from 105 to 160 m out), none on
+        // the dry bar
+        assert!(along_the_shore(2, 65.0, 120.0) > 0.8);
+        assert!(along_the_shore(2, 55.0, 120.0).abs() < 0.01);
+        assert!(along_the_shore(3, 65.0, 120.0).abs() < 0.01);
+        for out in [105.0, 120.0, 140.0] {
+            assert!(along_the_shore(3, out, 120.0) > 0.15, "{out}");
+        }
+        // out past the breakers almost nothing (0.03 to 0.05) while the bar is covered
+        for tide in 0..2 {
+            assert!(along_the_shore(tide, 100.0, 120.0).abs() < 0.1);
+        }
     }
 
     #[test]

@@ -45,12 +45,8 @@ pub fn constants() -> String {
     // the windows of time back up the current the generator says how shallow the bed was in
     constant("UPSTREAM_SOONEST", atrium_tiles::UPSTREAM_AGES[0]);
     constant("UPSTREAM_LATER", atrium_tiles::UPSTREAM_AGES[1]);
-    // the tides and the sea the generator solved the sea's current at, and the least the bed holds it back
-    // by (`sea_current.rs`)
-    constant("CURRENT_FALL_HIGH", atrium_tiles::CURRENT_FALLS[0]);
-    constant("CURRENT_FALL_MIDDLE", atrium_tiles::CURRENT_FALLS[1]);
-    constant("CURRENT_FALL_LOW", atrium_tiles::CURRENT_FALLS[2]);
-    constant("CURRENT_GONE_FALL", atrium_tiles::CURRENT_GONE_FALL);
+    // the sea the generator solved the sea's current for, and the least the bed holds it back by
+    // (`sea_current.rs`; the tides it was solved at are the map's, in the uniform)
     constant("CURRENT_WAVE_HEIGHT", atrium_tiles::CURRENT_WAVE_HEIGHT);
     constant(
         "CURRENT_LEAST_STIRRING",
@@ -132,6 +128,7 @@ pub fn constants() -> String {
         crate::wave_current::CURRENT_STEPS
     );
     let _ = writeln!(text, "const CURRENT_VECS: i32 = {CURRENT_VECS};");
+
     // the field: its texels a side, the chunk's metres a side, and the margin of the neighbours' round them
     let _ = writeln!(text, "const DATA_ACROSS: i32 = {};", WaterField::ACROSS);
     let _ = writeln!(text, "const DATA_CELLS: i32 = {};", Heights::ACROSS - 1);
@@ -164,8 +161,22 @@ const CURRENT_VECS: usize =
     ((TABLE_STEPS + 1) * (crate::wave_current::CURRENT_STEPS + 1)).div_ceil(4);
 
 /// The `vec4`s of the world before the look: the wind's, then one that says where the grid of the
-/// shelter is (`Shelter::place`), which the renderer writes when it uploads a shelter.
-pub const WORLD_VECS: usize = WIND_VECS + 1;
+/// shelter is (`Shelter::place`), which the renderer writes when it uploads a shelter, then the map's tides of
+/// the sea's current (`tides`).
+pub const WORLD_VECS: usize = WIND_VECS + 1 + TIDES_VECS;
+
+/// The `vec4`s the tides of the sea's current take: the three of the current square to the shore and the one
+/// its bar's crest dries at, then the four of the current along the shore.
+pub const TIDES_VECS: usize = 2;
+
+/// The map's tides of the sea's current as the shader reads them (`TIDES_VECS`).
+pub fn tides(tides: &atrium_tiles::CurrentTides) -> [[f32; 4]; TIDES_VECS] {
+    let [high, middle, low] = tides.square.map(|fall| fall as f32);
+    [
+        [high, middle, low, tides.gone as f32],
+        tides.angled.map(|fall| fall as f32),
+    ]
+}
 
 /// The `vec4`s of the whole uniform: the wind's numbers, the shelter's place, then the look's (`look.rs`).
 pub fn uniform_vecs() -> usize {
@@ -175,24 +186,29 @@ pub fn uniform_vecs() -> usize {
 /// The `vec4`s a table of 65 numbers takes.
 const TABLE_VECS: usize = (TABLE_STEPS + 1).div_ceil(4);
 
-/// Everything the shader knows of the wind, as the numbers of a uniform buffer (`WaterWorld` in
-/// `water.wgsl`), made from the physics of `waves.rs`. A change of wind is a new one of these
-/// written over the old: no pipeline and no texture changes with it.
+/// Everything the shader knows of the wind and the sea, as the numbers of a uniform buffer (`WaterWorld` in
+/// `water.wgsl`), made from the physics of `waves.rs`, with the swell of a storm `days_since_storm` ago. A change
+/// of wind or of the storm's days is a new one of these written over the old: no pipeline and no texture changes
+/// with it.
 ///
 /// - `wind`: its speed, the direction it goes in (east, north), and the speed of the surface
 ///   current it drives;
 /// - `sea`: the height and period of the sea the wind raises on the coast's fetch for its
-///   direction, the length of a stretch of its crests that break together, and the fetch;
+///   direction with the storm's swell (`waves::with_swell`), the length of a stretch of its crests that break
+///   together, and the fetch;
 /// - the travel time of that wave to the shore up a beach of slope 1, its wavelength and its
 ///   shoaling coefficient at the depths of the tables (to `TABLE_DEPTH_METRES`), and the ripples at the fetches of the ripple table (height,
 ///   wavelength, group speed, cover);
 /// - how much higher the wave is on a current against it, at those depths and the currents of
 ///   `wave_current.rs`, depth after depth.
-pub fn world(wind: Wind) -> Vec<[f32; 4]> {
+pub fn world(wind: Wind, days_since_storm: Option<u32>) -> Vec<[f32; 4]> {
     let speed = wind.speed();
     let [east, north] = wind.towards();
     let fetch = waves::sea_fetch(wind.bearing_degrees());
-    let sea = waves::sea_state(speed, fetch);
+    let sea = waves::with_swell(
+        waves::sea_state(speed, fetch),
+        waves::storm_swell(days_since_storm),
+    );
     let mut words = Vec::with_capacity(WIND_VECS);
     words.push([
         speed as f32,
@@ -282,7 +298,7 @@ mod tests {
             Wind::new(17.0, 90.0).unwrap(),
             Wind::new(30.0, 270.0).unwrap(),
         ] {
-            let words = world(wind);
+            let words = world(wind, None);
             assert_eq!(words.len(), WIND_VECS);
             assert!(
                 words.iter().flatten().all(|number| number.is_finite()),
@@ -292,9 +308,24 @@ mod tests {
     }
 
     #[test]
+    fn a_storm_leaves_a_swell_that_raises_the_sea_and_settles_over_the_days() {
+        let wind = Wind::new(4.0, 225.0).unwrap();
+        let calm = world(wind, None)[1][0];
+        let heights: Vec<f32> = [0, 1, 2, 7]
+            .map(|days| world(wind, Some(days))[1][0])
+            .to_vec();
+        // the day it passes a metre and a half of swell over the breeze's sea, then less each day, gone by a week
+        assert!(heights[0] > 1.5 && heights[0] < 1.6, "{heights:?}");
+        assert!(heights[0] > heights[1] && heights[1] > heights[2] && heights[2] > calm);
+        assert_eq!(heights[3], calm);
+        // and its period is the swell's more than the breeze's
+        assert!(world(wind, Some(0))[1][1] > 7.0);
+    }
+
+    #[test]
     fn the_worlds_numbers_are_the_physics_of_the_wind() {
         let wind = Wind::new(8.0, 225.0).unwrap();
-        let words = world(wind);
+        let words = world(wind, None);
         // speed, direction, the surface current
         assert_eq!(words[0][0], 8.0);
         assert!((words[0][1] - 0.5f32.sqrt()).abs() < 1e-6);
@@ -323,8 +354,8 @@ mod tests {
 
     #[test]
     fn a_change_of_wind_changes_numbers_and_nothing_that_is_a_shape() {
-        let calm = world(Wind::new(0.0, 225.0).unwrap());
-        let gale = world(Wind::new(17.0, 225.0).unwrap());
+        let calm = world(Wind::new(0.0, 225.0).unwrap(), None);
+        let gale = world(Wind::new(17.0, 225.0).unwrap(), None);
         assert_ne!(calm, gale);
         assert_eq!(calm.len(), gale.len());
         // no wind, no waves

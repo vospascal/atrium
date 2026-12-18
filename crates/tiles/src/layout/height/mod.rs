@@ -72,7 +72,7 @@ use locate::Locator;
 
 pub(crate) use circulation::Circulation;
 pub use circulation::{
-    SeaCurrent, CURRENT_FALLS, CURRENT_GONE_FALL, CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT,
+    CurrentTides, SeaCurrent, ANGLED_TIDES, CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT,
     UPSTREAM_AGES,
 };
 pub(crate) use contours::Contour;
@@ -218,6 +218,10 @@ pub(crate) struct Surface {
     /// offshore lighthouse (`offshore_site`).
     in_the_water: Vec<Landmark>,
     seed: u64,
+    /// The tides the sea's current is solved at, which follow the bar the days since a storm leave.
+    current_tides: CurrentTides,
+    /// The days since a storm the map says (`TileMap::days_since_storm`).
+    days_since_storm: Option<u32>,
     /// What all of the above is near each part of the map, as one number a cell.
     prints: Prints,
 }
@@ -405,6 +409,8 @@ impl Surface {
             beach,
             in_the_water: Vec::new(),
             seed,
+            current_tides: CurrentTides::after(days_since_storm),
+            days_since_storm,
             prints: Prints::none(),
         };
         // turned to face out to sea, the way from the beach it stands off: its light's white sector shines out
@@ -609,6 +615,16 @@ impl Surface {
             _ => prints::text(&mouth.map(|mouth| &mouth.borders)),
         });
         (prints::text(&(prints[0], prints[1])), prints[2])
+    }
+
+    /// The tides the sea's current is solved at (`CurrentTides`), whether the map has a beach of sand or not.
+    pub(crate) fn current_tides(&self) -> CurrentTides {
+        self.current_tides
+    }
+
+    /// The days since a storm the map says (`TileMap::days_since_storm`).
+    pub(crate) fn days_since_storm(&self) -> Option<u32> {
+        self.days_since_storm
     }
 
     /// The current the waves drive along the sandy beaches, on the bed of `samples` (`circulation.rs`);
@@ -1007,23 +1023,32 @@ const LIGHTHOUSE_LEAST: f64 = 4.0;
 
 /// Where the lighthouse stands, if a map has one: on the highest ground behind its sandy beaches, looked
 /// for square to the shore behind every beach post (`LIGHTHOUSE_BEHIND`), if that is a dune
-/// (`LIGHTHOUSE_LEAST`). The first of equal heights, so the same map has it in the same place.
+/// (`LIGHTHOUSE_LEAST`). The first of equal heights, so the same map has it in the same place. It is turned
+/// with its door to the land, the way from the post it was found behind (Pascal's model has its door to the
+/// south, its foot's porch and steps; a quarter turn more than the landward way's angle).
 fn lighthouse(posts: &[beach::Post], samples: &relief::Samples) -> Option<Landmark> {
     let steps = ((LIGHTHOUSE_BEHIND.1 - LIGHTHOUSE_BEHIND.0) / LIGHTHOUSE_STEP) as usize;
-    let mut best: Option<(f64, Point)> = None;
+    let mut best: Option<(f64, Point, Point)> = None;
     for post in posts {
         for step in 0..=steps {
             let behind = LIGHTHOUSE_BEHIND.0 + step as f64 * LIGHTHOUSE_STEP;
             let at = post.at + post.landward * behind;
             if let Some(height) = samples.height_at(at) {
-                if best.is_none_or(|(highest, _)| height > highest) {
-                    best = Some((height, at));
+                if best.is_none_or(|(highest, _, _)| height > highest) {
+                    best = Some((height, at, post.landward));
                 }
             }
         }
     }
-    best.filter(|(height, _)| *height >= LIGHTHOUSE_LEAST)
-        .map(|(_, at)| Landmark::new(LandmarkKind::Lighthouse, at.x, at.y))
+    best.filter(|(height, _, _)| *height >= LIGHTHOUSE_LEAST)
+        .map(|(_, at, landward)| {
+            Landmark::turned(
+                LandmarkKind::Lighthouse,
+                at.x,
+                at.y,
+                landward.y.atan2(landward.x) + std::f64::consts::FRAC_PI_2,
+            )
+        })
 }
 
 /// How far out from a beach post the offshore lighthouse is looked for, square to the shore, in metres,
@@ -1399,6 +1424,25 @@ mod tests {
                 (high.max(bed.level), low.min(bed.level))
             });
         assert!(highest > -0.3 && lowest < -1.5, "{highest} {lowest}");
+    }
+
+    #[test]
+    fn the_lighthouse_on_the_dunes_has_its_door_to_the_land() {
+        // the model's door is to its south: turned, it is the way from the sea, so the ground is higher out
+        // from the door than out from the side away from it, which is the sea's
+        let layout = wide_sea();
+        let samples = &layout.relief().samples;
+        let landmarks = layout.surface.landmarks(samples);
+        let lighthouse = landmarks
+            .iter()
+            .find(|landmark| landmark.kind() == LandmarkKind::Lighthouse)
+            .expect("a wide sea's dunes have a lighthouse");
+        let turn = lighthouse.turn();
+        let door = Point::new(turn.sin(), -turn.cos());
+        let at = Point::new(lighthouse.east(), lighthouse.north());
+        let (to_the_door, away) = (at + door * 200.0, at - door * 200.0);
+        assert_ne!(layout.surface.ground(to_the_door), Some(TileKind::Sea));
+        assert_eq!(layout.surface.ground(away), Some(TileKind::Sea), "{door:?}");
     }
 
     #[test]

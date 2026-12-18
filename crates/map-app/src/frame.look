@@ -204,3 +204,9 @@ sector_glow = 0.1
 
 # range: 5 to 500
 sector_metres = 20
+
+# The light the night's drawing stands for, in lux: a lighthouse's light falling on the ground brightens it by its own
+# lux over this (a full moon gives 0.05 to 0.3 lux; a starlit night 0.001). By eye, as the drawing's night is not a
+# measured light.
+# range: 0.01 to 10
+lamp_night_lux = 0.1

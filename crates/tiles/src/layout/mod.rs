@@ -60,7 +60,7 @@ pub(crate) use fields::TOLD as TRAMLINE_TOLD;
 use height::Rises;
 pub(crate) use height::{Circulation, Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP};
 pub use height::{
-    SeaCurrent, CURRENT_FALLS, CURRENT_GONE_FALL, CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT,
+    CurrentTides, SeaCurrent, ANGLED_TIDES, CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT,
     UPSTREAM_AGES,
 };
 pub(crate) use index::{spot, PathIndex, Segment, SegmentIndex, SLACK};

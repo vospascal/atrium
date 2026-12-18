@@ -60,12 +60,13 @@ pub struct WaterProbe {
 }
 
 /// The parts of the sea's current at a sample, for waves of `atrium_tiles::CURRENT_WAVE_HEIGHT`, in metres a
-/// second east and north: square to the shore at each tide of `atrium_tiles::CURRENT_FALLS`, and along it for
-/// each metre a second of the waves' way east (the first) and north (the second) over their speed in deep water.
+/// second east and north: square to the shore at each tide of `CurrentTides::square`, and along it at each tide of
+/// `CurrentTides::angled` for each metre a second of the waves' way east (the first) and north (the
+/// second) over their speed in deep water.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct SeaCurrentProbe {
     pub square: [[f32; 2]; 3],
-    pub angled: [[f32; 2]; 2],
+    pub angled: [[[f32; 2]; 2]; atrium_tiles::ANGLED_TIDES],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

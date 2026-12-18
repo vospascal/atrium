@@ -154,6 +154,8 @@ impl Headless {
             .fingerprints()
             .map(|(piece, _)| piece)
             .collect();
+        self.screen
+            .set_map_sea(crate::screen::MapSea::of(survey.pieces()));
         let _ = self.screen.page_arrived(
             revision,
             extent::page_of(self.session.map()),
@@ -583,6 +585,9 @@ pub fn refresh(
         .screen
         .page_arrived(revision, laid.extent, laid.on_page, &laid.draw)
         .unwrap_or_else(|| unreachable!("a picture shows one page at a time"));
+    state
+        .screen
+        .set_map_sea(crate::screen::MapSea::of(&laid.pieces));
     for piece in &change.dropped {
         let piece = *piece;
         renderer.remove_chunk(piece);

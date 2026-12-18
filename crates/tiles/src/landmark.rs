@@ -77,10 +77,6 @@ impl Bed {
 }
 
 impl Landmark {
-    pub(crate) fn new(kind: LandmarkKind, east: f64, north: f64) -> Landmark {
-        Landmark::turned(kind, east, north, 0.0)
-    }
-
     pub(crate) fn turned(kind: LandmarkKind, east: f64, north: f64, turn: f64) -> Landmark {
         Landmark {
             kind,

@@ -21,8 +21,8 @@ pub const FORM: Form = Form {
     sunk: 0.4,
     stands: Stands::AlongTheGround,
     shaded: false,
-    // a stretch of poles casts none of its own yet: its poles are not one shape (map-app README, "Landmarks")
-    casts: Casts::Nothing,
+    // each pole as an upright of its own, standing on the bed under it
+    casts: Casts::EachPiece,
 };
 
 #[cfg(test)]

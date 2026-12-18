@@ -24,7 +24,8 @@ use crate::terrain::Terrain;
 use crate::trees;
 
 pub use lamp::{
-    told as lamps_told, Lamp, Told as LampsTold, MOST as MOST_LAMPS, SECTORS as LAMP_SECTORS,
+    intensity as lamp_intensity, told as lamps_told, Lamp, Told as LampsTold, MOST as MOST_LAMPS,
+    SECTORS as LAMP_SECTORS, WORDS as LAMP_WORDS,
 };
 
 /// How a kind of landmark is made: its model, how high it stands over its foot, how wide it is (`None`:
@@ -52,6 +53,10 @@ pub enum Casts {
     Upright,
     /// An ellipsoid as high and, on average, as wide as it: a round bale lying on the field.
     Lying,
+    /// Each piece of its model, a set of triangles joined to each other and to no others, as an upright cylinder as
+    /// high as the piece stands over the ground under it and as wide as it is round its middle half: a groyne's
+    /// stretch of poles, each pole a piece (`poles`).
+    EachPiece,
     /// None of its own.
     Nothing,
 }
@@ -118,19 +123,12 @@ pub fn triangles(terrain: &Terrain) -> Vec<(LandmarkKind, Vec<ModelledVertex>)> 
                 by_kind.len() - 1
             }
         };
-        // a landmark on the generator's bed stands on it, wherever the drawn ground is (`Landmark::bed`)
-        let (sin, cos) = landmark.turn().sin_cos();
         placed(
             kind,
             landmark.east(),
             landmark.north(),
             landmark.turn(),
-            |east, north| match landmark.bed() {
-                Some(bed) => {
-                    bed.at((east - landmark.east()) * cos + (north - landmark.north()) * sin)
-                }
-                None => terrain.height_or_paper(east, north),
-            },
+            ground_under(&landmark, terrain),
             &mut by_kind[index].1,
         );
     }
@@ -141,39 +139,179 @@ pub fn triangles(terrain: &Terrain) -> Vec<(LandmarkKind, Vec<ModelledVertex>)> 
 /// What casts the sun's shadow of each landmark on `terrain`'s held chunks that casts one (`Casts`), as the trees'
 /// shadow pass is given a tree: no colours, as the pass only reads the shape.
 pub fn casters_on(terrain: &Terrain) -> Vec<trees::TreeInstance> {
-    terrain
-        .landmarks()
-        .filter_map(|landmark| {
-            let kind = landmark.kind();
-            let form = form(kind);
-            let foot = foot(kind, landmark.east(), landmark.north(), |east, north| {
-                terrain.height_or_paper(east, north)
+    let mut casters = Vec::new();
+    for landmark in terrain.landmarks() {
+        let kind = landmark.kind();
+        let form = form(kind);
+        let ground = ground_under(&landmark, terrain);
+        let (east, north) = (landmark.east(), landmark.north());
+        let height = form.height;
+        match form.casts {
+            Casts::Nothing => {}
+            Casts::Upright => casters.push(upright(
+                [east, north, foot(kind, east, north, &ground)],
+                upright_radius(kind),
+                height,
+            )),
+            Casts::Lying => {
+                let half = (height / 2.0) as f32;
+                casters.push(trees::TreeInstance {
+                    radius: lying_radius(kind) as f32,
+                    crown_middle: half,
+                    crown_half_height: half,
+                    trunk_radius: 0.0,
+                    trunk_height: 0.0,
+                    ..upright([east, north, foot(kind, east, north, &ground)], 0.0, 0.0)
+                });
+            }
+            Casts::EachPiece => {
+                let (model, form) = (model(kind), form);
+                let (least, most) = model.bounds();
+                let middle = |axis: usize| f64::from(least[axis] + most[axis]) / 2.0;
+                let across = f64::from((most[0] - least[0]).max(most[2] - least[2]));
+                let tall = (form.height + form.sunk) / f64::from(most[1] - least[1]);
+                let wide = form.width.map_or(tall, |width| width / across);
+                let (sin, cos) = landmark.turn().sin_cos();
+                for piece in pieces(kind) {
+                    let (x, z) = (piece.centre[0] - middle(0), -(piece.centre[1] - middle(2)));
+                    let at = [
+                        east + (x * cos - z * sin) * wide,
+                        north + (x * sin + z * cos) * wide,
+                    ];
+                    let under = ground(at[0], at[1]);
+                    // the piece stands from the ground to its top, which is the sunk foot's level plus its own height
+                    let top = under - form.sunk + (piece.top - f64::from(least[1])) * tall;
+                    if top > under {
+                        casters.push(upright(
+                            [at[0], at[1], under],
+                            piece.radius * wide,
+                            top - under,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    casters
+}
+
+/// The ground a landmark stands on: the generator's bed where it says one (`Landmark::bed`: a groyne's poles in the
+/// sea), wherever the drawn ground is, and the drawn ground elsewhere.
+fn ground_under<'a>(
+    landmark: &'a atrium_tiles::Landmark,
+    terrain: &'a Terrain,
+) -> impl Fn(f64, f64) -> f64 + 'a {
+    let (sin, cos) = landmark.turn().sin_cos();
+    move |east, north| match landmark.bed() {
+        Some(bed) => bed.at((east - landmark.east()) * cos + (north - landmark.north()) * sin),
+        None => terrain.height_or_paper(east, north),
+    }
+}
+
+/// An upright cylinder standing on `foot` (east, north, up), `radius` wide and `height` high with its top rounded,
+/// as the trees' shadow pass is given a trunk and crown: no colours, as the pass only reads the shape.
+fn upright(foot: [f64; 3], radius: f64, height: f64) -> trees::TreeInstance {
+    let (radius, height) = (radius as f32, height as f32);
+    trees::TreeInstance {
+        foot: foot.map(|part| part as f32),
+        radius,
+        crown_middle: height - radius,
+        crown_half_height: radius,
+        trunk_radius: radius,
+        trunk_height: height - radius,
+        trunk_sink: 0.0,
+        crown_colour: [0; 4],
+        outline_colour: [0; 4],
+        trunk_colour: [0; 4],
+        growth: 0.0,
+    }
+}
+
+/// A piece of a model (`Casts::EachPiece`), in the model's own units and axes: the middle of its points across
+/// (x and z), how far they reach from it round the middle half of its height (the middle of their reaches), and
+/// its highest point (y).
+#[derive(Debug, Clone, Copy)]
+struct ModelPiece {
+    centre: [f64; 2],
+    radius: f64,
+    top: f64,
+}
+
+/// The pieces of `kind`'s model, found once: the sets of its points joined by its triangles.
+fn pieces(kind: LandmarkKind) -> &'static [ModelPiece] {
+    static FOUND: [OnceLock<Vec<ModelPiece>>; LandmarkKind::ALL.len()] =
+        [const { OnceLock::new() }; LandmarkKind::ALL.len()];
+    FOUND[kind as usize].get_or_init(|| pieces_of(model(kind)))
+}
+
+/// The pieces of `model`: its points joined by its triangles and to the points at the same place (a model's points
+/// are split where its picture or its normals are, so a pole came out as twelve pieces), less a flat piece (a
+/// tenth of the model's height or less: a pole's cap under its foot, in the sand), each set with the middle of its points across, how far
+/// they reach round its middle half of its height and its top.
+fn pieces_of(model: &Model) -> Vec<ModelPiece> {
+    let mut parent: Vec<usize> = (0..model.points.len()).collect();
+    fn root(parent: &mut [usize], mut index: usize) -> usize {
+        while parent[index] != index {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        index
+    }
+    let mut at_place: std::collections::HashMap<[i64; 3], usize> = Default::default();
+    for (index, point) in model.points.iter().enumerate() {
+        let place = point
+            .position
+            .map(|part| (f64::from(part) * 1e4).round() as i64);
+        let first = *at_place.entry(place).or_insert(index);
+        let (first, other) = (root(&mut parent, first), root(&mut parent, index));
+        parent[other] = first;
+    }
+    for triangle in &model.triangles {
+        let first = root(&mut parent, triangle[0] as usize);
+        for &corner in &triangle[1..] {
+            let other = root(&mut parent, corner as usize);
+            parent[other] = first;
+        }
+    }
+    let mut sets: std::collections::BTreeMap<usize, Vec<[f32; 3]>> = Default::default();
+    for index in 0..model.points.len() {
+        let set = root(&mut parent, index);
+        sets.entry(set)
+            .or_default()
+            .push(model.points[index].position);
+    }
+    let (least, most) = model.bounds();
+    let flat = 0.1 * (most[1] - least[1]);
+    sets.into_values()
+        .filter(|points| {
+            let heights = points.iter().map(|point| point[1]);
+            heights.clone().fold(f32::MIN, f32::max) - heights.fold(f32::MAX, f32::min) > flat
+        })
+        .map(|points| {
+            let count = points.len() as f64;
+            let centre = [0, 2].map(|axis| {
+                points
+                    .iter()
+                    .map(|point| f64::from(point[axis]))
+                    .sum::<f64>()
+                    / count
             });
-            let height = form.height as f32;
-            let (radius, middle, half, trunk_radius, trunk_height) = match form.casts {
-                Casts::Nothing => return None,
-                Casts::Upright => {
-                    let radius = upright_radius(kind) as f32;
-                    (radius, height - radius, radius, radius, height - radius)
-                }
-                Casts::Lying => {
-                    let half = height / 2.0;
-                    (lying_radius(kind) as f32, half, half, 0.0, 0.0)
-                }
-            };
-            Some(trees::TreeInstance {
-                foot: [landmark.east() as f32, landmark.north() as f32, foot as f32],
-                radius,
-                crown_middle: middle,
-                crown_half_height: half,
-                trunk_radius,
-                trunk_height,
-                trunk_sink: 0.0,
-                crown_colour: [0; 4],
-                outline_colour: [0; 4],
-                trunk_colour: [0; 4],
-                growth: 0.0,
-            })
+            let low = points.iter().map(|point| point[1]).fold(f32::MAX, f32::min);
+            let top = points.iter().map(|point| point[1]).fold(f32::MIN, f32::max);
+            let (from, to) = (low + 0.25 * (top - low), low + 0.75 * (top - low));
+            let mut reaches: Vec<f64> = points
+                .iter()
+                .filter(|point| (from..=to).contains(&point[1]))
+                .map(|point| {
+                    (f64::from(point[0]) - centre[0]).hypot(f64::from(point[2]) - centre[1])
+                })
+                .collect();
+            reaches.sort_by(f64::total_cmp);
+            ModelPiece {
+                centre,
+                radius: reaches.get(reaches.len() / 2).copied().unwrap_or(0.0),
+                top: f64::from(top),
+            }
         })
         .collect()
 }
@@ -559,11 +697,26 @@ mod tests {
         assert!((0.12..=0.18).contains(&post), "{post}");
         let bale = lying_radius(LandmarkKind::RoundBale);
         assert!((0.5..=0.9).contains(&bale), "{bale}");
-        // a groyne casts none of its own
-        assert!(matches!(
-            form(LandmarkKind::GroynePoles).casts,
-            Casts::Nothing
-        ));
+    }
+
+    #[test]
+    fn a_stretch_of_a_groyne_casts_each_of_its_ninety_poles_as_a_pole() {
+        // the model is 90 copies of a post (`groyne_poles.rs`), 20 to 25 cm across and standing 1.4 to 2.0 m out
+        // of the sand, 0.4 m into it, a few broken off short (`scripts/groyne-poles.py`)
+        let (model, form) = (
+            model(LandmarkKind::GroynePoles),
+            form(LandmarkKind::GroynePoles),
+        );
+        let (least, most) = model.bounds();
+        let tall = (form.height + form.sunk) / f64::from(most[1] - least[1]);
+        let poles = pieces(LandmarkKind::GroynePoles);
+        assert_eq!(poles.len(), 90);
+        for pole in poles {
+            let across = 2.0 * pole.radius * tall;
+            let out = (pole.top - f64::from(least[1])) * tall - form.sunk;
+            assert!((0.15..=0.3).contains(&across), "{across}");
+            assert!((0.5..=2.05).contains(&out), "{out}");
+        }
     }
 
     #[test]

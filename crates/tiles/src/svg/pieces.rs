@@ -21,7 +21,7 @@ use crate::grounds::Grounds;
 use crate::heights::Heights;
 use crate::kinds::TileKind;
 use crate::landmark::{Landmark, LandmarkKind};
-use crate::layout::{Layout, Pool};
+use crate::layout::{CurrentTides, Layout, Pool};
 use crate::parallel::in_parallel;
 use crate::piece::Piece;
 use crate::point::Point;
@@ -54,6 +54,10 @@ pub struct Pieces {
     entries: Vec<Entry>,
     /// The number of the ground of the layout they were cut of (`Layout::ground_id`).
     ground: u64,
+    /// The tides the sea's current of their water was solved at.
+    current_tides: CurrentTides,
+    /// The days since a storm their map says.
+    days_since_storm: Option<u32>,
     /// What they were cut with that the next pieces take again.
     carried: Carried,
     /// How many pieces took their text from the earlier pieces and were not written.
@@ -106,6 +110,18 @@ struct Entry {
 }
 
 impl Pieces {
+    /// The tides the sea's current of their water was solved at, in metres below high water: what a consumer
+    /// puts the current together between (`SeaCurrent`, `Water::sea_current`).
+    pub fn current_tides(&self) -> CurrentTides {
+        self.current_tides
+    }
+
+    /// The days since a storm their map says (`TileMap::days_since_storm`): what the sea of their water is
+    /// besides the wind's.
+    pub fn days_since_storm(&self) -> Option<u32> {
+        self.days_since_storm
+    }
+
     /// The shading these pieces were cut with, if they were cut of the ground numbered `ground`
     /// with pools whose print is `pools`.
     pub(super) fn shading(&self, ground: u64, pools: u64) -> Option<&shading::Kept> {
@@ -542,6 +558,8 @@ pub(super) fn cut(
     Pieces {
         entries,
         ground: layout.ground_id(),
+        current_tides: layout.surface.current_tides(),
+        days_since_storm: layout.surface.days_since_storm(),
         carried,
         #[cfg(test)]
         taken,

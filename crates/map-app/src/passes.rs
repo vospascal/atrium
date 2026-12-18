@@ -214,7 +214,8 @@ pub fn plan(
     // the haze is of a walk: from above the map is a model on a table, with no air between
     let haze = haze.filter(|_| view.view.walking);
     let tint = light.map_or([1.0; 3], |light| light.tint);
-    let lamps_show = (0..lamps.len() / 2).any(|index| lamps[2 * index][3] > 0.0);
+    let words = crate::landmarks::LAMP_WORDS;
+    let lamps_show = (0..lamps.len() / words).any(|index| lamps[words * index][3] > 0.0);
     if !depth_of_field && !occlusion && sun.is_none() && haze.is_none() && !lamps_show {
         return None;
     }
@@ -303,21 +304,25 @@ pub fn plan(
 pub fn shader_text() -> String {
     let mut text = String::new();
     text.push_str(&format!(
-        "// how many lamps the pass is told of (`landmarks::MOST_LAMPS`)\nconst LAMPS: i32 = {};\n",
-        crate::landmarks::MOST_LAMPS
+        "// how many lamps the pass is told of (`landmarks::MOST_LAMPS`), in how many words each\nconst LAMPS: i32 = {};\nconst LAMP_WORDS: i32 = {};\nconst LAMP_VECS: u32 = {};\n",
+        crate::landmarks::MOST_LAMPS,
+        crate::landmarks::LAMP_WORDS,
+        crate::landmarks::MOST_LAMPS * crate::landmarks::LAMP_WORDS
     ));
-    text.push_str("// a fixed light's sectors (`landmarks::LAMP_SECTORS`): from and to which bearing, radians from its tower's way, and its colour\n");
+    text.push_str("// a fixed light's sectors (`landmarks::LAMP_SECTORS`): from and to which bearing, radians from its tower's way, and its colour and how bright it is (candela)\n");
     text.push_str(&format!(
         "const SECTORS: array<vec4<f32>, {count}> = array<vec4<f32>, {count}>(",
         count = 2 * crate::landmarks::LAMP_SECTORS.len()
     ));
-    for (index, (from, to, [red, green, blue])) in crate::landmarks::LAMP_SECTORS.iter().enumerate()
+    for (index, (from, to, [red, green, blue], range)) in
+        crate::landmarks::LAMP_SECTORS.iter().enumerate()
     {
         let separator = if index == 0 { "" } else { ", " };
         text.push_str(&format!(
-            "{separator}vec4<f32>({:?}, {:?}, 0.0, 0.0), vec4<f32>({red:?}, {green:?}, {blue:?}, 0.0)",
+            "{separator}vec4<f32>({:?}, {:?}, 0.0, 0.0), vec4<f32>({red:?}, {green:?}, {blue:?}, {:?})",
             from.to_radians() as f32,
             to.to_radians() as f32,
+            crate::landmarks::lamp_intensity(*range) as f32,
         ));
     }
     text.push_str(&format!(
@@ -347,7 +352,8 @@ mod tests {
     use super::*;
 
     /// No lamp shows.
-    const NO_LAMPS: LampsTold = [[0.0; 4]; 8];
+    const NO_LAMPS: LampsTold =
+        [[0.0; 4]; crate::landmarks::LAMP_WORDS * crate::landmarks::MOST_LAMPS];
     use crate::camera::Camera;
     use crate::geometry::{MetreRect, PixelRect};
 

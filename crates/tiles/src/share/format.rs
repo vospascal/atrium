@@ -13,6 +13,7 @@
 //! | number of changes | number |
 //! | each change: the gap from the one before, and the tile there | number, tile |
 //! | the paths: the generated path erased, and the ways drawn (`way_code`) | bit, numbers |
+//! | the days since a storm: 0 when the map does not say, else one more than the days | number |
 //! | zeros up to a whole number of characters | 0 to 4 |
 //! | checksum of everything above | 16 |
 //!
@@ -34,15 +35,15 @@ use crate::TilesError;
 use super::base32::{self, CHARACTER_BITS};
 
 /// The version of this layout of bits. A code made by another one is refused.
-pub(super) const FORMAT_VERSION: u64 = 3;
+pub(super) const FORMAT_VERSION: u64 = 4;
 
 /// The most rows or columns a position can have: far beyond any map a person edits by hand, and
 /// what keeps a position's arithmetic far from overflowing.
 pub(super) const MOST_ROWS_OR_COLUMNS: u64 = 1 << 24;
 
 /// The fewest bits of a code: the nine numbers of the header at their smallest, the paths at their
-/// fewest (a bit and a number), and the checksum.
-const FEWEST_BITS: usize = 9 * 4 + 1 + 4 + CHECKSUM_BITS as usize;
+/// fewest (a bit and a number), the days since a storm, and the checksum.
+const FEWEST_BITS: usize = 9 * 4 + 1 + 4 + 4 + CHECKSUM_BITS as usize;
 
 /// A tile that differs from the start's: where it is, and what stands there (`None`: no tile).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +75,7 @@ pub(super) struct Code {
     /// In the order of their positions, no two at one.
     pub(super) changes: Vec<Change>,
     pub(super) paths: Paths,
+    pub(super) days_since_storm: Option<u32>,
 }
 
 impl Code {
@@ -112,6 +114,7 @@ pub(super) fn encode(code: &Code) -> String {
         next = position + 1;
     }
     way_code::write(&mut writer, &code.paths);
+    writer.write_number(code.days_since_storm.map_or(0, |days| u64::from(days) + 1));
     seal(writer)
 }
 
@@ -176,6 +179,7 @@ pub(super) fn decode(text: &str) -> Result<Code, TilesError> {
         },
         changes: Vec::new(),
         paths: Paths::default(),
+        days_since_storm: None,
     };
     if [code.reach.north, code.reach.west, code.reach.east]
         .iter()
@@ -202,6 +206,14 @@ pub(super) fn decode(text: &str) -> Result<Code, TilesError> {
         next = position + 1;
     }
     code.paths = way_code::read(&mut reader)?;
+    code.days_since_storm = match reader.read_number()? {
+        0 => None,
+        said => Some(u32::try_from(said - 1).map_err(|_| {
+            TilesError::new(
+                "the days since a storm in the code are too many to be a number of days",
+            )
+        })?),
+    };
     let left = reader.rest();
     if left.len() >= CHARACTER_BITS || left.iter().any(|bit| *bit) {
         return Err(TilesError::new(
