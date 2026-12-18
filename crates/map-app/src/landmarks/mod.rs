@@ -2,10 +2,13 @@
 //! lighthouse, Pascal's models made light in Blender (`scripts/optimize-model.py`), each drawn with its
 //! own picture. A landmark is lit as the map lights a thing that stands: the side towards the drawing's
 //! light a little whiter and the side away from it darker, with the trees' tones (`trees.rs`). Its foot
-//! is on the drawn ground. Each kind's model and size are in a file of its own; this one places them.
+//! is on the drawn ground, or on the generator's bed where it says one (`Landmark::bed`: a groyne's poles in
+//! the sea). Each kind's model and size are in a file of its own; this one places them.
 //! Pure: the triangles are a function of where the landmarks are, of the ground and of the models.
 
 mod beach_post;
+mod groyne_poles;
+mod groyne_stones;
 mod lamp;
 mod lighthouse;
 mod offshore_lighthouse;
@@ -45,6 +48,9 @@ pub enum Stands {
     /// The foot of the mound of the sea's bed the generator raised under it (`LandmarkKind::mound`),
     /// whatever the drawn ground: the offshore lighthouse at low water, in its heap of stones.
     OnItsMound,
+    /// Each point of it on the ground under that point, so a long thing follows the ground's fall along it: a
+    /// stretch of a groyne's poles going down with the bed.
+    AlongTheGround,
 }
 
 /// The form of a kind of landmark.
@@ -54,6 +60,8 @@ fn form(kind: LandmarkKind) -> &'static Form {
         LandmarkKind::Lighthouse => &lighthouse::FORM,
         LandmarkKind::OffshoreLighthouse => &offshore_lighthouse::FORM,
         LandmarkKind::RoundBale => &round_bale::FORM,
+        LandmarkKind::GroynePoles => &groyne_poles::FORM,
+        LandmarkKind::GroyneStones => &groyne_stones::FORM,
     }
 }
 
@@ -95,12 +103,19 @@ pub fn triangles(terrain: &Terrain) -> Vec<(LandmarkKind, Vec<ModelledVertex>)> 
                 by_kind.len() - 1
             }
         };
+        // a landmark on the generator's bed stands on it, wherever the drawn ground is (`Landmark::bed`)
+        let (sin, cos) = landmark.turn().sin_cos();
         placed(
             kind,
             landmark.east(),
             landmark.north(),
             landmark.turn(),
-            |east, north| terrain.height_or_paper(east, north),
+            |east, north| match landmark.bed() {
+                Some(bed) => {
+                    bed.at((east - landmark.east()) * cos + (north - landmark.north()) * sin)
+                }
+                None => terrain.height_or_paper(east, north),
+            },
             &mut by_kind[index].1,
         );
     }
@@ -238,6 +253,7 @@ fn foot(kind: LandmarkKind, east: f64, north: f64, ground: impl Fn(f64, f64) -> 
         Stands::OnItsMound => kind
             .mound()
             .map_or_else(|| ground(east, north), |mound| mound.foot_level),
+        Stands::AlongTheGround => ground(east, north),
         Stands::OnTheGround => (0..8)
             .map(|step| {
                 let angle = f64::from(step) * std::f64::consts::FRAC_PI_4;
@@ -281,6 +297,10 @@ fn placed(
             let [normal_east, normal_north] = turned(normal[0], normal[1]);
             let normal = [normal_east, normal_north, normal[2]];
             let [out_east, out_north] = turned((x - middle(0)) * wide, -(z - middle(2)) * wide);
+            let foot = match form.stands {
+                Stands::AlongTheGround => ground(east + out_east, north + out_north),
+                Stands::OnTheGround | Stands::OnItsMound => foot,
+            };
             ModelledVertex {
                 position: [
                     (east + out_east) as f32,

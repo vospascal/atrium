@@ -55,7 +55,7 @@ mod water;
 use std::sync::Arc;
 
 use crate::kinds::{rules, LineFamily, Role, Swales, TileKind, TIDE_RANGE_METRES};
-use crate::landmark::{Landmark, LandmarkKind};
+use crate::landmark::{Bed, Landmark, LandmarkKind, GROYNE_SECTION_METRES};
 use crate::layout::bars::Bar;
 use crate::layout::chains::Chain;
 use crate::layout::index::{segments_of, Segment, SegmentIndex};
@@ -551,8 +551,43 @@ impl Surface {
             .map(|post| Landmark::new(LandmarkKind::BeachPost, post.at.x, post.at.y))
             .collect();
         landmarks.extend(lighthouse(&beach.posts, samples));
+        let stretches = [
+            (beach::Built::OfPoles, LandmarkKind::GroynePoles),
+            (beach::Built::OfStone, LandmarkKind::GroyneStones),
+        ]
+        .into_iter()
+        .flat_map(|(built, kind)| {
+            beach
+                .stretches(built)
+                .into_iter()
+                .map(move |stretch| (kind, stretch))
+        });
+        landmarks.extend(stretches.filter_map(|(kind, (at, turn))| {
+            // the bed under its two ends, so its poles or boulders go down with it and not in steps of a stretch
+            let half = Point::new(turn.cos(), turn.sin()) * (GROYNE_SECTION_METRES / 2.0);
+            let (back, front) = (samples.height_at(at - half)?, samples.height_at(at + half)?);
+            let bed = Bed {
+                level: (back + front) / 2.0,
+                rise: (front - back) / GROYNE_SECTION_METRES,
+            };
+            Some(Landmark::on_the_bed(kind, (at.x, at.y), turn, bed))
+        }));
         landmarks.extend(self.in_the_water.iter().copied());
         landmarks
+    }
+
+    /// How much of the ground at `point` is the stones of a groyne along a sandy beach, 0 to 1 (`beach.rs`).
+    pub(crate) fn groyne_stones(&self, point: Point) -> f64 {
+        self.beach
+            .as_ref()
+            .map_or(0.0, |beach| beach.groyne_stones(point))
+    }
+
+    /// Whether the stones of a groyne come within the box from `low` (west and south) to `high`.
+    pub(crate) fn groynes_reach(&self, low: Point, high: Point) -> bool {
+        self.beach
+            .as_ref()
+            .is_some_and(|beach| beach.groynes_reach(low, high))
     }
 
     /// The beach's open muis, where each meets the high-water line (`beach.rs`).
@@ -565,6 +600,14 @@ impl Surface {
                 .filter(|mui| mui.open == 1.0)
                 .map(|mui| mui.at)
                 .collect()
+        })
+    }
+
+    /// Where the beach's groynes leave the high-water line (`beach.rs`).
+    #[cfg(test)]
+    pub(crate) fn beach_groynes(&self) -> Vec<Point> {
+        self.beach.as_ref().map_or(Vec::new(), |beach| {
+            beach.groynes.iter().map(|groyne| groyne.root).collect()
         })
     }
 
@@ -849,6 +892,57 @@ mod tests {
         let map =
             crate::TileMap::parse(&vec![row.join(" "); 30].join("\n")).expect("a map that reads");
         crate::layout::Layout::new(&map, 1)
+    }
+
+    #[test]
+    fn a_groyne_of_poles_stands_on_the_bed_falling_along_each_stretch_from_up_the_beach_out() {
+        let row: Vec<&str> = (0..24)
+            .map(|column| if column < 14 { "se" } else { "sa" })
+            .collect();
+        let map =
+            crate::TileMap::parse(&vec![row.join(" "); 30].join("\n")).expect("a map that reads");
+        let (layout, poles) = (1..40)
+            .find_map(|seed| {
+                let layout = crate::layout::Layout::new(&map, seed);
+                let poles: Vec<Landmark> = layout
+                    .surface
+                    .landmarks(&layout.relief().samples)
+                    .into_iter()
+                    .filter(|landmark| landmark.kind() == LandmarkKind::GroynePoles)
+                    .collect();
+                (!poles.is_empty()).then_some((layout, poles))
+            })
+            .expect("a seed whose groynes are of poles");
+        let samples = &layout.relief().samples;
+        // a whole groyne's twenty stretches at least
+        assert!(poles.len() >= 20, "{}", poles.len());
+        for landmark in &poles {
+            let bed = landmark
+                .bed()
+                .expect("a stretch of poles stands on the bed");
+            let at = Point::new(landmark.east(), landmark.north());
+            let way = Point::new(landmark.turn().cos(), landmark.turn().sin());
+            for along in [-GROYNE_SECTION_METRES / 2.0, GROYNE_SECTION_METRES / 2.0] {
+                let height = samples.height_at(at + way * along).expect("on the map");
+                assert!(
+                    (bed.at(along) - height).abs() < 1e-9,
+                    "{} {height}",
+                    bed.at(along)
+                );
+            }
+            // its middle near the bed there, though the bar and its trough bend it, and the beach where it steepens
+            // up from the high-water line (0.31 m there): near enough for poles that go 0.4 m into it
+            let middle = samples.height_at(at).expect("on the map");
+            assert!((bed.level - middle).abs() < 0.4, "{} {middle}", bed.level);
+        }
+        // from up the beach down into the sea
+        let (highest, lowest) = poles
+            .iter()
+            .filter_map(|landmark| landmark.bed())
+            .fold((f64::MIN, f64::MAX), |(high, low), bed| {
+                (high.max(bed.level), low.min(bed.level))
+            });
+        assert!(highest > -0.3 && lowest < -1.5, "{highest} {lowest}");
     }
 
     #[test]

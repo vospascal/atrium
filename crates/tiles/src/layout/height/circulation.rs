@@ -699,10 +699,12 @@ fn balance(
 mod tests {
     use crate::point::Point;
 
-    /// A straight beach a kilometre long facing west, the sand east of the sea, and of the seeds that
-    /// lay it out the first with an open mui well away from the map's ends and from any mound: where the muis are is the
-    /// seed's chance (`beach.rs`), so the test looks for one rather than pinning a map that has one.
-    fn beach_with_a_mui() -> (crate::layout::Layout, Point) {
+    /// A straight beach a kilometre long facing west, the sand east of the sea, and of the seeds that lay it
+    /// out the first with a groyne well away from the map's ends and from any mound, and its open mui beside
+    /// it: the groyne itself, the mui, and which way along the shore (north or south, 1 or -1) from the groyne
+    /// the mui is. Where the groynes are is the shore's (`beach.rs`), so the test looks for one rather than
+    /// pinning a map that has one.
+    fn beach_with_a_groyne() -> (crate::layout::Layout, Point, Point, f64) {
         let row: Vec<&str> = (0..14)
             .map(|column| if column < 7 { "se" } else { "sa" })
             .collect();
@@ -719,38 +721,48 @@ mod tests {
                     .filter(|landmark| landmark.kind().mound().is_some())
                     .map(|landmark| Point::new(landmark.east(), landmark.north()))
                     .collect();
-                let mui = layout.surface.beach_muis().into_iter().find(|mui| {
-                    (-800.0..=-200.0).contains(&mui.y)
-                        && mounds.iter().all(|mound| mound.distance(*mui) > 400.0)
-                })?;
-                Some((layout, mui))
+                let muis = layout.surface.beach_muis();
+                let (groyne, mui) =
+                    layout
+                        .surface
+                        .beach_groynes()
+                        .into_iter()
+                        .find_map(|groyne| {
+                            let mui = *muis.iter().find(|mui| mui.distance(groyne) < 30.0)?;
+                            ((-800.0..=-200.0).contains(&groyne.y)
+                                && mounds.iter().all(|mound| mound.distance(groyne) > 400.0))
+                            .then_some((groyne, mui))
+                        })?;
+                Some((layout, groyne, mui, (mui.y - groyne.y).signum()))
             })
-            .expect("a seed with an open mui on the straight")
+            .expect("a seed with a groyne on the straight")
     }
 
     #[test]
-    fn the_waves_drive_the_trough_to_the_mui_from_both_sides_and_out_through_it() {
-        let (layout, mui) = beach_with_a_mui();
+    fn the_waves_drive_the_trough_to_the_mui_beside_a_groyne_and_out_along_it() {
+        let (layout, groyne, mui, side) = beach_with_a_groyne();
         let circulation = layout
             .surface
             .circulation(&layout.relief().samples, None)
             .expect("the map has a beach of sand");
         // the trough lies 32 m out from the high-water line, the bar's crest 52 m, and the sea is to the
-        // west
-        let flow = |out: f64, along: f64| circulation.flow(Point::new(mui.x - out, mui.y + along));
-        // in the trough the water runs to the mui: north from the south of it, south from the north
-        let [_, north] = flow(32.0, -30.0);
-        assert!(north > 0.2, "{north}");
+        // west; `along` is metres along the shore from the mui, away from the groyne
+        let flow =
+            |out: f64, along: f64| circulation.flow(Point::new(mui.x - out, mui.y + side * along));
+        // in the trough on its open side the water runs along the shore to the mui (measured 0.26 m/s 30 m off;
+        // between the mui and the groyne the groyne's sand fills the trough)
         let [_, north] = flow(32.0, 30.0);
-        assert!(north < -0.2, "{north}");
-        // through the mui and past the bar it runs out to sea, as fast as a rip
+        assert!(north * -side > 0.2, "{north}");
+        // through the mui and past the bar it runs out to sea as a rip (measured 0.87 m/s in its middle, and 0.99
+        // m/s against the groyne's side, which stands to just under high water)
         let [east, _] = flow(60.0, 0.0);
-        assert!(east < -0.5, "{east}");
-        // over the bar away from the mui the waves carry it shoreward
-        let [east, _] = flow(55.0, 90.0);
+        assert!(east < -0.6, "{east}");
+        // over the bar away from it the waves carry the water shoreward
+        let [east, _] = flow(55.0, 60.0);
         assert!(east > 0.1, "{east}");
+        assert!(groyne.distance(mui) < 30.0);
         // and none of it runs faster than the fall from the set-up behind the bar lets: strong rips
-        // run 1 to 2 m/s; measured 2.07 in the rip's neck
+        // run 1 to 2 m/s
         let fastest = circulation
             .velocity
             .iter()

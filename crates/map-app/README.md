@@ -497,7 +497,7 @@ The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app
   as the pieces have trees (checked at run time and by a test). The chunked frame of `--seams` is drawn
   without trees too. The residual numbers are in "Measured".
 
-### Landmarks: the beach posts and the lighthouses (2026-12-14)
+### Landmarks: the beach posts, the lighthouses and the groynes (2026-12-14)
 
 What the generator says stands on the map (`Pieces::landmarks`) is drawn from Pascal's own models, made light
 in Blender, each with its own picture (`landmarks/`: the placing and lighting in `mod.rs`, each kind's model and
@@ -529,6 +529,30 @@ size in a file of its own).
   flattened straw and shade (`Form::shaded`, `shade_under`): a dark rounded oblong of its own size just over the
   ground, part of its mesh, with the stubble standing over it. Without it the bales looked as if they floated
   (Pascal), and the occlusion pass gave only a broad halo.
+
+*The groynes* (2026-12-18; tiles README, "Groynes, of stone or of poles"). *A groyne of stone* is in the sea's
+bed, so the water does much of it: shallow over it, the waves break on it, the current goes round it. On its crest,
+just under high water, lies a heap of boulders, a landmark (`groyne_stones.rs`): ten metres of 44 boulders of 1.0
+to 2.0 m over a crest 4 m across, thinning out to its sides so the outline is ragged, rough spheres pushed out of
+shape and halved to 1760 triangles, flat shaded, made in Blender by `scripts/groyne-stones.py`, pale and dark grey,
+beige and brown, darker where the sea wets them and green with weed up to a height each, some all over (Pascal's
+photographs of groynes of rubble; dark grey ones before them read as too uniform, a heap 8 m wide as a road). The
+heap, and a groyne of poles, starts 20 m up the dry beach. Their tops stand out of the sea at every tide, the surf breaking round them. The dam's sides under
+the sheet are painted on the bed where the tide uncovers them (`water.wgsl`, `groyne_stones`): the same boulders
+seen from above, each rounded, darker to its rim and in the gaps, wet, green with weed where only the lowest tides
+uncover them (the share each sample is stones is in the red of the ground's kind, up to a half, as the wood's floor
+is all of it). First the whole groyne was painted, set blocks with thin lines: Pascal, "Looks like paving",
+"Should be 3D". *A groyne of wooden poles* is a landmark (`groyne_poles.rs`): ten metres of two rows of poles 1.6 m
+apart, set touching, 1.4 to 2.0 m out of the sand and 0.4 m into it, made in Blender by `scripts/groyne-poles.py`
+out of 90 copies of Pascal's timber post (`docs/sketches/timber-post.glb`), by eye from his photographs of the
+Zeeland coast. The scan's light copy has its colour baked onto 27 triangles (`optimize-model.py … bake`;
+decimated as it was, the scan tore apart at its picture's seams), and each copy is cut at the height the sea wets
+it, its wet part on a dark half of the picture, about 4500 triangles a stretch. Its colour is weathered half way to
+grey, as the photographs' poles are, and each pole turned a quarter or more, so the marks the scan has on one face
+do not stand in a line along the row. Five-sided poles of a painted picture came before it. Each pole stands on the generator's bed under it (`Stands::AlongTheGround`, from
+`Landmark::bed`; the boulders too): a stretch at one level went down in steps of ten metres, and on the drawn ground, which in the
+sea is the high-water sheet, the poles stood on the water. The poles fill their stretch from end to end, so the
+stretches join with no gap. Scenarios `stone-groyne-at-low-tide-tiles` and `pole-groyne-at-low-tide-tiles`.
 
 *How a model is made light* (`scripts/optimize-model.py`, Blender headless): the mesh decimated to a number of
 triangles, its colour picture made one PNG of a given size, its metal-roughness and normal pictures dropped (the

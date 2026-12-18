@@ -317,6 +317,8 @@ pub struct MeshVertex {
     pub moss: bool,
     /// Whether it is a wood's floor (`Ground::floor`).
     pub floor: bool,
+    /// How much of it is a groyne's stones, 0 to 1 (`Ground::stones`).
+    pub stones: f32,
     /// How far into a bulb field the ground round it is (`Ground::bulbs`).
     pub bulbs: f32,
     /// Which way across the beds of the bulb field there lie (`Ground::bed_direction`).
@@ -491,6 +493,7 @@ impl GroundMesh {
                     bare_sand: heights.bare_sand(column, row),
                     moss: heights.moss(column, row),
                     floor: heights.floor(column, row),
+                    stones: heights.stones(column, row),
                     bulbs: heights.bulbs(column, row),
                     bed_direction: heights.bed_direction(column, row),
                     grass: heights.grass(column, row),

@@ -2022,6 +2022,36 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     above high water (a narrow beach), and none round a small island. Round a closed shore from a place the seed
     picks: spaced from a start without rounding, the last stood 120 m from the first. The posts are not numbered. The `map` tool lists
     where each stands (`landmarks`).
+  - *Groynes, of stone or of poles* (`beach.rs`, `groyned`; Pascal 2026-12-18: "Generator, regular", and "netherlands
+    has 2 kinds wood poles and stone", with photographs). A groyne halfway between every two beach posts of a shore
+    of sand, so about every 250 m (the Holland coast's are about 200 m long and 200 m apart, a TU Delft study of
+    them), 200 m out from the high-water line, square to the shore's way over 40 m each side: square to one short
+    segment of the wiggly high-water line, the first ran out aslant. Built only out into open sea: its head
+    150 m from every shore and its middle 75 m (`GROYNE_OPEN`); one placed where the bench's sea bay turns ran
+    200 m across the bay along its other shore. None within 100 m of a river's mouth. Each has an open mui
+    beside it (`MUI_BESIDE`, 25 m along the shore, on a side the shore's hash picks for all its groynes), and
+    the muis by chance keep 70 m from it. A groyne of either kind holds the sand the waves drive along the
+    shore: the trough behind the bar is filled to the beach's own slope within 15 m of it, less and less out to
+    40 m (`GROYNE_HOLDS`), so at low tide the trough's water stands clear of it (Pascal: "The water probably
+    wouldn't go to that point", of the trough's water running up to the stones on both sides). The mui's side is
+    where the sand ends, so it drains the trough right beside it; with its middle at 50 m it drew little water,
+    and the rip ran out along the groyne instead. A shore's groynes are all of one kind, which the shore's hash picks,
+    half and half (`POLES_SHARE`): stone along the Holland coast, poles in Zeeland and on the islands, and a
+    stretch of real coast is all one or the other. *Stone* is part of the sea's bed: a crest 4 m across (6 m read as a broad road of stones) 0.05 m under
+    high water all along it (`GROYNE_TOP`), its sides 1 in 2 down to the bed, so the waves break on it and the
+    current goes round it; and a heap of boulders on the crest (`LandmarkKind::GroyneStones`). The crest is that
+    high so the boulders stand out of the water at every tide: the map app draws the sea as a sheet at high water
+    and hides what is under it, so a crest a metre over the bed, as first built, showed its stones only painted
+    flat at low tide (Pascal: "Looks like paving", "Should be 3D"). A real groyne's head is often under high water;
+    this one is not. Just under high water and not at it: at its level the map app read the crest as no water at
+    all and drew the drawing's sea. `Grounds::groyne_stones` says how much of each sample its painted sides are, out
+    to 5 m from its middle (`GROYNE_STONES_OUT`), a share so that the map app's coarse far meshes did not step its
+    edge. *Poles* leave the bed as it is. Both are landmarks one for every 10 m stretch (`GROYNE_SECTION_METRES`), from 20 m up the dry beach
+    (`GROYNE_INLAND`, as in Pascal's photographs a groyne starts on the beach, not at the water's edge) out to its head,
+    every other one turned round, each with the bed under it (`Landmark::bed`, the level at its middle and its rise
+    along it from the relief at its two ends), since in the sea the map app's drawn ground is the high-water sheet,
+    not where they stand. Heights and widths are by eye: no source for a crest's height was found. Known gap: a groyne on a stretch of plain beach has its mui, but a
+    mui only cuts a bar, so there it is no channel.
   - *The lighthouse* (`LandmarkKind::Lighthouse`; Pascal: "now do the eierland lighthouse", his model of it).
     One on a map at most, on the highest ground behind its sandy beaches: looked for square to the shore behind
     every beach post, from 40 to 500 m, every 5 m, if it is at least 4 m over high water (a dune, not the beach;

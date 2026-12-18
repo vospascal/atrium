@@ -353,9 +353,13 @@ Next, his asks, in this order unless he says otherwise:
    the surf's foam (map-app README, "Waves feel the current"); Pascal approved the look. Then (committed) not every place gets an
    open mui: the bar comes in stretches with plain beach between, an open mui
    about every 600 m, some filled, by the seed, and a small island no bar. Note: the trough along the beach is the
-   zwin (Pascal); the zwin below meant an inlet through the dunes. Still to do: the current
-   with the wind and the tide, how many muis are open after calm or storm, muis beside groynes (strekdammen,
-   where a beach has them: regular, often one by each; Pascal 2026-12-14, from nl.wikipedia "Muistroom"), a zwin.
+   zwin (Pascal); the zwin below meant an inlet through the dunes. Since 2026-12-18 every shore of sand has
+   groynes about every 250 m, of stone or of wooden poles by the shore, each holding the sand that fills the
+   trough beside it, with an open mui just past that sand (tiles
+   README, "Groynes, of stone or of poles"; map-app README, "The groynes"). Still to do: the current with the wind
+   and the tide, how many muis are open after calm or storm, and a zwin, placed by hand (Pascal 2026-12-18: he
+   draws the gap, a creek from the sea inland; the generator cuts the dunes, carves the channel and makes salt
+   meadow with creeks behind it, as De Slufter on Texel).
    Pascal 2026-12-14: the beach posts stand: one every 250 m, all as the main post (hoofdstrandpaal), drawn from a
    light copy of `docs/sketches/strandpaal.glb` made in Blender (`scripts/optimize-model.py`, 460 KB from 14 MB;
    map-app README, "Landmarks"). The Eierland lighthouse stands too (committed 2026-12-15), on the highest dune behind

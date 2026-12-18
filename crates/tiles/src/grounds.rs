@@ -39,6 +39,8 @@ pub struct Grounds {
     /// Whether each sample is in a pool of a bog or damp ground (water the generator gives no depth); empty for a
     /// piece no pool reaches.
     pooled: Vec<bool>,
+    /// How much of each sample is a groyne's stones, in 255ths; empty for a piece no groyne reaches.
+    stones: Vec<u8>,
 }
 
 /// The step a sample's distance to a tramline is held in, in metres: from `-TRAMLINE_TOLD` to `TRAMLINE_TOLD`
@@ -105,6 +107,20 @@ impl Grounds {
                 .get(row * Grounds::ACROSS + column)
                 .copied()
                 .unwrap_or(false)
+    }
+
+    /// How much of the sample `column` from the west side and `row` from the north side is the stones of a groyne
+    /// (strekdam), 0 to 1: a dam of stones from a sandy beach's high-water line out into the sea, square to the
+    /// shore, part of the sea's bed as the heights have it, so the sea covers it at high water and the falling
+    /// tide uncovers it. All of its crest, fading out down its sides to the sand at their foot. Its ground is the
+    /// sea's. A groyne of wooden poles is no stones: it is a landmark (`LandmarkKind::GroynePoles`).
+    pub fn groyne_stones(&self, column: usize, row: usize) -> f32 {
+        if column >= Grounds::ACROSS || row >= Grounds::ACROSS {
+            return 0.0;
+        }
+        self.stones
+            .get(row * Grounds::ACROSS + column)
+            .map_or(0.0, |share| f32::from(*share) / 255.0)
     }
 
     /// Whether the sample `column` from the west side and `row` from the north side is in a pool of a bog or of
@@ -286,6 +302,23 @@ impl Grounds {
                 })
                 .collect()
         };
+        let stones = if layout.surface.groynes_reach(
+            Point::new(east, north - side),
+            Point::new(east + side, north),
+        ) {
+            (0..Grounds::ACROSS * Grounds::ACROSS)
+                .map(|sample| {
+                    let (column, row) = (sample % Grounds::ACROSS, sample / Grounds::ACROSS);
+                    let share = layout.surface.groyne_stones(Point::new(
+                        east + column as f64 * Heights::STEP,
+                        north - row as f64 * Heights::STEP,
+                    ));
+                    (share * 255.0).round() as u8
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         Grounds {
             kinds,
             tramlines,
@@ -293,6 +326,7 @@ impl Grounds {
             beds,
             diked,
             pooled,
+            stones,
         }
     }
 
@@ -304,6 +338,7 @@ impl Grounds {
             + std::mem::size_of_val(self.beds.as_slice())
             + self.diked.len()
             + self.pooled.len()
+            + self.stones.len()
     }
 
     /// `hash` with these grounds mixed in, for a piece's fingerprint.
@@ -324,8 +359,11 @@ impl Grounds {
         let hash = self.diked.iter().fold(hash, |hash, diked| {
             (hash ^ u64::from(*diked)).wrapping_mul(0x0000_0100_0000_01b3)
         });
-        self.pooled.iter().fold(hash, |hash, pooled| {
+        let hash = self.pooled.iter().fold(hash, |hash, pooled| {
             (hash ^ u64::from(*pooled)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        self.stones.iter().fold(hash, |hash, stones| {
+            (hash ^ u64::from(*stones)).wrapping_mul(0x0000_0100_0000_01b3)
         })
     }
 }

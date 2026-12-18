@@ -1,0 +1,25 @@
+shows:  A groyne of wooden poles at low tide on real tiles, from the sea's side: two rows of weathered poles set touching from up the dry beach out into the sea, their feet on the bed as it falls away, dark and wet at the foot, and the open mui beside it
+scene:  tiles
+seed:   4
+map:
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+camera: view=62,-194,30 tilt=60 turn=300
+wind:   4,225
+hour:   14
+tide:   6.2
+times:  0

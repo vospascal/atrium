@@ -92,6 +92,8 @@ struct GroundFragment {
     // which way across the beds of that field lie, in steps (`Ground::bed_direction`, `bed_lie`): one number
     // for all of a field, so not mixed between the corners
     @location(10) @interpolate(flat) bed_direction: f32,
+    // how much of it is a groyne's stones (`Ground::stones`)
+    @location(11) stones: f32,
 }
 
 // The colour the drawing has a meadow in (`TileKind::Meadow`'s), which ground grown over with grass the
@@ -536,7 +538,10 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.uv = vertex.uv;
     fragment.world = vertex.position.xy;
     fragment.elevation = vertex.position.z;
-    fragment.floor = vertex.kind.x;
+    // red of the kind is 1 for a wood's floor and up to a half for how much of it is a groyne's stones (`renderer.rs`,
+    // `set_ground`)
+    fragment.floor = clamp(2.0 * vertex.kind.x - 1.0, 0.0, 1.0);
+    fragment.stones = min(clamp(2.0 * vertex.kind.x, 0.0, 1.0), 1.0 - fragment.floor);
     fragment.bulbs = vertex.kind.y;
     fragment.bed_direction = round(vertex.kind.z * 255.0) * 256.0 + round(vertex.kind.w * 255.0);
     // red is 1 for bare sand and a half for a bog's sphagnum (`renderer.rs`, `set_ground`)
@@ -1090,7 +1095,7 @@ fn bed_steepness(uv_data: vec2<f32>) -> f32 {
 // The water: `water` is its colour from the picture, with the generator's tint.
 // Returns the colour, and in w how much of the bed here the tide has uncovered (which is drawn whole,
 // whatever the drawing's water cover says there).
-fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f32) -> vec4<f32> {
+fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f32, stones: f32) -> vec4<f32> {
     let time = view.water.x;
     let uv_data = data_uv(uv);
     let field = field_at(uv_data);
@@ -1192,7 +1197,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // back up is taken out the same share each metre (`clarity.rs`), so the water fades into the sand
     // and its edge is no line
     let bed_seen = exp(-2.0 * LIGHT_FALLS_PER_METRE * max(raw_depth, 0.0));
-    colour = mix(colour, wet_sand(0.0), sea_share * bed_seen);
+    let bed = mix(wet_sand(0.0), groyne_stones(point, field.x, footprint), stones);
+    colour = mix(colour, bed, sea_share * bed_seen);
     // the wash and the foam thin out over the last centimetres, where the water runs out on the sand
     let running_out = smoothstep(0.0, look_edge_depth(), raw_depth);
     colour = mix(colour, look_swash_colour(), look_swash_mix() * swell_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
@@ -1209,7 +1215,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         let amount = smoothstep(look_smooth_beach_depth(), 2.0 * look_smooth_beach_depth(), field.x)
             * ripple_patch(point, 53u);
         let shade = ripple_light_turning(point, across, WAVE_RIPPLE_LENGTH, WAVE_RIPPLE_HEIGHT, 0.5, amount, 51u, footprint);
-        colour = mix(colour, wet_sand(-raw_depth) * shade, uncovered);
+        let bed = mix(wet_sand(-raw_depth) * shade, groyne_stones(point, field.x, footprint), stones);
+        colour = mix(colour, bed, uncovered);
     }
     // how much of it to draw whole: the uncovered bed up to the high-water line, where the field's depth
     // (at high water, smooth at a metre) comes to nothing; beyond it the field's wetness reaches onto the land
@@ -1294,6 +1301,49 @@ fn ripple_light(point: vec2<f32>, across: vec2<f32>, length: f32, height: f32, s
     let sky = view.ground.x;
     // a share of light, as the share of an encoded colour (the picture's colours are encoded)
     return mix(1.0, pow(sky + (1.0 - sky) * beam, 1.0 / 2.2), seen);
+}
+
+// A groyne's stones (the tiles' `Grounds::groyne_stones`), the dam's sides under high water, which the falling tide
+// uncovers: the heap of boulders on its crest is a model (`landmarks/groyne_stones.rs`), and this paints the rest as
+// those boulders seen from above, about `STONE_ACROSS` metres across, each rounded, lighter in its middle and darker
+// to its rim, darker still in the gaps, in the model's tones as the sea wets them, and green with weed where they
+// lie `depth` metres under high water and more, which only the lowest tides uncover. Set blocks with thin lines
+// between them read as paving (Pascal, 2026-12-18). By eye; seen from too far for a boulder, their mean.
+const STONE_ACROSS: f32 = 1.1;
+const STONE_DARK: vec3<f32> = vec3<f32>(0.32, 0.30, 0.27);
+const STONE_LIGHT: vec3<f32> = vec3<f32>(0.47, 0.46, 0.43);
+const STONE_RIM: f32 = 0.35;
+const STONE_GAP: f32 = 0.6;
+const STONE_WEED: vec3<f32> = vec3<f32>(0.2, 0.27, 0.11);
+const STONE_WEED_FROM: f32 = 0.3;
+fn groyne_stones(point: vec2<f32>, depth: f32, footprint: f32) -> vec3<f32> {
+    let at = point / STONE_ACROSS;
+    let cell = vec2<i32>(floor(at));
+    // the nearest boulder's middle, and the second nearest, among the cells round this one
+    var nearest = 9.0;
+    var second = 9.0;
+    var tone = 0.5;
+    for (var row = -1; row <= 1; row = row + 1) {
+        for (var column = -1; column <= 1; column = column + 1) {
+            let other = cell + vec2<i32>(column, row);
+            let random = hash4(other, 1907u);
+            let middle = vec2<f32>(other) + 0.15 + 0.7 * random.xy;
+            let distance = length(at - middle);
+            if (distance < nearest) {
+                second = nearest;
+                nearest = distance;
+                tone = random.z;
+            } else if (distance < second) {
+                second = distance;
+            }
+        }
+    }
+    let rounded = 1.0 - STONE_RIM * smoothstep(0.05, 0.6, nearest);
+    let gap = 1.0 - smoothstep(0.0, 0.22, second - nearest);
+    let boulder = mix(STONE_DARK, STONE_LIGHT, tone) * rounded * (1.0 - STONE_GAP * gap);
+    let mean = mix(STONE_DARK, STONE_LIGHT, 0.5) * (1.0 - 0.5 * STONE_RIM) * (1.0 - 0.3 * STONE_GAP);
+    let stone = mix(mean, boulder, detail_seen(STONE_ACROSS, footprint));
+    return mix(stone, STONE_WEED, 0.7 * smoothstep(STONE_WEED_FROM, STONE_WEED_FROM + 0.4, depth));
 }
 
 // Sand as the drawing colours it, wet: its light, not its numbers, taken down, most at the water and less
@@ -1508,7 +1558,7 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     colour = mix(colour, look_moss_wet_colour() * POOL_RIM_DARK, 0.65 * rim);
     let water_cover = mix(cover.a, crisp, unmeasured);
     if (water_cover > 0.004 || tide_out) {
-        let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint);
+        let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint, fragment.stones);
         // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
         // wet sand, or the drawing's water shows through it as a band along the old waterline
         colour = mix(colour, living.rgb, max(water_cover, living.a));

@@ -15,14 +15,26 @@ pub enum LandmarkKind {
     OffshoreLighthouse,
     /// A round bale of straw, lying on a harvested field, its flat ends across the windrow it was rolled from.
     RoundBale,
+    /// `GROYNE_SECTION_METRES` of a groyne of wooden poles (paalhoofd), two rows of them along its way, standing
+    /// on the beach and the sea's bed out from the high-water line (`Landmark::bed`).
+    GroynePoles,
+    /// `GROYNE_SECTION_METRES` of a groyne of stones: the heap of boulders on its crest, which stands just under
+    /// high water all along it (`Landmark::bed`).
+    GroyneStones,
 }
 
+/// How long the stretch of a groyne of poles is that one landmark stands for, in metres: a groyne 200 m long is
+/// twenty of them, so its foot follows the bed as it falls away out to sea.
+pub const GROYNE_SECTION_METRES: f64 = 10.0;
+
 impl LandmarkKind {
-    pub const ALL: [LandmarkKind; 4] = [
+    pub const ALL: [LandmarkKind; 6] = [
         LandmarkKind::BeachPost,
         LandmarkKind::Lighthouse,
         LandmarkKind::OffshoreLighthouse,
         LandmarkKind::RoundBale,
+        LandmarkKind::GroynePoles,
+        LandmarkKind::GroyneStones,
     ];
 
     /// Its name, as the tools say it.
@@ -32,6 +44,8 @@ impl LandmarkKind {
             LandmarkKind::Lighthouse => "lighthouse",
             LandmarkKind::OffshoreLighthouse => "offshore_lighthouse",
             LandmarkKind::RoundBale => "round_bale",
+            LandmarkKind::GroynePoles => "groyne_poles",
+            LandmarkKind::GroyneStones => "groyne_stones",
         }
     }
 }
@@ -43,6 +57,23 @@ pub struct Landmark {
     east: f64,
     north: f64,
     turn: f64,
+    bed: Option<Bed>,
+}
+
+/// The ground a landmark stands on where the generator says it (`Landmark::bed`): its height over high water
+/// under the landmark's middle, and how much it rises for each metre on along the way the landmark is turned, so a
+/// long landmark's foot follows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bed {
+    pub level: f64,
+    pub rise: f64,
+}
+
+impl Bed {
+    /// Its height `along` metres on from the landmark's middle the way the landmark is turned.
+    pub fn at(&self, along: f64) -> f64 {
+        self.level + self.rise * along
+    }
 }
 
 impl Landmark {
@@ -56,7 +87,23 @@ impl Landmark {
             east,
             north,
             turn,
+            bed: None,
         }
+    }
+
+    /// A landmark standing on the ground the generator has at its place, whether the beach or the sea's bed.
+    pub(crate) fn on_the_bed(kind: LandmarkKind, at: (f64, f64), turn: f64, bed: Bed) -> Landmark {
+        Landmark {
+            bed: Some(bed),
+            ..Landmark::turned(kind, at.0, at.1, turn)
+        }
+    }
+
+    /// The ground it stands on, where it stands on the generator's ground or bed rather than on the drawn ground:
+    /// the map app draws the sea as a sheet at high water's level with the bed painted on it, so in the sea the
+    /// drawn ground is not where its foot is.
+    pub fn bed(&self) -> Option<Bed> {
+        self.bed
     }
 
     /// How far it is turned from how its model stands, counter-clockwise seen from above, in radians: a round
@@ -83,7 +130,11 @@ impl LandmarkKind {
     /// raises the bed to it under every landmark of the kind, so the water knows the landmark is there.
     pub fn mound(self) -> Option<Mound> {
         match self {
-            LandmarkKind::BeachPost | LandmarkKind::Lighthouse | LandmarkKind::RoundBale => None,
+            LandmarkKind::BeachPost
+            | LandmarkKind::Lighthouse
+            | LandmarkKind::RoundBale
+            | LandmarkKind::GroynePoles
+            | LandmarkKind::GroyneStones => None,
             LandmarkKind::OffshoreLighthouse => Some(OFFSHORE_LIGHTHOUSE_MOUND),
         }
     }

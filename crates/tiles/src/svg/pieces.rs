@@ -1174,12 +1174,15 @@ fn mix_landmark(hash: u64, landmark: &Landmark) -> u64 {
         kind => (hash ^ (kind as u64 + 1)).wrapping_mul(0x0000_0100_0000_01b3),
     };
     let hash = mix_point(hash, landmark.east(), landmark.north());
-    match landmark.kind() {
-        LandmarkKind::RoundBale => {
+    let hash = match landmark.kind() {
+        LandmarkKind::RoundBale | LandmarkKind::GroynePoles | LandmarkKind::GroyneStones => {
             (hash ^ landmark.turn().to_bits()).wrapping_mul(0x0000_0100_0000_01b3)
         }
         _ => hash,
-    }
+    };
+    landmark
+        .bed()
+        .map_or(hash, |bed| mix_point(hash, bed.level, bed.rise))
 }
 
 pub(super) fn mix_point(hash: u64, east: f64, north: f64) -> u64 {

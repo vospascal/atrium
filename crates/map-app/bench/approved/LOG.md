@@ -298,3 +298,5 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-18 `tulips-by-a-ditch-and-a-dike-tiles@0.png`: a bed of tulips shades itself as a block of leaves and a tulip's cup is drawn as seen from the eye; Pascal approved 2026-12-18
 - 2026-12-18 `tulips-in-a-bulb-field-close-tiles@0.png`: a bed of tulips shades itself as a block of leaves and a tulip's cup is drawn as seen from the eye; Pascal approved 2026-12-18
 - 2026-12-18 `swatches-every-kind-of-land-tiles@0.png`: a bed of tulips shades itself as a block of leaves and a tulip's cup is drawn as seen from the eye; Pascal approved 2026-12-18
+- 2026-12-18 `stone-groyne-at-low-tide-tiles@0.png`: a groyne of stones: pale and dark boulders with weed, 4 m across, from up the beach, the trough filled beside it (Pascal: looks good)
+- 2026-12-18 `pole-groyne-at-low-tide-tiles@0.png`: a groyne of poles made of Pascal's timber post, weathered, from up the beach, the trough filled beside it (Pascal: looks good)

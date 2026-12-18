@@ -1402,8 +1402,15 @@ impl Renderer {
                     (vertex.footing * 255.0).round() as u8,
                     (vertex.tramline * 255.0).round() as u8,
                 ],
+                // its kind's red says whether it is a wood's floor (all) or how much of it is a groyne's stones (up
+                // to half; the two never meet), its green how far into a bulb field it is, its blue and alpha which
+                // way the beds lie
                 kind: [
-                    if vertex.floor { 255 } else { 0 },
+                    if vertex.floor {
+                        255
+                    } else {
+                        (vertex.stones.clamp(0.0, 1.0) * 127.5).round() as u8
+                    },
                     (vertex.bulbs * 255.0).round() as u8,
                     (vertex.bed_direction >> 8) as u8,
                     (vertex.bed_direction & 0xff) as u8,

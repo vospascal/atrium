@@ -111,7 +111,10 @@ pub fn beacon(kind: LandmarkKind) -> Option<&'static Beacon> {
     match kind {
         LandmarkKind::Lighthouse => Some(&super::lighthouse::BEACON),
         LandmarkKind::OffshoreLighthouse => Some(&super::offshore_lighthouse::BEACON),
-        LandmarkKind::BeachPost | LandmarkKind::RoundBale => None,
+        LandmarkKind::BeachPost
+        | LandmarkKind::RoundBale
+        | LandmarkKind::GroynePoles
+        | LandmarkKind::GroyneStones => None,
     }
 }
 

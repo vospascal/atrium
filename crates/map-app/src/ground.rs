@@ -22,6 +22,9 @@ pub struct Ground {
     /// Whether each sample is a wood's floor, which the shader paints with the bog's moss texture in the floor's
     /// own colours (Pascal 2026-12-16: "what you made is good for forest floor").
     floor: Vec<bool>,
+    /// How much of each sample is a groyne's stones, 0 to 1 (`Grounds::groyne_stones`), which the shader paints
+    /// where the tide uncovers them.
+    stones: Vec<f32>,
     /// How far into a bulb field the ground round each sample is, 0 to 1: the mean over the sample and its eight
     /// neighbours of what each is (`BulbGround::level`: none for other ground, a third for the field's bank of
     /// grass, two thirds for its headland of bare soil, all for a planted bed). The shader paints the grass where
@@ -90,6 +93,7 @@ impl Ground {
         let bare_sand = vec![false; samples.len()];
         let moss = vec![false; samples.len()];
         let floor = vec![false; samples.len()];
+        let stones = vec![0.0; samples.len()];
         let bulbs = vec![0.0; samples.len()];
         let bed_direction = vec![0; samples.len()];
         let grass = vec![0.0; samples.len()];
@@ -100,6 +104,7 @@ impl Ground {
             bare_sand,
             moss,
             floor,
+            stones,
             bulbs,
             bed_direction,
             grass,
@@ -205,6 +210,25 @@ impl Ground {
     pub fn grass(&self, column: usize, row: usize) -> f32 {
         if column < Heights::ACROSS && row < Heights::ACROSS {
             self.grass[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
+    }
+
+    /// The ground with as much of each sample a groyne's stones as `stones(column, row)` says (`Ground::stones`).
+    pub fn with_stones(mut self, stones: impl Fn(usize, usize) -> f32) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.stones[row * Heights::ACROSS + column] = stones(column, row);
+            }
+        }
+        self
+    }
+
+    /// How much of the sample at (`column`, `row`) is a groyne's stones, 0 to 1.
+    pub fn stones(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.stones[row * Heights::ACROSS + column]
         } else {
             0.0
         }

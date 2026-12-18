@@ -185,6 +185,10 @@ impl Land {
                     && water.is_none_or(|water| water.kind(column, row).is_none())
                     && !path[row * PlantField::ACROSS + column]
             })
+            // a groyne's stones, in the sea's bed
+            .with_stones(|column, row| {
+                grounds.map_or(0.0, |grounds| grounds.groyne_stones(column, row))
+            })
             // a bulb field, where it is not water or a path
             .with_bulbs(bulbs)
             .with_bare_sand(|column, row| {

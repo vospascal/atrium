@@ -13,6 +13,7 @@
 //! high its sill stands are by eye, from the photograph.
 
 use crate::kinds::{rules, Role, TileKind, TIDE_RANGE_METRES};
+use crate::landmark::GROYNE_SECTION_METRES;
 use crate::layout::index::{Segment, SegmentIndex};
 use crate::point::{smoothstep, Point};
 use crate::random::Random;
@@ -88,6 +89,107 @@ const POST_SPACING: f64 = 250.0;
 /// of the dune's foot.
 const POST_INLAND: f64 = 12.0;
 
+/// How long a groyne (strekdam) reaches out from the high-water line, in metres. The Holland coast's groynes are
+/// broad-crested dams of stone about 200 m long and about 200 m apart (a TU Delft study of the Holland coast's
+/// groynes); here they stand as far apart as the beach posts, halfway between two (`groyned`; Pascal, 2026-12-18:
+/// "Generator, regular", about 250 m).
+const GROYNE_LENGTH: f64 = 200.0;
+
+/// How far under high water a groyne's crest stands, all along it, in metres: just under it. The map app draws the
+/// sea as a sheet at high water's level and hides whatever is under it, so a groyne's heap of boulders
+/// (`LandmarkKind::GroyneStones`) stands on the crest and shows above the water at every tide, as a dam of rubble
+/// does in the surf (Pascal, with a photograph, wanted the stones in 3D). A real groyne's head is often under high
+/// water; one drawn so would show nothing of its stones but at low water, painted flat. Just under it and not at
+/// it, so the water's field has a depth over the crest (at high water's level the crest read as no bed at all and
+/// the drawing's sea showed between the boulders).
+const GROYNE_TOP: f64 = 0.05;
+
+/// Half the width of a groyne's crest, and how far its sides run out for each metre down, in metres: a crest of
+/// 4 m, two or three boulders across as in Pascal's photographs of groynes of rubble (a crest of 6 m read as a
+/// broad road of stones), with sides of 1 in 2, about as steep as loose stones lie. By eye.
+const GROYNE_CREST_HALF: f64 = 2.0;
+const GROYNE_SIDE: f64 = 2.0;
+
+/// How deep the deepest bed is that a groyne's side runs down to, in metres: the sea's even floor, 2.5 m.
+const GROYNE_DEEPEST: f64 = 2.5;
+
+/// How far from a groyne's middle its stones reach, in metres: where its side meets the deepest bed.
+const GROYNE_REACH: f64 = GROYNE_CREST_HALF + GROYNE_DEEPEST * GROYNE_SIDE;
+
+/// How far from a groyne's middle its stones are painted on the bed, in metres, fading out over the last two: its
+/// side meets a bed 1.5 m deep there. To its full reach, over the beach's shallow bed near the high-water line, the
+/// stones lay a broad dark apron beside the boulders at low tide. By eye.
+const GROYNE_STONES_OUT: f64 = GROYNE_CREST_HALF + 1.5 * GROYNE_SIDE;
+
+/// How far along the shore from a groyne's middle it holds the sand the waves drive along it, in metres: the
+/// trough behind the bar is filled up to the beach's own slope within `GROYNE_HOLDS.0` of it, less and less of it
+/// out to `GROYNE_HOLDS.1`, so the trough's water stands clear of a groyne at low tide (Pascal, 2026-12-18, of the
+/// trough's water running up to the stones on both sides: "The water probably wouldn't go to that point"). By eye.
+const GROYNE_HOLDS: (f64, f64) = (15.0, 40.0);
+
+/// How far along the shore from a groyne's middle the mui beside it is, in metres: the water the groyne turns
+/// runs out by it (a rip at a groyne; Pascal, 2026-12-14, from nl.wikipedia "Muistroom": "regular, often one by
+/// each"). Its side where the sand the groyne holds all of the trough ends, so it is the trough's outlet next to
+/// the groyne. Its middle at the end of the sand held, 50 m out, it drew little water: the rip ran out along the
+/// groyne's side instead.
+const MUI_BESIDE: f64 = GROYNE_HOLDS.0 + MUI_HALF_WIDTH;
+
+/// How far up the beach from the high-water line a groyne's boulders or poles go on, in metres: a groyne starts on
+/// the dry beach, as in Pascal's photographs, not at the water's edge. By eye.
+const GROYNE_INLAND: f64 = 20.0;
+
+/// How far along the shore each way the shore's way is measured where a groyne leaves it, in metres: the
+/// high-water line wiggles over a few metres, and a groyne square to one of its short segments ran out aslant. By
+/// eye.
+const GROYNE_SHORE_SPAN: f64 = 40.0;
+
+/// How far along the shore from a groyne a mui by chance keeps, in metres: none comes so near one that it reads as
+/// a second mui of the groyne. By eye.
+const GROYNE_CLEAR: f64 = 70.0;
+
+/// How far from every shore a groyne's head keeps, and its middle, as a share of how far out each is: a groyne is
+/// built out into open sea from a straight beach, and one placed where the shore turns into a bay ran across the
+/// bay along its other shore (the bench's sea bay). By eye.
+const GROYNE_OPEN: f64 = 0.75;
+
+/// The share of the shores of sand whose groynes are rows of wooden poles (paalhoofden) rather than dams of stone.
+/// The Dutch coast has both (Pascal, 2026-12-18, with photographs: "netherlands has 2 kinds wood poles and stone"):
+/// stone along the Holland coast, poles along Zeeland's and in places on the islands. A shore's groynes are all of
+/// one kind, as a stretch of real coast is; which, a hash of the seed and the shore's first point picks. Half, by eye.
+const POLES_SHARE: f64 = 0.5;
+
+/// What a groyne is built of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Built {
+    /// A dam of stones: part of the sea's bed, so the waves break on it and the water goes round it, and a heap
+    /// of boulders on its crest the map app draws from a model (`LandmarkKind::GroyneStones`).
+    OfStone,
+    /// Two rows of wooden poles set close: they stand on the bed and leave it as it is, the water going through
+    /// between them, and the map app draws them from a model (`LandmarkKind::GroynePoles`).
+    OfPoles,
+}
+
+/// A groyne: a dam of stones or a row of poles from the high-water line out into the sea, square to the shore.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Groyne {
+    /// Where it leaves the high-water line.
+    pub(super) root: Point,
+    /// Where its head is, out in the sea.
+    pub(super) head: Point,
+    pub(super) built: Built,
+}
+
+impl Groyne {
+    /// The box its stones reach over, west and south then east and north.
+    pub(super) fn bounds(&self) -> (Point, Point) {
+        let reach = Point::new(GROYNE_REACH, GROYNE_REACH);
+        (
+            Point::new(self.root.x.min(self.head.x), self.root.y.min(self.head.y)) - reach,
+            Point::new(self.root.x.max(self.head.x), self.root.y.max(self.head.y)) + reach,
+        )
+    }
+}
+
 /// A stretch of plain beach, with no bar, along a shore of sand.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Plain {
@@ -126,6 +228,9 @@ pub(super) struct Beach {
     pub(super) plains: Vec<Plain>,
     /// Where the beach posts stand.
     pub(super) posts: Vec<Post>,
+    /// The groynes along the shores of sand, and the line of each, owned by its number.
+    pub(super) groynes: Vec<Groyne>,
+    groyne_lines: SegmentIndex,
     /// How far out from the high-water line the low-water line is on the sea's bed, in metres.
     low_water_out: f64,
     /// The box round the shores of sand, west and south then east and north.
@@ -155,6 +260,7 @@ impl Beach {
         let mut muis = Vec::new();
         let mut plains = Vec::new();
         let mut posts = Vec::new();
+        let mut groynes = Vec::new();
         let mut sandy_box: Option<(Point, Point)> = None;
         for (owner, (line, closed, (first, second))) in chains.iter().enumerate() {
             if !is_sea(*first) && !is_sea(*second) {
@@ -175,6 +281,7 @@ impl Beach {
                 let (placed_muis, placed_plains) = placed(&segments, seed);
                 muis.extend(placed_muis);
                 plains.extend(placed_plains);
+                groynes.extend(groyned(&segments, *closed, is_sea(*first), seed));
                 posts.extend(posted(&segments, *closed, is_sea(*first), seed));
                 for point in segments
                     .iter()
@@ -191,17 +298,51 @@ impl Beach {
             return None;
         }
         let mouths = SegmentIndex::new(bounds, mouths);
+        let shores = SegmentIndex::new(bounds, shores);
+        // a groyne out into open sea, clear of a mouth
+        groynes.retain(|(groyne, _): &(Groyne, Point)| {
+            let clear =
+                |point: Point, out: f64| shores.nearest(point, out, |_| true) >= GROYNE_OPEN * out;
+            mouths.nearest(groyne.root, MOUTH_CLEAR.1, |_| true) >= MOUTH_CLEAR.1
+                && clear(groyne.head, GROYNE_LENGTH)
+                && clear((groyne.root + groyne.head) * 0.5, GROYNE_LENGTH / 2.0)
+        });
+        // a mui by each groyne, and those by chance only between them
+        muis.retain(|mui: &Mui| {
+            groynes
+                .iter()
+                .all(|(groyne, _)| mui.at.distance(groyne.root) >= GROYNE_CLEAR)
+        });
+        muis.extend(groynes.iter().map(|(groyne, beside)| Mui {
+            at: groyne.root + *beside * MUI_BESIDE,
+            open: 1.0,
+        }));
+        let groynes: Vec<Groyne> = groynes.into_iter().map(|(groyne, _)| groyne).collect();
         muis.retain(|mui: &Mui| mouths.nearest(mui.at, MOUTH_CLEAR.1, |_| true) >= MOUTH_CLEAR.1);
+        let groyne_lines = SegmentIndex::new(
+            bounds,
+            groynes
+                .iter()
+                .enumerate()
+                .map(|(owner, groyne)| Segment {
+                    start: groyne.root,
+                    end: groyne.head,
+                    owner,
+                })
+                .collect(),
+        );
         posts.retain(|post: &Post| {
             mouths.nearest(post.at, MOUTH_CLEAR.1, |_| true) >= MOUTH_CLEAR.1
         });
         Some(Beach {
-            shores: SegmentIndex::new(bounds, shores),
+            shores,
             sandy,
             mouths,
             muis,
             plains,
             posts,
+            groynes,
+            groyne_lines,
             low_water_out: TIDE_RANGE_METRES / sea.slope,
             sandy_box,
         })
@@ -294,6 +435,84 @@ impl Beach {
     /// far the bed is from a shore of any open water, no farther than from the sea's own: a point
     /// outside the band the bar lies in is answered without a search.
     pub(super) fn depth(&self, point: Point, base: f64, from_shore: f64) -> f64 {
+        self.over_the_groynes(point, self.barred(point, base, from_shore))
+    }
+
+    /// How deep the bed is at `point` where it is `depth` deep without the groynes: a groyne's crest stands
+    /// `GROYNE_TOP` under high water and its sides slope down to the bed, round its head too.
+    fn over_the_groynes(&self, point: Point, depth: f64) -> f64 {
+        let mut shallowest = depth;
+        self.groyne_lines.within(point, GROYNE_REACH, |line| {
+            if self.groynes[line.owner].built == Built::OfStone {
+                let out = (line.distance(point) - GROYNE_CREST_HALF).max(0.0);
+                shallowest = shallowest.min(GROYNE_TOP + out / GROYNE_SIDE);
+            }
+        });
+        shallowest
+    }
+
+    /// How much of the ground at `point` is a groyne's stones, 0 to 1: all of its crest and sides, fading out to
+    /// none by `GROYNE_STONES_OUT`. A share rather than a yes or no, so a consumer that samples it coarsely (the map
+    /// app's far meshes) has its edge where it is, not stepped by its samples.
+    pub(super) fn groyne_stones(&self, point: Point) -> f64 {
+        let mut nearest = GROYNE_REACH;
+        self.groyne_lines.within(point, GROYNE_REACH, |line| {
+            if self.groynes[line.owner].built == Built::OfStone {
+                nearest = nearest.min(line.distance(point));
+            }
+        });
+        smoothstep(GROYNE_STONES_OUT, GROYNE_STONES_OUT - 2.0, nearest)
+    }
+
+    /// How much of the trough a groyne's sand fills at `point`, 0 to 1: all of it within `GROYNE_HOLDS.0` of a
+    /// groyne of either kind, none beyond `GROYNE_HOLDS.1`.
+    fn held(&self, point: Point) -> f64 {
+        let mut nearest = GROYNE_HOLDS.1;
+        self.groyne_lines.within(point, GROYNE_HOLDS.1, |line| {
+            nearest = nearest.min(line.distance(point));
+        });
+        smoothstep(GROYNE_HOLDS.1, GROYNE_HOLDS.0, nearest)
+    }
+
+    /// Whether a groyne's stones come within the box from `low` (west and south) to `high`.
+    pub(super) fn groynes_reach(&self, low: Point, high: Point) -> bool {
+        self.groynes
+            .iter()
+            .filter(|groyne| groyne.built == Built::OfStone)
+            .any(|groyne| {
+                let (from, to) = groyne.bounds();
+                from.x <= high.x && to.x >= low.x && from.y <= high.y && to.y >= low.y
+            })
+    }
+
+    /// Where the stretches of the groynes `built` so stand, each `GROYNE_SECTION_METRES` long, from `GROYNE_INLAND`
+    /// up the beach out to the head: the middle of each, and which way it is turned, counter-clockwise from east in
+    /// radians. Every other one is turned round, so its poles or boulders are not the one before's over again.
+    pub(super) fn stretches(&self, built: Built) -> Vec<(Point, f64)> {
+        self.groynes
+            .iter()
+            .filter(|groyne| groyne.built == built)
+            .flat_map(|groyne| {
+                let way = groyne.head - groyne.root;
+                let length = way.length();
+                let turn = way.y.atan2(way.x);
+                let stretches = ((length + GROYNE_INLAND) / GROYNE_SECTION_METRES).floor() as usize;
+                (0..stretches).map(move |index| {
+                    let along =
+                        ((index as f64 + 0.5) * GROYNE_SECTION_METRES - GROYNE_INLAND) / length;
+                    let round = if index % 2 == 0 {
+                        0.0
+                    } else {
+                        std::f64::consts::PI
+                    };
+                    (groyne.root + way * along, turn + round)
+                })
+            })
+            .collect()
+    }
+
+    /// The depth of the bed with the bar, its trough and the muis, without the groynes (`depth`).
+    fn barred(&self, point: Point, base: f64, from_shore: f64) -> f64 {
         if from_shore >= self.low_water_out * 1.1 {
             return base;
         }
@@ -302,7 +521,11 @@ impl Beach {
             return base;
         }
         let share = self.share(from_land);
-        let relief = bar * self.relief(share);
+        let mut relief = bar * self.relief(share);
+        // the trough (deeper, so more than nothing), not the bar, is filled by a groyne's sand
+        if relief > 0.0 {
+            relief *= 1.0 - self.held(point);
+        }
         let with_bar = base + relief;
         let mui = self.in_a_mui(point, from_land);
         if mui == 0.0 {
@@ -377,6 +600,7 @@ impl Beach {
             &self.mouths,
             &self.muis,
             &self.plains,
+            &self.groynes,
             self.low_water_out,
         ))
     }
@@ -418,12 +642,22 @@ impl Beach {
 
     /// What it is read from, for the heights' prints: the sea's shores, the mouths, the muis, and
     /// how far from a mui its channel reaches, in metres.
-    pub(super) fn parts(&self) -> (&SegmentIndex, &SegmentIndex, &[Mui], &[Plain], f64) {
+    pub(super) fn parts(
+        &self,
+    ) -> (
+        &SegmentIndex,
+        &SegmentIndex,
+        &[Mui],
+        &[Plain],
+        &[Groyne],
+        f64,
+    ) {
         (
             &self.shores,
             &self.mouths,
             &self.muis,
             &self.plains,
+            &self.groynes,
             1.2 * self.low_water_out + MUI_HALF_WIDTH + MUI_SIDE,
         )
     }
@@ -442,13 +676,20 @@ pub(super) struct Post {
     pub(super) landward: Point,
 }
 
-/// The beach posts along one shore of sand, `POST_INLAND` metres up the beach from the high-water line: as
-/// many as its length is `POST_SPACING`s, rounded, evenly along it, centred on an open shore and from a
-/// place a hash of the seed and the shore's first point picks round a closed one (an island). A map's
-/// beach is cut into shores by a river's mouth and the map's edge, so a post a kilometre from a place the
-/// seed picks left a shore of 584 m with none, and the 70 by 70 start map one post on 1.6 km of beach.
-/// `sea_on_left`: whether the sea is on the left of the shore walked along its line.
-fn posted(segments: &[Segment], closed: bool, sea_on_left: bool, seed: u64) -> Vec<Post> {
+/// Places along one shore of sand `POST_SPACING` apart, each with the way up the beach from it, square to the
+/// shore (a unit length): as many as its length is spacings, rounded, evenly along it, centred on an open shore
+/// and from a place a hash of the seed and the shore's first point picks round a closed one (an island), and
+/// `shift` of a spacing on from those. The beach posts stand at them, up the beach (`shift` 0), and the groynes
+/// halfway between (`groyned`). A map's beach is cut into shores by a river's mouth and the map's edge, so a
+/// post a kilometre from a place the seed picks left a shore of 584 m with none, and the 70 by 70 start map one
+/// post on 1.6 km of beach. `sea_on_left`: whether the sea is on the left of the shore walked along its line.
+fn along_the_shore(
+    segments: &[Segment],
+    closed: bool,
+    sea_on_left: bool,
+    seed: u64,
+    shift: f64,
+) -> Vec<(Point, Point, f64)> {
     let Some(first) = segments.first() else {
         return Vec::new();
     };
@@ -467,9 +708,18 @@ fn posted(segments: &[Segment], closed: bool, sea_on_left: bool, seed: u64) -> V
         return Vec::new();
     }
     let spacing = total / count;
-    let mut next = spacing * if closed { random.unit() } else { 0.5 };
+    let mut next = spacing * (if closed { random.unit() } else { 0.5 } + shift);
+    if next > total {
+        next -= total;
+    }
+    // an open shore's last place is half a spacing from its end, as its first is from its start
+    let last = if closed {
+        f64::INFINITY
+    } else {
+        total - 0.5 * spacing + 1e-6
+    };
     let mut walked = 0.0;
-    let mut posts = Vec::new();
+    let mut places = Vec::new();
     for segment in segments {
         let along = segment.end - segment.start;
         let length = along.length();
@@ -479,17 +729,110 @@ fn posted(segments: &[Segment], closed: bool, sea_on_left: bool, seed: u64) -> V
         // the way up the beach: to the right of the line where the sea is on its left
         let side = if sea_on_left { 1.0 } else { -1.0 };
         let landward = Point::new(along.y, -along.x) * (side / length);
-        while walked + length >= next {
-            let at = segment.start + along * ((next - walked) / length);
-            posts.push(Post {
-                at: at + landward * POST_INLAND,
+        while walked + length >= next && next <= last {
+            places.push((
+                segment.start + along * ((next - walked) / length),
                 landward,
-            });
+                next,
+            ));
             next += spacing;
         }
         walked += length;
     }
-    posts
+    places
+}
+
+/// The beach posts along one shore of sand, `POST_INLAND` metres up the beach from the high-water line, at the
+/// places `along_the_shore` gives.
+fn posted(segments: &[Segment], closed: bool, sea_on_left: bool, seed: u64) -> Vec<Post> {
+    along_the_shore(segments, closed, sea_on_left, seed, 0.0)
+        .into_iter()
+        .map(|(at, landward, _)| Post {
+            at: at + landward * POST_INLAND,
+            landward,
+        })
+        .collect()
+}
+
+/// The groynes along one shore of sand, halfway between its beach posts, each `GROYNE_LENGTH` out into the sea
+/// square to the shore, with the way along the shore to the mui beside it: the same side for all of a shore, which
+/// a hash of the seed and the shore's first point picks (the side a rip runs out along a groyne goes with the way
+/// the waves come in, which a map does not know). An open shore's ends have none past its last post.
+fn groyned(
+    segments: &[Segment],
+    closed: bool,
+    sea_on_left: bool,
+    seed: u64,
+) -> Vec<(Groyne, Point)> {
+    let Some(first) = segments.first() else {
+        return Vec::new();
+    };
+    let built = if crate::random::cell_unit(
+        seed,
+        first.start.x.round() as i64,
+        first.start.y.round() as i64,
+        0x0070_6c65,
+    ) < POLES_SHARE
+    {
+        Built::OfPoles
+    } else {
+        Built::OfStone
+    };
+    let side = if crate::random::cell_hash(
+        seed,
+        first.start.x.round() as i64,
+        first.start.y.round() as i64,
+        0x0067_726f,
+    )
+    .is_multiple_of(2)
+    {
+        1.0
+    } else {
+        -1.0
+    };
+    let total: f64 = segments
+        .iter()
+        .map(|segment| segment.start.distance(segment.end))
+        .sum();
+    // the point `walked` metres along the shore, round a closed one
+    let point_at = |walked: f64| {
+        let walked = if closed {
+            walked.rem_euclid(total)
+        } else {
+            walked.clamp(0.0, total)
+        };
+        let mut before = 0.0;
+        for segment in segments {
+            let length = segment.start.distance(segment.end);
+            if before + length >= walked {
+                let along = ((walked - before) / length.max(1e-9)).clamp(0.0, 1.0);
+                return segment.start + (segment.end - segment.start) * along;
+            }
+            before += length;
+        }
+        segments.last().map_or(first.start, |segment| segment.end)
+    };
+    let places = along_the_shore(segments, closed, sea_on_left, seed, 0.5);
+    places
+        .into_iter()
+        .map(|(root, landward, walked)| {
+            // square to the shore's way over a span, up the beach on the side the segment's own is
+            let way = point_at(walked + GROYNE_SHORE_SPAN) - point_at(walked - GROYNE_SHORE_SPAN);
+            let mut square = Point::new(way.y, -way.x) * (1.0 / way.length().max(1e-9));
+            if square.x * landward.x + square.y * landward.y < 0.0 {
+                square = square * -1.0;
+            }
+            let landward = square;
+            (
+                Groyne {
+                    root,
+                    head: root - landward * GROYNE_LENGTH,
+                    built,
+                },
+                Point::new(-landward.y, landward.x) * side,
+            )
+        })
+        .collect()
 }
 
 /// The bar and its muis along one shore of sand. From a place a hash of the seed and the shore's first point
@@ -593,6 +936,8 @@ mod tests {
         }];
         beach.plains = Vec::new();
         beach.posts = Vec::new();
+        beach.groynes = Vec::new();
+        beach.groyne_lines = SegmentIndex::new(bounds, Vec::new());
         beach
     }
 
@@ -754,6 +1099,196 @@ mod tests {
                 .collect();
             assert_eq!(at, wanted);
         }
+    }
+
+    /// A straight shore of sand 2 km long along y = 0, the sea to the south, laid out with `seed`.
+    fn straight_beach(seed: u64) -> Beach {
+        let line: Vec<Point> = (0..=20)
+            .map(|step| Point::new(step as f64 * 100.0, 0.0))
+            .collect();
+        let bounds = (Point::new(-100.0, -400.0), Point::new(2100.0, 100.0));
+        Beach::new(
+            bounds,
+            &[(&line[..], false, (TileKind::Sand, TileKind::Sea))],
+            seed,
+        )
+        .expect("a beach of sand")
+    }
+
+    #[test]
+    fn the_groynes_stand_square_to_the_shore_halfway_between_the_posts_200_m_out_each_with_a_mui_beside_it(
+    ) {
+        for seed in 1..6 {
+            let beach = straight_beach(seed);
+            assert_eq!(beach.groynes.len(), 7, "{:?}", beach.groynes);
+            for groyne in &beach.groynes {
+                // on the high-water line, out to sea square to it
+                assert!(groyne.root.y.abs() < 1e-9);
+                assert!(
+                    (groyne.head - (groyne.root + Point::new(0.0, -GROYNE_LENGTH))).length() < 1e-6
+                );
+                // halfway between two posts
+                let nearest_post = beach
+                    .posts
+                    .iter()
+                    .map(|post| (post.at.x - groyne.root.x).abs())
+                    .fold(f64::INFINITY, f64::min);
+                assert!(
+                    (nearest_post - POST_SPACING / 2.0).abs() < 1e-6,
+                    "{nearest_post}"
+                );
+                // an open mui beside it, and no other near it
+                let near: Vec<&Mui> = beach
+                    .muis
+                    .iter()
+                    .filter(|mui| mui.at.distance(groyne.root) < GROYNE_CLEAR)
+                    .collect();
+                assert_eq!(near.len(), 1, "{near:?}");
+                assert!((near[0].at.distance(groyne.root) - MUI_BESIDE).abs() < 1e-6);
+                assert_eq!(near[0].open, 1.0);
+            }
+            for pair in beach.groynes.windows(2) {
+                assert!((pair[1].root.x - pair[0].root.x - POST_SPACING).abs() < 1e-6);
+            }
+            // all of a shore's groynes are of one kind
+            assert!(beach
+                .groynes
+                .iter()
+                .all(|groyne| groyne.built == beach.groynes[0].built));
+        }
+    }
+
+    #[test]
+    fn no_groyne_is_built_across_a_narrow_sea_to_the_shore_on_its_other_side() {
+        // two straight shores of sand 2 km long facing each other over 160 m of sea, and the same with 400 m
+        let groynes = |apart: f64| {
+            let south: Vec<Point> = (0..=20)
+                .map(|step| Point::new(step as f64 * 100.0, 0.0))
+                .collect();
+            let north: Vec<Point> = (0..=20)
+                .map(|step| Point::new(2000.0 - step as f64 * 100.0, apart))
+                .collect();
+            let bounds = (
+                Point::new(-100.0, -100.0),
+                Point::new(2100.0, apart + 100.0),
+            );
+            let shores = [
+                (&south[..], false, (TileKind::Sea, TileKind::Sand)),
+                (&north[..], false, (TileKind::Sea, TileKind::Sand)),
+            ];
+            let beach = Beach::new(bounds, &shores, 1).expect("a beach of sand");
+            // and each groyne's mui with it
+            let beside = beach
+                .muis
+                .iter()
+                .filter(|mui| {
+                    beach
+                        .groynes
+                        .iter()
+                        .any(|groyne| mui.at.distance(groyne.root) < GROYNE_CLEAR)
+                })
+                .count();
+            assert_eq!(beside, beach.groynes.len());
+            beach.groynes.len()
+        };
+        assert_eq!(groynes(160.0), 0);
+        assert_eq!(groynes(400.0), 14);
+    }
+
+    #[test]
+    fn a_groyne_of_either_kind_fills_the_trough_beside_it_with_sand_and_its_mui_drains_the_trough_next_to_that(
+    ) {
+        for seed in 1..6 {
+            let beach = straight_beach(seed);
+            let out = beach.low_water_out * (FROM + TROUGH * (TO - FROM));
+            let base = 0.5;
+            for groyne in &beach.groynes {
+                let mui = beach
+                    .muis
+                    .iter()
+                    .find(|mui| mui.at.distance(groyne.root) < MUI_BESIDE + 1.0)
+                    .expect("a mui beside the groyne");
+                assert!((mui.at.distance(groyne.root) - MUI_BESIDE).abs() < 1e-6);
+                let away = -(mui.at.x - groyne.root.x).signum();
+                let at = |along: f64| groyne.root + Point::new(away * along, -out);
+                // the bed beside it on the other side lies at the beach's own slope, with no trough in it
+                for along in [0.0, 5.0, GROYNE_HOLDS.0] {
+                    assert!(
+                        (beach.barred(at(along), base, out) - base).abs() < 1e-9,
+                        "{along}"
+                    );
+                }
+                // and the whole trough is back beyond the sand it holds, where no mui is
+                let (from_land, bar) = beach.place(at(GROYNE_HOLDS.1));
+                let trough = bar * beach.relief(beach.share(from_land));
+                assert!(beach.relief(beach.share(from_land)) > 0.5);
+                assert!(
+                    (beach.barred(at(GROYNE_HOLDS.1), base, out) - (base + trough)).abs() < 1e-9
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_groyne_of_stones_stands_just_under_high_water_and_one_of_poles_leaves_the_bed_as_it_is() {
+        let of = |built: Built| {
+            (1..40)
+                .map(straight_beach)
+                .find(|beach| beach.groynes[0].built == built)
+                .expect("a seed with groynes of the kind")
+        };
+        let (stone, poles) = (of(Built::OfStone), of(Built::OfPoles));
+        for (beach, built) in [(&stone, Built::OfStone), (&poles, Built::OfPoles)] {
+            let root = beach.groynes[2].root;
+            for (out, base) in [(20.0, 0.6), (100.0, 1.8), (180.0, 2.5)] {
+                let on = root + Point::new(0.0, -out);
+                let without = beach.barred(on, base, out);
+                let depth = beach.depth(on, base, out);
+                let stones = beach.groyne_stones(on);
+                match built {
+                    // its crest just under high water all along, and all of it stones
+                    Built::OfStone => {
+                        assert!((depth - without.min(GROYNE_TOP)).abs() < 1e-9);
+                        assert!(depth >= GROYNE_TOP && stones == 1.0);
+                        // its side falls to the bed by its reach, where the stones end
+                        let beyond = on + Point::new(GROYNE_REACH + 0.1, 0.0);
+                        assert_eq!(
+                            beach.depth(beyond, base, out),
+                            beach.barred(beyond, base, out)
+                        );
+                        assert_eq!(beach.groyne_stones(beyond), 0.0);
+                    }
+                    Built::OfPoles => {
+                        assert_eq!(depth, without);
+                        assert_eq!(stones, 0.0);
+                    }
+                }
+            }
+        }
+        // a groyne of poles stands as stretches of ten metres from 20 m up the beach out, every other one
+        // turned round
+        let stretches = poles.stretches(Built::OfPoles);
+        assert_eq!(stretches.len(), 7 * 22);
+        for (index, (at, turn)) in stretches.iter().take(22).enumerate() {
+            let root = poles.groynes[0].root;
+            assert!(
+                (*at - (root
+                    + Point::new(
+                        0.0,
+                        GROYNE_INLAND - (index as f64 + 0.5) * GROYNE_SECTION_METRES,
+                    )))
+                .length()
+                    < 1e-6
+            );
+            let way = if index % 2 == 0 {
+                -std::f64::consts::FRAC_PI_2
+            } else {
+                std::f64::consts::FRAC_PI_2
+            };
+            assert!((turn.sin() - way.sin()).abs() < 1e-9, "{turn}");
+        }
+        assert_eq!(stone.stretches(Built::OfStone).len(), 7 * 22);
+        assert!(stone.stretches(Built::OfPoles).is_empty());
     }
 
     #[test]

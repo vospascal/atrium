@@ -1,0 +1,25 @@
+shows:  A groyne of stones at low tide on real tiles, from the sea's side: a heap of pale boulders, green with weed low down, on its crest just under high water, from up the dry beach out into the sea square to the shore, two or three across with a ragged outline, its sides painted as wet boulders down to the sand, weed on the lowest, and the open mui beside it cut through the bar
+scene:  tiles
+seed:   1
+map:
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+camera: view=55,-196,45 tilt=55 turn=300
+wind:   4,225
+hour:   14
+tide:   6.2
+times:  0

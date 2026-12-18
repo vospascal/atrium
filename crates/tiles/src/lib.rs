@@ -57,7 +57,7 @@ pub use drift::{Drift, Plant};
 pub use grounds::{BedsAt, Grounds};
 pub use heights::Heights;
 pub use kinds::{Beds, TileKind, TIDE_RANGE_METRES};
-pub use landmark::{Landmark, LandmarkKind, Mound};
+pub use landmark::{Bed, Landmark, LandmarkKind, Mound, GROYNE_SECTION_METRES};
 pub use layout::{Ahead, Kept, LaidAhead, Layout, UPSTREAM_AGES};
 pub use lift::Lift;
 pub use piece::Piece;
