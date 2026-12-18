@@ -71,6 +71,11 @@ pub fn constants() -> String {
     constant("MEADOW_RED", f64::from(meadow[0]));
     constant("MEADOW_GREEN", f64::from(meadow[1]));
     constant("MEADOW_BLUE", f64::from(meadow[2]));
+    // the colour of a pasture in the drawing, which a bulb field's bank is
+    let pasture = atrium_tiles::TileKind::Pasture.colour();
+    constant("PASTURE_RED", f64::from(pasture[0]));
+    constant("PASTURE_GREEN", f64::from(pasture[1]));
+    constant("PASTURE_BLUE", f64::from(pasture[2]));
     let concrete = crate::landmarks::FOOTING_COLOUR;
     constant("FOOTING_RED", f64::from(concrete[0]));
     constant("FOOTING_GREEN", f64::from(concrete[1]));

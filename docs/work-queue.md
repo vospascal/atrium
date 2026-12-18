@@ -610,9 +610,9 @@ tiles find each field of bulbs and say where its bank, its headland and its whol
 along the ditch, dike or path the field lies along most (`layout/beds.rs`, `Grounds::beds`); the map app draws grass on
 the bank, bare soil on the headland and straight beds with tulips, and no tulip stands in the reed, on a dike's slope or
 in part of a bed (`tulips-by-a-ditch-and-a-dike-tiles`). The beds no longer bend. The records are in the two READMEs.
-Open: the drawing's stripes still lie one way over every bulb field; a crop still grows up a dike's slope. And Pascal
-saw "a strange edge" by a bulb field's bank on closing the session (2026-12-18), not yet looked at: ask him where, or
-look at the soil's frayed edge to the bank's grass, where the grass's flat ground shows as a rim past its last tufts.
+Open: the drawing's stripes still lie one way over every bulb field; a crop still grows up a dike's slope. The "strange edge"
+Pascal saw by a bulb field (2026-12-18) was the bank: a meadow's lighter ground and taller grass, against the pasture
+beside it in a line; the bank is now pasture, and the soil reaches under its last metre (approved by Pascal, committed).
 
 A lane's willows are grown weeping willows (2026-12-18, approved by Pascal, committed; Pascal: "way to small", "10–25+ m
 is more normal", "current tree model is more the distance version", "space them out bit more so there not in to each

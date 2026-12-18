@@ -198,11 +198,10 @@ impl Land {
             let growth = plants::growth(kind)?;
             if kind == TileKind::Bulbs {
                 return match bulbs(column, row)? {
-                    // the bank is plain grass, as a crop's is
-                    BulbGround::Bank => Some(plants::Growth {
-                        flowers: 0.0,
-                        ..plants::growth(TileKind::Meadow)?
-                    }),
+                    // the bank is a pasture's short grass, as the ground is (`BANK_GROUND` in `water.wgsl`): the
+                    // field beside it is grass most often, and a meadow's taller grass on the bank met it in a line
+                    // (Pascal 2026-12-18: "there is a strange edge there")
+                    BulbGround::Bank => plants::growth(TileKind::Pasture),
                     // the headland is bare soil
                     BulbGround::Headland(_) => None,
                     // a bed's tulips are told which way across their field's beds lie in their share of flowers

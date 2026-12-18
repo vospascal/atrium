@@ -2261,15 +2261,16 @@ heath, a marsh and a bog can follow as rows.
   thats not diagonal", and his sketch: beds, a strip of soil, the bank's grass, the ditch). The tiles say what every
   sample of bulbs' ground is (`Grounds::beds`: in no field, a field's headland, or a planted bed, and which way across
   the field's beds lie; the rules are in the tiles' README), and `Land::of` hands it on as `ground::BulbGround`:
-  the bank grows a meadow's grass without flowers on grass ground (so does the ground under the bank's reed and a
-  metre round it), the headland grows nothing on bare soil, and a bed grows tulips.
+  the bank grows a pasture's short grass on a pasture's ground (so does the ground under the bank's reed and a
+  metre round it): a bulb field lies among pasture most often, and a meadow's lighter ground and taller grass on the
+  bank met the pasture beside it in a line along the tile's edge ("there is a strange edge there"), the headland grows nothing on bare soil, and a bed grows tulips.
   - *The ground* carries how far into a field it is as one number a vertex (`Ground::bulbs`: the mean over a sample
     and its eight neighbours of 0, a third, two thirds and 1 for other ground, bank, headland and bed), and the shader
     draws the grass over a sixth, the soil over a half and the beds over five sixths: each edge a straight line midway
     between two samples, a pixel soft. One number and three thresholds, where three shares would be three attributes;
     it holds because the parts lie in that order, bank outside headland outside beds. The soil's edge to the grass is
-    frayed by a noise 0.7 m across and reaches 0.4 m under the bank's last grass, whose tufts thin out there: a clean
-    line showed the grass's own flat ground past them as a rim.
+    frayed by a noise 0.7 m across and reaches 0.9 m under the bank's last grass, whose tufts thin out there: a clean
+    line showed the grass's own flat ground past them as a rim, a metre wide at 0.4 m.
   - *The beds' way* is the field's, one of 1024 steps, in two free bytes of the vertex (`Ground::bed_direction`),
     carried two samples out of each field so every corner of a triangle a bed is painted on has it, and taken flat,
     not mixed between corners. Two fields with different ways closer than four metres would show the wrong way on the

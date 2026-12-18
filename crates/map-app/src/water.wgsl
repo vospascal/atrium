@@ -99,6 +99,8 @@ struct GroundFragment {
 // through, as a dune's grass is thinner than a meadow's (by eye).
 const GRASS_GROUND: vec3<f32> = vec3<f32>(MEADOW_RED / 255.0, MEADOW_GREEN / 255.0, MEADOW_BLUE / 255.0);
 const GRASS_GROUND_MOST: f32 = 0.8;
+// The ground of a bulb field's bank: a pasture's, the drawing's colour of the grass a bulb field lies among most often.
+const BANK_GROUND: vec3<f32> = vec3<f32>(PASTURE_RED / 255.0, PASTURE_GREEN / 255.0, PASTURE_BLUE / 255.0);
 // The concrete footing round a lighthouse's foot (`landmarks::FOOTING_COLOUR`).
 const FOOTING: vec3<f32> = vec3<f32>(FOOTING_RED / 255.0, FOOTING_GREEN / 255.0, FOOTING_BLUE / 255.0);
 // The bare soil of a tramline's wheel tracks (`plants::SOIL_COLOUR`).
@@ -141,8 +143,8 @@ const BULBS_A_METRE: f32 = 1.0 / 9.0;
 const SOIL_FRAY: f32 = 0.35;
 const SOIL_FRAY_ACROSS: f32 = 0.7;
 // The soil reaches this far under the bank's last grass, in metres: the tufts grow shorter towards the soil over
-// their last metre, and the grass's own ground showed bare past them as a flat rim.
-const SOIL_UNDER_GRASS: f32 = 0.4;
+// their last metre, and the grass's own ground showed bare past them as a flat rim (at 0.4 m a rim of a metre).
+const SOIL_UNDER_GRASS: f32 = 0.9;
 // How wide the gaps between a bed's clumps of tulips are, through which the leaves under them are seen, in metres.
 const LEAVES_GAP: f32 = 0.2;
 
@@ -185,8 +187,10 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     // (never softer than the third between two parts: from so far that a pixel is wider than a part, ground that
     // is no bulb field at all was a little of the bank's grass)
     let level_a_pixel = min(BULBS_A_METRE * max(footprint, 0.001), 1.0 / 3.0);
+    // The bank's grass ends at the tile's edge, where the drawing's stripes do. It is a pasture's colour, so it
+    // meets a pasture in no line; a fade into the ground beside put its green under the ditch's water too.
     let on_the_bank = clamp(0.5 + (fragment.bulbs - 1.0 / 6.0) / level_a_pixel, 0.0, 1.0);
-    let banked = mix(tracked, GRASS_GROUND, on_the_bank);
+    let banked = mix(tracked, BANK_GROUND, on_the_bank);
     // the headland: bare soil, its edge to the grass frayed
     let fray = (moss_noise(fragment.world / SOIL_FRAY_ACROSS, 933u).x - 0.5) * 2.0 * SOIL_FRAY * BULBS_A_METRE
         * detail_seen(SOIL_FRAY_ACROSS, footprint);
