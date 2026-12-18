@@ -69,7 +69,10 @@ line `path off` when the path the generator makes was erased. They may come in a
 The points of a way are metres on the grid, so **a text with a way line stays where it is read** (it is not moved to
 its corner) and is written with the `at` line even when it lies in its corner. A map without ways and with its path
 reads and writes exactly as before. Points are kept as whole decimetres, so a way is `Eq` and reads back as written.
-`way` and `path` are not codes of a kind.
+`way` and `path` are not codes of a kind. The line `storm 5` (a whole number of days, said once, among the lines about
+the paths and after them when written) says it is five days since a storm, which the bar and the muis of a sandy
+beach follow ("A sandy beach has a bar, a trough and muis"); a map without it is the beach as it was before the
+line existed. `storm` is not the code of a kind.
 
 A code may be followed, with no space, by a **mark**: `+` raises the tile and `-` lowers it, `he+` a
 raised heath tile and `pa-` a lowered pasture tile. Land can carry a mark, and so can a dike and a willow
@@ -979,6 +982,9 @@ by hand in the text of the 30x26 seed 11 start gave a code of 27 characters with
 Why a CRC and not a hash: a CRC-16 detects every burst of 16 bits or fewer, and one changed character is a burst of five, so every
 single-character mistake is refused, which a test proves for three codes rather than hoping for it with a hash. The mistyped letters
 `o`, `i`, `l` are read as digits so they never cost the person a refusal.
+
+**Known gap (2026-12-18):** a code does not carry the days since a storm (`storm 5` in the text), so a map shared and read
+back has none. A place for it is a new format version, which refuses every code made before; not made until asked.
 
 **Decisions that look wrong and are right** (they are also in that section below): the kind numbers have their own table, not the order of
 `TileKind::ALL`, because a new kind put in the middle of `ALL` would silently change what every code means; the checksum covers the
@@ -1975,7 +1981,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     sea (Pascal). A beach is not barred all along: the shore is walked in stretches with a bar, 300 to 1200 m, and
     stretches of plain beach with none, 150 to 500 m, the bar fading over 120 m at their ends (`BAR_STRETCH`,
     `PLAIN_STRETCH`, by eye; about 70 % of a long beach has a bar). Along a stretch with a bar, every 120 to 300 m,
-    each gap drawn from the seed, is a place a mui may be, and the seed says what is there (`MUI_CHANCES`, by eye: no
+    each gap drawn from the seed, is a place a mui may be, and the seed says what is there (`BarState::chances`, by eye: no
     study gives a share): an open mui seven times in ten, a filled one in seven times in fifty (a shallow dip across
     the bar, 0.2 of the channel, too high for the trough's water to run out at low tide), and none in the rest. So an
     open mui comes about every 600 m of beach, irregularly, and every 250 to 300 m where there is a bar. Pascal: a mui
@@ -2004,10 +2010,32 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     for the set-up by conjugate gradients on cells of 4 m, five times over as the friction follows the current (the
     speed it is taken at is the geometric mean of the last two, or it swings between too fast and too slow), out to
     2.6 times the way to low water; the sea beyond, the map's rim and a shore that is no beach hold the set-up at 0.
-    One sea and one tide: waves of a significant height of a metre, square to the shore, at 0.2 m below high water
-    (the bar's crest is 0.4 m below on the start map). On the start map: over the bar 0.2 to 0.5 m/s shoreward, in the
-    trough 0.4 to 0.8 m/s to the mui from both sides, out through it 1 to 2 m/s, set-up 0.24 m. 104 ms a layout,
-    the first time a piece's water asks.
+    On the start map, waves of a significant height of a metre square to the shore at 0.2 m below high water:
+    over the bar 0.2 to 0.5 m/s shoreward, in the trough 0.4 to 0.8 m/s to the mui from both sides, out through it
+    1 to 2 m/s, set-up 0.24 m.
+  - *Solved in parts, for the consumer's tide and sea* (`SeaCurrent`, `Water::sea_current`; Pascal 2026-12-18: the
+    current "with the wind and the tide", "Tide, height, angle"). A layout knows no wind and no time, so the
+    current is solved for waves of `CURRENT_WAVE_HEIGHT` (1 m) square to the shore at each tide of `CURRENT_FALLS`
+    (high water, 0.2 and 0.3 m below it, on a core each), and at the middle one the current along the shore of
+    waves at an angle, in two parts linear in the waves' way: a wave at an angle pushes the water along the shore
+    by its push times the sine of its angle, which as it shallows goes as its speed (Snell), so the push is the sine
+    in deep water, a sum of the waves' way east and north, times the push of the square wave times sqrt(g d) over
+    their speed in deep water. With the friction held at the square wave's (as Longuet-Higgins 1970 takes it) each
+    part is linear in its push and is solved once; the consumer adds them for its waves (the map app:
+    `sea_current.rs`, which also lets the friction go with the current that comes out, and scales the whole by the
+    waves' height). On the straight test beach waves of 6 s from 45 degrees drive the water along the bar at 1.2 to
+    1.6 m/s with the square wave's friction, 0.03 to 0.05 out past the breakers. Below 0.3 m the current fades to
+    nothing by `CURRENT_GONE_FALL`, 0.4 m, where the bar's crest dries (on every beach: it is laid by shares of the
+    way to low water): solved with the crest dry it ran in through the mui and not out, as the solve carries no
+    water over dry sand, and the swash that feeds a rip over an awash bar is not in it. The rip out through a mui
+    runs 1.2 m/s at high water and 1.0 at the two lower tides on the test beach: a metre's sea breaks over the bar
+    all that time. A piece's water holds the parts only where it has any (most pieces have none). 31 ms the
+    three tides and the two angles of the test beach of the map app's bench, the first time a piece's water asks;
+    kept after an edit that leaves the beach's bed as it was.
+    Known gaps: the angled parts are of the middle tide at every tide; the waves' height only scales the current,
+    so a small sea that would not break over the bar at high water still runs a rip; the foam carried upstream
+    (`Water::upstream`) is followed back along the square current; at low tide, the bar dry, the beach has no
+    current, where the waves that break at the low-water line would drive one along it.
   - *Each sample says how shallow the bed was upstream* (`Water::upstream`, `UPSTREAM_AGES`): the current followed back
     from 15 to 35 and from 35 to 60 s ago, the shallowest bed at high water in each. The map app finds from it how much
     of the waves broke there at its tide and sea, and so how much foam the current carries past the bar.
@@ -2076,6 +2104,15 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
       steepest a channel has, and in it the water at low tide stands at the beach's level there, so it keeps
       water down to the sea. Its course is a mouth to the bar, the groynes, the muis and the posts, which keep
       clear of it as of a river's.
+    - *It winds and flares out over the beach* (Pascal 2026-12-18, from the list: "straight-sided and of one width,
+      does not meander"; his aerial photograph of De Slufter's mouth). From where it comes out its course is moved
+      from side to side in bends 12 of its widths long (a channel's usual 10 to 14, Leopold and Wolman's meander
+      wavelength), 1.2 widths either way (less than a river's 2 to 3, as the beach's slope keeps it heading out; by
+      eye), which side first a hash of the seed and where it comes out picks, the bends beginning over the first
+      half bend and no point moved out of the sea (`wound`, `ZWIN_BEND_*`). Its floor is 3 times as wide at the
+      low-water line as where it comes out and as much shallower, the same water through it, as it spreads to the
+      lobe of sand its ebb drops past it (`ZWIN_FAN`, by eye). Its notes reach over its whole course and its
+      marsh, so an edit there lays it again.
     - *The dunes round off into the gap.* A gap cut through the foredune had walls of 1 in 2 (the border's 14 m
       reach). Within 150 m of where a zwin comes out, fading out by 200 m (`ZWIN_DUNES`), land other than its
       marsh rises from the marsh's edge no steeper than 1 in 4 (`ZWIN_DUNE_SLOPE`, a grown-over dune's slope; by
@@ -2112,10 +2149,63 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
       whose size the prism gives, so it is laid analytically, as the muis are.
     The start map has none, and its drawing is what it was. Finding zwins is part of the surface step (2.5 ms on
     the start map); a slufter costs its pieces about 30 ms on the test map (153 ms for 36 pieces), the region of
-    every sample of its box asked again. Known gaps: the channel is straight-sided and of one width, does not
-    meander on the beach, and does not move with the storms; the slufter's water stands at high water's level
+    every sample of its box asked again. Known gaps: the channel does not move with the storms; the slufter's water stands at high water's level
     over the whole of it at once, and comes in only by the tide's level, not along its creeks first (in a basin of
     a few hundred metres the tide's lag would be minutes; the creeks, lowest, fill first as it is).
+  - *The days since a storm: the bar and the muis follow the sea of the days before* (`height/bar_state.rs`,
+    `TileMap::days_since_storm`, `Beach::new`; Pascal 2026-12-18, of how many muis are open after calm or storm:
+    "a setting saved with the map: days since a storm"). The map's text says it in a line after the rows,
+    `storm 5` (a whole number, once; `TileMap::with_days_since_storm` in code; the map app's `storm` tool, `S`
+    key and `--storm`, its README). A map that says nothing is the beach as it was before there was a setting, to
+    the last bit (a test holds it, on the beach's depths, its muis and the pieces' fingerprints): it is the stage
+    of five to fourteen days. The state is five numbers read off the days by smoothsteps between three stages:
+    *just after* (up to 2 days) the bar lies 0.06 of the way to low water further out and stands 0.6 of its relief,
+    the places for muis are twice as far apart and the channels half as wide again, nearly all open (0.8 open, 0.05
+    filled); *usual* (5 to 14 days) is the constants of the section above; *welded* (42 days and more) the bar
+    lies 0.08 of the way nearer the high-water line and stands 0.35 of its relief, over a trough that is no longer
+    deeper than the sill, so it keeps no pool at low tide, with 0.1 of the places open and 0.6 filled. Between
+    the stages the numbers go by a smoothstep, 2 to 5 days and 14 to 42, so no day is a jump.
+    - *The sources, and what is by eye.* The order of the states is Wright and Short's beach states (Marine
+      Geology 56, 1984): a storm drives a beach towards the dissipative end (bar out and flat, wide surf zone,
+      few rips), calm rebuilds it through the intermediate states, with rips cutting the bar, to the reflective
+      end, where the bar has welded and the rips are filled; erosion takes hours and the way back "weeks or
+      months" (Bosboom and Stive, *Coastal Dynamics*). Welding of intertidal bars in about six weeks is from a
+      summary of a TU Delft study ("Beach growth driven by intertidal sandbar welding"; two bars moved onshore over
+      six weeks and the beach grew by up to 20 m): the paper itself was not opened. Rip spacing grows with the
+      surf zone's width, 2 to 4 times it (Hino 1974; Falqués et al. 1999, 2000), so a bar pushed out has fewer
+      rips: the factor 2 is by eye. Crescentic bars are wiped out in storms and form again after the peak (Calvete
+      et al. 2005). Every number of the three stages, and the days they begin and end on, is by eye, kept to those
+      directions and timescales: no study gives them as functions of days.
+    - *Where the evidence does not agree, or is silent.* At Noordwijk the number of open intertidal rips rose
+      with the wave heights of the days before, though weakly (r = 0.26; Quartel 2009): a measure of the waves'
+      height, not of the days since a storm, and it says nothing of the first two days. Holman et al. (2006), at
+      one embayed beach, found that the spacing of rips after a storm's reset did not follow the bar's distance
+      from the shore: that the muis are fewer after a storm is a trend of the beach states, not a law.
+    - *The places are drawn at the usual gaps and moved out.* The places for muis are drawn exactly as before,
+      whatever the days, and a place is then as many times as far from the start of its stretch as the state says,
+      and dropped if that is past the stretch's end. So the stretches with a bar and the plain stretches, and the
+      chance each place has, are the same at every stage, and stepping the days stretches the pattern of muis
+      instead of drawing a new one (the first version drew its gaps scaled, which shuffled the plain stretches).
+    - *The groynes' muis follow too, but longer.* Every beach of sand has groynes (above) and a mui is placed
+      beside each, so on the start maps nearly all the open muis are the groynes': six 2 km beaches had 38, 2 of
+      them not a groyne's. Left open at every stage the setting changed hardly anything. A rip held by a structure is
+      a permanent one and outlasts a free one (Short, *Handbook of Beach and Shoreface Morphodynamics*, 1999), so
+      each groyne's mui is open until the welded stage, where `held_open` (0.4, by eye) of them are, the ones a
+      hash of the groyne's place picks, the same ones first. The same six beaches: 41 open just after a storm, 38
+      after nine days, 15 after ninety. Just after a storm the groynes' muis do not become fewer, as a groyne is
+      every 250 m whatever the sea; they are wider.
+    - *What a change of the setting costs.* The map differs, so the layout is made whole (the lakes' solves and
+      the sea's current are solved again: the current reads the bed). The heights are sampled again only along the
+      sea's shores of sand: the state is part of the shores' prints (`prints.rs`, `BEACH_SHORE`), not of the
+      whole surface's. `layout/tests/kept.rs` runs every stage, a tile painted at one and the setting taken away
+      against layouts made whole.
+    - *Known gaps.* The share code (`TileMap::shared`) does not carry the days: a map shared and read back has
+      none, as its format has no place for them (a place means a new format version, which refuses every code
+      made before); the map's text does. The state is one for the whole map, all its beaches. The bar's shift is
+      the same everywhere along a beach and the muis of the days do not migrate along the shore (Quartel found open
+      rips moving 4.6 m a day, filled ones 2.4). The current is solved for its reference sea whatever the
+      days: the muis' channels follow the days, and so the current through them, but not the waves' heights that
+      the days since a storm would go with.
   - *The lighthouse* (`LandmarkKind::Lighthouse`; Pascal: "now do the eierland lighthouse", his model of it).
     One on a map at most, on the highest ground behind its sandy beaches: looked for square to the shore behind
     every beach post, from 40 to 500 m, every 5 m, if it is at least 4 m over high water (a dune, not the beach;
@@ -2163,7 +2253,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     bar out by name (`Surface::on_a_beach_bar`); the drawing's fingerprint changed with this reason.
   - *Known gaps.* The bar's size and place are the same all along a beach, and its two faces alike (a real bar's
     landward slip face is steeper). The muis are placed by chance, not where the water would break through, and how many are
-    open does not follow the waves of the days before (more after a storm, Quartel 2009). The current
+    open follows the days since a storm only as the map says them (above), not the waves of the days. The current
     is solved for one sea and one tide (a layout knows no wind): it does not grow with the waves nor change with the
     tide, though rips run fastest near low water and with a bigger sea. Waves come in square to the shore (no
     longshore current from an oblique sea). The water's inertia and its sideways mixing are left out (the rip's neck

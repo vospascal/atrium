@@ -415,6 +415,15 @@ impl ApplicationHandler<Event> for App {
                             );
                         }
                     }
+                    // `S`: the days since a storm one step on, with shift nothing said; an edit of the map
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("s") {
+                        let shift = self.modifiers.shift_key();
+                        match keys::step_storm(self, shift) {
+                            Ok(Some(days)) => println!("{days} days since a storm"),
+                            Ok(None) => println!("the map says nothing of a storm"),
+                            Err(why) => self.session.say(why),
+                        }
+                    }
                     // `L`: the levels by size on the screen, and everything in full
                     if !command && !event.repeat && character.eq_ignore_ascii_case("l") {
                         if let Ok(on) = keys::toggle_by_size(self) {

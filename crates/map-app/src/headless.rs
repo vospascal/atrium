@@ -469,6 +469,12 @@ impl World for Headless {
         Ok(self.outcome(before))
     }
 
+    fn set_days_since_storm(&mut self, days: Option<u32>) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        self.session.set_days_since_storm(days)?;
+        Ok(self.outcome(before))
+    }
+
     fn stats(&mut self, parts: bool) -> Result<crate::stats::Stats, String> {
         self.draw_now()?;
         let draws = self.frame_list();

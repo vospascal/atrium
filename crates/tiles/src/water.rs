@@ -20,7 +20,7 @@ use std::sync::Arc;
 use crate::flow;
 use crate::heights::{grid_of, Heights};
 use crate::kinds::{rules, Role, TileKind, TIDE_RANGE_METRES};
-use crate::layout::{Circulation, LakeField, Layout, Line, Origin, Pool};
+use crate::layout::{Circulation, LakeField, Layout, Line, Origin, Pool, SeaCurrent};
 use crate::piece::Piece;
 use crate::point::Point;
 
@@ -75,6 +75,9 @@ pub struct Water {
     /// seconds ago, in metres at high water; infinite where it did not come over the beach then (not NaN,
     /// which would make a water unequal to itself).
     upstream: Vec<[f32; 2]>,
+    /// What the sea's current at each sample is made of (`SeaCurrent`), or nothing at all where no sample has
+    /// any: most pieces, which hold no beach's sea.
+    currents: Vec<SeaCurrent>,
     /// A print of what the samples were read from at the piece itself (`Read`).
     read: u64,
 }
@@ -276,6 +279,15 @@ impl Water {
         })
     }
 
+    /// What the sea's current at a sample is made of, for the consumer's tide and sea (`SeaCurrent`): all of it
+    /// nothing where no sandy beach's waves drive the sea, in every other water, on land and beyond the last
+    /// column or row. `flow` is its square current at the middle tide.
+    pub fn sea_current(&self, column: usize, row: usize) -> SeaCurrent {
+        Self::index(column, row)
+            .and_then(|index| self.currents.get(index).copied())
+            .unwrap_or_default()
+    }
+
     /// Which water is at a sample, or `None` where there is none: on land,
     /// outside the map and beyond the last column or row.
     pub fn kind(&self, column: usize, row: usize) -> Option<WaterKind> {
@@ -305,6 +317,7 @@ impl Water {
             + std::mem::size_of_val(self.tides.as_slice())
             + std::mem::size_of_val(self.falls.as_slice())
             + std::mem::size_of_val(self.upstream.as_slice())
+            + std::mem::size_of_val(self.currents.as_slice())
     }
 
     /// The water over `piece`, with `svg` as its drawing and `over_svg` as what is drawn over it,
@@ -333,6 +346,7 @@ impl Water {
             tides: vec![0.0; count],
             falls: vec![TIDE_RANGE_METRES as f32; count],
             upstream: vec![[f32::INFINITY; 2]; count],
+            currents: Vec::new(),
             read: print,
         };
         for (index, point, depth) in wet {
@@ -356,6 +370,13 @@ impl Water {
                     water.upstream[index] = layout
                         .sea_upstream(point)
                         .map(|depth| depth.map_or(f32::INFINITY, |depth| depth as f32));
+                }
+                let current = layout.sea_current(point);
+                if current != SeaCurrent::default() {
+                    if water.currents.is_empty() {
+                        water.currents = vec![SeaCurrent::default(); count];
+                    }
+                    water.currents[index] = current;
                 }
             }
         }
@@ -433,10 +454,15 @@ impl Water {
         let hash = self.flows.iter().flatten().fold(hash, |hash, component| {
             mix(hash, u64::from(component.to_bits()))
         });
+        let currents = self
+            .currents
+            .iter()
+            .flat_map(|current| current.square.iter().chain(&current.angled).flatten());
         self.tides
             .iter()
             .chain(&self.falls)
             .chain(self.upstream.iter().flatten())
+            .chain(currents)
             .fold(hash, |hash, value| mix(hash, u64::from(value.to_bits())))
     }
 }

@@ -34,8 +34,9 @@ const INSTRUCTIONS: &str = "The atrium map: a hex-tile landscape with living wat
 `probe` to ask what is at a point (the tile, the ground height, and for water its kind, depth, flow and sea \
 share, as the shader is given them) instead of guessing from a picture; `map` lists the water features with \
 positions (mouths, places a line meets open water, closed lakes, ponds); `view` moves the camera and `world` sets \
-wind, time and the living water; `pointer` says what the person is pointing at; `paint`, `way`, `erase_way` and `undo` edit the map \
-(`way` draws a path; `erase_way` takes a stretch of a drawn path, or the generated path, away); `choose` picks a row of \
+wind, time and the living water; `pointer` says what the person is pointing at; `paint`, `way`, `erase_way`, `storm` and `undo` edit the map \
+(`way` draws a path; `erase_way` takes a stretch of a drawn path, or the generated path, away; `storm` says how many days \
+it is since a storm, which the bar and the muis of a sandy beach follow); `choose` picks a row of \
 the palette (footpath, track and erase path draw and erase paths with the left drag) and `drag` moves the pointer with a \
 button down through the window's own input, so a person's drawing can be driven; \
 `bench` draws the shader bench's scenarios. Files you write go only under the write root; files you read only under the read root.";

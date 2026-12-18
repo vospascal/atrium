@@ -57,6 +57,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
         "revision": world.revision(),
         "counts": counts,
         "generated_path": world.map().has_generated_path(),
+        "days_since_storm": world.map().days_since_storm(),
         "ways": world.map().ways().iter().map(|way| json!({
             "kind": way.kind().name(),
             "points": way.points(),

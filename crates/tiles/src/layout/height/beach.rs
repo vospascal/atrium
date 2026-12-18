@@ -11,6 +11,10 @@
 //! intertidal rips cut the bars about every 200 m, irregularly (Argus video at Noordwijk: 243 m on
 //! average; another Dutch study 131 m). Where on the beach the bar lies, how wide a mui is and how
 //! high its sill stands are by eye, from the photograph.
+//!
+//! How many muis are open, how far out the bar lies and how high it stands are those of the days since a storm
+//! (`bar_state.rs`): a map that says nothing gets the beach as it is described here, which is that of five to
+//! fourteen days after one.
 
 use std::sync::Arc;
 
@@ -20,16 +24,19 @@ use crate::layout::index::{Segment, SegmentIndex};
 use crate::point::{smoothstep, Point};
 use crate::random::Random;
 
+use super::bar_state::BarState;
 use super::drainage::{STEEPEST_SIDE, WIDE_FOR_DEEP};
 use super::scour::{SCOURING_SPEED, TIDE_PERIOD_SECONDS};
 
 /// How much higher the bar's crest stands than the bottom of its trough, in metres: the upper end of
-/// the slip-face bars' 0.5 to 0.75 m (Masselink, Kroon and Davidson-Arnott 2006).
+/// the slip-face bars' 0.5 to 0.75 m (Masselink, Kroon and Davidson-Arnott 2006). The usual: after a storm
+/// and after weeks of calm it stands lower (`BarState::relief`).
 pub(super) const BAR_RELIEF: f64 = 0.75;
 
 /// Where the bar and its trough begin and end, as shares of the way from the high-water line to the
 /// low-water line: the trough from a fifth of the way, the bar's seaward foot just short of low water.
-/// By eye, from the photograph (the trough near the dry beach, the bar's foot in the surf).
+/// By eye, from the photograph (the trough near the dry beach, the bar's foot in the surf). The usual: the
+/// days since a storm move them together (`BarState::shift`).
 const FROM: f64 = 0.2;
 const TO: f64 = 0.93;
 
@@ -42,23 +49,18 @@ pub(super) const SILL: f64 = 0.9;
 const MUI_WATER: f64 = 0.15;
 
 /// Half the width of a mui's channel, and how far its sides run, in metres: 20 m across, by eye from
-/// the photograph, with sides of 8 m (about 1 in 11 down from the crest), by eye.
+/// the photograph, with sides of 8 m (about 1 in 11 down from the crest), by eye. The usual width: just after a
+/// storm a mui is wider (`BarState::width`).
 const MUI_HALF_WIDTH: f64 = 10.0;
 const MUI_SIDE: f64 = 8.0;
 
-/// The least and the most metres from one place a mui may be to the next along a stretch with a bar. Not
-/// every place has one (`MUI_CHANCES`), and not every stretch has a bar, so an open mui comes about every
+/// The least and the most metres from one place a mui may be to the next along a stretch with a bar, in the
+/// usual state (`BarState::spacing`). Not every place has one (`BarState::chances`), and not every stretch has a bar, so an open mui comes about every
 /// 600 m of beach, irregularly: 10 to 30 muis, each 15 to 30 m wide, on 10 km of Dutch beach at low tide
 /// (Pascal, 2026-12-14, from a summary with no source given). The Argus studies found them closer, 131 and
 /// 243 m apart on average, irregular (Quartel 2009, at Noordwijk over 15 months; Joosse 2021, LiDAR over
 /// three months); at that a map's beach read as cut everywhere (Pascal: "too many muis").
 const MUI_SPACING: (f64, f64) = (120.0, 300.0);
-
-/// Of the places a mui may be, the share with an open mui and the share with one filled in. The rest have
-/// none, and the bar runs on whole. By eye: no study gives a share; at Noordwijk most rips stayed open and
-/// some filled in as the tide fell, filled ones lying further up the beach (Quartel 2009), and how many are
-/// open goes with the waves of the days before, which a map does not know.
-const MUI_CHANCES: (f64, f64) = (0.7, 0.15);
 
 /// How much of its channel a filled mui keeps: a shallow dip across the bar, too high for the trough's
 /// water to run out through it at low tide. By eye: at 0.35 it read as one more mui.
@@ -248,8 +250,8 @@ pub(super) struct Zwin {
     /// The creeks of its marsh near where it comes out, along which the sea's sand is washed in
     /// (`slufter::sand`).
     pub(super) channels: Arc<SegmentIndex>,
-    /// Half the width of its channel's floor, in metres.
-    half: f64,
+    /// Half the width of its channel's floor where it comes out, in metres.
+    pub(super) half: f64,
     /// How deep its water runs on its floor at the ebb's strongest, in metres: how deep its floor lies below
     /// the beach.
     deep: f64,
@@ -275,7 +277,7 @@ pub(super) const ZWIN_FLOODED: f64 = 0.3;
 const MOUTH_CLEAR: (f64, f64) = (40.0, 100.0);
 
 /// What the heights' prints read a beach from (`Beach::parts`): its shores, its mouths, its zwins, muis, plain
-/// stretches and groynes, and how far from a mui its channel reaches.
+/// stretches and groynes, how far from a mui its channel reaches, and how its bar and muis stand.
 pub(super) type Parts<'a> = (
     &'a SegmentIndex,
     &'a SegmentIndex,
@@ -284,11 +286,14 @@ pub(super) type Parts<'a> = (
     &'a [Plain],
     &'a [Groyne],
     f64,
+    BarState,
 );
 
 /// A beach's bar and muis along the sea's shores of sand.
 #[derive(Debug)]
 pub(super) struct Beach {
+    /// How the bar and the muis stand, as the days since a storm left them.
+    state: BarState,
     /// The sea's shores of land, each segment owned by its chain.
     shores: SegmentIndex,
     /// For each chain, whether it is a shore of sand with a bar: a beach, not a small island's.
@@ -314,14 +319,17 @@ pub(super) struct Beach {
 
 impl Beach {
     /// The beach of the sea along `chains`: each with its line, whether it is closed, its two grounds
-    /// and whether it lies between two open waters (a mouth). `None` on a map with no sea.
+    /// and whether it lies between two open waters (a mouth), with its bar and muis standing as they do
+    /// `days_since_storm` after a storm (`BarState::after`). `None` on a map with no sea.
     pub(super) fn new(
         bounds: (Point, Point),
         chains: &[(&[Point], bool, (TileKind, TileKind))],
         outlets: &[Outlet],
         in_the_sea: &dyn Fn(Point) -> bool,
         seed: u64,
+        days_since_storm: Option<u32>,
     ) -> Option<Beach> {
+        let state = BarState::after(days_since_storm);
         let is_sea =
             |ground: TileKind| matches!(rules(ground).role, Role::OpenWater(bed) if bed.sea);
         let is_open = |ground: TileKind| matches!(rules(ground).role, Role::OpenWater(_));
@@ -355,7 +363,7 @@ impl Beach {
             sandy[owner] = (*first == TileKind::Sand || *second == TileKind::Sand)
                 && !(*closed && length < ISLAND_SHORE);
             if sandy[owner] {
-                let (placed_muis, placed_plains) = placed(&segments, seed);
+                let (placed_muis, placed_plains) = placed(&segments, seed, &state);
                 muis.extend(placed_muis);
                 plains.extend(placed_plains);
                 groynes.extend(groyned(&segments, *closed, is_sea(*first), seed));
@@ -378,7 +386,7 @@ impl Beach {
         let low_water_out = TIDE_RANGE_METRES / sea.slope;
         let zwins: Vec<Zwin> = outlets
             .iter()
-            .filter_map(|outlet| zwin(outlet, &shores, &sandy, low_water_out, in_the_sea))
+            .filter_map(|outlet| zwin(outlet, &shores, &sandy, low_water_out, in_the_sea, seed))
             .collect();
         // a zwin is a mouth to the bar, the groynes, the muis and the posts: they keep clear of it
         mouths.extend(zwins.iter().enumerate().flat_map(|(owner, zwin)| {
@@ -403,9 +411,21 @@ impl Beach {
                 .iter()
                 .all(|(groyne, _)| mui.at.distance(groyne.root) >= GROYNE_CLEAR)
         });
+        // each groyne's own, open or filled in as `BarState::held_open` says, by a hash of the groyne's place so
+        // that the same ones fill first as the days go on
         muis.extend(groynes.iter().map(|(groyne, beside)| Mui {
             at: groyne.root + *beside * MUI_BESIDE,
-            open: 1.0,
+            open: if crate::random::cell_unit(
+                seed,
+                groyne.root.x.round() as i64,
+                groyne.root.y.round() as i64,
+                0x0068_6f6c,
+            ) < state.held_open
+            {
+                1.0
+            } else {
+                FILLED
+            },
         }));
         let groynes: Vec<Groyne> = groynes.into_iter().map(|(groyne, _)| groyne).collect();
         muis.retain(|mui: &Mui| mouths.nearest(mui.at, MOUTH_CLEAR.1, |_| true) >= MOUTH_CLEAR.1);
@@ -425,6 +445,7 @@ impl Beach {
             mouths.nearest(post.at, MOUTH_CLEAR.1, |_| true) >= MOUTH_CLEAR.1
         });
         Some(Beach {
+            state,
             shores,
             sandy,
             mouths,
@@ -437,6 +458,17 @@ impl Beach {
             low_water_out,
             sandy_box,
         })
+    }
+
+    /// Where the bar and its trough begin and end, as shares of the way from the high-water line to the
+    /// low-water line: `FROM` and `TO`, moved by the days since a storm.
+    fn span(&self) -> (f64, f64) {
+        (FROM + self.state.shift, TO + self.state.shift)
+    }
+
+    /// Half the width of a mui's channel, in metres.
+    fn mui_half_width(&self) -> f64 {
+        MUI_HALF_WIDTH * self.state.width
     }
 
     /// The box round the shores of sand, west and south then east and north: `None` with none.
@@ -460,7 +492,7 @@ impl Beach {
         // nothing is asked beyond the band the bar and the muis lie in, which most of the sea is not
         let cap = self.low_water_out * 1.1;
         let from_land = self.shores.nearest(point, cap, |_| true);
-        if from_land >= cap || from_land < FROM * self.low_water_out {
+        if from_land >= cap || from_land < self.span().0 * self.low_water_out {
             return (from_land, 0.0);
         }
         (from_land, self.bar_at(point, from_land, cap))
@@ -502,7 +534,8 @@ impl Beach {
     /// one's channel, `FILLED` in a filled one's, nothing away from them. How far along the shore the point is from a mui is found from
     /// the distances alone: on a straight shore the distance to the mui's foot is the hypotenuse.
     fn in_a_mui(&self, point: Point, from_land: f64) -> f64 {
-        let reach = MUI_HALF_WIDTH + MUI_SIDE;
+        let half_width = self.mui_half_width();
+        let reach = half_width + MUI_SIDE;
         self.muis
             .iter()
             .map(|mui| {
@@ -511,7 +544,7 @@ impl Beach {
                     return 0.0;
                 }
                 let along = (away * away - from_land * from_land).max(0.0).sqrt();
-                mui.open * (1.0 - smoothstep(MUI_HALF_WIDTH - MUI_SIDE, reach, along))
+                mui.open * (1.0 - smoothstep(half_width - MUI_SIDE, reach, along))
             })
             .fold(0.0, f64::max)
     }
@@ -542,7 +575,7 @@ impl Beach {
 
     /// How deep a zwin's groove is into the beach's bed at `point`, or `None` where it is not.
     fn groove(&self, zwin: &Zwin, point: Point) -> Option<f64> {
-        let reach = zwin.half + zwin.deep / STEEPEST_SIDE;
+        let reach = zwin.half * ZWIN_FAN + zwin.deep / STEEPEST_SIDE;
         let across = zwin
             .course
             .windows(2)
@@ -551,11 +584,14 @@ impl Beach {
         if across >= reach {
             return None;
         }
-        // shoaling into the sea's bed past the low-water line
+        // flaring out over the beach to `ZWIN_FAN` times as wide at the low-water line, as shallow as it is wider
+        // (the same water through it), and shoaling into the sea's bed past it
         let end = self.low_water_out * 1.2;
         let from_land = self.shores.nearest(point, end, |_| true);
-        let deep = zwin.deep * (1.0 - smoothstep(self.low_water_out, end, from_land));
-        let groove = deep - (across - zwin.half).max(0.0) * STEEPEST_SIDE;
+        let wider = 1.0 + (ZWIN_FAN - 1.0) * smoothstep(0.0, self.low_water_out, from_land);
+        let (half, deep) = (zwin.half * wider, zwin.deep / wider);
+        let deep = deep * (1.0 - smoothstep(self.low_water_out, end, from_land));
+        let groove = deep - (across - half).max(0.0) * STEEPEST_SIDE;
         (groove > 0.0).then_some(groove)
     }
 
@@ -663,9 +699,11 @@ impl Beach {
 
     /// How much deeper the trough and how much shallower the bar make the bed, `share` of the way out:
     /// one wave of a sine, faded in and out at its ends with no slope there, deeper landward and
-    /// shallower seaward, scaled so the crest stands `BAR_RELIEF` above the trough's bottom.
+    /// shallower seaward, scaled so the crest stands `BAR_RELIEF` (as much of it as the days since a storm
+    /// leave) above the trough's bottom.
     fn relief(&self, share: f64) -> f64 {
-        let along = (share - FROM) / (TO - FROM);
+        let (from, to) = self.span();
+        let along = (share - from) / (to - from);
         if !(0.0..=1.0).contains(&along) {
             return 0.0;
         }
@@ -674,25 +712,27 @@ impl Beach {
         };
         // the shape's deepest and shallowest, and the base's own fall between them
         let (deepest, shallowest) = (shape(TROUGH), shape(CREST));
-        let base_fall = (CREST - TROUGH) * (TO - FROM) * TIDE_RANGE_METRES;
-        let amplitude = (BAR_RELIEF + base_fall) / (deepest - shallowest);
+        let base_fall = (CREST - TROUGH) * (to - from) * TIDE_RANGE_METRES;
+        let amplitude = (BAR_RELIEF * self.state.relief + base_fall) / (deepest - shallowest);
         amplitude * shape(along)
     }
 
     /// The share of the way out where the bar's crest is.
     fn crest(&self) -> f64 {
-        FROM + CREST * (TO - FROM)
+        let (from, to) = self.span();
+        from + CREST * (to - from)
     }
 
     /// The floor of a mui's channel below high water, `share` of the way out: from the trough's bottom
     /// on, its water's depth below the level it stands at, which is the sill's as far as the crest and
     /// falls from there to low water at the low-water line. `None` landward of the trough's bottom.
     fn channel_floor(&self, share: f64) -> Option<f64> {
-        let trough = FROM + TROUGH * (TO - FROM);
+        let (from, to) = self.span();
+        let trough = from + TROUGH * (to - from);
         if share < trough || share > 1.1 {
             return None;
         }
-        Some(self.stand(share) + MUI_WATER * (1.0 - smoothstep(TO, 1.1, share)))
+        Some(self.stand(share) + MUI_WATER * (1.0 - smoothstep(to, 1.1, share)))
     }
 
     /// The level a mui's water stands at below high water when the tide is out, `share` of the way.
@@ -705,7 +745,8 @@ impl Beach {
     }
 
     /// A print of all `stand_at` reads: the shores with, for each segment, whether its chain is a
-    /// shore of sand, the mouths, the muis, the plain stretches and how far out low water is. Not
+    /// shore of sand, the mouths, the muis, the plain stretches, how the bar and muis stand and how far
+    /// out low water is. Not
     /// `sandy` as it is: it is as long as the map has chains, so it differs after any edit that
     /// makes a border anywhere, and only the shores' own chains are asked of it.
     pub(super) fn print(&self) -> u64 {
@@ -723,6 +764,7 @@ impl Beach {
             &self.muis,
             &self.plains,
             &self.groynes,
+            self.state,
             self.low_water_out,
         ))
     }
@@ -747,7 +789,7 @@ impl Beach {
             return None;
         }
         let share = self.share(from_land);
-        if !(FROM..=1.1).contains(&share) {
+        if !(self.span().0..=1.1).contains(&share) {
             return None;
         }
         if share <= self.crest() {
@@ -770,7 +812,7 @@ impl Beach {
     pub(super) fn shapes(&self, point: Point) -> bool {
         let (from_land, bar) = self.place(point);
         let share = self.share(from_land);
-        bar > 0.0 && (FROM..=1.1).contains(&share)
+        bar > 0.0 && (self.span().0..=1.1).contains(&share)
     }
 
     /// What it is read from, for the heights' prints: the sea's shores, the mouths, the muis, and
@@ -783,7 +825,8 @@ impl Beach {
             &self.muis,
             &self.plains,
             &self.groynes,
-            1.2 * self.low_water_out + MUI_HALF_WIDTH + MUI_SIDE,
+            1.2 * self.low_water_out + self.mui_half_width() + MUI_SIDE,
+            self.state,
         )
     }
 }
@@ -963,8 +1006,9 @@ fn groyned(
 /// The bar and its muis along one shore of sand. From a place a hash of the seed and the shore's first point
 /// picks, the shore is walked in stretches with a bar and stretches of plain beach (`BAR_STRETCH`,
 /// `PLAIN_STRETCH`); along a stretch with a bar is a place every `MUI_SPACING` metres, each gap its own,
-/// and at each an open mui, a filled one or none (`MUI_CHANCES`).
-fn placed(segments: &[Segment], seed: u64) -> (Vec<Mui>, Vec<Plain>) {
+/// and at each an open mui, a filled one or none (`BarState::chances`); the places are as many times as far
+/// apart as `BarState::spacing` says, which is at least one.
+fn placed(segments: &[Segment], seed: u64, state: &BarState) -> (Vec<Mui>, Vec<Plain>) {
     let Some(first) = segments.first() else {
         return (Vec::new(), Vec::new());
     };
@@ -1004,15 +1048,27 @@ fn placed(segments: &[Segment], seed: u64) -> (Vec<Mui>, Vec<Plain>) {
         );
         let to = from + length;
         if barred {
-            // the muis keep clear of the stretch's ends, where the bar fades out
-            let mut next = from.max(0.0) + PLAIN_FADE + between(&mut random, MUI_SPACING) * 0.5;
-            while next < to.min(total) - PLAIN_FADE {
-                let at = point_at(next);
+            // the muis keep clear of the stretch's ends, where the bar fades out. The places are drawn at the
+            // usual gaps, whatever the days since a storm, so the draws are the same and so are the stretches
+            // and the chances after them; a place is then as many times as far from the stretch's first as
+            // `BarState::spacing` says, and one that falls past the stretch's end is not there.
+            let origin = from.max(0.0) + PLAIN_FADE;
+            let end = to.min(total) - PLAIN_FADE;
+            let mut next = origin + between(&mut random, MUI_SPACING) * 0.5;
+            while next < end {
                 let chance = random.unit();
-                if chance < MUI_CHANCES.0 {
-                    muis.push(Mui { at, open: 1.0 });
-                } else if chance < MUI_CHANCES.0 + MUI_CHANCES.1 {
-                    muis.push(Mui { at, open: FILLED });
+                let stretched = if state.spacing == 1.0 {
+                    next
+                } else {
+                    origin + (next - origin) * state.spacing
+                };
+                let at = point_at(stretched);
+                if stretched < end {
+                    if chance < state.chances.0 {
+                        muis.push(Mui { at, open: 1.0 });
+                    } else if chance < state.chances.0 + state.chances.1 {
+                        muis.push(Mui { at, open: FILLED });
+                    }
                 }
                 next += between(&mut random, MUI_SPACING);
             }
@@ -1042,6 +1098,17 @@ const ZWIN_TURNING: f64 = 0.1;
 /// creek, which ends at the door it leaves its marsh by.
 const ZWIN_BACK: f64 = 6.0;
 
+/// How many times as wide a zwin's channel is at the low-water line as where it comes out: it flares out over the
+/// beach to the lobe of sand its ebb drops past it (Pascal's aerial photograph of De Slufter's mouth), as shallow as
+/// it is wider. By eye.
+const ZWIN_FAN: f64 = 3.0;
+
+/// How a zwin's channel winds over the beach: from side to side in bends this many of its widths long, a channel's
+/// usual 10 to 14 (Leopold and Wolman's meander wavelength), and this many widths either way, less than a river's
+/// 2 to 3, as the beach's slope keeps it heading out (by eye). The bends begin over the first half bend.
+const ZWIN_BEND_LONG: f64 = 12.0;
+const ZWIN_BEND_ASIDE: f64 = 1.2;
+
 /// The zwin of a creek's `outlet`: where it comes out on the sea's `shores` near one of sand, its channel
 /// sized to carry the ebb's peak at `SCOURING_SPEED` (the speed a tidal inlet keeps itself at), `WIDE_FOR_DEEP`
 /// times as wide as deep. `None` where it does not come out in the sea or no sand is near.
@@ -1051,6 +1118,7 @@ fn zwin(
     sandy: &[bool],
     low_water_out: f64,
     in_the_sea: &dyn Fn(Point) -> bool,
+    seed: u64,
 ) -> Option<Zwin> {
     if shores.nearest(outlet.at, ZWIN_SAND, |owner| sandy[owner]) >= ZWIN_SAND {
         return None;
@@ -1088,6 +1156,8 @@ fn zwin(
     }
     let peak = std::f64::consts::PI * outlet.prism / TIDE_PERIOD_SECONDS;
     let deep = (peak / SCOURING_SPEED / WIDE_FOR_DEEP).sqrt();
+    let half = WIDE_FOR_DEEP * deep / 2.0;
+    let course = wound(&course, 2.0 * half, outlet.at, seed, in_the_sea);
     Some(Zwin {
         marsh: outlet.marsh,
         region: outlet.region,
@@ -1095,9 +1165,64 @@ fn zwin(
         at: outlet.at,
         course,
         channels: Arc::clone(&outlet.channels),
-        half: WIDE_FOR_DEEP * deep / 2.0,
+        half,
         deep,
     })
+}
+
+/// `course` wound from side to side in bends (`ZWIN_BEND_LONG`, `ZWIN_BEND_ASIDE`) for a channel `wide` across,
+/// from where it comes out at `at` on, which side first a hash of the seed and `at` picks. A point moved out of
+/// the sea stays where it was.
+fn wound(
+    course: &[Point],
+    wide: f64,
+    at: Point,
+    seed: u64,
+    in_the_sea: &dyn Fn(Point) -> bool,
+) -> Vec<Point> {
+    let long = ZWIN_BEND_LONG * wide;
+    let aside = ZWIN_BEND_ASIDE * wide;
+    let side =
+        if crate::random::cell_unit(seed, at.x.round() as i64, at.y.round() as i64, 0x7a77_696e)
+            < 0.5
+        {
+            -1.0
+        } else {
+            1.0
+        };
+    let mut along = 0.0;
+    let mut wound = Vec::with_capacity(course.len());
+    for (place, point) in course.iter().enumerate() {
+        if place > 0 {
+            along += point.distance(course[place - 1]);
+        }
+        // only from where it comes out (the first point is behind it)
+        let (Some(before), Some(after)) =
+            (course.get(place.wrapping_sub(1)), course.get(place + 1))
+        else {
+            wound.push(*point);
+            continue;
+        };
+        let out = along - course[0].distance(course[1]);
+        if out <= 0.0 {
+            wound.push(*point);
+            continue;
+        }
+        let way = *after - *before;
+        let length = way.length();
+        if length == 0.0 {
+            wound.push(*point);
+            continue;
+        }
+        let sideways = Point::new(-way.y, way.x) * (1.0 / length);
+        let bend = side
+            * aside
+            * (std::f64::consts::TAU * out / long).sin()
+            * smoothstep(0.0, 0.5 * long, out);
+        let moved = *point + sideways * bend;
+        wound.push(if in_the_sea(moved) { moved } else { *point });
+    }
+    wound
 }
 
 #[cfg(test)]
@@ -1117,6 +1242,11 @@ mod tests {
 
     /// A straight beach along the line y = 0, the sea to the south, with a mui at x = 0.
     fn straight() -> Beach {
+        straight_after(None)
+    }
+
+    /// The same, `days` after a storm.
+    fn straight_after(days: Option<u32>) -> Beach {
         let line = [Point::new(-500.0, 0.0), Point::new(500.0, 0.0)];
         let bounds = (Point::new(-600.0, -300.0), Point::new(600.0, 100.0));
         let mut beach = Beach::new(
@@ -1125,6 +1255,7 @@ mod tests {
             &[],
             &|_| true,
             1,
+            days,
         )
         .expect("a sea");
         beach.muis = vec![Mui {
@@ -1212,7 +1343,7 @@ mod tests {
         let segments = crate::layout::index::segments_of(&line, false, 0);
         let (mut open, mut filled, mut plain, mut gaps) = (0usize, 0usize, 0.0, Vec::new());
         for seed in 1..=5 {
-            let (muis, plains) = placed(&segments, seed);
+            let (muis, plains) = placed(&segments, seed, &BarState::USUAL);
             plain += plains.iter().map(|plain| 2.0 * plain.half).sum::<f64>();
             let opens: Vec<f64> = muis
                 .iter()
@@ -1241,6 +1372,180 @@ mod tests {
         // about a fifth as many filled as open; measured 0.20
         let share = filled as f64 / open as f64;
         assert!((0.12..=0.3).contains(&share), "{share}");
+    }
+
+    /// The open muis a metre of a 100 km straight beach has, the share of its places for a mui that are filled
+    /// in, and the share of the beach that has a bar, `days` after a storm, over several seeds.
+    fn muis_on_a_long_beach(days: Option<u32>) -> (f64, f64, f64) {
+        let line: Vec<Point> = (0..=2000)
+            .map(|step| Point::new(step as f64 * 50.0, 0.0))
+            .collect();
+        let segments = crate::layout::index::segments_of(&line, false, 0);
+        let state = BarState::after(days);
+        let (mut open, mut filled, mut plain) = (0usize, 0usize, 0.0);
+        for seed in 1..=5 {
+            let (muis, plains) = placed(&segments, seed, &state);
+            plain += plains.iter().map(|plain| 2.0 * plain.half).sum::<f64>();
+            open += muis.iter().filter(|mui| mui.open == 1.0).count();
+            filled += muis.iter().filter(|mui| mui.open == FILLED).count();
+        }
+        let kilometres = 5.0 * 100.0;
+        (
+            open as f64 / kilometres,
+            filled as f64 / (open + filled) as f64,
+            1.0 - plain / (5.0 * 100_000.0),
+        )
+    }
+
+    #[test]
+    fn just_after_a_storm_few_muis_are_open_some_days_later_many_and_after_weeks_most_are_filled() {
+        let (storm, _, _) = muis_on_a_long_beach(Some(0));
+        let (usual, usual_filled, _) = muis_on_a_long_beach(Some(8));
+        let (welded, welded_filled, _) = muis_on_a_long_beach(Some(60));
+        eprintln!("open a km: {storm:.2} {usual:.2} {welded:.2}; filled of the muis: {usual_filled:.2} {welded_filled:.2}");
+        // about half as many open ones a kilometre just after a storm as some days later
+        assert!(storm < 0.65 * usual, "{storm} {usual}");
+        // and after weeks of calm hardly a fifth as many as some days later, and most of the muis there are filled
+        assert!(welded < 0.2 * usual, "{welded} {usual}");
+        assert!(
+            welded_filled > 0.7 && usual_filled < 0.3,
+            "{welded_filled} {usual_filled}"
+        );
+        // the bar's stretches are the same along the shore whatever the days: a storm moves the muis and not
+        // where the beach is plain
+        let barred: Vec<f64> = [Some(0), Some(8), Some(60), None]
+            .into_iter()
+            .map(|days| muis_on_a_long_beach(days).2)
+            .collect();
+        assert!(barred.iter().all(|share| *share == barred[0]), "{barred:?}");
+    }
+
+    #[test]
+    fn a_map_that_says_nothing_has_the_beach_of_the_usual_days_to_the_last_bit() {
+        for seed in 1..4 {
+            let (said, silent) = (
+                {
+                    let line: Vec<Point> = (0..=20)
+                        .map(|step| Point::new(step as f64 * 100.0, 0.0))
+                        .collect();
+                    let bounds = (Point::new(-100.0, -400.0), Point::new(2100.0, 100.0));
+                    Beach::new(
+                        bounds,
+                        &[(&line[..], false, (TileKind::Sand, TileKind::Sea))],
+                        &[],
+                        &|_| true,
+                        seed,
+                        Some(9),
+                    )
+                    .expect("a beach")
+                },
+                straight_beach(seed),
+            );
+            assert_eq!(said.muis, silent.muis);
+            assert_eq!(said.print(), silent.print());
+            let sea = sea_bed();
+            for step in 0..400 {
+                let (east, out) = (f64::from(step % 20) * 97.0, f64::from(step / 20) * 9.0);
+                let at = Point::new(east, -out);
+                assert_eq!(
+                    said.depth(at, sea.depth_at(out), out).to_bits(),
+                    silent.depth(at, sea.depth_at(out), out).to_bits()
+                );
+                assert_eq!(said.stand_at(at), silent.stand_at(at));
+            }
+        }
+    }
+
+    #[test]
+    fn the_bar_lies_further_out_and_lower_just_after_a_storm_and_joined_to_the_beach_after_weeks() {
+        let sea = sea_bed();
+        // where the trough's bottom and the crest are, how far they stand apart in height, and whether the
+        // trough holds a pool at low water: its bottom deeper than the sill
+        let read = |days: Option<u32>| {
+            let beach = straight_after(days);
+            let (from, to) = beach.span();
+            let trough = from + TROUGH * (to - from);
+            let depth = |share: f64| {
+                let out = share * beach.low_water_out;
+                beach.depth(Point::new(200.0, -out), sea.depth_at(out), out)
+            };
+            (
+                trough,
+                beach.crest(),
+                depth(trough) - depth(beach.crest()),
+                depth(trough) > SILL,
+            )
+        };
+        let (storm, usual, welded) = (read(Some(0)), read(None), read(Some(60)));
+        eprintln!("{storm:?} {usual:?} {welded:?}");
+        // further out, then in again
+        assert!(storm.1 > usual.1 && usual.1 > welded.1);
+        assert!(storm.0 > usual.0 && usual.0 > welded.0);
+        // lower: the crest over the trough by the share of the relief the state says
+        let relief = |days: u32| BAR_RELIEF * BarState::after(Some(days)).relief;
+        assert!((usual.2 - BAR_RELIEF).abs() < 1e-6, "{}", usual.2);
+        assert!((storm.2 - relief(0)).abs() < 1e-6, "{}", storm.2);
+        assert!((welded.2 - relief(60)).abs() < 1e-6, "{}", welded.2);
+        // and the usual trough keeps a pool of water at low water, where the welded one's is too shallow to
+        assert!(usual.3 && !welded.3, "{} {}", usual.3, welded.3);
+        // the bar still ends short of the sea past low water, shifted out
+        let beach = straight_after(Some(0));
+        assert!(beach.span().1 < 1.1);
+    }
+
+    #[test]
+    fn a_wide_mui_after_a_storm_is_as_wide_as_the_state_says_and_a_groyne_s_mui_keeps_its_place() {
+        let (storm, usual) = (straight_after(Some(0)), straight_after(None));
+        let sea = sea_bed();
+        let wide = |beach: &Beach, along: f64| {
+            let out = beach.crest() * beach.low_water_out;
+            beach.depth(Point::new(along, -out), sea.depth_at(out), out)
+        };
+        // 14 m from the middle is in the wide mui's channel and on the bar by the usual one
+        assert!(wide(&storm, 14.0) > SILL, "{}", wide(&storm, 14.0));
+        assert!(wide(&usual, 14.0) < SILL, "{}", wide(&usual, 14.0));
+    }
+
+    #[test]
+    fn the_mui_beside_a_groyne_is_in_its_place_open_until_weeks_of_calm_and_then_filled_in_part() {
+        let line: Vec<Point> = (0..=20)
+            .map(|step| Point::new(step as f64 * 100.0, 0.0))
+            .collect();
+        let bounds = (Point::new(-100.0, -400.0), Point::new(2100.0, 100.0));
+        let (mut open, mut filled) = ([0usize; 3], [0usize; 3]);
+        for seed in 1..=8 {
+            for (stage, days) in [Some(0), Some(8), Some(60)].into_iter().enumerate() {
+                let beach = Beach::new(
+                    bounds,
+                    &[(&line[..], false, (TileKind::Sand, TileKind::Sea))],
+                    &[],
+                    &|_| true,
+                    seed,
+                    days,
+                )
+                .expect("a beach");
+                assert_eq!(beach.groynes.len(), 7);
+                for groyne in &beach.groynes {
+                    let beside: Vec<&Mui> = beach
+                        .muis
+                        .iter()
+                        .filter(|mui| mui.at.distance(groyne.root) < GROYNE_CLEAR)
+                        .collect();
+                    assert_eq!(beside.len(), 1, "{days:?}");
+                    assert!((beside[0].at.distance(groyne.root) - MUI_BESIDE).abs() < 1e-6);
+                    if beside[0].open == 1.0 {
+                        open[stage] += 1;
+                    } else {
+                        assert_eq!(beside[0].open, FILLED);
+                        filled[stage] += 1;
+                    }
+                }
+            }
+        }
+        // all open just after a storm and in the usual days, and after weeks about three in five filled
+        assert_eq!((filled[0], filled[1]), (0, 0));
+        let share = filled[2] as f64 / (open[2] + filled[2]) as f64;
+        assert!((0.4..=0.8).contains(&share), "{share}");
     }
 
     #[test]
@@ -1311,6 +1616,7 @@ mod tests {
             &[],
             &|_| true,
             seed,
+            None,
         )
         .expect("a beach of sand")
     }
@@ -1376,7 +1682,8 @@ mod tests {
                 (&south[..], false, (TileKind::Sea, TileKind::Sand)),
                 (&north[..], false, (TileKind::Sea, TileKind::Sand)),
             ];
-            let beach = Beach::new(bounds, &shores, &[], &|_| true, 1).expect("a beach of sand");
+            let beach =
+                Beach::new(bounds, &shores, &[], &|_| true, 1, None).expect("a beach of sand");
             // and each groyne's mui with it
             let beside = beach
                 .muis
@@ -1507,6 +1814,7 @@ mod tests {
             &[],
             &|_| true,
             1,
+            None,
         )
         .expect("a sea");
         assert!(beach.muis.is_empty());

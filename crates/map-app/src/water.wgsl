@@ -25,6 +25,11 @@
 // how much of the tide's fall reaches each metre of the field, from 0 to 1, and how far below high water
 // its water falls at most, in metres
 @group(2) @binding(4) var water_tide: texture_2d<f32>;
+// what the sea's current is made of beyond the field's flow (`sea_current`): at the first and at the last tide the
+// generator solved it at, less at the middle one, east and north each; and of angled waves, east and north for
+// their way east and then for their way north
+@group(2) @binding(5) var water_current_tides: texture_2d<f32>;
+@group(2) @binding(6) var water_current_angles: texture_2d<f32>;
 
 // What the wind makes of the water, in the order `water_shader::world` writes it.
 struct WaterWorld {
@@ -747,6 +752,54 @@ fn field_at(uv: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(water_data, water_data_sampler, uv, 0.0);
 }
 
+// The current here, east and north in metres a second, for the tide and the sea of the moment. A river's, a
+// lake's and any other water's is the field's flow; the sea's along a sandy beach is put together from the parts
+// the generator solved it in, for waves of CURRENT_WAVE_HEIGHT: square to the shore at three tides, the field's
+// flow at the middle one, and the current along the shore of waves at an angle; none once the bar has dried. This is `sea_current::current`,
+// which has the rule as numbers and says why, kept equal to it by reading.
+fn current_at(point: vec2<f32>, uv: vec2<f32>) -> vec2<f32> {
+    let field = field_at(uv);
+    let sea_share = saturate(field.w - 1.0);
+    if (sea_share <= 0.0) {
+        return field.yz;
+    }
+    let tides = textureSampleLevel(water_current_tides, water_data_sampler, uv, 0.0);
+    let angles = textureSampleLevel(water_current_angles, water_data_sampler, uv, 0.0);
+    // square to the shore: between the tides round the tide of the moment, the last one's below them
+    let fall = view.water.z;
+    var square = field.yz + tides.xy * (1.0 - saturate((fall - CURRENT_FALL_HIGH) / (CURRENT_FALL_MIDDLE - CURRENT_FALL_HIGH)));
+    if (fall > CURRENT_FALL_MIDDLE) {
+        square = field.yz + tides.zw * saturate((fall - CURRENT_FALL_MIDDLE) / (CURRENT_FALL_LOW - CURRENT_FALL_MIDDLE));
+    }
+    // and along it for waves at an angle, the wind's way, over their speed in deep water
+    let deep_speed = GRAVITY * world.sea.y / TAU;
+    let way = world.wind.yz;
+    let linear = square + (way.x * angles.xy + way.y * angles.zw) / deep_speed;
+    let linear_speed = length(linear);
+    let height = world.sea.x * reached(point);
+    if (linear_speed <= 0.0 || height <= 0.0) {
+        return field.yz * (1.0 - sea_share);
+    }
+    // held back by the bed as hard as the current that comes out, and scaled for the waves' height
+    let stirring = current_stirring(field.x - fall);
+    let push = linear_speed * length(vec2<f32>(stirring, length(square)));
+    let squared = stirring * stirring;
+    let speed = sqrt(max((sqrt(squared * squared + 4.0 * push * push) - squared) / 2.0, 0.0));
+    // and below the last tide it was solved at fading to nothing as the bar's crest dries
+    let left = 1.0 - saturate((fall - CURRENT_FALL_LOW) / (CURRENT_GONE_FALL - CURRENT_FALL_LOW));
+    let sea = linear * (speed / linear_speed * sqrt(height / CURRENT_WAVE_HEIGHT) * left);
+    return mix(field.yz, sea, sea_share);
+}
+
+// The 2 u_m / pi of the bed's friction in water `depth` deep under the sea the generator solved the current for:
+// the waves' orbital speed at the bed, as high as BREAKER_INDEX of the depth at most (`sea_current::stirring_at`).
+fn current_stirring(depth: f32) -> f32 {
+    let water = max(depth, 0.05);
+    let height = min(CURRENT_WAVE_HEIGHT * 0.70710678, BREAKER_INDEX * water);
+    let orbital = max(height / 2.0 * sqrt(GRAVITY / water), CURRENT_LEAST_STIRRING);
+    return 2.0 * orbital / 3.14159265;
+}
+
 // How much of the tide's fall reaches the water here, from 0 to 1.
 fn tide_at(uv: vec2<f32>) -> f32 {
     return textureSampleLevel(water_tide, water_data_sampler, uv, 0.0).x;
@@ -1015,7 +1068,7 @@ fn breaking_share(point: vec2<f32>, uv_data: vec2<f32>) -> f32 {
         return 0.0;
     }
     let slope = depth_slope(uv_data);
-    let raised = raised_by_current(depth, dot(here.yz, slope / max(length(slope), 1e-5)));
+    let raised = raised_by_current(depth, dot(current_at(point, uv_data), slope / max(length(slope), 1e-5)));
     return breaking_in(point, depth, raised);
 }
 
@@ -1039,7 +1092,7 @@ fn breaking_in(point: vec2<f32>, depth: f32, raised: f32) -> f32 {
 // neighbour follow the same water and the plume has no seam. Its lace is carried with the water, two copies half
 // their time apart and faded into each other, so it moves and does not stretch.
 fn carried_foam(point: vec2<f32>, uv_data: vec2<f32>, time: f32, footprint: f32) -> f32 {
-    let flow = field_at(uv_data).yz;
+    let flow = current_at(point, uv_data);
     if (length(flow) < 0.02) {
         return 0.0;
     }
@@ -1050,7 +1103,7 @@ fn carried_foam(point: vec2<f32>, uv_data: vec2<f32>, time: f32, footprint: f32)
     let breaking_here = breaking_share(place, place_uv);
     var amount = 0.0;
     for (var step = 1; step <= 12; step = step + 1) {
-        let velocity = field_at(place_uv).yz;
+        let velocity = current_at(place, place_uv);
         let speed = length(velocity);
         if (speed < 0.02 || travelled + speed * step_seconds > f32(DATA_MARGIN)) {
             break;
@@ -1117,7 +1170,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // the sea's swell does not run up it over the dry sand
     let swell_share = sea_share * (1.0 - smoothstep(0.0, 0.1, tide_fall - fall));
     let depth = max(raw_depth, look_depth_floor());
-    let flow = field.yz;
+    let flow = current_at(point, uv_data);
     let toward = world.wind.yz;
 
     var colour = water;
@@ -1153,7 +1206,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
 
     var foam = 0.0;
     if (swell_share > 0.01) {
-        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, depth_slope(uv_data), field.yz, time, footprint);
+        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, depth_slope(uv_data), flow, time, footprint);
         colour = colour * (1.0 + swell_share * moving.x);
         foam = swell_share * max(moving.y, carried_foam(point, uv_data, time, footprint));
     }
@@ -1390,10 +1443,11 @@ fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, point: vec2<
         // 2, flow: the way it goes is the hue and the speed the strength, from grey
         case 2u: {
             if (wet || painted) {
-                let speed = length(field.yz);
+                let flow = current_at(point, data_uv(uv));
+                let speed = length(flow);
                 colour = vec3<f32>(0.6);
                 if (speed > 0.01) {
-                    colour = mix(colour, hue_colour(atan2(field.z, field.y)), smoothstep(0.0, look_river_full(), speed));
+                    colour = mix(colour, hue_colour(atan2(flow.y, flow.x)), smoothstep(0.0, look_river_full(), speed));
                 }
             }
         }
@@ -1476,7 +1530,7 @@ fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, point: vec2<
                 let depth = smoothed_depth(uv_data) - fall;
                 if (field.x - fall > 0.0) {
                     let slope = depth_slope(uv_data);
-                    let raised = raised_by_current(max(depth, look_depth_floor()), dot(field.yz, slope / max(length(slope), 1e-5)));
+                    let raised = raised_by_current(max(depth, look_depth_floor()), dot(current_at(point, uv_data), slope / max(length(slope), 1e-5)));
                     let ratio = world.sea.x * reached(point) * shoaling_at(max(depth, look_depth_floor())) * raised / (BREAKER_INDEX * max(depth, 0.02));
                     colour = ramp3(saturate(ratio), vec3<f32>(0.05, 0.1, 0.4), vec3<f32>(0.2, 0.7, 0.4), vec3<f32>(1.0));
                     colour = mix(colour, vec3<f32>(0.95, 0.1, 0.1), 0.8 * saturate((raised - 1.0) / 0.5));

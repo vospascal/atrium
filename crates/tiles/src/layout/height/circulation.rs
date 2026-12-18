@@ -19,7 +19,9 @@
 //!   u = (push - g d grad eta) / mu that is an equation for the set-up eta alone, solved by over-relaxation
 //!   on a grid of `CELL` metres, eta 0 out at sea where the domain ends and no water through its sides.
 //!
-//! It is solved once a layout, at one tide and one sea (see the README's gaps): a layout knows no wind.
+//! A layout knows no wind and no time, so it is solved for a consumer to put together for its own (`SeaCurrent`):
+//! for waves of `CURRENT_WAVE_HEIGHT` square to the shore at each tide of `CURRENT_FALLS`, and at the middle one
+//! the current along the shore of waves at an angle, in two parts linear in the waves' way.
 
 use std::sync::Arc;
 
@@ -35,13 +37,29 @@ const CELL: f64 = 4.0;
 /// line: past the bar and the plume, where the set-up is held at nothing.
 const DOMAIN: f64 = 2.6;
 
-/// The tide the current is solved at, in metres below high water: the bar just covered (its crest lies
-/// 0.4 m below high water on the start map), when the waves break on it hardest and the rips run.
-pub(super) const REFERENCE_FALL: f64 = 0.2;
+/// The tides the current is solved at, in metres below high water, from high water, the bar's crest
+/// `CURRENT_GONE_FALL` under, to the bar just covered. A consumer takes the current between them at its tide.
+/// On the generator's test beach the rip out through a mui runs 1.2 m/s at high water and 1.0 at the other
+/// two: a sea of a metre breaks over the bar all that time.
+pub const CURRENT_FALLS: [f64; 3] = [0.0, 0.2, 0.3];
 
-/// The root-mean-square height of the waves that come in, in metres: a significant height of a metre,
-/// a round figure for the Dutch coast's sea on an ordinary day, over the square root of two (Rayleigh).
-const REFERENCE_HEIGHT: f64 = std::f64::consts::FRAC_1_SQRT_2;
+/// The tide at which the bar's crest dries, in metres below high water: on every beach (the bar is laid by
+/// shares of the way to low water). Below the last of `CURRENT_FALLS` the current fades to nothing by it.
+/// Solved with the crest dry, the current ran in through the mui and not out (1 m/s, at 0.4 and at 0.6 m): the
+/// solve carries no water over dry sand, and what feeds a rip when its bar is awash is the swash that runs over
+/// it (MacMahan, Thornton and Reniers 2006 find a rip strongest when its bar is shallowest). So the current of a
+/// bar that dries is left out, not run backwards.
+pub const CURRENT_GONE_FALL: f64 = 0.4;
+
+/// The tide of the current a single sample says (`Water::flow`, `Circulation::upstream`): the middle one.
+pub(super) const REFERENCE_FALL: f64 = CURRENT_FALLS[1];
+
+/// The significant height of the waves the current is solved for, in metres: a round figure for the Dutch
+/// coast's sea on an ordinary day. A consumer with another sea scales it (`SeaCurrent`).
+pub const CURRENT_WAVE_HEIGHT: f64 = 1.0;
+
+/// Their root-mean-square height, the significant height over the square root of two (Rayleigh).
+const REFERENCE_HEIGHT: f64 = CURRENT_WAVE_HEIGHT * std::f64::consts::FRAC_1_SQRT_2;
 
 /// The least depth that carries a current, in metres: a thinner film on the sand is taken as dry.
 const LEAST_DEPTH: f64 = 0.05;
@@ -55,7 +73,7 @@ const FRICTION: f64 = 0.01;
 
 /// The least the bed holds the current back, as an orbital speed in metres a second, where there are
 /// hardly waves: the turbulence a current makes of itself. By eye.
-const LEAST_STIRRING: f64 = 0.15;
+pub const CURRENT_LEAST_STIRRING: f64 = 0.15;
 
 const GRAVITY: f64 = 9.81;
 
@@ -74,15 +92,40 @@ pub(crate) struct Circulation {
     origin: Point,
     columns: usize,
     rows: usize,
-    /// East and north, in metres a second, at each cell's middle.
-    velocity: Vec<[f64; 2]>,
+    /// East and north, in metres a second, at each cell's middle: the current of the waves square to the
+    /// shore at each tide of `CURRENT_FALLS`.
+    square: [Vec<[f64; 2]>; 3],
+    /// The current along the shore of waves at an angle, at the middle tide, for the waves' way east and
+    /// for their way north (`SeaCurrent::angled`).
+    angled: [Vec<[f64; 2]>; 2],
     /// The depth of the water at the reference tide, in metres (0 where dry or outside).
     depth: Vec<f64>,
-    /// How far each cell is from the land (infinite outside the domain) and which cells the sea beyond
-    /// holds: with the grid and `depth`, all the current is solved from, and so what says whether a
-    /// later map's current is this one (`solve`).
+    /// How deep the bed lies below high water at each cell of the domain (0 outside it), and how far each
+    /// cell is from the land (infinite outside the domain): with the grid, all the current is solved from,
+    /// and so what says whether a later map's current is this one (`solve`).
+    bed: Vec<f64>,
     from_land: Vec<f64>,
+}
+
+/// The current of the waves square to the shore at one tide, and what it was solved with: the water's depth
+/// with the set-up, the waves' push, the bed's friction and the cells the sea beyond holds.
+struct Square {
+    velocity: Vec<[f64; 2]>,
+    total: Vec<f64>,
+    push: Vec<[f64; 2]>,
+    stirring: Vec<f64>,
     open: Vec<bool>,
+}
+
+/// What the sea's current at a point is made of: east and north, in metres a second, for waves of
+/// `CURRENT_WAVE_HEIGHT` square to the shore at each tide of `CURRENT_FALLS`, and the current along the shore
+/// for each metre a second of the waves' way east (the first) and north (the second) over their speed in
+/// deep water. Waves of that height going the way (east, north), a unit length, at c in deep water, at the
+/// middle tide, drive `square[1] + (east * angled[0] + north * angled[1]) / c`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SeaCurrent {
+    pub square: [[f32; 2]; 3],
+    pub angled: [[f32; 2]; 2],
 }
 
 /// Whether two lists of numbers are the same to the bit.
@@ -121,10 +164,9 @@ impl Circulation {
                 origin.y + ((index / columns) as f64 + 0.5) * CELL,
             )
         };
-        // the domain: water at the reference tide whose nearest shore is a beach of sand, out to `reach`
-        let mut depth = vec![0.0; count];
+        // the domain: water at high water whose nearest shore is a beach of sand, out to `reach`
+        let mut bed = vec![0.0; count];
         let mut from_land = vec![f64::INFINITY; count];
-        let mut open = vec![false; count];
         // first on cells eight times as big, so that the cells far from any beach of sand ask nothing more
         const COARSE: usize = 8;
         let coarse_columns = columns.div_ceil(COARSE);
@@ -203,38 +245,53 @@ impl Circulation {
                 continue;
             };
             from_land[index] = distance;
-            let water = -height - REFERENCE_FALL;
-            depth[index] = if water < LEAST_DEPTH { 0.0 } else { water };
-        }
-        // the sea beyond holds the set-up at nothing: water at the domain's edge, out at sea, at the map's
-        // rim or by a shore that is no beach of sand, is open to it
-        for index in 0..count {
-            if depth[index] <= 0.0 {
-                continue;
-            }
-            let (column, row) = (index % columns, index / columns);
-            let neighbours = [
-                (column + 1 < columns).then(|| index + 1),
-                (column > 0).then(|| index - 1),
-                (row + 1 < rows).then(|| index + columns),
-                (row > 0).then(|| index - columns),
-            ];
-            open[index] = from_land[index] >= reach - CELL
-                || neighbours
-                    .iter()
-                    .any(|neighbour| neighbour.is_none_or(|other| !from_land[other].is_finite()));
+            bed[index] = -height;
         }
         if let Some(earlier) = earlier.filter(|earlier| {
             earlier.origin.x.to_bits() == origin.x.to_bits()
                 && earlier.origin.y.to_bits() == origin.y.to_bits()
                 && earlier.columns == columns
                 && earlier.rows == rows
-                && earlier.open == open
-                && same_bits(&earlier.depth, &depth)
+                && same_bits(&earlier.bed, &bed)
                 && same_bits(&earlier.from_land, &from_land)
         }) {
             return Some(Arc::clone(earlier));
         }
+        // the water at a tide `fall` metres below high water: none where thinner than `LEAST_DEPTH`
+        let depth_at = |fall: f64| -> Vec<f64> {
+            (0..count)
+                .map(|index| {
+                    let water = bed[index] - fall;
+                    if from_land[index].is_finite() && water >= LEAST_DEPTH {
+                        water
+                    } else {
+                        0.0
+                    }
+                })
+                .collect()
+        };
+        // the sea beyond holds the set-up at nothing: water at the domain's edge, out at sea, at the map's
+        // rim or by a shore that is no beach of sand, is open to it
+        let open_at = |depth: &[f64]| -> Vec<bool> {
+            (0..count)
+                .map(|index| {
+                    if depth[index] <= 0.0 {
+                        return false;
+                    }
+                    let (column, row) = (index % columns, index / columns);
+                    let neighbours = [
+                        (column + 1 < columns).then(|| index + 1),
+                        (column > 0).then(|| index - 1),
+                        (row + 1 < rows).then(|| index + columns),
+                        (row > 0).then(|| index - columns),
+                    ];
+                    from_land[index] >= reach - CELL
+                        || neighbours.iter().any(|neighbour| {
+                            neighbour.is_none_or(|other| !from_land[other].is_finite())
+                        })
+                })
+                .collect()
+        };
         // the way out to sea: the way the distance to the shore grows, from the distances of the cells
         // beside, or of the cell itself on a side where the next one is out of the domain
         let seaward: Vec<[f64; 2]> = (0..count)
@@ -273,7 +330,7 @@ impl Circulation {
         let waves = |depth: &[f64]| {
             let mut flux = vec![f64::NAN; count];
             let mut push = vec![[0.0; 2]; count];
-            let mut orbital = vec![LEAST_STIRRING; count];
+            let mut orbital = vec![CURRENT_LEAST_STIRRING; count];
             for &index in &order {
                 let water = depth[index];
                 if water <= 0.0 {
@@ -316,89 +373,119 @@ impl Circulation {
                 let force = ((before - here).max(0.0) / CELL) / speed;
                 push[index] = [-out_east * force, -out_north * force];
                 let height = (8.0 * here / (GRAVITY * speed)).sqrt();
-                orbital[index] = (height / 2.0 * (GRAVITY / water).sqrt()).max(LEAST_STIRRING);
+                orbital[index] =
+                    (height / 2.0 * (GRAVITY / water).sqrt()).max(CURRENT_LEAST_STIRRING);
             }
             (push, orbital)
         };
-        // The current goes as one over the friction, and the friction as the current: solved again with
-        // the friction of the last current, the answer would swing from too fast to too slow and back.
-        // The speed the friction is taken at is the geometric mean of the one it was taken at and the one
-        // that came out, which for a current as one over its friction lands on it at once.
-        let mut velocity: Vec<[f64; 2]> = vec![[0.0; 2]; count];
-        let mut setup = vec![0.0; count];
-        let mut taken: Option<Vec<f64>> = None;
-        for _ in 0..5 {
-            // the water is as deep as the bed is under the sea and the set-up together: over a shallow
-            // crest the set-up is a good part of the depth (Bowen et al. 1968 count it so)
-            let total: Vec<f64> = (0..count)
+        // The current of the waves square to the shore at a tide `fall` below high water.
+        //
+        // It goes as one over the friction, and the friction as the current: solved again with the friction
+        // of the last current, the answer would swing from too fast to too slow and back. The speed the
+        // friction is taken at is the geometric mean of the one it was taken at and the one that came out,
+        // which for a current as one over its friction lands on it at once.
+        let square = |fall: &f64| -> Square {
+            let depth = depth_at(*fall);
+            let open = open_at(&depth);
+            let mut velocity: Vec<[f64; 2]> = vec![[0.0; 2]; count];
+            let mut setup = vec![0.0; count];
+            let mut taken: Option<Vec<f64>> = None;
+            let (mut total, mut push, mut stirring) = (Vec::new(), Vec::new(), Vec::new());
+            for _ in 0..5 {
+                // the water is as deep as the bed is under the sea and the set-up together: over a shallow
+                // crest the set-up is a good part of the depth (Bowen et al. 1968 count it so)
+                total = (0..count)
+                    .map(|index| {
+                        if depth[index] > 0.0 {
+                            (depth[index] + setup[index]).max(LEAST_DEPTH)
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect();
+                let orbital;
+                (push, orbital) = waves(&total);
+                stirring = (0..count)
+                    .map(|index| {
+                        let current = taken.as_ref().map_or(0.0, |taken| taken[index]);
+                        FRICTION * (orbital[index] * 2.0 / std::f64::consts::PI).hypot(current)
+                    })
+                    .collect();
+                (velocity, setup) = balance(columns, rows, &total, &push, &stirring, &open, setup);
+                let speeds = velocity.iter().map(|flow| flow[0].hypot(flow[1]));
+                taken = Some(match taken {
+                    None => speeds.collect(),
+                    Some(taken) => taken
+                        .iter()
+                        .zip(speeds)
+                        .map(|(was, came)| (was * came).sqrt())
+                        .collect(),
+                });
+            }
+            held_to_the_fall(&mut velocity, &setup, &depth, columns, rows);
+            Square {
+                velocity,
+                total,
+                push,
+                stirring,
+                open,
+            }
+        };
+        // the three tides on a core each: each is as costly as the others
+        let [high, middle, low]: [Square; 3] = crate::parallel::in_parallel(&CURRENT_FALLS, square)
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("a current for each of the three tides"));
+        // The current along the shore of waves at an angle, at the middle tide. A wave that comes in at an
+        // angle pushes the water along its way as it breaks, so along the shore as well as up it: by its push
+        // times the sine of its angle to the shore's square there, which as it shallows turns towards the
+        // square, the sine going as its speed (Snell): sin(theta) = sin(theta_deep) sqrt(g d) / c_deep. The
+        // sine in deep water is the waves' way (a unit length, east and north) along the shore, so
+        // east s_along_east + north s_along_north: the current is the sum of the current of a push of
+        // s_along_east and one of s_along_north, each times the waves' way that way (over c_deep, which the
+        // consumer knows). The friction is held at the waves' square to the shore, so each is linear in its
+        // push: those two currents are solved once and added in any proportion (Longuet-Higgins 1970 takes the
+        // friction so). What the waves push up the shore is the square current's, as cos(theta) is near 1 where
+        // they break.
+        let angled: Vec<Vec<[f64; 2]>> = crate::parallel::in_parallel(&[0_usize, 1], |way| {
+            let push: Vec<[f64; 2]> = (0..count)
                 .map(|index| {
-                    if depth[index] > 0.0 {
-                        (depth[index] + setup[index]).max(LEAST_DEPTH)
-                    } else {
-                        0.0
+                    let [push_east, push_north] = middle.push[index];
+                    let force = push_east.hypot(push_north);
+                    let water = middle.total[index];
+                    if water <= 0.0 || force == 0.0 {
+                        return [0.0, 0.0];
                     }
+                    // along the shore: the way out to sea turned a quarter left
+                    let [out_east, out_north] = seaward[index];
+                    let along = [-out_north, out_east];
+                    let size = force * (GRAVITY * water).sqrt() * along[*way];
+                    [along[0] * size, along[1] * size]
                 })
                 .collect();
-            let (push, orbital) = waves(&total);
-            let stirring: Vec<f64> = (0..count)
-                .map(|index| {
-                    let current = taken.as_ref().map_or(0.0, |taken| taken[index]);
-                    FRICTION * (orbital[index] * 2.0 / std::f64::consts::PI).hypot(current)
-                })
-                .collect();
-            (velocity, setup) = balance(columns, rows, &total, &push, &stirring, &open, setup);
-            let speeds = velocity.iter().map(|flow| flow[0].hypot(flow[1]));
-            taken = Some(match taken {
-                None => speeds.collect(),
-                Some(taken) => taken
-                    .iter()
-                    .zip(speeds)
-                    .map(|(was, came)| (was * came).sqrt())
-                    .collect(),
-            });
-        }
-        // The balance leaves out the water's inertia, which is what holds a narrow jet back: in a rip's neck
-        // the current comes out faster than the water's fall from the set-up behind the bar could make it.
-        // No water runs faster than that fall lets, sqrt(2 g (eta behind - eta here)) (Bernoulli), eta
-        // behind the highest set-up within `HEAD_REACH`.
-        let reach_cells = (HEAD_REACH / CELL).ceil() as usize;
-        let mut along_rows = vec![f64::NEG_INFINITY; count];
-        for row in 0..rows {
-            for column in 0..columns {
-                let from = column.saturating_sub(reach_cells);
-                let to = (column + reach_cells).min(columns - 1);
-                along_rows[row * columns + column] = (from..=to)
-                    .map(|other| row * columns + other)
-                    .filter(|other| depth[*other] > 0.0)
-                    .map(|other| setup[other])
-                    .fold(f64::NEG_INFINITY, f64::max);
-            }
-        }
-        for index in 0..count {
-            if depth[index] <= 0.0 {
-                continue;
-            }
-            let (column, row) = (index % columns, index / columns);
-            let from = row.saturating_sub(reach_cells);
-            let to = (row + reach_cells).min(rows - 1);
-            let behind = (from..=to)
-                .map(|other| along_rows[other * columns + column])
-                .fold(f64::NEG_INFINITY, f64::max);
-            let most = (2.0 * GRAVITY * (behind - setup[index]).max(0.0)).sqrt();
-            let speed = velocity[index][0].hypot(velocity[index][1]);
-            if speed > most {
-                let scale = most / speed;
-                velocity[index] = [velocity[index][0] * scale, velocity[index][1] * scale];
-            }
-        }
+            let start = vec![0.0; count];
+            balance(
+                columns,
+                rows,
+                &middle.total,
+                &push,
+                &middle.stirring,
+                &middle.open,
+                start,
+            )
+            .0
+        });
+        let [east, north]: [Vec<[f64; 2]>; 2] = angled
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("a current for each way"));
         Some(Arc::new(Circulation {
             origin,
             columns,
             rows,
-            velocity,
-            depth,
+            square: [high.velocity, middle.velocity, low.velocity],
+            angled: [east, north],
+            depth: depth_at(REFERENCE_FALL),
+            bed,
             from_land,
-            open,
         }))
     }
 
@@ -445,8 +532,30 @@ impl Circulation {
         (column < self.columns && row < self.rows).then(|| self.depth[row * self.columns + column])
     }
 
-    /// The current at `point`, east and north in metres a second: nothing off the grid or on dry sand.
+    /// The current at `point` at the reference tide, east and north in metres a second: nothing off the grid
+    /// or on dry sand.
     pub(crate) fn flow(&self, point: Point) -> [f64; 2] {
+        self.between(&self.square[1], point)
+    }
+
+    /// What the current at `point` is made of: nothing off the grid or on dry sand.
+    pub(crate) fn parts(&self, point: Point) -> SeaCurrent {
+        let narrow = |field: &[[f64; 2]]| {
+            let [east, north] = self.between(field, point);
+            [east as f32, north as f32]
+        };
+        SeaCurrent {
+            square: [
+                narrow(&self.square[0]),
+                narrow(&self.square[1]),
+                narrow(&self.square[2]),
+            ],
+            angled: [narrow(&self.angled[0]), narrow(&self.angled[1])],
+        }
+    }
+
+    /// `field` at `point`, from the four cells round it (a dry cell's current is nothing).
+    fn between(&self, field: &[[f64; 2]], point: Point) -> [f64; 2] {
         let across = (point.x - self.origin.x) / CELL - 0.5;
         let up = (point.y - self.origin.y) / CELL - 0.5;
         if !(across >= 0.0 && up >= 0.0) {
@@ -465,12 +574,54 @@ impl Circulation {
             (column + 1, row + 1, east * north),
         ] {
             let index = r * self.columns + c;
-            if self.depth[index] > 0.0 {
-                flow[0] += weight * self.velocity[index][0];
-                flow[1] += weight * self.velocity[index][1];
-            }
+            flow[0] += weight * field[index][0];
+            flow[1] += weight * field[index][1];
         }
         flow
+    }
+}
+
+/// The balance leaves out the water's inertia, which is what holds a narrow jet back: in a rip's neck the
+/// current comes out faster than the water's fall from the set-up behind the bar could make it. No water runs
+/// faster than that fall lets, sqrt(2 g (eta behind - eta here)) (Bernoulli), eta behind the highest set-up
+/// within `HEAD_REACH`: `velocity` held to it, on a grid `columns` wide of water `depth` deep with `setup`.
+fn held_to_the_fall(
+    velocity: &mut [[f64; 2]],
+    setup: &[f64],
+    depth: &[f64],
+    columns: usize,
+    rows: usize,
+) {
+    let count = columns * rows;
+    let reach_cells = (HEAD_REACH / CELL).ceil() as usize;
+    let mut along_rows = vec![f64::NEG_INFINITY; count];
+    for row in 0..rows {
+        for column in 0..columns {
+            let from = column.saturating_sub(reach_cells);
+            let to = (column + reach_cells).min(columns - 1);
+            along_rows[row * columns + column] = (from..=to)
+                .map(|other| row * columns + other)
+                .filter(|other| depth[*other] > 0.0)
+                .map(|other| setup[other])
+                .fold(f64::NEG_INFINITY, f64::max);
+        }
+    }
+    for index in 0..count {
+        if depth[index] <= 0.0 {
+            continue;
+        }
+        let (column, row) = (index % columns, index / columns);
+        let from = row.saturating_sub(reach_cells);
+        let to = (row + reach_cells).min(rows - 1);
+        let behind = (from..=to)
+            .map(|other| along_rows[other * columns + column])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let most = (2.0 * GRAVITY * (behind - setup[index]).max(0.0)).sqrt();
+        let speed = velocity[index][0].hypot(velocity[index][1]);
+        if speed > most {
+            let scale = most / speed;
+            velocity[index] = [velocity[index][0] * scale, velocity[index][1] * scale];
+        }
     }
 }
 
@@ -739,6 +890,56 @@ mod tests {
     }
 
     #[test]
+    fn the_rip_runs_out_at_every_tide_it_is_solved_at_and_the_bar_dries_at_the_tide_it_fades_by() {
+        let (layout, _, mui, side) = beach_with_a_groyne();
+        let samples = &layout.relief().samples;
+        let circulation = layout
+            .surface
+            .circulation(samples, None)
+            .expect("the map has a beach of sand");
+        // through the mui past the bar (measured 1.2, 1.0 and 1.0 m/s out to sea, west)
+        let parts = circulation.parts(Point::new(mui.x - 55.0, mui.y));
+        for [east, _] in parts.square {
+            assert!(east < -0.6, "{parts:?}");
+        }
+        // the bar's crest away from the mui, its least depth across the beach, lies as deep below high water
+        // as the tide the current fades out by
+        let crest = (30..80)
+            .filter_map(|out| {
+                samples.height_at(Point::new(mui.x - f64::from(out), mui.y + side * 120.0))
+            })
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!((-crest - super::CURRENT_GONE_FALL).abs() < 0.05, "{crest}");
+    }
+
+    #[test]
+    fn waves_at_an_angle_drive_the_water_along_the_bar_their_way_and_hardly_out_at_sea() {
+        let (layout, _, mui, side) = beach_with_a_groyne();
+        let circulation = layout
+            .surface
+            .circulation(&layout.relief().samples, None)
+            .expect("the map has a beach of sand");
+        // waves of 6 s from the south west, going north east in to the beach, which faces west
+        let deep_speed = super::GRAVITY * 6.0 / std::f64::consts::TAU;
+        let way = [std::f64::consts::FRAC_1_SQRT_2; 2];
+        let along_the_shore = |out: f64, along: f64| {
+            let parts = circulation.parts(Point::new(mui.x - out, mui.y + side * along));
+            (way[0] * f64::from(parts.angled[0][1]) + way[1] * f64::from(parts.angled[1][1]))
+                / deep_speed
+        };
+        // over the bar away from the mui, north (measured 1.2 to 1.6 m/s, before the friction of that current
+        // holds it back: the map app's `sea_current`)
+        for along in [60.0, 120.0] {
+            for out in [55.0, 65.0] {
+                let north = along_the_shore(out, along);
+                assert!(north > 0.8, "{out} {along} {north}");
+            }
+        }
+        // out past the breakers almost nothing (0.03 to 0.05)
+        assert!(along_the_shore(100.0, 120.0).abs() < 0.1);
+    }
+
+    #[test]
     fn the_waves_drive_the_trough_to_the_mui_beside_a_groyne_and_out_along_it() {
         let (layout, groyne, mui, side) = beach_with_a_groyne();
         let circulation = layout
@@ -763,8 +964,7 @@ mod tests {
         assert!(groyne.distance(mui) < 30.0);
         // and none of it runs faster than the fall from the set-up behind the bar lets: strong rips
         // run 1 to 2 m/s
-        let fastest = circulation
-            .velocity
+        let fastest = circulation.square[1]
             .iter()
             .map(|flow| flow[0].hypot(flow[1]))
             .fold(0.0, f64::max);

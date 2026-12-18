@@ -58,8 +58,11 @@ pub(crate) use beds::{across as bed_across, DIRECTIONS as BED_DIRECTIONS};
 pub(crate) use chains::Chain;
 pub(crate) use fields::TOLD as TRAMLINE_TOLD;
 use height::Rises;
-pub use height::UPSTREAM_AGES;
 pub(crate) use height::{Circulation, Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP};
+pub use height::{
+    SeaCurrent, CURRENT_FALLS, CURRENT_GONE_FALL, CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT,
+    UPSTREAM_AGES,
+};
 pub(crate) use index::{spot, PathIndex, Segment, SegmentIndex, SLACK};
 pub(crate) use lakes::{Field as LakeField, Lakes};
 use lakes::{Memo, Solves};
@@ -528,7 +531,10 @@ impl Layout {
             &lines,
             &ponds,
             bounds,
-            seed,
+            height::Setting {
+                seed,
+                days_since_storm: map.days_since_storm(),
+            },
             Rises { hills, bars },
         );
         clock.step("surface");
@@ -649,6 +655,13 @@ impl Layout {
     pub(crate) fn sea_flow(&self, point: Point) -> [f64; 2] {
         self.currents()
             .map_or([0.0, 0.0], |currents| currents.flow(point))
+    }
+
+    /// What the sea's current at `point` is made of, for a consumer's tide and sea (`SeaCurrent`): nothing
+    /// where the waves of no sandy beach drive it.
+    pub(crate) fn sea_current(&self, point: Point) -> SeaCurrent {
+        self.currents()
+            .map_or_else(SeaCurrent::default, |currents| currents.parts(point))
     }
 
     /// How shallow the bed was that the sea's water at `point` went over, between each two of

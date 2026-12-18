@@ -334,6 +334,12 @@ impl World for App {
         Ok(self.edit_outcome(before))
     }
 
+    fn set_days_since_storm(&mut self, days: Option<u32>) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        self.session.set_days_since_storm(days)?;
+        Ok(self.edit_outcome(before))
+    }
+
     fn stats(&mut self, parts: bool) -> Result<crate::stats::Stats, String> {
         if parts {
             let draws = self.frame_draws();

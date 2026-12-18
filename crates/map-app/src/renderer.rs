@@ -171,6 +171,11 @@ struct GpuWater {
     /// How much of the tide's fall reaches each texel of the field, and how far it falls at most.
     tide: wgpu::TextureView,
     _tide_texture: wgpu::Texture,
+    /// What the sea's current is made of beyond the field's flow: the parts at the other tides, and the
+    /// angled parts; the renderer's texel of nothing where the chunk has none.
+    current_tides: wgpu::TextureView,
+    current_angles: wgpu::TextureView,
+    current_textures: Option<[wgpu::Texture; 2]>,
     base: GpuCover,
     detail: Option<GpuCover>,
 }
@@ -285,6 +290,9 @@ pub struct Renderer {
     plants: HashMap<Piece, GpuPlants>,
     picture_layout: wgpu::BindGroupLayout,
     water_layout: wgpu::BindGroupLayout,
+    /// A texel of nothing, which a chunk's water with no sea's current reads its current's parts from.
+    no_current: wgpu::TextureView,
+    _no_current_texture: wgpu::Texture,
     sampler: wgpu::Sampler,
     /// Reads a chunk's water field: smooth, and nothing past its sides.
     field_sampler: wgpu::Sampler,
@@ -848,6 +856,27 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // what the sea's current is made of beyond its flow (`WaterField::current_bytes`)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let layout = |label: &str, groups: &[Option<&wgpu::BindGroupLayout>]| {
@@ -1133,6 +1162,23 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
+        // a texture is made with nothing in it
+        let no_current_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("no sea's current"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let no_current = no_current_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("view"),
             size: std::mem::size_of::<ViewUniform>() as u64,
@@ -1234,6 +1280,8 @@ impl Renderer {
             plants: HashMap::new(),
             picture_layout,
             water_layout,
+            no_current,
+            _no_current_texture: no_current_texture,
             sampler,
             field_sampler,
             waters: HashMap::new(),
@@ -1628,7 +1676,25 @@ impl Renderer {
             8,
             field.tide_bytes(),
         );
-        let base = self.cover(&view, &tide, cover);
+        let (current_tides, current_angles, current_textures) = match field.current_bytes() {
+            Some((tides, angles)) => {
+                let (tides_texture, tides) = self.field_texture(
+                    "water current at the tides",
+                    wgpu::TextureFormat::Rgba16Float,
+                    8,
+                    tides,
+                );
+                let (angles_texture, angles) = self.field_texture(
+                    "water current of angled waves",
+                    wgpu::TextureFormat::Rgba16Float,
+                    8,
+                    angles,
+                );
+                (tides, angles, Some([tides_texture, angles_texture]))
+            }
+            None => (self.no_current.clone(), self.no_current.clone(), None),
+        };
+        let base = self.cover([&view, &tide, &current_tides, &current_angles], cover);
         self.waters.insert(
             key,
             GpuWater {
@@ -1636,6 +1702,9 @@ impl Renderer {
                 _field_texture: texture,
                 tide,
                 _tide_texture: tide_texture,
+                current_tides,
+                current_angles,
+                current_textures,
                 base,
                 detail: None,
             },
@@ -1648,7 +1717,15 @@ impl Renderer {
         let Some(water) = self.waters.get(&key) else {
             return;
         };
-        let detail = self.cover(&water.field, &water.tide, cover);
+        let detail = self.cover(
+            [
+                &water.field,
+                &water.tide,
+                &water.current_tides,
+                &water.current_angles,
+            ],
+            cover,
+        );
         if let Some(water) = self.waters.get_mut(&key) {
             water.detail = Some(detail);
         }
@@ -1698,13 +1775,10 @@ impl Renderer {
         (texture, view)
     }
 
-    /// The picture of where water is painted, held together with a chunk's field and tide.
-    fn cover(
-        &self,
-        field: &wgpu::TextureView,
-        tide: &wgpu::TextureView,
-        levels: &[Image],
-    ) -> GpuCover {
+    /// The picture of where water is painted, held together with a chunk's field, its tide and its sea's
+    /// current's parts at the tides and of angled waves.
+    fn cover(&self, field: [&wgpu::TextureView; 4], levels: &[Image]) -> GpuCover {
+        let [field, tide, current_tides, current_angles] = field;
         let texture = self.upload_levels(levels, "water picture");
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = self
@@ -1734,6 +1808,14 @@ impl Renderer {
                         binding: 4,
                         resource: wgpu::BindingResource::TextureView(tide),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(current_tides),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(current_angles),
+                    },
                 ],
             });
         GpuCover {
@@ -1748,10 +1830,19 @@ impl Renderer {
     pub fn water_bytes(&self) -> (u64, u64) {
         // the field's four half floats and the tide's two, a texel
         let field = (WaterField::ACROSS * WaterField::ACROSS * (8 + 8)) as u64;
+        let current = (WaterField::ACROSS * WaterField::ACROSS * (8 + 8)) as u64;
         (
             self.waters
                 .values()
-                .map(|water| water.base.bytes + field)
+                .map(|water| {
+                    water.base.bytes
+                        + field
+                        + if water.current_textures.is_some() {
+                            current
+                        } else {
+                            0
+                        }
+                })
                 .sum(),
             self.waters
                 .values()

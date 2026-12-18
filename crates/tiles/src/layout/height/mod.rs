@@ -35,6 +35,7 @@
 //! runs on beyond it.
 
 mod arrivals;
+mod bar_state;
 mod beach;
 mod bed;
 mod circulation;
@@ -70,7 +71,10 @@ use crate::point::Point;
 use locate::Locator;
 
 pub(crate) use circulation::Circulation;
-pub use circulation::UPSTREAM_AGES;
+pub use circulation::{
+    SeaCurrent, CURRENT_FALLS, CURRENT_GONE_FALL, CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT,
+    UPSTREAM_AGES,
+};
 pub(crate) use contours::Contour;
 pub(crate) use hills::{Hill, Hills};
 pub(crate) use prints::{Changed, Prints, REACH};
@@ -187,6 +191,14 @@ pub(crate) struct Rises {
     pub(crate) bars: Vec<Bar>,
 }
 
+/// What a surface is laid out with besides the map's tiles: the seed, and how many days it is since a storm
+/// when the map says (`TileMap::days_since_storm`), which the bar and the muis of a sandy beach follow.
+#[derive(Clone, Copy)]
+pub(crate) struct Setting {
+    pub(crate) seed: u64,
+    pub(crate) days_since_storm: Option<u32>,
+}
+
 /// The height of every point of a map, and how deep a point is inside its patch.
 #[derive(Debug)]
 pub(crate) struct Surface {
@@ -217,9 +229,13 @@ impl Surface {
         lines: &[Line],
         ponds: &[Pool],
         bounds: (Point, Point),
-        seed: u64,
+        setting: Setting,
         rises: Rises,
     ) -> Surface {
+        let Setting {
+            seed,
+            days_since_storm,
+        } = setting;
         let Rises { hills, bars } = rises;
         let ponds: Vec<Pond> = ponds
             .iter()
@@ -372,6 +388,7 @@ impl Surface {
                     .is_some_and(|kind| matches!(rules(kind).role, Role::OpenWater(bed) if bed.sea))
             },
             seed,
+            days_since_storm,
         );
         let mut surface = Surface {
             locator,
@@ -1162,6 +1179,40 @@ mod tests {
             let depth = -samples.height_at(end).expect("on the map");
             assert!(depth > TIDE_RANGE_METRES, "{depth}");
         }
+    }
+
+    #[test]
+    fn a_zwin_s_channel_winds_over_the_beach_and_flares_out_to_low_water() {
+        let layout = crate::layout::Layout::new(&coast(Gap::Marsh), 1);
+        let surface = &layout.surface;
+        let samples = &layout.relief().samples;
+        let zwin = &surface.beach.as_ref().expect("a beach").zwins[0];
+        let course = &zwin.course;
+        // how wide its water is at low tide across its course at a point of it, in metres
+        let wide_at = |place: usize| {
+            let way = course[place + 1] - course[place - 1];
+            let aside = Point::new(-way.y, way.x) * (1.0 / way.length());
+            (-60..=60)
+                .filter(|step| {
+                    let point = course[place] + aside * f64::from(*step) * 0.5;
+                    samples
+                        .height_at(point)
+                        .is_some_and(|height| -height > surface.fall_at_most(point, -height) + 0.02)
+                })
+                .count() as f64
+                * 0.5
+        };
+        let near = wide_at(3);
+        let far = wide_at(course.len() * 3 / 4);
+        assert!(far > 2.0 * near, "{near} m where it comes out, {far} m out");
+        // it winds: some of it lies more than its floor's width off the straight way from where it comes out to
+        // its end
+        let (from, to) = (course[1], *course.last().expect("a course"));
+        let off = course
+            .iter()
+            .map(|point| point.distance_to_segment(from, to))
+            .fold(0.0, f64::max);
+        assert!(off > 2.0 * zwin.half, "{off} off, {} wide", 2.0 * zwin.half);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //!
 //! It is made without a GPU and tested without one; uploading it is the renderer's.
 
-use atrium_tiles::{Heights, Piece, Pieces, Water, WaterKind, TIDE_RANGE_METRES};
+use atrium_tiles::{Heights, Piece, Pieces, SeaCurrent, Water, WaterKind, TIDE_RANGE_METRES};
 
 use crate::geometry::MetreRect;
 
@@ -67,6 +67,8 @@ struct Sample {
     fall_at_most: f32,
     /// How shallow the bed was that its water went over, in two windows of time back up the current.
     upstream: [f32; 2],
+    /// What the sea's current is made of here (`sea_current.rs`): nothing in every other water.
+    current: SeaCurrent,
     /// Whether the sample is past the rim of the map, where there is neither land nor water.
     off_the_map: bool,
 }
@@ -79,7 +81,14 @@ const DRY_SAMPLE: Sample = Sample {
     tide: 0.0,
     fall_at_most: TIDE_RANGE_METRES as f32,
     upstream: [NOTHING_UPSTREAM; 2],
+    current: NO_CURRENT,
     off_the_map: false,
+};
+
+/// The parts of no current at all.
+const NO_CURRENT: SeaCurrent = SeaCurrent {
+    square: [[0.0; 2]; 3],
+    angled: [[0.0; 2]; 2],
 };
 
 /// What a sample says of the bed upstream where its water did not come over a beach: a depth no wave
@@ -118,8 +127,18 @@ pub struct WaterField {
     /// the bed was upstream in the two windows of `atrium_tiles::UPSTREAM_AGES`: four half floats each, in
     /// the same order, a texture of its own, the four channels of `texels` being full.
     tides: Vec<[u16; 4]>,
+    /// What the sea's current is made of beyond the square current at the middle tide, which is the flow of
+    /// `texels` (`sea_current.rs`): its square current at the first and at the last tide of
+    /// `atrium_tiles::CURRENT_FALLS` less that one, east and north each, and its angled parts, east and north
+    /// of the first and then of the second: two textures of four half floats. `None` where no texel has
+    /// any, most chunks, which are drawn with a texel of nothing.
+    currents: Option<CurrentTexels>,
     wet: Option<MetreRect>,
 }
+
+/// The texels of the two textures of what the sea's current is made of beyond the flow: at the other tides,
+/// and of angled waves (`WaterField::current_bytes`).
+type CurrentTexels = (Vec<[u16; 4]>, Vec<[u16; 4]>);
 
 /// What a water is at one metre of the ground: which kind, how deep and how fast it runs.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -137,6 +156,9 @@ pub struct GridWater {
     /// of `atrium_tiles::UPSTREAM_AGES` back up the current (`atrium_tiles::Water::upstream`);
     /// `NOTHING_UPSTREAM` where it did not come over a beach.
     pub upstream: [f32; 2],
+    /// What the sea's current is made of here, for the tide and the sea of the moment
+    /// (`atrium_tiles::Water::sea_current`, `sea_current.rs`); its square current at the middle tide is `flow`.
+    pub current: SeaCurrent,
 }
 
 /// Where the water of a field comes from: a sample for each whole metre of the world, indexed by
@@ -210,6 +232,7 @@ impl WaterGrid for GeneratorWater<'_> {
             upstream: water
                 .upstream(own_column, own_row)
                 .map(|depth| depth.unwrap_or(NOTHING_UPSTREAM)),
+            current: water.sea_current(own_column, own_row),
         })
     }
 
@@ -288,6 +311,7 @@ impl WaterField {
                     tide: water.tide,
                     fall_at_most: water.fall_at_most,
                     upstream: water.upstream,
+                    current: water.current,
                     off_the_map: false,
                 },
                 None => Sample {
@@ -307,10 +331,25 @@ impl WaterField {
         carried_past_the_rim(&mut filled_padded, side, CARRIED_METRES);
         let mut texels = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
         let mut tides = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
+        let mut current_tides = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
+        let mut current_angles = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
         let first = reach - MARGIN_METRES;
         for row in 0..Self::ACROSS {
             for column in 0..Self::ACROSS {
                 let sample = filled_padded[(row + first) * side + column + first];
+                let SeaCurrent { square, angled } = sample.current;
+                current_tides.push([
+                    half_bits(square[0][0] - square[1][0]),
+                    half_bits(square[0][1] - square[1][1]),
+                    half_bits(square[2][0] - square[1][0]),
+                    half_bits(square[2][1] - square[1][1]),
+                ]);
+                current_angles.push([
+                    half_bits(angled[0][0]),
+                    half_bits(angled[0][1]),
+                    half_bits(angled[1][0]),
+                    half_bits(angled[1][1]),
+                ]);
                 tides.push([
                     half_bits(sample.tide),
                     half_bits(sample.fall_at_most),
@@ -329,7 +368,15 @@ impl WaterField {
                 ]);
             }
         }
-        Some(WaterField { texels, tides, wet })
+        let any = |texels: &[[u16; 4]]| texels.iter().flatten().any(|bits| bits & 0x7fff != 0);
+        let currents = (any(&current_tides) || any(&current_angles))
+            .then_some((current_tides, current_angles));
+        Some(WaterField {
+            texels,
+            tides,
+            currents,
+            wet,
+        })
     }
 
     /// The texels as bytes for a texture of `WaterField::ACROSS` squared.
@@ -341,6 +388,14 @@ impl WaterField {
     /// upstream, as bytes for a texture of four channels of the same size.
     pub fn tide_bytes(&self) -> &[u8] {
         bytemuck::cast_slice(&self.tides)
+    }
+
+    /// What the sea's current is made of beyond its flow, as bytes for two textures of four channels of the
+    /// same size, or `None` where no texel has any.
+    pub fn current_bytes(&self) -> Option<(&[u8], &[u8])> {
+        self.currents
+            .as_ref()
+            .map(|(tides, angles)| (bytemuck::cast_slice(tides), bytemuck::cast_slice(angles)))
     }
 
     /// The ground that has water in it that moves, or `None` if no sample has: the water
@@ -490,6 +545,7 @@ fn filled(samples: &[Sample], across: usize, radius: usize) -> Vec<Sample> {
                 tide: samples[other].tide,
                 fall_at_most: samples[other].fall_at_most,
                 upstream: samples[other].upstream,
+                current: samples[other].current,
                 off_the_map: false,
             };
         }
@@ -578,6 +634,7 @@ fn carried_past_the_rim(samples: &mut [Sample], across: usize, reach: usize) {
                 tide: samples[from].tide,
                 fall_at_most: samples[from].fall_at_most,
                 upstream: samples[from].upstream,
+                current: samples[from].current,
                 off_the_map: true,
             };
             source[index] = Some(from);
@@ -656,6 +713,7 @@ mod tests {
             tide: sea_share,
             fall_at_most: TIDE_RANGE_METRES as f32,
             upstream: [NOTHING_UPSTREAM; 2],
+            current: NO_CURRENT,
             off_the_map: false,
         }
     }

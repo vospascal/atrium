@@ -66,6 +66,8 @@ mod scale_bar;
 mod scale_bar_svg;
 mod scene;
 mod screen;
+#[cfg(test)]
+mod sea_current;
 mod seams;
 mod session;
 mod shaders;

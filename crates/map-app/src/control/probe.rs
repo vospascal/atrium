@@ -53,6 +53,19 @@ pub struct WaterProbe {
     pub wetness: f64,
     /// 0 for fresh water, 1 for the sea, between across a mouth.
     pub sea_share: f64,
+    /// What the sea's current is made of at the sample, which the shader puts together for the tide and the
+    /// wind of the moment (`current_at` in `water.wgsl`); none where it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sea_current: Option<SeaCurrentProbe>,
+}
+
+/// The parts of the sea's current at a sample, for waves of `atrium_tiles::CURRENT_WAVE_HEIGHT`, in metres a
+/// second east and north: square to the shore at each tide of `atrium_tiles::CURRENT_FALLS`, and along it for
+/// each metre a second of the waves' way east (the first) and north (the second) over their speed in deep water.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SeaCurrentProbe {
+    pub square: [[f32; 2]; 3],
+    pub angled: [[f32; 2]; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -139,6 +152,12 @@ fn water_at(survey: &Survey, piece: Piece, east: f64, north: f64) -> Option<Wate
         },
         wetness: f64::from(wetness),
         sea_share: f64::from((wetness - 1.0).clamp(0.0, 1.0)),
+        sea_current: Some(water.sea_current(column, row))
+            .filter(|current| *current != atrium_tiles::SeaCurrent::default())
+            .map(|current| SeaCurrentProbe {
+                square: current.square,
+                angled: current.angled,
+            }),
     })
 }
 

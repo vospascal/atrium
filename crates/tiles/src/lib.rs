@@ -58,7 +58,10 @@ pub use grounds::{BedsAt, Grounds, SlufterFloor};
 pub use heights::Heights;
 pub use kinds::{Beds, TileKind, TIDE_RANGE_METRES};
 pub use landmark::{Bed, Landmark, LandmarkKind, Mound, GROYNE_SECTION_METRES};
-pub use layout::{Ahead, Kept, LaidAhead, Layout, UPSTREAM_AGES};
+pub use layout::{
+    Ahead, Kept, LaidAhead, Layout, SeaCurrent, CURRENT_FALLS, CURRENT_GONE_FALL,
+    CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT, UPSTREAM_AGES,
+};
 pub use lift::Lift;
 pub use piece::Piece;
 pub use place::Place;

@@ -25,7 +25,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--view <east>,<north>,<metres across> | --walk <east>,<north>] [--tilt <degrees>] [--turn <degrees>]
                   [--pointer <east>,<north> [--placing]]
                   [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
-                  [--no-generated-path] [--way <kind>=<east>,<north>:<east>,<north>[:...]]...
+                  [--no-generated-path] [--way <kind>=<east>,<north>:<east>,<north>[:...]]... [--storm <days>]
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
                   [--quality low|medium|high] [--no-plants] [--no-trees] [--no-birds] [--layer <name>] [--hour <0 to 24>] [--tide <hours>]
@@ -101,6 +101,11 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                --way footpath=12.3,-30.5:18.2,-34.0:25,-40; refused where it goes into a lake, a pond or
                the sea or off the map. It crosses a ditch, a canal or a stream on a bridge and a fence or a
                hedge through a gate. Any number of --way, drawn in order
+  --storm      with --picture: say it is this many days since a storm (a whole number), after the ways, as the
+               `storm` tool does (the S key in the window steps it): the bar and the muis of a sandy beach follow it.
+               Up to two days: the bar lies further out and lower with few, wide muis; five to fourteen: the beach as
+               the generator makes it, which is what a map that says nothing has; six weeks and more: the bar has
+               welded onto the beach and most muis are filled in. A map file says it in a line, `storm 5`
   --choose     the chosen row of the palette (default pasture)
   --unrefreshed  with --paint: draw the flat hexagons over the old blueprint, as at the
                moment of the click, instead of the blueprint laid out again
@@ -133,6 +138,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
                 shift-H the drawing's own light
   T             the day's clock runs or stands (the panel at the top); shift-T its next speed
   V             the tide an hour later, from high water to low water and back; shift-V high water
+  S             the days since a storm one step on (nothing said, 1, 28, 56 days), shift-S nothing said again: an
+                edit of the map, which the bar and the muis of a sandy beach follow (the storm tool)
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high
   U             vsync off and on: off, the window draws as fast as it can and the stats panel's frames a
@@ -209,6 +216,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut paints = Vec::new();
     let mut ways = Vec::new();
     let mut generated_path = true;
+    let mut days_since_storm = None;
     let mut choice = Choice::Kind(atrium_tiles::TileKind::Pasture);
     let mut unrefreshed = false;
     let mut patched = false;
@@ -348,6 +356,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             "--no-generated-path" => {
                 picture_option_seen = Some("--no-generated-path");
                 generated_path = false;
+            }
+            "--storm" => {
+                picture_option_seen = Some("--storm");
+                let text = value("--storm")?;
+                days_since_storm = Some(text.parse::<u32>().map_err(|_| {
+                    format!(
+                        "--storm wants a whole number of days since a storm, as 5, not `{text}`"
+                    )
+                })?);
             }
             "--choose" => {
                 picture_option_seen = Some("--choose");
@@ -607,6 +624,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 paints,
                 ways,
                 generated_path,
+                days_since_storm,
                 choice,
                 unrefreshed,
                 patched,
@@ -1091,6 +1109,26 @@ mod tests {
             let error = parse_words(words).unwrap_err();
             assert!(error.contains(expected), "{words:?}: {error}");
         }
+    }
+
+    #[test]
+    fn the_days_since_a_storm_are_a_whole_number_for_a_picture() {
+        let picture = |words: &[&str]| match parse_words(words) {
+            Ok(Command::Picture { picture, .. }) => picture,
+            other => panic!("a picture, not {other:?}"),
+        };
+        assert_eq!(picture(&["--picture", "a.png"]).days_since_storm, None);
+        assert_eq!(
+            picture(&["--picture", "a.png", "--storm", "3"]).days_since_storm,
+            Some(3)
+        );
+        for wrong in ["soon", "-1", "2.5", ""] {
+            let error = parse_words(&["--picture", "a.png", "--storm", wrong]).unwrap_err();
+            assert!(error.contains("--storm wants a whole number"), "{error}");
+        }
+        // a picture's option: a window has none
+        let error = parse_words(&["--storm", "3"]).unwrap_err();
+        assert!(error.contains("--storm"), "{error}");
     }
 
     #[test]

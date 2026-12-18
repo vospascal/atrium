@@ -3,7 +3,7 @@
 //! (`Shape::water`) and the height of the ground there (`Shape::ground`); nothing else of a
 //! scene is a shape. Pure, so that a scenario's numbers are tested without a GPU.
 
-use atrium_tiles::WaterKind;
+use atrium_tiles::{SeaCurrent, WaterKind};
 
 use crate::water_field::GridWater;
 use crate::waves::{Beach, GENERATORS_BEACH};
@@ -202,6 +202,7 @@ impl Shape {
                     tide: 1.0,
                     fall_at_most: atrium_tiles::TIDE_RANGE_METRES as f32,
                     upstream: [crate::water_field::NOTHING_UPSTREAM; 2],
+                    current: SeaCurrent::default(),
                 })
             }
             Shape::Channel {
@@ -218,6 +219,7 @@ impl Shape {
                 tide: 0.0,
                 fall_at_most: atrium_tiles::TIDE_RANGE_METRES as f32,
                 upstream: [crate::water_field::NOTHING_UPSTREAM; 2],
+                current: SeaCurrent::default(),
             }),
             Shape::Pond {
                 radius,
@@ -235,6 +237,7 @@ impl Shape {
                     tide: 0.0,
                     fall_at_most: atrium_tiles::TIDE_RANGE_METRES as f32,
                     upstream: [crate::water_field::NOTHING_UPSTREAM; 2],
+                    current: SeaCurrent::default(),
                 })
             }
             Shape::Mouth {
@@ -256,6 +259,7 @@ impl Shape {
                         tide: 0.0,
                         fall_at_most: atrium_tiles::TIDE_RANGE_METRES as f32,
                         upstream: [crate::water_field::NOTHING_UPSTREAM; 2],
+                        current: SeaCurrent::default(),
                     })
                 } else {
                     // the sea: the beach, with the river's cut in it as deep as the river
@@ -270,6 +274,7 @@ impl Shape {
                             tide: 1.0,
                             fall_at_most: atrium_tiles::TIDE_RANGE_METRES as f32,
                             upstream: [crate::water_field::NOTHING_UPSTREAM; 2],
+                            current: SeaCurrent::default(),
                         }),
                     }
                 }

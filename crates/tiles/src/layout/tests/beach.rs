@@ -170,3 +170,44 @@ fn the_depth_of_the_sea_has_no_step_anywhere_two_metres_on_it_is_at_most_the_ste
     }
     assert!(compared > 100_000, "{compared}");
 }
+
+/// A straight beach of sand 70 rows (about 2 km) long facing west, the sea to the west of it.
+fn long_beach() -> crate::TileMap {
+    let row: Vec<&str> = (0..14)
+        .map(|column| if column < 7 { "se" } else { "sa" })
+        .collect();
+    crate::TileMap::parse(&vec![row.join(" "); 70].join("\n")).expect("a map that reads")
+}
+
+#[test]
+fn the_days_since_a_storm_change_how_many_muis_a_beach_has_open_and_a_map_that_says_nothing_is_unchanged(
+) {
+    let map = long_beach();
+    // the open muis, with no say and with the storm two days, nine days and ninety days back, over six seeds
+    let (mut none, mut storm, mut usual, mut welded, mut groynes) = (0, 0, 0, 0, 0);
+    for seed in 1..=6 {
+        let after = |days: Option<u32>| Layout::new(&map.with_days_since_storm(days), seed);
+        let silent = Layout::new(&map, seed);
+        none += silent.surface.beach_muis().len();
+        let just_after = after(Some(0));
+        storm += just_after.surface.beach_muis().len();
+        // every groyne has its open mui just after a storm
+        assert!(just_after.surface.beach_muis().len() >= silent.surface.beach_groynes().len());
+        groynes += silent.surface.beach_groynes().len();
+        let nine = after(Some(9));
+        usual += nine.surface.beach_muis().len();
+        welded += after(Some(90)).surface.beach_muis().len();
+        // nine days back is the beach the generator always made: the same muis and the same pieces
+        assert_eq!(nine.surface.beach_muis(), silent.surface.beach_muis());
+        assert!(nine
+            .pieces()
+            .fingerprints()
+            .eq(silent.pieces().fingerprints()));
+    }
+    eprintln!("open muis on six long beaches, {groynes} groynes: {none} with no say, {storm} just after a storm, {usual} nine days after, {welded} ninety days after");
+    assert_eq!(none, usual);
+    assert!(usual >= groynes, "{usual} {groynes}");
+    // the groynes' muis are open just after a storm, and weeks of calm fill more than half of them
+    assert!(storm >= groynes, "{storm} {groynes}");
+    assert!(welded * 2 < usual, "{welded} {usual}");
+}

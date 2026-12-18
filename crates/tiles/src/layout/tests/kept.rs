@@ -335,6 +335,15 @@ fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief_lakes
             maps.push(maps[maps.len() - 1].painted(Place::new(row, column), TileKind::Heath));
         }
         cases.push((seed, "the rim".to_owned(), maps));
+        // The days since a storm, which shape the beach's bar and muis and no tile: each stage, a tile
+        // painted at one, and the say taken away again.
+        let mut maps = vec![map.clone()];
+        for days in [Some(0), Some(3), Some(8), Some(20), Some(45)] {
+            maps.push(maps[maps.len() - 1].with_days_since_storm(days));
+        }
+        maps.push(maps[maps.len() - 1].painted(Place::new(13, 15), TileKind::Wood));
+        maps.push(maps[maps.len() - 1].with_days_since_storm(None));
+        cases.push((seed, "the days since a storm".to_owned(), maps));
     }
     let checked = in_parallel(&cases, |(seed, name, maps)| {
         each_is_the_whole(*seed, name, maps)

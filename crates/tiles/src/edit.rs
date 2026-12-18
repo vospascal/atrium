@@ -495,6 +495,59 @@ mod tests {
     }
 
     #[test]
+    fn the_days_since_a_storm_are_written_as_a_storm_line_and_read_back_and_a_map_without_one_is_as_before(
+    ) {
+        let before = map(MEADOW);
+        assert_eq!(before.days_since_storm(), None);
+        let stormy = before.with_days_since_storm(Some(5));
+        assert_ne!(stormy, before);
+        assert_eq!(stormy.days_since_storm(), Some(5));
+        assert_eq!(stormy.to_string(), format!("{before}storm 5\n"));
+        assert_eq!(map(&stormy.to_string()), stormy);
+        // no line, no say: a map without it is written and read as it always was, and the say can be taken away
+        assert_eq!(stormy.with_days_since_storm(None), before);
+        assert!(!before.to_string().contains("storm"));
+        // after the paths, among them, with ways and the erased path
+        let drawn = stormy
+            .without_generated_path()
+            .with_way(way(WayKind::Footpath, &[centre(0, 0), centre(0, 2)]))
+            .unwrap();
+        assert!(drawn.to_string().ends_with("path off\nstorm 5\n"));
+        assert_eq!(map(&drawn.to_string()), drawn);
+        assert_eq!(
+            map(&format!("{before}storm 0\npath off\n")).days_since_storm(),
+            Some(0)
+        );
+        // a change of a tile and of a way keeps it
+        for after in [
+            stormy.painted(Place::new(3, 0), TileKind::Wood),
+            stormy.marked(Place::new(3, 0), Some(Lift::Raised)).unwrap(),
+            stormy
+                .with_way(way(WayKind::Track, &[centre(0, 0), centre(0, 2)]))
+                .unwrap(),
+        ] {
+            assert_eq!(after.days_since_storm(), Some(5));
+        }
+        // and a line that is no whole number of days, or is there twice, or comes before the rows, is refused
+        for (text, wanted) in [
+            ("pa\nstorm\n", "storm <days>"),
+            ("pa\nstorm 2.5\n", "storm <days>"),
+            ("pa\nstorm -1\n", "storm <days>"),
+            ("pa\nstorm 3 4\n", "storm <days>"),
+            ("pa\nstorm soon\n", "storm <days>"),
+            ("pa\nstorm 3\nstorm 4\n", "said once"),
+            ("storm 3\npa\n", "before the first row"),
+            ("pa\nstorm 3\npa\n", "write the rows first"),
+        ] {
+            let error = TileMap::parse(text).unwrap_err().to_string();
+            assert!(error.contains(wanted), "{text:?}: {error}");
+        }
+        assert!(TileKind::ALL
+            .into_iter()
+            .all(|kind| crate::kinds::rules(kind).code != crate::api::STORM_WORD));
+    }
+
+    #[test]
     fn a_change_of_a_tile_keeps_the_ways_and_the_erased_path() {
         let drawn = way(WayKind::Track, &[centre(0, 0), centre(0, 2)]);
         let before = map(MEADOW)

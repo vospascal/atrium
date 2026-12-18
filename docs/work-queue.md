@@ -363,8 +363,13 @@ Next, his asks, in this order unless he says otherwise:
    `zwin-at-low-tide-tiles`, `slufter-at-high-tide-tiles`; approved by Pascal, committed 2026-12-18). Then, working off the open items: the slufter's
    sand has ragged edges; the landmarks cast the sun's shadow (posts, lighthouses, bales; map-app README,
    "Landmarks"); the posts stand square to the shore, with no number on them (Pascal: "They dont need numbers"),
-   and the offshore lighthouse faces out to sea (approved, committed 2026-12-18). Still to do: the current
-   with the wind and the tide, and how many muis are open after calm or storm.
+   and the offshore lighthouse faces out to sea (approved, committed 2026-12-18). Since then (2026-12-18, not
+   committed, awaiting Pascal's look): the zwin's channel winds over the beach and flares out to the low-water
+   line; the current goes with the wind and the tide (tiles README, "Solved in parts"; map-app README, "The sea's
+   current goes with the wind and the tide"); how many muis are open follows a setting saved with the map, the
+   days since a storm (`storm 5`; the `S` key, the `storm` tool, `--storm`), the bar further out and lower with
+   few wide muis just after a storm, the usual beach from five to fourteen days, welded with most muis filled
+   after six weeks (tiles README, "The days since a storm"; the share code does not carry it yet).
    Pascal 2026-12-14: the beach posts stand: one every 250 m, all as the main post (hoofdstrandpaal), drawn from a
    light copy of `docs/sketches/strandpaal.glb` made in Blender (`scripts/optimize-model.py`, 460 KB from 14 MB;
    map-app README, "Landmarks"). The Eierland lighthouse stands too (committed 2026-12-15), on the highest dune behind

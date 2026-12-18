@@ -54,6 +54,8 @@ pub struct PictureRequest {
     pub ways: Vec<Way>,
     /// Whether the path the generator makes is kept (`--no-generated-path` erases it, before the ways).
     pub generated_path: bool,
+    /// How many days it is since a storm (`--storm`), said after the ways: the beach's bar and muis follow it.
+    pub days_since_storm: Option<u32>,
     pub choice: Choice,
     pub unrefreshed: bool,
     pub patched: bool,

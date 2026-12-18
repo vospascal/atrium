@@ -18,6 +18,7 @@ mod probe;
 mod screenshot;
 mod spawn;
 mod stats;
+mod storm;
 mod view;
 mod way;
 mod world_state;
@@ -41,6 +42,7 @@ pub enum Tool {
     Undo,
     Way,
     EraseWay,
+    Storm,
     Choose,
     Drag,
     Stats,
@@ -50,7 +52,7 @@ pub enum Tool {
 
 impl Tool {
     /// In the order `tools/list` gives them.
-    pub const ALL: [Tool; 15] = [
+    pub const ALL: [Tool; 16] = [
         Tool::View,
         Tool::Screenshot,
         Tool::Probe,
@@ -61,6 +63,7 @@ impl Tool {
         Tool::Undo,
         Tool::Way,
         Tool::EraseWay,
+        Tool::Storm,
         Tool::Choose,
         Tool::Drag,
         Tool::Stats,

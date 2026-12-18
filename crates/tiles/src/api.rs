@@ -30,9 +30,10 @@ impl Tile {
 /// first row is row 0, its first column column 0), and a change by hand
 /// leaves every other tile where it was, so a map can grow to the north and
 /// the west of its corner and its tiles there have negative rows and columns.
-/// A map also holds the paths a person drew (`ways`) and whether it has the path the generator
-/// makes. Two maps are equal when they have the same tiles at the same places, the same ways
-/// and the same say about the generated path.
+/// A map also holds the paths a person drew (`ways`), whether it has the path the generator
+/// makes, and how many days it is since a storm (`days_since_storm`, which the muis of its beaches
+/// follow). Two maps are equal when they have the same tiles at the same places, the same ways
+/// and the same say about the generated path and about the storm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TileMap {
     tiles: BTreeMap<Hex, Tile>,
@@ -40,6 +41,9 @@ pub struct TileMap {
     ways: Vec<Way>,
     /// Whether the map has the path the generator makes: true until a person erases it.
     generated_path: bool,
+    /// How many days it is since a storm, if the map says: the bar and the muis of a sandy beach
+    /// follow it (`layout/height/bar_state.rs`). `None`: not said, the beach as the generator makes it.
+    days_since_storm: Option<u32>,
 }
 
 /// The column of a hex in the text form ("odd-r": odd rows sit half a hex to the right).
@@ -69,11 +73,14 @@ impl TileMap {
     ///
     /// After the rows come the lines about the paths: one line for each way drawn on the map,
     /// `way footpath 12.3,-30.5 18.2,-34.0` (a kind, then points east,north in metres), and
-    /// the line `path off` when the path the generator makes was erased.
+    /// the line `path off` when the path the generator makes was erased. A line `storm 5` says it is
+    /// five days since a storm (a whole number of days, once), which the bar and the muis of a sandy
+    /// beach follow; it too comes after the rows, in any order with the paths.
     pub fn parse(text: &str) -> Result<TileMap, TilesError> {
         let mut tiles = BTreeMap::new();
         let mut ways = Vec::new();
         let mut generated_path = true;
+        let mut days_since_storm = None;
         let mut row = 0;
         let mut origin: Option<(i32, i32)> = None;
         let mut after_rows = false;
@@ -83,7 +90,10 @@ impl TileMap {
                 continue;
             }
             let first_word = line.split_whitespace().next();
-            if first_word == Some(WAY_WORD) || first_word == Some(PATH_WORD) {
+            if first_word == Some(WAY_WORD)
+                || first_word == Some(PATH_WORD)
+                || first_word == Some(STORM_WORD)
+            {
                 if row == 0 {
                     return Err(TilesError::new(format!(
                         "line {}: `{line}` comes before the first row: write the paths after the rows",
@@ -93,6 +103,16 @@ impl TileMap {
                 after_rows = true;
                 if first_word == Some(WAY_WORD) {
                     ways.push(Way::read(line).map_err(|why| {
+                        TilesError::new(format!("line {}: {why}", line_index + 1))
+                    })?);
+                } else if first_word == Some(STORM_WORD) {
+                    if days_since_storm.is_some() {
+                        return Err(TilesError::new(format!(
+                            "line {}: `{line}`: the days since a storm are said once",
+                            line_index + 1
+                        )));
+                    }
+                    days_since_storm = Some(read_storm(line).map_err(|why| {
                         TilesError::new(format!("line {}: {why}", line_index + 1))
                     })?);
                 } else if line == PATH_OFF {
@@ -152,6 +172,7 @@ impl TileMap {
         Ok(TileMap {
             ways,
             generated_path,
+            days_since_storm,
             ..map
         })
     }
@@ -163,16 +184,18 @@ impl TileMap {
             tiles,
             ways: Vec::new(),
             generated_path: true,
+            days_since_storm: None,
         }
     }
 
-    /// This map with `tiles` in place of its own, its ways and its say about the generated path
-    /// kept: what a change of a tile by hand gives. There must be at least one tile.
+    /// This map with `tiles` in place of its own, its ways and its say about the generated path and
+    /// the storm kept: what a change of a tile by hand gives. There must be at least one tile.
     pub(crate) fn with_tiles(&self, tiles: BTreeMap<Hex, Tile>) -> TileMap {
         TileMap {
             tiles,
             ways: self.ways.clone(),
             generated_path: self.generated_path,
+            days_since_storm: self.days_since_storm,
         }
     }
 
@@ -182,6 +205,7 @@ impl TileMap {
             tiles: self.tiles.clone(),
             ways,
             generated_path: self.generated_path,
+            days_since_storm: self.days_since_storm,
         }
     }
 
@@ -192,6 +216,22 @@ impl TileMap {
             generated_path: false,
             ..self.clone()
         }
+    }
+
+    /// This map with `days` since a storm in place of its own: `None` takes the say away, and the
+    /// beach is as the generator makes it. The bar and the muis of a sandy beach follow it: just after
+    /// a storm the bar lies further out with few, wide muis; some days later many cut it; after weeks
+    /// of calm most are filled in and the bar has welded onto the beach.
+    pub fn with_days_since_storm(&self, days: Option<u32>) -> TileMap {
+        TileMap {
+            days_since_storm: days,
+            ..self.clone()
+        }
+    }
+
+    /// How many days it is since a storm, if the map says (`storm <days>` in its text).
+    pub fn days_since_storm(&self) -> Option<u32> {
+        self.days_since_storm
     }
 
     /// The paths drawn on the map, in the order they were drawn.
@@ -264,6 +304,20 @@ pub(crate) const ORIGIN_WORD: &str = "at";
 /// erased. No kind has this code either.
 const PATH_WORD: &str = "path";
 const PATH_OFF: &str = "path off";
+/// The word that starts the line saying how many days it is since a storm: `storm 5`. No kind has this
+/// code either.
+pub(crate) const STORM_WORD: &str = "storm";
+
+/// The days a line `storm <days>` says, or what is wrong with it.
+fn read_storm(line: &str) -> Result<u32, String> {
+    let mut words = line.split_whitespace().skip(1);
+    match (words.next().map(str::parse::<u32>), words.next()) {
+        (Some(Ok(days)), None) => Ok(days),
+        _ => Err(format!(
+            "`{line}` does not say how many days it is since a storm: write `{STORM_WORD} <days>`, a whole number, as in `{STORM_WORD} 5`"
+        )),
+    }
+}
 
 /// Where the line says the map lies, if it is such a line: `at <row> <column>`.
 /// `None` for any other line; an error for a line that starts with the word
@@ -335,7 +389,7 @@ impl fmt::Display for TileMap {
     /// lowered tile is written with every column three characters wide, so the
     /// marks line up and a person can edit it; one without is written as it
     /// always was. The ways follow the rows, a line each, then `path off` if the
-    /// generated path was erased.
+    /// generated path was erased, then `storm <days>` if the map says so.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let rows = self.tiles.keys().map(|hex| hex.r);
         let (first_row, last_row) = (rows.clone().min().unwrap_or(0), rows.max().unwrap_or(0));
@@ -378,6 +432,9 @@ impl fmt::Display for TileMap {
         }
         if !self.generated_path {
             writeln!(formatter, "{PATH_OFF}")?;
+        }
+        if let Some(days) = self.days_since_storm {
+            writeln!(formatter, "{STORM_WORD} {days}")?;
         }
         Ok(())
     }

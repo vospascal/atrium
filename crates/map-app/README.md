@@ -2788,6 +2788,23 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
   stream's, so the sea's swell, foam and wash are taken off it as its fall is held (`swell_share`, over the first 10 cm
   held); it is still clear over the sand like the sea's edge. The same carries the pool a beach's trough keeps up to
   the sill of its muis, and the stream out through a mui.
+- **The sea's current goes with the wind and the tide** (`current_at` in `water.wgsl`, the rule as numbers in
+  `sea_current.rs`; Pascal 2026-12-18: "Tide, height, angle"). The generator solves a beach's current in parts
+  (tiles README, "Solved in parts"); the shader puts them together for the moment, everywhere it reads a flow (the
+  marks, the waves a current raises, the foam it carries, the `flow` debug view): the current square to the shore
+  between the two tides round the tide's fall, fading to nothing as the bar's crest dries (0.3 to 0.4 m below high
+  water); plus the current along the shore of the wind's waves, the wind's way over their speed in deep water
+  (g T / 2 pi). The bed holds a faster current back harder (c_f sqrt((2 u_m / pi)^2 + u^2)), which the parts, solved
+  with the friction of the square current, do not know: the current u that comes out has u sqrt(a^2 + u^2) what the
+  parts' sum had, a = 2 u_m / pi from the reference sea's orbital speed at the depth. So waves square to the shore
+  keep the solved current, and at 45 degrees a current along the bar of 1.2 to 1.5 m/s in the parts comes to 0.7 to
+  0.8 (along the bar at Egmond up to about 1 m/s in a storm, Ruessink et al. 2001). The whole goes as the square
+  root of the waves' height there over the solved metre (the sea's height times what reaches the place,
+  `shelter.rs`: Longuet-Higgins 1970, the current as the orbital speed where the waves break), nothing where no
+  waves come. The parts beyond the field's flow are two more `Rgba16Float` textures of a chunk's water (bindings 5
+  and 6: at the other tides less the middle one's, and the angled parts), a shared texel of nothing for a chunk with
+  none; `probe` says the parts at a sample (`sea_current`). No measurable cost on the GPU: the water took 4.8 to 7.8
+  ms of a frame over the test beach with it and without, the noise between runs larger than any difference.
 - **Waves feel the current** (`wave_current.rs`; Pascal: the white water at a mui "should be part of the simulation").
   A wave running into a current against it is slowed and shortened, and the energy coming from behind piles up in
   it: the wave action E (c_g + U) / sigma is kept, not the energy flux (Longuet-Higgins and Stewart 1961; Jonsson
@@ -2973,7 +2990,7 @@ crate would need").
 
 ### The tools, and one implementation each
 
-`view`, `screenshot`, `probe`, `pointer`, `world`, `map`, `paint`, `undo`, `way`, `erase_way`, `bench` (`commands/`). A tool is
+`view`, `screenshot`, `probe`, `pointer`, `world`, `map`, `paint`, `undo`, `way`, `erase_way`, `storm`, `bench` (`commands/`). A tool is
 written once against `World` (`world.rs`), which the window (`app/world.rs`) and the headless world
 (`headless.rs`, the same offscreen renderer `--picture` uses) implement; the channel carries the tool's name and
 its arguments and the window runs the tool on its own thread, so the bridged and the headless answer are one
@@ -2982,6 +2999,26 @@ that did the same thing (`W`, the wind keys) call the same change as the `world`
 the window writes a picture and a text line (camera, wind, time) under the write root and prints the
 `--picture ... --view ... --tilt ... --turn ... --time ... --wind ...` command that redraws it
 (`snapshot.rs`; a test reads the command back with the real parser).
+
+### The days since a storm (2026-12-18)
+
+How many muis of a sandy beach are open, and where its bar lies and how high, follow how long ago the last storm was
+(tiles README, "The days since a storm"; Pascal: "a setting saved with the map: days since a storm"). It is part of the
+map, so it is saved (`storm 5` after the rows of the `--file`), undone and redone, and a change of it lays the beach
+out again. Three ways to the one implementation (`Session::set_days_since_storm`, a step of the undo history each):
+
+- the **`S` key** steps the setting through nothing said (the beach as the generator makes it, which is that of five to
+  fourteen days), 1 day (just after a storm: the bar further out and lower, few wide muis), 28 days (the bar welding
+  on) and 56 days (welded: most muis filled in, no pool in the trough at low tide), and round again; shift-`S` says
+  nothing again (`keys::step_storm`, `keys::STORM_STEPS`). The days are printed.
+- the **`storm` tool** (control channel and MCP; `atrium-map call storm '{"days": 1}'`): `{"days": 3}` says it,
+  `{"clear": true}` says nothing again, `{}` only reads; the answer has `days_since_storm`, whether the map changed
+  and the revision, and `map` answers `days_since_storm` too. The same days say it twice: no step and a note.
+- **`--storm <days>`** with `--picture`, after the paints and the ways. A map file says it in its own line.
+
+To see it: `--tide 6.21` (low water) with `--tilt 0` over a long beach, once with `--storm 1` and once with `--storm 56`;
+the trough's pool and the muis show most at low tide. No bench scenario has it yet (a scenario's map text can carry the
+line), so no bench picture changed with it.
 
 ### Drawn paths
 

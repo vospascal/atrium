@@ -186,15 +186,29 @@ impl Prints {
         // a beach's bar is read from the sea's shores and the mouths near it, and its muis are placed
         // along a whole shore, so each is noted over all it reaches
         if let Some(beach) = beach {
-            let (shores, mouths, zwins, muis, plains, groynes, reach) = beach.parts();
-            noted.index(BEACH_SHORE, shores, &chain_makes);
+            let (shores, mouths, zwins, muis, plains, groynes, reach, state) = beach.parts();
+            // how the bar and the muis stand (the days since a storm) shapes the bed all along the shores
+            let beach_makes: Vec<u64> = chain_makes
+                .iter()
+                .map(|made| mixed(*made, text(&state)))
+                .collect();
+            noted.index(BEACH_SHORE, shores, &beach_makes);
             noted.index(BEACH_MOUTH, mouths, &chain_makes);
-            // a zwin's channel runs from where it comes out to past the low-water line, and the dunes
-            // are rounded off into its gap as far as `ZWIN_DUNES`
+            // a zwin's channel winds from where it comes out to past the low-water line, the dunes are rounded
+            // off into its gap as far as `ZWIN_DUNES`, and the slufter behind it is its whole marsh
             for zwin in zwins {
-                let reach = reach.max(super::land::ZWIN_DUNES);
-                let around = Point::new(reach, reach);
-                noted.note(zwin.at - around, zwin.at + around, MUI, text(zwin));
+                let dunes = Point::new(super::land::ZWIN_DUNES, super::land::ZWIN_DUNES);
+                let (mut low, mut high) = (zwin.at - dunes, zwin.at + dunes);
+                for point in zwin.course.iter().chain([&zwin.basin.0, &zwin.basin.1]) {
+                    let around = if zwin.course.contains(point) {
+                        reach
+                    } else {
+                        0.0
+                    };
+                    low = Point::new(low.x.min(point.x - around), low.y.min(point.y - around));
+                    high = Point::new(high.x.max(point.x + around), high.y.max(point.y + around));
+                }
+                noted.note(low, high, MUI, text(zwin));
             }
             for mui in muis {
                 let around = Point::new(reach, reach);

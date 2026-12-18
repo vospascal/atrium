@@ -254,6 +254,9 @@ pub trait World {
     fn draw_way(&mut self, way: Way) -> Result<EditOutcome, String>;
     /// Erases ways, or the generated path, and says what it did.
     fn erase_way(&mut self, erase: WayErase) -> Result<EditOutcome, String>;
+    /// Says how many days it is since a storm, or nothing (`None`): an edit of the map, as the bar and the
+    /// muis of a sandy beach follow it.
+    fn set_days_since_storm(&mut self, days: Option<u32>) -> Result<EditOutcome, String>;
     fn screenshot(&mut self, request: &ShotRequest) -> Result<Shot, String>;
     /// What a frame of the view costs and draws (`stats.rs`); with `parts`, what each part of it costs
     /// is measured first by drawing the frame without it (`bench::profile::parts`), which holds the

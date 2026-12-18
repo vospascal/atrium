@@ -4,8 +4,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, spawn, stats, view,
-    way, world_state,
+    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, spawn, stats, storm,
+    view, way, world_state,
 };
 use super::{Tool, ToolError};
 use crate::by_size::Quality;
@@ -39,6 +39,7 @@ pub(super) fn call(
         Tool::Undo => paint::undo(world, arguments),
         Tool::Way => way::run(world, arguments),
         Tool::EraseWay => erase_way::run(world, arguments),
+        Tool::Storm => storm::run(world, arguments),
         Tool::Choose => choose::run(world, arguments),
         Tool::Drag => drag::run(world, arguments),
         Tool::Stats => stats::run(world, arguments),
@@ -60,6 +61,7 @@ impl Tool {
             Tool::Undo => "undo",
             Tool::Way => "way",
             Tool::EraseWay => "erase_way",
+            Tool::Storm => "storm",
             Tool::Choose => "choose",
             Tool::Drag => "drag",
             Tool::Stats => "stats",
@@ -81,6 +83,7 @@ pub fn title(tool: Tool) -> &'static str {
         Tool::Undo => "Undo",
         Tool::Way => "Draw a path",
         Tool::EraseWay => "Erase a path",
+        Tool::Storm => "Days since a storm",
         Tool::Choose => "Choose a tool",
         Tool::Drag => "Drag the pointer",
         Tool::Stats => "What a frame costs",
@@ -140,6 +143,12 @@ pub fn description(tool: Tool) -> &'static str {
             middle is taken becomes two, and a piece left under a metre goes), or with `generated` true the path the \
             generator makes, which the map then does not have again (its text says `path off`). One step of the undo \
             history. The answer says how many drawn ways are left and whether the generated path is.",
+        Tool::Storm => "Say how many days it is since a storm (`days`, a whole number), or take what the map says away \
+            (`clear` true), or with neither only read it. The map keeps it (its text has the line `storm 5`) and the bar and \
+            the muis of every sandy beach follow it: up to two days after a storm the bar lies further out and lower with few, \
+            wide muis; from five to fourteen days the beach is as the generator always made it, and so it is when the map says \
+            nothing; from fourteen days to six weeks of calm the bar welds onto the beach, lower and nearer, and most muis fill \
+            in. One step of the undo history, as a paint is. The answer has the days now.",
         Tool::Choose => "Choose a row of the palette as a click on it does: a tool (raise, lower, level, erase, footpath, track, \
             erase path) or a kind of tile (pasture, wood, lake, ...). With footpath or track a left drag over the map draws a \
             path, free and smoothed, and a click starts a straight one that the next click ends; with erase path a left drag \
@@ -263,6 +272,14 @@ pub fn schema(tool: Tool) -> Value {
             },
             "additionalProperties": false,
         }),
+        Tool::Storm => json!({
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "minimum": 0, "description": "how many days it is since a storm: 0 to 1 just after, 5 to 14 as the generator makes the beach, 42 and more welded"},
+                "clear": {"type": "boolean", "description": "true: the map says nothing about it again, as the generator makes the beach"},
+            },
+            "additionalProperties": false,
+        }),
         Tool::Choose => json!({
             "type": "object",
             "properties": {
@@ -374,6 +391,7 @@ pub fn example(tool: Tool) -> Value {
             json!({"kind": "footpath", "points": [[300, -340], [320, -335], [340, -338]]})
         }
         Tool::EraseWay => json!({"at": [320, -335], "radius": 4}),
+        Tool::Storm => json!({"days": 1}),
         Tool::Choose => json!({"choice": "footpath"}),
         Tool::Drag => json!({"button": "left", "pixels": [[400, 300], [460, 320], [520, 310]]}),
         Tool::Stats => json!({"parts": true}),

@@ -94,6 +94,12 @@ pub fn run(
         state.session.draw_way(way.clone())?;
         eprintln!("{}", state.session.title());
     }
+    if request.days_since_storm.is_some() {
+        state
+            .session
+            .set_days_since_storm(request.days_since_storm)?;
+        eprintln!("{}", state.session.title());
+    }
     state.session.choose(request.choice);
     if !request.unrefreshed {
         let refreshed = refresh(&mut state, request.patched, request.patched, timings)?;

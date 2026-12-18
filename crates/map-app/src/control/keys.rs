@@ -105,6 +105,29 @@ pub fn step_tide(world: &mut dyn World, back_to_high: bool) -> Result<f64, Strin
     Ok(tide)
 }
 
+/// The days since a storm `S` steps through: nothing said (the beach as the generator makes it, which is that of
+/// five to fourteen days), the first day after a storm, four weeks (the bar welding on) and eight weeks (welded).
+pub const STORM_STEPS: [Option<u32>; 4] = [None, Some(1), Some(28), Some(56)];
+
+/// `S`: the next of `STORM_STEPS` for the days since a storm the map says, the first again after the last (from
+/// days that are none of them, the first day after a storm); with shift, nothing said again. An edit of the map,
+/// as the `storm` tool makes it. Returns the days the map says now.
+pub fn step_storm(world: &mut dyn World, back_to_none: bool) -> Result<Option<u32>, String> {
+    let now = world.map().days_since_storm();
+    let next = if back_to_none {
+        None
+    } else {
+        STORM_STEPS
+            .iter()
+            .position(|step| *step == now)
+            .map_or(STORM_STEPS[1], |at| {
+                STORM_STEPS[(at + 1) % STORM_STEPS.len()]
+            })
+    };
+    world.set_days_since_storm(next)?;
+    Ok(next)
+}
+
 /// `H`: the day's clock on to the next whole hour, the sun and the tide together (`daytime.rs`), from
 /// noon when the light was the drawing's own; with shift, the drawing's own light again. Returns the
 /// hour now, if the light is the sun's.

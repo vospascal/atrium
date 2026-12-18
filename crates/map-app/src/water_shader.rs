@@ -45,6 +45,18 @@ pub fn constants() -> String {
     // the windows of time back up the current the generator says how shallow the bed was in
     constant("UPSTREAM_SOONEST", atrium_tiles::UPSTREAM_AGES[0]);
     constant("UPSTREAM_LATER", atrium_tiles::UPSTREAM_AGES[1]);
+    // the tides and the sea the generator solved the sea's current at, and the least the bed holds it back
+    // by (`sea_current.rs`)
+    constant("CURRENT_FALL_HIGH", atrium_tiles::CURRENT_FALLS[0]);
+    constant("CURRENT_FALL_MIDDLE", atrium_tiles::CURRENT_FALLS[1]);
+    constant("CURRENT_FALL_LOW", atrium_tiles::CURRENT_FALLS[2]);
+    constant("CURRENT_GONE_FALL", atrium_tiles::CURRENT_GONE_FALL);
+    constant("CURRENT_WAVE_HEIGHT", atrium_tiles::CURRENT_WAVE_HEIGHT);
+    constant(
+        "CURRENT_LEAST_STIRRING",
+        atrium_tiles::CURRENT_LEAST_STIRRING,
+    );
+    constant("GRAVITY", waves::GRAVITY);
     constant("RIPPLE_REACH", waves::RIPPLE_REACH_METRES);
     constant("ONSET", waves::ONSET_METRES_PER_SECOND);
     constant(

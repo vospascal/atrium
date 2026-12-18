@@ -148,6 +148,7 @@ mod protocol {
                 "undo",
                 "way",
                 "erase_way",
+                "storm",
                 "choose",
                 "drag",
                 "stats",
@@ -706,6 +707,77 @@ mod tools {
             );
         }
         context
+    }
+
+    #[test]
+    fn the_days_since_a_storm_are_said_read_cleared_and_undone_as_a_step_of_the_map_and_the_s_key_steps_them(
+    ) {
+        let mut context = pasture_and_lake_context("storm");
+        let read = |context: &mut Context| ask(context, Tool::Storm, json!({}));
+        let first = read(&mut context);
+        assert_eq!(first["days_since_storm"], json!(null));
+        assert_eq!(first["changed"], false);
+        let said = ask(&mut context, Tool::Storm, json!({"days": 3}));
+        assert_eq!(
+            (said["days_since_storm"].clone(), said["changed"].clone()),
+            (json!(3), json!(true))
+        );
+        assert!(said["revision"].as_u64() > first["revision"].as_u64());
+        // the map says it, and reading is no edit
+        let map = ask(&mut context, Tool::Map, json!({"water_features": false}));
+        assert_eq!(map["days_since_storm"], 3);
+        assert_eq!(read(&mut context)["revision"], said["revision"]);
+        // the same again is no step
+        let again = ask(&mut context, Tool::Storm, json!({"days": 3}));
+        assert_eq!(again["changed"], false);
+        assert_eq!(again["revision"], said["revision"]);
+        assert!(again["note"].as_str().unwrap().contains("already"));
+        // a step of the history: undo takes it back
+        assert_eq!(ask(&mut context, Tool::Undo, json!({}))["changed"], true);
+        assert_eq!(read(&mut context)["days_since_storm"], json!(null));
+        use crate::control::world::World;
+        // the S key goes through the steps and back to nothing, each an edit of the map, and shift is nothing
+        let mut world = Headless::new(
+            &start_map(),
+            (640, 400),
+            1.0,
+            Choice::Kind(TileKind::Pasture),
+            false,
+            2,
+        )
+        .unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            let before = world.revision();
+            let days = crate::control::keys::step_storm(&mut world, false).unwrap();
+            assert!(world.revision() > before);
+            seen.push(days);
+        }
+        assert_eq!(seen, [Some(1), Some(28), Some(56), None, Some(1)]);
+        assert_eq!(
+            crate::control::keys::step_storm(&mut world, true).unwrap(),
+            None
+        );
+        assert_eq!(world.map().days_since_storm(), None);
+        ask(&mut context, Tool::Storm, json!({"days": 40}));
+        let cleared = ask(&mut context, Tool::Storm, json!({"clear": true}));
+        assert_eq!(
+            (
+                cleared["days_since_storm"].clone(),
+                cleared["changed"].clone()
+            ),
+            (json!(null), json!(true))
+        );
+        for wrong in [
+            json!({"days": 2, "clear": true}),
+            json!({"days": -2}),
+            json!({"weeks": 2}),
+        ] {
+            assert!(matches!(
+                context.call(Tool::Storm, wrong),
+                Err(commands::ToolError::InvalidParams(_))
+            ));
+        }
     }
 
     #[test]

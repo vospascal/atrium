@@ -287,6 +287,17 @@ impl Session {
         self.replaced_by_hand(self.map.without_generated_path())
     }
 
+    /// Says it is `days` since a storm (`None`: says nothing, the beach as the generator makes it): one step
+    /// of the history. The bar and the muis of a sandy beach follow it. The map as it was, and a note saying
+    /// so, when it says that already.
+    pub fn set_days_since_storm(&mut self, days: Option<u32>) -> Result<(), String> {
+        if self.map.days_since_storm() == days {
+            self.note = Some("the map says so already".into());
+            return Ok(());
+        }
+        self.replaced_by_hand(self.map.with_days_since_storm(days))
+    }
+
     /// `map` in place of the map by an edit that changes no tile: one step of the history.
     fn replaced_by_hand(&mut self, map: TileMap) -> Result<(), String> {
         if self.is_gesturing() {
@@ -779,6 +790,38 @@ mod tests {
             TileMap::parse(&session.map_text()).unwrap().ways(),
             session.map.ways()
         );
+    }
+
+    #[test]
+    fn the_days_since_a_storm_are_a_step_of_the_history_that_changes_no_tile_and_the_text_keeps_them(
+    ) {
+        let mut session = session("pa pa");
+        let first = session.revision();
+        session.set_days_since_storm(Some(4)).unwrap();
+        assert!(session.revision() > first);
+        assert_eq!(session.map.days_since_storm(), Some(4));
+        assert!(session.flat_hexes().is_empty());
+        assert!(session.map_text().contains("storm 4"));
+        assert_eq!(
+            TileMap::parse(&session.map_text())
+                .unwrap()
+                .days_since_storm(),
+            Some(4)
+        );
+        // said again it is no step, and a note says so
+        let said = session.revision();
+        session.set_days_since_storm(Some(4)).unwrap();
+        assert_eq!(session.revision(), said);
+        assert!(session
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains("already")));
+        session.set_days_since_storm(None).unwrap();
+        assert_eq!(session.map, TileMap::parse("pa pa").unwrap());
+        session.undo();
+        assert_eq!(session.map.days_since_storm(), Some(4));
+        session.undo();
+        assert_eq!(session.map.days_since_storm(), None);
     }
 
     #[test]
