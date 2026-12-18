@@ -79,13 +79,35 @@ pub struct Growth {
 /// 40 to 60 cm in the field for the usual cut and bedding kinds, each a stem with its broad leaves low
 /// down and one flower (`Form::Tulip`).
 pub fn growth(kind: TileKind) -> Option<Growth> {
-    let row = ROWS.iter().position(|(grows, ..)| *grows == kind)?;
+    let row = ROWS
+        .iter()
+        .position(|(grows, .., form)| *grows == kind && *form != Form::SaltMeadow)?;
     let (_, height, flowers, _) = ROWS[row];
     Some(Growth {
         row,
         height,
         flowers,
     })
+}
+
+/// What grows on a slufter's salt meadow (`atrium_tiles::SlufterFloor`), `sea_lavender` far in a drift of sea
+/// lavender, from 0 to 1. Its ground is a marsh's, but no reed grows there: grazed salt grass, sea plantain and
+/// glasswort, a hand high, with sea lavender (*Limonium vulgare*) flowering over them, 20 to 40 cm, July to
+/// August (texel.net; drawn in flower by choice, as the heather is). In a whole drift this share of the tufts
+/// is one in flower: by eye, from Pascal's photograph of De Slufter, where a drift is purple with the green
+/// through.
+pub fn salt_meadow(sea_lavender: f64) -> Growth {
+    const SEA_LAVENDER_FLOWERS: f64 = 0.35;
+    let row = ROWS
+        .iter()
+        .position(|(.., form)| *form == Form::SaltMeadow)
+        .expect("a row of salt meadow");
+    let (_, height, ..) = ROWS[row];
+    Growth {
+        row,
+        height,
+        flowers: SEA_LAVENDER_FLOWERS * sea_lavender.clamp(0.0, 1.0),
+    }
 }
 
 /// How tall the grey dune's grass stands behind the foredune, in metres: buntgras and sand sedge, 10 to 30 cm
@@ -99,7 +121,7 @@ pub const STUBBLE_HEIGHT: f64 = 0.15;
 
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64, Form); 12] = [
+const ROWS: [(TileKind, f64, f64, Form); 13] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Grass),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
@@ -114,6 +136,8 @@ const ROWS: [(TileKind, f64, f64, Form); 12] = [
     // a pasture's
     (TileKind::Orchard, 0.10, 0.01, Form::Grass),
     (TileKind::Bulbs, 0.54, 0.0, Form::Tulip),
+    // a slufter's salt meadow (`salt_meadow`), which `growth` does not give for a marsh
+    (TileKind::Marsh, 0.10, 0.0, Form::SaltMeadow),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -155,6 +179,10 @@ pub enum Form {
     /// flower is the colour of the drawing's stripe under it, deepened, so a field's stripes from near are the
     /// drawing's from afar, whatever stripes the generator draws.
     Tulip = 7,
+    /// A slufter's salt meadow (`salt_meadow`; Pascal 2026-12-18, with a photograph of De Slufter in flower):
+    /// short grey-green salt grass, and the tufts that are flowers sea lavender, standing taller with a spray of
+    /// lilac at the top.
+    SaltMeadow = 8,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
@@ -890,6 +918,12 @@ mod tests {
         let tulips = growth(TileKind::Bulbs).unwrap();
         assert!((0.4..=0.6).contains(&tulips.height));
         assert_eq!(forms().nth(tulips.row), Some(Form::Tulip));
+        // a slufter's salt meadow is a hand high, and is no marsh's reed
+        let salt_meadow = salt_meadow(1.0);
+        assert!((0.05..=0.15).contains(&salt_meadow.height));
+        assert!((0.2..=0.5).contains(&salt_meadow.flowers));
+        assert_eq!(super::salt_meadow(0.0).flowers, 0.0);
+        assert_eq!(forms().nth(salt_meadow.row), Some(Form::SaltMeadow));
         // a pasture is grazed short and a hay field stands tall
         assert!(growth(TileKind::Pasture).unwrap().height < growth(TileKind::Hay).unwrap().height);
         // a row's colour is its kind's in the drawing

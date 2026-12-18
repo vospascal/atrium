@@ -157,6 +157,13 @@ const BOG_GROUP: f32 = 7.0;
 const BOG_GROUP_FROM: f32 = 0.5;
 const BOG_WIDEST: f32 = 1.1;
 const MOOR_GREEN: vec3<f32> = vec3<f32>(0.6, 0.68, 0.32);
+// A slufter's salt meadow (`SALT_MEADOW`, `plants::salt_meadow`): the grey green of salt grass and sea plantain, and
+// sea lavender's flowers over it, a pale to a deeper lilac, 20 to 40 cm high (Heukels' Flora; colours by eye from
+// Pascal's photograph of De Slufter in flower).
+const SALT_GREEN: vec3<f32> = vec3<f32>(0.52, 0.62, 0.36);
+const SEA_LAVENDER_PALE: vec3<f32> = vec3<f32>(0.70, 0.60, 0.82);
+const SEA_LAVENDER_DEEP: vec3<f32> = vec3<f32>(0.52, 0.40, 0.68);
+const SEA_LAVENDER_HEIGHT: f32 = 0.3;
 const MOOR_DRY: vec3<f32> = vec3<f32>(0.78, 0.66, 0.42);
 const COTTON_TUSSOCKS: f32 = 0.2;
 const COTTON_STEMS: f32 = 0.1;
@@ -529,6 +536,7 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     let wheat = form == WHEAT;
     let bog = form == BOG;
     let tulip = form == TULIP;
+    let salt_meadow = form == SALT_MEADOW;
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
@@ -661,6 +669,10 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     }
     if (reed && flower) {
         height = height * OLD_REED_TALLER;
+    }
+    if (salt_meadow && flower) {
+        // sea lavender stands over the salt grass
+        height = SEA_LAVENDER_HEIGHT * (0.75 + 0.5 * unit(second));
     }
     if (cotton) {
         height = COTTON_HEIGHT * (0.8 + 0.4 * unit(second));
@@ -918,6 +930,11 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     if (cotton) {
         fragment.own = MOOR_GREEN * (1.0 + shade);
         fragment.head = vec4<f32>(COTTON_WHITE, 1.0);
+    }
+    if (salt_meadow) {
+        fragment.own = SALT_GREEN * (1.0 + shade);
+        let lilac = mix(SEA_LAVENDER_PALE, SEA_LAVENDER_DEEP, unit(plant_hash(fourth + 5u)));
+        fragment.head = vec4<f32>(lilac, select(0.0, 1.0, flower));
     }
     if (marram && bog) {
         // a tussock keeps last year's straw, some more than others

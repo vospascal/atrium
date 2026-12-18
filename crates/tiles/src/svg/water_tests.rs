@@ -432,6 +432,13 @@ fn every_kind_of_water_is_where_the_layout_says_it_is_and_has_a_depth_exactly_wh
         match kind {
             WaterKind::Sea | WaterKind::Lake => assert_eq!(open, Some(kind), "{point:?}"),
             WaterKind::Pond => assert!(in_pond && open.is_none(), "{point:?}"),
+            // the sea over a slufter's floor, a marsh's
+            WaterKind::Slufter => {
+                assert!(
+                    open.is_none() && layout.surface.in_a_slufter(point),
+                    "{point:?}"
+                );
+            }
             WaterKind::Stream | WaterKind::Ditch | WaterKind::Canal | WaterKind::Creek => {
                 assert!(open.is_none() && !in_pond, "{point:?}");
                 let wanted = match kind {
@@ -490,7 +497,7 @@ fn a_stream_that_runs_into_a_lake_is_the_lake_where_it_runs_under_it() {
 }
 
 #[test]
-fn the_water_does_not_flow_in_a_pond_flows_in_the_sea_only_by_a_beach_and_along_a_line_and_in_a_lake_as_the_flow_does(
+fn the_water_does_not_flow_in_a_pond_or_a_slufter_flows_in_the_sea_only_by_a_beach_and_along_a_line_and_in_a_lake_as_the_flow_does(
 ) {
     let mut sea_runs = 0;
     for layout in [laid_out(MAP, 3), start()] {
@@ -500,7 +507,8 @@ fn the_water_does_not_flow_in_a_pond_flows_in_the_sea_only_by_a_beach_and_along_
             let (_, flow, kind) = held(water, column, row);
             let point = point_of(piece, column, row);
             match kind {
-                None | Some(WaterKind::Pond) => {
+                // a slufter's water lies still too: it comes in and goes out with the tide
+                None | Some(WaterKind::Pond | WaterKind::Slufter) => {
                     assert_eq!(flow, (0.0, 0.0), "{kind:?} at {point:?}");
                 }
                 Some(WaterKind::Sea) => {

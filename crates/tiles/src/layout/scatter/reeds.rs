@@ -107,9 +107,11 @@ pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Point> {
             bridges.near(*point, FROM_BRIDGE, |_, distance, _| {
                 clear_of_bridges &= distance >= FROM_BRIDGE;
             });
+            // nor on a slufter's floor, the sea's salt sand (`height/slufter.rs`)
             clear_of_bridges
                 && nearby.path_clear_by(*point, FROM_PATH)
                 && !in_open_water(*point, nearby)
+                && !world.surface.in_a_slufter(*point)
         })
         .collect()
 }

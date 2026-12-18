@@ -20,7 +20,7 @@ use crate::kinds::{rules, Land, Role, TileKind};
 use crate::point::{smoothstep, Point};
 use crate::random::value_noise;
 
-use super::{foredune, hills, swales, Surface};
+use super::{foredune, hills, slufter, swales, Surface};
 
 /// The farthest a border pulls the height, in metres.
 const LONGEST_REACH: f64 = 14.0;
@@ -40,6 +40,9 @@ pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: La
         None
     };
     let level = dune.map_or(land.level, |dune| dune.level);
+    // a marsh a zwin drains is a slufter, its floor the sea's sand about high water
+    let slufter = slufter::draining(surface, point, ground);
+    let level = slufter.map_or(level, |zwin| slufter::level(point, zwin));
     // The distance to each chain of this ground that is within reach.
     let mut near: Vec<(usize, f64)> = Vec::new();
     surface.chains.index.near(point, LONGEST_REACH, |segment| {
@@ -81,14 +84,18 @@ pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: La
     } else {
         0.0
     };
-    let wander = land.roughness
-        * value_noise(
-            surface.seed,
-            point.x / land.wavelength,
-            point.y / land.wavelength,
-            SALT_RELIEF,
-        )
-        * dune.map_or(1.0, |dune| dune.calm);
+    let wander = if slufter.is_some() {
+        slufter::wander(surface, point)
+    } else {
+        land.roughness
+            * value_noise(
+                surface.seed,
+                point.x / land.wavelength,
+                point.y / land.wavelength,
+                SALT_RELIEF,
+            )
+            * dune.map_or(1.0, |dune| dune.calm)
+    };
     let swale = land
         .swales
         .map_or(0.0, |swales| swales::relief(surface, point, swales));
@@ -98,12 +105,61 @@ pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: La
     let over = dune.map_or(0.0, |dune| {
         (dune.level - land.level).max(0.0) * (1.0 - strongest)
     });
-    hills::shape(
+    let height = hills::shape(
         surface,
         point,
         level + (wander + swale) * calm + blend,
         over,
-    )
+    );
+    rounded_off(surface, point, ground, land, height)
+}
+
+/// How far from where a zwin comes out the dunes are rounded off into its gap, in metres, fading out over
+/// the last quarter: the gap is cut through a row of dunes some hexes deep, and the dunes facing the marsh
+/// behind it fall to it too. By eye.
+pub(super) const ZWIN_DUNES: f64 = 200.0;
+
+/// How steeply the ground rises from the edge of a zwin's marsh, metres up for each metre across: 1 in 4, a
+/// dune's slope grown over, by eye. Its contours curve round the gap's corners, so the dunes end round.
+pub(super) const ZWIN_DUNE_SLOPE: f64 = 0.25;
+
+/// `height`, the height of `ground` at `point`, no higher near a zwin than `ZWIN_DUNE_SLOPE` up from the edge
+/// of its marsh (Pascal, 2026-12-18: the dunes round off into the gap; painted, they stood up from it in
+/// faces of 1 in 2 along the hexes' edges).
+fn rounded_off(surface: &Surface, point: Point, ground: TileKind, land: Land, height: f64) -> f64 {
+    let Some(beach) = surface.beach.as_ref() else {
+        return height;
+    };
+    beach
+        .zwins
+        .iter()
+        .filter(|zwin| zwin.marsh != ground)
+        .fold(height, |height, zwin| {
+            let near = 1.0 - smoothstep(0.75 * ZWIN_DUNES, ZWIN_DUNES, point.distance(zwin.at));
+            if near == 0.0 {
+                return height;
+            }
+            let reach = (height / ZWIN_DUNE_SLOPE).max(1.0);
+            let mut edge: Option<(f64, f64)> = None;
+            surface.chains.index.near(point, reach, |segment| {
+                let chain = segment.owner;
+                if !surface.chains.separates(chain, ground)
+                    || surface.chains.other(chain, ground) != zwin.marsh
+                {
+                    return;
+                }
+                let distance = segment.distance(point);
+                if edge.is_none_or(|(nearest, _)| distance < nearest) {
+                    let other = rules(zwin.marsh).role;
+                    edge = Some((distance, edge_height(land, other)));
+                }
+            });
+            let Some((distance, level)) = edge else {
+                return height;
+            };
+            let most = level + distance * ZWIN_DUNE_SLOPE;
+            height - near * (height - most).max(0.0)
+        })
 }
 
 /// The height on a chain between `land` and what is on its other side.

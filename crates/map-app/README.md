@@ -2823,7 +2823,11 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
 - A sandy beach has its bar, trough and muis (tiles README, "A sandy beach has a bar, a trough and muis"), the trough
   and the muis keep their water at low tide, and the current the waves drive is solved for one sea and one tide: it
   does not follow the wind or the tide. The carried foam's lace has hard edges. A wave's phase does not shorten on a
-  current (only its height grows). No inlets (zwin).
+  current (only its height grows). A zwin's channel across the beach (tiles README, "A zwin and its slufter") is
+  one width and straight-sided. A slufter's water (`WaterKind::Slufter`) is drawn as a small water, not blended
+  with the sea and with none of its swell, as the waves break at its mouth; its dry floor is bare sand by the
+  mouth (`SLUFTER_SAND_FROM`) and salt meadow beyond (`plants::salt_meadow`, `Form::SaltMeadow`): grey-green
+  grass a hand high, and in the drifts sea lavender standing 30 cm with a lilac head.
 - The drawing's shoreline stroke still lies at the high-water line across the uncovered bed.
 - The bench's live reload does not rebuild the ground pipeline, so a ripple change needs a restart.
 - The generator's beach is 1:10 over 12 m above high water and was not widened.

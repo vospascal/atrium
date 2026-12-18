@@ -68,6 +68,7 @@ fn class_of(kind: WaterKind) -> u8 {
         WaterKind::Ditch => 5,
         WaterKind::Canal => 6,
         WaterKind::Creek => 7,
+        WaterKind::Slufter => 8,
     }
 }
 
@@ -79,7 +80,8 @@ fn kind_of(class: u8) -> WaterKind {
         4 => WaterKind::Stream,
         5 => WaterKind::Ditch,
         6 => WaterKind::Canal,
-        _ => WaterKind::Creek,
+        7 => WaterKind::Creek,
+        _ => WaterKind::Slufter,
     }
 }
 

@@ -12,11 +12,16 @@
 //! average; another Dutch study 131 m). Where on the beach the bar lies, how wide a mui is and how
 //! high its sill stands are by eye, from the photograph.
 
+use std::sync::Arc;
+
 use crate::kinds::{rules, Role, TileKind, TIDE_RANGE_METRES};
 use crate::landmark::GROYNE_SECTION_METRES;
 use crate::layout::index::{Segment, SegmentIndex};
 use crate::point::{smoothstep, Point};
 use crate::random::Random;
+
+use super::drainage::{STEEPEST_SIDE, WIDE_FOR_DEEP};
+use super::scour::{SCOURING_SPEED, TIDE_PERIOD_SECONDS};
 
 /// How much higher the bar's crest stands than the bottom of its trough, in metres: the upper end of
 /// the slip-face bars' 0.5 to 0.75 m (Masselink, Kroon and Davidson-Arnott 2006).
@@ -180,9 +185,11 @@ pub(super) struct Groyne {
 }
 
 impl Groyne {
-    /// The box its stones reach over, west and south then east and north.
+    /// The box it shapes the bed over, west and south then east and north: its stones, and the sand it holds
+    /// in the trough beside it.
     pub(super) fn bounds(&self) -> (Point, Point) {
-        let reach = Point::new(GROYNE_REACH, GROYNE_REACH);
+        let reach = GROYNE_REACH.max(GROYNE_HOLDS.1);
+        let reach = Point::new(reach, reach);
         (
             Point::new(self.root.x.min(self.head.x), self.root.y.min(self.head.y)) - reach,
             Point::new(self.root.x.max(self.head.x), self.root.y.max(self.head.y)) + reach,
@@ -208,10 +215,76 @@ pub(super) struct Mui {
     pub(super) open: f64,
 }
 
+/// Where a marsh's creek comes out in the sea, as the creeks are laid (`layout::creeks`): the point
+/// past the door it ends at, the point before it, the marsh's kind, which region it is (its place in the
+/// regions) and the box round it, and the tide's prism of the marsh it drains, in cubic metres.
+#[derive(Debug)]
+pub(super) struct Outlet {
+    pub(super) marsh: TileKind,
+    pub(super) region: usize,
+    pub(super) basin: (Point, Point),
+    pub(super) at: Point,
+    pub(super) before: Point,
+    pub(super) prism: f64,
+    /// The creeks of its marsh near where it comes out (`slufter::channels`).
+    pub(super) channels: Arc<SegmentIndex>,
+}
+
+/// A zwin: a marsh's creek out through a gap in a sandy coast (De Slufter on Texel), and its channel on over
+/// the sand to past the low-water line, the way the water runs.
+#[derive(Debug)]
+pub(super) struct Zwin {
+    /// The kind of the marsh it drains, which the gap through the dunes is painted with.
+    pub(super) marsh: TileKind,
+    /// Which region the marsh is, its place in the regions: the slufter behind the gap (`slufter.rs`).
+    pub(super) region: usize,
+    /// The lowest and the highest corner of the box round that marsh.
+    pub(super) basin: (Point, Point),
+    /// Where the creek comes out, on the high-water line.
+    pub(super) at: Point,
+    /// Its channel's line, from over the creek's end out: each step up the distance from the shore, which on
+    /// a straight beach is square to it and in an inlet down its middle and out through its mouth.
+    pub(super) course: Vec<Point>,
+    /// The creeks of its marsh near where it comes out, along which the sea's sand is washed in
+    /// (`slufter::sand`).
+    pub(super) channels: Arc<SegmentIndex>,
+    /// Half the width of its channel's floor, in metres.
+    half: f64,
+    /// How deep its water runs on its floor at the ebb's strongest, in metres: how deep its floor lies below
+    /// the beach.
+    deep: f64,
+}
+
+/// How long a marsh's shore on open water is at most for its creek to come out through a gap, a zwin, in
+/// metres: five hexes, by eye. A marsh with a longer shore on the sea or a river's mouth lies open to it, a
+/// salt marsh on the coast (kwelder), not a basin behind the dunes.
+pub(super) const ZWIN_MOUTH: f64 = 150.0;
+
+/// How far from a creek's outlet a shore of sand is at most for it to be a zwin, in metres: three hexes. A
+/// creek out of a marsh that has no sandy coast near it (a kwelder on a sea of mud) runs out on its own bed.
+const ZWIN_SAND: f64 = 90.0;
+
+/// How deep the tide floods a salt marsh, on average over its area, in metres: the prism the zwin carries out
+/// each tide is the marsh's area times this. A salt marsh lies about at mean high water and the spring tides
+/// cover it by a few decimetres; by eye.
+pub(super) const ZWIN_FLOODED: f64 = 0.3;
+
 /// How far from the border of a river's mouth the bar has faded in, in metres, and no mui is nearer:
 /// the mouth has its own flats and channels (`scour.rs`, `drainage.rs`). By eye; at 200 m the start
 /// map's beach, 550 m between the map's edge and the mouth, kept one mui of three.
 const MOUTH_CLEAR: (f64, f64) = (40.0, 100.0);
+
+/// What the heights' prints read a beach from (`Beach::parts`): its shores, its mouths, its zwins, muis, plain
+/// stretches and groynes, and how far from a mui its channel reaches.
+pub(super) type Parts<'a> = (
+    &'a SegmentIndex,
+    &'a SegmentIndex,
+    &'a [Zwin],
+    &'a [Mui],
+    &'a [Plain],
+    &'a [Groyne],
+    f64,
+);
 
 /// A beach's bar and muis along the sea's shores of sand.
 #[derive(Debug)]
@@ -220,8 +293,10 @@ pub(super) struct Beach {
     shores: SegmentIndex,
     /// For each chain, whether it is a shore of sand with a bar: a beach, not a small island's.
     sandy: Vec<bool>,
-    /// The borders between the sea and a lake: a river's mouth.
+    /// The borders between the sea and a lake, a river's mouth, and where each zwin comes out.
     mouths: SegmentIndex,
+    /// The zwins, each with its channel over the beach.
+    pub(super) zwins: Vec<Zwin>,
     /// The muis through the bar.
     pub(super) muis: Vec<Mui>,
     /// The stretches of plain beach, with no bar.
@@ -243,6 +318,8 @@ impl Beach {
     pub(super) fn new(
         bounds: (Point, Point),
         chains: &[(&[Point], bool, (TileKind, TileKind))],
+        outlets: &[Outlet],
+        in_the_sea: &dyn Fn(Point) -> bool,
         seed: u64,
     ) -> Option<Beach> {
         let is_sea =
@@ -297,8 +374,21 @@ impl Beach {
         if shores.is_empty() {
             return None;
         }
-        let mouths = SegmentIndex::new(bounds, mouths);
         let shores = SegmentIndex::new(bounds, shores);
+        let low_water_out = TIDE_RANGE_METRES / sea.slope;
+        let zwins: Vec<Zwin> = outlets
+            .iter()
+            .filter_map(|outlet| zwin(outlet, &shores, &sandy, low_water_out, in_the_sea))
+            .collect();
+        // a zwin is a mouth to the bar, the groynes, the muis and the posts: they keep clear of it
+        mouths.extend(zwins.iter().enumerate().flat_map(|(owner, zwin)| {
+            zwin.course.windows(2).map(move |pair| Segment {
+                start: pair[0],
+                end: pair[1],
+                owner,
+            })
+        }));
+        let mouths = SegmentIndex::new(bounds, mouths);
         // a groyne out into open sea, clear of a mouth
         groynes.retain(|(groyne, _): &(Groyne, Point)| {
             let clear =
@@ -338,12 +428,13 @@ impl Beach {
             shores,
             sandy,
             mouths,
+            zwins,
             muis,
             plains,
             posts,
             groynes,
             groyne_lines,
-            low_water_out: TIDE_RANGE_METRES / sea.slope,
+            low_water_out,
             sandy_box,
         })
     }
@@ -435,7 +526,37 @@ impl Beach {
     /// far the bed is from a shore of any open water, no farther than from the sea's own: a point
     /// outside the band the bar lies in is answered without a search.
     pub(super) fn depth(&self, point: Point, base: f64, from_shore: f64) -> f64 {
-        self.over_the_groynes(point, self.barred(point, base, from_shore))
+        let depth = self.over_the_groynes(point, self.barred(point, base, from_shore));
+        self.through_the_zwins(point, base, depth)
+    }
+
+    /// How deep the bed is at `point` where it is `depth` deep without the zwins and `base` deep with nothing of
+    /// the beach's: a zwin's channel is a groove its water's depth into the beach's own bed, with its sides at
+    /// `STEEPEST_SIDE`, out to the low-water line and shoaling into the bed past it.
+    fn through_the_zwins(&self, point: Point, base: f64, depth: f64) -> f64 {
+        self.zwins
+            .iter()
+            .filter_map(|zwin| self.groove(zwin, point))
+            .fold(depth, |depth, groove| depth.max(base + groove))
+    }
+
+    /// How deep a zwin's groove is into the beach's bed at `point`, or `None` where it is not.
+    fn groove(&self, zwin: &Zwin, point: Point) -> Option<f64> {
+        let reach = zwin.half + zwin.deep / STEEPEST_SIDE;
+        let across = zwin
+            .course
+            .windows(2)
+            .map(|pair| point.distance_to_segment(pair[0], pair[1]))
+            .fold(f64::INFINITY, f64::min);
+        if across >= reach {
+            return None;
+        }
+        // shoaling into the sea's bed past the low-water line
+        let end = self.low_water_out * 1.2;
+        let from_land = self.shores.nearest(point, end, |_| true);
+        let deep = zwin.deep * (1.0 - smoothstep(self.low_water_out, end, from_land));
+        let groove = deep - (across - zwin.half).max(0.0) * STEEPEST_SIDE;
+        (groove > 0.0).then_some(groove)
     }
 
     /// How deep the bed is at `point` where it is `depth` deep without the groynes: a groyne's crest stands
@@ -598,6 +719,7 @@ impl Beach {
             &self.shores,
             sandy,
             &self.mouths,
+            &self.zwins,
             &self.muis,
             &self.plains,
             &self.groynes,
@@ -609,6 +731,17 @@ impl Beach {
     /// beach keeps it: in the trough up to the mui's sill, and in a mui as its water runs out. `None`
     /// where it falls with the tide.
     pub(super) fn stand_at(&self, point: Point) -> Option<f64> {
+        // in a zwin's groove its water runs at the beach's own level, which reaches low water at the
+        // low-water line
+        if self
+            .zwins
+            .iter()
+            .any(|zwin| self.groove(zwin, point).is_some())
+        {
+            let from_land = self.shores.nearest(point, self.low_water_out, |_| true);
+            let level = TIDE_RANGE_METRES * (from_land / self.low_water_out).min(1.0);
+            return (level < TIDE_RANGE_METRES).then_some(level);
+        }
         let (from_land, bar) = self.place(point);
         if bar == 0.0 {
             return None;
@@ -642,19 +775,11 @@ impl Beach {
 
     /// What it is read from, for the heights' prints: the sea's shores, the mouths, the muis, and
     /// how far from a mui its channel reaches, in metres.
-    pub(super) fn parts(
-        &self,
-    ) -> (
-        &SegmentIndex,
-        &SegmentIndex,
-        &[Mui],
-        &[Plain],
-        &[Groyne],
-        f64,
-    ) {
+    pub(super) fn parts(&self) -> Parts<'_> {
         (
             &self.shores,
             &self.mouths,
+            &self.zwins,
             &self.muis,
             &self.plains,
             &self.groynes,
@@ -905,6 +1030,76 @@ fn placed(segments: &[Segment], seed: u64) -> (Vec<Mui>, Vec<Plain>) {
     (muis, plains)
 }
 
+/// How long a step of a zwin's course is, in metres, and how many it takes at most.
+const ZWIN_STEP: f64 = 4.0;
+const ZWIN_STEPS: usize = 200;
+
+/// How many metres nearer the shore a step of a zwin's course is let end for each twelfth of a half turn it
+/// turns less: enough that it goes on straight where the shore is as far either way, by eye.
+const ZWIN_TURNING: f64 = 0.1;
+
+/// How far behind the high-water line a zwin's groove begins, in metres, so it reaches over the end of its
+/// creek, which ends at the door it leaves its marsh by.
+const ZWIN_BACK: f64 = 6.0;
+
+/// The zwin of a creek's `outlet`: where it comes out on the sea's `shores` near one of sand, its channel
+/// sized to carry the ebb's peak at `SCOURING_SPEED` (the speed a tidal inlet keeps itself at), `WIDE_FOR_DEEP`
+/// times as wide as deep. `None` where it does not come out in the sea or no sand is near.
+fn zwin(
+    outlet: &Outlet,
+    shores: &SegmentIndex,
+    sandy: &[bool],
+    low_water_out: f64,
+    in_the_sea: &dyn Fn(Point) -> bool,
+) -> Option<Zwin> {
+    if shores.nearest(outlet.at, ZWIN_SAND, |owner| sandy[owner]) >= ZWIN_SAND {
+        return None;
+    }
+    let heading = outlet.at - outlet.before;
+    if heading.length() == 0.0 {
+        return None;
+    }
+    let heading = heading * (1.0 / heading.length());
+    // up the distance from the shore, a step at a time and in the sea, until past the low-water line: the
+    // way the water drains when the tide is out. Each step takes, of the ways within a quarter turn of the
+    // one before, the one that ends farthest from the shore, a little less for each turn it makes
+    let end = 1.2 * low_water_out;
+    let from_land = |point: Point| shores.nearest(point, 1.5 * end, |_| true);
+    let mut course = vec![outlet.at - heading * ZWIN_BACK, outlet.at];
+    let (mut at, mut way) = (outlet.at, heading);
+    for _ in 0..ZWIN_STEPS {
+        if from_land(at) >= end {
+            break;
+        }
+        let best = (-6..=6)
+            .filter_map(|turns: i32| {
+                let angle = f64::from(turns) * std::f64::consts::PI / 12.0;
+                let (sin, cos) = angle.sin_cos();
+                let next = Point::new(way.x * cos - way.y * sin, way.x * sin + way.y * cos);
+                let to = at + next * ZWIN_STEP;
+                in_the_sea(to)
+                    .then(|| (from_land(to) - ZWIN_TURNING * f64::from(turns.abs()), next))
+            })
+            .max_by(|one, other| one.0.total_cmp(&other.0));
+        let Some((_, next)) = best else { break };
+        way = next;
+        at = at + way * ZWIN_STEP;
+        course.push(at);
+    }
+    let peak = std::f64::consts::PI * outlet.prism / TIDE_PERIOD_SECONDS;
+    let deep = (peak / SCOURING_SPEED / WIDE_FOR_DEEP).sqrt();
+    Some(Zwin {
+        marsh: outlet.marsh,
+        region: outlet.region,
+        basin: outlet.basin,
+        at: outlet.at,
+        course,
+        channels: Arc::clone(&outlet.channels),
+        half: WIDE_FOR_DEEP * deep / 2.0,
+        deep,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -927,6 +1122,8 @@ mod tests {
         let mut beach = Beach::new(
             bounds,
             &[(&line[..], false, (TileKind::Sand, TileKind::Sea))],
+            &[],
+            &|_| true,
             1,
         )
         .expect("a sea");
@@ -937,6 +1134,7 @@ mod tests {
         beach.plains = Vec::new();
         beach.posts = Vec::new();
         beach.groynes = Vec::new();
+        beach.zwins = Vec::new();
         beach.groyne_lines = SegmentIndex::new(bounds, Vec::new());
         beach
     }
@@ -1110,6 +1308,8 @@ mod tests {
         Beach::new(
             bounds,
             &[(&line[..], false, (TileKind::Sand, TileKind::Sea))],
+            &[],
+            &|_| true,
             seed,
         )
         .expect("a beach of sand")
@@ -1176,7 +1376,7 @@ mod tests {
                 (&south[..], false, (TileKind::Sea, TileKind::Sand)),
                 (&north[..], false, (TileKind::Sea, TileKind::Sand)),
             ];
-            let beach = Beach::new(bounds, &shores, 1).expect("a beach of sand");
+            let beach = Beach::new(bounds, &shores, &[], &|_| true, 1).expect("a beach of sand");
             // and each groyne's mui with it
             let beside = beach
                 .muis
@@ -1304,6 +1504,8 @@ mod tests {
         let beach = Beach::new(
             bounds,
             &[(&islet[..], true, (TileKind::Sand, TileKind::Sea))],
+            &[],
+            &|_| true,
             1,
         )
         .expect("a sea");

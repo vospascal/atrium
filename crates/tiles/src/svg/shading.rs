@@ -39,7 +39,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::hex::Hex;
-use crate::kinds::{rules, Role};
+use crate::kinds::{rules, Role, TileKind};
 use crate::layout::{Layout, PoolIndex, Samples};
 use crate::parallel::{in_parallel, runs};
 use crate::point::Point;
@@ -60,6 +60,14 @@ const ROWS_PER_JOB: usize = 8;
 /// and still is, a lake being a smooth bed that shows no squares.
 const LAND_STEPS: u8 = 12;
 const WATER_STEPS: u8 = 5;
+/// How many steps a slufter's sand and its sea lavender have from the salt meadow to all sand or a whole drift:
+/// as many as the land's shading, as with five the steps showed as rings round the mouth.
+const SAND_STEPS: u8 = 12;
+/// Sea lavender's flowers, a lilac, and how much of the meadow's green they cover in a whole drift: by eye from
+/// Pascal's photograph of De Slufter in flower, where the drifts are purple with the green through (a paler
+/// lilac over the green came out grey-brown).
+const SEA_LAVENDER: &str = "#8f62c4";
+const MAX_LAVENDER_OPACITY: f64 = 0.55;
 /// The most opaque an overlay of land is, and of water.
 const MAX_LAND_OPACITY: f64 = 0.30;
 const MAX_WATER_OPACITY: f64 = 0.25;
@@ -85,6 +93,16 @@ pub(super) const SOFTEN_ID: &str = "soften";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Tone {
+    /// The sea's own fill, whole, over a slufter's floor where it lies under high water (`slufter.rs`): the
+    /// sea comes in over it, though its ground is a marsh's. First, so the tints go over it.
+    Sea,
+    /// The sea's sand over a slufter's floor where it is dry, as much of it as is sand (`slufter.rs`): its
+    /// plain by the mouth, over the marsh's fill. Before the shading of the land, which it takes the place of
+    /// in its cells: the floor is all but flat.
+    Sand,
+    /// Sea lavender in flower over a slufter's salt meadow where it is dry, as far as it is in a drift
+    /// (`slufter.rs`): purple over the green, as Pascal's photograph of De Slufter has it.
+    Lavender,
     Light,
     Dark,
     Deep,
@@ -100,6 +118,9 @@ struct Overlay {
 impl Overlay {
     fn fill(self) -> &'static str {
         match self.tone {
+            Tone::Sea => rules(TileKind::Sea).fill,
+            Tone::Sand => rules(TileKind::Sand).fill,
+            Tone::Lavender => SEA_LAVENDER,
             Tone::Light => SHADE_LIGHT,
             Tone::Dark => SHADE_DARK,
             Tone::Deep => WATER_TINT,
@@ -108,6 +129,9 @@ impl Overlay {
 
     fn opacity(self) -> f64 {
         let (most, steps) = match self.tone {
+            Tone::Sea => return 1.0,
+            Tone::Sand => (1.0, SAND_STEPS),
+            Tone::Lavender => (MAX_LAVENDER_OPACITY, SAND_STEPS),
             Tone::Light | Tone::Dark => (MAX_LAND_OPACITY, LAND_STEPS),
             Tone::Deep => (MAX_WATER_OPACITY, WATER_STEPS),
         };
@@ -429,6 +453,7 @@ impl Shading {
             }) => match overlay.tone {
                 Tone::Light => i32::from(overlay.step),
                 Tone::Dark | Tone::Deep => -i32::from(overlay.step),
+                Tone::Sea | Tone::Sand | Tone::Lavender => 0,
             },
             _ => 0,
         }
@@ -687,6 +712,33 @@ fn shade_cell(
             Role::Ground(_) => {
                 if wet.pools.holding(&layout.pools, anchor).is_some() {
                     return None;
+                }
+                if let Some((sand, sea_lavender)) = layout.surface.slufter_floor(anchor) {
+                    let whole = inside.iter().all(|inside| *inside);
+                    if depth_of(&heights) > 0.0 {
+                        return Some(Shaded {
+                            domain: Domain::OpenWater,
+                            overlay: Overlay {
+                                tone: Tone::Sea,
+                                step: 1,
+                            },
+                            whole,
+                        });
+                    }
+                    // the sand plain by the mouth, and the drifts of sea lavender on the meadow beyond it
+                    let (tone, share) = if sand > 0.0 {
+                        (Tone::Sand, sand)
+                    } else {
+                        (Tone::Lavender, sea_lavender)
+                    };
+                    let step = (share * f64::from(SAND_STEPS)).round() as u8;
+                    if step > 0 {
+                        return Some(Shaded {
+                            domain: Domain::Land,
+                            overlay: Overlay { tone, step },
+                            whole,
+                        });
+                    }
                 }
                 (
                     Domain::Land,
@@ -1157,7 +1209,9 @@ mod tests {
                         dark += 1;
                         wrong += usize::from(on_the_left);
                     }
-                    Tone::Deep => unreachable!("the land has no water tint"),
+                    Tone::Deep | Tone::Sea | Tone::Sand | Tone::Lavender => {
+                        unreachable!("the land has no water tint, and a hill no slufter")
+                    }
                 }
             }
             assert!(light > 10 && dark > 10, "seed {seed}: {light} {dark}");

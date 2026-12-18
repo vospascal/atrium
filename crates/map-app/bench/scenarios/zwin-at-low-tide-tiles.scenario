@@ -1,0 +1,25 @@
+shows:  A zwin and its slufter at low tide on real tiles, from the sea's side: a marsh behind a row of dunes, the gap through them painted as sea and then marsh, so the dunes curve round into a funnel of beach; the marsh behind is a slufter, a plain of the sea's bare sand by the mouth and green salt meadow beyond with purple drifts of sea lavender, its creeks winding over it; the creeks gather to one that runs out through the gap and on over the beach in a channel that keeps its water down to the sea past the low-water line, the bar cleared round it, and the dunes falling to the slufter no steeper than 1 in 4
+scene:  tiles
+seed:   1
+map:
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se se se ma ma ma ma ma ma ma ma ma pa pa
+  se se se se se ma ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+camera: view=125,-195,150 tilt=58 turn=80
+wind:   4,225
+hour:   14
+tide:   6.2
+times:  0

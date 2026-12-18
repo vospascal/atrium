@@ -31,6 +31,8 @@ struct Edge {
     low: Point,
     high: Point,
     ground: TileKind,
+    /// Which region's ring it is of, its place in the regions.
+    region: u32,
     /// Whether the ring runs from its low end to its high end: the region is to the west of it.
     north: bool,
 }
@@ -76,7 +78,7 @@ impl Locator {
             held: Vec::new(),
             starts: Vec::new(),
         };
-        for region in regions {
+        for (number, region) in regions.iter().enumerate() {
             for ring in &region.rings {
                 for (index, from) in ring.iter().enumerate() {
                     let to = ring[(index + 1) % ring.len()];
@@ -89,6 +91,7 @@ impl Locator {
                         low,
                         high,
                         ground: region.ground,
+                        region: number as u32,
                         north,
                     });
                 }
@@ -152,6 +155,17 @@ impl Locator {
 
     /// The ground `point` is on, or `None` outside the map.
     pub(super) fn ground(&self, point: Point) -> Option<TileKind> {
+        self.edge_of(point).map(|edge| edge.ground)
+    }
+
+    /// Which region `point` is in, its place in the regions, or `None` outside the map.
+    pub(super) fn region(&self, point: Point) -> Option<usize> {
+        self.edge_of(point).map(|edge| edge.region as usize)
+    }
+
+    /// The edge of the ring round the region `point` is in that a ray east from it crosses first, or
+    /// `None` outside the map.
+    fn edge_of(&self, point: Point) -> Option<&Edge> {
         let row = ((point.y - self.bottom) / ROW).floor();
         if row < 0.0 || row as usize >= self.rows {
             return None;
@@ -194,7 +208,7 @@ impl Locator {
             }
             cell += 1 + skipped;
         }
-        nearest.and_then(|(_, north, number)| north.then(|| self.edges[number as usize].ground))
+        nearest.and_then(|(_, north, number)| north.then(|| &self.edges[number as usize]))
     }
 }
 

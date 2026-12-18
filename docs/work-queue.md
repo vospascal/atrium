@@ -356,10 +356,12 @@ Next, his asks, in this order unless he says otherwise:
    zwin (Pascal); the zwin below meant an inlet through the dunes. Since 2026-12-18 every shore of sand has
    groynes about every 250 m, of stone or of wooden poles by the shore, each holding the sand that fills the
    trough beside it, with an open mui just past that sand (tiles
-   README, "Groynes, of stone or of poles"; map-app README, "The groynes"). Still to do: the current with the wind
-   and the tide, how many muis are open after calm or storm, and a zwin, placed by hand (Pascal 2026-12-18: he
-   draws the gap, a creek from the sea inland; the generator cuts the dunes, carves the channel and makes salt
-   meadow with creeks behind it, as De Slufter on Texel).
+   README, "Groynes, of stone or of poles"; map-app README, "The groynes"). Since then a zwin: a gap of marsh painted through the
+   dunes to the sea drains through a channel over the beach to past low water, the dunes rounded into the gap,
+   and the marsh behind it is a slufter the tide comes in over and leaves: a sand plain by the mouth, salt
+   meadow with drifts of sea lavender beyond (tiles README, "A zwin and its slufter"; scenarios
+   `zwin-at-low-tide-tiles`, `slufter-at-high-tide-tiles`; awaiting Pascal's look). Still to do: the current
+   with the wind and the tide, and how many muis are open after calm or storm.
    Pascal 2026-12-14: the beach posts stand: one every 250 m, all as the main post (hoofdstrandpaal), drawn from a
    light copy of `docs/sketches/strandpaal.glb` made in Blender (`scripts/optimize-model.py`, 460 KB from 14 MB;
    map-app README, "Landmarks"). The Eierland lighthouse stands too (committed 2026-12-15), on the highest dune behind

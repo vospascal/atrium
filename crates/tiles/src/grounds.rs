@@ -41,6 +41,8 @@ pub struct Grounds {
     pooled: Vec<bool>,
     /// How much of each sample is a groyne's stones, in 255ths; empty for a piece no groyne reaches.
     stones: Vec<u8>,
+    /// What each sample of a slufter's floor is, `None` off one; empty for a piece with no marsh a zwin drains.
+    slufter: Vec<Option<SlufterFloor>>,
 }
 
 /// The step a sample's distance to a tramline is held in, in metres: from `-TRAMLINE_TOLD` to `TRAMLINE_TOLD`
@@ -49,6 +51,26 @@ const TRAMLINE_STEP: f64 = 2.0 * Grounds::TRAMLINE_TOLD / 250.0;
 /// What a sample in no planted field of bulbs holds, and what is added to a direction where a bed is planted.
 const NO_BULB_FIELD: u16 = u16::MAX;
 const PLANTED: u16 = 0x4000;
+
+/// What a sample of a slufter's floor is (`Grounds::slufter`): the sea's bare sand by its mouth, salt meadow
+/// beyond, with drifts of sea lavender in flower.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SlufterFloor {
+    sand: u8,
+    sea_lavender: u8,
+}
+
+impl SlufterFloor {
+    /// How much of it is the sea's bare sand, from 0 to 1: all by its mouth, none on the salt meadow.
+    pub fn sand(self) -> f32 {
+        f32::from(self.sand) / 255.0
+    }
+
+    /// How far it is in a drift of sea lavender, from 0 to 1, where it is salt meadow.
+    pub fn sea_lavender(self) -> f32 {
+        f32::from(self.sea_lavender) / 255.0
+    }
+}
 
 /// What a sample of a planted field of bulbs is (`Grounds::beds`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +143,27 @@ impl Grounds {
         self.stones
             .get(row * Grounds::ACROSS + column)
             .map_or(0.0, |share| f32::from(*share) / 255.0)
+    }
+
+    /// Whether the sample `column` from the west side and `row` from the north side is on the floor of a slufter:
+    /// a marsh that drains to the sea through a gap in the dunes (a zwin), whose floor is the sea's sand and lies
+    /// about high water, the sea coming in over the lowest of it (Pascal 2026-12-18: "Slufter does fill with sea
+    /// water also it's mostly sand", of De Slufter on Texel). Its ground is the marsh's (`Grounds::at`); where it
+    /// is dry, it is sand all the same.
+    pub fn in_a_slufter(&self, column: usize, row: usize) -> bool {
+        self.slufter(column, row).is_some()
+    }
+
+    /// What the sample `column` from the west side and `row` from the north side is on a slufter's floor, or
+    /// `None` off one (`in_a_slufter`).
+    pub fn slufter(&self, column: usize, row: usize) -> Option<SlufterFloor> {
+        if column >= Grounds::ACROSS || row >= Grounds::ACROSS {
+            return None;
+        }
+        self.slufter
+            .get(row * Grounds::ACROSS + column)
+            .copied()
+            .flatten()
     }
 
     /// Whether the sample `column` from the west side and `row` from the north side is in a pool of a bog or of
@@ -319,6 +362,30 @@ impl Grounds {
         } else {
             Vec::new()
         };
+        let slufter = if layout.surface.slufters_reach(
+            Point::new(east, north - side),
+            Point::new(east + side, north),
+        ) {
+            (0..Grounds::ACROSS * Grounds::ACROSS)
+                .map(|sample| {
+                    let (column, row) = (sample % Grounds::ACROSS, sample / Grounds::ACROSS);
+                    let point = Point::new(
+                        east + column as f64 * Heights::STEP,
+                        north - row as f64 * Heights::STEP,
+                    );
+                    let share = |share: f64| (share * 255.0).round() as u8;
+                    layout
+                        .surface
+                        .slufter_floor(point)
+                        .map(|(sand, sea_lavender)| SlufterFloor {
+                            sand: share(sand),
+                            sea_lavender: share(sea_lavender),
+                        })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         Grounds {
             kinds,
             tramlines,
@@ -327,6 +394,7 @@ impl Grounds {
             diked,
             pooled,
             stones,
+            slufter,
         }
     }
 
@@ -339,6 +407,7 @@ impl Grounds {
             + self.diked.len()
             + self.pooled.len()
             + self.stones.len()
+            + std::mem::size_of_val(self.slufter.as_slice())
     }
 
     /// `hash` with these grounds mixed in, for a piece's fingerprint.
@@ -362,8 +431,14 @@ impl Grounds {
         let hash = self.pooled.iter().fold(hash, |hash, pooled| {
             (hash ^ u64::from(*pooled)).wrapping_mul(0x0000_0100_0000_01b3)
         });
-        self.stones.iter().fold(hash, |hash, stones| {
+        let hash = self.stones.iter().fold(hash, |hash, stones| {
             (hash ^ u64::from(*stones)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        self.slufter.iter().fold(hash, |hash, slufter| {
+            let number = slufter.map_or(0, |floor| {
+                1 + (u64::from(floor.sand) << 8) + (u64::from(floor.sea_lavender) << 16)
+            });
+            (hash ^ number).wrapping_mul(0x0000_0100_0000_01b3)
         })
     }
 }

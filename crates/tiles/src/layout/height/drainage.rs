@@ -49,7 +49,7 @@ const SHOALING: f64 = 1.0 / 40.0;
 
 /// How many times as wide as it is deep a channel is, across its floor. Tidal creeks are 5 to 10;
 /// by eye.
-const WIDE_FOR_DEEP: f64 = 8.0;
+pub(super) const WIDE_FOR_DEEP: f64 = 8.0;
 
 /// The least flow that carves a channel, in m3/s: less soaks into the sand. By eye.
 const LEAST_FLOW: f64 = 0.2;

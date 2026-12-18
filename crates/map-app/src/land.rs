@@ -27,6 +27,10 @@ pub struct Land {
 /// eye, about where the drift's tussocks stand close.
 const MARRAM_HOLDS: f32 = 0.5;
 
+/// How much of a slufter's floor must be sand for it to be bare (`atrium_tiles::SlufterFloor::sand`): half, where
+/// the drawing's sand plain is as much sand as meadow.
+const SLUFTER_SAND_FROM: f32 = 0.5;
+
 impl Land {
     /// The land of a piece, or `None` if the pieces say nothing of its ground.
     pub fn of(pieces: &Pieces, piece: Piece) -> Option<Land> {
@@ -192,7 +196,12 @@ impl Land {
             // a bulb field, where it is not water or a path
             .with_bulbs(bulbs)
             .with_bare_sand(|column, row| {
-                grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sand)
+                // a slufter's sand plain by its mouth, where the tide has left it
+                let slufter_sand = grounds
+                    .and_then(|grounds| grounds.slufter(column, row))
+                    .is_some_and(|floor| floor.sand() >= SLUFTER_SAND_FROM);
+                (slufter_sand
+                    || grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sand))
                     && water.is_none_or(|water| water.kind(column, row).is_none())
                     && !path[row * PlantField::ACROSS + column]
                     && !reed[row * PlantField::ACROSS + column]
@@ -211,6 +220,11 @@ impl Land {
             // a path is trodden bare: its earth shows, as the drawing draws it
             if path[row * PlantField::ACROSS + column] {
                 return None;
+            }
+            // a slufter's floor is bare sand by its mouth, and salt meadow beyond
+            if let Some(floor) = grounds.and_then(|grounds| grounds.slufter(column, row)) {
+                return (floor.sand() < SLUFTER_SAND_FROM)
+                    .then(|| plants::salt_meadow(f64::from(floor.sea_lavender())));
             }
             if reed[row * PlantField::ACROSS + column] {
                 return plants::growth(TileKind::Marsh);

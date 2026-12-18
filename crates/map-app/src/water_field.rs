@@ -93,7 +93,8 @@ enum Body {
     Sea,
     /// A lake, which is a river where it flows: the water the sea runs into.
     Lake,
-    /// Anything else with water: a pond, a canal, a ditch, a stream. They are not blended.
+    /// Anything else with water: a pond, a canal, a ditch, a stream, a creek, and the still water over a
+    /// slufter's floor, which is the sea's but has none of its waves. They are not blended.
     Small,
 }
 

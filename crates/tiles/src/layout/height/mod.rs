@@ -49,6 +49,7 @@ mod relief;
 mod scour;
 mod sections;
 mod shore;
+mod slufter;
 mod swales;
 mod water;
 
@@ -59,7 +60,7 @@ use crate::landmark::{Bed, Landmark, LandmarkKind, GROYNE_SECTION_METRES};
 use crate::layout::bars::Bar;
 use crate::layout::chains::Chain;
 use crate::layout::index::{segments_of, Segment, SegmentIndex};
-use crate::layout::lines::Line;
+use crate::layout::lines::{Flow, Line, Origin};
 use crate::layout::ponds::Pool;
 use crate::layout::regions::Region;
 use crate::meet::Embankment;
@@ -357,6 +358,21 @@ impl Surface {
             }
         }
 
+        let outlets = outlets(regions, lines, &|point| locator.ground(point));
+        let beach = beach::Beach::new(
+            bounds,
+            &chains
+                .iter()
+                .map(|chain| (chain.line.as_slice(), chain.closed, chain.grounds))
+                .collect::<Vec<_>>(),
+            &outlets,
+            &|point| {
+                locator
+                    .ground(point)
+                    .is_some_and(|kind| matches!(rules(kind).role, Role::OpenWater(bed) if bed.sea))
+            },
+            seed,
+        );
         let mut surface = Surface {
             locator,
             chains: chain_field,
@@ -369,14 +385,7 @@ impl Surface {
             arrivals,
             hills,
             bars,
-            beach: beach::Beach::new(
-                bounds,
-                &chains
-                    .iter()
-                    .map(|chain| (chain.line.as_slice(), chain.closed, chain.grounds))
-                    .collect::<Vec<_>>(),
-                seed,
-            ),
+            beach,
             in_the_water: Vec::new(),
             seed,
             prints: Prints::none(),
@@ -475,6 +484,55 @@ impl Surface {
         self.locator.ground(point)
     }
 
+    /// Whether the box from `low` to `high` reaches into the box round a slufter (`in_a_slufter`).
+    pub(crate) fn slufters_reach(&self, low: Point, high: Point) -> bool {
+        self.beach.as_ref().is_some_and(|beach| {
+            beach.zwins.iter().any(|zwin| {
+                zwin.basin.0.x <= high.x
+                    && low.x <= zwin.basin.1.x
+                    && zwin.basin.0.y <= high.y
+                    && low.y <= zwin.basin.1.y
+            })
+        })
+    }
+
+    /// Whether `point` is on the floor of a slufter, the marsh behind a zwin (`slufter.rs`): where it lies
+    /// under high water, the water there is the sea's.
+    /// Whether the region `region` (its place in the regions) is a slufter's: a marsh a zwin drains.
+    pub(crate) fn is_a_slufter(&self, region: usize) -> bool {
+        self.beach
+            .as_ref()
+            .is_some_and(|beach| beach.zwins.iter().any(|zwin| zwin.region == region))
+    }
+
+    pub(crate) fn in_a_slufter(&self, point: Point) -> bool {
+        self.slufter_at(point).is_some()
+    }
+
+    /// What a slufter's floor is at `point` (`slufter.rs`), or `None` where there is no slufter: how much of
+    /// it is the sea's bare sand, and how far it is in a drift of sea lavender, each from 0 to 1.
+    pub(crate) fn slufter_floor(&self, point: Point) -> Option<(f64, f64)> {
+        let zwin = self.slufter_at(point)?;
+        Some((
+            slufter::sand(point, zwin),
+            slufter::sea_lavender(self, point),
+        ))
+    }
+
+    /// The zwin that drains the slufter `point` is on, if it is on one.
+    fn slufter_at(&self, point: Point) -> Option<&beach::Zwin> {
+        let in_a_basin = self.beach.as_ref().is_some_and(|beach| {
+            beach.zwins.iter().any(|zwin| {
+                (zwin.basin.0.x..=zwin.basin.1.x).contains(&point.x)
+                    && (zwin.basin.0.y..=zwin.basin.1.y).contains(&point.y)
+            })
+        });
+        if !in_a_basin {
+            return None;
+        }
+        slufter::draining(self, point, self.ground(point)?)
+    }
+
     /// How much of the tide's fall reaches `point`, from 0 to 1, in open water of the sea's bed (`sea`)
     /// or a lake's: all of it in the sea, and in a lake only up a river from a mouth (`bed.rs`).
     pub(crate) fn tide_share(&self, point: Point, sea: bool) -> f64 {
@@ -489,6 +547,10 @@ impl Surface {
     /// bed is `depth` deep: the tide's range, or less in a channel carved over the sea's sand that keeps
     /// the water running down it (`drainage.rs`), where the channel is the bed.
     pub(crate) fn fall_at_most(&self, point: Point, depth: f64) -> f64 {
+        // a slufter's floor is left dry
+        if self.in_a_slufter(point) {
+            return TIDE_RANGE_METRES;
+        }
         let carved = self
             .chains
             .mouth
@@ -765,6 +827,134 @@ impl Surface {
     }
 }
 
+/// Where each marsh's creeks come out in the sea through a gap no wider than `ZWIN_MOUTH`, with the tide's
+/// prism of the marsh each drains: the marsh's area flooded `ZWIN_FLOODED` deep, shared by the creeks it has
+/// out to the sea. `ground` says what ground a point is on.
+fn outlets(
+    regions: &[Region],
+    lines: &[Line],
+    ground: &dyn Fn(Point) -> Option<TileKind>,
+) -> Vec<beach::Outlet> {
+    let is_sea = |point: Point| {
+        ground(point)
+            .is_some_and(|kind| matches!(rules(kind).role, Role::OpenWater(bed) if bed.sea))
+    };
+    // each creek's end where it comes out in the sea, and the point before it
+    let ends: Vec<(TileKind, Point, Point)> = lines
+        .iter()
+        .filter(|line| line.origin == Origin::Creek && !line.closed)
+        .filter_map(|line| {
+            let points = &line.points;
+            let (at, before) = match line.flow? {
+                Flow::Forward => (*points.last()?, points[points.len().checked_sub(2)?]),
+                Flow::Backward => (*points.first()?, *points.get(1)?),
+            };
+            // it ends at the door it leaves its marsh by, so the sea is a few metres on
+            let heading = at - before;
+            let ahead = at + heading * (8.0 / heading.length().max(1e-9));
+            is_sea(ahead).then_some((line.kind, at, before))
+        })
+        .collect();
+    // the marsh each comes out of: the region of its kind whose rim it ends nearest, and how many of them
+    // come out of each
+    let rim_distance = |region: &Region, point: Point| {
+        region
+            .rings
+            .iter()
+            .flat_map(|ring| {
+                ring.iter()
+                    .zip(ring.iter().cycle().skip(1))
+                    .map(move |(start, end)| point.distance_to_segment(*start, *end))
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let drained: Vec<Option<usize>> = ends
+        .iter()
+        .map(|(kind, at, _)| {
+            regions
+                .iter()
+                .enumerate()
+                .filter(|(_, region)| region.ground == *kind)
+                .map(|(index, region)| (rim_distance(region, *at), index))
+                .filter(|(distance, _)| *distance < 10.0)
+                .min_by(|one, other| one.0.total_cmp(&other.0))
+                .map(|(_, index)| index)
+        })
+        .collect();
+    let is_open_water = |point: Point| {
+        ground(point).is_some_and(|kind| matches!(rules(kind).role, Role::OpenWater(_)))
+    };
+    // how long each marsh's shore on open water is, the sea's or a river's: its rings' stretches that have it
+    // on their outer side, the right of a ring that runs counter-clockwise round its region
+    let on_open_water = |region: &Region| -> f64 {
+        region
+            .rings
+            .iter()
+            .flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)))
+            .filter(|(start, end)| {
+                let (start, end) = (**start, **end);
+                let length = start.distance(end);
+                length > 0.0 && {
+                    let outward = Point::new(end.y - start.y, start.x - end.x) * (1.0 / length);
+                    is_open_water((start + end) * 0.5 + outward)
+                }
+            })
+            .map(|(start, end)| start.distance(*end))
+            .sum()
+    };
+    ends.iter()
+        .zip(&drained)
+        .filter_map(|((marsh, at, before), region)| {
+            let region = (*region)?;
+            // a zwin comes out through a gap: a marsh open to the sea or a river's mouth along a long shore is a
+            // salt marsh its creeks run out of over its own flats
+            if on_open_water(&regions[region]) > beach::ZWIN_MOUTH {
+                return None;
+            }
+            let sharing = drained
+                .iter()
+                .filter(|other| **other == Some(region))
+                .count();
+            let area: f64 = regions[region]
+                .rings
+                .iter()
+                .map(|ring| signed_area(ring))
+                .sum();
+            let corners = regions[region].rings.iter().flatten();
+            let basin = corners.fold(
+                (
+                    Point::new(f64::INFINITY, f64::INFINITY),
+                    Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+                ),
+                |(low, high), corner| {
+                    (
+                        Point::new(low.x.min(corner.x), low.y.min(corner.y)),
+                        Point::new(high.x.max(corner.x), high.y.max(corner.y)),
+                    )
+                },
+            );
+            Some(beach::Outlet {
+                marsh: *marsh,
+                region,
+                basin,
+                at: *at,
+                before: *before,
+                prism: area.abs() * beach::ZWIN_FLOODED / sharing as f64,
+                channels: Arc::new(slufter::channels(lines, *marsh, *at, basin)),
+            })
+        })
+        .collect()
+}
+
+/// The area a ring encloses, by the shoelace formula: positive counter-clockwise, negative clockwise.
+fn signed_area(ring: &[Point]) -> f64 {
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
+        .map(|(one, next)| one.x * next.y - next.x * one.y)
+        .sum::<f64>()
+        / 2.0
+}
+
 /// The largest half width of `sections`, 0 for none.
 fn widest_half<Section>(sections: &[(f64, Section)]) -> f64 {
     sections.iter().map(|(half, _)| *half).fold(0.0, f64::max)
@@ -882,6 +1072,7 @@ impl Surface {
 
 #[cfg(test)]
 mod tests {
+    use super::land::ZWIN_DUNE_SLOPE;
     use super::*;
 
     /// A straight beach facing west with a wide sea, and the landmarks that stand in its water.
@@ -892,6 +1083,199 @@ mod tests {
         let map =
             crate::TileMap::parse(&vec![row.join(" "); 30].join("\n")).expect("a map that reads");
         crate::layout::Layout::new(&map, 1)
+    }
+
+    /// What is painted in a gap through the dunes of `coast`.
+    #[derive(Clone, Copy, Debug)]
+    enum Gap {
+        /// None: the dunes are closed.
+        Closed,
+        /// The marsh, from behind them to the sea.
+        Marsh,
+        /// The sea in its seaward half and the marsh in the rest.
+        SeaThenMarsh,
+    }
+
+    /// A coast of sea, dunes four hexes deep and a marsh behind them, with a gap through the dunes two rows
+    /// wide painted as `gap` says.
+    fn coast(gap: Gap) -> crate::TileMap {
+        let rows: Vec<String> = (0..24)
+            .map(|row| {
+                let cells: Vec<&str> = (0..20)
+                    .map(|column| match column {
+                        0..4 => "se",
+                        4..8 if (11..=12).contains(&row) => match gap {
+                            Gap::Closed => "sa",
+                            Gap::SeaThenMarsh if column < 6 => "se",
+                            Gap::Marsh | Gap::SeaThenMarsh => "ma",
+                        },
+                        4..8 => "sa",
+                        8..17 => "ma",
+                        _ => "pa",
+                    })
+                    .collect();
+                format!("{}{}", if row % 2 == 1 { " " } else { "" }, cells.join(" "))
+            })
+            .collect();
+        crate::TileMap::parse(&rows.join("\n")).expect("a map that reads")
+    }
+
+    #[test]
+    fn a_marsh_painted_through_the_dunes_to_the_sea_drains_through_a_zwin_that_keeps_water_at_low_tide_out_past_low_water(
+    ) {
+        for gap in [Gap::Marsh, Gap::SeaThenMarsh] {
+            let layout = crate::layout::Layout::new(&coast(gap), 1);
+            let surface = &layout.surface;
+            let samples = &layout.relief().samples;
+            let beach = surface.beach.as_ref().expect("a beach");
+            assert_eq!(beach.zwins.len(), 1, "{gap:?}");
+            let zwin = &beach.zwins[0];
+            // the gap is rows 11 and 12, so it comes out about 290 m south
+            assert!((-310.0..-270.0).contains(&zwin.at.y), "{:?}", zwin.at);
+            // from where it comes out, every step of its course is in the sea and keeps water when the tide
+            // is out: its bed lies deeper than the water there falls
+            for point in &zwin.course[2..] {
+                let depth = -samples.height_at(*point).expect("on the map");
+                let fall = surface.fall_at_most(*point, depth);
+                assert!(depth > fall + 0.05, "{gap:?} {point:?} {depth} {fall}");
+            }
+            // and it ends past the low-water line, where the sea keeps its water itself
+            let end = *zwin.course.last().expect("a course");
+            let depth = -samples.height_at(end).expect("on the map");
+            assert!(depth > TIDE_RANGE_METRES, "{depth}");
+        }
+    }
+
+    #[test]
+    fn the_marsh_behind_a_zwin_is_a_slufter_the_sea_comes_into_and_leaves_still_sand_by_its_mouth_and_salt_meadow_with_no_reed(
+    ) {
+        let layout = crate::layout::Layout::new(&coast(Gap::SeaThenMarsh), 1);
+        let pieces = layout.pieces();
+        let (mut flooded, mut dry, mut sand, mut sea_lavender) = (0, 0, 0, 0);
+        for (piece, _) in pieces.fingerprints() {
+            let (Some(water), Some(grounds)) = (pieces.water(piece), pieces.grounds(piece)) else {
+                continue;
+            };
+            for row in 0..crate::Heights::ACROSS {
+                for column in 0..crate::Heights::ACROSS {
+                    match water.kind(column, row) {
+                        // the sea's water over its floor: all of it goes with the tide, and it lies still
+                        Some(crate::WaterKind::Slufter) => {
+                            assert!(grounds.in_a_slufter(column, row));
+                            assert_eq!(water.tide(column, row), 1.0);
+                            assert_eq!(water.fall_at_most(column, row), TIDE_RANGE_METRES as f32);
+                            assert_eq!(water.flow(column, row), (0.0, 0.0));
+                            flooded += 1;
+                        }
+                        None if grounds.in_a_slufter(column, row) => {
+                            dry += 1;
+                            let floor = grounds.slufter(column, row).expect("a slufter's floor");
+                            sand += usize::from(floor.sand() > 0.99);
+                            sea_lavender +=
+                                usize::from(floor.sand() == 0.0 && floor.sea_lavender() > 0.99);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        // its floor lies about high water: the tide comes in over its lowest, by the mouth and in its hollows, and
+        // most of it stays dry
+        assert!(
+            flooded * 50 > dry && flooded < dry,
+            "{flooded} flooded, {dry} dry"
+        );
+        // by its mouth it is the sea's sand, and beyond it salt meadow with drifts of sea lavender
+        assert!(
+            sand > 1_000 && sea_lavender > 1_000,
+            "{sand} sand, {sea_lavender} in sea lavender"
+        );
+        // the sand is washed in along its main channel, past the plain round the mouth: a tongue of it
+        let zwin = &layout.surface.beach.as_ref().expect("a beach").zwins[0];
+        let (low, high) = zwin.basin;
+        let mut tongue = 0;
+        for x in (low.x as i64..high.x as i64).step_by(5) {
+            for y in (low.y as i64..high.y as i64).step_by(5) {
+                let point = Point::new(x as f64, y as f64);
+                let far = point.distance(zwin.at) > 200.0;
+                let sand = layout.surface.slufter_floor(point).map_or(0.0, |(sand, _)| sand);
+                tongue += usize::from(far && sand > 0.99);
+            }
+        }
+        assert!(tongue > 50, "{tongue}");
+        // reed does not grow on its salt sand: there is none, where the same marsh behind closed dunes has
+        // reed along its creeks
+        assert!(layout
+            .reeds
+            .iter()
+            .all(|reed| !layout.surface.in_a_slufter(*reed)));
+        assert!(layout.reeds.is_empty(), "{}", layout.reeds.len());
+        let closed = crate::layout::Layout::new(&coast(Gap::Closed), 1);
+        assert!(closed.reeds.len() > 100, "{}", closed.reeds.len());
+    }
+
+    #[test]
+    fn a_marsh_open_to_the_water_along_a_long_shore_is_no_slufter() {
+        // the start map's marsh lies along the river's mouth by the sea, and its creeks come out on it
+        let layout = &crate::fixtures::started_layouts()
+            .iter()
+            .find(|started| (started.columns, started.rows, started.seed) == (30, 26, 1))
+            .expect("the start map of 30 by 26 at seed 1")
+            .layout;
+        let marsh_by_the_sea = layout
+            .regions
+            .iter()
+            .any(|region| region.ground == TileKind::Marsh);
+        assert!(marsh_by_the_sea);
+        assert!(layout
+            .surface
+            .beach
+            .as_ref()
+            .expect("a beach")
+            .zwins
+            .is_empty());
+    }
+
+    #[test]
+    fn the_dunes_by_a_zwin_rise_from_its_marsh_no_steeper_than_a_dunes_grown_over_slope() {
+        let layout = crate::layout::Layout::new(&coast(Gap::Marsh), 1);
+        let surface = &layout.surface;
+        let samples = &layout.relief().samples;
+        let zwin = &surface.beach.as_ref().expect("a beach").zwins[0];
+        let level = |kind: TileKind| match rules(kind).role {
+            Role::Ground(land) => land.level,
+            _ => unreachable!("a land"),
+        };
+        let edge = (level(TileKind::Sand) + level(TileKind::Marsh)) / 2.0;
+        let grid = |step: f64, reach: f64| {
+            let count = (2.0 * reach / step) as i32;
+            (0..=count).flat_map(move |east| {
+                (0..=count).map(move |north| {
+                    zwin.at
+                        + Point::new(
+                            f64::from(east) * step - reach,
+                            f64::from(north) * step - reach,
+                        )
+                })
+            })
+        };
+        let marsh: Vec<Point> = grid(2.0, 160.0)
+            .filter(|point| surface.ground(*point) == Some(TileKind::Marsh))
+            .collect();
+        let mut steepest: f64 = 0.0;
+        for point in grid(5.0, 100.0)
+            .filter(|point| point.distance(zwin.at) < 100.0)
+            .filter(|point| surface.ground(*point) == Some(TileKind::Sand))
+        {
+            let from_marsh = marsh
+                .iter()
+                .map(|other| other.distance(point))
+                .fold(f64::INFINITY, f64::min);
+            let height = samples.height_at(point).expect("on the map");
+            // a sample of the marsh's border is up to 1.4 m off it, hence the allowance
+            steepest = steepest.max((height - edge) / (from_marsh + 1.5));
+        }
+        assert!(steepest <= ZWIN_DUNE_SLOPE + 0.02, "{steepest}");
     }
 
     #[test]

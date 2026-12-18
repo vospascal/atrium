@@ -186,9 +186,16 @@ impl Prints {
         // a beach's bar is read from the sea's shores and the mouths near it, and its muis are placed
         // along a whole shore, so each is noted over all it reaches
         if let Some(beach) = beach {
-            let (shores, mouths, muis, plains, groynes, reach) = beach.parts();
+            let (shores, mouths, zwins, muis, plains, groynes, reach) = beach.parts();
             noted.index(BEACH_SHORE, shores, &chain_makes);
             noted.index(BEACH_MOUTH, mouths, &chain_makes);
+            // a zwin's channel runs from where it comes out to past the low-water line, and the dunes
+            // are rounded off into its gap as far as `ZWIN_DUNES`
+            for zwin in zwins {
+                let reach = reach.max(super::land::ZWIN_DUNES);
+                let around = Point::new(reach, reach);
+                noted.note(zwin.at - around, zwin.at + around, MUI, text(zwin));
+            }
             for mui in muis {
                 let around = Point::new(reach, reach);
                 noted.note(mui.at - around, mui.at + around, MUI, text(mui));

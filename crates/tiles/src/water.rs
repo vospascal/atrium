@@ -41,6 +41,10 @@ pub enum WaterKind {
     Canal,
     /// A tidal creek that a marsh grows.
     Creek,
+    /// The sea's water over the floor of a slufter, the marsh behind a zwin, where it lies under high water: it
+    /// comes in at high tide and is gone at low tide, and lies still, as the waves break on the sand of the
+    /// slufter's mouth.
+    Slufter,
 }
 
 /// The water of a piece of ground: its drawing alone, and for each sample of the
@@ -247,8 +251,8 @@ impl Water {
         })
     }
 
-    /// How much of the tide's fall reaches a sample, from 0 to 1: all of it in the sea, in a river up
-    /// from its mouth less the farther up, to none 250 m up; none in any other water, on land and
+    /// How much of the tide's fall reaches a sample, from 0 to 1: all of it in the sea and over a slufter's
+    /// floor, in a river up from its mouth less the farther up, to none 250 m up; none in any other water, on land and
     /// beyond the last column or row. The water is drawn at high water: at low water the sea and the
     /// river's mouth stand the tide's range times this lower.
     pub fn tide(&self, column: usize, row: usize) -> f32 {
@@ -342,6 +346,7 @@ impl Water {
                 WaterKind::Sea | WaterKind::Lake => {
                     layout.surface.tide_share(point, kind == WaterKind::Sea) as f32
                 }
+                WaterKind::Slufter => 1.0,
                 _ => 0.0,
             };
             // a groove over the sea's sand keeps a stream's water (the river's lake has its own level)
@@ -491,7 +496,13 @@ impl<'a> Near<'a> {
         if self.ponds.iter().any(|pond| pond.contains(point)) {
             return Some((WaterKind::Pond, [0.0, 0.0]));
         }
-        let reach = flow::reaching(self.lines.iter().copied(), point)?;
+        let Some(reach) = flow::reaching(self.lines.iter().copied(), point) else {
+            // the floor of a slufter under high water is the sea's, still: it comes in over it at high tide
+            return layout
+                .surface
+                .in_a_slufter(point)
+                .then_some((WaterKind::Slufter, [0.0, 0.0]));
+        };
         let kind = match (reach.line.origin, reach.line.kind) {
             (Origin::Creek, _) => WaterKind::Creek,
             (Origin::Tiles, TileKind::Stream) => WaterKind::Stream,

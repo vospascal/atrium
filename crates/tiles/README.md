@@ -2052,6 +2052,68 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     along it from the relief at its two ends), since in the sea the map app's drawn ground is the high-water sheet,
     not where they stand. Heights and widths are by eye: no source for a crest's height was found. Known gap: a groyne on a stretch of plain beach has its mui, but a
     mui only cuts a bar, so there it is no channel.
+  - *A zwin and its slufter: a marsh painted through the dunes to the sea* (`beach.rs`, `Zwin`; `height/mod.rs`,
+    `outlets`; `land.rs`, `rounded_off`; `slufter.rs`; Pascal 2026-12-18: "Paint marsh", as De Slufter on Texel,
+    then "Slufter does fill with sea water also it's mostly sand", then photographs and a map of it: a sand
+    plain by the mouth, salt meadow purple with sea lavender beyond). There is no tool for it: a gap of marsh
+    tiles painted through the sand from the marsh behind to the sea is one, and the marsh's own creeks
+    (`layout/creeks`) already gather to one that comes out through it. A creek's end that has the sea 8 m ahead
+    of it, within 90 m of a sandy shore (`ZWIN_SAND`; a creek on a coast of mud runs out on its own bed), out of
+    a marsh whose shore on open water is no longer than 150 m (`ZWIN_MOUTH`, five hexes, by eye), is an outlet.
+    A marsh open to the sea or a river's mouth along a longer shore is a salt marsh on the coast (kwelder), not a
+    basin behind the dunes: the start map's marsh lies along its river's mouth, and without that rule it became a
+    slufter. Painting the gap's seaward half as sea gives the funnel of beach De Slufter has at its mouth.
+    - *Its channel runs on to past low water.* Its size is the creek's tidal prism, the marsh's area times
+      `ZWIN_FLOODED` (0.3 m, by eye: how deep the tide stands on the marsh on average) shared among the marsh's
+      outlets, through the rule the river's mouth has (`drainage.rs`): the peak ebb pi P / T scoured to
+      `SCOURING_SPEED`, its floor `WIDE_FOR_DEEP` times as wide as it is deep. The test map's marsh gives a
+      channel 0.66 m deep and 5.3 m across. Its course is walked from the creek's end in steps of 4 m
+      (`ZWIN_STEP`), each to the one of the ways within a quarter turn of the last that ends farthest from the
+      shore and still in the sea, less 0.1 m for every twelfth of a half turn (`ZWIN_TURNING`, by eye), until it
+      is past the low-water line: the way the water drains at low tide. Square to the shore it ran into an
+      inlet's side when the gap's seaward half was painted sea; following the slope of the distance alone turned
+      it back inland, where the distance rises too. Its floor shoals out past low water, its sides are the
+      steepest a channel has, and in it the water at low tide stands at the beach's level there, so it keeps
+      water down to the sea. Its course is a mouth to the bar, the groynes, the muis and the posts, which keep
+      clear of it as of a river's.
+    - *The dunes round off into the gap.* A gap cut through the foredune had walls of 1 in 2 (the border's 14 m
+      reach). Within 150 m of where a zwin comes out, fading out by 200 m (`ZWIN_DUNES`), land other than its
+      marsh rises from the marsh's edge no steeper than 1 in 4 (`ZWIN_DUNE_SLOPE`, a grown-over dune's slope; by
+      eye), so the dunes fall to the gap in a long round shoulder.
+    - *The marsh behind it is a slufter.* Its floor lies about high water, from 0.3 m under it where the zwin
+      comes out to 0.4 m over it 200 m in, with hollows and higher ground of 0.25 m either way at 30 m
+      (`slufter.rs`, by eye: De Slufter's meadow is 0.9 to 1.8 m over NAP on its map, about high water and up to
+      a metre over it, and it fills completely only in a north-westerly storm at a spring tide, texel.net; the
+      app has no spring tides, so its ordinary tide comes in over the lowest of it, about one sample in twenty).
+      Where it lies under high water its water is the sea's (`WaterKind::Slufter`): it comes in at high tide and
+      is gone at low tide (all the tide reaches it, and it falls to the bottom), and it lies still, as the waves
+      break on the sand of its mouth; as the sea's water it had the sea's swell, which came in through the gap
+      and broke on the flats. The drawing fills it with the sea's own colour cell by cell (`shading.rs`,
+      `Tone::Sea`), so a consumer that paints its water where the drawing has water paints it there. Within 90 m
+      of where the zwin comes out, fading to none by 150 m, it is the sea's bare sand (`SAND_ALL`, `SAND_NONE`:
+      De Slufter's sand plain is a fifth of its length, which on a map of hexes was a strip), and it is washed
+      in along the main channel as a tongue, 15 m either side of it and fading by 40 m, out to 250 m from the
+      mouth and none by 350 m (`BANK_*`, `REACH_*`, as on Pascal's map of De Slufter). The main channel is the
+      creek that comes out and, up from it at every join, the creek that drains the most, by the length of
+      creek above it (`slufter::channels`): the creeks' widths do not tell it, as all but the one that comes
+      out are as wide, and sand along every creek, some 40 m apart, covered the whole meadow. Beyond, salt
+      meadow, grazed and with no reed, and in drifts 45 m across over about a third of it sea lavender in flower
+      (`LAVENDER_*`; July and August, drawn in flower by choice, as the heather is). The region is drawn with a
+      pasture's fill and no marsh pattern, the sand plain over it in the sand's fill and the drifts in a lilac
+      at most 0.55 over the green (`Tone::Sand`, `Tone::Lavender`, in place of the land's shading in their
+      cells: the floor is all but flat), its shore on the sea as a beach's and not a marsh's mud, and no reed
+      grows on it (`scatter/reeds.rs`); `Grounds::slufter` tells the map app the floor's share of sand and of
+      sea lavender. A marsh that is a slufter is found by asking the region a point is in (`Locator::region`),
+      only within the box round a zwin's marsh.
+    - *Why the channel is carved here and not by the water.* The river's mouth gets its channels from the water's
+      rounds (`drainage.rs`, `scour.rs`), which run only on a map with a river's mouth. A zwin's channel is one line
+      whose size the prism gives, so it is laid analytically, as the muis are.
+    The start map has none, and its drawing is what it was. Finding zwins is part of the surface step (2.5 ms on
+    the start map); a slufter costs its pieces about 30 ms on the test map (153 ms for 36 pieces), the region of
+    every sample of its box asked again. Known gaps: the channel is straight-sided and of one width, does not
+    meander on the beach, and does not move with the storms; the slufter's water stands at high water's level
+    over the whole of it at once, and comes in only by the tide's level, not along its creeks first; the sand's edge
+    is a smooth fade, not the ragged banks of washed-in sand De Slufter's map has.
   - *The lighthouse* (`LandmarkKind::Lighthouse`; Pascal: "now do the eierland lighthouse", his model of it).
     One on a map at most, on the highest ground behind its sandy beaches: looked for square to the shore behind
     every beach post, from 40 to 500 m, every 5 m, if it is at least 4 m over high water (a dune, not the beach;

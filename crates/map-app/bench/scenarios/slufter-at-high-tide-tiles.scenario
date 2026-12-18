@@ -1,0 +1,25 @@
+shows:  A slufter at high tide on real tiles, from the sea's side: the tide has come in through a gap in the dunes over the slufter's sand plain and into its creeks and hollows, still water with no waves, as they break at its mouth, the higher sand and the salt meadow beyond with its drifts of sea lavender standing dry; the dunes curve round into the gap, its mouth a beach
+scene:  tiles
+seed:   1
+map:
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se se se ma ma ma ma ma ma ma ma ma pa pa
+  se se se se se ma ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+  se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+   se se se sa sa sa ma ma ma ma ma ma ma ma pa pa
+camera: view=125,-195,150 tilt=58 turn=80
+wind:   4,225
+hour:   14
+tide:   0
+times:  0

@@ -71,7 +71,7 @@ pub(super) fn defs(kinds: &[TileKind], view: View, others: &str) -> String {
 /// for `Seen::WaterOnly`). Land lies on the ground, open water at the water level.
 pub(super) fn regions(drawing: &Drawing, open_water: bool, seen: Seen) -> Option<Group> {
     let mut shapes = Vec::new();
-    for region in &drawing.layout.regions {
+    for (place, region) in drawing.layout.regions.iter().enumerate() {
         if matches!(rules(region.ground).role, Role::OpenWater(_)) != open_water {
             continue;
         }
@@ -88,11 +88,14 @@ pub(super) fn regions(drawing: &Drawing, open_water: bool, seen: Seen) -> Option
             })
             .collect();
         let region_rules = rules(region.ground);
-        let patterned = region_rules.pattern.is_some() && seen == Seen::Whole;
+        // a slufter is salt meadow, grazed grass and no reed, though its ground is a marsh's: a pasture's fill with
+        // no marsh pattern; its sand plain and its drifts of sea lavender are the shading's (`shading.rs`)
+        let slufter = drawing.layout.surface.is_a_slufter(place);
+        let patterned = region_rules.pattern.is_some() && seen == Seen::Whole && !slufter;
         let pattern_parts = if patterned { parts.clone() } else { Vec::new() };
         // a region of bulbs is grass where it is no planted field, on the bank of its ditches and the foot of its
         // dikes: a pasture's, as the map app grows it there; its fields are drawn over it (`bulb_fields`)
-        let fill = if region.ground == TileKind::Bulbs {
+        let fill = if region.ground == TileKind::Bulbs || slufter {
             rules(TileKind::Pasture).fill
         } else {
             region_rules.fill
@@ -360,7 +363,12 @@ pub(super) fn rim(drawing: &Drawing) -> Option<Group> {
 pub(super) fn borders(drawing: &Drawing) -> Option<Group> {
     let mut shapes = Vec::new();
     for chain in &drawing.layout.chains {
-        let Some(drawing_of) = chain.border.and_then(border_drawing) else {
+        // a slufter's mouth is the sea's sand, so where it meets the sea the shore is a beach's, not a marsh's mud
+        let border = match chain.border {
+            Some(Border::Mud) if borders_a_slufter(drawing, &chain.line) => Some(Border::Beach),
+            border => border,
+        };
+        let Some(drawing_of) = border.and_then(border_drawing) else {
             continue;
         };
         // Where a line of water runs into the water this chain is the shore of, there is no bank
@@ -377,8 +385,7 @@ pub(super) fn borders(drawing: &Drawing) -> Option<Group> {
         let BorderDrawing::Stroke(style) = drawing_of else {
             continue;
         };
-        let standing = chain
-            .border
+        let standing = border
             .and_then(Border::standing_height)
             .filter(|_| drawing.view.shows_height());
         let Some(height) = standing else {
@@ -411,6 +418,28 @@ pub(super) fn borders(drawing: &Drawing) -> Option<Group> {
         ));
     }
     Group::bare(shapes)
+}
+
+/// Whether the chain along `line` has a slufter's floor on one side (`Surface::in_a_slufter`), asked a metre
+/// to each side of the middle of its longest stretch.
+fn borders_a_slufter(drawing: &Drawing, line: &[Point]) -> bool {
+    let Some(longest) = line.windows(2).max_by(|one, other| {
+        one[0]
+            .distance(one[1])
+            .total_cmp(&other[0].distance(other[1]))
+    }) else {
+        return false;
+    };
+    let (from, to) = (longest[0], longest[1]);
+    let length = from.distance(to);
+    if length == 0.0 {
+        return false;
+    }
+    let middle = (from + to) * 0.5;
+    let side = Point::new(-(to.y - from.y) / length, (to.x - from.x) / length);
+    [middle + side, middle - side]
+        .into_iter()
+        .any(|point| drawing.layout.surface.in_a_slufter(point))
 }
 
 /// A line as it is drawn: whole, or in the pieces that are left when the water of the lines that

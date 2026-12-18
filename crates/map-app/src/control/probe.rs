@@ -17,6 +17,7 @@ pub fn water_kind_name(kind: WaterKind) -> &'static str {
         WaterKind::Ditch => "ditch",
         WaterKind::Canal => "canal",
         WaterKind::Creek => "creek",
+        WaterKind::Slufter => "slufter",
     }
 }
 
