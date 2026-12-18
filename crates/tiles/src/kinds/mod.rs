@@ -63,27 +63,16 @@ pub enum TileKind {
     Willows,
 }
 
-/// The beds of a field: straight strips side by side, the same over the whole map, so they run on from tile to
-/// tile. An edge between two beds lies wherever a point's metres east times `east` plus its metres north times
-/// `north` is a whole number of `across`, and the bed from none of them to one is the first of `colours`.
+/// The beds of a bulb field: straight strips side by side, each `across` wide and of one of `colours`, with bare
+/// soil round them. Which way they lie is each field's (`Grounds::beds`, `Grounds::bed_across`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Beds {
     /// How wide a bed is, in metres.
     pub across: f64,
-    /// The direction across the beds, of length 1: its part east and its part north.
-    pub east: f64,
-    pub north: f64,
-    /// The colour of each bed in the drawing, as red, green and blue, in the order they lie across the field,
-    /// again and again.
+    /// The colour of each bed, as red, green and blue, in the order they lie across the field, again and again.
     pub colours: Vec<[u8; 3]>,
-}
-
-impl Beds {
-    /// How far the point `east`, `north` (metres) is from the nearest edge between two beds, in metres.
-    pub fn from_an_edge(&self, east: f64, north: f64) -> f64 {
-        let beds = (east * self.east + north * self.north) / self.across;
-        (beds - beds.round()).abs() * self.across
-    }
+    /// The colour of the bare soil of a field's headland and of the paths between its beds.
+    pub soil: [u8; 3],
 }
 
 impl TileKind {
@@ -134,29 +123,13 @@ impl TileKind {
         [channel(1), channel(3), channel(5)]
     }
 
-    /// The beds a field of the kind lies in, if it lies in beds: a bulb field's, which are the stripes of its
-    /// pattern in the drawing, so a consumer can leave the paths between them free of flowers.
+    /// The beds a field of the kind lies in, if it lies in beds: a bulb field's, so a consumer can paint each its
+    /// colour and leave the paths between them free of flowers.
     pub fn beds(self) -> Option<Beds> {
-        let pattern = rules(self).pattern.filter(|_| self == TileKind::Bulbs)?;
-        let colours: Vec<[u8; 3]> = pattern
-            .content
-            .split("fill=\"#")
-            .skip(1)
-            .map(|fill| {
-                let channel = |at: usize| {
-                    u8::from_str_radix(&fill[at..at + 2], 16).expect("a fill is written #rrggbb")
-                };
-                [channel(0), channel(2), channel(4)]
-            })
-            .collect();
-        let turned = pattern.rotation.to_radians();
-        // the ground is drawn in metres east and north, in a group the page turns upside down (`scale(1,-1)`), and
-        // a pattern lies in the frame of what it fills: its own east is turned from east towards north
-        Some(Beds {
-            across: pattern.width / colours.len() as f64,
-            east: turned.cos(),
-            north: turned.sin(),
-            colours,
+        (self == TileKind::Bulbs).then(|| Beds {
+            across: bulbs::BED_WIDTH,
+            colours: bulbs::BED_COLOURS.to_vec(),
+            soil: bulbs::SOIL,
         })
     }
 
@@ -190,46 +163,15 @@ mod tests {
     }
 
     #[test]
-    fn a_bulb_field_lies_in_beds_as_wide_as_a_stripe_of_its_pattern_and_no_other_kind_does() {
+    fn a_bulb_field_lies_in_beds_and_no_other_kind_does() {
         for kind in TileKind::ALL {
             assert_eq!(kind.beds().is_some(), kind == TileKind::Bulbs, "{kind:?}");
         }
         let beds = TileKind::Bulbs.beds().unwrap();
-        let pattern = rules(TileKind::Bulbs).pattern.unwrap();
-        // the pattern's four stripes, each 4 m wide, turned 20 degrees
         assert_eq!(beds.across, 4.0);
-        assert_eq!(pattern.width, 16.0);
         assert_eq!(beds.colours.len(), 4);
-        for (stripe, [red, green, blue]) in beds.colours.iter().enumerate() {
-            let rect = format!(
-                "<rect x=\"{}\" y=\"0\" width=\"4\" height=\"16\" fill=\"#{red:02x}{green:02x}{blue:02x}\"/>",
-                4 * stripe
-            );
-            assert!(pattern.content.contains(&rect), "{rect}");
-        }
-        assert!((beds.east - 20f64.to_radians().cos()).abs() < 1e-12);
-        assert!((beds.north - 20f64.to_radians().sin()).abs() < 1e-12);
-        // along a stripe's edge, which runs along the pattern's own north, every point is on an edge, and two
-        // metres across from it is a bed's middle
-        let (sin, cos) = 20f64.to_radians().sin_cos();
-        for along in [-30.0, 0.0, 7.5, 100.0] {
-            for edge in [-8.0, 0.0, 4.0, 12.0] {
-                let in_the_field =
-                    |across: f64| (across * cos - along * sin, across * sin + along * cos);
-                let (east, north) = in_the_field(edge);
-                assert!(beds.from_an_edge(east, north) < 1e-9, "{along} {edge}");
-                let (east, north) = in_the_field(edge + 2.0);
-                assert!(
-                    (beds.from_an_edge(east, north) - 2.0).abs() < 1e-9,
-                    "{along} {edge}"
-                );
-                let (east, north) = in_the_field(edge + 3.5);
-                assert!(
-                    (beds.from_an_edge(east, north) - 0.5).abs() < 1e-9,
-                    "{along} {edge}"
-                );
-            }
-        }
+        // the drawing draws the beds, not a pattern over the region
+        assert!(rules(TileKind::Bulbs).pattern.is_none());
     }
 
     #[test]

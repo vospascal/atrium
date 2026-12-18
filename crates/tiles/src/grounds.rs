@@ -9,8 +9,9 @@
 //! (`layout/fields.rs`), so a consumer leaves the wheel tracks bare.
 
 use crate::heights::Heights;
-use crate::kinds::TileKind;
+use crate::kinds::{LineFamily, TileKind};
 use crate::layout::Layout;
+use crate::layout::Line;
 use crate::piece::Piece;
 use crate::point::Point;
 
@@ -33,6 +34,8 @@ pub struct Grounds {
     /// beds lie (`Grounds::BED_DIRECTIONS` steps) and, `PLANTED` more, that a bed is planted there; empty for a
     /// piece with no bulbs.
     beds: Vec<u16>,
+    /// Whether each sample is on a dike, its crest or its slopes; empty for a piece no dike reaches.
+    diked: Vec<bool>,
     /// Whether each sample is in a pool of a bog or damp ground (water the generator gives no depth); empty for a
     /// piece no pool reaches.
     pooled: Vec<bool>,
@@ -85,6 +88,20 @@ impl Grounds {
             && row < Grounds::ACROSS
             && self
                 .harvested
+                .get(row * Grounds::ACROSS + column)
+                .copied()
+                .unwrap_or(false)
+    }
+
+    /// Whether the sample `column` from the west side and `row` from the north side is on a dike: its crest or
+    /// its slopes down to its foot. Its ground is the land's beside it (`Grounds::at`), as its height rises from
+    /// it, but what grows on a field does not grow up a dike (Pascal 2026-12-18: "tulips now run up the dyke ..
+    /// which is weird net would never do"): a dike is grass.
+    pub fn on_a_dike(&self, column: usize, row: usize) -> bool {
+        column < Grounds::ACROSS
+            && row < Grounds::ACROSS
+            && self
+                .diked
                 .get(row * Grounds::ACROSS + column)
                 .copied()
                 .unwrap_or(false)
@@ -209,6 +226,41 @@ impl Grounds {
             Vec::new()
         };
         let side = (Grounds::ACROSS - 1) as f64 * Heights::STEP;
+        // whether a stretch of a line comes within `reach` of the piece's square
+        let in_reach = |points: &[Point], reach: f64| {
+            points.windows(2).any(|ends| {
+                let (from, to) = (ends[0], ends[1]);
+                from.x.max(to.x) + reach >= east
+                    && from.x.min(to.x) - reach <= east + side
+                    && from.y.min(to.y) - reach <= north
+                    && from.y.max(to.y) + reach >= north - side
+            })
+        };
+        let dikes: Vec<(&Line, f64)> = layout
+            .lines
+            .iter()
+            .filter_map(|line| match line.family {
+                LineFamily::Raised(ridge) => Some((line, line.width / 2.0 + ridge.slope_width())),
+                LineFamily::Water(_) | LineFamily::Planted(_) => None,
+            })
+            .filter(|(line, reach)| in_reach(&line.points, *reach))
+            .collect();
+        let diked = if dikes.is_empty() {
+            Vec::new()
+        } else {
+            (0..Grounds::ACROSS * Grounds::ACROSS)
+                .map(|sample| {
+                    let (column, row) = (sample % Grounds::ACROSS, sample / Grounds::ACROSS);
+                    let point = Point::new(
+                        east + column as f64 * Heights::STEP,
+                        north - row as f64 * Heights::STEP,
+                    );
+                    dikes.iter().any(|(line, reach)| {
+                        point.distance_to_line(&line.points, line.closed) <= *reach
+                    })
+                })
+                .collect()
+        };
         let near: Vec<_> = layout
             .pools
             .iter()
@@ -239,6 +291,7 @@ impl Grounds {
             tramlines,
             harvested,
             beds,
+            diked,
             pooled,
         }
     }
@@ -249,6 +302,7 @@ impl Grounds {
             + self.tramlines.len()
             + self.harvested.len()
             + std::mem::size_of_val(self.beds.as_slice())
+            + self.diked.len()
             + self.pooled.len()
     }
 
@@ -267,6 +321,9 @@ impl Grounds {
         let hash = self.beds.iter().fold(hash, |hash, told| {
             (hash ^ u64::from(*told)).wrapping_mul(0x0000_0100_0000_01b3)
         });
+        let hash = self.diked.iter().fold(hash, |hash, diked| {
+            (hash ^ u64::from(*diked)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
         self.pooled.iter().fold(hash, |hash, pooled| {
             (hash ^ u64::from(*pooled)).wrapping_mul(0x0000_0100_0000_01b3)
         })
@@ -281,6 +338,43 @@ mod tests {
     /// A lake, land beside it, a raised heath and a dune, laid out at seed 3.
     const MAP: &str =
         "la la pa pa he+ sa+\n la la pa pa he+ sa+\nla pa pa di pa pa\n pa pa pa di pa pa\n";
+
+    #[test]
+    fn a_sample_is_on_a_dike_from_the_foot_of_one_slope_to_the_foot_of_the_other() {
+        let layout = laid_out(
+            "cr cr dk pa pa\n cr cr dk pa pa\ncr cr dk pa pa\n cr cr dk pa pa\n",
+            3,
+        );
+        let dike = layout
+            .lines
+            .iter()
+            .find(|line| matches!(line.family, LineFamily::Raised(_)))
+            .expect("the map has a dike");
+        let LineFamily::Raised(ridge) = dike.family else {
+            unreachable!()
+        };
+        let reach = dike.width / 2.0 + ridge.slope_width();
+        let (mut on, mut off) = (0, 0);
+        for (piece, _) in layout.pieces().fingerprints() {
+            let grounds = Grounds::over(piece, layout);
+            let (east, north) = piece.corner();
+            for row in (0..Grounds::ACROSS).step_by(3) {
+                for column in (0..Grounds::ACROSS).step_by(3) {
+                    let point = Point::new(east + column as f64, north - row as f64);
+                    let distance = point.distance_to_line(&dike.points, dike.closed);
+                    // a hair either side of the foot is left to rounding
+                    if distance < reach - 0.01 {
+                        assert!(grounds.on_a_dike(column, row), "{point:?} {distance}");
+                        on += 1;
+                    } else if distance > reach + 0.01 {
+                        assert!(!grounds.on_a_dike(column, row), "{point:?} {distance}");
+                        off += 1;
+                    }
+                }
+            }
+        }
+        assert!(on > 100 && off > 1000, "{on} on, {off} off");
+    }
 
     #[test]
     fn a_sample_has_the_ground_the_layout_has_at_its_point_and_none_outside_the_map() {

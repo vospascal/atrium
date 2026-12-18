@@ -125,6 +125,13 @@ pub(crate) struct Ridge {
     pub(crate) slope_run: f64,
 }
 
+impl Ridge {
+    /// How far its slope runs out from the crest's edge to its foot, in metres.
+    pub(crate) fn slope_width(self) -> f64 {
+        self.rise * self.slope_run
+    }
+}
+
 /// The row of trees that stands along a planted line.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Row {

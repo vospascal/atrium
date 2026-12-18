@@ -89,7 +89,11 @@ pub fn constants() -> String {
     constant("SOIL_RED", f64::from(soil[0]));
     constant("SOIL_GREEN", f64::from(soil[1]));
     constant("SOIL_BLUE", f64::from(soil[2]));
-    let bed_soil = crate::plants::BED_SOIL_COLOUR;
+    // the bare soil of a bulb field's headland and paths (the tiles' `Beds::soil`)
+    let bed_soil = atrium_tiles::TileKind::Bulbs
+        .beds()
+        .expect("a bulb field lies in beds")
+        .soil;
     constant("BED_SOIL_RED", f64::from(bed_soil[0]));
     constant("BED_SOIL_GREEN", f64::from(bed_soil[1]));
     constant("BED_SOIL_BLUE", f64::from(bed_soil[2]));

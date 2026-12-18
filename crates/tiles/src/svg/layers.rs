@@ -90,11 +90,17 @@ pub(super) fn regions(drawing: &Drawing, open_water: bool, seen: Seen) -> Option
         let region_rules = rules(region.ground);
         let patterned = region_rules.pattern.is_some() && seen == Seen::Whole;
         let pattern_parts = if patterned { parts.clone() } else { Vec::new() };
+        // a region of bulbs is grass where it is no planted field, on the bank of its ditches and the foot of its
+        // dikes: a pasture's, as the map app grows it there; its fields are drawn over it (`bulb_fields`)
+        let fill = if region.ground == TileKind::Bulbs {
+            rules(TileKind::Pasture).fill
+        } else {
+            region_rules.fill
+        };
         shapes.push(PathShape::shape(
             format!(
                 "fill=\"{fill}\" fill-rule=\"evenodd\" stroke=\"{fill}\" stroke-width=\"{}\" stroke-linejoin=\"round\"",
                 number(OUTLINE_WIDTH),
-                fill = region_rules.fill
             ),
             Paint::Filled,
             parts,
@@ -110,7 +116,50 @@ pub(super) fn regions(drawing: &Drawing, open_water: bool, seen: Seen) -> Option
             ));
         }
     }
+    if !open_water {
+        shapes.extend(bulb_fields(drawing));
+    }
     Group::bare(shapes)
+}
+
+/// The fields of bulbs as the layout lays them (`BulbFields::drawn`): each its outline in bare soil, the headland,
+/// and over it its planted beds, each its colour, along the field's own way. One path for the soil and one for
+/// each colour.
+fn bulb_fields(drawing: &Drawing) -> Vec<Shape> {
+    let fields = drawing.layout.bulb_fields().drawn();
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    let beds = TileKind::Bulbs.beds().expect("a bulb field lies in beds");
+    let hex = |[red, green, blue]: [u8; 3]| format!("#{red:02x}{green:02x}{blue:02x}");
+    let filled = |colour: [u8; 3], parts: Vec<Part>| {
+        PathShape::shape(
+            format!(
+                "fill=\"{}\" fill-rule=\"evenodd\" stroke=\"none\"",
+                hex(colour)
+            ),
+            Paint::Filled,
+            parts,
+        )
+    };
+    let soil: Vec<Part> = fields
+        .iter()
+        .flat_map(|field| &field.outline)
+        .map(|ring| Part::line(drawing.line_on_ground(ring, true, 0.0), true))
+        .collect();
+    let mut shapes = vec![filled(beds.soil, soil)];
+    for (index, colour) in beds.colours.iter().enumerate() {
+        let parts: Vec<Part> = fields
+            .iter()
+            .flat_map(|field| &field.beds)
+            .filter(|(_, count)| count.rem_euclid(beds.colours.len() as i64) as usize == index)
+            .map(|(corners, _)| Part::line(drawing.line_on_ground(corners, true, 0.0), true))
+            .collect();
+        if !parts.is_empty() {
+            shapes.push(filled(*colour, parts));
+        }
+    }
+    shapes
 }
 
 /// The contours on land, or those below the water, each at its own level: the

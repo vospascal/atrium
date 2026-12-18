@@ -67,12 +67,17 @@ impl Land {
         // ground, and wider along the water, past the reed of its bank
         let dry =
             |column: usize, row: usize| water.is_none_or(|water| water.kind(column, row).is_none());
+        // a dike, crest and slopes, is grass whatever the field beside it is (`Grounds::on_a_dike`)
+        let on_a_dike = |column: usize, row: usize| {
+            grounds.is_some_and(|grounds| grounds.on_a_dike(column, row))
+        };
         let by_the_edge = plants::near_the_edge(
             |column, row| {
                 grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Crop)
                     && dry(column, row)
                     && !path[row * PlantField::ACROSS + column]
                     && !reed[row * PlantField::ACROSS + column]
+                    && !on_a_dike(column, row)
             },
             plants::MARGIN_WIDTH,
         );
@@ -127,7 +132,28 @@ impl Land {
         // sand with no water on it, no path over it and no marram or dune grass on it is bare: the wind ripples
         // it (where they grow, they hold the sand)
         let heights = Ground::of(pieces.heights(piece)?)
-            .with_grass(|column, row| dune_grass.share[row * PlantField::ACROSS + column])
+            // and a dike's grass greens the ground of a field that is not grass in the drawing
+            .with_grass(|column, row| {
+                let on_a_field = grounds
+                    .and_then(|grounds| grounds.at(column, row))
+                    .is_some_and(|kind| {
+                        // grass, or a bulb field's bank, which has a pasture's ground already
+                        !matches!(
+                            kind,
+                            TileKind::Pasture
+                                | TileKind::Meadow
+                                | TileKind::Hay
+                                | TileKind::Damp
+                                | TileKind::Bulbs
+                        ) && plants::growth(kind).is_some()
+                    });
+                let dike = if on_a_dike(column, row) && on_a_field && dry(column, row) {
+                    1.0
+                } else {
+                    0.0
+                };
+                dune_grass.share[row * PlantField::ACROSS + column].max(dike)
+            })
             .with_footing(|column, row| dune_grass.footing[row * PlantField::ACROSS + column])
             // a tramline's wheel tracks are bare soil, in the wheat and across its margin where the way in from
             // the track crosses it, not on the ditch's bank
@@ -135,6 +161,7 @@ impl Land {
                 grounds?.tramline(column, row).filter(|_| {
                     !on_the_bank[row * PlantField::ACROSS + column]
                         && !path[row * PlantField::ACROSS + column]
+                        && !on_a_dike(column, row)
                         && water.is_none_or(|water| water.kind(column, row).is_none())
                 })
             })
@@ -196,6 +223,9 @@ impl Land {
                 return None;
             }
             let growth = plants::growth(kind)?;
+            if on_a_dike(column, row) {
+                return plants::growth(TileKind::Dike);
+            }
             if kind == TileKind::Bulbs {
                 return match bulbs(column, row)? {
                     // the bank is a pasture's short grass, as the ground is (`BANK_GROUND` in `water.wgsl`): the

@@ -840,11 +840,10 @@ the beach. Measured over the 120 test maps: every map has bulb fields, none besi
 their neighbours are grass 3175 times against 331 for crop and orchard. And a wiel is given up on a map it would leave without a
 ditch (`dispatch.rs`): a wiel keeps the ditches one tile away, and on one 20x16 map that was the only ditch of the polder.
 
-A bulb field is drawn in beds, the four stripes of its pattern, 4 m wide: pink, yellow, purple and red, deep as a field in
-flower is (Pascal 2026-12-17, of pictures of fields in bands of colour: "deeper color"; they were three pale ones).
-`TileKind::beds` says where the beds lie and their colours, read from the pattern itself, so a consumer can stand its flowers
-in them and leave the paths between free. The stripes turn from north towards the west: the ground is drawn in a group turned
-upside down (`scale(1,-1)`), and a pattern lies in the frame of what it fills, so `rotate(20)` is not clockwise on the page.
+A bulb field lies in beds 4 m wide: pink, yellow, purple and red, deep as a field in flower is (Pascal 2026-12-17, of
+pictures of fields in bands of colour: "deeper color"; they were three pale ones). `TileKind::beds` says their width, their
+colours and the headland's soil (`kinds/bulbs.rs`), so a consumer paints and plants the beds as the drawing draws them; where
+each field's beds lie is the layout's (below).
 
 And the hay round the peat lake is a closed ring at both sizes (`places::LAKE_SIZES`). Tiles lie at 1, 1.73, 2 and 2.65
 tile widths from a centre tile and a tile is in when it is nearer than the radius, so the smaller ring's radius of 2.0 took the six
@@ -881,9 +880,20 @@ dyke"). The way across the beds is one of 1024 steps of a half turn (`Grounds::B
 the tiles' own count of beds and a consumer's are of the same number; beds are counted from the map's corner along that
 way, with no start of their own, so a field's first bed may begin up to a bed's width inside its headland. The numbers (bank
 3 m, headland 3 m, 400 m², 30°, 5°, 20 m) are by eye. A piece with bulbs is not carried over an edit, as one with a crop is
-not (`Grounds::has_fields`): a ditch drawn three tiles away turns its beds. Known gap: the drawing still has its stripes
-one way over every bulb field, 20° off north (`kinds/bulbs.rs`), so the drawing and the beds do not agree; and a crop
-still grows up a dike's slope, which the bulbs now keep off.
+not (`Grounds::has_fields`): a ditch drawn three tiles away turns its beds.
+
+The drawing draws each field as it is laid (`BulbFields::drawn`, 2026-12-18): the region of bulbs is a pasture's grass, as
+the map app grows it on the bank; over it each field's outline is the headland's soil, and over that each planted stretch
+of a bed is a rectangle in its bed's colour, one path for the soil and one for each colour. The bulbs had a pattern of
+stripes one way, 20° off north, over every field, which agreed with no field's beds. The outline is the edges of the field's
+2 m cells, so it goes in steps along a side that slants to the grid, as the beds end in steps there; a planted stretch is
+found by asking every half metre along the bed (`planted`), so its end is drawn to within a quarter metre.
+
+A dike is grass from the foot of one slope to the foot of the other (`Grounds::on_a_dike`, 2026-12-18; Pascal: "tulips now
+run up the dyke .. which is weird net would never do"). Its ground is the land's beside it, as its height rises from it,
+so a consumer that grows a field's crop on a field's ground asks here too: the map app grows a dike's grass on it and
+stops the wheat, its margin and its wheel tracks at the foot. A crop's fields themselves are not cut by a dike, as the
+bulbs' are, so a field's tramlines run on under the slope; the consumer leaves them off it.
 
 `START_VERSION` (in `entry.rs`) is written into every share code. A test freezes the text of the start map of three (size, seed) pairs
 as snapshots (`src/start/snapshots/`, kept with `insta`, the crate's one development dependency); when it fails, the start rules changed

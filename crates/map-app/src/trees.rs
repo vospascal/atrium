@@ -95,8 +95,8 @@ pub struct TreeInstance {
     pub crown_colour: [u8; 4],
     pub outline_colour: [u8; 4],
     pub trunk_colour: [u8; 4],
-    /// How it grows: 0 a crown, 1 a willow, 2 a pine, 3 an apple tree, 4 a birch, 5 an alder, 6 and on a species of the reference sheets, 6
-    /// plus its number (`Growth`).
+    /// How it grows: 0 a crown, 1 a pine, 2 an apple tree, 3 a birch, 4 an alder, 5 and on a species of the reference
+    /// sheets, 5 plus its number (`Growth`).
     pub growth: f32,
 }
 
@@ -118,12 +118,11 @@ impl TreeInstance {
             trunk_colour: opaque(tree.trunk_colour()),
             growth: match tree.growth() {
                 Growth::Crown => 0.0,
-                Growth::Willow => 1.0,
-                Growth::Pine => 2.0,
-                Growth::Apple => 3.0,
-                Growth::Birch => 4.0,
-                Growth::Alder => 5.0,
-                Growth::Species(species) => 6.0 + species.index() as f32,
+                Growth::Pine => 1.0,
+                Growth::Apple => 2.0,
+                Growth::Birch => 3.0,
+                Growth::Alder => 4.0,
+                Growth::Species(species) => 5.0 + species.index() as f32,
             },
         }
     }
@@ -462,12 +461,11 @@ mod tests {
             );
             let growth = match tree.growth() {
                 Growth::Crown => 0.0,
-                Growth::Willow => 1.0,
-                Growth::Pine => 2.0,
-                Growth::Apple => 3.0,
-                Growth::Birch => 4.0,
-                Growth::Alder => 5.0,
-                Growth::Species(species) => 6.0 + species.index() as f32,
+                Growth::Pine => 1.0,
+                Growth::Apple => 2.0,
+                Growth::Birch => 3.0,
+                Growth::Alder => 4.0,
+                Growth::Species(species) => 5.0 + species.index() as f32,
             };
             assert_eq!(instance.growth, growth);
         }

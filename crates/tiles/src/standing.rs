@@ -20,8 +20,7 @@ const TRUNK_RADIUS: f64 = 0.08;
 /// ground: it is still a cylinder with a height.
 const SHORTEST_TRUNK: f64 = 0.05;
 
-/// How a tree grows, which is how it is drawn seen near: a crown of clumps of leaves on branches; a
-/// willow, whose clumps hang down in strands; a pine, a tall bare trunk with a few flat clumps of
+/// How a tree grows, which is how it is drawn seen near: a crown of clumps of leaves on branches; a pine, a tall bare trunk with a few flat clumps of
 /// needles at its top, as the sketches' heath pines are; or an apple tree, a crown on a short thick
 /// trunk with apples on it, as the sketches' orchard is; or a birch, a slim white trunk to its top
 /// with small clumps of leaves along it, as the sketches' bog birches are; or an alder, a straight
@@ -33,7 +32,6 @@ const SHORTEST_TRUNK: f64 = 0.05;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Growth {
     Crown,
-    Willow,
     Pine,
     Apple,
     Birch,
@@ -186,12 +184,11 @@ impl StandingTree {
             .map(|[red, green, blue]| u64::from(u32::from_be_bytes([0, red, green, blue])));
         let growth = std::iter::once(match self.growth {
             Growth::Crown => 0,
-            Growth::Willow => 1,
-            Growth::Pine => 2,
-            Growth::Apple => 3,
-            Growth::Birch => 4,
-            Growth::Alder => 5,
-            Growth::Species(species) => 6 + species.index() as u64,
+            Growth::Pine => 1,
+            Growth::Apple => 2,
+            Growth::Birch => 3,
+            Growth::Alder => 4,
+            Growth::Species(species) => 5 + species.index() as u64,
         });
         numbers
             .chain(colours)

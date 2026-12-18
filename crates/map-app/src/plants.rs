@@ -187,11 +187,6 @@ pub const SOIL_COLOUR: [u8; 3] = [0xd9, 0xc9, 0xa0];
 /// metres wide along each edge between two of them, half on either side (by eye from Pascal's pictures of fields in
 /// bands of colour with paths between, 2026-12-17: "they are like groups right not just stalks with a flower").
 pub const BED_PATH: f64 = 1.0;
-/// The soil of a bulb field's paths: the brown of the sandy soil bulbs are grown on, damp in the shade of the beds
-/// and paler where the sun dries it; one tone between, by eye from Pascal's photographs of Dutch fields
-/// (2026-12-17: "there is mostly normaly dirt in between them there on brown soil"). Grass was tried first, from
-/// pictures of a game's fields.
-pub const BED_SOIL_COLOUR: [u8; 3] = [0x8c, 0x6b, 0x4d];
 
 /// The constants of a bulb field's beds as WGSL, for the shader of the plants and of the ground, which both ask
 /// `bed_across` (`shader.wgsl`) where a point is in the beds: a bed's width, how many ways across a field's beds
@@ -632,18 +627,30 @@ fn blocks_of(sample: usize, cells: usize) -> impl Iterator<Item = usize> {
 mod tests {
     use super::*;
 
-    /// The beds the shaders leave paths between are the stripes the drawing has: along a bed the drawing is one
-    /// colour, and a bed further it is another. Asked of the drawing itself, so a pattern turned the other way, or
-    /// of another width, is found.
+    /// The drawing draws the beds the tiles tell the shaders of: where a sample is well inside a planted bed
+    /// (`Grounds::beds`), the drawing there is the colour that bed has (`bed_across` counts it), and where it is
+    /// a field's headland, the soil. Asked of the drawing itself, so a field drawn another way is found.
     #[test]
     #[ignore = "lays a map out with the generator and draws its pieces: cargo test -p atrium-map -- --ignored"]
-    fn a_bed_of_a_bulb_field_is_one_stripe_of_the_drawing_and_the_next_bed_another() {
-        use atrium_tiles::{Layout, TileMap};
+    fn the_drawing_has_the_beds_and_the_headland_the_tiles_tell_of() {
+        use atrium_tiles::{Grounds, Layout, TileMap};
 
-        let map = TileMap::parse(&["bu bu bu bu bu bu"; 6].join("\n")).unwrap();
+        // a field of bulbs with a ditch along it
+        let map = TileMap::parse(
+            &[
+                "bu bu bu bu di bu bu",
+                " bu bu bu bu di bu bu",
+                "bu bu bu bu di bu bu",
+                " bu bu bu bu di bu bu",
+                "bu bu bu bu di bu bu",
+                " bu bu bu bu di bu bu",
+            ]
+            .join("\n"),
+        )
+        .unwrap();
         let pieces = Layout::new(&map, 1).pieces();
         let beds = TileKind::Bulbs.beds().unwrap();
-        let (mut looked, mut same_along, mut other_across) = (0, 0, 0);
+        let (mut in_a_bed, mut bed_right, mut on_soil, mut soil_right) = (0, 0, 0, 0);
         for (piece, _) in pieces.fingerprints() {
             let (Some(svg), Some(grounds)) = (pieces.svg(piece), pieces.grounds(piece)) else {
                 continue;
@@ -661,47 +668,52 @@ mod tests {
                     picture.pixels[at + 2],
                 ]
             };
+            // a height line may cross a place, so near and nearly all
             let near =
                 |one: [u8; 3], other: [u8; 3]| (0..3).all(|at| one[at].abs_diff(other[at]) <= 30);
-            // well inside the field and the piece and off the path the generator lays, and well inside a bed
-            let path = on_the_path(pieces.paths(piece), piece.corner());
-            let all_bulbs = |column: usize, row: usize| {
-                (row - 8..=row + 8).all(|row| {
-                    (column - 8..=column + 8).all(|column| {
-                        grounds.at(column, row) == Some(TileKind::Bulbs)
-                            && !path[row * PlantField::ACROSS + column]
-                    })
-                })
-            };
-            for row in (12..PlantField::ACROSS - 12).step_by(3) {
-                for column in (12..PlantField::ACROSS - 12).step_by(3) {
-                    let (east, north) = (west + column as f64, top - row as f64);
-                    if !all_bulbs(column, row) || beds.from_an_edge(east, north) < 1.0 {
+            for row in (4..PlantField::ACROSS - 4).step_by(2) {
+                for column in (4..PlantField::ACROSS - 4).step_by(2) {
+                    let Some(here) = grounds.beds(column, row) else {
+                        continue;
+                    };
+                    // well inside its part: the same two samples round it
+                    let same = (row - 2..=row + 2).all(|row| {
+                        (column - 2..=column + 2)
+                            .all(|column| grounds.beds(column, row) == Some(here))
+                    });
+                    if !same {
                         continue;
                     }
-                    looked += 1;
-                    let here = colour(east, north);
-                    same_along += usize::from(near(
-                        here,
-                        colour(east - 3.0 * beds.north, north + 3.0 * beds.east),
-                    ));
-                    let a_bed_on = colour(
-                        east + beds.across * beds.east,
-                        north + beds.across * beds.north,
-                    );
-                    other_across += usize::from(!near(here, a_bed_on));
+                    let (east, north) = (west + column as f64, top - row as f64);
+                    if here.planted {
+                        let (way_east, way_north) = Grounds::bed_across(here.direction);
+                        let count = (east * way_east + north * way_north) / beds.across;
+                        // well inside a bed, off the paths between two
+                        if (count - count.round()).abs() * beds.across < 1.0 {
+                            continue;
+                        }
+                        in_a_bed += 1;
+                        let bed = beds.colours
+                            [count.floor().rem_euclid(beds.colours.len() as f64) as usize];
+                        bed_right += usize::from(near(colour(east, north), bed));
+                    } else {
+                        on_soil += 1;
+                        soil_right += usize::from(near(colour(east, north), beds.soil));
+                    }
                 }
             }
         }
-        assert!(looked > 100, "{looked} places looked at");
-        // a height line may cross a place, so nearly all
         assert!(
-            same_along * 100 >= looked * 95,
-            "{same_along} of {looked} are one colour along a bed"
+            in_a_bed > 200 && on_soil > 50,
+            "{in_a_bed} in a bed, {on_soil} on soil"
         );
         assert!(
-            other_across * 100 >= looked * 95,
-            "{other_across} of {looked} are another colour a bed on"
+            bed_right * 100 >= in_a_bed * 95,
+            "{bed_right} of {in_a_bed} are their bed's colour"
+        );
+        assert!(
+            soil_right * 100 >= on_soil * 90,
+            "{soil_right} of {on_soil} are soil"
         );
     }
     use atrium_tiles::WayKind;

@@ -20,8 +20,8 @@ struct TreeInstance {
     @location(4) crown: vec4<f32>,
     @location(5) outline: vec4<f32>,
     @location(6) trunk: vec4<f32>,
-    // how it grows: 0 a crown, 1 a willow, 2 a pine, 3 an apple tree, 4 a birch, 5 an alder, 6 on a
-    // species of the reference sheets, 6 plus its number (`SPECIES`)
+    // how it grows: 0 a crown, 1 a pine, 2 an apple tree, 3 a birch, 4 an alder, 5 on a species of the
+    // reference sheets, 5 plus its number (`SPECIES`)
     @location(7) growth: f32,
 }
 
@@ -176,7 +176,7 @@ struct PartFragment {
     // a rosette: the normal of its clump's ball and of the crown's where it is; the wood: the way across the strip.
     // The same at every corner of a quad but for a trunk's piece, where it turns with the curve along the piece
     @location(1) normal: vec3<f32>,
-    // which part: 0 a rosette, 1 a dark inside, 2 wood, 3 a willow's strand, 4 an apple; and a leaf's own shade, or
+    // which part: 0 a rosette, 1 a dark inside, 2 wood, 3 a hanging strand, 4 an apple; and a leaf's own shade, or
     // how dark an inside is
     @location(2) @interpolate(flat) part: vec4<f32>,
     @location(3) @interpolate(flat) colour: vec4<f32>,
@@ -283,78 +283,7 @@ fn trunk_side(start: vec3<f32>, control: vec3<f32>, end: vec3<f32>, at: f32, poi
     return normalize(side);
 }
 
-// A willow (`Growth::Willow`), as Pascal's reference picture of one is: the crown's trunk, which forks under
-// the crown, with a branch to each of a few clumps, and each clump a dome from which its leaves hang down in
-// long strands, lit on top and darker to their ends. Its quads: the trunk in two pieces, a branch to each
-// clump, the dark inside of each clump, and each strand in two pieces.
-
-// Clump `index` of a willow: one on top, the others in a ring round it, a little up or down each.
-fn willow_clump(index: u32, seed: u32, middle: vec3<f32>, radius: f32, half_height: f32) -> Clump {
-    var clump: Clump;
-    let own = part_hash(seed + index * 40503u + 11u);
-    if (index == 0u) {
-        clump.middle = middle + vec3<f32>(0.0, 0.0, WILLOW_TOP_UP * half_height);
-        clump.radius = WILLOW_TOP_CLUMP * radius;
-        return clump;
-    }
-    let ring = f32(WILLOW_CLUMPS - 1u);
-    let angle = (f32(index) + 0.35 * part_unit(own)) / ring * 6.2831853 + part_unit(seed) * 6.2831853;
-    let out = WILLOW_RING_OUT * radius * (0.9 + 0.2 * part_unit(part_hash(own)));
-    let up = half_height * mix(WILLOW_RING_UP_LEAST, WILLOW_RING_UP_MOST, part_unit(part_hash(own + 1u)));
-    clump.middle = middle + vec3<f32>(cos(angle) * out, sin(angle) * out, up);
-    clump.radius = WILLOW_RING_CLUMP * radius * (0.85 + 0.3 * part_unit(part_hash(own + 2u)));
-    return clump;
-}
-
-fn willow_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32, knee: vec3<f32>, fork: vec3<f32>) -> PartFragment {
-    var fragment: PartFragment;
-    let foot = tree.foot_radius.xyz;
-    let radius = tree.foot_radius.w;
-    let half_height = tree.shape.y;
-    let middle = foot + vec3<f32>(0.0, 0.0, tree.shape.x);
-    let trunk_width = 2.0 * tree.shape.z * WILLOW_TRUNK;
-    let along = vec2<f32>(corner.x, 0.5 + 0.5 * corner.y);
-    fragment.at = corner;
-    fragment.colour = tree.trunk;
-    fragment.part = vec4<f32>(2.0, 0.0, 0.0, 0.0);
-    let wood = TRUNK_PIECES + WILLOW_CLUMPS;
-    if (quad < TRUNK_PIECES) {
-        return trunk_piece(quad, corner, foot - vec3<f32>(0.0, 0.0, tree.sink), knee, fork, trunk_width * 1.2, trunk_width * 0.75, tree.trunk, 0.0);
-    }
-    if (quad < wood) {
-        // a branch to each clump, ending inside it
-        let clump = willow_clump(quad - TRUNK_PIECES, seed, middle, radius, half_height);
-        let start = fork;
-        let to = mix(fork, clump.middle, 0.9);
-        let wide_from = trunk_width * BRANCH_WIDTH;
-        let wide_to = trunk_width * BRANCH_WIDTH * 0.45;
-        fragment.clip = project(strip_point(start, to, wide_from, wide_to, along));
-        fragment.normal = normalize(cross(to - start, towards_camera(start)) + vec3<f32>(1.0e-6, 0.0, 0.0));
-        return fragment;
-    }
-    fragment.colour = tree.crown;
-    if (quad < wood + WILLOW_CLUMPS) {
-        // the dark inside of a clump, a little behind its middle and down into its curtain
-        let clump = willow_clump(quad - wood, seed, middle, radius, half_height);
-        let centre = clump.middle - vec3<f32>(0.0, 0.0, 0.3 * clump.radius) - towards_camera(clump.middle) * INSIDE_BACK * clump.radius;
-        fragment.clip = project(centre + (camera_right() * corner.x + camera_up() * corner.y * 1.2) * INSIDE * clump.radius);
-        fragment.part = vec4<f32>(1.0, DEEP, 0.0, 0.0);
-        return fragment;
-    }
-    let piece = quad - wood - WILLOW_CLUMPS;
-    if (piece >= 2u * WILLOW_CLUMPS * STRANDS_PER_CLUMP) {
-        // more quads than a willow has: nothing (a triangle of no size is not drawn)
-        fragment.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-        return fragment;
-    }
-    let strand = piece / 2u;
-    let clump_index = min(strand / STRANDS_PER_CLUMP, WILLOW_CLUMPS - 1u);
-    let clump = willow_clump(clump_index, seed, middle, radius, half_height);
-    let own = part_hash(seed + strand * 2654435761u + 41u);
-    return strand_part(clump, strand - clump_index * STRANDS_PER_CLUMP, STRANDS_PER_CLUMP, f32(clump_index) * 1.7, own, (piece % 2u) == 1u, middle, vec2<f32>(radius, half_height), corner, tree.crown);
-}
-
-// Strand `number` of a clump's `strands` of hanging leaves (a willow's), in two pieces: over the clump's dome
+// Strand `number` of a clump's `strands` of hanging leaves (a weeping tree's), in two pieces: over the clump's dome
 // from a point on it, down the dome's curve, and from there hanging down, out a little, narrowing to its end.
 // `turn` turns the clump's strands round it; the crown's middle and size light it as the whole crown.
 fn strand_part(clump: Clump, number: u32, strands: u32, turn: f32, own: u32, hanging: bool, middle: vec3<f32>, crown_size: vec2<f32>, corner: vec2<f32>, colour: vec4<f32>) -> PartFragment {
@@ -910,27 +839,24 @@ fn vertex_parts(@builtin(vertex_index) index: u32, tree: TreeInstance) -> PartFr
     let half_height = tree.shape.y;
     let middle = foot + vec3<f32>(0.0, 0.0, tree.shape.x);
     // an apple tree is a crown on a thicker trunk, with apples on it
-    let apple = tree.growth > 2.5 && tree.growth < 3.5;
+    let apple = tree.growth > 1.5 && tree.growth < 2.5;
     let trunk_width = 2.0 * tree.shape.z * select(1.0, APPLE_TRUNK, apple);
     // the trunk leans a little one way and bends back on the way up, and forks under the crown
     let lean_angle = part_unit(part_hash(seed + 5u)) * 6.2831853;
     let lean = vec3<f32>(cos(lean_angle), sin(lean_angle), 0.0);
     let fork = vec3<f32>(middle.xy, max(middle.z - FORK_UNDER * half_height, foot.z + 0.3 * tree.shape.w)) + lean * TRUNK_LEAN * radius;
     let knee = mix(foot, fork, 0.45) - lean * TRUNK_BEND * radius;
-    if (tree.growth > 5.5) {
-        return species_part(quad, corner, tree, seed, SPECIES[u32(tree.growth - 6.0 + 0.5)]);
-    }
     if (tree.growth > 4.5) {
-        return alder_part(quad, corner, tree, seed);
+        return species_part(quad, corner, tree, seed, SPECIES[u32(tree.growth - 5.0 + 0.5)]);
     }
     if (tree.growth > 3.5) {
+        return alder_part(quad, corner, tree, seed);
+    }
+    if (tree.growth > 2.5) {
         return birch_part(quad, corner, tree, seed);
     }
-    if (tree.growth > 1.5 && !apple) {
-        return pine_part(quad, corner, tree, seed);
-    }
     if (tree.growth > 0.5 && !apple) {
-        return willow_part(quad, corner, tree, seed, knee, fork);
+        return pine_part(quad, corner, tree, seed);
     }
     fragment.part = vec4<f32>(0.0);
     fragment.colour = tree.crown;

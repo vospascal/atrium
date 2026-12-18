@@ -191,7 +191,7 @@ pub(super) fn water_lines(
 
 /// How high the raised line `ridge` of half-width `half` stands over `ground` at distance `across`.
 fn crest(ridge: Ridge, half: f64, ground: f64, across: f64) -> f64 {
-    let slope = ridge.rise * ridge.slope_run;
+    let slope = ridge.slope_width();
     if across <= half {
         ground + ridge.rise
     } else if across < half + slope {
@@ -207,7 +207,7 @@ pub(super) fn raised_lines(surface: &Surface, point: Point, ground: f64) -> f64 
     let Some(reach) = lines
         .distinct
         .iter()
-        .map(|(half, ridge)| half + ridge.rise * ridge.slope_run)
+        .map(|(half, ridge)| half + ridge.slope_width())
         .reduce(f64::max)
     else {
         return ground;

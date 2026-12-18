@@ -610,16 +610,23 @@ tiles find each field of bulbs and say where its bank, its headland and its whol
 along the ditch, dike or path the field lies along most (`layout/beds.rs`, `Grounds::beds`); the map app draws grass on
 the bank, bare soil on the headland and straight beds with tulips, and no tulip stands in the reed, on a dike's slope or
 in part of a bed (`tulips-by-a-ditch-and-a-dike-tiles`). The beds no longer bend. The records are in the two READMEs.
-Open: the drawing's stripes still lie one way over every bulb field; a crop still grows up a dike's slope. The "strange edge"
+The "strange edge"
 Pascal saw by a bulb field (2026-12-18) was the bank: a meadow's lighter ground and taller grass, against the pasture
 beside it in a line; the bank is now pasture, and the soil reaches under its last metre (approved by Pascal, committed).
 
 A lane's willows are grown weeping willows (2026-12-18, approved by Pascal, committed; Pascal: "way to small", "10–25+ m
 is more normal", "current tree model is more the distance version", "space them out bit more so there not in to each
 other"): 12 m tall and 10 m across where they were 4 m pollards, 14 m apart along each side with the sides 8 m apart, and
-drawn as the weeping willow of his sketch (`Species::WeepingWillow`), not the plain willow of five clumps. Open: nothing
-on a map grows the plain willow (`Growth::Willow`) any more; it is still in the bench (`willows-alone-on-a-grey-floor`,
-`every-tree-in-a-line-on-a-grey-floor`) and the trees' shader, to be taken out.
+drawn as the weeping willow of his sketch (`Species::WeepingWillow`), not the plain willow of five clumps.
+
+Loose ends of the bulb round (2026-12-18, Pascal: "Loose ends first"; approved by Pascal, committed): the drawing draws
+each bulb field as the tiles lay it, its own beds along its own way on a headland of soil, the rest of the region a
+pasture's grass (`BulbFields::drawn`; the pattern of stripes one way over every field is gone); a dike is grass from the
+foot of one slope to the other, and the wheat, its margin and its wheel tracks stop at its foot (`Grounds::on_a_dike`,
+new scenario `wheat-by-a-dike-tiles`); the plain willow is gone (`Growth::Willow`, its shader part and the scenario
+`willows-alone-on-a-grey-floor`), the kinds after it one number down. Changed pictures: the swatches, the three tulip
+scenarios and `ao-trees-on-a-dike-tiles`. The drawing's woods show black in the drawing layer on the start map's east
+side, seen in passing and not looked into.
 
 Heather on the heath (2026-12-15, approved, committed). Pascal chose the heath next and gave
 `docs/sketches/open-heide-tile.png`, photographs, and pictures of single plants.

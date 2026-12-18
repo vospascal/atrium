@@ -23,8 +23,8 @@
 //! and a direction say which bed a point is in and no place of a first bed has to be told: the strip left over
 //! of a field's width, less than a bed, falls to its two sides as it comes.
 //!
-//! The widths of the bank and the headland and the smallest field are by eye; a bed's width is the drawing's stripe
-//! (`TileKind::beds`). The drawing itself still has its stripes one way over the whole region.
+//! The widths of the bank and the headland and the smallest field are by eye; a bed's width and colours are the
+//! kind's (`TileKind::beds`). The drawing draws each field as it is told here (`BulbFields::drawn`).
 
 use crate::kinds::{LineFamily, TileKind};
 use crate::layout::fields::{self, Grid};
@@ -48,6 +48,9 @@ const ALONG_AT_LEAST: f64 = 20.0;
 /// Stretches that run within this many degrees of each other are of one edge: a ditch's line bends a little
 /// from point to point.
 const ONE_EDGE: f64 = 5.0;
+/// How far apart along a bed the drawing asks whether it is planted, in metres: where a bed ends lies between two
+/// asks, and is drawn halfway.
+const DRAWN_STEP: f64 = 0.5;
 /// How many ways across the beds can lie: so many steps in a half turn, from east counter-clockwise. A field's
 /// way is the nearest of them, 0.09 degrees off at most, which over a field 300 m long is under half a metre.
 pub(crate) const DIRECTIONS: u16 = 1024;
@@ -93,7 +96,7 @@ impl BulbFields {
                 LineFamily::Water(_) => Some((line.points.clone(), line.width / 2.0 + BANK)),
                 LineFamily::Raised(ridge) => Some((
                     line.points.clone(),
-                    line.width / 2.0 + ridge.rise * ridge.slope_run + fields::CUT_PAST,
+                    line.width / 2.0 + ridge.slope_width() + fields::CUT_PAST,
                 )),
                 LineFamily::Planted(_) => None,
             })
@@ -121,7 +124,86 @@ impl BulbFields {
     }
 }
 
+/// A field of bulbs as the drawing draws it: the outline of all of it, which is bare soil, and its planted beds.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DrawnField {
+    /// The field's outline, in rings: the edges of the cells of its grid (`Grid`), so in steps of a cell along a
+    /// side that slants to the grid.
+    pub(crate) outline: Vec<Vec<Point>>,
+    /// Each stretch of a bed that is planted: its four corners, and which bed it is, counted along the way across
+    /// from the map's corner (the bed `n` has the colour `n` of `Beds::colours`, again and again).
+    pub(crate) beds: Vec<([Point; 4], i64)>,
+}
+
+impl BulbFields {
+    /// Every planted field, as the drawing draws it.
+    pub(crate) fn drawn(&self) -> Vec<DrawnField> {
+        self.areas
+            .iter()
+            .flat_map(|area| area.drawn(self.bed))
+            .collect()
+    }
+}
+
 impl Area {
+    fn drawn(&self, bed: f64) -> Vec<DrawnField> {
+        (1..=self.grid.count())
+            .filter_map(|number| {
+                let direction = (*self.directions.get(usize::from(number) - 1)?)?;
+                let cells: Vec<Point> = self
+                    .grid
+                    .cells(number)
+                    .into_iter()
+                    .map(|(cell, _)| cell)
+                    .collect();
+                let across = across(direction);
+                let along = Point::new(-across.y, across.x);
+                let range = |way: Point| {
+                    cells
+                        .iter()
+                        .fold((f64::MAX, f64::MIN), |(least, most), cell| {
+                            let at = cell.x * way.x + cell.y * way.y;
+                            (least.min(at - fields::CELL), most.max(at + fields::CELL))
+                        })
+                };
+                let ((first, last), (start, end)) = (range(across), range(along));
+                let mut beds = Vec::new();
+                for count in (first / bed).floor() as i64..=(last / bed).floor() as i64 {
+                    let middle = (count as f64 + 0.5) * bed;
+                    let at = |along_by: f64| across * middle + along * along_by;
+                    let corners = |from: f64, to: f64| {
+                        let (near, far) = (count as f64 * bed, (count + 1) as f64 * bed);
+                        [
+                            across * near + along * from,
+                            across * far + along * from,
+                            across * far + along * to,
+                            across * near + along * to,
+                        ]
+                    };
+                    let steps = ((end - start) / DRAWN_STEP).ceil() as usize;
+                    let mut from = None;
+                    for step in 0..=steps {
+                        let along_by = start + step as f64 * DRAWN_STEP;
+                        let here = step < steps
+                            && planted(&self.grid, number, direction, at(along_by), bed);
+                        match (from, here) {
+                            (None, true) => from = Some(along_by - DRAWN_STEP / 2.0),
+                            (Some(began), false) => {
+                                beds.push((corners(began, along_by - DRAWN_STEP / 2.0), count));
+                                from = None;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Some(DrawnField {
+                    outline: outline(&cells, fields::CELL),
+                    beds,
+                })
+            })
+            .collect()
+    }
+
     fn new(region: &Region, cuts: &[(Vec<Point>, f64)], bed: f64) -> Option<Area> {
         let grid = Grid::of(region, cuts)?;
         let alongside = alongside(&grid, cuts);
@@ -213,6 +295,85 @@ fn alongside(grid: &Grid, cuts: &[(Vec<Point>, f64)]) -> Vec<Vec<(f64, f64)>> {
         }
     }
     alongside
+}
+
+/// The rings round the squares `side` wide centred on `cells`, which lie on a grid of that side: every side of a
+/// square with no square beyond it, joined end to end, each ring with its turns only. Read with the even-odd rule
+/// they are the squares together, however they are joined where two squares meet at a corner alone.
+fn outline(cells: &[Point], side: f64) -> Vec<Vec<Point>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let Some(origin) = cells.first().copied() else {
+        return Vec::new();
+    };
+    // squares by whole steps from the first, and their corners in half steps
+    let squares: BTreeSet<(i64, i64)> = cells
+        .iter()
+        .map(|cell| {
+            (
+                ((cell.x - origin.x) / side).round() as i64,
+                ((cell.y - origin.y) / side).round() as i64,
+            )
+        })
+        .collect();
+    let mut sides: BTreeMap<(i64, i64), Vec<(i64, i64)>> = BTreeMap::new();
+    for &(column, row) in &squares {
+        let (west, east, south, north) = (2 * column - 1, 2 * column + 1, 2 * row - 1, 2 * row + 1);
+        for (beyond, from, to) in [
+            ((column, row - 1), (west, south), (east, south)),
+            ((column + 1, row), (east, south), (east, north)),
+            ((column, row + 1), (east, north), (west, north)),
+            ((column - 1, row), (west, north), (west, south)),
+        ] {
+            if !squares.contains(&beyond) {
+                sides.entry(from).or_default().push(to);
+            }
+        }
+    }
+    let mut rings = Vec::new();
+    while let Some((&start, _)) = sides.iter().next() {
+        let mut ring = vec![start];
+        let mut at = start;
+        loop {
+            let next = {
+                let ends = sides
+                    .get_mut(&at)
+                    .expect("every corner a side reaches has a side on");
+                let next = ends
+                    .pop()
+                    .expect("as many sides leave a corner as reach it");
+                if ends.is_empty() {
+                    sides.remove(&at);
+                }
+                next
+            };
+            if next == start {
+                break;
+            }
+            ring.push(next);
+            at = next;
+        }
+        // its turns only
+        let count = ring.len();
+        let turns: Vec<Point> = (0..count)
+            .filter(|&index| {
+                let (before, here, after) = (
+                    ring[(index + count - 1) % count],
+                    ring[index],
+                    ring[(index + 1) % count],
+                );
+                (here.0 - before.0) * (after.1 - here.1) != (here.1 - before.1) * (after.0 - here.0)
+            })
+            .map(|index| {
+                let (x, y) = ring[index];
+                Point::new(
+                    origin.x + x as f64 * side / 2.0,
+                    origin.y + y as f64 * side / 2.0,
+                )
+            })
+            .collect();
+        rings.push(turns);
+    }
+    rings
 }
 
 /// The way a field's beds run: its `long_way`, or the way of the edge it lies along most. That is the way of one

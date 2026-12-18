@@ -283,3 +283,9 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-18 `tulip-field-edge-by-pasture-tiles@0.png`: Pascal 2026-12-18 ('Approve and commit'): a bulb field's bank is pasture grass on a pasture's ground, meeting the pasture beside it in no line, and the soil reaches under its last metre
 - 2026-12-18 `tulip-fields-wide-tiles@0.png`: Pascal 2026-12-18 ('Approve and commit'): a bulb field's bank is pasture grass on a pasture's ground, meeting the pasture beside it in no line, and the soil reaches under its last metre
 - 2026-12-18 `tulips-by-a-ditch-and-a-dike-tiles@0.png`: Pascal 2026-12-18 ('Approve and commit'): a bulb field's bank is pasture grass on a pasture's ground, meeting the pasture beside it in no line, and the soil reaches under its last metre
+- 2026-12-18 `wheat-by-a-dike-tiles@0.png`: Pascal approved 2026-12-18: wheat stops at a dike's foot with its margin of flowers, the dike grass from foot to foot (new scenario)
+- 2026-12-18 `tulips-by-a-ditch-and-a-dike-tiles@0.png`: Pascal approved 2026-12-18: the dike's slope is the dike's grass, not the bank's pasture with its flowers
+- 2026-12-18 `ao-trees-on-a-dike-tiles@0.png`: Pascal approved 2026-12-18: a dike's slopes are the dike's grass from foot to foot
+- 2026-12-18 `swatches-every-kind-of-land-tiles@0.png`: Pascal approved 2026-12-18: the crop by the wiel's dike stops at its foot; the bulb field's bank over the drawing's pasture
+- 2026-12-18 `tulip-field-edge-by-pasture-tiles@0.png`: Pascal approved 2026-12-18: the drawing under a bulb field's bank is a pasture's, each field drawn as the tiles lay it
+- 2026-12-18 `tulip-fields-wide-tiles@0.png`: Pascal approved 2026-12-18: the drawing under a bulb field's bank is a pasture's, each field drawn as the tiles lay it

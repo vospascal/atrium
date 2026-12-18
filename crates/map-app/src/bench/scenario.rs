@@ -349,7 +349,6 @@ fn parse_tree(text: &str) -> Result<StandingTree, String> {
             "growth" => {
                 growth = match value {
                     "crown" => Growth::Crown,
-                    "willow" => Growth::Willow,
                     "pine" => Growth::Pine,
                     "apple" => Growth::Apple,
                     "birch" => Growth::Birch,
@@ -358,7 +357,7 @@ fn parse_tree(text: &str) -> Result<StandingTree, String> {
                         Some(species) => Growth::Species(species),
                         None => {
                             return Err(format!(
-                                "growth is crown, willow, pine, apple, birch, alder or a species \
+                                "growth is crown, pine, apple, birch, alder or a species \
                                  (oak, beech, ...: `atrium_tiles::Species::name`), not `{value}`"
                             ))
                         }

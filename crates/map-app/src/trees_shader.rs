@@ -21,11 +21,6 @@ const fn crown_quads(leaves: u32) -> u32 {
     TRUNK_PIECES + CLUMPS + CLUMPS + CLUMPS * leaves
 }
 
-/// The quads of a willow seen near: the trunk's pieces, a branch to each clump, the inside of each, and each strand
-/// in two pieces.
-const WILLOW_QUADS: u32 =
-    TRUNK_PIECES + WILLOW_CLUMPS + WILLOW_CLUMPS + 2 * WILLOW_CLUMPS * STRANDS_PER_CLUMP;
-
 /// The quads every tree seen near is drawn with, with `leaves` rosettes a clump: as many as the one with
 /// the most needs; one with fewer makes the rest into nothing. An apple tree is a crown's and its apples;
 /// a birch the trunk's pieces, a branch to each clump and the rosettes; an alder its trunk, roots and
@@ -47,10 +42,7 @@ const fn near_quads(leaves: u32) -> u32 {
         + tree_species::MOST_CLUMPS
         + tree_species::MOST_CLUMPS
         + tree_species::MOST_CLUMPS * leaves;
-    most(
-        most(most(apple, WILLOW_QUADS), species),
-        most(pine, most(birch, alder)),
-    )
+    most(most(apple, species), most(pine, most(birch, alder)))
 }
 
 const fn most(one: u32, other: u32) -> u32 {
@@ -102,23 +94,11 @@ const PETAL_RIM: f64 = 0.06;
 const RIM_SHADE: f64 = 0.82;
 const LIT_FROM: f64 = 0.72;
 const SHADE_BELOW: f64 = 0.42;
-/// A willow, all by eye from Pascal's reference picture (a weeping willow drawn as the crowns are). Its
-/// trunk's width as a share of a crown tree's. Its clumps: how many (one on top, the rest in a ring), the
-/// top one's radius (a share of the crown's) and how far up (a share of the half height), the ring's out
-/// (a share of the radius), how far up its least and most, and its clumps' radius. Its strands: how many a
-/// clump, how low on its dome they start (a share of up to level, negative under it), how far round the
-/// dome they go before they hang (radians), how far they hang and how far out they go (shares of the
-/// clump's radius), their width at the top (the same), how much the
-/// light turns down along one, and the width of its darker rim.
-pub const WILLOW_CLUMPS: u32 = 5;
-pub const STRANDS_PER_CLUMP: u32 = 60;
-const WILLOW_TRUNK: f64 = 1.3;
-const WILLOW_TOP_CLUMP: f64 = 0.5;
-const WILLOW_TOP_UP: f64 = 0.35;
-const WILLOW_RING_OUT: f64 = 0.62;
-const WILLOW_RING_UP_LEAST: f64 = -0.1;
-const WILLOW_RING_UP_MOST: f64 = 0.2;
-const WILLOW_RING_CLUMP: f64 = 0.45;
+/// A tree whose leaves hang (`tree_species`: a weeping willow's), by eye from Pascal's reference picture of a
+/// weeping willow: its strands, how low on a clump's dome they start (a share of up to level, negative under it),
+/// how far round the dome they go before they hang (radians), how far they hang and how far out they go (shares
+/// of the clump's radius), their width at the top (the same), how much the light turns down along one, and the
+/// width of its darker rim.
 const STRANDS_LOWEST: f64 = 0.2;
 const STRAND_LONG: f64 = 2.2;
 const STRAND_OUT: f64 = 0.25;
@@ -220,7 +200,6 @@ pub fn constants() -> String {
     let mut text = String::new();
     let _ = writeln!(text, "const CLUMPS: u32 = {CLUMPS}u;");
     let _ = writeln!(text, "const LEAVES_PER_CLUMP: u32 = {LEAVES_PER_CLUMP}u;");
-    let _ = writeln!(text, "const WILLOW_CLUMPS: u32 = {WILLOW_CLUMPS}u;");
     let _ = writeln!(text, "const PINE_PADS: u32 = {PINE_PADS}u;");
     let _ = writeln!(text, "const APPLES: u32 = {APPLES}u;");
     let _ = writeln!(text, "const BIRCH_CLUMPS: u32 = {BIRCH_CLUMPS}u;");
@@ -238,7 +217,6 @@ pub fn constants() -> String {
         text,
         "const APPLE_COLOUR: vec3<f32> = vec3<f32>({red:?}, {green:?}, {blue:?});"
     );
-    let _ = writeln!(text, "const STRANDS_PER_CLUMP: u32 = {STRANDS_PER_CLUMP}u;");
     let _ = writeln!(
         text,
         "const FEW_LEAVES_PER_CLUMP: u32 = {FEW_LEAVES_PER_CLUMP}u;"
@@ -285,13 +263,6 @@ pub fn constants() -> String {
         ("BARK_LINES", BARK_LINES),
         ("BARK_LINE_WIDE", BARK_LINE_WIDE),
         ("BARK_LINE_DARK", BARK_LINE_DARK),
-        ("WILLOW_TRUNK", WILLOW_TRUNK),
-        ("WILLOW_TOP_CLUMP", WILLOW_TOP_CLUMP),
-        ("WILLOW_TOP_UP", WILLOW_TOP_UP),
-        ("WILLOW_RING_OUT", WILLOW_RING_OUT),
-        ("WILLOW_RING_UP_LEAST", WILLOW_RING_UP_LEAST),
-        ("WILLOW_RING_UP_MOST", WILLOW_RING_UP_MOST),
-        ("WILLOW_RING_CLUMP", WILLOW_RING_CLUMP),
         ("STRANDS_LOWEST", STRANDS_LOWEST),
         ("STRAND_LONG", STRAND_LONG),
         ("STRAND_OUT", STRAND_OUT),

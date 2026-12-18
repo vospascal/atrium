@@ -154,7 +154,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `sight.rs` | the part of the ground the screen sees, as a convex polygon (the hull of the screen's corners on the paper and on the highest ground); which chunks it touches |
 | `terrain.rs` | the ground: a mesh for each chunk from its `Ground`, the height at a point (the same triangles), the ray against the ground |
 | `trees.rs` | the trees: an instance for each, the shadows, the shapes every tree is an instance of, the light |
-| `trees.wgsl`, `trees_shader.rs` | how a tree is drawn: its trunk, its crown as a ball in three flat tones, and seen near as the sketches' trees are, clumps of leaf rosettes on a branching trunk, as a willow, clumps whose leaves hang down in strands, as a pine, flat pads high on a bare trunk, as an apple tree, a crown with apples on a thick trunk, as a birch, small clumps along a slim white trunk, as an alder, clumps along upright limbs on a trunk with spreading roots, or as one of the 27 trees of Pascal's reference sheets and pictures, the general tree drawn from its species' row (`tree_species.rs`: a leader or limbs, the crown's outline, clump size, how ragged, how dark inside, tiers for a conifer, leaves hanging in strands for a weeping willow, bark); every trunk one smooth curve flaring at its foot, in three tones with bark lines (`docs/plant-and-tree-shaders.md`); the constants written in front of it |
+| `trees.wgsl`, `trees_shader.rs` | how a tree is drawn: its trunk, its crown as a ball in three flat tones, and seen near as the sketches' trees are, clumps of leaf rosettes on a branching trunk, as a pine, flat pads high on a bare trunk, as an apple tree, a crown with apples on a thick trunk, as a birch, small clumps along a slim white trunk, as an alder, clumps along upright limbs on a trunk with spreading roots, or as one of the 27 trees of Pascal's reference sheets and pictures, the general tree drawn from its species' row (`tree_species.rs`: a leader or limbs, the crown's outline, clump size, how ragged, how dark inside, tiers for a conifer, leaves hanging in strands for a weeping willow, bark); every trunk one smooth curve flaring at its foot, in three tones with bark lines (`docs/plant-and-tree-shaders.md`); the constants written in front of it |
 | `ground.rs` | a chunk's heights as the app holds them (`Ground`), made from the generator's `Heights` or from a function, so that a scene written by hand has a ground too |
 | `land.rs` | what comes with a chunk: its ground, its trees and its water field |
 | `waves.rs` | the water's physics, pure: wavelength, speed and shoaling of a swell over a beach, where it breaks, how long it takes to reach the shore, ripples |
@@ -1407,7 +1407,7 @@ times:  0
 
 A faked scene may stand trees on its ground, one line each, `tree: at=east,north radius=metres height=metres
 colour=5f7a3a growth=crown` (the line round the crown is its colour at two thirds, the trunk the drawing's;
-`growth=willow`, `growth=pine`, `growth=apple`, `growth=birch`, `growth=alder`, or a species by its name,
+`growth=pine`, `growth=apple`, `growth=birch`, `growth=alder`, or a species by its name,
 `growth=oak`, `growth=copper-beech`, ...: `atrium_tiles::Species::name`); with trees
 and no `shape:` the ground is a plain grey floor, so a shader of what stands is seen alone
 (`crowns-alone-on-a-grey-floor`).
@@ -2246,8 +2246,8 @@ heath, a marsh and a bog can follow as rows.
   with no row grows nothing here.
 - **A bulb field is tulips in flower, in beds** (`Form::Tulip`, 2026-12-17; Pascal: "Tulip Fields are next"): 54 cm,
   clumps of a few flowers, each a stem with a broad leaf from its foot and an egg-shaped flower in its bed's colour.
-  The beds' width and colours are the drawing's stripes' (the tiles' `TileKind::beds`), with a path
-  of bare brown soil a metre wide along each edge between two (`plants::BED_PATH`, `BED_SOIL_COLOUR`). What it took: one tulip on every tuft's
+  The beds' width and colours are the tiles' (`TileKind::beds`), as the drawing draws them, with a path
+  of bare brown soil a metre wide along each edge between two (`plants::BED_PATH`, the tiles' `Beds::soil`). What it took: one tulip on every tuft's
   place over the whole field was "packed to tight", single plants on soil were "just stalks with a flower", and
   what reads as his pictures of fields is close clumps with big leaves, dark green under them, deep colours, a
   shadow on the path. The paths were grass first, from a game's picture,
@@ -2282,9 +2282,8 @@ heath, a marsh and a bog can follow as rows.
     the bed does.
   - The beds are straight. They bent in two slow waves for a day ("little less straight", said of stripes that ran one
     way over the map); a bed that bends does not lie along a straight ditch.
-  - Known gap: the drawing still has its stripes one way over every bulb field, so from as far as a bed is not seen the
-    shader paints a planted field the mean of the beds' colours (`BED_MEAN`) over them, and the far ground's picture of
-    the drawing, where it shows, has the old stripes.
+  - From as far as a bed is not seen the shader paints a planted field the mean of the beds' colours (`BED_MEAN`);
+    the drawing under it, where it shows, has the field's own beds (the tiles' `BulbFields::drawn`).
 - **Under the tulips the ground is leaf green only near and when the view looks between the stems.** From straight
   above the flowers stand edge on and are not drawn, and from far a bed is a band of colour, so there the ground
   is the bed's colour; `LEAVES_SEEN_BELOW`, `LEAVES_HIDDEN_ABOVE` and `LEAVES_GAP` in `water.wgsl` say where the
@@ -2297,14 +2296,17 @@ heath, a marsh and a bog can follow as rows.
   zigzag, brown where they mixed with the grass (Pascal: "this looks bit off", "at the lines"). `Ground::bulbs` is
   the share of a sample and its eight neighbours in the field, and the shader's edge is where that is a half, a
   straight line along a straight edge. That line lies up to half a metre from the drawing's, so a verge of grass
-  0.7 m wide (`FIELD_VERGE`) covers the sliver of the drawing's stripe between
+  0.7 m wide (`FIELD_VERGE`) covers the sliver of the drawing's field between
   (`tulip-field-edge-by-pasture-tiles`). A wood's floor and a bog's moss still have the yes or no.
-- **The beds turn the other way than the pattern's text reads.** The drawing has the ground in a group turned
-  upside down (`scale(1,-1)`, metres east and north), and a pattern lies in the frame of what it fills, so
-  `rotate(20)` turns the stripes from north towards the west, not the east. The paths lay across the colours until
-  a picture from above showed it; `a_bed_of_a_bulb_field_is_one_stripe_of_the_drawing_and_the_next_bed_another`
-  asks the drawn pieces themselves.
-- Known gaps of the bulb field: every field has the same beds, 4 m wide at 20 degrees, bending the same way; the
+- **The drawing is asked, not trusted.** When the beds were a pattern in the drawing, the paths lay across its
+  colours until a picture from above showed that the pattern turned the other way than its text read (the ground is
+  in a group turned upside down). `the_drawing_has_the_beds_and_the_headland_the_tiles_tell_of` asks the drawn
+  pieces themselves that a bed is its colour and the headland soil where the tiles say.
+- **A dike is grass from foot to foot** (the tiles' `Grounds::on_a_dike`, 2026-12-18): its slopes' ground is the
+  field's beside it, and the wheat grew up them. On a dike `Land::of` grows the dike's grass, greens the ground of a
+  field that is not grass as the dune's grass does (`Ground::with_grass`), and keeps the wheat's margin and wheel
+  tracks off it, so the margin of flowers lies at the dike's foot (`wheat-by-a-dike-tiles`).
+- Known gaps of the bulb field: every field's beds are 4 m wide in the same four colours; the
   tulips themselves take no shadow and cast none on each other; seen from steeply above the flowers are small, as
   they are upright cards; the paths are a metre wide where a real field's are half that.
 - **The generator says the kind of ground at every metre** (`atrium_tiles::Grounds`, `Pieces::grounds`,

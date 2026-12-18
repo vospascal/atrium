@@ -1,0 +1,12 @@
+shows:  Wheat by a dike, seen near on real tiles under an afternoon sun: the wheat and its margin of grass and flowers stop at the dike's foot, and the dike is grass from foot to foot, its slopes as its crest
+scene:  tiles
+seed:   3
+map:
+  cr cr cr cr dk pa
+   cr cr cr cr dk pa
+  cr cr cr cr dk pa
+   cr cr cr cr dk pa
+camera: view=122,-50,24 tilt=62 turn=8
+wind:   4,225
+hour:   15
+times:  0
