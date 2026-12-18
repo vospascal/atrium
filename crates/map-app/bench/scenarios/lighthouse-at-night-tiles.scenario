@@ -1,0 +1,13 @@
+shows:  The lighthouse on its dune at night, seen wide on real tiles from the sea inland: its lantern glows and its two beams sweep the haze, a group of two flashes every ten seconds
+scene:  tiles
+map:
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+  se se se sa sa sa sa sa sa sa sa pa
+   se se se sa sa sa sa sa sa sa sa pa
+camera: view=250,-90,320 tilt=50 turn=270
+wind:   4,225
+hour:   23.5
+times:  0, 1.5, 4

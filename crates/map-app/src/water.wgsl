@@ -211,7 +211,9 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     let down = abs(normalize(view.position.xyz - vec3<f32>(fragment.world, fragment.elevation)).z);
     let between_the_stems = (1.0 - smoothstep(LEAVES_SEEN_BELOW, LEAVES_HIDDEN_ABOVE, down))
         * detail_seen(LEAVES_GAP, footprint);
-    let bed = mix(flowers, TULIP_LEAVES, between_the_stems);
+    // the ground between the stems is under the leaves, in their shade but near the bed's edge on the sun's side
+    let leaves = TULIP_LEAVES * in_the_bed_shade(bed_sunlit(beds, BED_WIDTH, BED_PATH, lie, TULIPS_HEIGHT));
+    let bed = mix(flowers, leaves, between_the_stems);
     let on_a_path = clamp(0.5 + (0.5 * BED_PATH - abs(from_an_edge)) / max(footprint, 0.001), 0.0, 1.0)
         * detail_seen(BED_PATH, footprint);
     let shadow_reach = TULIPS_HEIGHT * dot(view.light.xy, lie) / max(view.light.z, 0.05);

@@ -1281,6 +1281,7 @@ mod tests {
             (1440, 900),
             None,
             None,
+            [[0.0; 4]; 8],
         );
         let draws = draw_list(&with);
         assert!(

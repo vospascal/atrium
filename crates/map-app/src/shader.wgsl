@@ -107,6 +107,32 @@ fn bed_across(world: vec2<f32>, lie: vec2<f32>, width: f32) -> f32 {
     return dot(world, lie) / width;
 }
 
+// How far the sun's light goes into a bed of tulips before half of it is caught by their leaves, in metres. By
+// eye, for a bed planted close: the flowers on top are in the sun, the leaves under them in shade.
+const BED_LIGHT_HALF_IN: f32 = 0.18;
+
+// How much of the sun reaches a point `depth` metres under the top of a bed of tulips, at `across` in its beds
+// (`bed_across`) of `width` metres with paths of `path` between them, lying the way `lie`: a bed is taken as a
+// block of leaves as tall as its tulips, as for its shadow on the path, and the light is the less the further
+// the sun's ray goes through the block, down from its top or in from its side on the sun's side. 1 in full sun,
+// towards 0 deep in a bed under a low sun; the ground's shader and the plants' both ask this.
+fn bed_sunlit(across: f32, width: f32, path: f32, lie: vec2<f32>, depth: f32) -> f32 {
+    let sun = normalize(view.light.xyz);
+    let within = across - floor(across);
+    let towards = dot(sun.xy, lie);
+    // to the bed's edge on the sun's side, across the beds
+    let to_edge = max(select(within, 1.0 - within, towards > 0.0) * width - 0.5 * path, 0.0);
+    let through_top = max(depth, 0.0) / max(sun.z, 0.001);
+    let through_side = to_edge / max(abs(towards), 0.0001);
+    return exp2(-min(through_top, through_side) / BED_LIGHT_HALF_IN);
+}
+
+// What a colour in a bed of tulips is multiplied by where `sunlit` (`bed_sunlit`) of the sun reaches it: the shade
+// of a thing's shadow (`view.ground`) where less than about a third does, in a hard step, as a tree's shadow is.
+fn in_the_bed_shade(sunlit: f32) -> vec3<f32> {
+    return mix(view.ground.yzw, vec3<f32>(1.0), smoothstep(0.3, 0.45, sunlit));
+}
+
 // Which of `count` colours the bed at `across` (`bed_across`) has: they come again and again across the field.
 fn bed_number(across: f32, count: i32) -> i32 {
     let bed = i32(floor(across));

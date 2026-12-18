@@ -289,3 +289,12 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-18 `swatches-every-kind-of-land-tiles@0.png`: Pascal approved 2026-12-18: the crop by the wiel's dike stops at its foot; the bulb field's bank over the drawing's pasture
 - 2026-12-18 `tulip-field-edge-by-pasture-tiles@0.png`: Pascal approved 2026-12-18: the drawing under a bulb field's bank is a pasture's, each field drawn as the tiles lay it
 - 2026-12-18 `tulip-fields-wide-tiles@0.png`: Pascal approved 2026-12-18: the drawing under a bulb field's bank is a pasture's, each field drawn as the tiles lay it
+- 2026-12-18 `lighthouse-at-night-tiles@0.png`: Eierland at night: lantern glow and its group of two turning white beams, Fl(2) W 10s; Pascal approved 2026-12-18
+- 2026-12-18 `lighthouse-at-night-tiles@1.5.png`: Eierland at night: lantern glow and its group of two turning white beams, Fl(2) W 10s; Pascal approved 2026-12-18
+- 2026-12-18 `lighthouse-at-night-tiles@4.png`: Eierland at night: lantern glow and its group of two turning white beams, Fl(2) W 10s; Pascal approved 2026-12-18
+- 2026-12-18 `offshore-lighthouse-at-night-tiles@0.png`: the offshore lighthouse at night as the Alte Weser: fixed white, red and green sectors round the tower; Pascal approved 2026-12-18
+- 2026-12-18 `tulip-field-edge-by-pasture-tiles@0.png`: a bed of tulips shades itself as a block of leaves and a tulip's cup is drawn as seen from the eye; Pascal approved 2026-12-18
+- 2026-12-18 `tulip-fields-wide-tiles@0.png`: a bed of tulips shades itself as a block of leaves and a tulip's cup is drawn as seen from the eye; Pascal approved 2026-12-18
+- 2026-12-18 `tulips-by-a-ditch-and-a-dike-tiles@0.png`: a bed of tulips shades itself as a block of leaves and a tulip's cup is drawn as seen from the eye; Pascal approved 2026-12-18
+- 2026-12-18 `tulips-in-a-bulb-field-close-tiles@0.png`: a bed of tulips shades itself as a block of leaves and a tulip's cup is drawn as seen from the eye; Pascal approved 2026-12-18
+- 2026-12-18 `swatches-every-kind-of-land-tiles@0.png`: a bed of tulips shades itself as a block of leaves and a tulip's cup is drawn as seen from the eye; Pascal approved 2026-12-18

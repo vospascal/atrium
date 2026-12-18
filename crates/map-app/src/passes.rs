@@ -20,6 +20,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::camera::PassView;
 use crate::debug_view::DebugView;
+use crate::landmarks::LampsTold;
 use crate::look::{self, Look};
 use crate::sun::{self, Light};
 
@@ -151,6 +152,8 @@ pub struct PassUniform {
     /// Walking, the light's tint the sky is freed of (1 in the last place): the sky's colours are its own at
     /// each hour, and a sunset's sky is far brighter than the land under it, which the tint darkens.
     pub sky: [f32; 4],
+    /// The lighthouses' lamps, as `landmarks::lamps_told` tells them: none by day.
+    pub lamps: LampsTold,
 }
 
 /// What a pass over the frame is given, decided before the GPU: the camera's terms and the numbers of the
@@ -166,6 +169,8 @@ pub struct PassPlan {
     pub shadows: bool,
     /// The far land fading into the sky's haze, from eye height.
     pub haze: bool,
+    /// The light of a lighthouse in the haze: a lamp shows.
+    pub lamps: bool,
     /// `frame.look`.
     pub look: Arc<Look>,
 }
@@ -173,15 +178,17 @@ pub struct PassPlan {
 impl PassPlan {
     /// Whether the passes are on for any reason (a debug view of them counts).
     pub fn any(&self) -> bool {
-        self.depth_of_field || self.occlusion || self.shadows || self.haze
+        self.depth_of_field || self.occlusion || self.shadows || self.haze || self.lamps
     }
 }
 
-/// The plan for a frame of `size` pixels seen from `view` in `light` (the drawing's own when `None`), or `None`
-/// if nothing is to be done: both passes off, no debug view of one and no sun's shadow to see, or a debug view of
+/// The plan for a frame of `size` pixels seen from `view` in `light` (the drawing's own when `None`), with the
+/// lighthouses' `lamps` as they are told at this moment, or `None` if nothing is to be done: both passes off, no debug view of one and no sun's shadow to see, or a debug view of
 /// the water, which shows what the shader is given and is not blurred or shaded. A debug view of a pass turns its
 /// pass on whatever the setting (`circle` shows the mild mode's circle when the mode is off). The trees' shadows
 /// by the sun are not a setting: they are the sun's whenever there is one high enough to cast them.
+// each argument is a thing of its own the frame is seen in; a struct of them would be built only to call this
+#[allow(clippy::too_many_arguments)]
 pub fn plan(
     passes: Passes,
     debug: DebugView,
@@ -190,6 +197,7 @@ pub fn plan(
     size: (u32, u32),
     light: Option<&Light>,
     haze: Option<[f32; 3]>,
+    lamps: LampsTold,
 ) -> Option<PassPlan> {
     if debug.for_water() != DebugView::Off {
         return None;
@@ -206,7 +214,8 @@ pub fn plan(
     // the haze is of a walk: from above the map is a model on a table, with no air between
     let haze = haze.filter(|_| view.view.walking);
     let tint = light.map_or([1.0; 3], |light| light.tint);
-    if !depth_of_field && !occlusion && sun.is_none() && haze.is_none() {
+    let lamps_show = (0..lamps.len() / 2).any(|index| lamps[2 * index][3] > 0.0);
+    if !depth_of_field && !occlusion && sun.is_none() && haze.is_none() && !lamps_show {
         return None;
     }
     let (width, height) = (size.0 as f32, size.1 as f32);
@@ -277,6 +286,7 @@ pub fn plan(
         } else {
             [1.0, 1.0, 1.0, 0.0]
         },
+        lamps,
     };
     Some(PassPlan {
         uniform,
@@ -284,6 +294,7 @@ pub fn plan(
         occlusion,
         shadows: sun.is_some(),
         haze: haze.is_some(),
+        lamps: lamps_show,
         look: frame_look.clone(),
     })
 }
@@ -291,6 +302,28 @@ pub fn plan(
 /// The shader's text: the constants and the look's functions in front of `passes.wgsl`.
 pub fn shader_text() -> String {
     let mut text = String::new();
+    text.push_str(&format!(
+        "// how many lamps the pass is told of (`landmarks::MOST_LAMPS`)\nconst LAMPS: i32 = {};\n",
+        crate::landmarks::MOST_LAMPS
+    ));
+    text.push_str("// a fixed light's sectors (`landmarks::LAMP_SECTORS`): from and to which bearing, radians from its tower's way, and its colour\n");
+    text.push_str(&format!(
+        "const SECTORS: array<vec4<f32>, {count}> = array<vec4<f32>, {count}>(",
+        count = 2 * crate::landmarks::LAMP_SECTORS.len()
+    ));
+    for (index, (from, to, [red, green, blue])) in crate::landmarks::LAMP_SECTORS.iter().enumerate()
+    {
+        let separator = if index == 0 { "" } else { ", " };
+        text.push_str(&format!(
+            "{separator}vec4<f32>({:?}, {:?}, 0.0, 0.0), vec4<f32>({red:?}, {green:?}, {blue:?}, 0.0)",
+            from.to_radians() as f32,
+            to.to_radians() as f32,
+        ));
+    }
+    text.push_str(&format!(
+        ");\nconst SECTOR_COUNT: i32 = {};\n",
+        crate::landmarks::LAMP_SECTORS.len()
+    ));
     text.push_str(&format!(
         "// the tangent of the sun's angular radius (`sun::ANGULAR_RADIUS_DEGREES`): the penumbra's spread\nconst SUN_SPREAD: f32 = {:?};\n",
         sun::ANGULAR_RADIUS_DEGREES.to_radians().tan() as f32
@@ -312,6 +345,9 @@ pub fn look_vecs() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No lamp shows.
+    const NO_LAMPS: LampsTold = [[0.0; 4]; 8];
     use crate::camera::Camera;
     use crate::geometry::{MetreRect, PixelRect};
 
@@ -428,8 +464,9 @@ mod tests {
         let look = look::FRAME.defaults();
         let view = view(50.0, 150.0);
         let off = Passes::NONE;
-        let at =
-            |light: Option<&Light>, debug| plan(off, debug, &look, &view, (1440, 900), light, None);
+        let at = |light: Option<&Light>, debug| {
+            plan(off, debug, &look, &view, (1440, 900), light, None, NO_LAMPS)
+        };
         assert!(at(None, DebugView::Off).is_none(), "the drawing's light");
         let evening = Light::at(18.0);
         let planned = at(Some(&evening), DebugView::Off).unwrap();
@@ -467,11 +504,31 @@ mod tests {
             dof: DepthOfField::Mild,
             occlusion: true,
         };
-        let planned = plan(start, DebugView::Off, &look, &view, (1440, 900), None, None).unwrap();
+        let planned = plan(
+            start,
+            DebugView::Off,
+            &look,
+            &view,
+            (1440, 900),
+            None,
+            None,
+            NO_LAMPS,
+        )
+        .unwrap();
         assert!(planned.depth_of_field && planned.occlusion);
         // what the shader is given is shown as it is, not blurred and not shaded
         for water_view in [DebugView::Depth, DebugView::Shelter, DebugView::Slope] {
-            assert!(plan(start, water_view, &look, &view, (1440, 900), None, None).is_none());
+            assert!(plan(
+                start,
+                water_view,
+                &look,
+                &view,
+                (1440, 900),
+                None,
+                None,
+                NO_LAMPS
+            )
+            .is_none());
         }
         // a pass's own view is still drawn
         assert!(plan(
@@ -481,7 +538,8 @@ mod tests {
             &view,
             (1440, 900),
             None,
-            None
+            None,
+            NO_LAMPS
         )
         .is_some());
     }
@@ -491,9 +549,29 @@ mod tests {
         let look = look::FRAME.defaults();
         let view = view(50.0, 150.0);
         let off = Passes::NONE;
-        assert!(plan(off, DebugView::Off, &look, &view, (1440, 900), None, None).is_none());
+        assert!(plan(
+            off,
+            DebugView::Off,
+            &look,
+            &view,
+            (1440, 900),
+            None,
+            None,
+            NO_LAMPS
+        )
+        .is_none());
         // a water debug view is not a pass
-        assert!(plan(off, DebugView::Depth, &look, &view, (1440, 900), None, None).is_none());
+        assert!(plan(
+            off,
+            DebugView::Depth,
+            &look,
+            &view,
+            (1440, 900),
+            None,
+            None,
+            NO_LAMPS
+        )
+        .is_none());
         let circle = plan(
             off,
             DebugView::Circle,
@@ -502,6 +580,7 @@ mod tests {
             (1440, 900),
             None,
             None,
+            NO_LAMPS,
         )
         .unwrap();
         assert!(circle.depth_of_field && !circle.occlusion);
@@ -514,6 +593,7 @@ mod tests {
             (1440, 900),
             None,
             None,
+            NO_LAMPS,
         )
         .unwrap();
         assert!(occlusion.occlusion && !occlusion.depth_of_field);
@@ -541,6 +621,7 @@ mod tests {
                 (1440, height),
                 None,
                 None,
+                NO_LAMPS,
             )
         };
         let mild_900 = at(mild, &close, 900).unwrap();
@@ -600,6 +681,7 @@ mod tests {
             (1440, 900),
             Some(&dusk),
             Some(haze),
+            NO_LAMPS,
         )
         .expect("the haze is a pass of its own");
         assert!(planned.any() && planned.haze);
@@ -616,7 +698,8 @@ mod tests {
             &above,
             (1440, 900),
             None,
-            Some(haze)
+            Some(haze),
+            NO_LAMPS
         )
         .is_none());
         // Koschmieder: at the visibility a thing keeps 2 % of its own colour

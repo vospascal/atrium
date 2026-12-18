@@ -139,6 +139,8 @@ pub struct Screen {
     /// The landmarks on `terrain`, placed when a frame first asks after a chunk came or went: placing them
     /// is a model of a quarter of a million vertices, 1.5 ms, and was done every frame.
     landmarks: std::sync::OnceLock<crate::landmarks::Placed>,
+    /// The lighthouses' lamps on `terrain`, found with the landmarks.
+    lamps: std::sync::OnceLock<Vec<crate::landmarks::Lamp>>,
     /// The birds put over the map by hand (a scenario's): where each is comes from the living water's time
     /// and the wind.
     birds: Vec<crate::birds::Bird>,
@@ -242,6 +244,7 @@ impl Screen {
     /// A chunk came or went: the landmarks, the walls and the surroundings on the chunks are made again.
     fn forget_what_stands_on_the_chunks(&mut self) {
         self.landmarks = std::sync::OnceLock::new();
+        self.lamps = std::sync::OnceLock::new();
         self.walls.forget();
         self.surroundings.forget();
     }
@@ -261,6 +264,7 @@ impl Screen {
             walked_at: None,
             terrain: Terrain::new(),
             landmarks: std::sync::OnceLock::new(),
+            lamps: std::sync::OnceLock::new(),
             birds: Vec::new(),
             sky_birds: false,
             sky: std::sync::Mutex::default(),
@@ -1606,14 +1610,23 @@ impl Screen {
                 shelter: self.sheltered.under(self.wind.towards()),
             }),
             passes: camera.as_ref().and_then(|camera| {
+                let view = camera.pass_view();
+                let lamps = crate::landmarks::lamps_told(
+                    self.lamps
+                        .get_or_init(|| crate::landmarks::lamps_on(&self.terrain)),
+                    f64::from(self.seconds),
+                    self.hour.map_or(0.0, |hour| Light::at(hour).lamps),
+                    [view.position[0], view.position[1]],
+                );
                 passes::plan(
                     self.passes,
                     self.debug,
                     &self.frame_look,
-                    &camera.pass_view(),
+                    &view,
                     world_size(self.window_width, self.window_height, self.world_scale),
                     self.hour.map(Light::at).as_ref(),
                     Some(self.sky_colours().horizon),
+                    lamps,
                 )
             }),
         })

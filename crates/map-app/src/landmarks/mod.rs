@@ -6,6 +6,7 @@
 //! Pure: the triangles are a function of where the landmarks are, of the ground and of the models.
 
 mod beach_post;
+mod lamp;
 mod lighthouse;
 mod offshore_lighthouse;
 mod round_bale;
@@ -18,6 +19,10 @@ use crate::model::{Model, ModelledVertex};
 use crate::plants::PlantField;
 use crate::terrain::Terrain;
 use crate::trees;
+
+pub use lamp::{
+    told as lamps_told, Lamp, Told as LampsTold, MOST as MOST_LAMPS, SECTORS as LAMP_SECTORS,
+};
 
 /// How a kind of landmark is made: its model, how high it stands over its foot, how wide it is (`None`:
 /// as wide as its model is for that height), how far it goes into the ground, in metres, and what its foot
@@ -101,6 +106,32 @@ pub fn triangles(terrain: &Terrain) -> Vec<(LandmarkKind, Vec<ModelledVertex>)> 
     }
     by_kind.sort_by_key(|(kind, _)| *kind);
     by_kind
+}
+
+/// The lamps of the lighthouses on `terrain`'s held chunks: each in the middle of its lantern over the tower's
+/// foot as it is placed (`placed`).
+pub fn lamps_on(terrain: &Terrain) -> Vec<Lamp> {
+    terrain
+        .landmarks()
+        .filter_map(|landmark| {
+            let beacon = lamp::beacon(landmark.kind())?;
+            let foot = foot(
+                landmark.kind(),
+                landmark.east(),
+                landmark.north(),
+                |east, north| terrain.height_or_paper(east, north),
+            );
+            Some(Lamp {
+                at: [
+                    landmark.east(),
+                    landmark.north(),
+                    foot + beacon.lamp_at * form(landmark.kind()).height,
+                ],
+                turn: landmark.turn(),
+                beacon,
+            })
+        })
+        .collect()
 }
 
 /// The colour of the concrete footing round a lighthouse's foot (`lighthouse::FOOTING`): a weathered light
@@ -199,6 +230,23 @@ pub fn lit(normal: [f64; 3]) -> [u8; 4] {
     ]
 }
 
+/// How high the foot of a landmark of `kind` at `east`, `north` is, on the ground `ground` says: the lowest of
+/// the ground at its middle and round its rim, or the foot of its mound.
+fn foot(kind: LandmarkKind, east: f64, north: f64, ground: impl Fn(f64, f64) -> f64) -> f64 {
+    let rim = rim(kind);
+    match form(kind).stands {
+        Stands::OnItsMound => kind
+            .mound()
+            .map_or_else(|| ground(east, north), |mound| mound.foot_level),
+        Stands::OnTheGround => (0..8)
+            .map(|step| {
+                let angle = f64::from(step) * std::f64::consts::FRAC_PI_4;
+                ground(east + rim * angle.cos(), north + rim * angle.sin())
+            })
+            .fold(ground(east, north), f64::min),
+    }
+}
+
 /// A landmark of `kind` whose foot is at `east`, `north`, on the ground `ground` says: its model made
 /// `Form::height` high over its foot and `Form::sunk` under it, as wide as `Form::width` or its model's
 /// proportion, the foot at the lowest of the ground at its middle and round its rim so no side of it hangs
@@ -217,19 +265,8 @@ fn placed(
     let across = f64::from((most[0] - least[0]).max(most[2] - least[2]));
     let tall = (form.height + form.sunk) / f64::from(most[1] - least[1]);
     let wide = form.width.map_or(tall, |width| width / across);
-    let rim = rim(kind);
     let (sin, cos) = turn.sin_cos();
-    let foot = match form.stands {
-        Stands::OnItsMound => kind
-            .mound()
-            .map_or_else(|| ground(east, north), |mound| mound.foot_level),
-        Stands::OnTheGround => (0..8)
-            .map(|step| {
-                let angle = f64::from(step) * std::f64::consts::FRAC_PI_4;
-                ground(east + rim * angle.cos(), north + rim * angle.sin())
-            })
-            .fold(ground(east, north), f64::min),
-    };
+    let foot = foot(kind, east, north, &ground);
     let points: Vec<ModelledVertex> = model
         .points
         .iter()

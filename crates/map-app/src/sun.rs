@@ -186,6 +186,12 @@ const NIGHT_COLOUR: [f64; 3] = [0.62, 0.76, 1.0];
 /// the end of nautical twilight.
 const NIGHT_FROM_DEGREES: f64 = -12.0;
 
+/// Where a lighthouse's lamp comes on and where its light has its whole strength in the dark, as the sun's
+/// elevation in degrees: a light is switched on by a sensor of the daylight as the sun sets, and its beams show
+/// as the sky darkens, whole at the end of civil twilight. By eye.
+const LAMPS_ON_FROM_DEGREES: f64 = 1.0;
+const LAMPS_WHOLE_FROM_DEGREES: f64 = -6.0;
+
 /// How much of the real darkening of a shadow (`in_shade`) the picture shows. By eye: at noon a
 /// shadow is then about as dark as the drawing's own (a dark green over the ground at a quarter),
 /// and the drawn map keeps its light shadows; all of it would make them nearly half as bright as
@@ -216,6 +222,8 @@ pub struct Light {
     pub shade: Option<[f32; 3]>,
     /// The sky's share of the light on level ground (`sky_share`): 1 when the sun is down.
     pub sky_share: f32,
+    /// How much the lamps of the lighthouses show, from 0 by day to 1 in the dark (`LAMPS_ON_FROM_DEGREES`).
+    pub lamps: f32,
 }
 
 impl Light {
@@ -257,6 +265,12 @@ impl Light {
             tint: colour.map(|share| (share * shown) as f32),
             shade: (sun.elevation > 0.0 && seen).then(|| shade.map(|share| share as f32)),
             sky_share: sky_share(sun.elevation) as f32,
+            lamps: (1.0
+                - smoothstep(
+                    LAMPS_WHOLE_FROM_DEGREES,
+                    LAMPS_ON_FROM_DEGREES,
+                    sun.elevation.to_degrees(),
+                )) as f32,
         }
     }
 }
@@ -398,6 +412,20 @@ mod tests {
         let expected = NIGHT_COLOUR.map(|part| (part * NIGHT) as f32);
         assert_eq!(night.tint, expected);
         assert!(night.tint[2] > night.tint[0]);
+    }
+
+    #[test]
+    fn the_lamps_are_off_by_day_and_whole_in_the_dark_and_come_on_as_the_sun_sets() {
+        assert_eq!(Light::at(12.0).lamps, 0.0);
+        assert_eq!(Light::at(8.0).lamps, 0.0);
+        // midnight in June, the sun 13 degrees down
+        assert_eq!(Light::at(0.0).lamps, 1.0);
+        let mut last = 0.0;
+        for hour in [19.0, 20.0, 21.0, 21.5, 22.0, 22.5, 23.0, 24.0] {
+            let lamps = Light::at(hour).lamps;
+            assert!(lamps >= last, "{hour}: {lamps}");
+            last = lamps;
+        }
     }
 
     #[test]

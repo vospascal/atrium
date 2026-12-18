@@ -35,6 +35,8 @@ struct TuftFragment {
     @location(3) own: vec3<f32>,
     // the light on its mound (half Lambert: 0 facing away, 1 facing the light)
     @location(4) lit: f32,
+    // how much of the sun reaches it among its neighbours (`bed_sunlit`): 1 but in a bed of tulips
+    @location(5) sunlit: f32,
 }
 
 // By eye, all of them: the look of a tuft. They are not in a look file yet.
@@ -461,6 +463,7 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     fragment.head = vec4<f32>(0.0);
     fragment.own = vec3<f32>(0.0);
     fragment.lit = 0.0;
+    fragment.sunlit = 1.0;
 
     // its own numbers
     let salt = plant_hash(bitcast<u32>(i32(plant_chunk.corner.x)) + plant_hash(bitcast<u32>(i32(plant_chunk.corner.y))));
@@ -842,9 +845,32 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
     }
     // it turns its width to the camera, as a tuft, which is round, does
     let right = normalize(vec3<f32>(view.row_x.xy, 0.0) + vec3<f32>(0.00001, 0.0, 0.0));
-    let place = foot
+    var place = foot
         + vec3<f32>(lean * along * along * height + leaf_out, height * along * (1.0 - 0.2 * dot(lean, lean) * along))
         + right * side * across * 0.5;
+    if (tulip && !far && point >= 3u) {
+        // a tulip's flower is a closed cup, round about its stem: drawn as it is seen from the eye, an egg as long
+        // as the cup along its stem seen from the side and a round as wide as it seen down its stem from above,
+        // where an upright card stood edge on and was a sliver
+        let stem_top = foot + vec3<f32>(lean * TULIP_STEM_UNTIL * TULIP_STEM_UNTIL * height,
+            height * TULIP_STEM_UNTIL * (1.0 - 0.2 * dot(lean, lean) * TULIP_STEM_UNTIL));
+        let axis = normalize(vec3<f32>(lean * 2.0 * TULIP_STEM_UNTIL * height,
+            height * (1.0 - 0.4 * dot(lean, lean) * TULIP_STEM_UNTIL)));
+        let cup_long = (1.0 - TULIP_STEM_UNTIL) * height;
+        let cup_wide = width * TULIP_WIDTH;
+        let middle = stem_top + axis * 0.5 * cup_long;
+        let seen_along = normalize(middle - view.position.xyz);
+        let down_it = dot(axis, seen_along);
+        var up_seen = axis - seen_along * down_it;
+        if (length(up_seen) < 0.001) {
+            up_seen = view.row_y.xyz - seen_along * dot(view.row_y.xyz, seen_along);
+        }
+        up_seen = normalize(up_seen);
+        let across_seen = normalize(cross(seen_along, up_seen));
+        let seen_long = sqrt(cup_long * cup_long * (1.0 - down_it * down_it) + cup_wide * cup_wide * down_it * down_it);
+        let up_the_cup = (along - TULIP_STEM_UNTIL) / (1.0 - TULIP_STEM_UNTIL);
+        place = middle + up_seen * (up_the_cup - 0.5) * seen_long + across_seen * side * across * 0.5;
+    }
 
     fragment.clip = project(place);
     fragment.uv = vec2<f32>(PICTURE_MIN) + PICTURE_SPAN * metres / CHUNK_SIDE;
@@ -881,6 +907,9 @@ fn tuft_at(tuft: u32, point: u32, far: bool) -> TuftFragment {
         }
     }
     if (tulip) {
+        // the sun among the bed's leaves, at this point's height in it
+        let lie = bed_lie(nearest.z, BED_DIRECTIONS);
+        fragment.sunlit = bed_sunlit(beds, BED_WIDTH, BED_PATH, lie, grown.y - height * along);
         fragment.own = TULIP_GREEN * (1.0 + shade);
         // its flower is its bed's colour, this much lighter or darker
         let flower_shade = 1.0 + (fract(bush.pick * 7.31) - 0.5) * 2.0 * TULIP_SHADE;
@@ -978,6 +1007,8 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
         if (along > TULIP_STEM_UNTIL) {
             colour = fragment.head.rgb;
         }
+        // in the shade of the bed's other leaves and flowers where little of the sun reaches it
+        colour = colour * in_the_bed_shade(fragment.sunlit);
     }
     return vec4<f32>(mix(afar, colour, detail_seen(fragment.shape.y, fragment.shape.z)), 1.0);
 }

@@ -601,9 +601,28 @@ the waves cut behind it, at low water its top dry. *Only the stones on the apron
 at high water's level with the bed painted on it, and what of a model is under the sheet is hidden at every
 tide, so the mound's sloping side has none, and the mound's top is just under high water so its stones show.
 
+*The lighthouses shine by night* (2026-12-18; Pascal: "The lighthouse light at night"; `landmarks/lamp.rs`, the
+light in `passes.wgsl`'s `lamp_light`, its numbers in `frame.look`). Each has the character of a real light. The
+Eierland light is a group of two white flashes every 10 s, Fl(2) W 10s, seen 29 nautical miles (Wikipedia,
+"Eierland Lighthouse"; Lighthouse Digest): two beams a turn apart by 1.5 s of the 10, turning clockwise. The Roter
+Sand has been dark since 1986 and is a day mark now (Wikipedia, "Roter Sand Lighthouse"), so the offshore one shines
+as its successor on the same bank, the Alte Weser, does: a fixed light, white, red and green by sector (F WRG;
+Wikipedia, "Alte Weser Lighthouse"). The lamps come on as the sun sets, from 1° over the horizon to whole at 6°
+under it, the end of civil twilight (`sun::Light::lamps`, by eye). The four lamps nearest the eye are told to the
+frame each frame (`lamp::told`); the pass that adds them runs only then.
+- *The light is added over the frame, along each pixel's ray, not cast.* The lantern is a glow round the ray's
+  nearest point to the lamp, in front of what the pixel shows; a beam is a cone, bright where the ray passes close
+  to its line, and flashes the lantern when it points at the eye. Nothing is lit by it on the ground: at the
+  lantern's height a beam passes over the map.
+- *A fixed light's haze falls off exponentially, in a thin slab at the lamp's height.* Over a dark night in
+  linear colour a hundredth of the light shows: a fall as the distance, then as its square, lit the sea out to the
+  map's edge 500 m away, as a fan of coloured searchlights. The slab and `sector_metres` keep it round the tower.
+- By eye: the lamp's height in each model (`lamp_at`), the sectors' bearings (they turn with the tower, and every
+  landmark faces the same way), every number of `frame.look`'s lamp lines.
+
 Known gaps: every post has the number 31 of the model, and every landmark faces the same way; no shadow of their
-own, no outline, no light in the lighthouse by night; seen from a map's width a post is under a pixel, as a real
-one is.
+own, no outline; the lights do not light the ground or the waves; seen from a map's width a post is under a pixel,
+as a real one is.
 
 ### Birds: the herring gull (2026-12-17)
 
@@ -2306,9 +2325,17 @@ heath, a marsh and a bog can follow as rows.
   field's beside it, and the wheat grew up them. On a dike `Land::of` grows the dike's grass, greens the ground of a
   field that is not grass as the dune's grass does (`Ground::with_grass`), and keeps the wheat's margin and wheel
   tracks off it, so the margin of flowers lies at the dike's foot (`wheat-by-a-dike-tiles`).
-- Known gaps of the bulb field: every field's beds are 4 m wide in the same four colours; the
-  tulips themselves take no shadow and cast none on each other; seen from steeply above the flowers are small, as
-  they are upright cards; the paths are a metre wide where a real field's are half that.
+- **A bed shades itself as its path is shaded, as a block** (2026-12-18; `bed_sunlit` and `in_the_bed_shade` in
+  `shader.wgsl`). The sun's ray from a point in a bed goes through the block of leaves up to its top or out at its
+  side on the sun's side, whichever is shorter, and half the light is caught each 18 cm of it (by eye). A point
+  that keeps less than about a third is in the shade colour a tree's shadow has, in a hard step: the flowers on
+  top and the bed's edge on the sun's side are in the sun, the leaves under them and the ground between the stems
+  in shade. Each tulip is told it at each point of its strip, so it costs no more than a varying.
+- **A tulip's cup is drawn as it is seen from the eye, not as a card.** Every other tuft is an upright card turned
+  to the camera, which from straight above is edge on, a sliver: the flowers vanished into their bed's colour. The
+  cup is an egg about its stem, as long as the cup seen from the side and a round as wide as it seen down the stem.
+- Known gaps of the bulb field: every field's beds are 4 m wide in the same four colours; the paths are a metre
+  wide where a real field's are half that.
 - **The generator says the kind of ground at every metre** (`atrium_tiles::Grounds`, `Pieces::grounds`,
   from `Surface::ground`), on the samples of the heights, and it is in a piece's fingerprint: a hex painted
   from pasture to meadow redraws its chunks' fields. Nothing grows where the generator has water.

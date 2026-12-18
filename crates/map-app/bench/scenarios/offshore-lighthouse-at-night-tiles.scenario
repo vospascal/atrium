@@ -1,0 +1,17 @@
+shows:  The offshore lighthouse at night on real tiles in the bay of the generator's real sea: its lantern glows in the colour of the sector the eye is in, and round it the haze is lit white, red and green by sector, dark towards the land
+scene:  tiles
+map:
+  pa pa pa pa pa pa pa pa pa pa
+   sa sa sa sa sa sa sa sa pa pa
+  se se se se se se se se sa pa
+   se se se se se se se se sa pa
+  se se se se se se sa sa sa pa
+   se se se se se se se sa pa pa
+  se se se se se se se se sa pa
+   se se se se se se se se sa pa
+  se se se se se se se se sa pa
+   se se se se se se se se sa pa
+camera: view=130,-135,330 tilt=50 turn=0
+wind:   4,225
+hour:   23.5
+times:  0

@@ -3,6 +3,7 @@
 //! (`docs/sketches/eierland-lighthouse-fast-preview.glb`, 24 000 triangles; `scripts/optimize-model.py` with
 //! `bake paint 34.7 onto ...`, a picture of 2048; `art/map/models/eierland-lighthouse.glb`).
 
+use super::lamp::{Beacon, Character};
 use super::{Form, Stands};
 
 /// The tower is 34.7 m high (Wikipedia, "Eierland Lighthouse"), so as the model is proportioned about
@@ -15,6 +16,19 @@ pub const FORM: Form = Form {
     sunk: 0.5,
     stands: Stands::OnTheGround,
     shaded: false,
+};
+
+/// Its light: "Fl(2) W 10s", a group of two white flashes every ten seconds, seen 29 nautical miles (Wikipedia,
+/// "Eierland Lighthouse"): two beams going round once in ten seconds. How far apart the two are (a second and a
+/// half between the flashes of a group) is by eye, as the lists give only the group; the lantern's middle is
+/// where the model's glass is, by eye from it.
+pub const BEACON: Beacon = Beacon {
+    lamp_at: 0.86,
+    character: Character::Turning {
+        beams: 2,
+        apart: std::f64::consts::TAU * 1.5 / 10.0,
+        period: 10.0,
+    },
 };
 
 /// How far the concrete round the lighthouse's foot reaches past its wall, in metres. A lighthouse on land

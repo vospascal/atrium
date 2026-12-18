@@ -7,6 +7,7 @@
 //! placed offshore so it is standing on top of stones"), which the generator has in the sea's bed too
 //! (`atrium_tiles::Mound`), so the water breaks on them.
 
+use super::lamp::{Beacon, Character};
 use super::{Form, Stands};
 
 /// Its top is about 31 m over low water (ingenieur.de, 2025, from the 2019 survey of the tower), and the
@@ -18,4 +19,13 @@ pub const FORM: Form = Form {
     sunk: 0.0,
     stands: Stands::OnItsMound,
     shaded: false,
+};
+
+/// Its light. The Roter Sand itself has been dark since 1986 and is a day mark now (Wikipedia, "Roter Sand
+/// Lighthouse"); the light that took its place at the Weser's mouth, Alte Weser, is a fixed light of sectors,
+/// white, red and green by the bearing it is seen from ("F WRG"), so this one shows that (`lamp::SECTORS`). The
+/// lantern's middle is where the model's glass is, by eye from it.
+pub const BEACON: Beacon = Beacon {
+    lamp_at: 0.84,
+    character: Character::Sectors,
 };

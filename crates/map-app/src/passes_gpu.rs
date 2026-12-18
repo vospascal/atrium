@@ -459,7 +459,7 @@ impl PassGpu {
                 &textures.occlusion,
             );
         }
-        if plan.occlusion || plan.shadows || plan.haze {
+        if plan.occlusion || plan.shadows || plan.haze || plan.lamps {
             let into = if plan.depth_of_field {
                 &textures.shaded_view
             } else {

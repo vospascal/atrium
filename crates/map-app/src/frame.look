@@ -170,3 +170,37 @@ hover_ray_alpha = 0.5
 # by this. 0 is none there.
 # range: 0 to 1
 hover_through = 0.7
+
+# A lighthouse by night (`landmarks/lamp.rs`, `lamp_light` in `passes.wgsl`): the haze lit by its light, seen from
+# anywhere. Its lantern glows: how bright the glow is at the lamp (1 is white over the picture).
+# range: 0 to 4
+lamp_glow = 0.8
+
+# How far round the lamp the glow reaches, in metres: half of its brightness at this distance from the lamp.
+# range: 0.5 to 30
+lamp_glow_metres = 2
+
+# How much brighter the lantern is while a beam points at the eye: the flash.
+# range: 0 to 10
+lamp_flash = 3
+
+# A turning light's beams: how bright a beam's haze is a lamp's size from the lantern (it is less further out, as
+# the beam widens, and less again as the air takes its light).
+# range: 0 to 2
+beam_brightness = 0.35
+
+# How fast a beam widens, in degrees from its middle to its edge.
+# range: 0.2 to 10
+beam_spread = 2
+
+# How far out a beam's haze keeps a third of its light, in metres.
+# range: 20 to 3000
+beam_reach = 300
+
+# A fixed light of sectors: how bright the haze round it is at its lamp's height, in its sector's colour, and how far
+# out it keeps a third.
+# range: 0 to 2
+sector_glow = 0.1
+
+# range: 5 to 500
+sector_metres = 20

@@ -43,6 +43,9 @@ struct Params {
     haze: vec4<f32>,
     // walking, the light's tint the sky is freed of, and 1
     sky: vec4<f32>,
+    // the lighthouses' lamps, two words each (`landmarks/lamp.rs`, `Told`): the lamp's place and how much it
+    // shows; 0, the way its first beam points, the turn from one to the next and how many, or 1 and its tower's way
+    lamps: array<vec4<f32>, 8>,
     look: array<vec4<f32>, FRAME_LOOK_VECS>,
 }
 
@@ -333,7 +336,122 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let kept = exp(-3.912 * distance / params.haze.w);
         colour = mix(params.haze.rgb, colour, kept);
     }
-    return vec4<f32>(colour, base.a);
+    colour = colour + lamp_light(at, z);
+    return vec4<f32>(min(colour, vec3<f32>(1.0)), base.a);
+}
+
+// ---- the lighthouses' light ----
+//
+// The haze lit by a lighthouse's light, along the way from the eye through a pixel to what it shows (or, where it
+// shows the sky, far beyond): the air scatters a little of the light towards the eye wherever the way passes
+// through the light, so the lantern glows and a turning light's beams are pale shafts out from it. Worked out at the
+// point of the way nearest the lamp or the beam's middle; the ground under a beam is not lit (it is aimed at the
+// horizon from tens of metres up). How bright and how far are of the look (`frame.look`).
+
+// The colour of a turning light's white: a little warm, as a lamp's is (by eye).
+const LAMP_WHITE: vec3<f32> = vec3<f32>(1.0, 0.95, 0.82);
+// How wide a lamp is, in metres: a beam starts this wide (by eye, a lantern's lens).
+const LAMP_SIZE: f32 = 1.0;
+
+// The colour of a light of sectors seen at `bearing` radians from its tower's way, black outside its sectors.
+fn sector_colour(bearing: f32) -> vec3<f32> {
+    let turned = atan2(sin(bearing), cos(bearing));
+    for (var index = 0; index < SECTOR_COUNT; index = index + 1) {
+        let bounds = SECTORS[2 * index];
+        if (turned >= bounds.x && turned < bounds.y) {
+            return SECTORS[2 * index + 1].rgb;
+        }
+    }
+    return vec3<f32>(0.0);
+}
+
+fn lamp_light(at: vec2<i32>, z: f32) -> vec3<f32> {
+    let pixel = vec2<f32>(at) + vec2<f32>(0.5) - params.centre.xy;
+    let step = params.forward.xyz + params.right.xyz * pixel.x - params.up.xyz * pixel.y;
+    let way = normalize(step);
+    let eye = params.position.xyz;
+    // how far along the way what the pixel shows is: the sky is far beyond any light
+    var reach = 1.0e7;
+    if (z < FAR_FROM) {
+        reach = z * length(step);
+    }
+    var light = vec3<f32>(0.0);
+    for (var index = 0; index < LAMPS; index = index + 1) {
+        let place = params.lamps[2 * index];
+        let character = params.lamps[2 * index + 1];
+        if (place.w <= 0.0) {
+            continue;
+        }
+        let lamp = place.xyz;
+        // the lantern's glow: the way's nearest point to the lamp, where it is before what the pixel shows
+        let along = dot(lamp - eye, way);
+        if (along > 0.0 && along < reach) {
+            let off = length(eye + way * along - lamp);
+            let glow_metres = frame_lamp_glow_metres();
+            var glow = frame_lamp_glow() * glow_metres * glow_metres / (glow_metres * glow_metres + off * off);
+            var colour = LAMP_WHITE;
+            if (character.x > 0.5) {
+                // a light of sectors: the glow is the colour of the sector the eye is in
+                let towards_eye = eye.xy - lamp.xy;
+                colour = sector_colour(atan2(towards_eye.y, towards_eye.x) - character.y);
+            } else {
+                // a turning light flashes while one of its beams points at the eye
+                let towards_eye = eye.xy - lamp.xy;
+                let bearing = atan2(towards_eye.y, towards_eye.x);
+                let spread = radians(frame_beam_spread());
+                var flash = 0.0;
+                for (var beam = 0; beam < i32(character.w); beam = beam + 1) {
+                    let turned = bearing - (character.y - f32(beam) * character.z);
+                    let off_beam = atan2(sin(turned), cos(turned));
+                    flash = max(flash, exp(-(off_beam * off_beam) / (spread * spread)));
+                }
+                glow = glow * (1.0 + frame_lamp_flash() * flash);
+            }
+            light = light + colour * glow * place.w;
+        }
+        if (character.x > 0.5) {
+            // a fixed light lights the haze all round in its sectors' colours, aimed level, as a thin slab at the
+            // lamp's height: where the way crosses that height, less and less further out, and more the more
+            // slanting the way runs through the slab
+            if (abs(way.z) > 1.0e-4) {
+                let crossing = (lamp.z - eye.z) / way.z;
+                if (crossing > 0.0 && crossing < reach) {
+                    let point = eye + way * crossing;
+                    let out = length(point.xy - lamp.xy);
+                    // the light is added over a dark night in linear colour, where a hundredth shows: a fall that
+                    // only goes as the distance lit the sea to the map's edge
+                    let falls = exp(-out / frame_sector_metres());
+                    let through = min(1.0 / abs(way.z), 6.0);
+                    let colour = sector_colour(atan2(point.y - lamp.y, point.x - lamp.x) - character.y);
+                    light = light + colour * frame_sector_glow() * falls * through * place.w;
+                }
+            }
+            continue;
+        }
+        // a turning light's beams: the way's nearest point to each beam's middle line
+        for (var beam = 0; beam < i32(character.w); beam = beam + 1) {
+            let angle = character.y - f32(beam) * character.z;
+            let direction = vec3<f32>(cos(angle), sin(angle), 0.0);
+            let from_lamp = eye - lamp;
+            let cosine = dot(way, direction);
+            let sine_squared = max(1.0 - cosine * cosine, 1.0e-4);
+            let on_way = dot(way, from_lamp);
+            let on_beam = dot(direction, from_lamp);
+            // how far out along the beam the nearest point is, and how far along the way
+            let out = max((on_beam - cosine * on_way) / sine_squared, 0.0);
+            let along_way = clamp(dot(lamp + direction * out - eye, way), 0.0, reach);
+            let off = length(eye + way * along_way - (lamp + direction * out));
+            let width = LAMP_SIZE + out * tan(radians(frame_beam_spread()));
+            // the light in a beam is spread over its section, and the way through it is longer the more it runs
+            // along it: brightest at the lantern, and looked at along the beam
+            let across = exp(-(off * off) / (width * width));
+            let section = LAMP_SIZE / width;
+            let through = min(inverseSqrt(sine_squared), 6.0);
+            let kept = exp(-out / frame_beam_reach());
+            light = light + LAMP_WHITE * frame_beam_brightness() * across * section * through * kept * place.w;
+        }
+    }
+    return light;
 }
 
 // ---- the trees' shadows ----

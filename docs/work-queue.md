@@ -364,8 +364,9 @@ Next, his asks, in this order unless he says otherwise:
    the waves break round it; the scan's photograph baked onto Pascal's light version of it, with stones added in Blender
    (4.6 MB, 48 600 triangles and 8000 of stones, a picture of 2048; black specks on its gallery and railings
    where the bake missed are still to fix). The two sea-bay bench pictures have it in them, approved by Pascal 2026-12-15. Still to do: the smaller
-   posts' own look if they differ, their own numbers (all show 31), which way landmarks face, their shadows, the
-   lighthouse's light by night. A far and a near model of each (Pascal: "one far away one close by model ... if
+   posts' own look if they differ, their own numbers (all show 31), which way landmarks face, their shadows. The
+   lighthouses' lights by night (2026-12-18, map-app README, "Landmarks"): Eierland's two turning beams, the
+   offshore one's fixed white, red and green sectors. A far and a near model of each (Pascal: "one far away one close by model ... if
    that helps in general"): not needed yet (the posts are 1800 vertices each, the lighthouse 45 000, built each
    frame), worth it once there are many landmarks or a model of many triangles; the script makes both.
 2. One clock for the sun and the tide, with a panel (slider, play, speed), command first: built
@@ -602,7 +603,8 @@ Pascal's word ("deeper color"): the pinned drawing of `svg/water_tests.rs` is th
 sheet, whose bulb tile changed, are approved. After it, approved and committed: the field's edge is a clean line with a
 narrow verge of grass (`tulip-field-edge-by-pasture-tiles`), where the beds' colours smeared out
 in a zigzag; and the paths are bare brown soil with a grain, not grass (Pascal's photographs of Dutch fields; "perfect"), which
-changed the three approved pictures. Not done: shadows on the tulips themselves, flowers that show from steeply above.
+changed the three approved pictures. Since 2026-12-18 a bed shades itself as a block of leaves does and a tulip's
+cup is drawn as seen from the eye, so it is round from above (map-app README, "A bed shades itself").
 
 Bulb fields as farmed fields (2026-12-18, approved by Pascal, committed): on a start map a parcel is the whole strip
 between two ditches and bulbs are laid by the parcel (`START_VERSION` 5: share codes made before are refused); the
