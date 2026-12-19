@@ -2133,9 +2133,14 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
       lobe of sand its ebb drops past it (`ZWIN_FAN`, by eye). Its notes reach over its whole course and its
       marsh, so an edit there lays it again.
     - *The dunes round off into the gap.* A gap cut through the foredune had walls of 1 in 2 (the border's 14 m
-      reach). Within 150 m of where a zwin comes out, fading out by 200 m (`ZWIN_DUNES`), land other than its
-      marsh rises from the marsh's edge no steeper than 1 in 4 (`ZWIN_DUNE_SLOPE`, a grown-over dune's slope; by
-      eye), so the dunes fall to the gap in a long round shoulder.
+      reach). Land other than the marsh rises from a slufter's edge no steeper than 1 in 4 (`ZWIN_DUNE_SLOPE`, a
+      grown-over dune's slope; by eye), so the dunes fall to the gap in a long round shoulder, and all along the
+      slufter's edge, up to 100 m out (`ZWIN_DUNES`). The slufter's floor takes no hill. It was so only within
+      200 m of the mouth, and the floor took the hills of the raised dunes beside it, which reach over their
+      border: on a slufter painted into the 70 by 70 start map the floor stood 8.75 m up beside dunes rounded down
+      to 2 m, a wall along the edge away from the mouth (Pascal 2026-12-19: "these is a bug!"). A test finds a
+      step anywhere along a slufter's edge (7 m in a metre before, under 1 now, the most at a corner where three
+      grounds meet).
     - *The marsh behind it is a slufter.* Its floor lies about high water, from 0.3 m under it where the zwin
       comes out to 0.4 m over it 200 m in, with hollows and higher ground of 0.25 m either way at 30 m
       (`slufter.rs`, by eye: De Slufter's meadow is 0.9 to 1.8 m over NAP on its map, about high water and up to

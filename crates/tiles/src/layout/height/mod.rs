@@ -1376,6 +1376,67 @@ mod tests {
     }
 
     #[test]
+    fn a_slufter_meets_the_land_round_it_with_no_step_all_along_its_edge_raised_dunes_too() {
+        // the dunes beside a slufter raised, whose hills reach over their border: the slufter's floor stood
+        // under them as a wall along every edge away from the gap (Pascal 2026-12-19, on a slufter painted
+        // into the 70 by 70 start map)
+        let rows: Vec<String> = (0..24)
+            .map(|row| {
+                let cells: Vec<&str> = (0..20)
+                    .map(|column| match column {
+                        0..4 => "se",
+                        4..8 if (11..=12).contains(&row) => "ma",
+                        4..6 => "sa",
+                        6..8 => "he+",
+                        8..17 if (3..=20).contains(&row) => "ma",
+                        8..17 => "sa+",
+                        _ => "pa",
+                    })
+                    .collect();
+                format!("{}{}", if row % 2 == 1 { " " } else { "" }, cells.join(" "))
+            })
+            .collect();
+        let map = crate::TileMap::parse(&rows.join("\n")).expect("a map that reads");
+        let layout = crate::layout::Layout::new(&map, 1);
+        let surface = &layout.surface;
+        let samples = &layout.relief().samples;
+        let zwin = &surface.beach.as_ref().expect("a beach").zwins[0];
+        let (low, high) = zwin.basin;
+        // across the slufter's whole box and a hex round it, east and north, a metre at a time: where one
+        // side of a step is the slufter's, the height must not jump
+        let mut steepest: (f64, Point) = (0.0, low);
+        let step = 1.0;
+        let mut y = low.y - 40.0;
+        while y <= high.y + 40.0 {
+            let mut x = low.x - 40.0;
+            while x <= high.x + 40.0 {
+                let here = Point::new(x, y);
+                for next in [Point::new(x + step, y), Point::new(x, y + step)] {
+                    let in_it = |point: Point| surface.in_a_slufter(point);
+                    if in_it(here) == in_it(next) {
+                        continue;
+                    }
+                    let (Some(one), Some(other)) =
+                        (samples.height_at(here), samples.height_at(next))
+                    else {
+                        continue;
+                    };
+                    let rise = (one - other).abs() / step;
+                    if rise > steepest.0 {
+                        steepest = (rise, here);
+                    }
+                }
+                x += step;
+            }
+            y += step;
+        }
+        // a wall was 7 m in a metre; where the slufter, the dunes and the land behind meet at a corner the
+        // borders' blends add to a bump of 0.9 m in a metre (measured 0.71), so the bound is under that wall by
+        // far and over the corner
+        assert!(steepest.0 < 1.0, "{steepest:?}");
+    }
+
+    #[test]
     fn a_groyne_of_poles_stands_on_the_bed_falling_along_each_stretch_from_up_the_beach_out() {
         let row: Vec<&str> = (0..24)
             .map(|column| if column < 14 { "se" } else { "sa" })

@@ -197,11 +197,11 @@ impl Prints {
                 .collect();
             noted.index(BEACH_SHORE, shores, &beach_makes);
             noted.index(BEACH_MOUTH, mouths, &chain_makes);
-            // a zwin's channel winds from where it comes out to past the low-water line, the dunes are rounded
-            // off into its gap as far as `ZWIN_DUNES`, and the slufter behind it is its whole marsh
+            // a zwin's channel winds from where it comes out to past the low-water line, the slufter behind it
+            // is its whole marsh, and the land round it is rounded off down to it as far as `ZWIN_DUNES`
             for zwin in zwins {
                 let dunes = Point::new(super::land::ZWIN_DUNES, super::land::ZWIN_DUNES);
-                let (mut low, mut high) = (zwin.at - dunes, zwin.at + dunes);
+                let (mut low, mut high) = (zwin.basin.0 - dunes, zwin.basin.1 + dunes);
                 for point in zwin.course.iter().chain([&zwin.basin.0, &zwin.basin.1]) {
                     let around = if zwin.course.contains(point) {
                         reach

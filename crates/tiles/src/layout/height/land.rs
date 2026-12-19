@@ -105,27 +105,31 @@ pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: La
     let over = dune.map_or(0.0, |dune| {
         (dune.level - land.level).max(0.0) * (1.0 - strongest)
     });
-    let height = hills::shape(
-        surface,
-        point,
-        level + (wander + swale) * calm + blend,
-        over,
-    );
+    let base = level + (wander + swale) * calm + blend;
+    // a slufter's floor is the sea's sand about high water, which no hill of the dunes beside it lifts: the
+    // dunes round off down to it (`rounded_off`)
+    let height = if slufter.is_some() {
+        base
+    } else {
+        hills::shape(surface, point, base, over)
+    };
     rounded_off(surface, point, ground, land, height)
 }
 
-/// How far from where a zwin comes out the dunes are rounded off into its gap, in metres, fading out over
-/// the last quarter: the gap is cut through a row of dunes some hexes deep, and the dunes facing the marsh
-/// behind it fall to it too. By eye.
-pub(super) const ZWIN_DUNES: f64 = 200.0;
+/// How far past a slufter's edge the land is rounded off down to it, in metres: dunes up to 25 m over the edge
+/// at `ZWIN_DUNE_SLOPE`, higher than any the map's land stands.
+pub(super) const ZWIN_DUNES: f64 = 100.0;
 
 /// How steeply the ground rises from the edge of a zwin's marsh, metres up for each metre across: 1 in 4, a
 /// dune's slope grown over, by eye. Its contours curve round the gap's corners, so the dunes end round.
 pub(super) const ZWIN_DUNE_SLOPE: f64 = 0.25;
 
-/// `height`, the height of `ground` at `point`, no higher near a zwin than `ZWIN_DUNE_SLOPE` up from the edge
-/// of its marsh (Pascal, 2026-12-18: the dunes round off into the gap; painted, they stood up from it in
-/// faces of 1 in 2 along the hexes' edges).
+/// `height`, the height of `ground` at `point`, no higher than `ZWIN_DUNE_SLOPE` up from the edge of a
+/// slufter, the marsh a zwin drains (Pascal, 2026-12-18: the dunes round off into the gap; painted, they stood
+/// up from it in faces of 1 in 2 along the hexes' edges). All along its edge, not only by the gap: the slufter's
+/// floor takes no hill (`height`), so a raised dune's hill, which reaches over its border, stood on the floor as
+/// a wall where the dunes were not rounded down to it (Pascal 2026-12-19, on a slufter painted into the 70 by
+/// 70 start map: "these is a bug!").
 fn rounded_off(surface: &Surface, point: Point, ground: TileKind, land: Land, height: f64) -> f64 {
     let Some(beach) = surface.beach.as_ref() else {
         return height;
@@ -135,12 +139,17 @@ fn rounded_off(surface: &Surface, point: Point, ground: TileKind, land: Land, he
         .iter()
         .filter(|zwin| zwin.marsh != ground)
         .fold(height, |height, zwin| {
-            let near = 1.0 - smoothstep(0.75 * ZWIN_DUNES, ZWIN_DUNES, point.distance(zwin.at));
-            if near == 0.0 {
+            let reach = (height / ZWIN_DUNE_SLOPE).clamp(1.0, ZWIN_DUNES);
+            let (low, high) = zwin.basin;
+            if point.x < low.x - reach
+                || point.x > high.x + reach
+                || point.y < low.y - reach
+                || point.y > high.y + reach
+            {
                 return height;
             }
-            let reach = (height / ZWIN_DUNE_SLOPE).max(1.0);
-            let mut edge: Option<(f64, f64)> = None;
+            // the nearest point of an edge of this ground with the zwin's kind of marsh
+            let mut edge: Option<(f64, Point)> = None;
             surface.chains.index.near(point, reach, |segment| {
                 let chain = segment.owner;
                 if !surface.chains.separates(chain, ground)
@@ -150,16 +159,39 @@ fn rounded_off(surface: &Surface, point: Point, ground: TileKind, land: Land, he
                 }
                 let distance = segment.distance(point);
                 if edge.is_none_or(|(nearest, _)| distance < nearest) {
-                    let other = rules(zwin.marsh).role;
-                    edge = Some((distance, edge_height(land, other)));
+                    edge = Some((distance, nearest_on(segment.start, segment.end, point)));
                 }
             });
-            let Some((distance, level)) = edge else {
+            let Some((distance, on_edge)) = edge else {
                 return height;
             };
-            let most = level + distance * ZWIN_DUNE_SLOPE;
-            height - near * (height - most).max(0.0)
+            // the marsh a metre over the edge is this zwin's slufter, and not another marsh
+            let away = on_edge - point;
+            let across = if away.length() > 1e-6 {
+                on_edge + away * (1.0 / away.length())
+            } else {
+                on_edge
+            };
+            let drained = slufter::draining(surface, across, zwin.marsh)
+                .is_some_and(|drained| std::ptr::eq(drained, zwin));
+            if !drained {
+                return height;
+            }
+            let most = edge_height(land, rules(zwin.marsh).role) + distance * ZWIN_DUNE_SLOPE;
+            height.min(most)
         })
+}
+
+/// The point of the segment from `start` to `end` nearest `point`.
+fn nearest_on(start: Point, end: Point, point: Point) -> Point {
+    let along = end - start;
+    let length_squared = along.x * along.x + along.y * along.y;
+    if length_squared < 1e-12 {
+        return start;
+    }
+    let share = (((point.x - start.x) * along.x + (point.y - start.y) * along.y) / length_squared)
+        .clamp(0.0, 1.0);
+    start + along * share
 }
 
 /// The height on a chain between `land` and what is on its other side.
