@@ -14,6 +14,10 @@
 //! - `foredune`: what sand does by the sea (a beach, one ridge, lower ground
 //!   behind it) and `swales`: the troughs of a river foreland, both made of
 //!   `shore`, how the nearest shore lies from a point; they enter the ground field.
+//! - `downs` and `cliff`: what chalk and slate do inland (a down that rises
+//!   with its raised tiles and comes down to other land under a scarp) and
+//!   where they meet the sea (a cliff, each by its kind's figures); they enter
+//!   the ground field.
 //! - `hills`: raised and lowered tiles, laid on the ground field as one more
 //!   function of the world, which makes way for water (`water` is how far it is).
 //! - `bed`: open water, whose bed falls away from the shore.
@@ -38,20 +42,31 @@ mod arrivals;
 mod bar_state;
 mod beach;
 mod bed;
+mod blocks;
 mod circulation;
+mod cliff;
 mod contours;
+mod cuts;
+mod downs;
 mod drainage;
+mod foot;
 mod foredune;
 mod hills;
 mod land;
+mod ledges;
 mod locate;
+mod low_water;
+mod platform;
+mod pocket;
 mod prints;
 mod relief;
 mod scour;
 mod sections;
+mod shelter;
 mod shore;
 mod slufter;
 mod swales;
+mod tidal;
 mod water;
 
 use std::sync::Arc;
@@ -75,11 +90,17 @@ pub use circulation::{
     CurrentTides, SeaCurrent, ANGLED_TIDES, CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT,
     UPSTREAM_AGES,
 };
+#[cfg(test)]
+pub(crate) use cliff::{distance_to as cliff_distance_to, profile as cliff_profile};
 pub(crate) use contours::Contour;
 pub(crate) use hills::{Hill, Hills};
+#[cfg(test)]
+pub(crate) use pocket::BERM;
 pub(crate) use prints::{Changed, Prints, REACH};
 pub(crate) use relief::{Earlier, Relief, Samples};
 pub(crate) use swales::Trough;
+use tidal::{MUD_BLEND, MUD_REACH, STRAND_DOWN, STRAND_EDGE, STRAND_UP};
+pub(crate) use tidal::{SALT_FROM, TRICKLE};
 
 /// How deep a patch is, at the most, in metres: the search for the nearest
 /// chain stops here, and any point deeper than this is "this or more".
@@ -106,6 +127,9 @@ struct ChainField {
     /// The chains that border open water with the water that arrives taken out of them, when a
     /// line runs into open water: where the bed is as far from land as it is from the nearest of these.
     shore_index: Option<SegmentIndex>,
+    /// How much each chain is the shore of a pocket beach, 0 to 1 (`pocket.rs`): 0 for all but a short
+    /// shore of sand held between two of higher ground, and `None` on a map with no such shore.
+    pocket: Option<Vec<f64>>,
 }
 
 impl ChainField {
@@ -131,6 +155,11 @@ impl ChainField {
 
     fn separates(&self, chain: usize, ground: TileKind) -> bool {
         self.grounds[chain].0 == ground || self.grounds[chain].1 == ground
+    }
+
+    /// Whether `chain` has on one side of it a ground that `wanted` accepts.
+    fn separates_any(&self, chain: usize, wanted: fn(TileKind) -> bool) -> bool {
+        wanted(self.grounds[chain].0) || wanted(self.grounds[chain].1)
     }
 
     /// The ground on the other side of `chain` from `ground`.
@@ -189,6 +218,8 @@ struct Pond {
 pub(crate) struct Rises {
     pub(crate) hills: Hills,
     pub(crate) bars: Vec<Bar>,
+    /// The dry valleys cut into the downs (`layout/valleys.rs`).
+    pub(crate) valleys: Vec<crate::layout::valleys::Valley>,
 }
 
 /// What a surface is laid out with besides the map's tiles: the seed, and how many days it is since a storm
@@ -210,6 +241,14 @@ pub(crate) struct Surface {
     /// Where a line of water runs into open water or a pond.
     arrivals: Vec<arrivals::Arrival>,
     hills: Hills,
+    /// Where a down comes down to other land and to inland water, when the map has ground that stands as downs.
+    scarps: Option<downs::Scarps>,
+    /// The dry valleys cut into the downs, when the map has one (`cuts.rs`).
+    cuts: Option<cuts::Cuts>,
+    /// How wide the foot of a cliff is along each shore of a kind with a cliff, when one has a foot (`foot.rs`).
+    feet: Option<foot::Feet>,
+    /// The shores of the sea with a wave-cut platform off them and the others, when one has (`platform.rs`).
+    platforms: Option<platform::Platforms>,
     /// The sandbanks of a mouth: sand above the water, which have their own height.
     bars: Vec<Bar>,
     /// The bar along a sandy beach between high and low water, and the muis through it.
@@ -222,6 +261,11 @@ pub(crate) struct Surface {
     current_tides: CurrentTides,
     /// The days since a storm the map says (`TileMap::days_since_storm`).
     days_since_storm: Option<u32>,
+    /// The shores the tide rises and falls on, those of the sea's salt water, and the marshes on them (`tidal.rs`).
+    tidal: tidal::Tidal,
+    /// The channels down the mud of the creeks of the sea sheltered from the open sea, which keep water at low tide
+    /// (`low_water.rs`).
+    low_water: Option<drainage::Carved>,
     /// What all of the above is near each part of the map, as one number a cell.
     prints: Prints,
 }
@@ -240,7 +284,11 @@ impl Surface {
             seed,
             days_since_storm,
         } = setting;
-        let Rises { hills, bars } = rises;
+        let Rises {
+            hills,
+            bars,
+            valleys,
+        } = rises;
         let ponds: Vec<Pond> = ponds
             .iter()
             .filter_map(|pool| match rules(pool.source).role {
@@ -331,6 +379,23 @@ impl Surface {
                 segments_where(&|chain| between_open_water[chain]),
             )
         });
+        // how much each shore of sand is a pocket beach, from what stands at its ends: the ground's level, a
+        // raised tile's hill and a sea dike's crest
+        let shores: Vec<(&[Point], bool, (TileKind, TileKind))> = chains
+            .iter()
+            .map(|chain| (chain.line.as_slice(), chain.closed, chain.grounds))
+            .collect();
+        let pocket = pocket::shares(&shores, |chain, end| {
+            let (first, second) = chains[chain].grounds;
+            let level = [first, second]
+                .into_iter()
+                .filter_map(|ground| match rules(ground).role {
+                    Role::Ground(land) => Some(land.level),
+                    Role::OpenWater(_) | Role::Pool(_) | Role::Line(_) => None,
+                })
+                .fold(0.0, f64::max);
+            level + hills.rise(end) + embankments[chain].map_or(0.0, |bank| bank.rise)
+        });
         let chain_field = ChainField {
             index: SegmentIndex::new(bounds, chain_segments),
             grounds: chains.iter().map(|chain| chain.grounds).collect(),
@@ -349,6 +414,7 @@ impl Surface {
             mouth,
             between_open_water,
             shore_index,
+            pocket,
         };
 
         let mut water_segments = Vec::new();
@@ -378,13 +444,20 @@ impl Surface {
             }
         }
 
+        let tidal = tidal::Tidal::new(
+            regions,
+            chains,
+            &chain_field,
+            &locator,
+            &arrivals,
+            lines,
+            bounds,
+        );
         let outlets = outlets(regions, lines, &|point| locator.ground(point));
         let beach = beach::Beach::new(
             bounds,
-            &chains
-                .iter()
-                .map(|chain| (chain.line.as_slice(), chain.closed, chain.grounds))
-                .collect::<Vec<_>>(),
+            &shores,
+            chain_field.pocket.as_deref(),
             &outlets,
             &|point| {
                 locator
@@ -394,6 +467,12 @@ impl Surface {
             seed,
             days_since_storm,
         );
+        let scarps = downs::Scarps::new(regions, chains, lines, &ponds, bounds);
+        let mut highest_down = 0.0_f64;
+        hills.each_down(|_, amplitude| highest_down = highest_down.max(amplitude));
+        let cuts = cuts::Cuts::new(valleys, highest_down);
+        let feet = foot::Feet::new(chains, &locator, bounds);
+        let platforms = platform::Platforms::new(chains, bounds);
         let mut surface = Surface {
             locator,
             chains: chain_field,
@@ -405,12 +484,18 @@ impl Surface {
             ponds,
             arrivals,
             hills,
+            scarps,
+            cuts,
+            feet,
+            platforms,
             bars,
             beach,
             in_the_water: Vec::new(),
             seed,
             current_tides: CurrentTides::after(days_since_storm),
             days_since_storm,
+            tidal,
+            low_water: None,
             prints: Prints::none(),
         };
         // turned to face out to sea, the way from the beach it stands off: its light's white sector shines out
@@ -426,6 +511,8 @@ impl Surface {
             })
             .into_iter()
             .collect();
+        // carved into the bed as made, which it reads
+        surface.low_water = low_water::carved(&surface, lines, bounds);
         surface.prints = Prints::of(&surface, bounds);
         surface
     }
@@ -528,15 +615,15 @@ impl Surface {
         })
     }
 
-    /// Whether `point` is on the floor of a slufter, the marsh behind a zwin (`slufter.rs`): where it lies
-    /// under high water, the water there is the sea's.
     /// Whether the region `region` (its place in the regions) is a slufter's: a marsh a zwin drains.
-    pub(crate) fn is_a_slufter(&self, region: usize) -> bool {
+    fn is_a_slufter(&self, region: usize) -> bool {
         self.beach
             .as_ref()
             .is_some_and(|beach| beach.zwins.iter().any(|zwin| zwin.region == region))
     }
 
+    /// Whether `point` is on the floor of a slufter, the marsh behind a zwin (`slufter.rs`): where it lies
+    /// under high water, the water there is the sea's.
     pub(crate) fn in_a_slufter(&self, point: Point) -> bool {
         self.slufter_at(point).is_some()
     }
@@ -549,6 +636,155 @@ impl Surface {
             slufter::sand(self, point, zwin),
             slufter::sea_lavender(self, point),
         ))
+    }
+
+    /// Whether the region `region` (its place in the regions) is a salt marsh: a slufter, or a marsh on a salt
+    /// shore, a shore of the sea (`tidal.rs`).
+    pub(crate) fn is_a_salt_marsh(&self, region: usize) -> bool {
+        self.is_a_slufter(region) || self.tidal.salt.get(region).copied().unwrap_or(false)
+    }
+
+    /// Whether `point` is on a salt marsh (`is_a_salt_marsh`).
+    pub(crate) fn in_a_salt_marsh(&self, point: Point) -> bool {
+        self.salt_marsh_floor(point).is_some()
+    }
+
+    /// What a salt marsh's floor is at `point`, or `None` off one: how much of it is the sea's bare sand (a
+    /// slufter's, by its mouth; none on a marsh on a salt shore) and how far it is in a drift of sea lavender,
+    /// each from 0 to 1.
+    pub(crate) fn salt_marsh_floor(&self, point: Point) -> Option<(f64, f64)> {
+        if let Some(floor) = self.slufter_floor(point) {
+            return Some(floor);
+        }
+        let in_a_box = self.tidal.salt_boxes.iter().any(|(low, high)| {
+            (low.x..=high.x).contains(&point.x) && (low.y..=high.y).contains(&point.y)
+        });
+        if !in_a_box {
+            return None;
+        }
+        let region = self.locator.region(point)?;
+        self.tidal
+            .salt
+            .get(region)
+            .copied()
+            .unwrap_or(false)
+            .then(|| (0.0, slufter::sea_lavender(self, point)))
+    }
+
+    /// Whether the box from `low` to `high` reaches into the box round a salt marsh (`in_a_salt_marsh`).
+    pub(crate) fn salt_marshes_reach(&self, low: Point, high: Point) -> bool {
+        self.slufters_reach(low, high)
+            || self.tidal.salt_boxes.iter().any(|(box_low, box_high)| {
+                box_low.x <= high.x
+                    && low.x <= box_high.x
+                    && box_low.y <= high.y
+                    && low.y <= box_high.y
+            })
+    }
+
+    /// Whether the chain `chain` (its place in the chains) is a salt shore: a shore of the sea that land lies
+    /// across (`tidal.rs`).
+    pub(crate) fn is_a_salt_shore(&self, chain: usize) -> bool {
+        self.chains.is_land_shore(chain) && self.chains.borders_sea(chain)
+    }
+
+    /// How much of the tide's fall reaches `point` on the water line `line`, from 0 to 1: up a stream or a
+    /// marsh's creek from where it ends in tidal water (`tidal.rs`), none on a line that ends in none, and none
+    /// up a ditch or a canal, which meets the tide through a sluice or a lock.
+    pub(crate) fn line_tide_share(&self, line: &Line, point: Point) -> f64 {
+        if tidal::takes_the_tide(line) {
+            self.tidal.line_share(&line.points, point)
+        } else {
+            0.0
+        }
+    }
+
+    /// How much of the water at `point` on the water line `line` is the sea's, from 0 to 1: up a stream or a
+    /// marsh's creek from where it ends in the sea's water, as the tide (`line_tide_share`); it is salt as far as
+    /// this is `SALT_FROM` or more.
+    pub(crate) fn line_salt_share(&self, line: &Line, point: Point) -> f64 {
+        if tidal::takes_the_tide(line) {
+            self.tidal.line_salt(&line.points, point)
+        } else {
+            0.0
+        }
+    }
+
+    /// How far `point` is from the nearest salt shore, in metres, or `cap` if none is nearer.
+    pub(crate) fn distance_to_salt_shore(&self, point: Point, cap: f64) -> f64 {
+        self.tidal.salt_shores.nearest(point, cap, |_| true)
+    }
+
+    /// How far `point` is from the nearest stretch of a salt shore sheltered from the open sea (`shelter.rs`), in
+    /// metres, or `cap` if none is nearer: a ria's creek.
+    #[cfg(test)]
+    pub(crate) fn distance_to_sheltered_shore(&self, point: Point, cap: f64) -> f64 {
+        self.tidal.sheltered_shores.nearest(point, cap, |_| true)
+    }
+
+    /// How far `point` is from the nearest stretch of a sheltered salt shore with a wood on its land side, in metres,
+    /// or `cap` if none is nearer: where a wood comes down to the water (`scatter/trees.rs`). A wood behind a cliff,
+    /// a beach or a marsh on a sheltered shore is not on it, and keeps back as from any water.
+    pub(crate) fn distance_to_a_wood_s_sheltered_shore(&self, point: Point, cap: f64) -> f64 {
+        self.tidal.wooded_shores.nearest(point, cap, |_| true)
+    }
+
+    /// How much of the ground at `point` is a strand of shale, shingle and weed, from 0 to 1: along a sheltered
+    /// salt shore with a wood on it, the upper shore between the wood's first trunks and the bed the tide
+    /// uncovers, `STRAND_UP` metres up from the high-water line and `STRAND_DOWN` down it, its edges soft over
+    /// `STRAND_EDGE`. The trees stand at its top (`scatter/trees.rs`), and above it is the wood's floor.
+    pub(crate) fn strand(&self, point: Point) -> f64 {
+        let reach = STRAND_UP.max(STRAND_DOWN) + STRAND_EDGE;
+        let from = self.tidal.wooded_shores.nearest(point, reach, |_| true);
+        if from >= reach {
+            return 0.0;
+        }
+        // on the wood's ground and in the water: not on the rock of a cliff or the ground of another shore where the
+        // wood's shore ends against it
+        let ground = self.ground(point);
+        let in_water = matches!(
+            ground.map(|ground| rules(ground).role),
+            Some(Role::OpenWater(_))
+        );
+        if !in_water && ground != Some(TileKind::Wood) {
+            return 0.0;
+        }
+        let width = if in_water { STRAND_DOWN } else { STRAND_UP };
+        1.0 - crate::point::smoothstep(width, width + STRAND_EDGE, from)
+    }
+
+    /// How much of the sea's bed at `point` is mud and not sand, from 0 to 1: mud where the waves do not work it,
+    /// nearer a stretch of the sea's shore sheltered from the open sea (`shelter.rs`) than an exposed one, out to
+    /// `MUD_REACH` from it and fading over its last half, as a ria's creeks dry to mud at low water and an open
+    /// coast's bed is sand; between the two over `MUD_BLEND` metres either side of where they are as near. A river's
+    /// bed is mud too, but that is the map app's, from the share of each water across a mouth it has already; this
+    /// is asked only of the sea's bed.
+    pub(crate) fn sea_mud(&self, point: Point) -> f64 {
+        let sheltered = self
+            .tidal
+            .sheltered_shores
+            .nearest(point, MUD_REACH, |_| true);
+        if sheltered >= MUD_REACH {
+            return 0.0;
+        }
+        let exposed = self
+            .tidal
+            .exposed_shores
+            .nearest(point, sheltered + MUD_BLEND, |_| true);
+        let smoothstep = crate::point::smoothstep;
+        smoothstep(-MUD_BLEND, MUD_BLEND, exposed - sheltered)
+            * (1.0 - smoothstep(0.5 * MUD_REACH, MUD_REACH, sheltered))
+    }
+
+    /// Whether the box from `low` to `high` comes within reach of a sheltered shore of the sea: where it may have a
+    /// strand (`strand`) or a bed of mud (`sea_mud`).
+    pub(crate) fn sheltered_shores_reach(&self, low: Point, high: Point) -> bool {
+        let middle = (low + high) * 0.5;
+        let half = (high - low).length() * 0.5;
+        self.tidal
+            .sheltered_shores
+            .nearest(middle, half + MUD_REACH, |_| true)
+            < half + MUD_REACH
     }
 
     /// The zwin that drains the slufter `point` is on, if it is on one.
@@ -577,12 +813,14 @@ impl Surface {
 
     /// How far below high water the water at `point` falls at most at low tide, in metres, where its
     /// bed is `depth` deep: the tide's range, or less in a channel carved over the sea's sand that keeps
-    /// the water running down it (`drainage.rs`), where the channel is the bed.
+    /// the water running down it (`drainage.rs`) or down a sheltered creek's mud (`low_water.rs`), where the
+    /// channel is the bed.
     pub(crate) fn fall_at_most(&self, point: Point, depth: f64) -> f64 {
         // a slufter's floor is left dry
         if self.in_a_slufter(point) {
             return TIDE_RANGE_METRES;
         }
+        // a channel carved over the sea's sand keeps its water up to the stand
         let carved = self
             .chains
             .mouth
@@ -590,29 +828,59 @@ impl Surface {
             .and_then(|mouth| mouth.carved.as_ref())
             .filter(|carved| carved.depth_at(point) >= depth - 0.02)
             .and_then(|carved| carved.stand_at(point));
+        // and a sheltered creek's channel down its mud as deep as its cut holds it, also where its floor is held
+        // up as it comes to the shore (`bed.rs`): the line's trickle runs on over it as a film
+        let creek = self
+            .low_water
+            .as_ref()
+            .filter(|carved| carved.depth_at(point) >= depth - 0.02)
+            .and_then(|carved| {
+                let stand = carved.stand_at(point)?;
+                let water = (carved.depth_at(point) - stand).min(depth);
+                Some(if water > 0.0 {
+                    stand.min(depth - water)
+                } else {
+                    stand
+                })
+            });
         // and a beach's trough keeps its water up to the sill of its muis, and a mui its stream
         let beach = self.beach.as_ref().and_then(|beach| beach.stand_at(point));
-        [carved, beach]
+        [carved, creek, beach]
             .into_iter()
             .flatten()
             .fold(TIDE_RANGE_METRES, f64::min)
     }
 
     /// Prints of all `fall_at_most` and `tide_share` answer from, for the whole map: the first of the
-    /// beach and the carved channels, which say how far a sample of sea falls, the second of the
-    /// mouth's borders, which say the tide's share at a sample of a lake. A surface with the same
-    /// prints gives the same answers at every point.
+    /// beach, the carved channels and the sheltered creeks' channels, which say how far a sample of sea
+    /// falls, the second of the mouth's borders, which say the tide's share at a sample of a lake, of where
+    /// the water lines end in tidal water, which says it at a sample of a line, and of which stretches of
+    /// the sea's shores are sheltered, which say the bed's mud at a sample of sea (`tidal.rs`, `sea_mud`).
+    /// A surface with the same prints gives the same answers at every point.
     pub(crate) fn tide_prints(&self) -> (u64, u64) {
         let mouth = self.chains.mouth.as_ref();
         // each is a few milliseconds of a 70x70 map, so each on a core of its own
         let prints = in_parallel(&[0, 1, 2], |part| match part {
             0 => prints::text(&self.beach.as_ref().map(beach::Beach::print)),
-            1 => prints::text(
-                &mouth
-                    .and_then(|mouth| mouth.carved.as_ref())
-                    .map(drainage::Carved::print),
-            ),
-            _ => prints::text(&mouth.map(|mouth| &mouth.borders)),
+            // a sheltered creek's channel added to it where there is one, so a map with none keeps its print
+            1 => {
+                let river = prints::text(
+                    &mouth
+                        .and_then(|mouth| mouth.carved.as_ref())
+                        .map(drainage::Carved::print),
+                );
+                self.low_water
+                    .as_ref()
+                    .map_or(river, |carved| prints::text(&(river, carved.print())))
+            }
+            // the tide's share up a lake is read from the borders, and up a line from where it ends in tidal water;
+            // the bed's mud up a lake from the borders, and in the sea from the sheltered and the exposed shores
+            _ => prints::text(&(
+                mouth.map(|mouth| &mouth.borders),
+                &self.tidal.line_ends,
+                self.tidal.sheltered_shores.segments(),
+                self.tidal.exposed_shores.segments(),
+            )),
         });
         (prints::text(&(prints[0], prints[1])), prints[2])
     }
@@ -642,7 +910,7 @@ impl Surface {
     /// of a narrow beach is left out), and the lighthouse.
     pub(crate) fn landmarks(&self, samples: &relief::Samples) -> Vec<Landmark> {
         let Some(beach) = self.beach.as_ref() else {
-            return Vec::new();
+            return self.fallen_blocks(samples);
         };
         let mut landmarks: Vec<Landmark> = beach
             .posts
@@ -684,8 +952,42 @@ impl Surface {
             };
             Some(Landmark::on_the_bed(kind, (at.x, at.y), turn, bed))
         }));
+        landmarks.extend(self.fallen_blocks(samples));
         landmarks.extend(self.in_the_water.iter().copied());
         landmarks
+    }
+
+    /// The heaps of fallen blocks at the foot of the cliffs of a ground that has them (`blocks.rs`), each on the
+    /// bed under its middle and out to the end of its model, so it follows the foot's and the sea's bed's slope;
+    /// none on a map with no such ground.
+    fn fallen_blocks(&self, samples: &relief::Samples) -> Vec<Landmark> {
+        let Some(feet) = self.feet.as_ref() else {
+            return Vec::new();
+        };
+        let ground = |point: Point| samples.height_at(point);
+        feet.block_shores()
+            .iter()
+            .flat_map(|shore| shore.heaps(self.seed, &ground))
+            .filter_map(|heap| {
+                // the bed from the middle out to the model's far end, so the cliff's side of the heap, which the
+                // face stands over, does not tilt it
+                let out = Point::new(heap.turn.cos(), heap.turn.sin());
+                let (middle, far) = (
+                    samples.height_at(heap.at)?,
+                    samples.height_at(heap.at + out * blocks::HEAP_LENGTH)?,
+                );
+                let bed = Bed {
+                    level: middle,
+                    rise: (far - middle) / blocks::HEAP_LENGTH,
+                };
+                Some(Landmark::on_the_bed(
+                    LandmarkKind::ChalkBlocks,
+                    (heap.at.x, heap.at.y),
+                    heap.turn,
+                    bed,
+                ))
+            })
+            .collect()
     }
 
     /// How much of the ground at `point` is the stones of a groyne along a sandy beach, 0 to 1 (`beach.rs`).
@@ -723,6 +1025,35 @@ impl Surface {
         })
     }
 
+    /// Every segment of a sea's shore of a kind with a cliff and the width of the foot at its two ends
+    /// (`foot.rs`), none on a map whose cliffs have no foot.
+    #[cfg(test)]
+    pub(crate) fn cliff_feet(&self) -> Vec<(Point, Point, [f64; 2])> {
+        let mut feet = Vec::new();
+        if let Some(found) = &self.feet {
+            found.each(|segment, widths, _| feet.push((segment.start, segment.end, widths)));
+        }
+        feet
+    }
+
+    /// The foot of the cliff `cliff` at `point`, `distance` from the nearest shore of a cliff, as the shore's plan
+    /// makes it there (`foot.rs`): how far from that shore the face begins.
+    #[cfg(test)]
+    pub(crate) fn cliff_foot_at(
+        &self,
+        point: Point,
+        cliff: crate::kinds::Cliff,
+        distance: f64,
+    ) -> f64 {
+        cliff::with_the_foot_here(self, point, cliff, distance).foot
+    }
+
+    /// How much each chain is the shore of a pocket beach (`pocket.rs`), `None` on a map with none.
+    #[cfg(test)]
+    pub(crate) fn pocket_shares(&self) -> Option<&[f64]> {
+        self.chains.pocket.as_deref()
+    }
+
     /// Whether a sandy beach's bar, trough or mui shapes the sea's bed at `point` (`beach.rs`).
     #[cfg(test)]
     pub(crate) fn on_a_beach_bar(&self, point: Point) -> bool {
@@ -753,7 +1084,35 @@ impl Surface {
                     .carved
                     .as_ref()
                     .is_some_and(|carved| carved.depth_at(point) > 0.0)
-        })
+        }) || self.in_a_low_water_channel(point)
+    }
+
+    /// The stretches of the sheltered creeks' channels down their mud (`low_water.rs`), channel by channel, each from
+    /// its head down: where each runs from and to, how deep its floor is below high water at either end, half its
+    /// floor's width and how deep its water stands on its floor at low tide.
+    #[cfg(test)]
+    pub(crate) fn low_water_stretches(&self) -> Vec<(Point, Point, [f64; 2], f64, f64)> {
+        self.low_water
+            .iter()
+            .flat_map(|carved| &carved.stretches)
+            .map(|stretch| {
+                (
+                    stretch.from,
+                    stretch.to,
+                    stretch.floor,
+                    stretch.half,
+                    stretch.deep,
+                )
+            })
+            .collect()
+    }
+
+    /// Whether a sheltered creek's channel down its mud shapes the bed at `point` (`low_water.rs`).
+    #[cfg(test)]
+    pub(crate) fn in_a_low_water_channel(&self, point: Point) -> bool {
+        self.low_water
+            .as_ref()
+            .is_some_and(|carved| carved.depth_at(point) > 0.0)
     }
 
     /// The height at `point` in metres above the water, or `None` outside the map.
@@ -769,7 +1128,7 @@ impl Surface {
             // have the ground of their banks.
             Role::Pool(_) | Role::Line(_) => return None,
         };
-        let raised = bare + sections::embankment(self, point);
+        let raised = sections::embankment(self, point, ground, bare);
         let pooled = sections::ponds(self, point, raised);
         let in_open_water = matches!(rules(ground).role, Role::OpenWater(_));
         let channelled = sections::water_lines(self, point, pooled, in_open_water);
@@ -1255,15 +1614,15 @@ mod tests {
                     match water.kind(column, row) {
                         // the sea's water over its floor: all of it goes with the tide, and it lies still
                         Some(crate::WaterKind::Slufter) => {
-                            assert!(grounds.in_a_slufter(column, row));
+                            assert!(grounds.in_a_salt_marsh(column, row));
                             assert_eq!(water.tide(column, row), 1.0);
                             assert_eq!(water.fall_at_most(column, row), TIDE_RANGE_METRES as f32);
                             assert_eq!(water.flow(column, row), (0.0, 0.0));
                             flooded += 1;
                         }
-                        None if grounds.in_a_slufter(column, row) => {
+                        None if grounds.in_a_salt_marsh(column, row) => {
                             dry += 1;
-                            let floor = grounds.slufter(column, row).expect("a slufter's floor");
+                            let floor = grounds.salt_marsh(column, row).expect("a slufter's floor");
                             sand += usize::from(floor.sand() > 0.99);
                             sea_lavender +=
                                 usize::from(floor.sand() == 0.0 && floor.sea_lavender() > 0.99);

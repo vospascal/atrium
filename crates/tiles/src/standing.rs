@@ -84,9 +84,10 @@ impl StandingTree {
                 (_, TileKind::Orchard) => Growth::Apple,
                 (_, TileKind::Bog) => Growth::Birch,
                 (_, TileKind::Carr) => Growth::Alder,
-                (TreeClass::Plain | TreeClass::Core, TileKind::Wood) => {
-                    Growth::Species(Species::of_a_wood((tree.point.x, tree.point.y)))
-                }
+                // by a sheltered shore of the sea a wood is the low oak wood of a creek's banks (`scatter/trees.rs`)
+                (TreeClass::Plain | TreeClass::Core, TileKind::Wood) => Growth::Species(
+                    Species::of_a_wood_by_the_tide((tree.point.x, tree.point.y), tree.by_the_tide),
+                ),
                 _ => Growth::Crown,
             },
         }
@@ -234,6 +235,7 @@ mod tests {
             height,
             class: TreeClass::Plain,
             kind: TileKind::Wood,
+            by_the_tide: 0.0,
         };
         StandingTree::new(&tree, [95, 122, 58], [63, 85, 38], [74, 59, 42])
     }
@@ -259,6 +261,7 @@ mod tests {
                 height: 4.0,
                 class,
                 kind,
+                by_the_tide: 0.0,
             };
             let standing = StandingTree::new(&tree, [0; 3], [0; 3], [0; 3]);
             assert_eq!(standing.growth(), growth, "{class:?} in {kind:?}");
@@ -271,6 +274,7 @@ mod tests {
                 height: 14.0,
                 class,
                 kind: TileKind::Wood,
+                by_the_tide: 0.0,
             };
             let standing = StandingTree::new(&tree, [0; 3], [0; 3], [0; 3]);
             let species = Species::of_a_wood((31.0, -12.5));

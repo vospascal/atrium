@@ -1,0 +1,21 @@
+shows:  The chalk bay between two raised points at low water: the wave-cut platform at 1 in 60 dries some 84 m out from the foot (the map's tide of 1.4 m), a shelf round the bay and the points
+scene:  tiles
+seed:   1
+map:
+  ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+
+   ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+
+  ch+ ch+ ch+ se  se  se  ch+ ch+ ch+
+   ch+ ch+ se  se  se  se  ch+ ch+ ch+
+  se  ch+ se  se  se  se  se  ch+ se
+   se  ch+ ch+ se  se  se  ch+ se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+camera: view=125,-120,420 tilt=50 turn=0
+wind:   4,225
+hour:   14
+tide:   6.2
+times:  0

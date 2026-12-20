@@ -45,14 +45,14 @@ const WET_AT_LOW_WATER: f64 = 0.6;
 
 /// How much a channel's floor falls each metre from where it comes out in the sea, where its floor
 /// is the sea's own bed: 1 in 40, by eye.
-const SHOALING: f64 = 1.0 / 40.0;
+pub(super) const SHOALING: f64 = 1.0 / 40.0;
 
 /// How many times as wide as it is deep a channel is, across its floor. Tidal creeks are 5 to 10;
 /// by eye.
 pub(super) const WIDE_FOR_DEEP: f64 = 8.0;
 
 /// The least flow that carves a channel, in m3/s: less soaks into the sand. By eye.
-const LEAST_FLOW: f64 = 0.2;
+pub(super) const LEAST_FLOW: f64 = 0.2;
 
 /// How many steps a doubling of the flow is sized in: a channel is as big as its flow rounded to the
 /// nearest step, 9 % apart, so that an edit that changes the river's flow by a hair leaves the
@@ -70,10 +70,10 @@ const SMOOTHING: usize = 3;
 
 /// The deepest any channel is carved below high water, in metres, which bounds how far a cell's side
 /// reaches.
-const DEEPEST: f64 = 8.0;
+pub(super) const DEEPEST: f64 = 8.0;
 
 /// `flow` rounded to the nearest of the steps channels are sized in.
-fn in_steps(flow: f64) -> f64 {
+pub(super) fn in_steps(flow: f64) -> f64 {
     ((flow.log2() * STEPS_A_DOUBLING).round() / STEPS_A_DOUBLING).exp2()
 }
 
@@ -430,10 +430,31 @@ pub(super) fn carved(
         });
     }
 
-    // each stretch carved: a flat floor across its width, sides at the steepest sand stands
-    let low = grid.origin;
-    let carve_columns = (columns as f64 * CELL / CARVE_CELL) as usize + 1;
-    let carve_rows = (rows as f64 * CELL / CARVE_CELL) as usize + 1;
+    Some(carve(
+        stretches,
+        grid.origin,
+        Point::new(columns as f64 * CELL, rows as f64 * CELL),
+        Held::WhereDeeper,
+    ))
+}
+
+/// Where the water a channel keeps at low tide is held (`carve`).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Held {
+    /// Where the channel's bed is deeper than the water's level, the lowest level of the stretches there: a
+    /// groove over the sea's sand, each stretch of which is level.
+    WhereDeeper,
+    /// Over the whole cut, at the level of the stretch that cuts deepest there, which goes on along the channel as
+    /// its floor does: its water's edge lies on its sides wherever its floor slopes, not on a cell's edge.
+    OverTheCut,
+}
+
+/// `stretches` carved into the bed over the box from `low` that is `size` across: a flat floor across each one's
+/// width, its sides at the steepest sand stands, and the water that runs down it standing on its floor however low
+/// the tide, `held` so.
+pub(super) fn carve(stretches: Vec<Stretch>, low: Point, size: Point, held: Held) -> Carved {
+    let carve_columns = (size.x / CARVE_CELL) as usize + 1;
+    let carve_rows = (size.y / CARVE_CELL) as usize + 1;
     let mut depths = vec![0.0_f32; carve_columns * carve_rows];
     let mut stands = vec![TIDE_RANGE_METRES as f32; carve_columns * carve_rows];
     for stretch in &stretches {
@@ -458,21 +479,34 @@ pub(super) fn carved(
                 let (floor, off) = stretch.floor_at(point);
                 let depth = (floor - STEEPEST_SIDE * (off - half).max(0.0)) as f32;
                 let index = row * carve_columns + column;
-                depths[index] = depths[index].max(depth);
                 // the water that runs down it stands this deep on its floor, however low the tide
                 let stand = (floor - stretch.deep).max(0.0) as f32;
-                if depth > stand {
-                    stands[index] = stands[index].min(stand);
+                match held {
+                    Held::WhereDeeper => {
+                        if depth > stand {
+                            stands[index] = stands[index].min(stand);
+                        }
+                    }
+                    Held::OverTheCut => {
+                        if depth > 0.0 && depth > depths[index] {
+                            stands[index] = if stretch.deep > 0.0 {
+                                stand
+                            } else {
+                                TIDE_RANGE_METRES as f32
+                            };
+                        }
+                    }
                 }
+                depths[index] = depths[index].max(depth);
             }
         }
     }
-    Some(Carved {
+    Carved {
         origin: low,
         columns: carve_columns,
         rows: carve_rows,
         depths,
         stands,
         stretches,
-    })
+    }
 }

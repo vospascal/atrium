@@ -7,6 +7,13 @@
 //! chain of its ground and not the rim, decides whether it is scrub, plain or in
 //! the core, and whether the kind has trees there at all (a heath's grow only
 //! round its edge).
+//!
+//! A wood on a creek's shore (`height/tidal.rs`: a shore of the sea sheltered from the open sea, as a ria's creeks
+//! are) comes down to the high-water line: the row of its trees along the shore stands at the lip of the bank and
+//! their crowns hang over the water, as the oaks along the creeks of the Helford and the Fal do, with no scrub and
+//! no alders at its edge (alders do not stand in salt water). Near the creek it is a low wood of oak (`species.rs`,
+//! `Species::of_a_creek_wood`). On an open coast the waves and the salt wind keep a wood back, and up a river, in
+//! fresh water, a wood has its alders.
 
 use std::ops::RangeInclusive;
 
@@ -14,7 +21,7 @@ use crate::kinds::{rules, TileKind, TreeRules};
 use crate::layout::index::Discs;
 use crate::layout::ponds::Pool;
 use crate::parallel::in_parallel;
-use crate::point::Point;
+use crate::point::{smoothstep, Point};
 
 use super::grid::{candidate, columns, present, size};
 use super::nearby::Nearby;
@@ -33,6 +40,17 @@ const WALKABLE_CLEARANCE: f64 = 1.0;
 /// How much of a tree's height a scrub tree has: its crown is half, and it is a
 /// bush beside a tree.
 const SCRUB_HEIGHT: f64 = 0.4;
+
+/// How far a trunk of a wood stands from a creek's shore at the least, in metres: its foot on the bank over the
+/// high-water line, its crown free to hang over the water. By eye: the oaks of a Cornish creek root at the top of
+/// the bank, the tide coming to their feet.
+const TRUNK_CLEARANCE_AT_THE_TIDE: f64 = 1.0;
+/// How far from a creek's shore a wood is the low oak wood of its banks, in metres, fading out over its last
+/// half: the wooded sides of the valley the creek runs in. By eye, four hexes.
+const CREEK_WOOD: f64 = 120.0;
+/// How tall the trees of a wood are at a creek's shore, as a share of the wood's: the oaks of the creeks' banks are
+/// old coppice, kept low and bent by the wind off the water. By eye.
+const CREEK_WOOD_HEIGHT: f64 = 0.65;
 
 /// Where in its patch a tree stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +73,9 @@ pub(crate) struct Tree {
     pub(crate) class: TreeClass,
     /// The kind of land it grows in, which says what tree it is (`StandingTree`'s growth).
     pub(crate) kind: TileKind,
+    /// How far it is in the oak wood of a creek's banks, from 0 to 1: all of it by a creek's shore, none from
+    /// `CREEK_WOOD` metres off one on, and none for a tree that is not a wood's.
+    pub(crate) by_the_tide: f64,
 }
 
 pub(super) fn build(world: &World, nearby: &Nearby, pools: &[Pool], water: &Water) -> Vec<Tree> {
@@ -108,6 +129,18 @@ fn grow(
         // The height comes from the same cell value as the crown: big is tall.
         let crown = size(world.seed, across, up, tree_rules.radius);
         let tall = size(world.seed, across, up, tree_rules.height);
+        if world.surface.ground(point) != Some(kind) {
+            continue;
+        }
+        // a wood near a creek's shore: how far from it, and how far in the creek's oak wood
+        let from_the_tide = if hangs_over_the_tide(kind) {
+            world
+                .surface
+                .distance_to_a_wood_s_sheltered_shore(point, CREEK_WOOD)
+        } else {
+            CREEK_WOOD
+        };
+        let point = to_the_lip(world, point, from_the_tide, crown, tree_rules.cell);
         if world.surface.ground(point) != Some(kind) || is_cleared(point, nearby, wet) {
             continue;
         }
@@ -115,14 +148,23 @@ fn grow(
         if tree_rules.fringe.is_some_and(|fringe| depth > fringe) {
             continue;
         }
-        let (class, radius, height) = if depth < tree_rules.scrub {
+        let by_the_tide = 1.0 - smoothstep(0.5 * CREEK_WOOD, CREEK_WOOD, from_the_tide);
+        let tall = tall * (1.0 - (1.0 - CREEK_WOOD_HEIGHT) * by_the_tide);
+        // on a creek's shore the wood's edge is its trees, not scrub: the row along it, drawn to its lip
+        let at_the_tide = from_the_tide < TRUNK_CLEARANCE_AT_THE_TIDE + tree_rules.cell;
+        let (class, radius, height) = if depth < tree_rules.scrub && !at_the_tide {
             (TreeClass::Scrub, crown / 2.0, tall * SCRUB_HEIGHT)
         } else if let Some(core) = tree_rules.core.filter(|core| depth >= core.from) {
             (TreeClass::Core, crown * core.scale, tall * core.scale)
         } else {
             (TreeClass::Plain, crown, tall)
         };
-        if water.comes_within(point, radius + CROWN_CLEARANCE) {
+        let tidal_clearance = if hangs_over_the_tide(kind) {
+            TRUNK_CLEARANCE_AT_THE_TIDE
+        } else {
+            radius + CROWN_CLEARANCE
+        };
+        if water.comes_within_past_the_tide(point, radius + CROWN_CLEARANCE, tidal_clearance) {
             continue;
         }
         trees.push(Tree {
@@ -131,9 +173,50 @@ fn grow(
             height,
             class,
             kind,
+            by_the_tide,
         });
     }
     trees
+}
+
+/// Where a wood's tree at `point`, `from_the_tide` metres from a creek's shore, stands: a tree of the row of cells
+/// along the shore is drawn to the lip of the bank, between `TRUNK_CLEARANCE_AT_THE_TIDE` from the high-water line
+/// and half its `crown`'s radius further in, as far in that span as it was in its cell, so its crown hangs over the
+/// water by at least half its radius less a metre; any other stands where it is.
+fn to_the_lip(world: &World, point: Point, from_the_tide: f64, crown: f64, cell: f64) -> Point {
+    let in_the_row = from_the_tide - TRUNK_CLEARANCE_AT_THE_TIDE;
+    if !(0.0..cell).contains(&in_the_row) {
+        return point;
+    }
+    let to = TRUNK_CLEARANCE_AT_THE_TIDE + in_the_row / cell * 0.5 * crown;
+    // down the way the distance to the shore falls, from how it changes half a metre to each side: twice, as
+    // the way bends where the shore does
+    const STEP: f64 = 0.5;
+    let far = |at: Point| {
+        world
+            .surface
+            .distance_to_a_wood_s_sheltered_shore(at, 2.0 * cell)
+    };
+    let (mut at, mut from) = (point, from_the_tide);
+    for _ in 0..2 {
+        let away = Point::new(
+            far(at + Point::new(STEP, 0.0)) - far(at - Point::new(STEP, 0.0)),
+            far(at + Point::new(0.0, STEP)) - far(at - Point::new(0.0, STEP)),
+        );
+        let length = away.length();
+        if length < 1e-9 {
+            break;
+        }
+        at = at - away * ((from - to) / length);
+        from = far(at);
+    }
+    at
+}
+
+/// Whether the trees of `kind` come down to a creek's shore and hang over the water: a wood's. A carr is alder, a
+/// wood of fresh water; the trees of an orchard, a heath and a bog keep back from any water.
+pub(crate) fn hangs_over_the_tide(kind: TileKind) -> bool {
+    kind == TileKind::Wood
 }
 
 /// Whether `point` is on something a tree may not grow on or beside: the path, a line, or one of

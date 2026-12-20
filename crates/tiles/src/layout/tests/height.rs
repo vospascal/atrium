@@ -264,8 +264,19 @@ fn on_every_shore_the_height_is_0_with_land_above_it_and_water_below_it() {
     assert!(tested > 500 && sides > 500, "{tested} {sides}");
 }
 
+/// The height on a border between two lands: the mean of their levels, but a down comes down to other land on its
+/// own ground, and that border is at the other land's level.
+fn border_height(first: crate::kinds::Land, second: crate::kinds::Land) -> f64 {
+    match (first.downs, second.downs) {
+        (Some(_), None) => second.level,
+        (None, Some(_)) => first.level,
+        (Some(_), Some(_)) | (None, None) => (first.level + second.level) / 2.0,
+    }
+}
+
 #[test]
-fn on_a_border_between_two_lands_the_height_is_the_mean_of_their_levels() {
+fn on_a_border_between_two_lands_the_height_is_the_mean_of_their_levels_or_the_other_s_beside_a_down(
+) {
     let mut tested = 0;
     for seed in 1..=30 {
         let map = every_kind(seed);
@@ -276,11 +287,30 @@ fn on_a_border_between_two_lands_the_height_is_the_mean_of_their_levels() {
             else {
                 continue;
             };
+            let ends = [chain.line[0], chain.line[chain.line.len() - 1]];
             for (_, point) in inner_points(chain) {
                 if !is_bare(&layout, point) {
                     continue;
                 }
-                let wanted = (first.level + second.level) / 2.0;
+                let wanted = border_height(first, second);
+                // where a border of a cliff's ground comes to the sea, the cliff stands under the level of the
+                // land beside it as far from the shore as its profile takes to climb a brow over that level
+                // (`cliff::capped`) with the widest foot, a bay's, and a metre more; where two kinds with a cliff
+                // meet, the higher of the two
+                let under = [first.cliff, second.cliff]
+                    .into_iter()
+                    .flatten()
+                    .map(|cliff| {
+                        let widest = crate::kinds::Cliff {
+                            foot: cliff.bay_foot.max(cliff.foot),
+                            ..cliff
+                        };
+                        crate::layout::height::cliff_distance_to(widest, wanted + cliff.brow) + 1.0
+                    })
+                    .fold(0.0, f64::max);
+                if !chain.closed && ends.iter().any(|end| end.distance(point) < under) {
+                    continue;
+                }
                 let height = height_at(&layout, point);
                 assert!(
                     (height - wanted).abs() < 1e-6,
@@ -335,9 +365,27 @@ fn walking_a_tenth_of_a_metre_at_a_time_the_height_never_steps_by_more_than_a_qu
                     previous.filter(|_| !near_junction(next) && !near_junction(point))
                 {
                     let step = (height - before).abs();
-                    biggest = biggest.max(step);
+                    // a cliff's face is steeper than this, by its own figure
+                    // (`cliffs::only_the_face_of_a_cliff_is_steeper_than_turf_holds...`)
+                    let on_a_cliff = || {
+                        let Some(ground) = layout.surface.ground(point) else {
+                            return false;
+                        };
+                        let Some((land, cliff)) = super::cliffs::with_a_cliff(ground) else {
+                            return false;
+                        };
+                        let reach = super::cliffs::face_reach(land, cliff) + 0.1;
+                        step <= cliff.face_slope * 0.1 + 1e-9
+                            && [point, next].iter().all(|at| {
+                                layout.surface.ground(*at) == Some(ground)
+                                    && super::cliffs::from_a_shore(&layout, ground, *at) < reach
+                            })
+                    };
+                    if step <= 0.25 {
+                        biggest = biggest.max(step);
+                    }
                     assert!(
-                        step <= 0.25,
+                        step <= 0.25 || on_a_cliff(),
                         "seed {seed}: {step} m between {point:?} and {next:?}"
                     );
                 }

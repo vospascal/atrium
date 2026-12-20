@@ -15,6 +15,9 @@ pub(super) const RULES: KindRules = KindRules {
         wavelength: 35.0,
         rise: 5.0,
         foredune: false,
+        cliff: None,
+        downs: None,
+        bare: None,
         swales: None,
     }),
     // no pattern: the heather is drawn where the generator lays its drifts (`Layout::heather`)

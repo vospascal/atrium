@@ -1,0 +1,21 @@
+shows:  A raised chalk headland on real tiles, from the sea: the down rises 12 m a ring of raised tiles from the plain chalk behind it to the east, to about 100 m nine rings in, and is cut off by a sheer cliff where it meets the sea to the west and the south, white where it is steeper than turf holds; plain chalk and pasture behind it
+scene:  tiles
+seed:   1
+map:
+  se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+   se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+  se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+   se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+  se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+   se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+  se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+   se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+  se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+   se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+  se se se se se se se se se se se ch ch pa
+   se se se se se se se se se se se se ch pa
+camera: view=110,-170,480 tilt=68 turn=50
+wind:   4,225
+hour:   14
+times:  0
+sketch: docs/sketches/dover-south-foreland-wide.png crop=0,0,1,1

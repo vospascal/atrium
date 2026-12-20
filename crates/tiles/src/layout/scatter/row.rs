@@ -41,6 +41,7 @@ pub(super) fn build(world: &World, water: &Water) -> Vec<Tree> {
                     height: row.height,
                     class: TreeClass::Row,
                     kind: line.kind,
+                    by_the_tide: 0.0,
                 });
             }
         }

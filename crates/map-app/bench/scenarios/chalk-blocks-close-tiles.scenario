@@ -1,0 +1,20 @@
+shows:  Fallen blocks of chalk at the foot of a chalk cliff, close, from the sea at about 14 hours: heaps of white angular blocks, the big ones out at the edge of each fan and the small ones by the cliff, their sides green with algae and their foot with weed, lying about one every 50 m under a face of 70 m and more, unevenly (`LandmarkKind::ChalkBlocks`); a 3 m block under a face of 100 m is small
+scene:  tiles
+seed:   1
+map:
+  se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+   se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+  se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+   se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+  se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+   se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+  se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+   se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+  se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+   se se ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch pa
+  se se se se se se se se se se se ch ch pa
+   se se se se se se se se se se se se ch pa
+camera: view=50,-145,110 tilt=62 turn=90
+wind:   4,225
+hour:   14
+times:  0

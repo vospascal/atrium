@@ -196,6 +196,25 @@ far_tone = 0.05
 # range: 0.05 to 2
 full_tone_height = 0.3
 
+# ---- the white water at a steep shore (`steep_shore.rs`: which wave does what there, and how far its white water
+# reaches, is physics; these are the eye's)
+
+# How far, in wave heights, the water a wall throws up when a wave breaks against it falls back over the sea: the
+# white water at a wall's foot. The run-up and the break on a slope are physics; this has no published figure I found.
+# range: 0 to 3
+shore_splash = 1.0
+
+# How much of a burst of white water at a steep shore stays between two waves, as a laced trace along the foot: the
+# foam of the waves before, which outlasts a period, weaker than a fresh burst. By eye: under 0.46 (`foam_edge_low`)
+# the lace takes all of it and a wall in a storm is clean water between its bursts.
+# range: 0 to 1
+shore_residual = 0.55
+
+# The least share of the wave height a face of a rock in the lee of the waves gets: waves bend round a rock
+# (diffraction), which is not reckoned; without it a rock's lee face would have no white water at all.
+# range: 0 to 1
+shore_lee = 0.25
+
 # ---- the bed a falling tide uncovers
 
 # How much light wet sand gives back of what the same sand gives back dry, as light and not as the
@@ -212,6 +231,61 @@ damp_sand_light = 0.8
 # How high over the water, in metres, the uncovered sand has drained to damp (`damp_sand_light`). By eye.
 # range: 0.05 to 1.4
 damp_sand_height = 0.5
+
+# The colour of the mud a falling tide uncovers in a river and up its creeks, and in the sea's creeks sheltered from
+# its waves, where the fine silt settles at slack water (intertidal mudflats form in low-energy, sheltered places,
+# estuaries above all: the UK BAP's description of the habitat). Wet, as it holds its water between the tides: a
+# pale silver grey, #b7b7b7 to #d3d3d5 and #adb0a3 in sun in the photographs of the Helford's creeks at low water
+# (`docs/coast-look-references.md`, section 10), here the colour under the drawing's even light, by eye.
+# range: 0 to 1
+mud_colour = 0.74 0.75 0.72
+
+# How much of the colour of the water over it the wet mud takes: it is smooth and reflects the sky, which the
+# drawing's water is the colour of; the drawn manner has no gloss, so this is a tint and no highlight. By eye.
+# range: 0 to 0.6
+mud_sky = 0.2
+
+# How much light the wet mud gives back along its rim, where it meets the bank, of what it gives further out: the
+# last metres under the high-water line are darker, of the bank's soil and of the weed the tide leaves. By eye.
+# range: 0.4 to 1
+mud_rim_light = 0.8
+
+# How deep under high water the rim of the mud reaches, in metres: with the sea's bed at 1 in 50, five metres of it.
+# range: 0.01 to 0.5
+mud_rim_depth = 0.1
+
+# The colour of the patches of green algae on the mud: #a9b19d in the photographs of the Helford.
+# range: 0 to 1
+mud_algae_colour = 0.66 0.69 0.62
+
+# How much of the mud the patches of algae cover. By eye.
+# range: 0 to 0.6
+mud_algae_share = 0.2
+
+# How big a patch of algae is, in metres. By eye.
+# range: 1 to 40
+mud_algae_size = 9
+
+# The colour of a strand of shale, shingle and weed between a wood's first trunks and the mud of a sheltered creek of
+# the sea, lit: #99927b in the photographs; #4c5154 in the canopy's shade, which the trees' shadow gives.
+# range: 0 to 1
+strand_colour = 0.6 0.573 0.482
+
+# The colour of the weed on the strand. By eye.
+# range: 0 to 1
+strand_weed_colour = 0.45 0.43 0.33
+
+# How much of the strand the weed covers. By eye.
+# range: 0 to 0.8
+strand_weed_share = 0.25
+
+# How big a patch of weed on the strand is, in metres. By eye.
+# range: 0.2 to 4
+strand_weed_size = 0.7
+
+# How big a stone of the strand is, in metres: shale and shingle. By eye.
+# range: 0.02 to 0.5
+strand_stone_size = 0.12
 
 # ---- ripples in sand
 
@@ -287,3 +361,176 @@ floor_crease_colour = 0.50 0.48 0.33
 # How bright the floor is after its light and shade.
 # range: 0.5 to 2
 floor_brightness = 1.24
+
+# ---- the bare rock of a cliff's face (`rock_ground` in `water.wgsl`, `rock.rs`): its colours under its own name, one
+# set a rock, and how every rock's face is lit and marked. Chalk's colours are the medians measured on photographs
+# (`docs/coast-look-references.md`, section 1 and 3: P), slate's on the Cornish ones (section 7), taken to the
+# drawing's flat tones; never brighter than the foam (`foam_colour`).
+
+# Chalk where nothing stains it: the warm off-white of a lit face in midday sun (#eceee9 to #f9f7f1, P), a little under
+# the foam.
+# range: 0 to 1
+chalk_face = 0.93 0.91 0.85
+
+# Chalk low on the face, greyer (#a8a6a1 against #918672 buff higher, P; Dover's lower face greyer and greener).
+# range: 0 to 1
+chalk_lower = 0.80 0.80 0.76
+
+# How high over the water the low chalk's grey has gone over into the face's white, in metres: the lower 30 per cent
+# of Dover's 100 m (P: 30 to 50 per cent).
+# range: 1 to 100
+chalk_lower_to = 30
+
+# The stain of the soil's wash on the chalk under the brow: the tan scar under Beachy Head's brow (#8f7d67 to #bbaa8c, P).
+# range: 0 to 1
+chalk_stain = 0.71 0.64 0.53
+
+# The soil that caps the chalk at the brow (about 1.5 m of downwash at Dover, F): dark brown, as the soil line under the
+# turf at Beachy Head (P).
+# range: 0 to 1
+chalk_soil = 0.42 0.34 0.25
+
+# A band of flint in the chalk: dark grey. A band shows 2 to 8 per cent darker than the face from a few hundred metres,
+# now and then 15 (P): `chalk_flint_strength` keeps it there.
+# range: 0 to 1
+chalk_flint = 0.36 0.36 0.35
+
+# How dark a flint band is where it covers the pixel: 1 is the flint's colour.
+# range: 0 to 1
+chalk_flint_strength = 0.5
+
+# The algal band at the foot of the face: dark low down (#4e442c, P), olive-green over it (#78725e, P).
+# range: 0 to 1
+chalk_splash_dark = 0.31 0.27 0.17
+
+# The olive-green higher in the algal band, where it thins out onto the face (#78725e, P).
+# range: 0 to 1
+chalk_splash_green = 0.47 0.46 0.33
+
+# The shingle of flint at the cliff's foot, as it averages from above (#7a7870, P), and the light chalk cobbles among
+# it.
+# range: 0 to 1
+chalk_shingle = 0.52 0.51 0.48
+
+# The light cobbles of chalk among the flint shingle (P: white chalk cobbles and a pale band of them near the water).
+# range: 0 to 1
+chalk_shingle_light = 0.86 0.84 0.78
+
+# Slate where nothing stains it, high on its wall: pale grey to grey-buff with its crusts of grey and white lichen, the
+# median of the crags and boulders measured at Gurnard's Head, Pentire and the Crowns (#afa68d, #9c8a6c, #a79e95,
+# #a29082: #a59784, P section 7).
+# range: 0 to 1
+slate_face = 0.65 0.59 0.52
+
+# Slate low on its wall, over the splash zone: the rock's own dark brown-grey (the dark hornfels and slate, P section
+# 7), so that half way up a wall of 12 m it is the Rumps' brown-grey walls (#6f5f52, P).
+# range: 0 to 1
+slate_lower = 0.31 0.28 0.26
+
+# How high over the water the slate's own dark has gone over into its pale crust, in metres: the pale grey is the
+# crags high on the slope (P section 7), so a 12 m wall is darker than half way to it at its top.
+# range: 1 to 100
+slate_lower_to = 25
+
+# The stain of the head's earth washed over the wall's top from the slope over it: grass runs down gullies into the
+# wall's ragged top (P section 7); the bleached grass and heath's brown (#7b7253, #655644, P), darker.
+# range: 0 to 1
+slate_stain = 0.42 0.38 0.30
+
+# The thin soil of the slope (shillet, F section 2) where it caps the wall's top: dark earth.
+# range: 0 to 1
+slate_soil = 0.29 0.24 0.18
+
+# A bed of harder sandstone or siltstone in the slate, standing out paler along the steep bedding ("pale buff-weathering
+# slates", F section 2).
+# range: 0 to 1
+slate_bed = 0.55 0.52 0.47
+
+# How much of a bed's colour the slate takes where it covers the pixel.
+# range: 0 to 1
+slate_bed_strength = 0.35
+
+# The black of the wet zone at the water: the rock's own dark with the black lichen *Verrucaria* (#2e2c29 to #3a3939 in
+# sun at the Crowns, P section 7).
+# range: 0 to 1
+slate_splash_dark = 0.20 0.19 0.18
+
+# The orange lichen over the black, on the ledges' tops (#6f5b3d to #7a633e as medians at the Crowns, P section 7).
+# range: 0 to 1
+slate_splash_lichen = 0.46 0.37 0.24
+
+# How much of the band over the black the orange lichen covers, in patches, the dark rock between: from above they
+# read as orange flecks on dark rock (P section 7). By eye.
+# range: 0 to 1
+slate_lichen_patches = 0.45
+
+# How much of the shingle is light cobbles of the rock.
+# range: 0 to 0.5
+rock_light_pebbles = 0.1
+
+# How much of the stain's colour the chalk under the brow takes.
+# range: 0 to 1
+rock_stain_amount = 0.6
+
+# The height of a face from which the soil caps it down to the rock's own slope of the brow, in metres: a lower
+# face has a shorter brow, a scar of a few metres on slipped ground almost none, and its soil ends at a slope as much
+# nearer the turf's as the face is lower, down to a fifth, so the scar shows its rock under a line of soil. By eye
+# on the ledges (`chalk-ledges-tiles`): the down's own bluff of 16 m, on which the soil's band was measured.
+# range: 4 to 30
+rock_soil_whole_face = 16.0
+
+# How far a buttress's flank is turned about the upright at most, either way, in degrees, on a face high enough to
+# have its buttresses whole: its rounding, which the light shows. The rounded buttresses, like folds of a curtain, are
+# what makes a chalk face read, more than its bands (P).
+# range: 0 to 60
+rock_panel_turn = 45
+
+# How much lighter or darker a buttress's chalk is at most.
+# range: 0 to 0.2
+rock_panel_tone = 0.03
+
+# How much lighter or darker the rills and grooves that score a buttress make it at most.
+# range: 0 to 0.3
+rock_rills = 0.1
+
+# How much of the colour of the foot's algal band the face takes.
+# range: 0 to 1
+rock_splash_amount = 0.85
+
+# The cosine of the angle to the light from which a face is in the lit step, and under which it is in its own shade;
+# between them it is the middle step.
+# range: -0.5 to 1
+rock_lit_from = 0.3
+
+# The cosine under which a face is in its own shade.
+# range: -0.5 to 1
+rock_shade_below = 0.02
+
+# How wide either side of its cosine each step of the light is: a fold turning from the sun changes its light softly
+# and is never a hard-edged panel (Pascal 2026-12-19: "the chalk cliffs don't have these wood poles"). By eye.
+# range: 0.01 to 0.3
+rock_step_soft = 0.1
+
+# How far a fold's light may be from its face's, either way, as a share of the light from the shade (0) to the lit
+# (1); within it a fold is as much lighter or darker as it faces the sun more or less (the cosine): the darkest of a
+# lit face is a fold a little under it, a soft grey (the Seven Sisters, Cuckmere, P), never a slot of the shade's tone,
+# which is a whole face turned from the sun. By eye: half the step from lit to middle.
+# range: 0 to 1
+rock_facet_most = 0.25
+
+# Where the middle step is, from the shade (0) to the lit (1).
+# range: 0 to 1
+rock_middle = 0.5
+
+# The face's colour in its own shade, as a share of its lit colour: cool, not black. With the sun it is a cast shadow's
+# (`sun::Light::shade`) where that is darker; a cast shadow fades as the sun sinks, and a face turned from a low sun
+# stays dark. On photographs the lit face is about twice as light as the face turned from a low sun (L 0.64 to 0.78
+# against 0.36, P); this makes it 1.7 times at 9 and at 19 (L* on `chalk-cliff-tiles`), its colour then #5e5d61 against
+# the photographs' #5c5d5e to #626468.
+# range: 0 to 1
+rock_shade = 0.5 0.53 0.62
+
+# How much of the sun's light a face in the lit step is mixed with: golden in the evening (a lit face at low sun is
+# #efe1c6, P).
+# range: 0 to 0.5
+rock_lit_white = 0.15

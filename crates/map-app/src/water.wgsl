@@ -33,6 +33,9 @@
 @group(2) @binding(7) var water_current_angles_1: texture_2d<f32>;
 @group(2) @binding(8) var water_current_angles_2: texture_2d<f32>;
 @group(2) @binding(9) var water_current_angles_3: texture_2d<f32>;
+// how near a steep shore each metre of the field is (`steep_shore::near_map`): 1 on a step of one, 0 at SHORE_MAP_FAR
+// metres and beyond, and 0 in a chunk with none
+@group(2) @binding(10) var water_shore: texture_2d<f32>;
 
 // What the wind makes of the water, in the order `water_shader::world` writes it.
 struct WaterWorld {
@@ -106,6 +109,14 @@ struct GroundFragment {
     @location(10) @interpolate(flat) bed_direction: f32,
     // how much of it is a groyne's stones (`Ground::stones`)
     @location(11) stones: f32,
+    // which rock its bare ground is (`rock.rs`, 0 for none): one number for a triangle, never blended between two
+    @location(12) @interpolate(flat) rock: f32,
+    // the ground's slope east and north, rise over run, and how much of it is a cliff's foot (`Ground::rock`)
+    @location(13) cliff: vec3<f32>,
+    // how much of it is a strand of shale, shingle and weed (`Ground::strand`), in x, and how much of the sea's bed
+    // here is mud (`Ground::sea_mud`), in y: one varying for the two, as the varyings are near the sixteen a stage
+    // may have
+    @location(14) shore: vec2<f32>,
 }
 
 // The colour the drawing has a meadow in (`TileKind::Meadow`'s), which ground grown over with grass the
@@ -186,6 +197,10 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     if (fragment.floor > 0.0) {
         let smooth_normal = normalize(vec3<f32>(-moss_folds(fragment.world), 1.0));
         mossy = mix(mossy, moss_colour(fragment.world, footprint, smooth_normal, floor_palette()), fragment.floor);
+    }
+    // a strand of shale, shingle and weed under the wood's edge along a sheltered creek of the sea, over its floor
+    if (fragment.shore.x > 0.0) {
+        mossy = mix(mossy, strand(fragment.world, footprint), fragment.shore.x);
     }
     let grown = mix(mossy, GRASS_GROUND, fragment.grass * GRASS_GROUND_MOST);
     let distance = (2.0 * fragment.tramline - 1.0) * TRAMLINE_TOLD;
@@ -562,6 +577,9 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.grass = vertex.colour.g;
     fragment.footing = vertex.colour.b;
     fragment.tramline = vertex.colour.a;
+    fragment.rock = round(vertex.rock.x * 255.0);
+    fragment.cliff = vec3<f32>(rock_gradient(vertex.rock.z), rock_gradient(vertex.rock.w), vertex.rock.y);
+    fragment.shore = vertex.shore.xy;
     return fragment;
 }
 
@@ -1048,6 +1066,8 @@ fn swell(
     flow: vec2<f32>,
     time: f32,
     footprint: f32,
+    shore: ShoreFound,
+    thrown_back: f32,
 ) -> vec2<f32> {
     let steepness = length(slope);
     var tone = 0.0;
@@ -1071,6 +1091,16 @@ fn swell(
         let floor_raised = raised_by_current(depth, -dot(flow, toward));
         let floor_height = height_deep * shoaling_at(depth) * floor_raised * relative.y;
         tone = tone + far * look_far_tone() * saturate(floor_height / look_full_tone_height()) * cos(TAU * far_phase);
+        // in front of a steep shore the share of the wave it throws back (`shore_white_water`) goes back out to sea: the
+        // same plane wave as if from the point's mirror image in the shore's line, so the two cross (and stand, where the
+        // waves come square at a wall). Only as far as the shore is looked for, fading out before that
+        if (shore.share > 0.0 && shore.across > 0.0 && thrown_back > 0.0) {
+            let mirror = point + 2.0 * shore.across * shore.landward;
+            let mirror_phase = wobbled(time / period - dot(mirror, toward) / floor_length, mirror);
+            let mirror_height = height_deep * shoaling_at(depth) * heights_at(mirror_phase, mirror).y * thrown_back;
+            let fading = 1.0 - smoothstep(SHORE_FADE_FROM, SHORE_REACH, shore.across);
+            tone = tone + far * fading * look_far_tone() * saturate(mirror_height / look_full_tone_height()) * cos(TAU * mirror_phase);
+        }
         let floor_broken = smoothstep(0.8, 1.2, height_deep * shoaling_at(depth) * floor_raised * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
         if (floor_broken > 0.0) {
             foam = far * floor_broken * crest_foam(point, far_phase, floor_length, footprint);
@@ -1182,6 +1212,294 @@ fn carried_foam(point: vec2<f32>, uv_data: vec2<f32>, time: f32, footprint: f32)
     return smoothstep(look_foam_edge_low(), look_foam_edge_low() + look_foam_edge_softness(), amount + (lace - 0.5) * look_foam_lace_amount()) * amount;
 }
 
+// ---- the white water at a steep shore (`steep_shore.rs`, which has the physics, its sources and its tests)
+
+// What is found of a steep shore round a point: how much of one it is (0 for none), how far the point is from its
+// line (positive out over the water, negative up the face), the line's point and the way into the land there, the
+// face's slope at the line (tan) and the depth at its foot, at this tide.
+struct ShoreFound {
+    share: f32,
+    across: f32,
+    line: vec2<f32>,
+    landward: vec2<f32>,
+    tangent: f32,
+    toe: f32,
+    // for a point above the line, how much the bed between the line and it has stopped rising: past the top of the face
+    // (a groyne's crest), which the run-up does not go over
+    past_top: f32,
+}
+
+// How far the nearest step of a steep shore is from the point at `uv_data`, in metres, up to SHORE_MAP_FAR.
+fn shore_distance(uv_data: vec2<f32>) -> f32 {
+    return (1.0 - textureSampleLevel(water_shore, water_data_sampler, uv_data, 0.0).x) * SHORE_MAP_FAR;
+}
+
+// The depth at `offset` metres (east, north) from the point at `uv_data`, at this tide.
+fn depth_off(uv_data: vec2<f32>, offset: vec2<f32>, fall: f32) -> f32 {
+    return field_at(uv_data + vec2<f32>(offset.x, -offset.y) / f32(DATA_ACROSS)).x - fall;
+}
+
+// The steep shore near a point `depth_here` deep, at the tide whose fall is `fall`. Nothing is looked for farther than
+// SHORE_MAP_NEAR from a step of a steep shore (`steep_shore::near_map`, one read of the field's map): the open sea, most of
+// it, costs that read and no more. Near one, three rings of eight taps, 3, 6 and 11 m round the point, say which way a
+// shore's line (the bed shallower than SHORE_WATERLINE) is: the slope of the field over SLOPE_BASE does not see a ridge as
+// narrow as a groyne's crest, whose two sides cancel in it. From the point the shader then walks a
+// metre at a time into the land (or, from the face above the line, out to sea) to where the water is SHORE_WATERLINE deep,
+// no farther than SHORE_LOOK: all within the field's margin, so a chunk and its neighbour find the same line. From the
+// line it reads the bed 1, 2 and 4 m out: the face's slope and the depth at its foot. A line of a gentle bed (a beach, a
+// bar at low water) is gentler than SHORE_STEEP_FROM and is none, so a beach's surf is the rows' alone.
+fn shore_found(uv_data: vec2<f32>, depth_here: f32, fall: f32) -> ShoreFound {
+    var found: ShoreFound;
+    found.share = 0.0;
+    found.across = 0.0;
+    found.line = vec2<f32>(0.0);
+    found.landward = vec2<f32>(0.0);
+    found.tangent = 0.0;
+    found.toe = 0.0;
+    found.past_top = 0.0;
+    if (shore_distance(uv_data) > SHORE_MAP_NEAR) {
+        return found;
+    }
+    // from the water: the way to what of the bed is about as shallow as the line, each tap as much as it is (from none at
+    // twice the line's depth, so a tap does not jump in) and the nearer the more; the gentle slope of the bed round it (the
+    // beach a groyne stands on, the flank of a bar it crosses) is deeper than that and does not turn the way. From above
+    // the line (a face the tide uncovered, a reef's top just awash): the way to what is deeper
+    let wet = depth_here >= SHORE_WATERLINE;
+    var pull = vec2<f32>(0.0);
+    for (var ring = 0; ring < 3; ring = ring + 1) {
+        let radius = select(select(11.0, 6.0, ring == 1), 3.0, ring == 0);
+        for (var tap = 0; tap < 8; tap = tap + 1) {
+            let angle = (f32(tap) + 0.5 * f32(ring & 1)) * TAU / 8.0;
+            let way = vec2<f32>(cos(angle), sin(angle));
+            let depth = depth_off(uv_data, way * radius, fall);
+            let weight = select(max(depth - depth_here, 0.0), max(2.0 * SHORE_WATERLINE - depth, 0.0), wet);
+            pull = pull + way * weight / (radius * radius);
+        }
+    }
+    if (length(pull) < 1e-6) {
+        return found;
+    }
+    let seaward = select(1.0, -1.0, wet) * normalize(pull);
+    // where the line is, in metres along the way into the land from the point (out to sea is negative): between the
+    // last step that is wet and the first that is dry
+    var wet_side = 0.0;
+    var dry_side = 0.0;
+    var crossed = false;
+    if (depth_here >= SHORE_WATERLINE) {
+        for (var step = 1; step <= SHORE_LOOK; step = step + 1) {
+            if (depth_off(uv_data, -seaward * f32(step), fall) < SHORE_WATERLINE) {
+                wet_side = f32(step - 1);
+                dry_side = f32(step);
+                crossed = true;
+                break;
+            }
+        }
+    } else {
+        // up the face: the run-up is a few metres at most, and the line's bed is read 4 m beyond it, within the margin
+        for (var step = 1; step <= SHORE_LOOK / 2; step = step + 1) {
+            if (depth_off(uv_data, seaward * f32(step), fall) >= SHORE_WATERLINE) {
+                wet_side = -f32(step);
+                dry_side = -f32(step - 1);
+                crossed = true;
+                break;
+            }
+        }
+    }
+    if (!crossed) {
+        return found;
+    }
+    // the line between the two, found by halving four times (to 6 cm): the depth between two metres of the field is not
+    // a straight line (a wall goes from its toe to dry in one), and a line put where a straight one would cross moved
+    // with the pixel, so the band and the face's slope striped along the shore
+    for (var halving = 0; halving < 4; halving = halving + 1) {
+        let middle = 0.5 * (wet_side + dry_side);
+        if (depth_off(uv_data, -seaward * middle, fall) >= SHORE_WATERLINE) {
+            wet_side = middle;
+        } else {
+            dry_side = middle;
+        }
+    }
+    found.across = 0.5 * (wet_side + dry_side);
+    let to_line = -seaward * found.across;
+    // the bed out from the line, and the depth at the face's foot
+    let half = depth_off(uv_data, to_line + seaward * 0.5, fall);
+    let one = depth_off(uv_data, to_line + seaward, fall);
+    let two = depth_off(uv_data, to_line + seaward * 2.0, fall);
+    let four = depth_off(uv_data, to_line + seaward * 4.0, fall);
+    found.toe = max(max(two, four), 0.0);
+    // the face's slope is the height it rises over the width it rises in: from the line to where the bed is four fifths of
+    // the way down to its foot. Read over a fixed metre, a face only a few tenths high (a groyne's side where the bed beside
+    // it is shallow) read as gentle as a bar's flank
+    let foot_reached = SHORE_WATERLINE + 0.8 * max(found.toe - SHORE_WATERLINE, 0.0);
+    var width = 4.0;
+    if (half >= foot_reached) {
+        width = 0.5 * (foot_reached - SHORE_WATERLINE) / max(half - SHORE_WATERLINE, 0.0001);
+    } else if (one >= foot_reached) {
+        width = 0.5 + 0.5 * (foot_reached - half) / max(one - half, 0.0001);
+    } else if (two >= foot_reached) {
+        width = 1.0 + (foot_reached - one) / max(two - one, 0.0001);
+    } else if (four >= foot_reached) {
+        width = 2.0 + 2.0 * (foot_reached - two) / max(four - two, 0.0001);
+    }
+    let rise = (foot_reached - SHORE_WATERLINE) / max(width, 0.05);
+    // a face that falls a metre and a half or more within a metre is as steep as the field (a sample a metre) can tell: a wall
+    let walled = (1.0 - smoothstep(0.9, 1.2, width)) * smoothstep(1.0, 2.0, found.toe);
+    found.tangent = mix(rise, max(SHORE_WALL_FULL, rise), walled);
+    found.landward = -seaward;
+    found.line = to_line;
+    found.share = smoothstep(SHORE_STEEP_FROM, SHORE_STEEP_FULL, found.tangent)
+        * (1.0 - smoothstep(SHORE_FADE_FROM, SHORE_REACH, abs(found.across)));
+    // above the line: whether the bed still rises from the middle of the way to the line up to the point, or has gone
+    // flat (a groyne's crest, the top of the mound), where the run-up stops: what runs higher goes over the crest as
+    // green water and is the surf's on the other side, not a band drawn over the top
+    if (found.across < 0.0) {
+        let distance = -found.across;
+        let middle = depth_off(uv_data, to_line * 0.5, fall);
+        let rise = (middle - depth_here) / max(0.5 * distance, 0.1);
+        found.past_top = (1.0 - smoothstep(0.5 * SHORE_STEEP_FROM, SHORE_STEEP_FROM, rise)) * smoothstep(0.3, 0.6, distance);
+    }
+    return found;
+}
+
+// What a sea does at the shore found (`steep_shore::response`, kept equal to it by reading): for a wave `deep_height`
+// high in deep water (what of the sea comes at this face), on a face of slope `tangent` with `toe` metres of water at its
+// foot. Returns how far the white water reaches out over the water and up the face (metres), how much of the energy is
+// broken (0 to 1), how much of the height is thrown back (0 to 1), and the kind for the debug view: 0 spilling,
+// 1 plunging, 2 collapsing or surging, 3 breaking against a wall, 4 standing at a wall.
+struct ShoreResponse {
+    out: f32,
+    up: f32,
+    strength: f32,
+    reflection: f32,
+    kind: f32,
+}
+
+fn shore_response(deep_height: f32, tangent: f32, toe: f32) -> ShoreResponse {
+    var response: ShoreResponse;
+    let period = world.sea.y;
+    let toe_depth = max(toe, 0.0);
+    let shoaled = deep_height * shoaling_at(max(toe_depth, 0.01));
+    let broken_before = shoaled > 0.0 && shoaled >= BREAKER_INDEX * toe_depth;
+    let at_toe = min(shoaled, BREAKER_INDEX * toe_depth);
+    let similarity = tangent / sqrt(max(deep_height / (GRAVITY * period * period / TAU), 1e-9));
+    let spectral = period * SHORE_SPECTRAL_SHARE;
+    let spectral_length = GRAVITY * spectral * spectral / TAU;
+    // a slope: the run-up (EurOtop) up the face, the break out over the water, the reflection of rock
+    var run_up = 0.0;
+    if (at_toe > 0.0) {
+        let at_face = tangent / sqrt(at_toe / spectral_length);
+        let linear = SHORE_RUN_UP_LINEAR * SHORE_ROUGHNESS * at_face;
+        let most = SHORE_ROUGHNESS * (SHORE_RUN_UP_MOST - SHORE_RUN_UP_MOST_FALL / sqrt(at_face));
+        run_up = at_toe * max(min(linear, most), 0.0);
+    }
+    let up = run_up / tangent;
+    let breaks_out = at_toe / BREAKER_INDEX / tangent;
+    let squared = similarity * similarity;
+    let slope_reflection = SHORE_RUBBLE_A * squared / (SHORE_RUBBLE_B + squared);
+    let slope_strength = (1.0 - slope_reflection * slope_reflection)
+        * smoothstep(SHORE_PLUNGING_FROM - 0.1, SHORE_PLUNGING_FROM + 0.1, similarity);
+    let slope_out = max(breaks_out, up);
+    // a wall: thrown back if its toe is deep for the wave, else hit
+    var standing = 1.0;
+    if (broken_before) {
+        standing = 0.0;
+    } else if (at_toe > 0.0) {
+        standing = smoothstep(SHORE_IMPACT_BELOW, SHORE_STANDING_ABOVE, toe_depth * toe_depth / (at_toe * spectral_length));
+    }
+    let wall_out = look_shore_splash() * at_toe * (1.0 - standing);
+    let wall = smoothstep(SHORE_WALL_FROM, SHORE_WALL_FULL, tangent);
+    response.out = mix(slope_out, wall_out, wall);
+    response.up = up * (1.0 - wall);
+    response.strength = mix(slope_strength, 1.0 - standing, wall);
+    response.reflection = mix(slope_reflection, SHORE_WALL_REFLECTION * standing, wall);
+    if (wall >= 0.5) {
+        response.kind = select(3.0, 4.0, standing >= 0.5);
+    } else {
+        response.kind = select(select(1.0, 2.0, similarity >= SHORE_SURGING_FROM), 0.0, similarity < SHORE_PLUNGING_FROM);
+    }
+    return response;
+}
+
+// How much of the sea's energy comes at a face whose way into the land is `angle` radians from the way the waves go
+// (`steep_shore::exposure`: the spread of the sea's directions, each through the face as its cosine).
+fn exposure_at(angle: f32) -> f32 {
+    let spot = clamp(2.0 * angle / TAU, 0.0, 1.0) * f32(SHORE_EXPOSURE_STEPS);
+    let index = min(i32(floor(spot)), SHORE_EXPOSURE_STEPS - 1);
+    return mix(SHORE_EXPOSURE[index], SHORE_EXPOSURE[index + 1], spot - f32(index));
+}
+
+// The share of the sea's height that comes at the face found: by its exposure, and no less than `shore_lee`.
+fn face_share(found: ShoreFound) -> f32 {
+    let angle = acos(clamp(dot(world.wind.yz, found.landward), -1.0, 1.0));
+    return max(sqrt(exposure_at(angle)), look_shore_lee());
+}
+
+// The size of a hole in the lace of a steep shore's white water, in metres: finer than the surf's, as the band is a few
+// metres wide. By eye.
+const SHORE_LACE: f32 = 0.9;
+// How wide the white line along a steep shore's waterline is, in metres: the swash's edge against the face. By eye.
+const SHORE_LINE: f32 = 0.35;
+
+// The white water at a steep shore, and how much of the waves' height the face throws back. Each crest of the open
+// sea's plane wave (`swell`'s far phase, at the shore's line, so a burst runs along the shore as the crest reaches it
+// at its angle) throws a burst: its height is that crest's (Rayleigh, `crest_height`) of the share of the sea that comes
+// at this face, what it does there is `shore_response`, it is thrown out to its reach in the first quarter of the
+// period (the run-up's time) and fades over the foam's life (FOAM_LIFETIME), its lace thinning; between bursts
+// `shore_residual` of it stays as a lace, drawn out along the waves' way where the face is in their lee. A band
+// narrower than a pixel is its mean over the pixel.
+// How much of a band of white water `reach` metres from a steep shore's line covers a pixel `from_line` metres from
+// it: whole from the line to half its reach and thinning to nothing at its reach (by eye: thinner, the lace's threshold
+// took the outer half and the band was drawn half as wide as it is), softened by the pixel, and a band narrower than a
+// pixel its mean.
+fn band_body(reach: f32, from_line: f32, footprint: f32) -> f32 {
+    let pixel = max(footprint, 0.0001);
+    let covered = saturate((reach - from_line) / pixel + 0.5) * saturate(2.0 * reach / pixel);
+    let thinning = 1.0 - smoothstep(0.5, 1.0, from_line / max(reach, 0.001));
+    return covered * mix(0.6, thinning, detail_seen(reach, footprint));
+}
+
+fn shore_white_water(point: vec2<f32>, found: ShoreFound, height_deep: f32, time: f32, footprint: f32) -> vec2<f32> {
+    if (found.share <= 0.0 || height_deep < 0.003) {
+        return vec2<f32>(0.0);
+    }
+    let toward = world.wind.yz;
+    let share = face_share(found);
+    let floor_length = wavelength_at(TABLE_DEPTH);
+    let line = point + found.line;
+    let phase = wobbled(time / world.sea.y - dot(line, toward) / floor_length, line);
+    let crest_number = i32(floor(phase));
+    let response = shore_response(height_deep * share * crest_height(crest_number, line), found.tangent, found.toe);
+    let age = fract(phase) * world.sea.y;
+    // the white water rises as the wave breaks, over a tenth of its period (by eye: else the crest's line along the shore
+    // is a hard edge between a fresh burst and the trace of the last), and fades over the foam's life
+    let rising = 0.1 * world.sea.y;
+    let burst = smoothstep(0.0, rising, age) * exp(-max(age - rising, 0.0) / FOAM_LIFETIME);
+    let thrown = smoothstep(0.0, 0.25 * world.sea.y, age);
+    let reach = select(response.up * (1.0 - found.past_top), response.out, found.across >= 0.0);
+    let from_line = abs(found.across);
+    // the fresh burst as far as it has been thrown, what stays of the waves before as far as they went
+    let fresh = band_body(reach * thrown, from_line, footprint);
+    let stays = band_body(reach, from_line, footprint);
+    // the lace, drawn out along the waves' way in the lee
+    let lee = 1.0 - saturate(dot(toward, found.landward) * 2.0 + 0.5);
+    let along = dot(point, toward);
+    let across_way = dot(point, vec2<f32>(-toward.y, toward.x));
+    let place = vec2<f32>(along / (1.0 + 2.0 * lee), across_way) / SHORE_LACE;
+    let lace = laced(vec3<f32>(place, f32(crest_number % 97) * 0.37), 71u, LACE_HOLE * SHORE_LACE, footprint);
+    // as the burst fades its lace thins and its holes grow, as the surf's foam behind a crest does (`crest_foam`)
+    let amount = fresh * burst + stays * look_shore_residual() * (1.0 - burst);
+    let laced_body = smoothstep(look_foam_edge_low(), look_foam_edge_low() + look_foam_edge_softness(), amount + (lace - 0.5) * look_foam_lace_amount()) * amount;
+    // and the line itself, where the water meets the face, white as long as there is white water: the edge of the swash
+    let line_width = min(SHORE_LINE, reach);
+    let pixel = max(footprint, 0.0001);
+    let swash_edge = saturate((line_width - from_line) / pixel + 0.5) * saturate(2.0 * line_width / pixel);
+    // as white as the water is broken: a wave that collapses or surges and breaks three quarters of its energy is as
+    // white where it does as one that plunges; one that stands at a wall breaks none
+    let white = smoothstep(0.0, 0.5, response.strength);
+    let foam = found.share * white * max(laced_body, swash_edge * (burst + look_shore_residual() * (1.0 - burst)));
+    return vec2<f32>(foam, found.share * response.reflection * share);
+}
+
 // How steep the bed is at a point, from the field: its slope over a few metres, whichever way it goes. It says
 // whether the sea there is a beach, a bank or a floor (`near_share`); the debug view `slope` shows it.
 fn bed_steepness(uv_data: vec2<f32>) -> f32 {
@@ -1190,8 +1508,9 @@ fn bed_steepness(uv_data: vec2<f32>) -> f32 {
 
 // The water: `water` is its colour from the picture, with the generator's tint.
 // Returns the colour, and in w how much of the bed here the tide has uncovered (which is drawn whole,
-// whatever the drawing's water cover says there).
-fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f32, stones: f32) -> vec4<f32> {
+// whatever the drawing's water cover says there). `sand_floor` is how much of the ground under it is bare sand, and
+// `shore` how much of it is a strand (x) and how much of the sea's bed is mud (y).
+fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f32, stones: f32, sand_floor: f32, shore: vec2<f32>) -> vec4<f32> {
     let time = view.water.x;
     let uv_data = data_uv(uv);
     let field = field_at(uv_data);
@@ -1248,10 +1567,16 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     colour = colour * (1.0 - look_deep_darken() * smoothstep(look_deep_from(), SEA_FLOOR, depth));
 
     var foam = 0.0;
+    // the white water at a steep shore, over the water and up the face the tide has uncovered
+    var shore_foam = 0.0;
     if (swell_share > 0.01) {
-        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, depth_slope(uv_data), flow, time, footprint);
+        let slope = depth_slope(uv_data);
+        let shore = shore_found(uv_data, raw_depth, fall);
+        let white = shore_white_water(point, shore, world.sea.x * reached(point), time, footprint);
+        shore_foam = swell_share * white.x;
+        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y);
         colour = colour * (1.0 + swell_share * moving.x);
-        foam = swell_share * max(moving.y, carried_foam(point, uv_data, time, footprint));
+        foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), white.x);
     }
 
     // how much of a river it is: marks along the current, from none at a still water to all of them
@@ -1299,20 +1624,28 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let running_out = smoothstep(0.0, look_edge_depth(), raw_depth);
     colour = mix(colour, look_swash_colour(), look_swash_mix() * swell_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
     colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(foam) * running_out);
-    // the bed the tide has uncovered: wet sand, from the water's edge on (a centimetre of bed is enough
-    // for the edge to be a line and not a step of the field's texels)
+    // the bed the tide has uncovered, from the water's edge on (a centimetre of bed is enough for the edge to be
+    // a line and not a step of the field's texels): the sea's wet sand, which its waves work, and mud where the
+    // water is a river's or a line's, which no waves come up (the sea share), or the sea's sheltered from its waves
+    // (the ground's sea mud), and the silt settles; but for the sea's sand washed in over a slufter's floor (the
+    // ground's bare sand, `sand_floor`); and under a wood's edge on a sheltered creek its strand, wet
     let uncovered = 1.0 - smoothstep(-0.01, 0.0, raw_depth);
     if (uncovered > 0.0) {
+        let mud = max(1.0 - sea_share, shore.y) * (1.0 - sand_floor);
         // the waves' ripples, their crests along the shore: across the way the bed slopes. Not on the upper
-        // beach face, which the wash of the waves planes smooth (`smooth_beach_depth` under high water), and
-        // in patches below it
+        // beach face, which the wash of the waves planes smooth (`smooth_beach_depth` under high water), in
+        // patches below it, and not in mud
         let slope = depth_slope(uv_data);
         let across = select(toward, normalize(slope), length(slope) > 0.0005);
         let amount = smoothstep(look_smooth_beach_depth(), 2.0 * look_smooth_beach_depth(), field.x)
-            * ripple_patch(point, 53u);
+            * ripple_patch(point, 53u) * (1.0 - mud);
         let shade = ripple_light_turning(point, across, WAVE_RIPPLE_LENGTH, WAVE_RIPPLE_HEIGHT, 0.5, amount, 51u, footprint);
-        let bed = mix(wet_sand(-raw_depth) * shade, groyne_stones(point, field.x, footprint), stones);
+        let floor = mix(wet_sand(-raw_depth) * shade, wet_mud(point, field.x, water, footprint), mud);
+        let strand_wet = pow(pow(strand(point, footprint), vec3<f32>(2.2)) * look_wet_sand_light(), vec3<f32>(1.0 / 2.2));
+        let bed = mix(mix(floor, strand_wet, shore.x), groyne_stones(point, field.x, footprint), stones);
         colour = mix(colour, bed, uncovered);
+        // the run-up of a steep shore's waves up the face the tide uncovered
+        colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(shore_foam) * uncovered);
     }
     // how much of it to draw whole: the uncovered bed up to the high-water line, where the field's depth
     // (at high water, smooth at a metre) comes to nothing; beyond it the field's wetness reaches onto the land
@@ -1440,6 +1773,476 @@ fn groyne_stones(point: vec2<f32>, depth: f32, footprint: f32) -> vec3<f32> {
     let mean = mix(STONE_DARK, STONE_LIGHT, 0.5) * (1.0 - 0.5 * STONE_RIM) * (1.0 - 0.3 * STONE_GAP);
     let stone = mix(mean, boulder, detail_seen(STONE_ACROSS, footprint));
     return mix(stone, STONE_WEED, 0.7 * smoothstep(STONE_WEED_FROM, STONE_WEED_FROM + 0.4, depth));
+}
+
+// The bare rock of a cliff (`rock.rs`): where a kind's ground is steeper than turf holds, its colour is made here from
+// the world's position and height and not taken from the chunk's picture, which is a top view at a pixel a metre and
+// on a face of 75 degrees would be smeared 3.7 m up each metre of mesh. Each rock's beds, bands, joints and brow are a
+// row of `ROCKS` and its bands rows of `ROCK_BANDS`, written in front of this file from `rock.rs`; its colours are
+// keys of `water.look` under its name (`rock_palette`). So the face is crisp at any zoom, nothing of the drawing
+// (its contours and their numbers, the hexes' edges, a path) is on it, and it takes the sun as a face does.
+
+// A rock, as `rock::constants` writes it.
+struct RockBeds {
+    // the cosine and the sine of the beds' dip, and the way they dip down towards, east and north
+    dip: vec4<f32>,
+    // its first band in `ROCK_BANDS` and how many it has, a nodule's length and the share of gaps between them
+    bands: vec4<f32>,
+    // over how many metres a seam runs on and breaks off, and how much of it is there; the joints' spacing; over how
+    // many metres of the beds its bands repeat (0 for never)
+    seams: vec4<f32>,
+    // the slope it is bare from, the slope down to which its soil caps the brow and from which the face is its face
+    // (the soil's wash stains the brow's rounding between), and the height of the splash zone over the water
+    brow: vec4<f32>,
+}
+
+// A rock's colours, and the few of its marks that are choices of the eye: the face high up and low down and how
+// high the low colour goes, the brow's stain and soil, its bands and how strongly they show, the splash zone low and
+// high and how much of the high band is patches of it (the rock between), and the shingle of its foot.
+struct RockPalette {
+    face: vec3<f32>,
+    lower: vec3<f32>,
+    lower_to: f32,
+    stain: vec3<f32>,
+    soil: vec3<f32>,
+    band: vec3<f32>,
+    band_strength: f32,
+    splash_dark: vec3<f32>,
+    splash_high: vec3<f32>,
+    splash_patches: f32,
+    shingle: vec3<f32>,
+    shingle_light: vec3<f32>,
+}
+
+// The colours of rock number `rock` (1 is the first of `ROCKS`), each under the rock's own name in `water.look`.
+fn rock_palette(rock: i32) -> RockPalette {
+    switch rock {
+        case 2: {
+            // slate has no foot (`rock::Rock::foot`): its shingle is never drawn
+            return RockPalette(
+                look_slate_face(),
+                look_slate_lower(),
+                look_slate_lower_to(),
+                look_slate_stain(),
+                look_slate_soil(),
+                look_slate_bed(),
+                look_slate_bed_strength(),
+                look_slate_splash_dark(),
+                look_slate_splash_lichen(),
+                look_slate_lichen_patches(),
+                vec3<f32>(0.0),
+                vec3<f32>(0.0),
+            );
+        }
+        default: {
+            return RockPalette(
+                look_chalk_face(),
+                look_chalk_lower(),
+                look_chalk_lower_to(),
+                look_chalk_stain(),
+                look_chalk_soil(),
+                look_chalk_flint(),
+                look_chalk_flint_strength(),
+                look_chalk_splash_dark(),
+                look_chalk_splash_green(),
+                1.0,
+                look_chalk_shingle(),
+                look_chalk_shingle_light(),
+            );
+        }
+    }
+}
+
+// The slope one way that a byte of the mesh stands for (`rock::gradient_byte`), from the byte over 255.
+fn rock_gradient(byte: f32) -> f32 {
+    return (round(byte * 255.0) - 127.0) * ROCK_GRADIENT_MOST / 127.0;
+}
+
+// How much of a pixel `pixel` wide, its middle `offset` from the middle of a line `width` wide, the line covers:
+// the box filter of the line, exact, so a line thinner than a pixel is drawn as faint as it is thin and not
+// broken into dashes.
+fn line_cover(offset: f32, width: f32, pixel: f32) -> f32 {
+    let size = max(pixel, 1e-4);
+    let overlap = min(offset + 0.5 * size, 0.5 * width) - max(offset - 0.5 * size, -0.5 * width);
+    return clamp(overlap / size, 0.0, 1.0);
+}
+
+// How far either side of a joint its re-entrant reaches, in metres, for the debug view: narrow, 0.05 to 0.1 of the
+// face's height between buttresses (Fan Bay, 100 m: `docs/coast-look-references.md`, P), so 3 m either side of the
+// crack. The face is not darkened there: the fold's turn from the light is all that shows of it.
+const GULLY_WIDTH: f32 = 3.0;
+// From what height of a face its buttresses begin to show and at what height they are whole, in metres: a low bluff
+// of 16 m is a plain face with fine rills (Seven Sisters' dips, Cuckmere: no gullies), the 100 m at Fan Bay and
+// Dover rounded buttresses 30 to 60 m apart (P). By eye between the two.
+const RELIEF_FROM: f32 = 25.0;
+const RELIEF_WHOLE: f32 = 70.0;
+// How far apart the rills and grooves that score a buttress are, in metres: from tens of centimetres to a metre or two
+// (the references, P); two scales, the finer half as strong.
+const RILL: f32 = 1.2;
+const RILL_FINE: f32 = 0.4;
+
+// The point of the face's foot that a point of the face stands over, in the world's east and north: down the face's
+// fall line by its height over its slope, so what is made of it runs straight down the face whichever way the face
+// looks. Over the brow's rounding, flatter than the face, the face's own slope: there the height over the local slope
+// would throw the point tens of metres out for a metre of ground and draw the pattern across the brow.
+fn fall_line_foot(world: vec2<f32>, height: f32, gradient: vec2<f32>, beds: RockBeds) -> vec2<f32> {
+    let slope = max(length(gradient), 0.01);
+    return world - gradient / slope * height / max(slope, beds.brow.z);
+}
+
+// The joints at a point of a face: the edges of a pattern of cells laid out over the face's foot (`fall_line_foot`),
+// so each edge runs down the face, and each cell is a buttress between two re-entrants. A buttress is rounded, like
+// a fold of a curtain (the references: rounded convex buttresses, never a grid of tidy joints): its middle faces out,
+// its flanks turn away and turn back into the re-entrant, so the face's turn is a smooth wave across it with no edge
+// anywhere, and least at the crack. A face `face_height` high has as much of it as its height allows (`RELIEF_FROM`).
+// In x how far the face is turned about the upright there (radians, positive counter-clockwise), in y how much lighter
+// or darker its chalk is (a buttress's own tone and its rills), in z nothing, in w how deep into a re-entrant the
+// point is (1 at the crack), for the debug view.
+fn rock_joints(world: vec2<f32>, height: f32, gradient: vec2<f32>, beds: RockBeds, face_height: f32, footprint: f32) -> vec4<f32> {
+    let spacing = beds.seams.z;
+    let seen = detail_seen(spacing, footprint);
+    if (seen <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let foot = fall_line_foot(world, height, gradient, beds);
+    let at = foot / spacing;
+    let cell = vec2<i32>(floor(at));
+    // the nearest middle of a buttress
+    var nearest = 9.0;
+    var middle = vec2<f32>(0.0);
+    var buttress = cell;
+    for (var row = -1; row <= 1; row = row + 1) {
+        for (var column = -1; column <= 1; column = column + 1) {
+            let other = cell + vec2<i32>(column, row);
+            let place = vec2<f32>(other) + hash4(other, 2101u).xy;
+            let distance = length(at - place);
+            if (distance < nearest) {
+                nearest = distance;
+                middle = place;
+                buttress = other;
+            }
+        }
+    }
+    // the way along the face (counter-clockwise from facing out)
+    let outward = -gradient / max(length(gradient), 1e-4);
+    let along = vec2<f32>(-outward.y, outward.x);
+    // the distance along the face to the nearest edge, the plane half way to another middle, in metres: the face is a
+    // line over the cells (it is all at its foot), and an edge that runs nearly with it is crossed far away or never,
+    // so the distance to it straight across would make a re-entrant as long as the two run together
+    var edge = 9.0;
+    for (var row = -1; row <= 1; row = row + 1) {
+        for (var column = -1; column <= 1; column = column + 1) {
+            let other = buttress + vec2<i32>(column, row);
+            if (all(other == buttress)) {
+                continue;
+            }
+            let place = vec2<f32>(other) + hash4(other, 2101u).xy;
+            let across = normalize(place - middle);
+            edge = min(edge, dot(0.5 * (middle + place) - at, across) / max(abs(dot(across, along)), 0.05));
+        }
+    }
+    let metres = edge * spacing;
+    // which side of the buttress's middle the point is, along the face, and how far from the crack (0) to the middle
+    // (1), by the distances to the two: the wave is nothing at both, so it is the same either side of each
+    let side = sign(dot(at - middle, along));
+    let to_middle = abs(dot(at - middle, along)) * spacing;
+    let across_buttress = clamp(metres / max(metres + to_middle, 1e-3), 0.0, 1.0);
+    let relief = smoothstep(RELIEF_FROM, RELIEF_WHOLE, face_height);
+    let turn = side * sin(3.14159265 * across_buttress) * relief * look_rock_panel_turn() * 0.0174533;
+    let random = hash4(buttress, 2102u);
+    let rills = (value_noise3(vec3<f32>(foot / RILL, 0.0), 2103u) - 0.5) * detail_seen(RILL, footprint)
+        + 0.5 * (value_noise3(vec3<f32>(foot / RILL_FINE, 1.0), 2104u) - 0.5) * detail_seen(RILL_FINE, footprint);
+    let tone = (random.y - 0.5) * 2.0 * look_rock_panel_tone() * relief + rills * look_rock_rills();
+    let gully = (1.0 - smoothstep(0.0, GULLY_WIDTH, metres)) * detail_seen(GULLY_WIDTH, footprint) * relief;
+    return vec4<f32>(turn * seen, tone * seen, 0.0, gully * seen);
+}
+
+// How big a patch of the splash zone's high band is, in metres: the orange lichen's patches on the ledges of a slate
+// wall, flecks from the cliff top (P); by eye.
+const SPLASH_PATCH: f32 = 1.5;
+
+// The share of the nearest of a rock's bands that is seen, in metres of the beds, in pixels: for the size of the
+// pattern, the nearest two bands of a group, 2 m (GCR23; `rock::chalk_bands`).
+const BAND_SEEN: f32 = 2.0;
+
+// How much of a pixel at `world` (east, north, up) the rock's bands cover: the nearest band to the point's height
+// in the beds, broken into stretches along the face (a seam is semi-continuous) and into nodules in them, each with
+// gaps; from too far for a nodule its mean along the band, from too far for a stretch its share. `bed_pixel` is how
+// many metres of the beds a pixel spans there.
+fn rock_bands(world: vec3<f32>, beds: RockBeds, bed_pixel: f32, footprint: f32) -> f32 {
+    let seen = detail_seen(BAND_SEEN, footprint);
+    if (seen <= 0.0) {
+        return 0.0;
+    }
+    let up = vec3<f32>(-beds.dip.zw * beds.dip.y, beds.dip.x);
+    // the height in the beds, within a repeat where its bands repeat
+    let repeat = beds.seams.w;
+    let bed = select(dot(world, up), dot(world, up) - repeat * floor(dot(world, up) / max(repeat, 1e-3)), repeat > 0.0);
+    let first = i32(beds.bands.x);
+    let count = i32(beds.bands.y);
+    // the bands are lowest first: the first over the bed's height by halving, and the nearest of it and the one under
+    var low = first;
+    var high = first + count;
+    while (low < high) {
+        let middle = (low + high) / 2;
+        if (ROCK_BANDS[middle].x < bed) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    let over = min(low, first + count - 1);
+    let under = max(low - 1, first);
+    var index = select(over, under, abs(bed - ROCK_BANDS[under].x) < abs(bed - ROCK_BANDS[over].x));
+    var nearest = bed - ROCK_BANDS[index].x;
+    // across the ends of a repeat: the first band of the next or the last of the one before
+    if (repeat > 0.0) {
+        let next = bed - (ROCK_BANDS[first].x + repeat);
+        if (abs(next) < abs(nearest)) {
+            nearest = next;
+            index = first;
+        }
+        let before = bed - (ROCK_BANDS[first + count - 1].x - repeat);
+        if (abs(before) < abs(nearest)) {
+            nearest = before;
+            index = first + count - 1;
+        }
+    }
+    let thickness = ROCK_BANDS[index].y;
+    if (abs(nearest) > thickness + bed_pixel) {
+        return 0.0;
+    }
+    // the stretches it runs in: smooth noise along the face, its own for each band
+    let stretch = beds.seams.x;
+    let present = beds.seams.y;
+    let along = value_noise3(vec3<f32>(world.xy / stretch, f32(index) * 3.0), 2201u);
+    // smooth noise is near a half more often than near 0 or 1: a stretch is where it is under 0.25 + present / 2,
+    // which is about `present` of the band's length (by eye, on the debug view)
+    let threshold = 0.25 + 0.5 * present;
+    let in_a_stretch = mix(present, 1.0 - smoothstep(threshold - 0.04, threshold + 0.04, along), detail_seen(stretch, footprint));
+    // the nodules: a cell of the world a nodule long holds one or a gap, its size and its height in the band each
+    // its own; seen from too far, the band's mean thickness of flint
+    let nodule_length = beds.bands.z;
+    let gaps = beds.bands.w;
+    let at = world.xy / nodule_length;
+    let cell = vec2<i32>(floor(at)) + vec2<i32>(index * 7919, index * 104729);
+    let random = hash4(cell, 2202u);
+    let size = 0.6 + 0.8 * random.y;
+    let middle = floor(at) + 0.3 + 0.4 * random.zw;
+    let from_middle = length(at - middle) / (0.5 * size);
+    let here = thickness * size * sqrt(max(1.0 - from_middle * from_middle, 0.0)) * select(0.0, 1.0, random.x >= gaps);
+    let lift = (random.z - 0.5) * 0.5 * thickness;
+    let nodule = line_cover(nearest - lift, here, bed_pixel);
+    // a nodule's mean over its cell is about a third of the cell's length at the band's thickness, times the share
+    // that are not gaps
+    let mean = line_cover(nearest, thickness * 0.4 * (1.0 - gaps) / 0.7, bed_pixel);
+    let cover = mix(mean, nodule, detail_seen(nodule_length, footprint));
+    return cover * in_a_stretch * seen;
+}
+
+// The size of a pebble of the shingle at a cliff's foot, and of the mottle of its wet and dry patches, in metres;
+// by eye (no grain size is published for these beaches: figures, section 6). Flint pebbles a few centimetres to a
+// decimetre, drawn as cells of the size they are seen as.
+const PEBBLE: f32 = 0.22;
+const SHINGLE_MOTTLE: f32 = 0.9;
+
+// The shingle at a cliff's foot: rounded flint, grey brown, a flat mottled tone with a few light cobbles of the rock
+// among it, the share of them `look_rock_light_pebbles`: each cell of `PEBBLE` holds a round pebble of its own tone,
+// with the darker gaps between; from too far for a pebble, their mean.
+fn rock_shingle(world: vec2<f32>, palette: RockPalette, footprint: f32) -> vec3<f32> {
+    let mottle = (value_noise3(vec3<f32>(world / SHINGLE_MOTTLE, 0.0), 2301u) - 0.5) * 0.24;
+    let base = palette.shingle * (1.0 + mottle * detail_seen(SHINGLE_MOTTLE, footprint));
+    let at = world / PEBBLE;
+    let random = hash4(vec2<i32>(floor(at)), 2302u);
+    let middle = floor(at) + 0.3 + 0.4 * random.zw;
+    let radius = 0.32 + 0.12 * random.x;
+    let inside = clamp((radius - length(at - middle)) * PEBBLE / max(footprint, 1e-4) + 0.5, 0.0, 1.0);
+    let light = random.y < look_rock_light_pebbles();
+    let pebble = select(base * (1.0 + (random.x - 0.5) * 0.3), palette.shingle_light, light);
+    let detailed = mix(base * 0.82, pebble, inside);
+    // the pebbles cover about 0.45 of the ground, the gaps the rest
+    let mean = mix(base * 0.82, mix(base, palette.shingle_light, look_rock_light_pebbles()), 0.45);
+    return mix(mean, detailed, detail_seen(PEBBLE, footprint));
+}
+
+// The step of the light a face is in by the cosine of its angle to the sun: 1 lit, `rock_middle` between, 0 in its
+// own shade, each step's edge `rock_step_soft` wide either side.
+fn rock_step(facing: f32) -> f32 {
+    let soft = look_rock_step_soft();
+    let lit = smoothstep(look_rock_lit_from() - soft, look_rock_lit_from() + soft, facing);
+    let shaded = 1.0 - smoothstep(look_rock_shade_below() - soft, look_rock_shade_below() + soft, facing);
+    return mix(look_rock_middle(), 1.0, lit) * (1.0 - shaded);
+}
+
+// The face lit by the sun in the drawn manner: three steps (`rock_step`), lit where it faces the light, in the shade
+// of itself where it faces away and half way between. The shade is the colour a thing's shadow takes (`view.ground`,
+// the sky's light alone) when the sun casts shadows, and never lighter than the look's cool shade, which is all of it
+// by the drawing's own light; what faces the sun is mixed a little with its light, so it is golden in the evening. A
+// fold of the face (`turn`, `rock_joints`) is lighter or darker than the face by how much more or less it faces the
+// sun. By night it is as it is: the night's tint is the whole picture's.
+//
+// Where the ground itself (not a buttress's turn of it) is turned from the sun, the ground's shadow covers it too
+// (`fs_ground_shadow` in `passes.wgsl`: the way to the sun goes into the cliff), and the pass over the frame
+// multiplies it by a shadow's colour: what the pass will take off is left on there, so it is not darkened twice.
+fn rock_lit(colour: vec3<f32>, gradient: vec2<f32>, turn: f32) -> vec3<f32> {
+    if (view.sun.w < 0.5) {
+        return colour;
+    }
+    let towards_sun = normalize(view.light.xyz);
+    let turned = vec2<f32>(cos(turn) * gradient.x - sin(turn) * gradient.y, sin(turn) * gradient.x + cos(turn) * gradient.y);
+    let ground_facing = dot(normalize(vec3<f32>(-gradient, 1.0)), towards_sun);
+    let facing = dot(normalize(vec3<f32>(-turned, 1.0)), towards_sun);
+    // the face is in its step and a fold of it is lighter or darker by how much more or less it faces the sun, by no
+    // more than `rock_facet_most` either way: a soft change of tone with no edge, never a dark slot in a lit face or a
+    // pale plank in a shaded one
+    let own = rock_step(ground_facing);
+    let fold = clamp(facing - ground_facing, -look_rock_facet_most(), look_rock_facet_most());
+    let share = clamp(own + fold, 0.0, 1.0);
+    // a cast shadow's colour fades as the sun sinks, which a face turned from a low sun does not (on photographs it
+    // is a third of the lit face's light at low sun): never lighter than the look's shade
+    let shade = min(look_rock_shade(), view.ground.yzw);
+    // the share of the ground's shadow the pass takes off where the ground turns from the sun
+    // (`share_of_the_shadow` in `ground_shadow.rs`): none along the ray, all where it has turned as far from the sun
+    // as level ground faces it
+    let ground_shadowed = clamp(-ground_facing / max(towards_sun.z, 1.0e-6), 0.0, 1.0);
+    let warmed = mix(colour, view.sun.rgb, look_rock_lit_white() * smoothstep(look_rock_middle(), 1.0, share));
+    return warmed * mix(shade, vec3<f32>(1.0), share) / mix(vec3<f32>(1.0), max(view.ground.yzw, vec3<f32>(0.01)), ground_shadowed);
+}
+
+// How bare the ground is, from 0 (turf) to 1, where its slope is `slope` and the rock is bare from `bare`: a crisp
+// edge, softened over a pixel (`slope_pixel`, how much the slope changes across one), and frayed a little where the
+// turf's tufts are seen at its edge (by eye: tufts of 0.4 m, a tenth of the slope either way).
+fn rock_bare(slope: f32, bare: f32, world: vec2<f32>, slope_pixel: f32, footprint: f32) -> f32 {
+    let fray = (value_noise3(vec3<f32>(world / 0.4, 0.0), 2401u) - 0.5) * 0.2 * detail_seen(0.4, footprint);
+    return clamp((slope - bare + fray) / max(slope_pixel, 0.01) + 0.5, 0.0, 1.0);
+}
+
+// Down to what slope the soil caps a face `face_height` metres high whose rock's brow is `beds`: the rock's own slope
+// on a face of `rock_soil_whole_face` or higher, and as much nearer the turf's as the face is lower, down to a fifth
+// (a scar of a few metres on slipped ground has a line of soil over its rock, not a band as wide as itself).
+fn rock_soil_until(beds: RockBeds, face_height: f32) -> f32 {
+    let share = clamp(face_height / look_rock_soil_whole_face(), 0.2, 1.0);
+    return mix(beds.brow.x, beds.brow.y, share);
+}
+
+// The ground of a rock: `colour` (the drawing's, with what grows) where it is turf, the shingle on its cliff's foot,
+// and the face where it is bare: its chalk greyer low down and stained under the brow, its flint bands, its joints and
+// panels, the splash zone's algae at its foot and the soil that caps it at the brow, lit by the sun. `across` and
+// `down` are the world's change (east, north, up) across a pixel each way, and `slope_pixel` the slope's, taken where
+// every pixel of a quad takes the same way.
+fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, down: vec3<f32>, slope_pixel: f32) -> vec3<f32> {
+    // the rock's number and the height of its face (`rock::rock_byte`)
+    let rock = i32(fragment.rock) & 3;
+    let face_height = f32(i32(fragment.rock) >> 2u) * ROCK_FACE_UNIT;
+    if (rock <= 0 || rock > ROCK_COUNT) {
+        return colour;
+    }
+    let beds = ROCKS[rock - 1];
+    let palette = rock_palette(rock);
+    let footprint = max(length(across), length(down));
+    let gradient = fragment.cliff.xy;
+    let slope = length(gradient);
+    let bare = rock_bare(slope, beds.brow.x, fragment.world, slope_pixel, footprint);
+    var ground = colour;
+    if (fragment.cliff.z > 0.0) {
+        ground = mix(colour, rock_shingle(fragment.world, palette, footprint), fragment.cliff.z * (1.0 - bare));
+    }
+    if (bare <= 0.0) {
+        return ground;
+    }
+    let height = fragment.elevation;
+    let world = vec3<f32>(fragment.world, height);
+    // the rock: its low colour low down, stained under the brow by the soil's wash
+    var face = mix(palette.lower, palette.face, smoothstep(0.0, palette.lower_to, height));
+    // where a brow can be: over the splash zone's top and 2 m more (the face's toe has the brow's slopes too)
+    let brow_high = smoothstep(beds.brow.w, beds.brow.w + 2.0, height);
+    let under_the_brow = (1.0 - smoothstep(beds.brow.y, beds.brow.z, slope)) * brow_high;
+    face = mix(face, palette.stain, under_the_brow * look_rock_stain_amount());
+    // its bands, in metres of the beds a pixel spans
+    let up = vec3<f32>(-beds.dip.zw * beds.dip.y, beds.dip.x);
+    let bed_pixel = abs(dot(across, up)) + abs(dot(down, up));
+    face = mix(face, palette.band, rock_bands(world, beds, bed_pixel, footprint) * palette.band_strength);
+    // the splash zone's algae at its foot, dark under green, their top ragged
+    let ragged = (value_noise3(vec3<f32>(fragment.world / 3.0, 0.0), 2501u) - 0.5) * 0.3 * beds.brow.w * detail_seen(3.0, footprint);
+    let top = beds.brow.w + ragged;
+    let height_pixel = max(abs(across.z) + abs(down.z), 0.01);
+    let splashed = clamp((top - height) / height_pixel + 0.5, 0.0, 1.0);
+    // its buttresses, which end over the splash zone: the sea grinds the foot level, and nothing of their pattern runs
+    // on through the algae into the shingle
+    let over_the_splash = smoothstep(beds.brow.w, beds.brow.w + 3.0, height);
+    let joints = rock_joints(fragment.world, height, gradient, beds, face_height, footprint) * over_the_splash;
+    face = face * (1.0 + joints.y);
+    // the high band of it in patches (lichens on the ledges, P), the rock between them, from too far for a patch
+    // their share
+    var high = palette.splash_high;
+    if (palette.splash_patches < 1.0 && splashed > 0.0) {
+        let in_patch = value_noise3(vec3<f32>(fragment.world / SPLASH_PATCH, height / SPLASH_PATCH), 2502u);
+        let patch_edge = 1.0 - palette.splash_patches;
+        let patched = mix(palette.splash_patches, smoothstep(patch_edge - 0.1, patch_edge + 0.1, in_patch), detail_seen(SPLASH_PATCH, footprint));
+        high = mix(face, palette.splash_high, patched);
+    }
+    let splash = mix(high, palette.splash_dark, 1.0 - smoothstep(0.35 * top, 0.65 * top, height));
+    face = mix(face, splash, splashed * look_rock_splash_amount());
+    // the soil that caps it, from the turf's edge down the brow; the toe of the face over the foot has the brow's
+    // slopes too, upside down, and is under the splash zone's top, which no brow is
+    let soil_slope_pixel = max(slope_pixel, 0.01);
+    let soiled = clamp((rock_soil_until(beds, face_height) - slope) / soil_slope_pixel + 0.5, 0.0, 1.0) * brow_high;
+    face = mix(face, palette.soil * soil_grain(fragment.world, footprint), soiled);
+    return mix(ground, rock_lit(face, gradient, joints.x), bare);
+}
+
+// The debug view of a rock (`DebugView::Rock`): grey where there is none; on a rock green for turf, brown for the
+// brow's soil, white for the bare face and orange for its cliff's foot, with its flint bands in blue and its joints
+// (their re-entrants) in red over the face.
+fn rock_debug(drawing: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, down: vec3<f32>, slope_pixel: f32) -> vec3<f32> {
+    let rock = i32(fragment.rock) & 3;
+    let face_height = f32(i32(fragment.rock) >> 2u) * ROCK_FACE_UNIT;
+    if (rock <= 0 || rock > ROCK_COUNT) {
+        return mix(drawing, vec3<f32>(0.8), 0.6);
+    }
+    let beds = ROCKS[rock - 1];
+    let footprint = max(length(across), length(down));
+    let slope = length(fragment.cliff.xy);
+    if (slope <= beds.brow.x) {
+        return mix(vec3<f32>(0.35, 0.65, 0.3), vec3<f32>(1.0, 0.55, 0.1), fragment.cliff.z);
+    }
+    if (slope <= rock_soil_until(beds, face_height) && fragment.elevation > beds.brow.w + 1.0) {
+        return vec3<f32>(0.5, 0.33, 0.2);
+    }
+    let world = vec3<f32>(fragment.world, fragment.elevation);
+    let up = vec3<f32>(-beds.dip.zw * beds.dip.y, beds.dip.x);
+    let bands = rock_bands(world, beds, abs(dot(across, up)) + abs(dot(down, up)), footprint);
+    let joints = rock_joints(fragment.world, fragment.elevation, fragment.cliff.xy, beds, face_height, footprint);
+    var colour = mix(vec3<f32>(0.95), vec3<f32>(0.1, 0.2, 0.9), bands);
+    colour = mix(colour, vec3<f32>(0.9, 0.1, 0.1), joints.w);
+    // where the face is not yet wholly bare, at the toe and along the turf's ragged edge, it is turf in part
+    let bare = rock_bare(slope, beds.brow.x, fragment.world, slope_pixel, footprint);
+    return mix(vec3<f32>(0.35, 0.65, 0.3), colour, bare);
+}
+
+// The colour of the mud a falling tide uncovers at `point`, whose bed lies `depth` metres under high water, under
+// water the drawing colours `water`: wet all over, as it holds its water between the tides, a pale grey with the
+// sky's tint of the water and no gloss (`mud_sky`), darker along its rim by the bank (`mud_rim_light`), with patches
+// of green algae (`mud_algae_*`) that are their share of the colour from as far as a patch is not seen.
+fn wet_mud(point: vec2<f32>, depth: f32, water: vec3<f32>, footprint: f32) -> vec3<f32> {
+    let tinted = mix(look_mud_colour(), water, look_mud_sky());
+    let noise = value_noise3(vec3<f32>(point / look_mud_algae_size(), 0.0), 71u);
+    let edge = 1.0 - look_mud_algae_share();
+    let algae = mix(look_mud_algae_share(), smoothstep(edge - 0.1, edge + 0.1, noise), detail_seen(look_mud_algae_size(), footprint));
+    let with_algae = mix(tinted, look_mud_algae_colour(), algae);
+    let rim = 1.0 - smoothstep(0.0, look_mud_rim_depth(), depth);
+    return with_algae * mix(1.0, look_mud_rim_light(), rim);
+}
+
+// The colour of a strand of shale, shingle and weed at `point`, dry: stones of `strand_stone_size` a little lighter
+// and darker each, as far as a stone is seen, and patches of weed (`strand_weed_*`) over a share of it.
+fn strand(point: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let stone = hash4(vec2<i32>(floor(point / look_strand_stone_size())), 81u).x - 0.5;
+    let stony = look_strand_colour() * (1.0 + 0.3 * stone * detail_seen(look_strand_stone_size(), footprint));
+    let noise = value_noise3(vec3<f32>(point / look_strand_weed_size(), 0.0), 83u);
+    let edge = 1.0 - look_strand_weed_share();
+    let weed = mix(look_strand_weed_share(), smoothstep(edge - 0.1, edge + 0.1, noise), detail_seen(look_strand_weed_size(), footprint));
+    return mix(stony, look_strand_weed_colour(), weed);
 }
 
 // Sand as the drawing colours it, wet: its light, not its numbers, taken down, most at the water and less
@@ -1580,6 +2383,35 @@ fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, point: vec2<
                 }
             }
         }
+        // 15, shore: what the sea does at a steep shore (`steep_shore.rs`), for the sea of the moment's mean wave at the
+        // face: green plunging, yellow collapsing or surging, red breaking against a wall, blue standing at a wall (thrown
+        // back), grey a shore that spills (a beach's); bright inside the band of white water, darker out to where the shore
+        // is looked for, and the water's grey where no steep shore is found
+        case 15u: {
+            if (wet && field.w > 1.0) {
+                let uv_data = data_uv(uv);
+                let fall = min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
+                let shore = shore_found(uv_data, field.x - fall, fall);
+                // darker grey where no steep shore is near enough to be looked for (`steep_shore::near_map`)
+                colour = select(vec3<f32>(0.3, 0.33, 0.37), vec3<f32>(0.45, 0.5, 0.55), shore_distance(uv_data) <= SHORE_MAP_NEAR);
+                if (shore.share > 0.0) {
+                    let response = shore_response(world.sea.x * reached(point) * face_share(shore), shore.tangent, shore.toe);
+                    var kind = vec3<f32>(0.6);
+                    if (response.kind > 3.5) {
+                        kind = vec3<f32>(0.2, 0.4, 1.0);
+                    } else if (response.kind > 2.5) {
+                        kind = vec3<f32>(0.95, 0.15, 0.1);
+                    } else if (response.kind > 1.5) {
+                        kind = vec3<f32>(0.95, 0.85, 0.2);
+                    } else if (response.kind > 0.5) {
+                        kind = vec3<f32>(0.2, 0.8, 0.3);
+                    }
+                    let reach = select(response.up * (1.0 - shore.past_top), response.out, shore.across >= 0.0);
+                    let inside = select(0.45, 1.0, abs(shore.across) <= reach);
+                    colour = mix(colour, kind * inside, shore.share);
+                }
+            }
+        }
         default: {}
     }
     return colour;
@@ -1607,11 +2439,19 @@ fn ground_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     let footprint = max(length(dpdx(fragment.world)), length(dpdy(fragment.world)));
     let steepness = tramline_steepness(fragment, footprint);
     let ground_normal = terrain_normal(fragment);
+    let world = vec3<f32>(fragment.world, fragment.elevation);
+    let across = dpdx(world);
+    let down = dpdy(world);
+    let slope_pixel = fwidth(length(fragment.cliff.xy));
     if (texel.a <= 0.0) {
         discard;
     }
+    if (u32(view.water.y + 0.5) == DEBUG_ROCK) {
+        return vec4<f32>(rock_debug(texel.rgb / texel.a, fragment, across, down, slope_pixel), texel.a);
+    }
     var colour = dry_sand(texel.rgb / texel.a, fragment.world, fragment.bare_sand, footprint);
     colour = grown_and_built(colour, fragment, footprint, steepness, ground_normal);
+    colour = rock_ground(colour, fragment, across, down, slope_pixel);
     return vec4<f32>(colour, texel.a);
 }
 
@@ -1625,16 +2465,24 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     let footprint = max(length(dpdx(fragment.world)), length(dpdy(fragment.world)));
     let steepness = tramline_steepness(fragment, footprint);
     let ground_normal = terrain_normal(fragment);
+    let world = vec3<f32>(fragment.world, fragment.elevation);
+    let across = dpdx(world);
+    let down = dpdy(world);
+    let slope_pixel = fwidth(length(fragment.cliff.xy));
     if (texel.a <= 0.0) {
         discard;
     }
     var colour = texel.rgb / texel.a;
     let view_index = u32(view.water.y + 0.5);
+    if (view_index == DEBUG_ROCK) {
+        return vec4<f32>(rock_debug(colour, fragment, across, down, slope_pixel), texel.a);
+    }
     if (view_index != 0u) {
         return vec4<f32>(debug_colour(view_index, colour, fragment.uv, fragment.world, cover, footprint), texel.a);
     }
     colour = dry_sand(colour, fragment.world, fragment.bare_sand, footprint);
     colour = grown_and_built(colour, fragment, footprint, steepness, ground_normal);
+    colour = rock_ground(colour, fragment, across, down, slope_pixel);
     // with the tide out the bed it uncovered reaches as far as the field's water, which is smooth at a
     // metre, and not only as far as the drawing's cover, whose outer 2 m texels drew the old waterline as a
     // stair
@@ -1655,7 +2503,7 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     colour = mix(colour, look_moss_wet_colour() * POOL_RIM_DARK, 0.65 * rim);
     let water_cover = mix(cover.a, crisp, unmeasured);
     if (water_cover > 0.004 || tide_out) {
-        let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint, fragment.stones);
+        let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint, fragment.stones, fragment.bare_sand, fragment.shore);
         // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
         // wet sand, or the drawing's water shows through it as a band along the old waterline
         colour = mix(colour, living.rgb, max(water_cover, living.a));

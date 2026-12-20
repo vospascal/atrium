@@ -125,10 +125,16 @@ impl Locator {
     }
 
     /// Every edge, in the order they are held, as its low end, its high end, the ground of its
-    /// region and whether the region is to the west of it.
-    pub(super) fn each_edge(&self, mut visit: impl FnMut(Point, Point, TileKind, bool)) {
+    /// region, the region (its place in the regions) and whether the region is to the west of it.
+    pub(super) fn each_edge(&self, mut visit: impl FnMut(Point, Point, TileKind, usize, bool)) {
         for edge in &self.edges {
-            visit(edge.low, edge.high, edge.ground, edge.north);
+            visit(
+                edge.low,
+                edge.high,
+                edge.ground,
+                edge.region as usize,
+                edge.north,
+            );
         }
     }
 

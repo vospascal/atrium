@@ -425,7 +425,7 @@ fn numbers<const N: usize>(text: &str) -> Result<[f64; N], String> {
     Ok(numbers)
 }
 
-fn parse_camera(text: &str) -> Result<Camera, String> {
+pub fn parse_camera(text: &str) -> Result<Camera, String> {
     let mut view = None;
     let (mut tilt, mut turn) = (crate::camera::TILTED_DEGREES, 0.0);
     for word in text.split_whitespace() {
@@ -485,6 +485,24 @@ fn parse_sketch(text: &str) -> Result<Sketch, String> {
         path: PathBuf::from(path),
         crop,
     })
+}
+
+impl Scenario {
+    /// The scenario seen at another `hour` (the light's, `sun.rs`) and from another `camera` (`view=east,north,metres
+    /// tilt=degrees turn=degrees`, as its `camera:` line), where they are given: what a picture or the tools ask for
+    /// to look at a scenario at another time of day or closer, without a scenario of its own.
+    pub fn seen(mut self, hour: Option<f64>, camera: Option<&str>) -> Result<Scenario, String> {
+        if let Some(hour) = hour {
+            if let Some(why) = crate::sun::refusal(hour) {
+                return Err(why);
+            }
+            self.hour = Some(hour);
+        }
+        if let Some(camera) = camera {
+            self.camera = parse_camera(camera)?;
+        }
+        Ok(self)
+    }
 }
 
 /// The scenarios of a folder, by file name. A folder with a file that does not read is an error

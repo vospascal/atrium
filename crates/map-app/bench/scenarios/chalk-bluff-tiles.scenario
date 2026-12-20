@@ -1,0 +1,17 @@
+shows:  A low chalk bluff on real tiles, seen from the sea along the coast: plain chalk, a down of about 16 m, meets the sea along a shore that is not quite straight, its face rising from the water's edge at 75 degrees and bare white, grazed turf on its top and pasture behind it to the east, where the down comes down to the pasture no steeper than 1 in 2.5
+scene:  tiles
+seed:   1
+map:
+  se se se ch ch ch ch ch pa pa pa
+   se se ch ch ch ch ch pa pa pa pa
+  se se se se ch ch ch ch pa pa pa
+   se se se ch ch ch ch ch pa pa pa
+  se se se ch ch ch ch ch ch pa pa
+   se se ch ch ch ch ch pa pa pa pa
+  se se se se ch ch ch ch pa pa pa
+   se se se ch ch ch ch ch pa pa pa
+camera: view=120,-95,260 tilt=55 turn=60
+wind:   4,225
+hour:   14
+times:  0
+sketch: docs/sketches/chalk-ledges-wide.png crop=0,0,1,1

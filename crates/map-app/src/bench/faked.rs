@@ -28,6 +28,8 @@ use crate::water_field::{GridWater, WaterField, WaterGrid};
 
 const SAND: [f32; 3] = [232.0, 214.0, 164.0];
 const PASTURE: [f32; 3] = [184.0, 192.0, 98.0];
+/// Bare rock standing out of the water: a grey a little warm, as the drawing's stones are.
+const ROCK: [f32; 3] = [128.0, 124.0, 116.0];
 /// The floor of a scene of trees and no shapes: a plain mid grey, so what stands on it is seen alone.
 const FLOOR: [f32; 3] = [118.0, 118.0, 116.0];
 /// The sea's tint where it is shallow and where it is as deep as the generator's floor goes
@@ -47,12 +49,30 @@ struct FakedWater<'a> {
 }
 
 impl FakedWater<'_> {
-    /// The deepest water of the shapes at a point, in metres.
+    /// The deepest water of the shapes at a point, in metres, no deeper than a rock's face is under it, and none
+    /// where a rock stands out of it.
     fn at_point(&self, east: f64, north: f64) -> Option<GridWater> {
-        self.shapes
+        let deepest = self
+            .shapes
             .iter()
             .filter_map(|shape| shape.water(east, north))
-            .max_by(|one, other| one.depth.total_cmp(&other.depth))
+            .max_by(|one, other| one.depth.total_cmp(&other.depth))?;
+        match self.rock_face(east, north) {
+            None => Some(deepest),
+            Some(face) if face >= 0.0 => None,
+            Some(face) => Some(GridWater {
+                depth: deepest.depth.min(-face as f32),
+                ..deepest
+            }),
+        }
+    }
+
+    /// The highest face of the rocks at a point, in metres over high water, if any rock reaches it.
+    fn rock_face(&self, east: f64, north: f64) -> Option<f64> {
+        self.shapes
+            .iter()
+            .filter_map(|shape| shape.rock_face(east, north))
+            .max_by(f64::total_cmp)
     }
 
     fn ground(&self, east: f64, north: f64) -> f64 {
@@ -73,6 +93,8 @@ impl FakedWater<'_> {
         let sandy = self.sandy(east, north);
         if self.shapes.is_empty() {
             FLOOR
+        } else if self.rock_face(east, north).is_some_and(|face| face >= 0.0) {
+            ROCK
         } else if sandy {
             SAND
         } else {

@@ -101,13 +101,17 @@ impl Grid {
         if low.x > high.x {
             return None;
         }
+        let around = Point::new(AROUND, AROUND);
+        Grid::round(low - around, high + around)
+    }
+
+    /// The grid over the box from `low` to `high`, grown out to whole cells of the world, so that the cells are
+    /// where they were when the box grows. `None` when it is less than two cells either way.
+    pub(super) fn round(low: Point, high: Point) -> Option<Grid> {
         let on_cells = |value: f64, round: fn(f64) -> f64| round(value / CELL) * CELL;
-        let origin = Point::new(
-            on_cells(low.x - AROUND, f64::floor),
-            on_cells(low.y - AROUND, f64::floor),
-        );
-        let columns = ((on_cells(high.x + AROUND, f64::ceil) - origin.x) / CELL) as usize;
-        let rows = ((on_cells(high.y + AROUND, f64::ceil) - origin.y) / CELL) as usize;
+        let origin = Point::new(on_cells(low.x, f64::floor), on_cells(low.y, f64::floor));
+        let columns = ((on_cells(high.x, f64::ceil) - origin.x) / CELL) as usize;
+        let rows = ((on_cells(high.y, f64::ceil) - origin.y) / CELL) as usize;
         (columns >= 2 && rows >= 2).then_some(Grid {
             origin,
             columns,

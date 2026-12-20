@@ -12,6 +12,14 @@
 //! directions, and through doors in different arcs. A line the path may walk
 //! along (a dike, a lane) has no such rule: the path may run along it or across it.
 //!
+//! What a step from a hex to the next costs is that cost times how much longer the ground between
+//! their centres takes to walk than the flat (`walking`): the line from the one's centre to the door
+//! and on to the other's (along a dike, its crest), warped as the path's line is, each half costed by
+//! its grade past 1 in 10 by Tobler's hiking function, and the step is not taken where a stretch of it
+//! 2 m long is steeper than a person walks. Each hex's six half steps are measured once when the table
+//! is made (`measure`). On the flat the factor is 1 to the bit, so the path of a map with no slopes is
+//! what it was before the ground was asked.
+//!
 //! The rules are read from the grounds and the links once, into a table with a place for every hex
 //! of the box the map fits in, and a search asks the table. (A search asks about every door of
 //! every hex, and each answer used to be looked up in the maps of the grounds and the links, and
@@ -21,7 +29,13 @@
 use crate::hex::{opposite, Hex};
 use crate::kinds::{rules, Role, TileKind};
 use crate::layout::ground::Grounds;
+use crate::layout::lines::Line;
 use crate::layout::links::Links;
+use crate::point::Point;
+
+use super::crests::Crests;
+use super::measure::{measure, Ground, Measured};
+use super::walking::Walked;
 
 /// What a water-line hex adds to the cost of crossing it, for the bridge.
 const BRIDGE_COST: f64 = 2.0;
@@ -41,6 +55,9 @@ struct Rules {
     /// What coming in by each door costs; `None` where the path may not.
     entering: [Option<f64>; 6],
     leaving: Leaving,
+    /// What walking from the centre to each door costs; `None` where it is steeper than a person
+    /// walks, and in a hex the path never enters.
+    halves: [Option<Walked>; 6],
 }
 
 /// How the path may leave a hex.
@@ -61,6 +78,7 @@ const NO_HEX: Rules = Rules {
     water_line: false,
     entering: [None; 6],
     leaving: Leaving::Free,
+    halves: [None; 6],
 };
 
 /// Reads the rules of a hex from the grounds and the links.
@@ -69,6 +87,7 @@ struct Reading<'a> {
     links: &'a Links,
 }
 
+#[derive(Clone)]
 pub(super) struct Terrain {
     /// The lowest `q` and `r` of the map, and how many of each the box it fits in has.
     low: (i32, i32),
@@ -76,6 +95,8 @@ pub(super) struct Terrain {
     rows: usize,
     /// The rules of every hex of the box, row by row.
     rules: Vec<Rules>,
+    /// The crests of the raised lines, which the path walks along on them.
+    crests: Crests,
 }
 
 /// The hexes a flood reached.
@@ -93,7 +114,15 @@ impl Reached<'_> {
 }
 
 impl Terrain {
-    pub(super) fn new(grounds: &Grounds, links: &Links) -> Terrain {
+    /// The table of `grounds` and `links`, with the half steps of every hex the path may enter
+    /// measured on `ground` (along a raised line of `lines`, on its crest), and those measures, for
+    /// the layout after an edit.
+    pub(super) fn new(
+        grounds: &Grounds,
+        links: &Links,
+        lines: &[Line],
+        ground: &Ground,
+    ) -> (Terrain, Measured) {
         let reading = Reading { grounds, links };
         let (mut low, mut high) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
         for (hex, _) in grounds.kinds() {
@@ -106,13 +135,39 @@ impl Terrain {
             columns: size(low.0, high.0),
             rows: size(low.1, high.1),
             rules: Vec::new(),
+            crests: Crests::new(lines),
         };
         terrain.rules = vec![NO_HEX; terrain.columns * terrain.rows];
         for (hex, _) in grounds.kinds() {
             let place = terrain.place(hex).expect("the box holds every hex");
             terrain.rules[place] = reading.rules(hex);
         }
-        terrain
+        let entered: Vec<Hex> = grounds
+            .kinds()
+            .map(|(hex, _)| hex)
+            .filter(|hex| terrain.rules(*hex).enterable)
+            .collect();
+        let measured = measure(&entered, ground, &terrain.crests);
+        for hex in entered {
+            let place = terrain.place(hex).expect("the box holds every hex");
+            terrain.rules[place].halves = measured.of(hex).expect("measured").walked;
+        }
+        (terrain, measured)
+    }
+
+    /// The table as it reads on level ground: every half step of a hex the path may enter is walked,
+    /// at the cost of its ground alone.
+    pub(super) fn on_the_level(&self) -> Terrain {
+        let mut level = self.clone();
+        for rules in &mut level.rules {
+            if rules.enterable {
+                rules.halves = [Some(Walked {
+                    run: 1.0,
+                    time: 1.0,
+                }); 6];
+            }
+        }
+        level
     }
 
     /// Where `hex` is in the table; `None` outside the box the map fits in.
@@ -158,7 +213,37 @@ impl Terrain {
         self.rules(hex).enterable
     }
 
-    /// The least a step can cost, which A* needs to stay exact.
+    /// What coming into `hex` by `door` costs by its ground, before the slope: for the tests.
+    #[cfg(test)]
+    pub(super) fn entering(&self, hex: Hex, door: usize) -> Option<f64> {
+        self.rules(hex).entering[door]
+    }
+
+    /// The crest the path walks through `hex` from door `entry` to door `exit`, when a raised line
+    /// passes through it by those doors (`Crests::walk`).
+    pub(super) fn crest(&self, hex: Hex, entry: usize, exit: usize) -> Option<Vec<Point>> {
+        self.crests.walk(hex, entry, exit)
+    }
+
+    /// Whether the path may walk from the centre of `hex` to its door in `direction`: not where
+    /// the ground is too steep, or the door was closed.
+    pub(super) fn walks_to(&self, hex: Hex, direction: usize) -> bool {
+        self.rules(hex).halves[direction].is_some()
+    }
+
+    /// Closes the door of `hex` in `direction`, both ways: the line laid through it was too steep.
+    pub(super) fn close(&mut self, hex: Hex, direction: usize) {
+        for (hex, direction) in [
+            (hex, direction),
+            (hex.neighbour(direction), opposite(direction)),
+        ] {
+            if let Some(place) = self.place(hex) {
+                self.rules[place].halves[direction] = None;
+            }
+        }
+    }
+
+    /// The least a step can cost, which A* needs to stay exact: walking a slope only adds to it.
     pub(super) fn cheapest_step() -> f64 {
         TileKind::ALL
             .into_iter()
@@ -186,7 +271,8 @@ impl Terrain {
             let next = hex.neighbour(direction);
             let back = opposite(direction);
             let cost = self.rules(next).entering[back]?;
-            Some(((next, Some(back)), cost))
+            let walked = self.rules(hex).halves[direction]?.factor(self.rules(next).halves[back]?);
+            Some(((next, Some(back)), cost * walked))
         })
     }
 
@@ -227,6 +313,7 @@ impl Reading<'_> {
             water_line: self.is_water_line(hex),
             entering,
             leaving: self.leaving(hex),
+            halves: [None; 6],
         }
     }
 

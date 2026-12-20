@@ -479,12 +479,21 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // the crest (`marram.rs`, `dune_grass.rs`): the big pick has fewer marram drifts and a third, greyer
     // shape, 14,983 bytes shorter (it was 0x27d1_ab8e_8db6_e446); with every marram drift kept and no dune
     // grass it was what it was.
+    // Then the coasts' rounds of 2026-12-19 and 20 (the sea's salt in `height/tidal.rs`, the low-water channel in
+    // `height/low_water.rs`, the walking path's slopes in `path/walking.rs`; compared element by element with the
+    // drawing of the commit before). The big pick, which alone has a sea: its marsh by the sea is salt meadow, drawn
+    // in a pasture's fill with twelve shapes of sea lavender and with neither the marsh's pattern nor its border of
+    // alders, 63 of its 128 clumps of reed stand, the depth tint and the contours differ, and six trees went and
+    // eleven came; 1,250 bytes shorter (it was 0x4a20_eab8_d48a_ad35, 552,422 bytes). The lake, wood and heath: the
+    // path runs another way, its line and casing 676 bytes shorter each, its two gates and its label moved, and 32
+    // trees stand where it ran; 2,261 bytes longer (it was 0x8fd5_05f5_94ff_e010, 182,066 bytes). The ditch between
+    // fields did not move.
     let drawn = [
         (0xc5b4_57f6_b15f_a96d, 152_479),
-        (0x8fd5_05f5_94ff_e010, 182_066),
+        (0xa6cc_4a0b_108a_92da, 184_327),
         // the big pick's bog pools lobed (`ponds::lobed`; it was 0x2a7c_6218_c3ae_1593, the same length), then their
         // peat water lighter, #65594c for #3d3326 (it was 0xd18b_0d16_937a_9032, the same length)
-        (0x4a20_eab8_d48a_ad35, 552_422),
+        (0xbee0_70d5_8c84_fa70, 551_172),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);

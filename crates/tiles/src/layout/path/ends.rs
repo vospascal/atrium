@@ -8,7 +8,12 @@ use crate::random::Random;
 
 use super::terrain::{Reached, Terrain};
 
-/// Of the hexes on the rim that the path can start from, the pair that can
+/// Whether the path may leave the map from `hex`: by a door on the rim it may walk to.
+pub(super) fn leaves_the_map(terrain: &Terrain, grounds: &Grounds, hex: Hex) -> bool {
+    (0..6).any(|direction| grounds.on_rim(hex, direction) && terrain.walks_to(hex, direction))
+}
+
+/// Of the hexes on the rim that the path can start from (by a door on the rim it may walk to), the pair that can
 /// reach each other and are farthest apart in hexes; the seed chooses between
 /// pairs equally far apart. A water-line hex is never an end: the path would
 /// have to come into it from outside the map, and the rule for crossing a water
@@ -26,7 +31,7 @@ pub(super) fn choose(terrain: &Terrain, grounds: &Grounds, seed: u64) -> Option<
         .filter(|hex| {
             terrain.is_enterable(*hex)
                 && !terrain.is_water_line(*hex)
-                && (0..6).any(|direction| grounds.on_rim(*hex, direction))
+                && leaves_the_map(terrain, grounds, *hex)
         })
         .collect();
     // Every pair, by how far apart, in the order a search of them all would meet them.
@@ -62,6 +67,7 @@ pub(super) fn choose(terrain: &Terrain, grounds: &Grounds, seed: u64) -> Option<
 mod tests {
     use std::cmp::Ordering;
 
+    use super::super::measure::Ground;
     use super::*;
     use crate::layout::links::Links;
     use crate::TileMap;
@@ -74,7 +80,9 @@ mod tests {
             .filter(|hex| {
                 terrain.is_enterable(*hex)
                     && !terrain.is_water_line(*hex)
-                    && (0..6).any(|direction| grounds.on_rim(*hex, direction))
+                    && (0..6).any(|direction| {
+                        grounds.on_rim(*hex, direction) && terrain.walks_to(*hex, direction)
+                    })
             })
             .collect();
         let mut farthest = 0;
@@ -126,7 +134,13 @@ mod tests {
             for seed in [1, 2, 3] {
                 let links = Links::new(map, seed);
                 let grounds = Grounds::new(map, &links);
-                let terrain = Terrain::new(&grounds, &links);
+                let warp = crate::layout::warp::Warp::new(map, seed, &[]);
+                let ground = Ground {
+                    height: &|_| 0.0,
+                    warp: &warp,
+                    earlier: None,
+                };
+                let (terrain, _) = Terrain::new(&grounds, &links, &[], &ground);
                 assert_eq!(
                     choose(&terrain, &grounds, seed),
                     every_pair(&terrain, &grounds, seed),

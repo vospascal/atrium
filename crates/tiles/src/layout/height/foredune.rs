@@ -33,15 +33,19 @@
 //! face and the crest, so the ridge is a ridge and not a row of bumps, and comes
 //! back over the lee; over the beach it is damped to what the beach is high, so
 //! it never takes the sand under the water.
+//!
+//! A short shore of sand held between two shoulders of higher ground (a cove) has
+//! no foredune: its beach rises to a berm and stops (`pocket.rs`), and a bay
+//! between a cove and a coast has some of each, by how much of a pocket it is.
 
 use crate::kinds::TileKind;
 use crate::point::{smoothstep, Point};
 use crate::random::value_noise;
 
-use super::{hills, shore, water, Surface};
+use super::{hills, pocket, shore, water, Surface};
 
-/// The slope of the beach, in metres of height per metre.
-const BEACH_SLOPE: f64 = 0.10;
+/// The slope of the beach, in metres of height per metre: a pocket beach's too (`pocket.rs`).
+pub(super) const BEACH_SLOPE: f64 = 0.10;
 /// How far the beach keeps that slope, in metres from the water.
 const BEACH_RUN: f64 = 12.0;
 /// Over how many metres the slope grows from the beach's to the face's.
@@ -164,11 +168,18 @@ pub(super) fn at(surface: &Surface, point: Point, ground: TileKind, level: f64) 
             ),
         ]
     });
+    let pocket = surface.chains.pocket.as_ref().map_or(0.0, |shares| {
+        pocket::across_from(surface, point, shore.distance, shares, sea)
+    });
     let crest = crest_height(noises);
     let crest_at = crest_distance(crest);
     let ridge = smoothstep(CALM_FROM, BEACH_RUN + FOOT_RAMP, shore.distance)
         * (1.0 - smoothstep(crest_at, crest_at + LEE, shore.distance));
     let mut standing = profile(shore.distance, crest, level);
+    // a pocket beach has a berm and no foredune (`pocket.rs`); a bay between a cove and a coast some of each
+    if pocket > 0.0 {
+        standing += pocket * (pocket::profile(shore.distance, level) - standing);
+    }
     if standing > level {
         // What stands over the sand's level makes way for the water that is not the
         // sea (a pond, a ditch, a lake), as a hill does: the ground cuts into it.
@@ -181,11 +192,16 @@ pub(super) fn at(surface: &Surface, point: Point, ground: TileKind, level: f64) 
     }
     // The wander is also kept under the height of the beach, so that it never
     // takes the sand under the water: over the beach it is the sand's own wander
-    // times the square of how much of its level the beach has reached.
+    // times the square of how much of its level the beach has reached. A pocket
+    // beach's is its own: none on the beach and the berm.
     let beach = (standing / level).clamp(0.0, 1.0).powi(2);
+    let mut calm = (1.0 - RIDGE_CALM * ridge) * beach;
+    if pocket > 0.0 {
+        calm += pocket * (pocket::calm(shore.distance) - calm);
+    }
     Some(Dune {
         level: standing,
-        calm: (1.0 - RIDGE_CALM * ridge) * beach,
+        calm,
     })
 }
 

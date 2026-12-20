@@ -54,7 +54,7 @@ static COUNTED: counted::Counted = counted::Counted;
 
 pub use api::{PatchSize, Picks, TileMap};
 pub use drift::{Drift, Plant};
-pub use grounds::{BedsAt, Grounds, SlufterFloor};
+pub use grounds::{BedsAt, Grounds, SaltMarshFloor};
 pub use heights::Heights;
 pub use kinds::{Beds, TileKind, TIDE_RANGE_METRES};
 pub use landmark::{Bed, Landmark, LandmarkKind, Mound, GROYNE_SECTION_METRES};

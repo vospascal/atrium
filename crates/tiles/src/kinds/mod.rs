@@ -9,6 +9,7 @@ mod bog;
 mod bulbs;
 mod canal;
 mod carr;
+mod chalk;
 mod crop;
 mod damp;
 mod definition;
@@ -25,13 +26,14 @@ mod pasture;
 mod pond;
 mod sand;
 mod sea;
+mod slate;
 mod stream;
 mod willows;
 mod wood;
 
 pub(crate) use definition::{
-    Bed, Channel, Class, CreekRules, Land, LineFamily, LineRules, Ridge, Role, Row, Swales,
-    TreeRules,
+    Bare, Bed, Blocks, Channel, Class, Cliff, CreekRules, Downs, Land, LineFamily, LineRules,
+    Ridge, Role, Row, Slips, Swales, TreeRules,
 };
 pub(crate) use dispatch::rules;
 pub use sea::TIDE_RANGE_METRES;
@@ -61,6 +63,8 @@ pub enum TileKind {
     Canal,
     Dike,
     Willows,
+    Chalk,
+    Slate,
 }
 
 /// The beds of a bulb field: straight strips side by side, each `across` wide and of one of `colours`, with bare
@@ -77,7 +81,7 @@ pub struct Beds {
 
 impl TileKind {
     /// Every kind, in the order the layout breaks ties in.
-    pub const ALL: [TileKind; 21] = [
+    pub const ALL: [TileKind; 23] = [
         TileKind::Pasture,
         TileKind::Meadow,
         TileKind::Hay,
@@ -99,6 +103,8 @@ impl TileKind {
         TileKind::Canal,
         TileKind::Dike,
         TileKind::Willows,
+        TileKind::Chalk,
+        TileKind::Slate,
     ];
 
     /// The kind's name, such as "pasture" or "stream".
@@ -131,6 +137,34 @@ impl TileKind {
             colours: bulbs::BED_COLOURS.to_vec(),
             soil: bulbs::SOIL,
         })
+    }
+
+    /// The slope from which the kind's ground is bare, in metres up for each metre across, if it has one:
+    /// chalk's and slate's, steeper than turf holds (their cliffs' faces). A consumer that grows plants grows
+    /// none steeper, as the drawing shows the bare ground there.
+    pub fn bare_from(self) -> Option<f64> {
+        self.bare().map(|bare| bare.slope)
+    }
+
+    /// Where the kind's ground is bare and what shows there, if it ever is (`Bare`).
+    pub(crate) fn bare(self) -> Option<Bare> {
+        match rules(self).role {
+            Role::Ground(land) => land.bare,
+            Role::OpenWater(_) | Role::Pool(_) | Role::Line(_) => None,
+        }
+    }
+
+    /// How the kind's cliff stands where lowered ground at the sea has slipped, if it can slip (`Slips`): chalk's does.
+    pub(crate) fn slips(self) -> Option<Slips> {
+        match rules(self).role {
+            Role::Ground(land) => land.cliff.and_then(|cliff| cliff.slips).copied(),
+            Role::OpenWater(_) | Role::Pool(_) | Role::Line(_) => None,
+        }
+    }
+
+    /// Whether the kind is the sea, open water whose bed is the sea's.
+    pub(crate) fn is_sea(self) -> bool {
+        matches!(rules(self).role, Role::OpenWater(bed) if bed.sea)
     }
 
     /// The kind written as `code` in the text form of a map.
@@ -201,7 +235,7 @@ mod tests {
             [
                 "pasture", "meadow", "hay", "damp", "crop", "bulbs", "orchard", "wood", "carr",
                 "heath", "bog", "sand", "marsh", "lake", "sea", "pond", "stream", "ditch", "canal",
-                "dike", "willows"
+                "dike", "willows", "chalk", "slate"
             ]
         );
     }
@@ -248,10 +282,10 @@ mod tests {
                 .filter(|kind| wanted(rules(**kind).role))
                 .count()
         };
-        assert_eq!(count(|role| matches!(role, Role::Ground(_))), 13);
+        assert_eq!(count(|role| matches!(role, Role::Ground(_))), 15);
         assert_eq!(count(|role| matches!(role, Role::OpenWater(_))), 2);
         assert_eq!(count(|role| matches!(role, Role::Pool(_))), 1);
         assert_eq!(count(|role| matches!(role, Role::Line(_))), 5);
-        assert_eq!(count(Role::is_ground), 15);
+        assert_eq!(count(Role::is_ground), 17);
     }
 }

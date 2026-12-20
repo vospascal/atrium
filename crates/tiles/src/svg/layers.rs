@@ -88,14 +88,15 @@ pub(super) fn regions(drawing: &Drawing, open_water: bool, seen: Seen) -> Option
             })
             .collect();
         let region_rules = rules(region.ground);
-        // a slufter is salt meadow, grazed grass and no reed, though its ground is a marsh's: a pasture's fill with
-        // no marsh pattern; its sand plain and its drifts of sea lavender are the shading's (`shading.rs`)
-        let slufter = drawing.layout.surface.is_a_slufter(place);
-        let patterned = region_rules.pattern.is_some() && seen == Seen::Whole && !slufter;
+        // a salt marsh (a marsh on a shore of the sea, or a slufter) is salt meadow, grazed grass and no reed, though its
+        // ground is a marsh's: a pasture's fill with no marsh pattern; a slufter's sand plain and the drifts of sea
+        // lavender are the shading's (`shading.rs`)
+        let salt = drawing.layout.surface.is_a_salt_marsh(place);
+        let patterned = region_rules.pattern.is_some() && seen == Seen::Whole && !salt;
         let pattern_parts = if patterned { parts.clone() } else { Vec::new() };
         // a region of bulbs is grass where it is no planted field, on the bank of its ditches and the foot of its
         // dikes: a pasture's, as the map app grows it there; its fields are drawn over it (`bulb_fields`)
-        let fill = if region.ground == TileKind::Bulbs || slufter {
+        let fill = if region.ground == TileKind::Bulbs || salt {
             rules(TileKind::Pasture).fill
         } else {
             region_rules.fill
@@ -362,10 +363,13 @@ pub(super) fn rim(drawing: &Drawing) -> Option<Group> {
 /// with the tone between where the two do not meet.
 pub(super) fn borders(drawing: &Drawing) -> Option<Group> {
     let mut shapes = Vec::new();
-    for chain in &drawing.layout.chains {
-        // a slufter's mouth is the sea's sand, so where it meets the sea the shore is a beach's, not a marsh's mud
+    for (place, chain) in drawing.layout.chains.iter().enumerate() {
         let border = match chain.border {
+            // a slufter's mouth is the sea's sand, so where it meets the sea the shore is a beach's, not a marsh's mud
             Some(Border::Mud) if borders_a_slufter(drawing, &chain.line) => Some(Border::Beach),
+            // alders do not stand in salt water: on a shore of the sea a wood has none (`height/tidal.rs`); up a
+            // river, where the tide moves fresh water, they do
+            Some(Border::Alders) if drawing.layout.surface.is_a_salt_shore(place) => None,
             border => border,
         };
         let Some(drawing_of) = border.and_then(border_drawing) else {

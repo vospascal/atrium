@@ -7,6 +7,7 @@
 //! Pure: the triangles are a function of where the landmarks are, of the ground and of the models.
 
 mod beach_post;
+mod chalk_blocks;
 mod groyne_poles;
 mod groyne_stones;
 mod lamp;
@@ -82,6 +83,7 @@ fn form(kind: LandmarkKind) -> &'static Form {
         LandmarkKind::RoundBale => &round_bale::FORM,
         LandmarkKind::GroynePoles => &groyne_poles::FORM,
         LandmarkKind::GroyneStones => &groyne_stones::FORM,
+        LandmarkKind::ChalkBlocks => &chalk_blocks::FORM,
     }
 }
 

@@ -368,6 +368,8 @@ pub fn schema(tool: Tool) -> Value {
                 "wind_speed": {"type": "number", "minimum": 0, "maximum": 30},
                 "wind_from": {"type": "number"},
                 "debug": {"type": "string", "enum": DebugView::ALL.map(DebugView::name), "description": "draw: what the water shows in place of the look"},
+                "hour": {"type": "number", "minimum": 0, "maximum": 24, "description": "draw and profile: the hour of the sun's light instead of the scenario's"},
+                "camera": {"type": "string", "description": "draw: the camera instead of the scenario's, as its `camera:` line: view=<east>,<north>,<metres across> tilt=<degrees> turn=<degrees>"},
             },
             "required": ["action"],
             "additionalProperties": false,

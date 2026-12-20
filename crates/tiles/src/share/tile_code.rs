@@ -15,7 +15,7 @@ const KIND_BITS: u32 = 5;
 const MARK_BITS: u32 = 2;
 
 /// The kinds by the number they are written with, from 1.
-pub(super) const KINDS: [TileKind; 21] = [
+pub(super) const KINDS: [TileKind; 23] = [
     TileKind::Pasture,
     TileKind::Meadow,
     TileKind::Hay,
@@ -37,6 +37,8 @@ pub(super) const KINDS: [TileKind; 21] = [
     TileKind::Canal,
     TileKind::Dike,
     TileKind::Willows,
+    TileKind::Chalk,
+    TileKind::Slate,
 ];
 
 const NO_MARK: u64 = 0;

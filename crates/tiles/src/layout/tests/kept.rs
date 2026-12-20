@@ -41,6 +41,10 @@ static DRIFT_CELLS: AtomicUsize = AtomicUsize::new(0);
 static DRIFT_CELLS_TAKEN: AtomicUsize = AtomicUsize::new(0);
 /// And of the shading those pieces were cut with: its runs of rows, and how many were taken.
 static SHADING_RUNS: AtomicUsize = AtomicUsize::new(0);
+/// And of the hexes the path's search measured the walking of after another layout: how many there
+/// were and how many took theirs from it.
+static WALKED_HEXES: AtomicUsize = AtomicUsize::new(0);
+static WALKED_HEXES_TAKEN: AtomicUsize = AtomicUsize::new(0);
 static SHADING_RUNS_TAKEN: AtomicUsize = AtomicUsize::new(0);
 
 /// What of `cut` is not what it is in `whole`, the pieces of the same map cut with nothing before
@@ -149,6 +153,16 @@ fn each_is_the_whole(seed: u64, name: &str, maps: &[TileMap]) -> Vec<(usize, usi
             "{name}, seed {seed}, step {step}: the relief taken after the one before is not the whole one ({:?} cells sampled)",
             taken.cells_sampled
         );
+        // what walking each hex costs, each hex's taken from the layout before or measured
+        let (walked_taken, walked) = after.walking.taken();
+        assert!(
+            after.walking.same_as(&whole.walking),
+            "{name}, seed {seed}, step {step}: the walking measured after the one before is not the whole one ({walked_taken} of {walked} hexes taken)"
+        );
+        if step > 0 {
+            WALKED_HEXES.fetch_add(walked, Ordering::Relaxed);
+            WALKED_HEXES_TAKEN.fetch_add(walked_taken, Ordering::Relaxed);
+        }
         // the lakes' flow, with whatever solves were taken from the layout before
         assert!(
             format!("{:?}", after.lakes) == format!("{:?}", whole.lakes),
@@ -323,6 +337,35 @@ fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief_lakes
             }
         }
         cases.push((seed, "raised and lowered".to_owned(), maps));
+        // Chalk lowered at the sea, which slips: the strip grows a tile at a time along the shore and a row
+        // deeper, a tile is raised and levelled again (`height/ledges.rs`, whose tiles are noted for what they
+        // carry out over the ground beside them).
+        let level = TileMap::parse(&super::ledges::coast(2, 2).replace("ch-", "ch")).unwrap();
+        let mut maps = vec![level];
+        for (row, column) in [
+            (3, 8),
+            (3, 9),
+            (3, 10),
+            (4, 9),
+            (4, 10),
+            (3, 11),
+            (4, 8),
+            (4, 11),
+        ] {
+            maps.push(
+                maps[maps.len() - 1]
+                    .marked(Place::new(row, column), Some(Lift::Lowered))
+                    .unwrap(),
+            );
+        }
+        for lift in [Some(Lift::Raised), None] {
+            maps.push(
+                maps[maps.len() - 1]
+                    .marked(Place::new(3, 10), lift)
+                    .unwrap(),
+            );
+        }
+        cases.push((seed, "a landslip coast".to_owned(), maps));
         // The rim: a tile taken out of it and one inside, and tiles added past it on every side,
         // which moves the bounds.
         let mut maps = vec![map.clone()];
@@ -396,6 +439,13 @@ fn every_kind_of_edit_laid_out_after_the_one_before_gives_the_whole_relief_lakes
     );
     eprintln!("{taken} of {runs} runs of rows of the shading were taken from the pieces before");
     assert!(taken > 0 && taken < runs, "{taken} of {runs}");
+    // and of the hexes the path walks some took what walking them costs and some were measured
+    let (hexes, taken) = (
+        WALKED_HEXES.load(Ordering::Relaxed),
+        WALKED_HEXES_TAKEN.load(Ordering::Relaxed),
+    );
+    eprintln!("{taken} of {hexes} hexes took what walking them costs from the layout before");
+    assert!(taken > 0 && taken < hexes, "{taken} of {hexes}");
     // and of the layouts some were made ahead of the pieces before them
     let ahead = LAID_AHEAD.load(Ordering::Relaxed);
     eprintln!("{ahead} layouts were made ahead");

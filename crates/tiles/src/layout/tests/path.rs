@@ -351,3 +351,31 @@ fn no_pair_of_rim_hexes_to_join_means_no_path() {
         .paths
         .is_empty());
 }
+
+#[test]
+fn the_path_of_every_start_map_is_nowhere_steeper_than_a_person_walks() {
+    // every size and seed of the fixtures: 3 sizes, 12 seeds
+    let mut paths = 0;
+    for started in crate::fixtures::started_layouts() {
+        let layout = &started.layout;
+        let path = layout.paths.first().unwrap_or_else(|| {
+            panic!(
+                "{}x{} seed {}: no path",
+                started.columns, started.rows, started.seed
+            )
+        });
+        let (gradient, at) =
+            crate::layout::path::steepest(&path.line, |point| layout.surface.height_near(point))
+                .expect("a path has a length");
+        assert!(
+            gradient <= crate::layout::path::STEEPEST,
+            "{}x{} seed {}: a stretch of 1 in {:.2} at {at:?}",
+            started.columns,
+            started.rows,
+            started.seed,
+            1.0 / gradient
+        );
+        paths += 1;
+    }
+    assert!(paths >= 36);
+}

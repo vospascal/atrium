@@ -33,9 +33,142 @@ pub(crate) struct Land {
     /// gently, one ridge parallel to the shore, then lower ground behind it
     /// (`layout/height/foredune.rs`). Sand does.
     pub(crate) foredune: bool,
+    /// The cliff that stands where the kind meets the sea, if one does (`Cliff`, read by
+    /// `layout/height/cliff.rs`): chalk's and slate's.
+    pub(crate) cliff: Option<Cliff>,
+    /// Whether the kind stands as downs, and how (`Downs`): chalk and slate do.
+    pub(crate) downs: Option<Downs>,
+    /// Where its ground is too steep for turf, and what shows there (`Bare`), if it ever is: on chalk's and
+    /// slate's cliffs.
+    pub(crate) bare: Option<Bare>,
     /// The long shallow troughs the kind has parallel to open water, if it has
     /// them: a river foreland does.
     pub(crate) swales: Option<Swales>,
+}
+
+/// A ground that stands as downs (`layout/height/downs.rs`): its raised tiles are not one hill each but a
+/// down that grows with how deep a tile lies in its raised area, and it comes down to other land on its own
+/// ground instead of meeting it half way.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Downs {
+    /// How much higher a raised tile stands for each ring of raised tiles of the kind between it and the
+    /// nearest tile that is neither (nor the sea), in metres.
+    pub(crate) rise_per_ring: f64,
+    /// The most a raised tile stands over the kind's level, in metres.
+    pub(crate) highest: f64,
+    /// How steeply it comes down to other land, metres down for each metre across.
+    pub(crate) scarp_slope: f64,
+}
+
+/// The steepest a cliff's face is drawn, metres up for each metre across: tan 75 degrees. The height is a field
+/// sampled every metre (the relief, the app's ground mesh, the chunk's picture at a pixel a metre), so a face of
+/// 75 degrees is 27 samples across for 100 m of height and 4 for a bluff of 16 m; at 85 degrees the bluff would
+/// be a sample and a half and its picture a smear. Real chalk and slate walls are all but vertical.
+pub(crate) const STEEPEST_FACE: f64 = 3.732;
+
+/// The cliff a ground stands in where it meets the sea, as figures (`layout/height/cliff.rs` reads them): from
+/// the water a foot, then a face, and over the face either the ground's own height, the corner rounded at a
+/// brow, or a slope grown over that climbs from the face's top to that height, the face then being a wall.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Cliff {
+    /// How far the foot runs from the water before the face along a straight shore, in metres: 0 where the rock
+    /// runs into the water. At a point it has none (`layout/height/foot.rs`).
+    pub(crate) foot: f64,
+    /// How far the foot runs from the water at the head of a bay, in metres.
+    pub(crate) bay_foot: f64,
+    /// How steeply the foot rises, metres up for each metre across.
+    pub(crate) foot_slope: f64,
+    /// How steeply the wave-cut platform off the cliff falls, metres down for each metre out to sea, if the sea's
+    /// bed there is one (`layout/height/platform.rs`); without one the bed is the sea's own.
+    pub(crate) platform: Option<f64>,
+    /// How steeply the face rises, metres up for each metre across.
+    pub(crate) face_slope: f64,
+    /// The slope over a lower wall, if the face is only that wall.
+    pub(crate) slope_over_wall: Option<SlopeOverWall>,
+    /// Over how many metres of height the corner where the cliff meets the ground's own height is rounded: the
+    /// brow of a face, the convex top of a slope over a wall. It rounds the crest where two cliffs meet too.
+    pub(crate) brow: f64,
+    /// The blocks that have fallen from the face and lie at its foot, if the rock leaves them for years
+    /// (`layout/height/blocks.rs`): chalk's.
+    pub(crate) blocks: Option<&'static Blocks>,
+    /// How the cliff stands where the ground is lowered at the sea and has slipped, if the kind's cliff can slip
+    /// (`Slips`, `layout/height/ledges.rs`): chalk's can, slate's cannot.
+    /// (A reference: the figures are many and few kinds have them, and a `Role` that held them whole was past what
+    /// clippy takes for a small enum.)
+    pub(crate) slips: Option<&'static Slips>,
+}
+
+/// The fallen blocks that lie at the foot of a cliff (`layout/height/blocks.rs`): how often a fall's debris lies
+/// along the shore, and where.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Blocks {
+    /// How far apart the heaps lie along the shore on average under a face `face` metres high, in metres.
+    pub(crate) spacing: f64,
+    /// The height of the face that `spacing` is for, in metres; a lower face sheds less, in proportion.
+    pub(crate) face: f64,
+    /// How high the ground must stand 10 m inland of the face's top for the shore to be a cliff and not a
+    /// valley's mouth or a cliff's end, in metres.
+    pub(crate) inland: f64,
+    /// How far seaward of where the face begins the middle of a heap lies, the least and the most, in metres.
+    pub(crate) seaward: (f64, f64),
+    /// How far a heap may be turned either way from lying square to the face, in radians.
+    pub(crate) turn: f64,
+}
+
+/// A cliff that has slipped, as a landslip coast (Folkestone Warren, Cow Gap): from the sea cliff at the shore, steps of
+/// a gentle tread and a steep riser, then the high cliff the slips came from. The figures of the steps were not found
+/// in any source (`docs/chalk-coast-figures.md` section 10); they are by eye from the ledges sketch
+/// (`docs/sketches/chalk-ledges-wide.png`) unless said. `layout/height/ledges.rs` reads them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Slips {
+    /// How high the sea cliff at the seaward edge of the slips stands over its foot, in metres: "up to 15 m"
+    /// at the Warren (GCR33); 8 m by eye from the sketch.
+    pub(crate) sea_cliff: f64,
+    /// How steeply a tread rises inland, metres up for each metre across: 1 in 20, by eye.
+    pub(crate) tread_slope: f64,
+    /// How steeply a riser and the high cliff rise, metres up for each metre across, at the steepest of a riser:
+    /// the most any ground of the ledges, the high cliff and the joins to the ground beside them is steep. The
+    /// rear scarp of a slip in rock: about 72 degrees, by eye from the sketch, whose risers are small faces of pale
+    /// chalk. The Warren's High Cliff stands at about 55 degrees (GCR33), but as a grassed slope with scars; a
+    /// riser of 5 to 8 m at that slope is three or four samples of the heights' metre across and was drawn all
+    /// soil.
+    pub(crate) riser_slope: f64,
+    /// How steeply slipped ground rises to the ground beside it that has not slipped, metres up for each metre
+    /// across: a little under `riser_slope` so that the join, which also climbs along the edge of the slipped
+    /// ground as the ledges do, is nowhere steeper than it (a join at the riser's own slope came to a little over
+    /// it, in `layout/tests/ledges.rs`). By eye.
+    pub(crate) join_slope: f64,
+    /// How high a riser stands, at the lowest and the highest, in metres: 5 to 8 m, by eye.
+    pub(crate) riser_height: (f64, f64),
+    /// How far a riser starts from the one before it, in metres, or from the top of the sea cliff for the first: with the
+    /// riser's own run 18 to 30 m of tread is left, by eye.
+    pub(crate) step_spacing: f64,
+    /// How far a riser's start lies from its place in the steps either way, in metres, by the seed: it makes the
+    /// treads 18 to 30 m and the line of a riser an arc and not a ruler's line. By eye.
+    pub(crate) wobble: f64,
+    /// How many steps stand before the high cliff, which rises on to the down: two or three in the sketch.
+    pub(crate) steps: u32,
+    /// How far apart the humps of the wobble and of the risers' heights lie, in metres, by eye.
+    pub(crate) wavelength: f64,
+}
+
+/// A face that is a lower wall of bare rock with a slope of head grown over on it, up to the top: the
+/// slope-over-wall cliff of a hard-rock coast.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SlopeOverWall {
+    /// How high the wall's top stands over the water, in metres.
+    pub(crate) wall: f64,
+    /// How steeply the slope rises from the wall's top, metres up for each metre across: its steepest, as it
+    /// rounds over into the top at the cliff's brow.
+    pub(crate) slope: f64,
+}
+
+/// Where a ground is bare and what shows there: from what slope, metres up for each metre across (steeper
+/// than turf holds on it), and the colour of the bare ground.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bare {
+    pub(crate) slope: f64,
+    pub(crate) tone: &'static str,
 }
 
 /// The swales of a ground by open water: long shallow troughs and low ridges

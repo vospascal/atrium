@@ -434,6 +434,200 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   (a point h metres up, d metres from the camera, is scaled by d/(d-h) about the middle of the
   screen), and that is all it is: it is not an error.
 
+### Chalk: downs and a cliff (2026-12-19)
+
+Round 1 of the chalk coast (the four sketches `docs/sketches/chalk-ledges-wide.png`, `chalk-cove-wide.png`,
+`dover-south-foreland-wide.png`, `dover-langdon-bay-wide.png`). The heights are the generator's (`crates/tiles`
+README, "Chalk stands as downs"): plain chalk a down of 16 m, raised chalk 12 m a ring up to about 100 m, a face of
+75 degrees at the sea. What the app adds:
+
+- **Chalk is a row of the palette and of the plants**, both from `TileKind::ALL` and `plants::ROWS`: its ground the
+  drawing's khaki olive `#a8a15c` (the hue of downland turf on photographs at the map's own lightness, tiles README), its turf 6 cm with 4 in
+  100 tufts in flower (grazed chalk grassland is 2 to 10 cm, with thyme, bird's-foot trefoil and harebell; Natural
+  England). No trees.
+- **The scenarios** `chalk-bluff-tiles` (plain chalk at a shore that is not straight, pasture behind) and
+  `chalk-cliff-tiles` (a raised headland nine rings deep, the sea to the west and the south).
+  Round 2 of the shape (tiles README, "A chalk cliff's foot follows the shore's plan" and the two after it) added
+  `chalk-bay-tiles`, `chalk-bay-at-low-tide-tiles` and `chalk-bay-from-above-tiles` (a bay between two raised
+  points: the foot 15 m at its head and none at the tips, the platform dry at low water), `chalk-cliff-end-tiles`
+  (raised chalk between heath and pasture with its dike), `chalk-cove-tiles` (the cove sketch's layout: a dry
+  valley down to the head of a bay between two headlands, hanging), and `chalk-hanging-valleys-tiles` with
+  `chalk-hanging-valleys-from-the-sea-tiles` (a coast painted as one is, level, climbing, falling, with four valleys
+  that differ, the second seen low along the coast as the Seven Sisters are photographed), none approved. The app draws shingle on a rock's ground under 1.6 m
+  within 17 samples of the sea (`rock::FOOT_UNDER`, `FOOT_SEA_REACH`), which covers the bay's foot, 15 m wide and
+  rising to 1.5 m.
+
+#### The face (2026-12-19)
+
+The chunk's picture is a top view at a pixel a metre; on a face of 75 degrees a metre of mesh rises 3.7 m, so a face
+drawn from it was a smear with the blueprint's contours, their numbers and the hex edges stretched down it. Now the
+ground's shader paints a rock's bare ground itself, from the world's position and height (`rock_ground` in
+`water.wgsl`, the table in `rock.rs`), and reads nothing of the picture there.
+
+- **What the shader is given.** Each vertex of the ground carries a fifth attribute, `rock` (four bytes, `Unorm8x4`,
+  4 bytes more a vertex in every world mesh): the rock's number (`rock::rock_of`, 0 for none) in two bits and the
+  height of the face the sample is on in the other six (2 m a step, `rock::rock_byte`: the ground walked up and down
+  its fall line until it is less steep than 1), whether it is a cliff's foot, and the ground's gradient east and north
+  as a byte each (±4, `rock::gradient_byte`): its steepness by central differences over the samples a metre apart,
+  and on a rock its way summed over the seven by seven samples round it (`rock::FACE_WAY_REACH`), the neighbours'
+  heights read past the chunk's side so a sample two chunks share has one slope (`Ground::with_rock`). The plants read the slope back from the same bytes, so where the shader paints
+  bare the plants grow nothing, to the byte. In front of the shader `rock::constants` writes each rock's beds (dip,
+  bands, nodules, seams, joints, brow slopes, splash height) and its bands' heights; its colours are `water.look`
+  keys under its name (`chalk_face`, ...), read by `rock_palette`.
+- **Bare** from the kind's `bare_from` (1, 45 degrees) with a crisp edge, softened over a pixel and frayed ±0.1 in
+  tufts of 0.4 m. **The brow**: from the turf's edge down to a slope of 2.1 the soil cap (`chalk_soil`), about 1.5 m of
+  downwash at Dover (GCR28; measured on the generator's brow by
+  `the_chalk_cliffs_soil_spans_about_a_metre_and_a_half_and_it_has_a_foot`), and the soil's wash stains the rounding
+  under it to a slope of 3.3. On a face lower than 16 m (`rock_soil_whole_face`, by eye) the soil ends at a slope as
+  much nearer the turf's as the face is lower, down to a fifth: a scar of 5 to 8 m on slipped ground (the tiles'
+  ledges) is three or four samples across and was all soil by the slope alone, where the sketch has white risers
+  under a line of soil. **The face**: `chalk_face` greying to `chalk_lower` over its lowest 30 m; the flint
+  bands at the heights of the beds; buttresses as soft folds with rills; the splash zone's algae over its lowest 5 m. **The foot**: flint shingle with light chalk cobbles, on the samples under 1.6 m within 17 m of the sea,
+  and on the shore's samples two past them.
+- **Flint bands** (`rock::chalk_bands`): in groups, 2 m or 3.7 m apart within a group (GCR23), 7 to 16 m of plain
+  chalk between groups and single bands with wider gaps in the lowest 30 m (Dover's lower chalk is poor in flint,
+  GCR23); 75, 150 or 300 mm thick (GCR23); dipping 1 degree (GCR28). Each band is a row of nodules 0.35 m long with a
+  third of it gaps, in stretches of 3 m present 60 per cent of the way (BGS: semi-continuous; the photographs: dotted
+  lines). From afar a band is its mean cover, so at 300 m a band is a line 3 to 5 per cent darker than the face, in
+  the photographs' 2 to 8 (measured as row profiles on `chalk-cliff-tiles`).
+- **Buttresses** are cells of 28 m over the foot of the fall line (the photographs: 0.3 to 0.6 times the cliff's
+  height apart, gullies 0.15 to 0.3), each a fold like a curtain's: the face's turn about the upright is a smooth wave
+  across it, nothing at its middle and at the crack, up to 45 degrees between (`rock_panel_turn`), so there is no
+  edge anywhere; scored with rills. How much of it a face has goes with the face's height, none under 25 m and all
+  of it from 70 m (`RELIEF_FROM`, `RELIEF_WHOLE`, by eye between the bluff of 16 m with no gullies and Dover's 100 m
+  with its buttresses); the rills are on every face. Over the splash zone the folds fade out over 3 m: the sea grinds
+  the foot, and nothing of them runs through the algae into the shingle.
+- **The light** in the app's drawn manner, three steps for the face as a whole: lit, middle, and a cool shade
+  (`rock_lit_from`, `rock_shade_below`, `rock_middle`, `rock_shade`), each step's edge 0.1 of the cosine wide either
+  side (`rock_step_soft`), the lit step warmed by the sun's colour. A fold of it is lighter or darker by how much more
+  or less it faces the sun (the cosine), by at most a quarter of the range from shade to lit (`rock_facet_most`): the
+  darkest of a lit face is a soft grey a little under it, never the shade's tone, which is a whole face turned from
+  the sun. The lit face is 1.7 times as light as the face turned from a low sun at 9 and at 19 (the photographs:
+  about 2), the shade #5e5d61 against their #5c5d5e to #626468.
+- **The rock debug view** (`--debug rock`, the 17th): grey no rock, green turf, orange the foot, brown the soil,
+  white the face, blue the bands (slate's beds), red the re-entrants (as much of them as the face's height gives).
+
+Which choices came from the photographs (`docs/coast-look-references.md`, sections 1 to 4) and which from the
+figures (`docs/chalk-coast-figures.md`) is said at each key of `water.look` (P or F) and each field of `rock::CHALK`.
+From the photographs: the face's warm off-white and its greyer lower part, the stain and the soil's colours, the
+bands' faintness and dottedness, the buttresses' spacing and their weight, the rills, the splash zone's height and
+colour, the shingle, the shade at low sun and the evening's warmth, the turf's colour. From the figures: the band
+spacings, thicknesses, groups and dip, the soil's depth. By eye: the dip's direction, the nodules' length, the
+stretches, the soil's stain below 2.1.
+
+Decisions that look wrong and are right:
+
+- **The brow is a band of slope, not of height.** The shader knows a sample's slope and height, not how far under the
+  turf's edge it is. On the generator's brow the slope runs from 1 at the turf's edge to the face's 3.7 in a fixed
+  profile, so a slope band is a depth band: 1 to 2.1 is 1.4 m (the test measures it on the generated cliff). The
+  face's toe passes the same slopes, so the soil and its stain are kept to over the splash zone plus 2 m.
+- **Patterns are made at the foot of the fall line**, the point the face stands over when followed straight down
+  (`fall_line_foot`), so the buttresses run straight down whichever way the face looks; over the brow's rounding the
+  slope is held at the face's (3.3), or a metre of brow would throw its point tens of metres out and draw the
+  pattern across it (it did, as diagonal smears from above). A buttress's edge is measured along the face, or an edge
+  running nearly with the face made a re-entrant as long as the two ran together.
+- **The drawing's bare cream begins over the bare slope** (1.3 to 1.6 times it, tiles README), not under it: the
+  shader's edge is the bare slope, and the picture's cream under it showed through the app's turf.
+- **The foot reaches past its own samples onto the shore's.** Without it a row of triangles between the foot's last
+  sample and the water took the picture's colour in teeth a metre long.
+- **No dark verticals: Pascal circled three dark slabs on the bluff (2026-12-19): "the chalk cliffs don't have these
+  wood poles or any poles or any of that".** They were three things at once, each to be read before changing
+  anything (`--debug rock` showed the slabs on the joints): a flank's turn that jumped from one way to the other at
+  the crack and at a buttress's middle, so a flank turned from the sun met one turned to it at a hard straight line;
+  that flank lit by the three steps alone, so it dropped from lit to the shade's blue-grey across a few pixels; and
+  the re-entrant darkened by a fifth on top (`rock_gully`, removed). On the 100 m cliff the dark strips left after
+  those three were the mesh's own: a face at a slant to the samples is a staircase of them, each sample's slope turned
+  up to 45 degrees to one of the grid's ways, the same at every height, so the light drew strips straight down the
+  face (a turn of 0 left them all there). Summing the way over seven samples takes out the staircase; the steepness
+  is still the sample's own, so where the face is bare and where the soil lies is unchanged. Do not take the summing
+  out to "sharpen" the face, and do not give the folds the steps back: the check
+  `a_face_of_rock_has_no_posts_or_planks_standing_in_it_at_any_hour` finds a strip of a face darker or lighter than the
+  face either side of it most of the way down, on both chalk and both slate scenarios from their own view, close and
+  from above at 9, 14 and 19. Calibrated on the pictures before the change (found at five of six, the bluff's slabs at
+  14 among them) and after it (none). Each side is judged by its own tone and must be the same face as the other, as
+  the corner of a lit face and a shaded one (the chalk cliff from above at 9:00) is no post; and the faces are drawn
+  in their own colour throughout, with no colours by height, as the slate's black at the water is a level band that a
+  wall turning away from the eye shows upright (both found when the slate was added). With the way unsmoothed and the
+  light in hard steps again it finds strips on all four scenarios.
+- **The class check draws a face twice**, once with the pictures as they are and once with them magenta, and the face
+  must be the same in both (`nothing_of_the_drawing_shows_on_a_bare_face`, on both chalk maps, near, far and from
+  straight above). It fails on a 3 per cent bleed of the picture. A test of the contours alone would find the contours
+  and miss the next thing the drawing grows.
+
+Measured (release, this Mac, `--bench-profile`, 1440x900, the binary before and after run in turn): the GPU's frame
+on `chalk-cliff-tiles`, where the 100 m face fills a third of the picture, 1.70 ms before and 2.50 after; on
+`chalk-bluff-tiles` 1.43 and 1.78. The face costs per pixel of face: a 3 by 3 search of buttress middles and a 3 by
+3 of their edges round the nearest, a halving search of the bands, a nodule's hash and a few noises; turf of a rock
+pays for its slope and its fray only, and only the foot pays for the shingle. On the cliff the walk through every band
+cost 0.1 ms more than the halving, and the shingle on all turf with edges searched 5 by 5 0.4 ms more.
+
+Known gaps: the lower face's plants and scrub, which reach half the height at
+Dover (P), are not drawn; the brow's bare fringe of 0 to 2 m and its scallops in plan (P) are the generator's shape
+and not drawn; the brow's depth is read from slope, so a brow of another shape would need its own band; the
+buttress spacing is fixed at 28 m (right for 100 m; a lower face has less of its relief and none under 25 m, but the
+folds it has are as far apart); facets meeting in sharp upright edges, bedding as many thin level lines, the foot's
+dark undercut line, a white wash at it and debris fans on the shingle, and green spilling over the brow are not
+built (round 3's points B and C); where the 100 m cliff comes down to the valley at its east end, the lower and less
+steep face turned from the morning's sun is in its own shade step in soft rounded patches;
+in sun the lit face is 1.5 to 1.8 times as light as the turf, where the photographs measure 2 to 3 (the face is held
+under the foam's white); the birds fly at least 25 m over the ground under the middle of the window, so over the sea
+under a 100 m cliff a gull may fly into it (not looked at); the walking path comes down the face of
+`chalk-cliff-tiles` at the corner of the map (the generator's path knows no height).
+
+### Slate: the Cornish hard-rock coast (2026-12-19)
+
+Round 1 of the Cornish coast (the sketches `docs/sketches/cornwall-tin-coast-wide.png`, `cornwall-headland-wide.png`,
+`cornwall-cove-wide.png`, `cornwall-tidal-creek-wide.png`). The heights are the generator's (`crates/tiles` README,
+"Slate stands as downs"): plain slate 24 m, raised slate 10 m a ring up to 100 m, at the sea a wall of 12 m with a
+slope of 45 degrees over it. The app needed one row and nothing else:
+
+- **Slate is a row of the palette and of the plants**, the palette from `TileKind::ALL`, its ground the duller
+  olive-brown `#716d48` of photographs of the cliff tops, and in `plants::ROWS` the same low turf as chalk's, 6 cm
+  with 4 in 100 tufts in flower (a cliff top's maritime grassland is short and grazed). No new form: its thrift,
+  heather and gorse are a later round's. Its bare rock (`#6f5f52`) and where nothing grows come as chalk's do, from
+  the kind's `Bare` (`TileKind::bare_from`, 1.25 for slate). The plants shader's two tables grew by the row.
+- **The scenarios** `slate-bluff-tiles` (plain slate at a ragged shore, pasture and heath behind) and
+  `slate-headland-tiles` (a ridge three tiles wide raised from plain slate at its neck, forking at its tip) are new.
+  No approved picture of another scenario changed.
+
+#### The wall (2026-12-19, round 3)
+
+Slate is the second rock (`rock::SLATE`, number 2 on the mesh, its colours the `slate_*` keys of `water.look`, its
+case of `rock_palette`), so its wall is painted as chalk's face is and not drawn as the picture's flat brown with
+contours on it. What is its own, from the photographs (`docs/coast-look-references.md` section 7, P) and the figures
+(`docs/cornwall-coast-figures.md`, F):
+
+- **Three colours by height.** Black at the water, the rock's own dark with the black lichen *Verrucaria* (#2e2c29 to
+  #3a3939 in sun, P), then the orange lichen over it in patches of 1.5 m over 45 per cent of the band, the dark rock
+  between (#6f5b3d to #7a633e, P: from above, orange flecks on dark rock), up to 9 m (`splash_height`: the whole zone
+  stands tens of metres up very exposed cliffs, F, and every slate shore is the exposed one; how high each band is is
+  not published, so three quarters of the wall, by eye). Over it the rock's own dark brown-grey (`slate_lower`) going
+  over to the pale grey-buff of the crags with their crusts of lichen (`slate_face`, the median of four measured,
+  #a59784) by 25 m: the 12 m wall is brown-grey at its top, the Rumps' #6f5f52 half way; the pale grey is the slope's
+  crags, which the generator does not make bare.
+- **Steep beds.** Beds of harder sandstone and siltstone, paler (`slate_bed`, "pale buff-weathering slates", F), 0.1 to
+  0.4 m thick every 0.8 to 3 m (by eye: no source gives them), lenses 6 m long, dipping 55 degrees to the west (P: ribs
+  "tilted at 40 to 70 degrees" on Pentire and the Rumps; F: Tintagel's beds "dip generally west"). Dipping that
+  steeply their heights run over the whole map, so they repeat every 47.3 m of the beds (`Rock::bands_repeat`, the
+  shader's `rock_bands` taking the height within a repeat), not a list of thousands.
+- **No foot.** The kind's cliff has none (`kinds/slate.rs`), so the shingle that chalk's foot is is not drawn
+  (`Rock::foot`, read where `land.rs` marks the foot): the sea stands against the wall, and its white water is the
+  water shader's. The slope of 45 degrees keeps its turf; the rock is bare from 1.25, the kind's `bare_from`.
+- **The brow** of the wall's top: the slope's thin soil down to a slope of 1.6 and the head's earth washed over it to
+  3 (`slate_soil`, `slate_stain`), by eye on the debug view. The wall of 12 m has no buttresses (none under 25 m), only
+  the rills.
+
+Measured (release, this Mac, `--bench-profile --frames 60`, 1440x900, the binary before and after run in turn twice,
+the whole frame): `slate-bluff-tiles` 3.2 to 3.3 ms before, 3.6 after; `slate-headland-tiles` 4.4 to 4.6 and 4.7;
+`chalk-cliff-tiles` 3.5 to 3.7 and 3.6 to 3.7. A slate wall costs what a chalk face does; chalk does not pay for the
+lichen's patches.
+
+Not built: the outcrops and crags through the slope's turf the sketches and photographs show (the generator's slope is
+smooth turf to 1.25); the slate's cleavage (the beds only); zawns, stacks and reefs; the orange lichen keyed to ledge
+tops rather than to height; heather, gorse and thrift. Where the sea meets the wall the water's edge follows the
+mesh's triangles across a wall at a slant to the samples, in teeth up to a metre or two high, which the black at the
+water shows more than the old brown did (the water's, not looked into).
+
 ### Trees that stand (2026-12-10)
 
 The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app stands them on the ground.
@@ -531,6 +725,16 @@ size in a file of its own).
   flattened straw and shade (`Form::shaded`, `shade_under`): a dark rounded oblong of its own size just over the
   ground, part of its mesh, with the stubble standing over it. Without it the bales looked as if they floated
   (Pascal), and the occlusion pass gave only a broad halo.
+
+*Fallen blocks* (2026-12-19; tiles README, "Fallen blocks lie at the foot of a chalk cliff") are a landmark
+(`chalk_blocks.rs`) made in Blender by `scripts/chalk-blocks.py`: one fall's debris some years old, 18 blocks of 0.5 to
+3 m in a fan 12 m across and 8 m out, the big ones at the outer edge, slabby boxes with corners out of square and one or
+two cut off, flat shaded, tilted, some sunk up to 0.4 m, 324 triangles. Colours measured on photographs
+(`docs/coast-look-references.md`): tops white #f2f0ec, sides yellow-green algae #c0b48a, the foot dark weed #444f46,
+the picture's rows being heights so the weed's edge is level along a block. The model's cliff side is its `-x`; it
+stands on the generator's bed (`Stands::AlongTheGround`, `Landmark::bed`), in the water at high tide at the sea's edge.
+Each block casts its own shadow as an upright cylinder (`Casts::EachPiece`): one ellipsoid of the fan would shade the
+ground between them. On `chalk-blocks-close-tiles` a 3 m block under a 100 m face is small, as it is.
 
 *The groynes* (2026-12-18; tiles README, "Groynes, of stone or of poles"). *A groyne of stone* is in the sea's
 bed, so the water does much of it: shallow over it, the waves break on it, the current goes round it. On its crest,
@@ -1399,9 +1603,9 @@ for the approved pictures and for the sheet.
 ```sh
 atrium-map --bench [scenario]                      # a window; ] and [ change scenario; saving a .wgsl reloads it
 atrium-map --bench-sheet out.png [scenario...]     # every scenario at its first time, one picture (or out-1.png ...) + timings
-atrium-map --bench-picture scenario out.png [--time s] [--size WxH] [--wind speed,from] [--debug view]
+atrium-map --bench-picture scenario out.png [--time s] [--size WxH] [--wind speed,from] [--debug view] [--hour h] [--camera "view=e,n,m tilt=t turn=r"]
 atrium-map --bench-check [scenario...]             # draw each scenario at each of its times, compare with bench/approved
-atrium-map --bench-profile [scenario...] [--size WxH] [--frames n]   # what a frame costs, and each part of it (below)
+atrium-map --bench-profile [scenario...] [--size WxH] [--frames n] [--hour h]   # what a frame costs, and each part of it (below)
 atrium-map --bench-approve <scenario|all> --reason "why it is right"
 cargo test -p atrium-map -- --ignored gpu::        # the same check inside the tests (the GPU tests; the shader list's naga test is in the everyday run)
 ```
@@ -1532,8 +1736,8 @@ near), with `tilt` (0 looks straight down) and `turn` (0 looks north, 90 east).
 `Pipeline::rebuild`, as `--picture` does, so it is the generator's ground, water, trees and drawing.
 *Faked surroundings*: no generator. `bench/shape.rs` says, from numbers, the depth, flow and kind of
 the water and the height of the ground at any point (`beach slope floor shore land`, `channel width depth
-speed centre kind`, `pond radius depth east north kind`, `mouth ...`; several lines are the deepest of
-them), and `bench/faked.rs` makes, from that, a chunk's picture (flat colours in the drawing's own palette
+speed centre kind`, `pond radius depth east north kind`, `mouth ...`, `rock east north radius top side`; several
+lines are the deepest of them, and a rock stands out of all of them), and `bench/faked.rs` makes, from that, a chunk's picture (flat colours in the drawing's own palette
 and tints) and the water field.
 
 The seam is where the renderer is given a chunk: `set_chunk(piece, levels)`, `set_ground(piece, &Ground)`,
@@ -2796,6 +3000,104 @@ an hour is the same bytes.
 - **Pascal's word (2026-12-11), after stepping round the day in his window: "day/night looks oke to me at lease
   for now".** So the numbers by eye stand until one of the gaps above is taken.
 
+### The ground's shadow by the sun (2026-12-19)
+
+With an hour, the ground casts the sun's shadow too: a cliff on its beach and on the sea in front of it, a dune on its
+lee, a dike on the polder behind it at evening. It falls on whatever the pixel shows (ground, water, grass, a crown, a
+post) and is drawn into the trees' mask by the greatest of the two, so a point in a tree's shadow and the ground's is
+in one shadow and nothing is darkened twice.
+
+- **One rule for any high ground.** A point is in the shadow when the way from it towards the sun meets the ground.
+  For each metre of the map the field holds the shadow's top: the highest that the ground on the sun's side stands
+  over the place, less the sun's fall over the distance (`S = max over q of H(q) − d · tan(elevation)`), so a point
+  is in the shadow when it is under it. The field also holds how far (level) the shadow has come from what casts it,
+  for the sun's penumbra, and the water's surface: the depth a pass reads under water is the bed, and what is seen is
+  the surface, so the point is taken where the way from the eye meets the surface (`fs_ground_shadow` in
+  `passes.wgsl`, `ground_shadow.rs`).
+- **Made on the CPU by a sweep, looked up once a pixel.** The field is swept along straight lines away from the sun
+  (as Timonen and Westerholm's line sweep, 2010), each line carrying its top and lowering it by the sun's fall a step,
+  each texel taking the two lines either side of it: no texel is passed on from a texel, so a long shadow is not
+  blurred by being carried. A texel's top is what the lines carry to it from the sun's side, with its own ground, not
+  the lines' own ground beside it: across a hollow (the foot of slate's wall) the straight line between the ground of
+  two lines stands over the texel's by up to a quarter of the ground's bend over a texel, and shaded a texel in the sun
+  (the far mesh's check found one on `slate-headland-tiles` at 8:00). The pass reads four texels of an `Rg32Uint`
+  texture (8 bytes a metre: the top as a float; the distance in 8 bits, 16 codes a doubling from 0.25 m to 15 km, each
+  4.4 per cent further, which no penumbra shows; the share below in 8; the water's surface in 16) by hand, as integer
+  textures are not filtered.
+- **A slope takes as much of its own shadow as it turns from the sun** (the coordinator, on round dots with hard
+  edges on the downs from above at 17:00: the attached shadows of their small steep steps). The ground but rock has
+  no light of the sun of its own, so nothing on the lit side fades to meet a shadow, and a shadow that came on whole
+  where the slope turns was a hole. So the sweep carries along each line how far its ground has turned past the sun's
+  ray (the sine of the angle its profile along the sun's way makes with the ray) at most since the line was last lit,
+  and a texel takes that over the sine of the sun's elevation (`share_of_the_shadow`): Lambert's cosine mirrored past
+  the turn, none along the ray, all of it where the ground has turned as far from the sun as level ground faces it. A
+  slope a degree past a sun of 15 degrees takes a fifteenth; a dune's lee, a dike's back and a cliff's face, turned
+  tens of degrees, take all of it, and what they cast on the ground beyond takes the share of the most turned ground
+  on the way, so a cliff's shadow on its beach is whole, with the sun's penumbra for its edge. Rock has its light of
+  its own and `rock_lit` leaves on what the pass takes off by the same rule. The lift (`GROUND_LIFT`) and the lit test
+  (`LIT_WITHIN`) are each as much of their 0.1 m as the share: with the whole lift a slope that only just turns stays
+  lit for its first metres and then came on at a quarter of the shadow at once; and the shadow comes on over the
+  lift's height again, not at once at it. Checked by `a_slope_takes_its_own_shadow_as_softly_as_it_turns_from_the_sun`:
+  on a sheet falling from a level top, rounding over 20 m into slopes from half the sun's slope to twice it, any two
+  neighbouring texels facing the sun alike (by 0.01 in that sine) take shares no more than 0.15 apart, at 8, 17 and
+  19 (with the shadow all or nothing 330 pairs at 8:00 were up to a whole shadow apart). From above at 17:00 the downs'
+  dots are gone and their slopes shade softly; the Dutch dunes at 19:00 keep their lee shadows.
+- **What it costs, measured** (release, this Mac, `--bench-profile --frames 30`, 1440x900, the binary before and after
+  run in turn three times, the GPU's time of the frame and its passes together): `chalk-cliff-tiles` 2.60 ms before and
+  2.60 to 2.63 after at 14:00, 2.63 and 2.59 to 2.65 at 19:00; `chalk-bluff-tiles` 1.82 and 1.86 to 1.88 at 14:00;
+  `dunes-from-the-sea-inland-wide-tiles` 3.02 to 3.05 and 3.03 to 3.05 at 14:00, 3.00 and 3.00 to 3.02 at 19:00;
+  `harvested-fields-wide-tiles` (flat but for its ditches) 1.63 to 1.71 and 1.70 to 1.72. The shadow pass itself went
+  from 0.01 to 0.02 ms (trees and landmarks) to 0.03 to 0.07, and on the harvested fields to 0.16 to 0.20 (not looked
+  into). Ground that casts nothing has no field, and the pass then draws nothing of it. Every approved picture is
+  unchanged (`--bench-check`); of the scenarios with an hour, drawn before and after at 1440x900, only
+  `chalk-bluff-tiles` (0.08 per cent of its pixels) and the two pocket beaches (0.02) changed at all.
+- **What a change costs.** A new hour or tide, or chunks that move the field's place, make it whole: 18 to 20 ms on
+  the 30x26 start map (1025 by 897 texels, 7.4 MB) and 100 to 105 ms on 70x70 (2305 by 1921, 35 MB), on the frame's
+  thread. An edited chunk sweeps again only the lines through it and uploads only the texels they changed: 2.9 ms for
+  one chunk on a field the 70x70 map's size (measured on a field of hills in a test). The field lies over the page's
+  chunks, so chunks arriving one by one are edits and not a field made whole each time.
+- **Checked by** a pure Rust reference that marches from the point towards the sun every 10 cm over the mesh's own
+  surface: on a headland with a 60 m cliff and on dunes at six hours and eight ways of a sun 20 degrees up
+  (`a_point_is_in_the_ground_s_shadow_when_the_way_to_the_sun_meets_the_ground`), and on every scenario of the bench
+  that has relief at 8:00 and 19:00 (`on_every_scenario_with_relief_...`, with `--include-ignored`), every point the
+  march finds clearly in or out of the shadow must be so by the field; a wall's shadow is as long as its height over
+  the tangent of the sun's elevation; flat ground casts nothing; a changed chunk makes the field a whole sweep would;
+  and on the GPU the sea west of the chalk headland is darker at 9:00 than at 15:00
+  (`the_ground_s_shadow_lies_away_from_the_sun_on_the_sea`).
+
+Decisions that look wrong and are right:
+
+- **A field made on the CPU, not a march per pixel.** A march towards the sun in the pass, even over a pyramid of
+  maxima, is a loop a pixel every frame (estimated 0.5 ms and more at 1440x900, and more at a low sun); the field is
+  one lookup a pixel, and its cost is paid when the sun, the tide or the ground changes, which is rare.
+- **A face turned from the sun is shaded by the pass and not darkened twice.** `rock_lit` gives a face its own shade;
+  where the ground itself faces from the sun the pass will multiply it by a shadow's colour too, so `rock_lit` leaves
+  that much on (`view.ground`). A fold turned to a low sun on a face turned from it is lighter by its fold only
+  (`rock_facet_most`), in the shadow as the face is.
+- **A point whose four texels are lit is lit, whatever its height.** The ground far off is drawn with cells of up to
+  8 m (`terrain::mesh_stride`), whose flat triangles cut under a hill's top or a dike's crest by up to 3 m on the
+  bench's scenarios, where the field holds every metre; a lift of up to 0.1 m and 1.5 pixels towards the sun
+  (`GROUND_LIFT`, `GROUND_TOWARDS_SUN_PIXELS`, by eye) covers the rest by a shadow's edge. A texel is lit when it takes
+  none of the shadow or its top is within up to 0.1 m of its ground (`LIT_WITHIN`, as much of it as the share), as
+  the tops between the sweep's lines are interpolated. The far
+  mesh's check in the scenarios' test (`the_far_mesh_is_lit_where_its_ground_is`) found this: on the 8 m mesh over lit
+  ground 4 of the first 100 points were in a shadow with the lift alone, 1 in 100 of all of them by more than the lift,
+  and none now.
+- **The downs' lee at 17:00 is in a shadow, softly.** The raised downs' slopes reach 0.41 to 0.47, steeper than a sun
+  20-some degrees up, so their lee is in the shadow of their own rise; it was drawn as round dark dots with hard edges,
+  and now takes as much of the shadow as each slope turns past the ray. Do not take the share out to make the shadow
+  "right": the drawn ground has no light of the sun leading into it.
+- **A shadow on water or a crown takes the share of the ground that casts it too.** The share is a stand-in for the
+  ground's missing light; a point over the ground in a slope's weak shadow is under the slope's top by no more than
+  the slope turns, so it is low (grass, a post's foot), and a cliff's or a dune's shadow takes all of it.
+
+Known gaps: the field is made on the frame's thread, so an hour's change on the 70x70 map holds a frame for 100 ms;
+there is no debug view of the field; the lit side of a slope does not darken towards the turn (the ground has no light
+of the sun), so a sharp brow still has a step of the share there, as a surface that turns at once does; the turn is
+the ground's profile along the sun's way, not its whole facing, so a slope across the sun's way takes its shadow by
+its fall along the way alone; the ripples' own light in sand is not taken off in a dune's shadow; the texture is 8
+bytes a metre of the held chunks' box.
+
 ## The tide and ripples in sand (2026-12-13)
 
 The drawing's sea is high water. The tide takes it down (`tide.rs`): the fall is half the range times
@@ -2811,6 +3113,30 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
   are by eye, in `water.look`. It is drawn up to the high-water line where the field's depth comes to
   nothing (smooth at a metre), not as far as the drawing's cover, whose outer 2 m texels drew the line as
   a stair, and whose thin water showed through as a band.
+- **The bed a river or a creek uncovers is mud, pale and a little shiny** (`wet_mud` in `water.wgsl`; the
+  coordinator's briefs of 2026-12-19, from Pascal's sketch of a Helford creek). The sea's bed is sand, which its waves
+  work into ripples; where no waves come, in a river's mouth, up a creek and in the sea's creeks sheltered from the
+  open sea, the silt settles (the UK BAP's intertidal mudflats: low-energy, sheltered; the Helford's creeks "dry to
+  mud", figures in `docs/cornwall-coast-figures.md`, section 8). So the uncovered bed is mud as far as it is not the
+  sea's (one less the sea's share) or as far as the generator says the sea's bed is mud there (`Grounds::sea_mud`,
+  tiles README, "Where the tide and the salt reach"; the ground's mesh carries it in a sixth vertex attribute,
+  `WorldGpuVertex::shore` at location 5, after the rock's, and to the fragment as one `vec2` varying, `shore`, at
+  location 14, as the ground's fragment has fifteen of the sixteen varyings a stage may have), with no ripples, but for where the ground under it is bare sand, a slufter's sand plain,
+  which the sea washed in (`fragment.bare_sand`, which the mesh carries under the slufter's water too). Its look is
+  the photographs of the Helford at low water (`docs/coast-look-references.md`, section 10): a pale silver grey
+  (`mud_colour`, #bdbfb8 under the drawing's light, for #b7b7b7 to #d3d3d5 and #adb0a3 in sun), tinted a fifth
+  towards the drawing's water, the sky it reflects, with no gloss (`mud_sky`), darker along its rim by the bank, to
+  0.8 over its first 0.1 m under high water (`mud_rim_light`, `mud_rim_depth`), with patches of green algae, #a9b19d,
+  over a fifth of it, 9 m across (`mud_algae_*`), all by eye in `water.look`. The first version was the drawing's mud,
+  #8f8468, at 0.7 of its light: too dark and brown. The sea's wet sand is unchanged: of the approved pictures only
+  `zwin-at-low-tide-tiles` differs, by its creek's mud (5.1 % of its pixels).
+- **A strand under a wood along a sheltered creek of the sea** (`strand` in `water.wgsl`, `Grounds::strand`, the
+  same sixth attribute): a band of grey-brown shale, shingle and weed from 3 m below the high-water line to 2 m above
+  it, where the wood's first trunks stand, softened over a metre, over the wood's floor and under the water; the
+  photographs' #99927b lit (`strand_colour`; in the canopy's shade, #4c5154, the trees' shadow darkens it), stones of
+  12 cm a little lighter and darker as far as a stone is seen (`strand_stone_size`), and a quarter of it weed in
+  patches of 0.7 m (`strand_weed_*`); under the water it is wet, at the wet sand's light. Nothing grows on it
+  (`STRAND_BARE`). Before it the wood's orange floor ran down to the water between the first trunks.
 - **The sea's edge fades into the sand** (Pascal, "build the soft sea edge"). The water used to keep its
   whole colour and its surf to its last centimetre, and stop there at a line. Shallow sea is clear enough to
   see the bed through: the light down to the sand and back up is taken out the same share each metre
@@ -2825,7 +3151,10 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
   (a channel of the tide texture, `Rgba16Float`), and the shader takes the tide's fall down to no lower. That water is the
   stream's, so the sea's swell, foam and wash are taken off it as its fall is held (`swell_share`, over the first 10 cm
   held); it is still clear over the sand like the sea's edge. The same carries the pool a beach's trough keeps up to
-  the sill of its muis, and the stream out through a mui.
+  the sill of its muis, and the stream out through a mui. And up a stream or a marsh's creek from where it ends in
+  tidal water the generator gives its water the tide's share there, fading up it, and a fall down to a trickle of
+  0.1 m over its channel's floor (tiles README, "Where the tide and the salt reach"), so at low tide it runs as a thin stream
+  between banks of mud.
 - **The sea's current goes with the wind and the tide** (`current_at` in `water.wgsl`, the rule as numbers in
   `sea_current.rs`; Pascal 2026-12-18: "Tide, height, angle"). The generator solves a beach's current in parts
   (tiles README, "Solved in parts"); the shader puts them together for the moment, everywhere it reads a flow (the
@@ -2908,10 +3237,26 @@ measured** (the Rijkswaterstaat tables could not be read). `--tide H`, `world {"
   one width and straight-sided. A slufter's water (`WaterKind::Slufter`) is drawn as a small water, not blended
   with the sea and with none of its swell, as the waves break at its mouth; its dry floor is bare sand by the
   mouth (`SLUFTER_SAND_FROM`) and salt meadow beyond (`plants::salt_meadow`, `Form::SaltMeadow`): grey-green
-  grass a hand high, and in the drifts sea lavender standing 30 cm with a lilac head.
+  grass a hand high, and in the drifts sea lavender standing 30 cm with a lilac head. Every salt marsh, a marsh on a
+  shore of the sea, is the same salt meadow (`Grounds::salt_marsh`), with no sand.
+- A ria's creek dries to mud with no channel at low water: the photographs of the Helford show one narrow channel
+  winding from side to side of the creek and small runnels. The stream at the creek's head ends at the high-water
+  line; a channel down the creek's bed would need the generator's carving of channels over the sea's bed
+  (`drainage.rs`), which runs from a river's mouth only, to run from any line's end in the sea's sheltered water.
+- The app's waves come into a sheltered creek as far as the wind's directions reach through its mouth
+  (`shelter.rs`, with no diffraction); the generator's shelter (`Grounds::sea_mud`, the strand) is of the map and
+  not of the wind, so with the wind straight up a ria's mouth its mud has waves breaking over it at high water.
 - The drawing's shoreline stroke still lies at the high-water line across the uncovered bed.
 - The bench's live reload does not rebuild the ground pipeline, so a ripple change needs a restart.
 - The generator's beach is 1:10 over 12 m above high water and was not widened.
+- A pocket beach (tiles README, "A short shore of sand held between two shoulders ... is a pocket beach"; bench
+  `pocket-beach-tiles`, `pocket-beach-at-low-tide-tiles`, 2026-12-19) is drawn by the same sand, swash, wet sand and
+  surf rows as the long beach: looked at, the surf rows bend into the cove with the depth and break evenly across it,
+  the swash follows its shore, the berm is bare (no marram under 2 m) and nothing of the long coast is left (no pool of
+  a trough at low water, no post, no current: before, the current of the long beach's bar ran round the cove and out
+  past a shoulder). Not right yet, and none of it the app's: the cove's bed is the generator's Dutch shelf of 1 in 50,
+  so at low water the cove and far beyond it is bare sand; and the sand is the Dutch colour, not Cornish shell sand.
+  The change also moved two start maps (the tiles README says which).
 
 ## The day's clock (2026-12-13)
 
@@ -2937,11 +3282,154 @@ time and also then tide with an gui".
   sun and the tide move together whichever way the clock goes; a slider that wrapped would need a date.
 - **From the drawing's own light the clock starts at noon**, the nearest to the drawing's high light.
 
+## The sea at a steep shore (2026-12-19)
+
+Where the sea meets ground steeper than 1 in 4 (a rock, a wall, the offshore lighthouse's mound, a stone groyne's
+side) a wave does not spill over a wide surf zone: it plunges, surges up the face, slams into it or is thrown back.
+The rule is pure Rust in `steep_shore.rs` (`response`, tested against the published figures), and the shader
+(`shore_found`, `shore_response`, `shore_white_water` in `water.wgsl`) does the same sums with the numbers
+`steep_shore::constants` writes into it. `--timings` on a picture prints what the sea of that wind does at five
+reference shores (`steep_shore::report`).
+
+**The rule**, for a wave `H0` high in deep water with peak period `Tp`, on a face of slope `tan α` with `h` metres
+of water at its foot:
+
+1. The surf similarity `ξ0 = tan α / sqrt(H0 / L0)`, `L0 = g Tp² / 2π`. Battjes (1974): spilling under 0.5,
+   plunging 0.5 to 3.3, collapsing or surging over 3.3.
+2. Run-up (EurOtop 2018, eq. 5.1 and 5.2): `Ru2% = 1.65 γf ξm-1,0 H`, at most `γf (4.0 − 1.5 / sqrt ξm-1,0) H`,
+   with `Tm-1,0 = Tp / 1.1` and `γf` 0.55 for rock, 1 for a smooth face. The white water reaches `Ru / tan α`
+   up the face and as far out again, or as far out as the wave breaks on its way in, whichever is more.
+3. A wave already broken on the bed before the foot (shoaled height over 0.78 h) arrives as a bore, 0.78 h high.
+4. A wall (steeper than 1 in 0.5, fully at 1 in 0.25): EurOtop's impulsiveness `h² / (H Lm-1,0)`: under 0.2
+   the wave breaks against the wall (impact), over 0.3 it stands and is thrown back whole (the 2007 manual's
+   transition band 0.2 to 0.3; the 2016/2018 manual's single threshold 0.23 lies in it). An impact's white water
+   reaches out as far as the wave at the foot is high, times `shore_splash`.
+5. A sloping face throws back `Kr = 0.6 ξ² / (6.6 + ξ²)` of the height (Seelig and Ahrens 1981, rubble mound)
+   and breaks `1 − Kr²` of the energy; the band is as white as that.
+6. What of the sea comes at a face: the flux of the existing directional spread (`cos^2s(θ/2)`, s = 10,
+   `waves::DIRECTION_SPREAD_S`) through a face at that angle to the waves, a table of 17 (`SHORE_EXPOSURE`):
+   1 square on, about 0.17 along the waves, under 0.001 in the lee.
+
+What it gives (from `--timings`, a sea from 225 degrees open to it):
+
+| shore | 4 m/s (0.38 m, 3.2 s) | 8 m/s (1.81 m, 6.9 s) |
+|---|---|---|
+| a wall in 3 m of water | stands, no white water, all thrown back | impact, 1.9 m out |
+| a wall in 1 m of water | impact (a bore), 0.4 m out | impact (a bore), 0.8 m out |
+| a rock face of 1 in 1 to 2.5 m | surging, 0.6 m up and out, half thrown back | surging, 3.6 m up and out |
+| a groyne's side of 1 in 2 to 2.5 m | plunging, 1.2 m | plunging, 6.7 m |
+| the dike's face, its toe in 0.19 m | plunging, 0.7 m (a bore from the foreshore) | the same |
+
+**What is drawn.** A band of white water along the line where the face comes out of the water, as wide as the
+reach above, at real size. Each crest of the floor's plane wave (the same phase and Rayleigh crest height as the
+crest foam, `crest_height`) throws a burst: it rises over a tenth of the period, is thrown out to its reach over
+a quarter of it, and fades over the foam's life (`FOAM_LIFETIME`, 3 s); it moves along the shore with the crest,
+at the wave's speed along it. Between bursts `shore_residual` of it stays as lace. A crisp white line
+(`SHORE_LINE`, 0.35 m, by eye) marks the water's edge on the face while there is white water. Round a rock the
+same band goes all round, whitest to windward; on a face in the lee the lace is drawn out along the waves' way and
+the height is at least `shore_lee` of the open sea's. A face that throws the waves back adds the mirrored wave
+of that height to the swell within 11 m of its line (the crossing pattern of a reflection: honest, and cheap
+because the plane wave is one sum). A band narrower than a pixel is its mean over the pixel (`detail_seen`).
+Calm: none. The debug view `shore` shows the decision (below).
+
+**Where a shore is looked for at all.** Only near one. When a chunk's field is made, `steep_shore::near_map`
+marks every step between two samples side by side of 0.17 m or more (the least step a face the shader reads as 1 in 4
+can have: the field filtered between samples is at most √2 as steep as its steepest step), at least one of them the
+sea's, the shallower no deeper than 2.55 m (the lowest tide's waterline and a metre more), neither past the map's
+rim; and for every texel the exact distance to the nearest mark, a byte (`R8Unorm`, binding 10 of the water's group,
+`water_shore`). The shader reads it once and looks for no shore farther than 17 m from a mark (`SHORE_MAP_NEAR`: the
+11 m the band and the thrown-back wave reach from the line, the 4 m the face is read over, a sample, and the metre
+the filtering can be off). A chunk with no mark within 20 m is given the renderer's texel of nothing, which reads
+as far. It is made with the field and kept with it, so it is remade only where the field is (a change of a tile's
+water), and costs 0.03 ms a chunk with no steep shore and 0.3 to 0.4 ms with one (a wall the length of a chunk),
+measured on a field of 97 by 97; on the GPU 9.4 kB a chunk that has one, nothing for the rest.
+
+**How the shore is found.** 24 taps of the field round the point (rings of 3, 6 and 11 m) say which way the
+nearest bed about as shallow as the waterline (`SHORE_WATERLINE`, 0.15 m, by eye) is, each tap weighed by how
+shallow it is and by one over its distance squared; then a walk of a metre at a time (at most 12) to where the
+water is that deep, and four halvings. The face's slope is read from the line to where the bed is four fifths of
+the way down to its foot (taps at 0.5, 1, 2 and 4 m); a face that falls more than 1.5 m within a metre is a wall,
+which the field (a sample a metre) cannot tell from 2 in 1.
+
+### Decisions that look wrong and are right
+
+- **The sea dike is not a steep shore.** Its face is 1 in 2.5, but its toe stands 9.5 m out on the 1 in 50
+  foreshore in 0.19 m of water: every wave of a breeze has broken on the foreshore before it gets there. The
+  field's bed to the toe is gentle (the `slope` view never reaches a bank there), so the dike's foot keeps the
+  beach's surf and its pictures are unchanged. Learned by building a scenario of the dike's foot first and finding
+  nothing to draw. (The drawing paints the dike's lower water-side slope as water where the field has no depth: a
+  magenta strip in the `depth` view; the generator's, not touched here.)
+- **The direction of the shore is not the slope of the field.** The slope over 6 m does not see a groyne: its
+  crest is 4 m wide and its two sides cancel. The weighed taps find the nearest shallow ground instead, and the
+  gentle beach a groyne stands on does not turn them, because it is deeper than twice the waterline.
+- **The band is wider at a groyne's side than at a rock.** A 1 in 2 face plunges (ξ0 about 3) and runs up far
+  (6.7 m at 8 m/s); a 1 in 1 face surges and throws half the height back. EurOtop's numbers, not taste.
+- **A wall in deep water in a breeze shows only a line.** At 4 m/s in 3 m of water `h²/(H L)` is far over 0.3:
+  the waves stand. Only the higher crests of an 8 m/s sea break against a wall in 4 m.
+- **The open sea reads one texel for all of it.** Before the map the search ran on every pixel of sea, about 45
+  reads of the field each: the faked scenario's water went from 2.2 ms a frame to 14.2 at 1440 by 900. Gating on
+  the slope of the field first was tried and dropped, as a groyne's narrow crest has none (see above).
+- **The run-up stops at the top of the face.** Above the line the band reaches up the face only while the bed
+  still rises: where it has gone flat between the line and the point (`past_top`: the rise from the middle of the
+  way is under half of 1 in 4), the point is past the top, a groyne's crest or the mound's, and has none. What runs
+  higher goes over the crest as green water; the band is not drawn across the top.
+- **The residual is over the lace's threshold.** Under 0.46 (`foam_edge_low`) the lace took all of it and a wall
+  in a storm was clean water for six seconds of every nine.
+
+### Measured and looked at
+
+- Scenario `steep-shore-rocks-and-a-wall-faked`: a wall (a beach of 4 in 1) along the east in 4 m of water, a
+  rock of 1 in 1 and one of 1 in 2 that stand out of the sea, and one 0.1 m under it (the bench's new `rock`
+  shape: `rock east= north= radius= top= side=`, a cone with a flat top, `side` metres down a metre out). Looked
+  at from 0 to 7 s in a breeze and a storm: the bursts move along the wall with the crests and fade; the rocks'
+  bands are whitest to the south west. Not approved yet.
+- The start map's offshore lighthouse mound (its top 0.1 m under high water, sides 1 in 1) gets a band round its
+  top's rim; the crest foam of the floor breaking on its apron is still the bigger white there. The approved
+  `sea-bay-tiles-8ms@0` differs there (0.18 % of its pixels, over the 0.1 % allowed) and was approved again on 2026-12-20. The white
+  patch on the apron with a straight edge across the mound was there before this (the same picture from 7743c1d8's
+  shader has it): it is the floor's crest foam (`floor_broken`), which starts at the crest line of the floor's plane
+  wave, straight because the floor's wave does not bend round the mound, and fills the apron behind it where the
+  wave is over 0.78 of the depth.
+- What the water costs a frame, median of 61 frames, `--bench-profile` (the water's cost is what leaving it out
+  saves), 7743c1d8's shader against this one, run in turn on this Mac with other work on it (the numbers move by
+  about 0.3 ms from run to run):
+
+  | scenario | 1440 by 900, before | after | 480 by 300, before | after |
+  |---|---|---|---|---|
+  | `sea-bay-tiles-8ms` (open sea, the mound) | 4.7 | 4.85 | 2.1 | 2.3 |
+  | `sea-faked-dutch-beach-8ms` (no steep shore) | 2.0 | 2.0 | 0.8 | 0.9 |
+  | `steep-shore-rocks-and-a-wall-faked` (most of it near one) | 2.2 | 2.9 | 1.1 | 1.3 |
+
+  With the search switched off by hand the bay was 4.5: what is left is the mound's surroundings, where a pixel
+  near the shore does about ten times the water's work.
+- Every beach scenario is unchanged (`sea-faked-dutch-beach-*`, `sea-generator-beach-4ms`, zwin, slufter, the
+  groyne at low tide).
+
+### Known gaps
+
+- **Cost near a shore.** Within 17 m of a steep step a pixel still reads the field about 45 times. Fewer rings, or
+  the direction kept in the map beside the distance, would cut it; not needed at what is on the map today.
+- **A low face is not seen.** Where the bed beside a groyne is shallow (0.3 m), its side rises 0.15 to 0.3 m over a
+  metre of field and reads as gentler than 1 in 4: no band there, the beach's own surf. Those waves are
+  depth-limited bores already, so little is lost.
+- **Overtopping is not drawn.** A run-up higher than a groyne's crest stops at the crest's edge; the green water
+  that goes over and the white water it makes in the lee are not drawn.
+- **No diffraction.** The lee of a rock gets `shore_lee` of the height, by eye.
+- **The reflection pattern** is only the floor's plane wave mirrored, within 11 m of a reflecting face; the beach's
+  rows are not reflected.
+- **The bursts use the floor's plane wave** even where the waves come in as the beach's rows (a groyne's side on a
+  beach), so their timing there is not the rows'.
+- **The pale halo round a rock** is the wet sand seen through shallow water (the bed's colour), not foam.
+- **The band is not drawn on land above high water** (a face the tide uncovers is drawn up to the line).
+- **The smooth face's reflection** (Seelig and Ahrens' coefficients for a smooth slope) could not be confirmed;
+  a wall uses 1.0 and every sloping face the rubble coefficients.
+- **`γf` 0.55 for rock** is the usual EurOtop table value, from memory, not re-read.
+
 ## Debug views of the water: what the shader is given (2026-12-10)
 
 Twice a generator bug looked like a shader bug because nothing showed that the depth was zero across a river
 mouth. A debug view replaces the water's look with one of the things the shader is given, in false colour. `D`
-steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, shelter, slope, phase, near, detail, circle, occlusion, breaking, off), the
+steps through them in the window and in the bench (off, depth, flow, kind, sea, wetness, filled, shelter, slope, phase, near, detail, circle, occlusion, breaking, shore, rock, off), the
 legend is printed once as a view is chosen and is in the title; `world {"debug": "flow"}` over MCP and `call`
 sets one (the answer carries the legend); `--debug <view>` is for `--picture` and `--bench-picture`, and the `bench`
 tool's `draw` takes `debug`. It is one number in the view's uniform (`view.water.y`, `debug_view.rs`), so a
@@ -2963,6 +3451,8 @@ change rebuilds nothing; a debug view is drawn whether the living water is on or
 | `circle` | not the water's: the depth of field's circle of confusion, black sharp, orange in front of the focus, blue behind; the mild mode's when the mode is off |
 | `occlusion` | not the water's: the ambient occlusion's term alone, white open to black closed in (the water draws as the look) |
 | `breaking` | the swell's mean wave over the height it breaks at there at this tide, dark blue far from it, green half way, white where it breaks; red over it as much as a current against the waves raises them (full at 1.5); sea only |
+| `rock` | not the water's: the bare rock of a cliff (`rock.rs`), grey no rock, green turf, orange the cliff's foot, brown the brow's soil, white the face, blue its flint bands, red its re-entrants; turf where the face is not yet wholly bare |
+| `shore` | what the sea's mean wave does at a steep shore (steeper than 1 in 4; "The sea at a steep shore"): green = it plunges, yellow = it collapses or surges up the face, red = it breaks against a wall, blue = a wall throws it back, grey = it spills; bright inside the band of white water, dark out to where the shore is looked for (11 m); sea only |
 
 On the river mouth of the start map (`--picture p.png --size 900x600 --view 213,-421,330 --tilt 0 --debug <view>`)
 the views showed, for the first time at a glance: the depth continuous from the river into the sea (no step to
@@ -3118,6 +3608,17 @@ Known edges: a way drawn a moment ago is not a snap target until the window's re
 second); which stretch is the generated path is not in the pieces, so a click counts as on it when the nearest stretch
 is not within 5 cm of a drawn way; a drag erases drawn ways only, never the generated path; there is no control command
 for Escape.
+
+**On a slope** (checked 2026-12-19, when the generated path learned the ground: tiles README, "The generated path walks
+the ground"; along a dike it now walks the dike's crest) the path is the drawing's bare earth draped over the ground, from above: the texture and the plants kept
+off within half its width and its edge (`plants::on_the_path`) are laid by east and north, and the ground under it is
+the surface's. On the steepest stretches the generator lays today (a dune's side at 0.37 in `marram-on-a-dune-close`,
+0.44 on the 30x26 start map of seed 4, the one looked at; the start maps reach 0.449) it reads as a path on the slope, no wider than on the flat (1.4 m drawn on a
+gradient of 0.44 is 1.53 m of slope across it). What a real cliff slope will need, not built: a tread cut level across
+the path's width into the slope, with a cut bank above and a fill below, in the ground mesh and the generator's height
+(now the path follows the slope across as well as along); steps where it climbs steeper than a person walks and
+switchback corners where it turns on a face; and on a slope of 1 in 1 the drawing from above puts 1.4 m of path on 2 m
+of face, so the width wants measuring along the ground there.
 
 ### Decisions that look wrong and are right
 

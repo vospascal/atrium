@@ -41,8 +41,12 @@ pub struct Grounds {
     pooled: Vec<bool>,
     /// How much of each sample is a groyne's stones, in 255ths; empty for a piece no groyne reaches.
     stones: Vec<u8>,
-    /// What each sample of a slufter's floor is, `None` off one; empty for a piece with no marsh a zwin drains.
-    slufter: Vec<Option<SlufterFloor>>,
+    /// What each sample of a salt marsh's floor is, `None` off one; empty for a piece no salt marsh reaches.
+    salt_marsh: Vec<Option<SaltMarshFloor>>,
+    /// How much of each sample is a strand of shale, shingle and weed, and how much of the sea's bed there is
+    /// mud, each in 255ths; empty for a piece no sheltered shore of the sea reaches.
+    strand: Vec<u8>,
+    mud: Vec<u8>,
 }
 
 /// The step a sample's distance to a tramline is held in, in metres: from `-TRAMLINE_TOLD` to `TRAMLINE_TOLD`
@@ -52,16 +56,16 @@ const TRAMLINE_STEP: f64 = 2.0 * Grounds::TRAMLINE_TOLD / 250.0;
 const NO_BULB_FIELD: u16 = u16::MAX;
 const PLANTED: u16 = 0x4000;
 
-/// What a sample of a slufter's floor is (`Grounds::slufter`): the sea's bare sand by its mouth, salt meadow
-/// beyond, with drifts of sea lavender in flower.
+/// What a sample of a salt marsh's floor is (`Grounds::salt_marsh`): salt meadow with drifts of sea lavender in
+/// flower, and on a slufter the sea's bare sand by its mouth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SlufterFloor {
+pub struct SaltMarshFloor {
     sand: u8,
     sea_lavender: u8,
 }
 
-impl SlufterFloor {
-    /// How much of it is the sea's bare sand, from 0 to 1: all by its mouth, none on the salt meadow.
+impl SaltMarshFloor {
+    /// How much of it is the sea's bare sand, from 0 to 1: all by a slufter's mouth, none on the salt meadow.
     pub fn sand(self) -> f32 {
         f32::from(self.sand) / 255.0
     }
@@ -145,25 +149,51 @@ impl Grounds {
             .map_or(0.0, |share| f32::from(*share) / 255.0)
     }
 
-    /// Whether the sample `column` from the west side and `row` from the north side is on the floor of a slufter:
-    /// a marsh that drains to the sea through a gap in the dunes (a zwin), whose floor is the sea's sand and lies
-    /// about high water, the sea coming in over the lowest of it (Pascal 2026-12-18: "Slufter does fill with sea
-    /// water also it's mostly sand", of De Slufter on Texel). Its ground is the marsh's (`Grounds::at`); where it
-    /// is dry, it is sand all the same.
-    pub fn in_a_slufter(&self, column: usize, row: usize) -> bool {
-        self.slufter(column, row).is_some()
+    /// Whether the sample `column` from the west side and `row` from the north side is on a salt marsh: a marsh on a
+    /// shore of the sea, whose water is salt, or a slufter, a marsh that drains to the sea through a gap in the dunes (a
+    /// zwin), whose floor is the sea's sand by its mouth and lies about high water, the sea coming in over the
+    /// lowest of it (Pascal 2026-12-18: "Slufter does fill with sea water also it's mostly sand", of De Slufter on
+    /// Texel). Its ground is the marsh's (`Grounds::at`), but no reed grows on it.
+    pub fn in_a_salt_marsh(&self, column: usize, row: usize) -> bool {
+        self.salt_marsh(column, row).is_some()
     }
 
-    /// What the sample `column` from the west side and `row` from the north side is on a slufter's floor, or
-    /// `None` off one (`in_a_slufter`).
-    pub fn slufter(&self, column: usize, row: usize) -> Option<SlufterFloor> {
+    /// What the sample `column` from the west side and `row` from the north side is on a salt marsh's floor, or
+    /// `None` off one (`in_a_salt_marsh`).
+    pub fn salt_marsh(&self, column: usize, row: usize) -> Option<SaltMarshFloor> {
         if column >= Grounds::ACROSS || row >= Grounds::ACROSS {
             return None;
         }
-        self.slufter
+        self.salt_marsh
             .get(row * Grounds::ACROSS + column)
             .copied()
             .flatten()
+    }
+
+    /// How much of the sample `column` from the west side and `row` from the north side is a strand of shale,
+    /// shingle and weed, 0 to 1: the upper shore of a creek of the sea where a wood comes down to it, between the
+    /// first trunks a metre up from the high-water line and the mud the tide uncovers a few metres down from it,
+    /// as along the creeks of the Helford. Its ground is the wood's above the line and the sea's below it.
+    pub fn strand(&self, column: usize, row: usize) -> f32 {
+        if column >= Grounds::ACROSS || row >= Grounds::ACROSS {
+            return 0.0;
+        }
+        self.strand
+            .get(row * Grounds::ACROSS + column)
+            .map_or(0.0, |share| f32::from(*share) / 255.0)
+    }
+
+    /// How much of the sea's bed at the sample `column` from the west side and `row` from the north side is mud
+    /// and not sand, 0 to 1: mud where it is sheltered from the open sea, as a ria's creeks are, which the tide
+    /// uncovers at low water; sand where the waves work it. Nothing off the sea. A river's bed is mud too, which a
+    /// consumer has from the share of each water across a mouth (`WaterKind`'s, the sea's share).
+    pub fn sea_mud(&self, column: usize, row: usize) -> f32 {
+        if column >= Grounds::ACROSS || row >= Grounds::ACROSS {
+            return 0.0;
+        }
+        self.mud
+            .get(row * Grounds::ACROSS + column)
+            .map_or(0.0, |share| f32::from(*share) / 255.0)
     }
 
     /// Whether the sample `column` from the west side and `row` from the north side is in a pool of a bog or of
@@ -362,7 +392,7 @@ impl Grounds {
         } else {
             Vec::new()
         };
-        let slufter = if layout.surface.slufters_reach(
+        let salt_marsh = if layout.surface.salt_marshes_reach(
             Point::new(east, north - side),
             Point::new(east + side, north),
         ) {
@@ -376,8 +406,8 @@ impl Grounds {
                     let share = |share: f64| (share * 255.0).round() as u8;
                     layout
                         .surface
-                        .slufter_floor(point)
-                        .map(|(sand, sea_lavender)| SlufterFloor {
+                        .salt_marsh_floor(point)
+                        .map(|(sand, sea_lavender)| SaltMarshFloor {
                             sand: share(sand),
                             sea_lavender: share(sea_lavender),
                         })
@@ -385,6 +415,31 @@ impl Grounds {
                 .collect()
         } else {
             Vec::new()
+        };
+        let (strand, mud) = if layout.surface.sheltered_shores_reach(
+            Point::new(east, north - side),
+            Point::new(east + side, north),
+        ) {
+            let share = |share: f64| (share * 255.0).round() as u8;
+            kinds
+                .iter()
+                .enumerate()
+                .map(|(sample, kind)| {
+                    let (column, row) = (sample % Grounds::ACROSS, sample / Grounds::ACROSS);
+                    let point = Point::new(
+                        east + column as f64 * Heights::STEP,
+                        north - row as f64 * Heights::STEP,
+                    );
+                    let mud = if *kind == Some(TileKind::Sea) {
+                        layout.surface.sea_mud(point)
+                    } else {
+                        0.0
+                    };
+                    (share(layout.surface.strand(point)), share(mud))
+                })
+                .unzip()
+        } else {
+            (Vec::new(), Vec::new())
         };
         Grounds {
             kinds,
@@ -394,7 +449,9 @@ impl Grounds {
             diked,
             pooled,
             stones,
-            slufter,
+            salt_marsh,
+            strand,
+            mud,
         }
     }
 
@@ -407,7 +464,9 @@ impl Grounds {
             + self.diked.len()
             + self.pooled.len()
             + self.stones.len()
-            + std::mem::size_of_val(self.slufter.as_slice())
+            + std::mem::size_of_val(self.salt_marsh.as_slice())
+            + self.strand.len()
+            + self.mud.len()
     }
 
     /// `hash` with these grounds mixed in, for a piece's fingerprint.
@@ -434,12 +493,23 @@ impl Grounds {
         let hash = self.stones.iter().fold(hash, |hash, stones| {
             (hash ^ u64::from(*stones)).wrapping_mul(0x0000_0100_0000_01b3)
         });
-        self.slufter.iter().fold(hash, |hash, slufter| {
-            let number = slufter.map_or(0, |floor| {
+        let hash = self.salt_marsh.iter().fold(hash, |hash, salt_marsh| {
+            let number = salt_marsh.map_or(0, |floor| {
                 1 + (u64::from(floor.sand) << 8) + (u64::from(floor.sea_lavender) << 16)
             });
             (hash ^ number).wrapping_mul(0x0000_0100_0000_01b3)
-        })
+        });
+        let mix = |hash: u64, bits: u64| (hash ^ bits).wrapping_mul(0x0000_0100_0000_01b3);
+        // the length of each too, so a piece with none differs from one with a strand of nothing
+        [&self.strand, &self.mud]
+            .into_iter()
+            .fold(hash, |hash, shares| {
+                shares
+                    .iter()
+                    .fold(mix(hash, shares.len() as u64), |hash, share| {
+                        mix(hash, u64::from(*share))
+                    })
+            })
     }
 }
 

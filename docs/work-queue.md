@@ -408,6 +408,153 @@ Next, his asks, in this order unless he says otherwise:
    floor sloping instead of in level steps (tiles README, "A channel's water stays in it"): built 2026-12-13,
    committed.
 
+## A chalk coast (2026-12-19, round 1 built)
+
+Pascal: "experimenting with other coast lines", a new tile kind, "Real Dover, up to 100 m", "make it like these 4"
+(`docs/sketches/chalk-ledges-wide.png`, `chalk-cove-wide.png`, `dover-south-foreland-wide.png`,
+`dover-langdon-bay-wide.png`). Round 1 built: the kind `ch` chalk (palette, share code format 5, older codes refused);
+plain chalk a down of 16 m, raised chalk 12 m a ring of raised tiles to about 100 m; it comes down to other land and
+to inland water no steeper than 1 in 2.5 and never lifts the land beside it; at the sea a foot of 4 m and a face of
+75 degrees, bare white where steeper than 45 degrees, with no turf on it. Contours every 5 m over 40 m. Scenarios
+`chalk-bluff-tiles` and `chalk-cliff-tiles`. See the tiles README, "Chalk stands as downs", and the
+map-app README, "Chalk: downs and a cliff".
+
+Round 2, the face's look, built 2026-12-19: the ground's shader paints a rock's bare ground from the
+world's position and height and reads nothing of the picture there (`rock.rs`, `rock_ground` in `water.wgsl`): the
+soil cap at the brow, the warm off-white face greying low down, faint dotted flint bands in groups at the published
+spacings, rounded buttresses whose flanks take the light in three steps, the algal band over the lowest 5 m and a
+flint shingle foot; the chalk turf the photographs' khaki olive; a class check that the face is the same with the
+pictures magenta; a `rock` debug view. See the map-app README, "The face".
+
+Round 3, built 2026-12-19: **the ground casts the sun's shadow** (a cliff on the beach and the sea, a
+dune on its lee, onto water, plants, trees and posts alike), from a field of the shadow's top made on the CPU by a
+sweep away from the sun and looked up once a pixel in the trees' shadow pass (map-app README, "The ground's shadow by
+the sun"); and, after Pascal circled three dark slabs on the bluff ("the chalk cliffs don't have these wood poles or
+any poles or any of that"), **no dark verticals on a chalk face**: the face's way is summed over seven samples, its
+folds change its tone softly by their turn and by no more than a quarter of the light's range, their relief grows
+with the face's height (none on a 16 m bluff), nothing of them runs through the splash band, and a check finds a post
+or a plank on both chalk scenarios at 9, 14 and 19 (README, "The face"). Point B of the round (facets meeting in sharp
+edges, spacing by the face's height, bedding as many thin level lines) and point C (the foot's undercut line, algal
+band and white water; debris fans on shingle; green over the brow) are **not done**.
+
+Round 4, built 2026-12-19: **a slope takes as much of its own shadow as it turns from the sun** (the
+downs' round dark dots at 17:00 are soft shading now; a dune's lee, a dike's back and a cliff's shadow on its beach
+are whole), checked on a sheet of slopes at 8, 17 and 19; a texel's shadow top comes from the sun's side only (the far
+mesh's check failed at the foot of slate's wall); the posts check judges each side by its own tone and the faces in
+one colour, and runs on the slate scenarios too (map-app README, "The ground's shadow by the sun" and "The face").
+
+Round 2 of the shape, built 2026-12-19: the foot follows the shore's plan (15 m in a bay, 4 m along a
+straight shore, none at a point, `height/foot.rs`); the sea's bed off chalk is the wave-cut platform at 1 in 60
+(`height/platform.rs`), dry 84 m out at low water; where a cliff ends beside other land the chalk is lifted to that
+land's height by the shore (it stood up to 11 steep by sand) and a sea dike ends against the chalk instead of standing on
+it; a strip of plain downs between raised is a dry valley, hanging at the plain's 16 m where the cliff cuts it, its floor
+falling to the sea at 1 in 25 where it heads in the down (`layout/valleys.rs`). Round 3 of the valleys, after the owner
+rejected the seven equal humps of `chalk-hanging-valleys-tiles` as a saw: the down's rings run through a valley, which is
+cut into it with a rounded floor and sides of 19 to 23 degrees, each valley its own from the seed (`height/cuts.rs`);
+the scenario is repainted as a coast is (a long level stretch, a slow climb, a slow descent, dips that differ), with a
+second camera low along the coast (`chalk-hanging-valleys-from-the-sea-tiles`), and `tests/brow.rs` checks the brow's
+profile along it: level runs, slopes no steeper than the down's own, dips not alike. New scenarios `chalk-bay-tiles`,
+`chalk-bay-at-low-tide-tiles`, `chalk-bay-from-above-tiles`, `chalk-cliff-end-tiles`, `chalk-cove-tiles`,
+`chalk-hanging-valleys-tiles`, `chalk-hanging-valleys-from-the-sea-tiles`. See the tiles README, "A chalk cliff's foot follows the shore's plan" and
+the two after it.
+
+Ledges built 2026-12-19: chalk lowered (`ch-`) at the sea is a landslip, a sea cliff, steps and the high
+cliff (tiles README, "Chalk lowered at the sea has slipped"; scenario `chalk-ledges-tiles`). The risers
+are small faces of about 72 degrees and the app's soil cap goes with the face's height (`rock_soil_whole_face`), so
+they show as white chalk under a line of soil. Open: a strip's end shaped as a cliff's, tread and riser figures from a
+source.
+
+Next rounds, each with its figure named in `height/cliff.rs` and the README's known gaps: points B and C above; the platform's channels and weed zones; stacks below the size of a
+hex; the lower face's plants at Dover; the ground's shadow made off the frame's thread (an hour's change makes it
+whole in 20 ms at 30x26 and 100 ms at 70x70).
+
+Round 4, built 2026-12-19: **fallen blocks** at the foot of a chalk cliff (`LandmarkKind::ChalkBlocks`,
+`height/blocks.rs`, `scripts/chalk-blocks.py`): a heap about every 50 m under a face of 70 m, rarer as it is lower, none
+where the ground inland is under 10 m, uneven from the seed; scenario `chalk-blocks-close-tiles`. Open:
+the model's look judged by the owner, old rounded blocks and a fresh fan, blocks out on the platform.
+
+## A Cornish slate coast (2026-12-19, round 1 built)
+
+Pascal: the four `docs/sketches/cornwall-*-wide.png` next, figures in `docs/cornwall-coast-figures.md`, looks in
+`docs/coast-look-references.md`. Round 1 built, the second kind with a cliff: the kind `sl` slate (palette, share
+code format 5 with chalk, kind number 23); plain slate 24 m, raised slate 10 m a ring to 100 m, a scarp of 1 in 2;
+at the sea a wall of 75 degrees to 12 m and a slope of 45 degrees over it rounding into the top, the crest of a
+narrow headland rounded; bare in one rock tone where steeper than 1.25, the same low turf as chalk's elsewhere. The
+cliff's figures moved into the kinds (`kinds::Cliff`), chalk unchanged to the bit. Scenarios `slate-bluff-tiles`
+and `slate-headland-tiles`. See the tiles README, "Slate stands as downs", and the map-app README,
+"Slate: the Cornish hard-rock coast".
+
+Round 2, built 2026-12-19: **the wall is painted by the app** as chalk's face is (`rock::SLATE`, the
+`slate_*` keys, a case of `rock_palette`): black at the water, orange lichen in patches over it to 9 m, the rock's
+brown-grey going to pale grey-buff higher, paler beds dipping 55 degrees west, no shingle foot (map-app README, "The
+wall").
+
+Next rounds: the outcrops and crags through the slope's turf; the cleavage; the lichen on ledge tops; thrift, heather
+and gorse; reefs, stacks and the boulder beach at the wall's foot; a sheltered
+coast's lower wall; the wall against the photographs (a quarter to a half of the height there, 12 m published);
+the tin coast's engine house; the tidal creek.
+
+## The sea at a steep shore (2026-12-19, built)
+
+What the sea does where it meets ground steeper than 1 in 4: the breaker type (Battjes), the run-up (EurOtop
+2018), a wall's impact or standing wave (EurOtop's `h²/(H L)`), the reflection off rock (Seelig and Ahrens), in
+`crates/map-app/src/steep_shore.rs` with tests, and drawn as a band of white water along the face's foot whose
+bursts come with each crest and fade (map-app README, "The sea at a steep shore"; debug view `shore`; bench shape
+`rock`; scenario `steep-shore-rocks-and-a-wall-faked`). On the start map it shows at the offshore
+lighthouse's mound and the stone groynes; the sea dike's foot is unchanged, as its toe is in 0.19 m on the
+foreshore. A map of where a steep shore is near, made with each chunk's field, keeps the search off the open sea: the bay's
+water 4.7 ms a frame before and 4.85 after at 1440 by 900, a beach with no steep shore the same. The run-up stops
+at the top of the face (a groyne's crest). `sea-bay-tiles-8ms@0` differs at the mound and was
+approved again on 2026-12-20. Open: overtopping and diffraction are not drawn (see the README's known
+gaps).
+
+## A Cornish tidal creek (2026-12-19, built, approved 2026-12-20)
+
+From Pascal's sketch `docs/sketches/cornwall-tidal-creek-wide.png` (a Helford creek), on the coordinator's briefs:
+rules where the tide and the sea's salt water reach, each holding everywhere (tiles README, "Where the tide and the
+salt reach"; map-app README, "The bed a river or a creek uncovers is mud" and "A strand under a wood"). The salt
+decides, not the tide: a marsh on a shore of the sea is salt meadow with no reed; no reed within a metre of the sea's
+shore or up a line as far as its water is mostly the sea's, no alders on the sea's shore; up a tidal river, whose
+water is fresh, reed, alders and a reed marsh stay, with mud uncovered below them at low tide. A shore of the sea is
+sheltered when the open water to the rim is a window of under 45 degrees (`height/shelter.rs`, after the MNCR's
+exposure by fetch); there a wood comes to the high-water line with its crowns over the water and is a low oak wood,
+a strand of shale, shingle and weed lies under its edge, and the sea's bed is mud; on an exposed shore a wood keeps
+back and the bed is sand. The tide runs up a stream or a marsh's creek from where it ends in tidal water and its
+water falls to a 0.1 m trickle. The mud the tide uncovers is drawn pale silver grey with the water's tint, a darker
+rim and patches of algae, after the photographs (`docs/coast-look-references.md`, section 10). The scenarios
+`tidal-creek-at-low-tide-tiles` and `tidal-creek-at-high-tide-tiles` are a ria, the sea in a drowned valley, with a
+narrow mouth to the south-east.
+
+For Pascal to decide, nothing approved or blessed:
+- Bench pictures that differ from the approved ones (`--bench-check`): `zwin-at-low-tide-tiles`, 5.1 % of its pixels
+  (the slufter's creeks drain to a trickle between banks of the new pale mud at low tide). Every other approved
+  picture is as it was, the sea's wet sand with it.
+- Two tiles snapshot tests fail and are not re-blessed: the big pick's top-view drawing (547,772 bytes to 551,288:
+  65 of its 128 reed clumps gone, its marsh by the mouth drawn as salt meadow, 233 of its 319 trees lower by its
+  sheltered sea, 6 gone and 12 at new places), and the start map's pieces' text (seed 1, 30 by 26: 63 of its 1,366
+  reed clumps gone, its trees as they were).
+- Over the 36 start maps and the big pick 2,190 of 53,992 reed clumps are gone (2,144 on salt marshes, 44 up
+  streams, 2 on the sea's shore) and 534 of 137,785 trees are lower and oak-led by a sheltered sea, 6 gone, 12 new.
+  The first version, keyed to the tide's reach, took 5,170 clumps and changed 12,973 trees along fresh tidal rivers.
+- The low-water channel (2026-12-19, built, approved 2026-12-20; tiles README, "A sheltered creek's channel
+  down its mud to low water"): a stream or a marsh's creek that ends in a sheltered creek's mud runs on down a
+  winding channel 2 to 3 m wide to where the sea keeps water at low tide or to the map's rim, sized from the ebb of
+  the mud and the line's discharge as the river mouth's channels are, and holds the line's 0.1 m trickle at low
+  tide; a blind arm fed by its mud alone stays dry. On the bench's creek the channel changes 0.8 % of the picture at
+  low tide and 1.0 % at high (the deeper bed shows through), 4 % of a close view; the zwin and the slufter scenarios
+  are as they were to the pixel. Of the start maps only 44 by 36 at seed 8 changes (a 35 m channel from its marsh's
+  creek to the river mouth's channel). Open: no runnels (neither carved nor drawn); with the Texel range of 1.4 m
+  the bends are 24 to 37 m long and swing 3 to 5 m in the middle of the creek, not from side to side of it as in
+  the Helford's photographs (range 4.7 m); a faint staircase of shading along the channel's banks, where its side
+  meets the sea's bed on the carved bed's 1 m cells.
+- Cost: the surface step 2.7 to 4.0 ms on the 30 by 26 start map (4.6 to 6.5 ms on 44 by 36), the trees as they
+  were; the ground's vertex is 4 bytes longer (a sixth attribute after the rock's, the strand and the sea's mud: 36 bytes
+  in all).
+- Joined with the cliffs (merged into the main tree): a chalk or slate cliff's shore inside a ria is a sheltered salt
+  shore, so its bed is mud, but a wood behind it keeps back as from any water and comes down only to a stretch it is
+  on, and the strand lies on the wood's ground and in the water only, never on the rock or at a cliff's foot
+  (`a_wood_behind_a_cliff_on_a_sheltered_shore_...`). The pocket beach's shore is exposed: no mud, no strand.
+
 ## Parked
 
 - Raising land more than once (a cap of three levels was proposed).
@@ -861,3 +1008,49 @@ one's ground (88 ms to 10), then only the pieces a way reaches are written, with
 on screen in 55 to 71 ms (the layout 10, the pieces 20, a chunk redrawn 17). The drawn paths plan is done. The share code holds the
 paths since format 3 (whether the generated one is erased, and every way exactly, about a character a metre of way);
 codes of format 2 are refused as older.
+
+## Coves: the pocket beach (2026-12-19, built)
+
+For the Cornish and chalk coves (`docs/sketches/cornwall-cove-wide.png`, `chalk-cove-wide.png`): a short shore of sand held
+between two shoulders of higher ground is a pocket beach, a rule of the generator (`crates/tiles/src/layout/height/pocket.rs`;
+tiles README, "A short shore of sand held between two shoulders of higher ground is a pocket beach"). Found from the shore
+alone, no kind named: a run of the sea's shores of sand, held at both ends by land at least as high as the berm, up to 400 m
+wholly a pocket and from 800 m not at all. It has the beach of 1 in 10 up to a berm 1.5 m over high water and no foredune, and
+no bar, muis, groynes, posts or current; where sand fronts a coast and a cove the profile goes over from one to the other
+with no step. Tests: `layout::height::pocket::tests` (the decision and the profile, no map), `layout::tests::pocket` (the
+cove's sand no higher than its berm unless the land beside it is, no bar off it, no step where sand fronts both, which start
+maps have one). Bench: `pocket-beach-tiles`, `pocket-beach-at-low-tide-tiles`.
+
+For Pascal to decide: the 44 by 36 start map of seed 11 has a pocket beach of 72 m between raised heath (sand up to 1.5 m
+lower, the bar gone off it) and the 70 by 70 of seed 1 one of 17 m (a dune of up to 7.8 m behind it now a berm at 1.5 m); no
+other start map the tests lay out and no approved bench picture changed. Nothing was approved: the two new scenarios wait for
+`--bench-approve`, and `every_scenario_is_drawn_as_its_approved_picture` fails on them until then.
+
+Next, not built: the cove's plan as an arc rather than the U the shore's smoothing gives (measured: 131 m of shore on a
+103 m chord, 30 m deep); a rip against a shoulder in a large sea; a steeper bed for a rocky coast's sea; a sand colour per
+beach (the run is already found) or per map.
+
+## The path walks the ground (2026-12-19, for the high ground that is coming)
+
+Before the chalk cliffs and the Cornish coves (`docs/sketches/`), the generated path learned the ground: it is found after
+the heights, takes no stretch steeper than 0.45 measured every 2 m (Minetti et al. 2002, the steepest walking was measured
+on), and costs each half step by its grade the time Tobler gives past 1 in 10 (IMBA's ten percent guideline), so the
+dunes' hills and gentle slopes cost what their ground does and a steep flank a lot; along a dike it walks the dike's
+crest; its ends are those the map's kinds give it wherever it can still join them; the line it lays is measured too and
+the doors nearest its too steep stretches closed. The first cost (Tobler from the flat up, every 2 m) sent the 70x70 start
+map of seed 1 across 900 m of polder over eight bridges: the dunes rose and fell 80 to 100 m a kilometre and the dike,
+walked off its crest, 110 m. Proved on made-up heights for what is coming (a 100 m cliff with a dry valley, a valley and a
+ridge that bend back) and on every start map of the fixtures. What walking each hex costs is kept across an edit by its
+warped points and `Changed`. Measured (minimum of 5, the machine under load): the path step 1.2 to 7.9 ms on 30x26 (7.4
+after a painted tile), 11.7 to 37 ms on 70x70 laid out whole, 25 ms after a painted tile; a drawn way costs nothing more.
+A drawn way is never moved; the summary counts those steeper than a person walks. Tiles README, "The generated path walks
+the ground".
+
+**For Pascal to decide, nothing approved:** against `7743c1d8` the path moved on all 38 start maps compared, 10 by less
+than a hex; 39 stretches (7.0 km) are more than 30 m off their old line, 28 of them (6.0 km) where the old line was
+steeper than 0.45, the rest round a dune hill climbed at 0.36 to 0.45; the farthest 205 m (70x70 seed 1, by the river's
+mouth). 9 bench pictures and two fingerprint tests of the tiles
+(`the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_byte`,
+`the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given`) fail until they are approved or the rule changed.
+Not built: switchbacks, a path cut level into a slope and steps (the app drapes the path over the ground), a cost for
+walking across a side slope.

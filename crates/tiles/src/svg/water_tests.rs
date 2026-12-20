@@ -270,8 +270,14 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // once more when each field of bulbs was drawn as the tiles lay it, its own beds along its own way on a
     // headland of soil, the rest of the region a pasture's grass, for a pattern one way over all of it
     // (`BulbFields::drawn`; it was 0x971a_b1a2_26b0_2bbd).
+    // And once more with the coasts' rounds of 2026-12-19 and 20 (`height/tidal.rs`, `height/low_water.rs`,
+    // `path/walking.rs`; it was 0xd0e6_5708_08a1_1fec; compared element by element with the drawing of the commit
+    // before): the start map's marsh by the sea is salt meadow, in a pasture's fill with twelve shapes of sea
+    // lavender and with neither the marsh's pattern nor its fill, 1,303 of its 1,366 clumps of reed stand, the depth
+    // tint and the contours differ, the walking path's line and casing are 536 bytes longer each, and a dozen trees
+    // moved.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0xd0e6_5708_08a1_1fec);
+    assert_eq!(hash_of_texts(&pieces), 0x5d57_a69e_5f6b_0f67);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;
@@ -285,8 +291,9 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // before a bog's pools were lobed, their outlines' numbers 165 bytes longer; 5_529_004 before the bulb
     // fields' fourth bed, a rect of 57 bytes in their pattern; 5_529_061 before the bulbs were laid by whole
     // parcels, 7_907 fewer; 5_521_154 before each field of bulbs was drawn per field, its outline and its
-    // beds, 12_929 more.)
-    assert_eq!(whole.len(), 5_534_083);
+    // beds, 12_929 more; 5_534_083 before the coasts' rounds, 12_097 more: the sea lavender's
+    // shapes are 46_157, the depth tint and the contours 22_895 fewer.)
+    assert_eq!(whole.len(), 5_546_180);
 }
 
 #[test]
@@ -852,10 +859,11 @@ fn the_water_a_groove_a_trough_and_a_mui_keep_when_the_tide_is_out_is_the_seas_a
     // creek's own water runs down the groove it carved over the sand, and the river's down its channel
     // (`height/drainage.rs`); a sandy beach's trough keeps a pool up to the sill of its muis, and a mui
     // a stream out through the bar (`height/beach.rs`). There the water falls less than the range.
-    // Everywhere else it falls the whole range.
+    // And up a stream or a marsh's creek from where it ends in tidal water its water falls to a trickle
+    // over the floor of its channel (`height/tidal.rs`). Everywhere else it falls the whole range.
     let pieces = start().pieces();
     let range = crate::TIDE_RANGE_METRES as f32;
-    let (mut holding, mut most) = (0, 0.0_f32);
+    let (mut holding, mut most, mut up_a_line) = (0, 0.0_f32, 0);
     for (_, column, row, water) in samples_of(&pieces) {
         let Some(water) = water else { continue };
         let fall = water.fall_at_most(column, row);
@@ -863,10 +871,18 @@ fn the_water_a_groove_a_trough_and_a_mui_keep_when_the_tide_is_out_is_the_seas_a
         if fall >= range {
             continue;
         }
+        if matches!(kind, Some(WaterKind::Stream | WaterKind::Creek)) {
+            assert!(
+                water.tide(column, row) > 0.0,
+                "a line's water falls short only where the tide runs up it"
+            );
+            up_a_line += 1;
+            continue;
+        }
         assert_eq!(
             kind,
             Some(WaterKind::Sea),
-            "only the sea's sand keeps water"
+            "only the sea's sand keeps water, and a line the tide runs up"
         );
         // above low water, where the bed is under the level it is kept at
         if depth < range && depth > fall {
@@ -883,5 +899,10 @@ fn the_water_a_groove_a_trough_and_a_mui_keep_when_the_tide_is_out_is_the_seas_a
     assert!(
         most < 1.0,
         "the water kept is as deep as a channel carries: {most} m at the most"
+    );
+    // measured: 695 samples of the marsh's creeks and streams near where they run out into tidal water
+    assert!(
+        up_a_line > 500,
+        "{up_a_line} samples of a line the tide runs up"
     );
 }

@@ -1,11 +1,16 @@
 //! Clumps of reeds along the water: both sides of every water line, round every
-//! pond, and along every shore that is a reeds border.
+//! pond, and along every shore that is a reeds border; none where the sea's salt
+//! water reaches (`height/tidal.rs`): on a salt marsh, within a metre of a shore of
+//! the sea, or up a line as far as its water is mostly the sea's. Reed stands where
+//! the tide moves fresh water, up a river, as on the Dutch tidal rivers and up the
+//! Fal; it does not stand in sea water.
 //!
 //! Each line is walked at fixed steps; at each step and on each side a clump is
 //! present with a chance taken from the hash of the world cell it would stand
 //! in, so what grows does not depend on where the walk started.
 
 use crate::kinds::{rules, Role};
+use crate::layout::height::SALT_FROM;
 use crate::layout::index::Discs;
 use crate::layout::lines::Origin;
 use crate::layout::path::CrossingKind;
@@ -27,6 +32,9 @@ const CREEK_CHANCE: f64 = 0.3;
 const BESIDE_LINE: f64 = 0.6;
 const BESIDE_POND: f64 = 0.6;
 const BESIDE_SHORE: f64 = 0.5;
+/// How near a shore of the sea no clump stands, in metres: there its roots are in salt water at a spring tide.
+/// By eye, a little more than a clump stands from a shore.
+const FROM_THE_SALT: f64 = 1.0;
 /// How near a bridge and the path no clump stands, in metres.
 const FROM_BRIDGE: f64 = 3.0;
 const FROM_PATH: f64 = 2.0;
@@ -42,6 +50,9 @@ pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Point> {
             Origin::Creek => CREEK_CHANCE,
         };
         for (point, normal) in walk(&line.points, line.closed) {
+            if world.surface.line_salt_share(line, point) >= SALT_FROM {
+                continue;
+            }
             for side in [1.0, -1.0] {
                 let offset = side * (line.width / 2.0 + BESIDE_LINE);
                 candidates.push((point + normal * offset, chance, Some(line.width)));
@@ -107,11 +118,13 @@ pub(super) fn build(world: &World, nearby: &Nearby) -> Vec<Point> {
             bridges.near(*point, FROM_BRIDGE, |_, distance, _| {
                 clear_of_bridges &= distance >= FROM_BRIDGE;
             });
-            // nor on a slufter's floor, the sea's salt sand (`height/slufter.rs`)
+            // nor on a salt marsh (`height/tidal.rs`), a slufter's floor included, nor by a shore of the sea (along
+            // it, and on the bank of a ditch or a canal where it meets the sea)
             clear_of_bridges
                 && nearby.path_clear_by(*point, FROM_PATH)
                 && !in_open_water(*point, nearby)
-                && !world.surface.in_a_slufter(*point)
+                && !world.surface.in_a_salt_marsh(*point)
+                && world.surface.distance_to_salt_shore(*point, FROM_THE_SALT) >= FROM_THE_SALT
         })
         .collect()
 }

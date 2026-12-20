@@ -35,7 +35,7 @@ use crate::TilesError;
 use super::base32::{self, CHARACTER_BITS};
 
 /// The version of this layout of bits. A code made by another one is refused.
-pub(super) const FORMAT_VERSION: u64 = 4;
+pub(super) const FORMAT_VERSION: u64 = 5;
 
 /// The most rows or columns a position can have: far beyond any map a person edits by hand, and
 /// what keeps a position's arithmetic far from overflowing.

@@ -48,6 +48,16 @@ pub enum Shape {
         shore: f64,
         land: f64,
     },
+    /// A rock in the water at (`east`, `north`): a flat top `radius` across from its middle, `top` metres over high
+    /// water (under it if negative), its side going down `side` metres for each metre out (1 is 45 degrees, 5 nearly
+    /// a wall). Its face takes the water of the other shapes down to it, and where it stands out of the water it is dry.
+    Rock {
+        east: f64,
+        north: f64,
+        radius: f64,
+        top: f64,
+        side: f64,
+    },
 }
 
 /// The parts of a shape's line in a scenario file: its name and `key=value` words.
@@ -185,8 +195,18 @@ impl Shape {
                     land: n.positive("land", Some(20.0))?,
                 })
             }
+            "rock" => {
+                let n = Numbers(numbers(rest, &["east", "north", "radius", "top", "side"])?);
+                Ok(Shape::Rock {
+                    east: n.number("east", Some(0.0))?,
+                    north: n.number("north", Some(0.0))?,
+                    radius: n.positive("radius", None)?,
+                    top: n.number("top", Some(1.0))?,
+                    side: n.positive("side", Some(1.0))?,
+                })
+            }
             other => Err(format!(
-                "`{other}` is not a shape (beach, channel, pond, mouth)"
+                "`{other}` is not a shape (beach, channel, pond, mouth, rock)"
             )),
         }
     }
@@ -279,16 +299,36 @@ impl Shape {
                     }
                 }
             }
+            Shape::Rock { .. } => None,
+        }
+    }
+
+    /// How high a rock's face stands at a point, in metres over high water (under it if negative), or `None` for a
+    /// shape that is not a rock: the water of the other shapes is no deeper than this is under the water.
+    pub fn rock_face(&self, east: f64, north: f64) -> Option<f64> {
+        match *self {
+            Shape::Rock {
+                east: rock_east,
+                north: rock_north,
+                radius,
+                top,
+                side,
+            } => {
+                let away = (east - rock_east).hypot(north - rock_north);
+                Some(top - (away - radius).max(0.0) * side)
+            }
+            _ => None,
         }
     }
 
     /// The height of the ground at a point, in metres above the water: 0 under water and on
     /// flat land, and rising behind a beach.
-    pub fn ground(&self, east: f64, _north: f64) -> f64 {
+    pub fn ground(&self, east: f64, north: f64) -> f64 {
         match *self {
             Shape::Beach { shore, land, .. } | Shape::Mouth { shore, land, .. } => {
                 ((east - shore) / land).max(0.0)
             }
+            Shape::Rock { .. } => self.rock_face(east, north).unwrap_or(0.0).max(0.0),
             _ => 0.0,
         }
     }
@@ -409,6 +449,26 @@ mod tests {
         let beside = shape.water(-20.0, 100.0).unwrap();
         assert!((beside.depth - 0.4).abs() < 1e-6);
         assert_eq!(shape.water(-250.0, 0.0).unwrap().depth, 5.0);
+    }
+
+    #[test]
+    fn a_rock_is_dry_where_it_stands_out_and_its_face_goes_down_at_its_side() {
+        let rock = Shape::parse("rock east=10 north=5 radius=4 top=2 side=2").unwrap();
+        assert_eq!(rock.water(10.0, 5.0), None, "a rock is no water");
+        assert_eq!(rock.rock_face(10.0, 5.0), Some(2.0));
+        assert_eq!(
+            rock.rock_face(14.0, 5.0),
+            Some(2.0),
+            "the top is flat to its radius"
+        );
+        assert_eq!(
+            rock.rock_face(16.0, 5.0),
+            Some(-2.0),
+            "then 2 m down for each metre out"
+        );
+        assert_eq!(rock.ground(10.0, 5.0), 2.0);
+        assert_eq!(rock.ground(16.0, 5.0), 0.0);
+        assert_eq!(Shape::parse("beach").unwrap().rock_face(0.0, 0.0), None);
     }
 
     #[test]

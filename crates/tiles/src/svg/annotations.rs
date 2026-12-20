@@ -28,6 +28,10 @@ use super::ticks::{self, LineTicks};
 
 /// A line number's stretch is its text and this much more, in metres.
 const WINDOW_EXTRA: f64 = 1.0;
+/// The steepest ground an index line is numbered on, rise over run: on a cliff's face (`Cliff::face_slope`, 3.7) the
+/// lines are a metre or less apart on the page and a number there stands on its neighbours. Nothing but a
+/// cliff is steeper than 2 (63 degrees), so no other number moves.
+const STEEPEST_NUMBERED: f64 = 2.0;
 /// How far the text of a spot height stands from its dot, in metres.
 const SPOT_GAP: f64 = 0.8;
 
@@ -278,9 +282,16 @@ fn number_the_index_lines(drawing: &Drawing, relief: &Relief, labels: &mut Vec<L
     // The stretches of a line depend on that line alone (what is placed is asked about after):
     // they are worked out on every core, and the numbers are placed one line after the other.
     let outline = &drawing.outline;
+    // read from the relief's 1 m grid, as the half-way lines read it
+    let gentle = |point: Point| {
+        relief
+            .samples
+            .slope_at(point)
+            .is_none_or(|slope| slope <= STEEPEST_NUMBERED)
+    };
     let stretches_of_lines = in_parallel(&lines, |(contour, _, window)| {
         stretches(&contour.points, contour.closed, *window, |point| {
-            outline.clear_by(point, RIM_MARGIN) && taken.is_free(point)
+            outline.clear_by(point, RIM_MARGIN) && taken.is_free(point) && gentle(point)
         })
     });
     for ((contour, text, _), sections) in lines.iter().zip(stretches_of_lines) {

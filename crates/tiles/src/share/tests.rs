@@ -245,13 +245,13 @@ fn every_kind_with_every_mark_it_can_carry_reads_back_and_the_kind_numbers_are_t
         [
             "pasture", "meadow", "hay", "damp", "crop", "bulbs", "orchard", "wood", "carr",
             "heath", "bog", "sand", "marsh", "lake", "sea", "pond", "stream", "ditch", "canal",
-            "dike", "willows"
+            "dike", "willows", "chalk", "slate"
         ]
     );
     for kind in TileKind::ALL {
         assert!(KINDS.contains(&kind), "{kind:?} has no number in a code");
     }
-    assert_eq!(FORMAT_VERSION, 4);
+    assert_eq!(FORMAT_VERSION, 5);
     let mut text = String::new();
     for kind in KINDS {
         let code = crate::kinds::rules(kind).code;
@@ -449,11 +449,11 @@ fn a_start_the_start_maps_refuse_a_position_off_the_map_a_tile_that_is_no_kind_a
         }),
         "no map can have one",
     );
-    // A kind number that is no kind (22 of 21), a mark that is no mark, a mark on a lake.
+    // A kind number that is no kind (24 of 23), a mark that is no mark, a mark on a lake.
     refused(
         forged(header(1), |writer| {
             writer.write_number(0);
-            writer.write(22, 5);
+            writer.write(24, 5);
             writer.write(0, 2);
         }),
         "is no kind of tile",
@@ -588,9 +588,10 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     // the east, so the known code has a tile two rows north and one column west of the start.
     // Format 3 (2026-12-13) holds the paths after the tiles: the known code has the generated path
     // erased and a track of four points. Format 4 (2026-12-18) holds the days since a storm after the
-    // paths: the known code says 5.
+    // paths: the known code says 5. Format 5 (2026-12-19) has chalk and slate, kind numbers 22 and 23:
+    // the known code has a raised chalk tile.
     let code = Code {
-        format_version: 4,
+        format_version: 5,
         start_version: 5,
         columns: 30,
         rows: 26,
@@ -620,6 +621,14 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
                 }),
             },
             Change {
+                row: 5,
+                column: 3,
+                tile: Some(Tile {
+                    kind: TileKind::Chalk,
+                    lift: Some(Lift::Raised),
+                }),
+            },
+            Change {
                 row: 27,
                 column: 0,
                 tile: None,
@@ -639,7 +648,7 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
     assert_eq!(format::decode(KNOWN_CODE).unwrap(), code);
 }
 
-const KNOWN_CODE: &str = "8qht6-wgk81-gqga1-b8n6w-w2124-naqvm-zztpt-wzmsj-xdts1";
+const KNOWN_CODE: &str = "aqht6-wgka1-gqga1-b8n6j-b66v2-124na-qvmzz-tptwz-msjxc-wz8";
 
 /// A way drawn by hand from `from` to `to`: a wavering line, smoothed as the window smooths one.
 fn drawn_way(kind: WayKind, from: (f64, f64), to: (f64, f64)) -> Way {

@@ -1,0 +1,20 @@
+shows:  The chalk cove sketch's layout on real tiles: a dry valley of plain chalk running down between raised downs to the head of a bay between two headlands, at high water. The figures, not the sketch: the valley hangs over the bay at the plain chalk's 16 m with its wander, as the Seven Sisters' valleys hang 12 to 18 m over the beach (GCR28), its floor falling to the sea at 1 in 25 as it heads in the down; under it the bay's shingle at its widest, 15 m (Birling Gap), and none at the headlands' tips
+scene:  tiles
+seed:   1
+map:
+  ch+ ch+ ch+ ch+ ch  ch+ ch+ ch+ ch+
+   ch+ ch+ ch+ ch+ ch  ch+ ch+ ch+ ch+
+  ch+ ch+ ch+ ch+ ch  ch+ ch+ ch+ ch+
+   ch+ ch+ ch+ ch+ ch  ch+ ch+ ch+ ch+
+  ch+ ch+ ch+ se  se  se  ch+ ch+ ch+
+   ch+ ch+ se  se  se  se  ch+ ch+ ch+
+  se  ch+ se  se  se  se  se  ch+ se
+   se  ch+ ch+ se  se  se  ch+ se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+camera: view=125,-175,440 tilt=50 turn=0
+wind:   4,225
+hour:   14
+times:  0

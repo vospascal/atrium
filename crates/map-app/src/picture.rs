@@ -65,6 +65,14 @@ pub fn run(
             surf.breaking_distance,
             surf.crests
         );
+        eprint!(
+            "and at a steep shore open to it:\n{}",
+            crate::steep_shore::report(
+                surf.sea.height,
+                surf.sea.period,
+                f64::from(crate::look::WATER.defaults().scalar("shore_splash")),
+            )
+        );
     }
     refresh(&mut state, false, false, timings)?;
     if request.patched {

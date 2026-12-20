@@ -90,8 +90,8 @@ pub fn growth(kind: TileKind) -> Option<Growth> {
     })
 }
 
-/// What grows on a slufter's salt meadow (`atrium_tiles::SlufterFloor`), `sea_lavender` far in a drift of sea
-/// lavender, from 0 to 1. Its ground is a marsh's, but no reed grows there: grazed salt grass, sea plantain and
+/// What grows on a salt marsh's meadow (`atrium_tiles::SaltMarshFloor`), a slufter's or one on a shore of the sea,
+/// `sea_lavender` far in a drift of sea lavender, from 0 to 1. Its ground is a marsh's, but no reed grows there: grazed salt grass, sea plantain and
 /// glasswort, a hand high, with sea lavender (*Limonium vulgare*) flowering over them, 20 to 40 cm, July to
 /// August (texel.net; drawn in flower by choice, as the heather is). In a whole drift this share of the tufts
 /// is one in flower: by eye, from Pascal's photograph of De Slufter, where a drift is purple with the green
@@ -121,7 +121,7 @@ pub const STUBBLE_HEIGHT: f64 = 0.15;
 
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64, Form); 13] = [
+const ROWS: [(TileKind, f64, f64, Form); 15] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Grass),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
@@ -138,6 +138,14 @@ const ROWS: [(TileKind, f64, f64, Form); 13] = [
     (TileKind::Bulbs, 0.54, 0.0, Form::Tulip),
     // a slufter's salt meadow (`salt_meadow`), which `growth` does not give for a marsh
     (TileKind::Marsh, 0.10, 0.0, Form::SaltMeadow),
+    // chalk downland's turf, grazed short by sheep and rabbits: 2 to 10 cm, with thyme, bird's-foot trefoil and
+    // harebell in it (Natural England, lowland calcareous grassland); the share of flowers by eye. None grows
+    // where the chalk is too steep for turf (`TileKind::bare_from`, in `land.rs`).
+    (TileKind::Chalk, 0.06, 0.04, Form::Grass),
+    // slate's cliff-top turf, for now the same low turf as chalk's: the maritime grassland of a cliff top is short
+    // and grazed (H7's mat is 2 to 3 cm, `docs/cornwall-coast-figures.md` section 10); its thrift, sea campion,
+    // heather and gorse are a later round's. None grows where the slate is too steep for turf (`bare_from`).
+    (TileKind::Slate, 0.06, 0.04, Form::Grass),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -887,7 +895,9 @@ mod tests {
                 TileKind::Bog,
                 TileKind::Sand,
                 TileKind::Marsh,
-                TileKind::Dike
+                TileKind::Dike,
+                TileKind::Chalk,
+                TileKind::Slate
             ]
         );
         for kind in grown {

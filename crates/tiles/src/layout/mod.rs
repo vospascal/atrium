@@ -18,10 +18,13 @@
 //! 5. (`crate::meet`: what stands on a border, what a path needs to cross it);
 //! 6. `ponds`, the streams, ditches, canals, dikes and willow lanes (`lines`), and `creeks`:
 //!    the tidal creeks a marsh grows;
-//! 7. `path`: the walking path the generator makes and the ways a person drew, their gates and bridges;
-//! 8. `bars`: the sandbanks of a mouth that is wide for its depth, made islands in the lake's
+//! 7. `bars`: the sandbanks of a mouth that is wide for its depth, made islands in the lake's
 //!    region before the height is taken;
-//! 9. `scatter`: pools, trees, reeds, and drifts of heather and marram.
+//! 8. `height`: the surface, and the lakes and the bed they shape;
+//! 9. `path`: the walking path the generator makes, over the heights (it costs more the steeper it
+//!    climbs, and takes no stretch steeper than a person walks), and the ways a person drew, their
+//!    gates and bridges; the heights do not read it;
+//! 10. `scatter`: pools, trees, reeds, and drifts of heather and marram.
 
 mod bars;
 mod beds;
@@ -43,6 +46,7 @@ mod ponds;
 mod regions;
 mod scatter;
 mod sixths;
+mod valleys;
 mod warp;
 
 use std::sync::{Arc, OnceLock};
@@ -58,7 +62,9 @@ pub(crate) use beds::{across as bed_across, DIRECTIONS as BED_DIRECTIONS};
 pub(crate) use chains::Chain;
 pub(crate) use fields::TOLD as TRAMLINE_TOLD;
 use height::Rises;
-pub(crate) use height::{Circulation, Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP};
+pub(crate) use height::{
+    Circulation, Contour, Earlier, Relief, Samples, Surface, DEPTH_CAP, TRICKLE,
+};
 pub use height::{
     CurrentTides, SeaCurrent, ANGLED_TIDES, CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT,
     UPSTREAM_AGES,
@@ -90,6 +96,9 @@ pub struct Layout {
     /// The paths: the one the generator makes first (none when the map has it erased), then each way
     /// drawn on the map, in the map's order.
     pub(crate) paths: Vec<Path>,
+    /// What walking each hex costs, as the generated path's search measured it (none without one),
+    /// for the layout after an edit (`path::Measured`).
+    pub(crate) walking: path::Measured,
     pub(crate) trees: Vec<Tree>,
     /// Where the clumps of reeds are.
     pub(crate) reeds: Vec<Point>,
@@ -132,13 +141,16 @@ pub struct Layout {
 /// What a layout made whole takes of the layout of another ground, the one before an edit: the
 /// lakes' solves, of which those of the same basins are taken (`lakes::Memo`), and the drifts of
 /// plants with their cells and the prints of the surface they were laid on, of which those are
-/// taken that stand where the surface is what it was (`scatter::Earlier`).
+/// taken that stand where the surface is what it was (`scatter::Earlier`), and what walking each hex was
+/// measured to cost, of which a hex's is taken where its warped line and the surface are what they were
+/// (`path::Measured`).
 #[derive(Debug)]
 struct OfAnotherGround {
     solves: Solves,
     prints: height::Prints,
     drifts: Vec<crate::drift::Drift>,
     drift_cells: Vec<scatter::DriftCells>,
+    walking: path::Measured,
 }
 
 /// What a layout hands on to the layout of the next map before its own pieces are cut (`Layout::timed_ahead`):
@@ -229,6 +241,7 @@ struct Ground {
     ponds: Vec<Pool>,
     lines: Vec<Line>,
     generated: Option<Path>,
+    walking: path::Measured,
     surface: Surface,
     lakes: Lakes,
     lake_solves: Solves,
@@ -257,6 +270,7 @@ impl Ground {
                 prints: self.surface.prints().clone(),
                 drifts: self.drifts,
                 drift_cells: self.drift_cells,
+                walking: self.walking,
             },
             self.currents.into_inner().flatten(),
         )
@@ -317,6 +331,7 @@ impl Layout {
                 prints: self.surface.prints().clone(),
                 drifts: self.drifts.clone(),
                 drift_cells: self.drift_cells.clone(),
+                walking: self.walking.clone(),
             },
         }))
     }
@@ -357,6 +372,7 @@ impl Layout {
             ponds,
             lines,
             generated,
+            walking,
             surface,
             lakes,
             lake_solves,
@@ -412,6 +428,7 @@ impl Layout {
             pools: scattered.pools,
             lines,
             paths,
+            walking,
             trees: scattered.trees,
             reeds: scattered.reeds,
             drifts: scattered.drifts,
@@ -502,28 +519,13 @@ impl Layout {
         let hex_list: Vec<Hex> = map.hexes().map(|(hex, _)| hex).collect();
         flow::decide(&mut lines, &regions, &chains, &ponds, &hex_list, seed);
         clock.step("flow");
-        let generated = if map.has_generated_path() {
-            path::build(&grounds, &links, &lines, &chains, &warp, seed)
-        } else {
-            None
-        };
-        let paths: Vec<Path> = generated
-            .into_iter()
-            .chain(
-                map.ways()
-                    .iter()
-                    .map(|way| path::drawn(way, &lines, &chains)),
-            )
-            .collect();
-        clock.step("path");
-
-        // The sandbanks of a wide mouth come last: the flow of the lines and the path are decided
-        // as if they were not there, as they are in the water where neither goes.
+        // The sandbanks of a wide mouth come after the flow of the lines, which is decided as if they
+        // were not there, as they are in the water where it does not go.
         let bars = bars::build(&regions, &chains, &lines, seed);
         bars::attach(&bars, &mut regions, &mut chains);
         clock.step("bars");
 
-        let hills = lifts::build(map, &grounds, seed);
+        let (hills, valleys) = lifts::build(map, &grounds, seed);
         clock.step("hills");
         let surface = Surface::new(
             &regions,
@@ -535,7 +537,11 @@ impl Layout {
                 seed,
                 days_since_storm: map.days_since_storm(),
             },
-            Rises { hills, bars },
+            Rises {
+                hills,
+                bars,
+                valleys,
+            },
         );
         clock.step("surface");
         // the lakes' flow, and through a river's mouth the bed it shapes in rounds, solved again each
@@ -546,7 +552,8 @@ impl Layout {
                 prints,
                 drifts,
                 drift_cells,
-            }) => (Some(solves), Some((prints, drifts, drift_cells))),
+                walking,
+            }) => (Some(solves), Some((prints, drifts, drift_cells, walking))),
             None => (None, None),
         };
         let memo = Memo::after(solves);
@@ -562,6 +569,41 @@ impl Layout {
         let lake_solves_taken = memo.taken();
         let lake_solves = memo.done();
         clock.step("lakes and the bed they shape");
+        // where the surface may differ from the layout's before, which what was made of it is taken by
+        let changed = before
+            .as_ref()
+            .map(|(prints, ..)| surface.prints().changed_since(prints, bounds));
+        // the path after the heights, which it walks over; they do not read it
+        let (generated, walking) = if map.has_generated_path() {
+            path::build(
+                &grounds,
+                &links,
+                &lines,
+                &chains,
+                &path::Ground {
+                    height: &|point| surface.height_near(point),
+                    warp: &warp,
+                    earlier: before.as_ref().zip(changed.as_ref()).map(
+                        |((_, _, _, walking), changed)| path::Earlier {
+                            measured: walking,
+                            changed,
+                        },
+                    ),
+                },
+                seed,
+            )
+        } else {
+            (None, path::Measured::default())
+        };
+        let paths: Vec<Path> = generated
+            .into_iter()
+            .chain(
+                map.ways()
+                    .iter()
+                    .map(|way| path::drawn(way, &lines, &chains)),
+            )
+            .collect();
+        clock.step("path");
         let scattered = scatter::build(
             &scatter::World {
                 regions: &regions,
@@ -574,13 +616,15 @@ impl Layout {
                 seed,
                 bounds,
             },
-            match &before {
-                Some((prints, drifts, drift_cells)) => scatter::Earlier::OfAnotherGround {
-                    drifts,
-                    drift_cells,
-                    changed: surface.prints().changed_since(prints, bounds),
-                },
-                None => scatter::Earlier::Nothing,
+            match (&before, changed) {
+                (Some((_, drifts, drift_cells, _)), Some(changed)) => {
+                    scatter::Earlier::OfAnotherGround {
+                        drifts,
+                        drift_cells,
+                        changed,
+                    }
+                }
+                _ => scatter::Earlier::Nothing,
             },
             &mut clock,
         );
@@ -593,6 +637,7 @@ impl Layout {
             pools: scattered.pools,
             lines,
             paths,
+            walking,
             trees: scattered.trees,
             reeds: scattered.reeds,
             drifts: scattered.drifts,
@@ -733,6 +778,7 @@ impl Layout {
             ponds,
             lines,
             paths,
+            walking,
             surface,
             lakes,
             lake_solves,
@@ -769,6 +815,7 @@ impl Layout {
                 ponds,
                 lines,
                 generated,
+                walking,
                 surface,
                 lakes,
                 lake_solves,
@@ -788,8 +835,8 @@ impl Layout {
     /// A line saying what the layout holds: hexes, how many are raised and
     /// lowered (when any are), regions, lines counted per
     /// kind present, ponds, the pools of bogs and damp meadows, tidal creeks,
-    /// whether there is a path (and how many, when there are several), the lowest and highest height, and how deep the
-    /// deepest patches are.
+    /// whether there is a path (and how many, when there are several), how many drawn ways have a stretch steeper
+    /// than a person walks (when any have), the lowest and highest height, and how deep the deepest patches are.
     pub fn summary(&self) -> String {
         let laid = |line: &&Line| line.origin == Origin::Tiles;
         let per_kind: Vec<String> = TileKind::ALL
@@ -836,8 +883,23 @@ impl Layout {
         .filter(|(count, _)| *count > 0)
         .map(|(count, name)| format!(", {count} {name}"))
         .collect();
+        // a drawn way stays where it was drawn, also over ground steeper than a person walks: said here
+        let too_steep = self
+            .paths
+            .iter()
+            .filter(|way| way.drawn)
+            .filter(|way| {
+                path::steepest(&way.line, |point| self.surface.height_near(point))
+                    .is_some_and(|(gradient, _)| gradient > path::STEEPEST)
+            })
+            .count();
+        let steep = match too_steep {
+            0 => String::new(),
+            1 => ", 1 drawn way steeper than a person walks".to_owned(),
+            count => format!(", {count} drawn ways steeper than a person walks"),
+        };
         format!(
-            "{} hexes{marked}, {} regions, {lines}, {} ponds, {} pools, {creeks} creeks, path: {}, height {:.1} to {:.1} m{deepest}",
+            "{} hexes{marked}, {} regions, {lines}, {} ponds, {} pools, {creeks} creeks, path: {}{steep}, height {:.1} to {:.1} m{deepest}",
             self.hexes.len(),
             self.regions.len(),
             self.ponds.len(),

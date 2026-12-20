@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use atrium_tiles::Piece;
 
 use crate::bench::scenario::{Scenario, Scene};
+use crate::bench::staged::Staged;
 use crate::bench::{faked, tiles};
 use crate::by_size::Quality;
 use crate::debug_view::DebugView;
@@ -81,8 +82,19 @@ impl Show {
 
     /// Puts the scenario on the screen in place of the one before.
     pub fn load(&mut self, scenario: &Scenario) -> Result<Loaded, String> {
+        self.load_altered(scenario, |_| {})
+    }
+
+    /// Puts the scenario on the screen as `load` does, with the staged scene altered by `alter` before it is given to
+    /// the renderer: a check that what the shader paints does not hang on one of its inputs draws the scene with that
+    /// input changed.
+    pub fn load_altered(
+        &mut self,
+        scenario: &Scenario,
+        alter: impl FnOnce(&mut Staged),
+    ) -> Result<Loaded, String> {
         let started = Instant::now();
-        let staged = match &scenario.scene {
+        let mut staged = match &scenario.scene {
             Scene::Tiles { map, seed } => tiles::staged(map, *seed)?,
             Scene::Faked {
                 area,
@@ -90,6 +102,7 @@ impl Show {
                 trees,
             } => faked::staged(*area, shapes, trees),
         };
+        alter(&mut staged);
         let made = started.elapsed();
         let started = Instant::now();
         // what the person set on the screen stays across a scenario: the water, the plants, the hour, the wind,

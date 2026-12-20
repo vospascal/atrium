@@ -150,6 +150,43 @@ impl Species {
         }
         MIX[0].0
     }
+
+    /// The tree of a wood standing with its foot at `(east, north)`, `by_the_tide` far in the oak wood of a
+    /// creek's banks (`scatter/trees.rs`): that wood's tree where a hash of the place is under it, else the
+    /// Dutch mix (`of_a_wood`), so the one wood goes over into the other tree by tree.
+    pub(crate) fn of_a_wood_by_the_tide((east, north): (f64, f64), by_the_tide: f64) -> Species {
+        let unit = cell_unit(
+            0,
+            (east * 100.0).round() as i64,
+            (north * 100.0).round() as i64,
+            0x7ee6,
+        );
+        if unit < by_the_tide {
+            Species::of_a_creek_wood((east, north))
+        } else {
+            Species::of_a_wood((east, north))
+        }
+    }
+
+    /// The tree of the wood on the banks of a creek of the sea standing with its foot at `(east, north)`: oak, with a
+    /// little ash. The western oak woods of the British Isles are sessile oak with few other trees in the
+    /// canopy (JNCC, habitat 91A0, "Old sessile oak woods with Ilex and Blechnum"); the woods of the Helford's
+    /// creeks are old oak coppice down to the water (Rackham, *The Ancient Woods of the Helford River*, 2019).
+    /// The shares are by eye. The sheets have one oak, drawn for both oaks.
+    fn of_a_creek_wood((east, north): (f64, f64)) -> Species {
+        const OAK: f64 = 0.9;
+        let unit = cell_unit(
+            0,
+            (east * 100.0).round() as i64,
+            (north * 100.0).round() as i64,
+            0x7ee5,
+        );
+        if unit < OAK {
+            Species::Oak
+        } else {
+            Species::Ash
+        }
+    }
 }
 
 #[cfg(test)]
@@ -184,5 +221,37 @@ mod tests {
         let beech = counts[&Species::Beech];
         assert!(oak > beech && beech > counts[&Species::Ash], "{counts:?}");
         assert!((480..640).contains(&oak), "{oak} oaks of 1600");
+    }
+
+    #[test]
+    fn a_wood_by_the_tide_is_oak_and_goes_over_into_the_mix_tree_by_tree() {
+        let count_oaks = |by_the_tide: f64| {
+            let mut oaks = 0;
+            for across in 0..40 {
+                for up in 0..40 {
+                    let at = (f64::from(across) * 4.3, f64::from(up) * -3.7);
+                    oaks += usize::from(
+                        Species::of_a_wood_by_the_tide(at, by_the_tide) == Species::Oak,
+                    );
+                }
+            }
+            oaks
+        };
+        // by the tide nine in ten are oaks, away from it the Dutch mix's third, and half way between
+        let (at_the_tide, half_way, away) = (count_oaks(1.0), count_oaks(0.5), count_oaks(0.0));
+        assert!(
+            (1_380..1_500).contains(&at_the_tide),
+            "{at_the_tide} oaks of 1600"
+        );
+        assert!((480..640).contains(&away), "{away} oaks of 1600");
+        assert!(
+            away < half_way && half_way < at_the_tide,
+            "{half_way} oaks of 1600 half way"
+        );
+        // a place away from the tide has the tree of a wood
+        assert_eq!(
+            Species::of_a_wood_by_the_tide((31.0, -12.5), 0.0),
+            Species::of_a_wood((31.0, -12.5))
+        );
     }
 }

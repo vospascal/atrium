@@ -87,6 +87,10 @@ impl Prints {
             ponds,
             arrivals,
             hills,
+            scarps,
+            cuts,
+            feet,
+            platforms,
             bars,
             beach,
             in_the_water,
@@ -94,6 +98,8 @@ impl Prints {
             // the current's, not the ground's: no height of the surface reads them
             current_tides: _,
             days_since_storm: _,
+            tidal,
+            low_water,
             prints: _,
         } = surface;
         let ChainField {
@@ -106,24 +112,34 @@ impl Prints {
             between_open_water,
             mouth,
             shore_index,
+            pocket,
         } = chains;
         let grid = Grid::new(bounds);
         let mut noted = Noted::over(&grid);
 
-        locator.each_edge(|low, high, ground, north| {
-            let made = text(&(ground, north));
+        // whether a region is a salt marsh is of its whole shore (`tidal.rs`), so it is noted along all its edges
+        // and at the middle of every cell
+        let salt = |region: Option<usize>| region.is_some_and(|region| tidal.salt[region]);
+        locator.each_edge(|low, high, ground, region, north| {
+            let made = text(&(ground, north, salt(Some(region))));
             noted.segment(EDGE, made, low, high);
         });
 
+        // a pocket beach's shore (`pocket.rs`) says so; every other chain is made as it was before there were any
         let chain_makes: Vec<u64> = (0..grounds.len())
             .map(|chain| {
-                text(&(
+                let made = text(&(
                     grounds[chain],
                     embankments[chain],
                     borders_water[chain],
                     borders_the_sea[chain],
                     between_open_water[chain],
-                ))
+                    tidal.sheltered_prints[chain],
+                ));
+                match pocket.as_ref().map(|shares| shares[chain]) {
+                    Some(share) if share > 0.0 => mixed(made, text(&share)),
+                    _ => made,
+                }
             })
             .collect();
         noted.chains(index, &chain_makes);
@@ -167,6 +183,16 @@ impl Prints {
             text(&(lake, sea, reach))
         });
 
+        // a sheltered creek's channel is run down its whole creek, so it may change far from an edit: each stretch is
+        // noted over all it reaches
+        for stretch in low_water.iter().flat_map(|carved| &carved.stretches) {
+            let (from, to) = (stretch.from, stretch.to);
+            let reach = stretch.half + stretch.floor[0].max(stretch.floor[1]) / STEEPEST_SIDE;
+            let low = Point::new(from.x.min(to.x) - reach, from.y.min(to.y) - reach);
+            let high = Point::new(from.x.max(to.x) + reach, from.y.max(to.y) + reach);
+            noted.note(low, high, CREEK_CHANNEL, text(stretch));
+        }
+
         let line_makes = noted.lines(WATER_LINE, water_lines);
         let ridge_makes = noted.lines(RAISED_LINE, raised_lines);
 
@@ -182,6 +208,55 @@ impl Prints {
             let centre = hex.centre();
             noted.note(centre, centre, HILL, text(&made));
         });
+        hills.each_down(|hex, amplitude| {
+            let centre = hex.centre();
+            noted.note(centre, centre, DOWN, text(&amplitude));
+        });
+        // slipped ground carries its ledges out over the ground beside it as far as the down is high (`ledges.rs`):
+        // each tile is noted over all of that
+        let carried = Point::new(super::ledges::reach(), super::ledges::reach());
+        hills.each_slipped(|centre| {
+            noted.note(centre - carried, centre + carried, SLIPPED, text(&centre))
+        });
+        // a down comes down to other land and to inland water under its scarp from farther than `REACH`: each
+        // border and each edge of water it comes down to is noted over all of its reach
+        if let Some(scarps) = scarps {
+            scarps.each_noted(&chain_makes, |low, high, made| {
+                noted.note(low, high, SCARP, made);
+            });
+        }
+        // a dry valley is cut into the down as far as its gentler side rises to the highest down: each valley is noted
+        // over all of that
+        if let Some(cuts) = cuts {
+            cuts.each(|low, high, valley| noted.note(low, high, VALLEY, text(valley)));
+        }
+        // a cliff's foot is as wide as the shore's plan makes it, which is read from the grounds round the shore:
+        // each segment of a foot with its widths is noted over all it reaches
+        if let Some(feet) = feet {
+            feet.each(|segment, widths, reach| {
+                let around = Point::new(reach, reach);
+                let low = Point::new(
+                    segment.start.x.min(segment.end.x),
+                    segment.start.y.min(segment.end.y),
+                );
+                let high = Point::new(
+                    segment.start.x.max(segment.end.x),
+                    segment.start.y.max(segment.end.y),
+                );
+                noted.note(
+                    low - around,
+                    high + around,
+                    FOOT,
+                    text(&(widths, segment.start, segment.end)),
+                );
+            });
+        }
+        // the sea's bed off a shore with a wave-cut platform is the platform's, mixed with the other shores' near them
+        if let Some(platforms) = platforms {
+            for index in platforms.indexes() {
+                noted.index(PLATFORM, index, &chain_makes);
+            }
+        }
         for bar in bars {
             let (low, high) = bar.bounds();
             noted.note(low, high, BAR, text(bar));
@@ -248,7 +323,7 @@ impl Prints {
                 let cell = row * noted.columns + column;
                 noted.cells[cell] = mixed(
                     mixed(noted.cells[cell], MIDDLE),
-                    text(&locator.ground(middle)),
+                    text(&(locator.ground(middle), salt(locator.region(middle)))),
                 );
             }
         }
@@ -408,6 +483,13 @@ const BEACH_SHORE: u64 = 15;
 const BEACH_MOUTH: u64 = 16;
 const MUI: u64 = 17;
 const MOUND: u64 = 18;
+const DOWN: u64 = 19;
+const SCARP: u64 = 20;
+const CREEK_CHANNEL: u64 = 21;
+const FOOT: u64 = 22;
+const PLATFORM: u64 = 23;
+const VALLEY: u64 = 24;
+const SLIPPED: u64 = 25;
 
 /// The numbers of the cells as they are being made.
 struct Noted {

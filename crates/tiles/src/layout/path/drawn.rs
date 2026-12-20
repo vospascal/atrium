@@ -22,6 +22,7 @@ pub(in crate::layout) fn drawn(way: &Way, lines: &[Line], chains: &[Chain]) -> P
         hexes: hexes_along(&line),
         crossings: crossings::along_line(&line, lines, chains),
         line,
+        drawn: true,
     }
 }
 

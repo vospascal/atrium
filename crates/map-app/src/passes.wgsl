@@ -14,6 +14,8 @@
 // and one drawn for each tree, a box round where its shadow can fall:
 //   vs_shadow, fs_shadow  how much of a pixel's point is in the shadow of the tree's crown or trunk, R8Unorm, the
 //               greatest of all the trees' (a point in two shadows is in one)
+// and one full-screen triangle into the same mask:
+//   fs_ground_shadow  how much of a pixel's point is in the shadow of the ground (a cliff, a dune, a dike)
 //
 // Nothing outside the map area (the palette's strip) is changed or read: a pass copies it and its taps stay inside.
 
@@ -39,6 +41,9 @@ struct Params {
     sun: vec4<f32>,
     // what a colour in a shadow is multiplied by (`sun::Light::shade`)
     shade: vec4<f32>,
+    // the ground's shadow's field (`ground_shadow.rs`): the west and north of its north west texel, the metres a
+    // texel, and 1 when it is drawn
+    ground: vec4<f32>,
     // walking, the haze far land fades into: its colour, and how far one can see in metres (0 is no haze)
     haze: vec4<f32>,
     // walking, the light's tint the sky is freed of, and 1
@@ -56,6 +61,7 @@ struct Params {
 @group(0) @binding(3) var view_depth: texture_2d<f32>;
 @group(0) @binding(4) var occlusion_map: texture_2d<f32>;
 @group(0) @binding(5) var shadow_mask: texture_2d<f32>;
+@group(0) @binding(6) var ground_field: texture_2d<u32>;
 
 const MSAA_SAMPLES: i32 = 4;
 // what the depth is where nothing was drawn: far beyond anything, and not to be reached
@@ -671,6 +677,96 @@ fn fs_shadow(in: ShadowOut) -> @location(0) vec4<f32> {
     let crown = crown_shadow(point, middle, in.foot.w, in.sizes.y, towards, pixel);
     let trunk = trunk_shadow(point, in.foot.xyz, in.sizes.z, in.sizes.w, towards, pixel);
     return vec4<f32>(max(crown, trunk), 0.0, 0.0, 0.0);
+}
+
+// ---- the ground's shadow ----
+//
+// A point is in the ground's shadow when it is under the shadow's top over its place (`ground_shadow.rs`): the
+// highest that the ground on the sun's side stands over it, lowered by the sun's slope over the way. The point is
+// the one the pixel shows, so the ground's shadow falls on the ground, the water, a crown, a post and (as the trees'
+// do) the grass, and it is drawn into the trees' mask by the greatest of the two: a point in both is in one shadow.
+// Under water the depth is the bed's, and what is seen is the surface: the point is taken where the way from the eye
+// meets the surface. Its edge is the sun's penumbra at the distance from what casts it, and a point takes the share of
+// it that its field says: where the ground only just turns from the sun, a little (`share_of_the_shadow`).
+
+// How far towards the sun a point is moved before it is looked up, in the widths of a pixel there, and how far up, in
+// metres: what is drawn is the mesh at a cell of several pixels where it is far (`terrain::GROUND_CELL_PIXELS`) and
+// the field holds the heights of every metre, so by the edge of a shadow, where `ground_at` does not light the point
+// whole, a slope drawn a few centimetres under its own samples would be under its own top. A point moved towards the sun along the sun's way never comes into a shadow it was out of, and
+// one in a shadow stays in it until it is moved past what casts it (`ground_shadow.rs`). By eye on
+// `chalk-cliff-tiles` and `dunes-from-the-sea-inland-wide-tiles` with `--debug`: the least with no speckle of shadow
+// on a lit slope.
+const GROUND_TOWARDS_SUN_PIXELS: f32 = 1.5;
+const GROUND_LIFT: f32 = 0.1;
+
+// A texel of the field: the shadow's top, how far (level) the shadow has come from what casts it (0 where the texel
+// is lit), the water's surface, far under everything where it is dry, and the share of the shadow the texel takes.
+fn ground_texel(texel: vec2<i32>) -> vec4<f32> {
+    let words = textureLoad(ground_field, texel, 0).xy;
+    let water_bits = bitcast<i32>(words.y) >> 16u;
+    let water = select(f32(water_bits) * GROUND_WATER_UNIT, -1.0e9, water_bits == GROUND_DRY);
+    let code = words.y & 0xffu;
+    let away = select(GROUND_AWAY_LEAST * exp2((f32(code) - 1.0) / GROUND_AWAY_STEPS), 0.0, code == 0u);
+    return vec4<f32>(bitcast<f32>(words.x), away, water, f32((words.y >> 8u) & 0xffu) / 255.0);
+}
+
+// The field over a point (east, north): the top and the distance between the four texels round it, the water's
+// surface the highest of theirs, and the share of the shadow between those of the four in a shadow (a lit texel's
+// would soften a cast shadow's edge to a texel's width); off the field no shadow and no water. Where the four are each lit the top is put
+// far down: a point over lit ground is lit at any height, and the mesh, drawn with a cell of up to 8 m where it is
+// far (`terrain::mesh_stride`), cuts under the rounded top of a hill by more than the lift covers (up to 3 m on the
+// bench's scenarios, the far mesh's test in `ground_shadow.rs`).
+fn ground_at(place: vec2<f32>) -> vec4<f32> {
+    let size = vec2<i32>(textureDimensions(ground_field));
+    let at = vec2<f32>(place.x - params.ground.x, params.ground.y - place.y) / params.ground.z;
+    if (any(at < vec2<f32>(0.0)) || any(at > vec2<f32>(size - vec2<i32>(1)))) {
+        return vec4<f32>(-1.0e9, 0.0, -1.0e9, 0.0);
+    }
+    let corner = min(vec2<i32>(floor(at)), max(size - vec2<i32>(2), vec2<i32>(0)));
+    let share = at - vec2<f32>(corner);
+    let north_west = ground_texel(corner);
+    let north_east = ground_texel(corner + vec2<i32>(1, 0));
+    let south_west = ground_texel(corner + vec2<i32>(0, 1));
+    let south_east = ground_texel(corner + vec2<i32>(1, 1));
+    let mixed = mix(mix(north_west.xy, north_east.xy, share.x), mix(south_west.xy, south_east.xy, share.x), share.y);
+    let water = max(max(north_west.z, north_east.z), max(south_west.z, south_east.z));
+    let lit = max(max(north_west.y, north_east.y), max(south_west.y, south_east.y)) == 0.0;
+    let weights = vec4<f32>((1.0 - share.x) * (1.0 - share.y), share.x * (1.0 - share.y), (1.0 - share.x) * share.y, share.x * share.y)
+        * vec4<f32>(vec4<bool>(north_west.y > 0.0, north_east.y > 0.0, south_west.y > 0.0, south_east.y > 0.0));
+    let shares = vec4<f32>(north_west.w, north_east.w, south_west.w, south_east.w);
+    let taken = dot(weights, shares) / max(dot(weights, vec4<f32>(1.0)), 1.0e-6);
+    return vec4<f32>(select(mixed.x, -1.0e9, lit), mixed.y, water, taken);
+}
+
+@fragment
+fn fs_ground_shadow(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(frag.xy);
+    let z = depth_at(at);
+    if (z > FAR_FROM || !inside_area_i(at)) {
+        return vec4<f32>(0.0);
+    }
+    var point = world_at(at, z);
+    let pixel = z * length(params.right.xyz);
+    let water = ground_at(point.xy).z;
+    let eye = params.position.xyz;
+    if (point.z < water && eye.z > water) {
+        point = eye + (point - eye) * ((eye.z - water) / (eye.z - point.z));
+    }
+    let towards = params.sun.xyz;
+    let level = max(length(towards.xy), 1.0e-3);
+    var moved = point + towards * (GROUND_TOWARDS_SUN_PIXELS * pixel);
+    let field = ground_at(moved.xy);
+    // lifted by as much of the lift as the share of the shadow taken there (`LIT_WITHIN` in `ground_shadow.rs`):
+    // where the ground only just turns from the sun the shadow comes on where it turns
+    let lift = GROUND_LIFT * field.w;
+    moved.z += lift;
+    // the sun is a disc: from an edge `away` metres off (level) its rays come down over a height of twice the
+    // distance times the tangent of its angular radius over the square of the cosine of its elevation; and at
+    // least over half a pixel, as the height the sun's way falls across it; and it comes on over at least the
+    // lift's height again, not at once at the lift
+    let soft = max(field.y * SUN_SPREAD / (level * level), 0.5 * pixel * towards.z / level);
+    let shadow = smoothstep(-soft, max(soft, lift), field.x - moved.z);
+    return vec4<f32>(shadow * field.w, 0.0, 0.0, 0.0);
 }
 
 // ---- depth of field ----

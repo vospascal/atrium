@@ -18,7 +18,7 @@ pub const TABLE_STEPS: usize = 64;
 pub const RIPPLE_STEPS: usize = 16;
 
 /// A number as a WGSL float: always with a point or an exponent, or it would be an integer.
-fn float(value: f64) -> String {
+pub(crate) fn float(value: f64) -> String {
     let text = format!("{:?}", value as f32);
     if text.contains(['.', 'e']) {
         text
@@ -119,6 +119,13 @@ pub fn constants() -> String {
     constant("DRY_RIPPLE_LENGTH", ripple.length);
     constant("DRY_RIPPLE_HEIGHT", ripple.height);
     constant("DRY_RIPPLE_STOSS", ripple.stoss);
+    // the rocks of the cliffs' faces (`rock.rs`), and the debug view that shows what the shader is given of them
+    text.push_str(&crate::rock::constants());
+    let _ = writeln!(
+        text,
+        "const DEBUG_ROCK: u32 = {}u;",
+        crate::debug_view::DebugView::Rock.index()
+    );
     let _ = writeln!(text, "const TABLE_STEPS: i32 = {TABLE_STEPS};");
     let _ = writeln!(text, "const RIPPLE_STEPS: i32 = {RIPPLE_STEPS};");
     // the table of how much a current against the waves raises them (`wave_current.rs`)
@@ -144,6 +151,8 @@ pub fn constants() -> String {
         float(green),
         float(blue)
     );
+    // what the sea does at a steep shore (`steep_shore.rs`)
+    text.push_str(&crate::steep_shore::constants());
     // the look: how many numbers, and a function for each (`look.rs`)
     text.push_str(&crate::plants::bed_constants());
     text.push_str(&crate::look::WATER.wgsl());

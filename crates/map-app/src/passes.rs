@@ -20,6 +20,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::camera::PassView;
 use crate::debug_view::DebugView;
+use crate::ground_shadow::{self, GroundShadow};
 use crate::landmarks::LampsTold;
 use crate::look::{self, Look};
 use crate::sun::{self, Light};
@@ -146,6 +147,9 @@ pub struct PassUniform {
     pub sun: [f32; 4],
     /// What a colour in a shadow is multiplied by, red, green and blue (`Light::shade`).
     pub shade: [f32; 4],
+    /// The ground's shadow (`ground_shadow.rs`): the west and north of its field's north west texel, the metres a
+    /// texel, and 1 when it is drawn (`PassPlan::with_ground_shadow`).
+    pub ground: [f32; 4],
     /// The haze far land fades into while walking: its colour (the sky's at the horizon) and how far one can
     /// see in metres (`haze_visibility`); 0 as the distance is no haze.
     pub haze: [f32; 4],
@@ -167,6 +171,8 @@ pub struct PassPlan {
     /// The trees' shadows by the sun, which need the depth as the occlusion does: there is a sun, and its
     /// shadows can be seen.
     pub shadows: bool,
+    /// The ground's shadow under that sun, when some ground stands in its way (`with_ground_shadow`).
+    pub ground_shadow: Option<Arc<GroundShadow>>,
     /// The far land fading into the sky's haze, from eye height.
     pub haze: bool,
     /// The light of a lighthouse in the haze: a lamp shows.
@@ -179,6 +185,17 @@ impl PassPlan {
     /// Whether the passes are on for any reason (a debug view of them counts).
     pub fn any(&self) -> bool {
         self.depth_of_field || self.occlusion || self.shadows || self.haze || self.lamps
+    }
+
+    /// The plan with the ground's shadow of the sun it casts shadows by, if there is such a sun and the field has
+    /// ground in its way somewhere: otherwise it is as it was, and the pass reads no field.
+    pub fn with_ground_shadow(mut self, field: Option<Arc<GroundShadow>>) -> PassPlan {
+        if let Some(field) = field.filter(|field| self.shadows && field.any()) {
+            let [west, north, cell] = field.place();
+            self.uniform.ground = [west, north, cell, 1.0];
+            self.ground_shadow = Some(field);
+        }
+        self
     }
 }
 
@@ -274,6 +291,7 @@ pub fn plan(
         ],
         sun: sun.map_or([0.0; 4], |([east, north, up], _)| [east, north, up, 1.0]),
         shade: sun.map_or([1.0; 4], |(_, [red, green, blue])| [red, green, blue, 1.0]),
+        ground: [0.0; 4],
         haze: haze.map_or([0.0; 4], |[red, green, blue]| {
             [
                 red,
@@ -294,6 +312,7 @@ pub fn plan(
         depth_of_field: depth_of_field && (radius > 0.0 || circle),
         occlusion,
         shadows: sun.is_some(),
+        ground_shadow: None,
         haze: haze.is_some(),
         lamps: lamps_show,
         look: frame_look.clone(),
@@ -336,6 +355,13 @@ pub fn shader_text() -> String {
     text.push_str(&format!(
         "// how far below the lower of a tree's foot and the paper its shadow is looked for (`passes::SHADOW_BELOW_THE_FOOT`)\nconst BELOW_THE_FOOT: f32 = {:?};\n",
         SHADOW_BELOW_THE_FOOT as f32
+    ));
+    text.push_str(&format!(
+        "// the ground's shadow's field (`ground_shadow.rs`): the least distance from what casts it and its codes a doubling, the metres a unit of the water's surface, and the surface where there is no water\nconst GROUND_AWAY_LEAST: f32 = {:?};\nconst GROUND_AWAY_STEPS: f32 = {:?};\nconst GROUND_WATER_UNIT: f32 = {:?};\nconst GROUND_DRY: i32 = {};\n",
+        ground_shadow::AWAY_LEAST as f32,
+        ground_shadow::AWAY_STEPS_A_DOUBLING as f32,
+        ground_shadow::WATER_UNIT as f32,
+        ground_shadow::DRY,
     ));
     text.push_str(&look::FRAME.wgsl());
     text.push_str(include_str!("passes.wgsl"));

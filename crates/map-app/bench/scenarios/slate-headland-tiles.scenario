@@ -1,0 +1,20 @@
+shows:  A narrow slate headland on real tiles, from the sea: a raised ridge three tiles wide runs south from plain slate at its neck into the sea and forks at its tip; it climbs 10 m a ring from the neck, but its two cliffs, walls of bare rock 12 m high under slopes of 45 degrees, leave it a rounded spine of 32 to 46 m, lower where it forks; pasture behind the plain slate to the north
+scene:  tiles
+seed:   1
+map:
+  pa pa pa sl sl sl sl sl sl pa pa pa pa
+   pa pa sl sl sl sl sl sl sl sl pa pa pa
+  se se sl sl sl sl sl sl sl se se se se
+   se se se se sl sl sl se se se se se se
+  se se se se sl+ sl+ sl+ se se se se se se
+   se se se se sl+ sl+ sl+ se se se se se
+  se se se se sl+ sl+ sl+ se se se se se se
+   se se se se sl+ sl+ sl+ se se se se se
+  se se se sl+ sl+ se sl+ sl+ se se se se se
+   se se se sl+ se se se sl+ se se se se
+  se se se se se se se se se se se se se
+camera: view=170,-170,420 tilt=60 turn=20
+wind:   4,225
+hour:   14
+times:  0
+sketch: docs/sketches/cornwall-headland-wide.png crop=0,0,1,1

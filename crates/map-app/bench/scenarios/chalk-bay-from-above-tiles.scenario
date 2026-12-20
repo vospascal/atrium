@@ -1,0 +1,20 @@
+shows:  The chalk bay between two raised points from straight above at high water: the shingle a crescent held between the two points, widest at the bay's head, none at the points' tips
+scene:  tiles
+seed:   1
+map:
+  ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+
+   ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+
+  ch+ ch+ ch+ se  se  se  ch+ ch+ ch+
+   ch+ ch+ se  se  se  se  ch+ ch+ ch+
+  se  ch+ se  se  se  se  se  ch+ se
+   se  ch+ ch+ se  se  se  ch+ se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+camera: view=125,-90,330 tilt=0 turn=0
+wind:   4,225
+hour:   14
+times:  0

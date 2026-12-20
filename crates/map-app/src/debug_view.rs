@@ -30,11 +30,16 @@ pub enum DebugView {
     Occlusion,
     /// How near the swell is to breaking, and how much a current against it raises it (`wave_current.rs`).
     Breaking,
+    /// What the ground's shader is given of a rock (`rock.rs`): turf, the brow's soil, the bare face, the cliff's
+    /// foot, and the bands and joints it draws on the face.
+    Rock,
+    /// What the sea does at a steep shore and how far its white water reaches (`steep_shore.rs`).
+    Shore,
 }
 
 impl DebugView {
     /// Every view, in the order the key goes through them.
-    pub const ALL: [DebugView; 15] = [
+    pub const ALL: [DebugView; 17] = [
         DebugView::Off,
         DebugView::Depth,
         DebugView::Flow,
@@ -50,6 +55,10 @@ impl DebugView {
         DebugView::Circle,
         DebugView::Occlusion,
         DebugView::Breaking,
+        // the shore's is before the rock's: the water's shader knows its views by their numbers, and the rock's by
+        // a constant written from this list (`DEBUG_ROCK`)
+        DebugView::Shore,
+        DebugView::Rock,
     ];
 
     pub fn name(self) -> &'static str {
@@ -69,6 +78,8 @@ impl DebugView {
             DebugView::Circle => "circle",
             DebugView::Occlusion => "occlusion",
             DebugView::Breaking => "breaking",
+            DebugView::Rock => "rock",
+            DebugView::Shore => "shore",
         }
     }
 
@@ -153,6 +164,12 @@ impl DebugView {
             DebugView::Breaking => {
                 "breaking: the swell's mean wave over the height at which it breaks there at this tide, dark blue = far from it, green half way, white = it breaks; red over it as much as a current against the waves raises them (full at half as high again); sea only"
             }
+            DebugView::Rock => {
+                "rock: what the ground's shader is given of a rock, grey = none; on it green = turf, orange = the cliff's foot, brown = the brow's soil, white = the bare face, its flint bands blue and its joints red"
+            }
+            DebugView::Shore => {
+                "shore: what the sea's mean wave does at a steep shore (steeper than 1 in 4), green = it plunges, yellow = it collapses or surges up the face, red = it breaks against a wall, blue = a wall throws it back (it stands), grey = it spills; bright inside the band of white water, dark out to where the shore reaches (11 m), the grey darker where no steep shore is near enough to be looked for; sea only"
+            }
         }
     }
 }
@@ -175,7 +192,12 @@ mod tests {
         assert_eq!(DebugView::default(), DebugView::Off);
         assert_eq!(DebugView::Off.index(), 0);
         let indices: Vec<u32> = DebugView::ALL.map(DebugView::index).to_vec();
-        assert_eq!(indices, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+        assert_eq!(
+            indices,
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        );
+        // the water's shader draws the shore's view by its number
+        assert_eq!(DebugView::Shore.index(), 15);
     }
 
     #[test]

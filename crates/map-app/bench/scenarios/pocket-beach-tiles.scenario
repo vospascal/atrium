@@ -1,0 +1,20 @@
+shows:  A pocket beach on real tiles: four tiles of sand between two shoulders of raised heath that reach out into the sea, a lowered valley of pasture behind; the sand rises from the water to a berm and meets the valley, with no foredune, no bar and no muis; at high water
+scene:  tiles
+seed:   1
+map:
+  he+ he+ he+ pa- pa- pa- he+ he+ he+
+   he+ he+ he+ pa- pa- he+ he+ he+ he+
+  he+ he+ he+ sa  sa  sa  he+ he+ he+
+   he+ he+ sa  sa  sa  sa  he+ he+ he+
+  se  he+ sa  se  se  se  sa  he+ se
+   se  he+ he+ se  se  se  he+ se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+camera: view=130,-70,150 tilt=55 turn=0
+wind:   4,225
+hour:   14
+times:  0

@@ -11,16 +11,23 @@
 //! of world-fixed noise, dies away to nothing on every border, so it never
 //! breaks that. Hills and hollows are laid on last (`hills::shape`).
 //!
-//! Two kinds of ground have more than a level and a wander, if their kind says
+//! Some kinds of ground have more than a level and a wander, if their kind says
 //! so: sand by the sea stands as the foredune's profile (`foredune`), which
 //! takes the place of the sea's pull and is what the other borders then pull
-//! from; and wet ground by open water has swales (`swales`), part of the wander.
+//! from; wet ground by open water has swales (`swales`), part of the wander;
+//! and chalk and slate stand as downs (`downs`), which come down to other land
+//! on their own ground (the border between them stands at the other land's
+//! level and pulls neither), and end in a cliff at the sea (`cliff`), which
+//! takes the place of the sea's pull and of its calming of the wander; where the person has lowered chalk at the sea
+//! the cliff gives way to ledges (`ledges`). Where two
+//! kinds of downs meet, each is blended with the other near their border
+//! (`DOWNS_BLENDED`).
 
-use crate::kinds::{rules, Land, Role, TileKind};
+use crate::kinds::{rules, Cliff, Land, Role, TileKind};
 use crate::point::{smoothstep, Point};
 use crate::random::value_noise;
 
-use super::{foredune, hills, slufter, swales, Surface};
+use super::{cliff, downs, foredune, hills, ledges, slufter, swales, Surface};
 
 /// The farthest a border pulls the height, in metres.
 const LONGEST_REACH: f64 = 14.0;
@@ -32,6 +39,114 @@ const REACH_PER_METRE: f64 = 4.0;
 const SALT_RELIEF: u64 = 0x6865_6967_6874_0001;
 
 pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: Land) -> f64 {
+    let own = alone(surface, point, ground, land);
+    let own = match land.cliff {
+        Some(cliff) => up_to_the_land_beside(surface, point, ground, cliff, own),
+        None => own,
+    };
+    if land.downs.is_none() {
+        return own;
+    }
+    // the nearest border with another kind that stands as downs
+    let mut beside: Option<(TileKind, Land, f64)> = None;
+    surface
+        .chains
+        .index
+        .within(point, DOWNS_BLENDED, |segment| {
+            if !surface.chains.separates(segment.owner, ground) {
+                return;
+            }
+            let other = surface.chains.other(segment.owner, ground);
+            let Role::Ground(other_land) = rules(other).role else {
+                return;
+            };
+            if other_land.downs.is_none() || other == ground {
+                return;
+            }
+            let distance = segment.distance(point);
+            if beside.is_none_or(|(_, _, nearest)| distance < nearest) {
+                beside = Some((other, other_land, distance));
+            }
+        });
+    let Some((other, other_land, distance)) = beside else {
+        return own;
+    };
+    let share = 0.5 * (1.0 - smoothstep(0.0, DOWNS_BLENDED, distance));
+    own + share * (alone(surface, point, other, other_land) - own)
+}
+
+/// How far from a border between two kinds that stand as downs the two are blended, in metres: half of each on
+/// the border, from both sides, and the ground's own wholly from this far. Each kind comes down to other land
+/// under its own scarp, measured from its own borders, and is cut by its own cliff from its own shore, so where
+/// chalk met slate the two stood apart on their border (1.5 m in a tenth of a metre by a pasture, a wall's
+/// height by the sea). Wide enough that a difference of 15 m leans the ground by no more than 1 in 2.5. By eye.
+const DOWNS_BLENDED: f64 = 30.0;
+
+/// How far from its border with a land with no cliff a ground with a cliff is lifted to that land's height where
+/// the cliff cuts it lower, in metres: by eye, so the lift of a dune's 5 m leans the ground by no more than 1 in 1.3,
+/// under the face's slope.
+const END_BLENDED: f64 = 10.0;
+
+/// The height `own` of `ground`, a ground with a cliff, at `point`, lifted near a border with a land with no cliff
+/// to that land's own height there where it stands higher: on the border wholly, and from `END_BLENDED` away not at
+/// all, by a smoothstep; only within `END_BLENDED` of its shore with open water, where the cliff cuts it, and fading
+/// by a smoothstep away from it; and rising from that shore no steeper than the cliff's face, so the shore stays at 0. Of several such lands near, the one that lifts the most, so the lift has no step where the nearest of them
+/// changes.
+///
+/// Where a cliff ends at the sea beside other land the cliff's foot, measured from its own shore, met that land as
+/// measured from its own: by a heath, whose ground stands 2 m over the sea a few metres in, the chalk stood at its
+/// foot's 0.1 m, a step of 1.7 m along the border down to the shore, and by sand's foredune more. Away from the
+/// sea the scarp brings the down to the other land's level on the border, so nothing is lifted there.
+fn up_to_the_land_beside(
+    surface: &Surface,
+    point: Point,
+    ground: TileKind,
+    cliff: Cliff,
+    own: f64,
+) -> f64 {
+    // the nearest border with each land with no cliff within reach, and the nearest shore of this ground with open
+    // water, the sea's or a lake's
+    let mut beside: Vec<(TileKind, Land, f64)> = Vec::new();
+    let mut from_the_water = END_BLENDED;
+    surface.chains.index.within(point, END_BLENDED, |segment| {
+        if !surface.chains.separates(segment.owner, ground) {
+            return;
+        }
+        let distance = segment.distance(point);
+        if surface.chains.borders_open_water(segment.owner) {
+            from_the_water = from_the_water.min(distance);
+            return;
+        }
+        let other = surface.chains.other(segment.owner, ground);
+        let Role::Ground(other_land) = rules(other).role else {
+            return;
+        };
+        if other_land.cliff.is_some() {
+            return;
+        }
+        match beside.iter_mut().find(|(kind, ..)| *kind == other) {
+            Some((_, _, nearest)) => *nearest = nearest.min(distance),
+            None => beside.push((other, other_land, distance)),
+        }
+    });
+    let mut lifted = own;
+    for (other, other_land, distance) in beside {
+        if distance >= END_BLENDED {
+            continue;
+        }
+        // rising from the shore no steeper than the face, so the shore stays at 0
+        let theirs =
+            alone(surface, point, other, other_land).min(cliff.face_slope * from_the_water);
+        // only where the cliff cuts the ground, by the water: away from it the scarp meets the other land already
+        let share = (1.0 - smoothstep(0.0, END_BLENDED, distance))
+            * (1.0 - smoothstep(0.0, END_BLENDED, from_the_water));
+        lifted = lifted.max(own + share * (theirs - own));
+    }
+    lifted
+}
+
+/// The height of `ground` at `point` by its own figures alone.
+fn alone(surface: &Surface, point: Point, ground: TileKind, land: Land) -> f64 {
     // Where the sea's foredune reaches, the sand stands at its profile and not
     // at its level, and the sea's own pull is already in it.
     let dune = if land.foredune {
@@ -58,12 +173,21 @@ pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: La
 
     let (mut pulls, mut weights, mut strongest, mut calm) = (0.0, 0.0, 0.0_f64, 1.0);
     for (chain, distance) in near {
-        let edge = edge_height(land, rules(surface.chains.other(chain, ground)).role);
+        // The sea's shore, for ground with a cliff, is the cliff's (`cliff::capped`): the down runs on to it,
+        // wander and all, and the cliff cuts it off.
+        if land.cliff.is_some() && surface.chains.borders_sea(chain) {
+            continue;
+        }
+        let other = rules(surface.chains.other(chain, ground)).role;
+        let edge = edge_height(land, other);
         // The sea's shore, for sand with a foredune, is held by the profile: it is
         // what the height already is, so it pulls it nowhere, but it still counts
         // against the other borders (on the shore itself it is the only one that
         // does, so the shore is at exactly 0) and the wander still dies away on it.
-        let held = land.foredune && surface.chains.borders_sea(chain);
+        // So is a border of a down with other land, by the scarp (`downs`).
+        let held = (land.foredune && surface.chains.borders_sea(chain))
+            || (land.downs.is_some()
+                && matches!(other, Role::Ground(beside) if beside.downs.is_none()));
         let reach = if held {
             (REACH_PER_METRE * (land.level - edge).abs()).clamp(SHORTEST_REACH, LONGEST_REACH)
         } else {
@@ -111,7 +235,23 @@ pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, land: La
     let height = if slufter.is_some() {
         base
     } else {
-        hills::shape(surface, point, base, over)
+        // a down rises with its raised tiles and comes down to other land under its scarp, and a cliff cuts it
+        // off at the sea; the hills of other kinds' raised tiles are laid on after, as on any ground
+        let down = land.downs.map_or(base, |downs| {
+            downs::height(surface, point, ground, downs, base)
+        });
+        let cut = land
+            .cliff
+            .map_or(down, |profile| cliff::capped(surface, point, profile, down));
+        let shaped = hills::shape(surface, point, cut, over);
+        // where the person has lowered chalk at the sea the ground has slipped, and stands in ledges (`ledges`)
+        match land
+            .cliff
+            .and_then(|cliff| cliff.slips.map(|slips| (cliff, *slips)))
+        {
+            Some((cliff, slips)) => ledges::cut(surface, point, cliff, slips, shaped),
+            None => shaped,
+        }
     };
     rounded_off(surface, point, ground, land, height)
 }
@@ -183,7 +323,7 @@ fn rounded_off(surface: &Surface, point: Point, ground: TileKind, land: Land, he
 }
 
 /// The point of the segment from `start` to `end` nearest `point`.
-fn nearest_on(start: Point, end: Point, point: Point) -> Point {
+pub(super) fn nearest_on(start: Point, end: Point, point: Point) -> Point {
     let along = end - start;
     let length_squared = along.x * along.x + along.y * along.y;
     if length_squared < 1e-12 {
@@ -194,10 +334,16 @@ fn nearest_on(start: Point, end: Point, point: Point) -> Point {
     start + along * share
 }
 
-/// The height on a chain between `land` and what is on its other side.
+/// The height on a chain between `land` and what is on its other side: between two lands the mean of their
+/// levels, but a down comes down to other land on its own ground, so a border of a down with other land is at
+/// the other land's level, from both sides.
 fn edge_height(land: Land, other: Role) -> f64 {
     match other {
-        Role::Ground(beside) => (land.level + beside.level) / 2.0,
+        Role::Ground(beside) => match (land.downs, beside.downs) {
+            (Some(_), None) => beside.level,
+            (None, Some(_)) => land.level,
+            (Some(_), Some(_)) | (None, None) => (land.level + beside.level) / 2.0,
+        },
         Role::OpenWater(_) => 0.0,
         // A chain separates grounds, which are land or open water.
         Role::Pool(_) | Role::Line(_) => land.level,

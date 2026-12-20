@@ -179,7 +179,12 @@ pub(crate) fn is_laid_out(first: TileKind, second: TileKind) -> bool {
 fn overridden(first: TileKind, second: TileKind) -> Option<Border> {
     use TileKind::{Carr, Damp, Lake, Marsh, Meadow, Pasture, Sand, Sea};
     let is_class = |kind: TileKind, wanted: &[Class]| matches!(rules(kind).role, Role::Ground(land) if wanted.contains(&land.class));
+    // ground that ends in a cliff at the sea (chalk, slate) has nothing drawn along its edge with open water: its
+    // foot is the cliff's (`layout/height/cliff.rs`), and a peat edge, a rough ground's, is no foot of a cliff
+    let has_cliff =
+        |kind: TileKind| matches!(rules(kind).role, Role::Ground(land) if land.cliff.is_some());
     match (first, second) {
+        (Lake | Sea, other) | (other, Lake | Sea) if has_cliff(other) => Some(Border::Fade),
         (Pasture | Meadow, Damp) | (Damp, Pasture | Meadow) => Some(Border::Fade),
         (Carr, other) | (other, Carr) if is_class(other, &[Class::Grass]) => Some(Border::Scrub),
         (Lake | Sea, Sand) | (Sand, Lake | Sea) => Some(Border::Beach),

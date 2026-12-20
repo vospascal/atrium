@@ -141,7 +141,8 @@ pub fn beacon(kind: LandmarkKind) -> Option<&'static Beacon> {
         LandmarkKind::BeachPost
         | LandmarkKind::RoundBale
         | LandmarkKind::GroynePoles
-        | LandmarkKind::GroyneStones => None,
+        | LandmarkKind::GroyneStones
+        | LandmarkKind::ChalkBlocks => None,
     }
 }
 

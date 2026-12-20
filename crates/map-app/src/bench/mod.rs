@@ -80,8 +80,12 @@ pub fn run(command: command::Command) -> Result<(), String> {
             wind,
             debug,
             passes,
+            hour,
+            camera,
         } => {
-            let scenario = chosen(&[scenario])?.remove(0);
+            let scenario = chosen(&[scenario])?
+                .remove(0)
+                .seen(hour, camera.as_deref())?;
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
             show.set_debug(debug);
@@ -95,8 +99,16 @@ pub fn run(command: command::Command) -> Result<(), String> {
             )?
             .write_png(&output)
         }
-        Command::Profile { only, size, frames } => {
-            let scenarios = chosen(&only)?;
+        Command::Profile {
+            only,
+            size,
+            frames,
+            hour,
+        } => {
+            let scenarios = chosen(&only)?
+                .into_iter()
+                .map(|scenario| scenario.seen(hour, None))
+                .collect::<Result<Vec<_>, _>>()?;
             let mut show = show::Show::headless(size.0, size.1)?;
             let milliseconds = |time: std::time::Duration| time.as_secs_f64() * 1000.0;
             println!(
@@ -252,6 +264,156 @@ mod tests {
                     }
                 }
             }
+            assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
+        }
+
+        /// **Nothing of the drawing shows on a bare face of rock**: no contour, contour number, hex edge or path, on
+        /// every map with a cliff and from near and far. The scene is drawn twice, once with its chunks' pictures as
+        /// they are and once with every pixel of them magenta, and where the rock's debug view shows the face proper
+        /// (its white, under the brow's soil and over the splash zone) the two must be the same: what is drawn there
+        /// does not read the picture at all. The face is found in the debug view drawn both ways too, as a pixel white
+        /// in both (the debug view dims the picture where there is no rock, so a pixel that follows the picture is
+        /// not the face), and only where its eight neighbours are face, so the face's own edge, a pixel that is part
+        /// turf, is not judged.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn nothing_of_the_drawing_shows_on_a_bare_face() {
+            use crate::bench::staged::Staged;
+            use crate::debug_view::DebugView;
+            use crate::image::Image;
+
+            let Some(mut show) = headless_or_loud_skip(approved::SIZE) else {
+                return;
+            };
+            fn magenta(staged: &mut Staged) {
+                for (_, chunk) in &mut staged.chunks {
+                    for level in &mut chunk.levels {
+                        for pixel in level.pixels.chunks_exact_mut(4) {
+                            pixel[..3].copy_from_slice(&[255, 0, 255]);
+                        }
+                    }
+                }
+            }
+            let picture = |show: &mut show::Show,
+                           scenario: &scenario::Scenario,
+                           debug: DebugView,
+                           magenta_drawing: bool|
+             -> Image {
+                show.set_debug(debug);
+                if magenta_drawing {
+                    show.load_altered(scenario, magenta).unwrap();
+                } else {
+                    show.load(scenario).unwrap();
+                }
+                show.picture(scenario.times[0], scenario.wind).unwrap()
+            };
+            let scenarios = scenario::load_all(&scenarios_directory()).unwrap();
+            let named = |name: &str| {
+                scenarios
+                    .iter()
+                    .find(|scenario| scenario.name == name)
+                    .unwrap_or_else(|| panic!("no scenario {name}"))
+                    .clone()
+            };
+            let mut close = named("chalk-cliff-tiles");
+            close.camera = scenario::Camera {
+                east: 40.0,
+                north: -200.0,
+                metres_across: 110.0,
+                tilt_degrees: 70.0,
+                turn_degrees: 40.0,
+            };
+            // from straight above a face of 75 degrees is a strip a quarter of its height wide: the 100 m one
+            let mut from_above = named("chalk-cliff-tiles");
+            from_above.camera = scenario::Camera {
+                east: 40.0,
+                north: -200.0,
+                metres_across: 200.0,
+                tilt_degrees: 0.0,
+                turn_degrees: 0.0,
+            };
+            let views = [
+                named("chalk-cliff-tiles"),
+                named("chalk-bluff-tiles"),
+                close,
+                from_above,
+            ];
+            let mut failures = Vec::new();
+            for (index, scenario) in views.iter().enumerate() {
+                show.resized(approved::SIZE.0, approved::SIZE.1, 1.0);
+                let debug_as_drawn = picture(&mut show, scenario, DebugView::Rock, false);
+                let debug_magenta = picture(&mut show, scenario, DebugView::Rock, true);
+                let as_drawn = picture(&mut show, scenario, DebugView::Off, false);
+                let in_magenta = picture(&mut show, scenario, DebugView::Off, true);
+                let (width, height) = (as_drawn.width as usize, as_drawn.height as usize);
+                let pixel = |image: &Image, column: usize, row: usize| {
+                    let at = (row * width + column) * 4;
+                    [image.pixels[at], image.pixels[at + 1], image.pixels[at + 2]]
+                };
+                // the rock view's white with no more than a hundredth of its green for turf in it: a pixel a
+                // few hundredths turf (a spread of 3) is a few hundredths the drawing's too, rightly, and was
+                // judged as face where a cliff's end slopes down to the land beside it
+                let white = |colour: [u8; 3]| {
+                    colour.iter().all(|&channel| channel > 230)
+                        && colour.iter().max().unwrap() - colour.iter().min().unwrap() <= 1
+                };
+                let face = |column: usize, row: usize| {
+                    let (drawn, painted) = (
+                        pixel(&debug_as_drawn, column, row),
+                        pixel(&debug_magenta, column, row),
+                    );
+                    white(drawn) && drawn == painted
+                };
+                let (mut judged, mut differ, mut most) = (0usize, 0usize, 0u8);
+                let mut where_differ = Vec::new();
+                for row in 1..height - 1 {
+                    for column in 1..width - 1 {
+                        let all_face = (row - 1..=row + 1).all(|near_row| {
+                            (column - 1..=column + 1).all(|near_column| face(near_column, near_row))
+                        });
+                        if !all_face {
+                            continue;
+                        }
+                        judged += 1;
+                        let (drawn, painted) = (
+                            pixel(&as_drawn, column, row),
+                            pixel(&in_magenta, column, row),
+                        );
+                        let difference = drawn
+                            .iter()
+                            .zip(painted)
+                            .map(|(one, other)| one.abs_diff(other))
+                            .max()
+                            .unwrap();
+                        if difference > 1 {
+                            differ += 1;
+                            if where_differ.len() < 8 {
+                                where_differ
+                                    .push(format!("({column}, {row}) {drawn:?} {painted:?}"));
+                            }
+                        }
+                        most = most.max(difference);
+                    }
+                }
+                // a view with too little face would check nothing
+                let share = judged as f64 / (width * height) as f64;
+                if share < 0.02 {
+                    failures.push(format!(
+                        "view {index} ({}): only {:.1}% of the picture is face",
+                        scenario.name,
+                        share * 100.0
+                    ));
+                }
+                if differ > 0 {
+                    failures.push(format!(
+                        "view {index} ({}): {differ} of {judged} pixels of the face follow the drawing, by up to {most}, \
+                         at {}",
+                        scenario.name,
+                        where_differ.join(", ")
+                    ));
+                }
+            }
+            show.set_debug(DebugView::Off);
             assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
         }
     }

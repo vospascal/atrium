@@ -88,6 +88,17 @@ pub(crate) fn smoothstep(from: f64, to: f64, value: f64) -> f64 {
     along * along * (3.0 - 2.0 * along)
 }
 
+/// The smaller of `first` and `second` with the corner where they cross rounded over `round` (the polynomial
+/// smooth minimum): exactly the smaller where they are `round` or more apart, at most `round / 4` under it
+/// where they are equal, and with no crease. `round` of 0 or less is the plain minimum.
+pub(crate) fn smooth_min(first: f64, second: f64, round: f64) -> f64 {
+    if round <= 0.0 {
+        return first.min(second);
+    }
+    let near = (round - (first - second).abs()).max(0.0) / round;
+    first.min(second) - near * near * round / 4.0
+}
+
 impl Add for Point {
     type Output = Point;
     fn add(self, other: Point) -> Point {

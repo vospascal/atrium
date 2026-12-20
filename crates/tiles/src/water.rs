@@ -19,7 +19,8 @@ use std::sync::Arc;
 
 use crate::flow;
 use crate::heights::{grid_of, Heights};
-use crate::kinds::{rules, Role, TileKind, TIDE_RANGE_METRES};
+use crate::kinds::{rules, LineFamily, Role, TileKind, TIDE_RANGE_METRES};
+use crate::layout::TRICKLE;
 use crate::layout::{Circulation, LakeField, Layout, Line, Origin, Pool, SeaCurrent};
 use crate::piece::Piece;
 use crate::point::Point;
@@ -350,7 +351,7 @@ impl Water {
             read: print,
         };
         for (index, point, depth) in wet {
-            let Some((kind, flow)) = near.kind_at(layout, point) else {
+            let Some((kind, flow, line)) = near.kind_at(layout, point) else {
                 continue;
             };
             water.depths[index] = depth as f32;
@@ -361,7 +362,21 @@ impl Water {
                     layout.surface.tide_share(point, kind == WaterKind::Sea) as f32
                 }
                 WaterKind::Slufter => 1.0,
-                _ => 0.0,
+                // the tide runs up a line from where it ends in tidal water, and the line's water falls with it
+                // to a trickle over the floor of its channel (`height/tidal.rs`)
+                WaterKind::Stream | WaterKind::Ditch | WaterKind::Canal | WaterKind::Creek => {
+                    let Some(line) = line else {
+                        unreachable!("the water of a line is found by its line")
+                    };
+                    let share = layout.surface.line_tide_share(line, point);
+                    if share > 0.0 {
+                        if let LineFamily::Water(channel) = line.family {
+                            water.falls[index] = (channel.depth - TRICKLE).max(0.0) as f32;
+                        }
+                    }
+                    share as f32
+                }
+                WaterKind::Pond => 0.0,
             };
             // a groove over the sea's sand keeps a stream's water (the river's lake has its own level)
             if kind == WaterKind::Sea {
@@ -428,6 +443,11 @@ impl Water {
             && read.print == self.read
             && (!has(WaterKind::Sea) || same_sea())
             && (!has(WaterKind::Lake) || same_lakes())
+            // the tide's share up a line is read from where it ends in tidal water (`Surface::tide_prints`)
+            && (![WaterKind::Stream, WaterKind::Ditch, WaterKind::Canal, WaterKind::Creek]
+                .into_iter()
+                .any(has)
+                || before.tides.1 == now.tides.1)
         {
             return (self.clone(), true);
         }
@@ -506,9 +526,13 @@ impl<'a> Near<'a> {
         Near { ponds, lines }
     }
 
-    /// Which water is at `point` and which way it moves, or `None` where nothing
-    /// names it.
-    fn kind_at(&self, layout: &Layout, point: Point) -> Option<(WaterKind, [f64; 2])> {
+    /// Which water is at `point` and which way it moves, with the line it is of if it is a line's, or `None`
+    /// where nothing names it.
+    fn kind_at(
+        &self,
+        layout: &Layout,
+        point: Point,
+    ) -> Option<(WaterKind, [f64; 2], Option<&'a Line>)> {
         if let Some(Role::OpenWater(bed)) = layout
             .surface
             .ground(point)
@@ -517,20 +541,21 @@ impl<'a> Near<'a> {
             // The sea runs only along a beach's trough and out through its muis; a lake has the flow
             // its field gives, nothing where it stands still.
             return Some(if bed.sea {
-                (WaterKind::Sea, layout.sea_flow(point))
+                (WaterKind::Sea, layout.sea_flow(point), None)
             } else {
-                (WaterKind::Lake, layout.lakes.velocity(point))
+                (WaterKind::Lake, layout.lakes.velocity(point), None)
             });
         }
         if self.ponds.iter().any(|pond| pond.contains(point)) {
-            return Some((WaterKind::Pond, [0.0, 0.0]));
+            return Some((WaterKind::Pond, [0.0, 0.0], None));
         }
         let Some(reach) = flow::reaching(self.lines.iter().copied(), point) else {
             // the floor of a slufter under high water is the sea's, still: it comes in over it at high tide
-            return layout
-                .surface
-                .in_a_slufter(point)
-                .then_some((WaterKind::Slufter, [0.0, 0.0]));
+            return layout.surface.in_a_slufter(point).then_some((
+                WaterKind::Slufter,
+                [0.0, 0.0],
+                None,
+            ));
         };
         let kind = match (reach.line.origin, reach.line.kind) {
             (Origin::Creek, _) => WaterKind::Creek,
@@ -541,7 +566,7 @@ impl<'a> Near<'a> {
                 unreachable!("a water line is a stream, a ditch or a canal, not {other:?}")
             }
         };
-        Some((kind, reach.flow()))
+        Some((kind, reach.flow(), Some(reach.line)))
     }
 }
 

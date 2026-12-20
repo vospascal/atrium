@@ -55,7 +55,12 @@ impl TileMap {
     /// Refused where there is no tile, and for open water, a pond and a water
     /// line, which cannot be raised or lowered. Lowering is also refused for a
     /// tile that touches water of any kind: a hollow there has nothing to hold
-    /// the water back and would fill.
+    /// the water back and would fill. The one exception is a tile of a kind whose
+    /// cliff can slip (chalk: `kinds::Slips`) that touches the sea and no other
+    /// water: it may be lowered there, because what is lowered at the sea is a
+    /// landslip, ground that stands metres over the sea in ledges and cannot fill
+    /// (`layout/height/ledges.rs`). Beside a lake, a pond or a water line it stays
+    /// refused.
     pub fn marked(&self, place: Place, lift: Option<Lift>) -> Result<TileMap, TilesError> {
         let tile = self.tile_at(place.hex()).ok_or_else(|| no_tile(place))?;
         if lift.is_some() {
@@ -67,12 +72,16 @@ impl TileMap {
             }
         }
         if lift == Some(Lift::Lowered) {
+            let slips = tile.kind.slips().is_some();
             let beside = place
                 .hex()
                 .neighbours()
                 .into_iter()
                 .filter_map(|hex| self.tile_at(hex))
-                .find(|neighbour| Lift::refused_on(neighbour.kind).is_some());
+                .find(|neighbour| {
+                    Lift::refused_on(neighbour.kind).is_some()
+                        && !(slips && neighbour.kind.is_sea())
+                });
             if let Some(neighbour) = beside {
                 // There is one sea and many lakes.
                 let article = if neighbour.kind == TileKind::Sea {
@@ -375,6 +384,44 @@ mod tests {
                 .lift(Place::new(0, 1)),
             None
         );
+    }
+
+    #[test]
+    fn chalk_can_be_lowered_beside_the_sea_for_a_landslip_but_nothing_else_and_not_beside_other_water(
+    ) {
+        // chalk beside the sea: slipped ground stands metres over the sea and cannot fill
+        let coast = map("se ch ch\n ch ch ch\n");
+        let chalk = Place::new(0, 1);
+        let lowered = coast.marked(chalk, Some(Lift::Lowered)).unwrap();
+        assert_eq!(lowered.lift(chalk), Some(Lift::Lowered));
+        assert_eq!(lowered.marked(chalk, None).unwrap(), coast);
+        // slate cannot slip, and sand has no cliff: both are still refused at the sea
+        for kind in ["sl", "sa", "pa"] {
+            let other = map(&format!("se {kind} {kind}\n {kind} {kind} {kind}\n"));
+            assert!(
+                other
+                    .marked(Place::new(0, 1), Some(Lift::Lowered))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("touches the sea"),
+                "{kind}"
+            );
+        }
+        // chalk beside a lake, a pond or a water line is refused as any land is, and so is chalk
+        // that touches the sea and a lake both
+        for water in ["la", "po", "di"] {
+            let wet = map(&format!("{water} ch ch\n ch ch ch\n"));
+            assert!(
+                wet.marked(Place::new(0, 1), Some(Lift::Lowered)).is_err(),
+                "{water}"
+            );
+        }
+        let both = map("se ch la\n ch ch ch\n");
+        assert!(both
+            .marked(Place::new(0, 1), Some(Lift::Lowered))
+            .unwrap_err()
+            .to_string()
+            .contains("touches a lake"));
     }
 
     #[test]

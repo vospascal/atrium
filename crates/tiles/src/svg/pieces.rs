@@ -1193,7 +1193,10 @@ fn mix_landmark(hash: u64, landmark: &Landmark) -> u64 {
     };
     let hash = mix_point(hash, landmark.east(), landmark.north());
     let hash = match landmark.kind() {
-        LandmarkKind::RoundBale | LandmarkKind::GroynePoles | LandmarkKind::GroyneStones => {
+        LandmarkKind::RoundBale
+        | LandmarkKind::GroynePoles
+        | LandmarkKind::GroyneStones
+        | LandmarkKind::ChalkBlocks => {
             (hash ^ landmark.turn().to_bits()).wrapping_mul(0x0000_0100_0000_01b3)
         }
         _ => hash,

@@ -1,0 +1,20 @@
+shows:  Where a cliff ends at the sea, on real tiles at high water: raised chalk between heath to the west and pasture with its sea dike to the east, seen from the sea. The scarp brings the down to each neighbour no steeper than 1 in 2.5, the face's height follows the ground behind it down to the neighbour's, the chalk's ground is lifted to the heath's where the heath stands higher by the shore (it stood 1.7 m under it, a wall), and the dike ends against the chalk as a bank built up to it, filling under its crest and no more (it was laid on top of the foot and the face)
+scene:  tiles
+seed:   1
+map:
+  se  se  se  se  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se  se  se  se  se
+  he  he  he  he  ch+ ch+ ch+ ch+ ch+ pa  pa  pa  pa
+   he  he  he  he  ch+ ch+ ch+ ch+ ch+ pa  pa  pa  pa
+  he  he  he  he  ch+ ch+ ch+ ch+ ch+ pa  pa  pa  pa
+   he  he  he  he  ch+ ch+ ch+ ch+ ch+ pa  pa  pa  pa
+  he  he  he  he  ch+ ch+ ch+ ch+ ch+ pa  pa  pa  pa
+   he  he  he  he  ch+ ch+ ch+ ch+ ch+ pa  pa  pa  pa
+camera: view=185,-175,400 tilt=60 turn=180
+wind:   4,225
+hour:   14
+times:  0

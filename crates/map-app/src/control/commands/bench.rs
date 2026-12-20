@@ -37,6 +37,8 @@ pub(super) struct Arguments {
     wind_from: Option<f64>,
     debug: Option<String>,
     frames: Option<usize>,
+    hour: Option<f64>,
+    camera: Option<String>,
 }
 
 /// The scenarios named, or all of them.
@@ -98,7 +100,10 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
                 .scenario
                 .clone()
                 .ok_or_else(|| ToolError::InvalidParams("`draw` needs `scenario`".into()))?;
-            let scenario = chosen(&[name])?.remove(0);
+            let scenario = chosen(&[name])?
+                .remove(0)
+                .seen(arguments.hour, arguments.camera.as_deref())
+                .map_err(ToolError::InvalidParams)?;
             let size = size_of(&arguments)?;
             let wind = match (arguments.wind_speed, arguments.wind_from) {
                 (None, None) => scenario.wind,
@@ -126,7 +131,7 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
             Ok(json!({
                 "path": path, "scenario": scenario.name, "time": seconds,
                 "wind": {"speed": wind.speed(), "from": wind.bearing_degrees()},
-                "width": size.0, "height": size.1, "debug": debug.name(),
+                "width": size.0, "height": size.1, "debug": debug.name(), "hour": scenario.hour,
             }))
         }
         Action::Check => {
@@ -161,7 +166,11 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
             )
         }
         Action::Profile => {
-            let scenarios = chosen(arguments.scenarios.as_deref().unwrap_or(&[]))?;
+            let scenarios = chosen(arguments.scenarios.as_deref().unwrap_or(&[]))?
+                .into_iter()
+                .map(|scenario| scenario.seen(arguments.hour, None))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(ToolError::InvalidParams)?;
             let size = size_of(&arguments)?;
             let frames = arguments.frames.unwrap_or(15);
             if !(1..=200).contains(&frames) {

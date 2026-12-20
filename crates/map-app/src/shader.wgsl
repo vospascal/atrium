@@ -27,6 +27,12 @@ struct WorldVertex {
     @location(2) colour: vec4<f32>,
     // more of what the ground is: in x whether it is a wood's floor (`WorldGpuVertex::kind`)
     @location(3) kind: vec4<f32>,
+    // the ground's rock (`WorldGpuVertex::rock`): its number over 255, whether it is a cliff's foot, and its slope east
+    // and north as bytes over 255 (`rock::gradient_byte`)
+    @location(4) rock: vec4<f32>,
+    // what the shore is: in x how much of it is a strand, in y how much of the sea's bed is mud
+    // (`WorldGpuVertex::shore`)
+    @location(5) shore: vec4<f32>,
 }
 
 struct Fragment {

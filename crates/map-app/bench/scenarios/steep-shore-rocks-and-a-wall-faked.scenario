@@ -1,0 +1,10 @@
+shows:  What the sea does where it meets steep ground, wind 8 m/s from the south west: a wall along the east standing in 4 m of water, two rocks of 1 in 1 and 1 in 2 that stand out of the sea, and one just awash
+scene:  faked
+area:   -256,-128,128,128
+shape:  beach slope=0.25 knee=4 floor=4 shore=40 land=0.5
+shape:  rock east=-40 north=20 radius=6 top=2 side=1
+shape:  rock east=-10 north=-40 radius=4 top=-0.1 side=1
+shape:  rock east=-90 north=-20 radius=10 top=3 side=0.5
+camera: view=-30,0,150 tilt=50 turn=0
+wind:   8,225
+times:  0, 2

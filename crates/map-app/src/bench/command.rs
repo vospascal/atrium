@@ -14,9 +14,11 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    (out-1.png ...); prints what each took
   atrium-map --bench-picture <scenario> <out.png> [--time <s>] [--size <w>x<h>] [--wind <speed>,<from>]
                                                    [--debug depth|flow|kind|sea|wetness|filled|shelter|slope|phase|near|circle|occlusion]
-                                                   [--dof off|mild|tilt] [--ao on|off]
-                                                   one scenario as a picture of any size
-  atrium-map --bench-profile [<scenario>...] [--size <w>x<h>] [--frames <n>]
+                                                   [--dof off|mild|tilt] [--ao on|off] [--hour <0 to 24>]
+                                                   [--camera \"view=<east>,<north>,<metres> tilt=<degrees> turn=<degrees>\"]
+                                                   one scenario as a picture of any size, at another hour or
+                                                   from another camera if asked
+  atrium-map --bench-profile [<scenario>...] [--size <w>x<h>] [--frames <n>] [--hour <0 to 24>]
                                                    what a frame of each costs, and each part of it (plants,
                                                    trees, their shadows, water, the passes over the frame):
                                                    the median of n frames (15), whole and without the part
@@ -43,11 +45,16 @@ pub enum Command {
         debug: DebugView,
         /// `None` keeps what the scenario says.
         passes: Option<crate::passes::Passes>,
+        /// The hour and the camera to see it at instead of the scenario's (`Scenario::seen`).
+        hour: Option<f64>,
+        camera: Option<String>,
     },
     Profile {
         only: Vec<String>,
         size: (u32, u32),
         frames: usize,
+        /// The hour of the light instead of each scenario's (`Scenario::seen`).
+        hour: Option<f64>,
     },
     Check {
         only: Vec<String>,
@@ -92,7 +99,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             })
         }
         "--bench-profile" => {
-            let (mut only, mut size, mut frames) = (Vec::new(), (1440, 900), 15);
+            let (mut only, mut size, mut frames, mut hour) = (Vec::new(), (1440, 900), 15, None);
             let mut words = rest.into_iter();
             while let Some(word) = words.next() {
                 match word.as_str() {
@@ -116,13 +123,28 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                                 fail(format!("--frames wants a count from 1, not `{text}`"))
                             })?;
                     }
+                    "--hour" => {
+                        let text = words
+                            .next()
+                            .ok_or_else(|| fail("--hour needs a value".into()))?;
+                        hour = Some(text.parse::<f64>().map_err(|_| {
+                            fail(format!(
+                                "--hour wants a number from 0 up to 24, not `{text}`"
+                            ))
+                        })?);
+                    }
                     other if other.starts_with("--") => {
                         return Err(fail(format!("unknown argument `{other}`")))
                     }
                     name => only.push(name.to_string()),
                 }
             }
-            Ok(Command::Profile { only, size, frames })
+            Ok(Command::Profile {
+                only,
+                size,
+                frames,
+                hour,
+            })
         }
         "--bench-check" => {
             if rest.iter().any(|word| word.starts_with("--")) {
@@ -145,6 +167,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             let (mut seconds, mut size, mut wind, mut debug) =
                 (None, (1440, 900), None, DebugView::Off);
             let mut passes: Option<crate::passes::Passes> = None;
+            let (mut hour, mut camera) = (None, None);
             while let Some(word) = words.next() {
                 let mut value = |name: &str| {
                     words
@@ -170,6 +193,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                         })?;
                     }
                     "--wind" => wind = Some(Wind::parse(&value("--wind")?).map_err(fail)?),
+                    "--hour" => {
+                        let text = value("--hour")?;
+                        hour = Some(text.parse::<f64>().map_err(|_| {
+                            fail(format!(
+                                "--hour wants a number from 0 up to 24, not `{text}`"
+                            ))
+                        })?);
+                    }
+                    "--camera" => camera = Some(value("--camera")?),
                     "--debug" => {
                         let text = value("--debug")?;
                         debug = DebugView::from_name(&text).ok_or_else(|| {
@@ -209,6 +241,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 wind,
                 debug,
                 passes,
+                hour,
+                camera,
             })
         }
         "--bench-approve" => {
@@ -280,11 +314,15 @@ mod tests {
             }
         );
         assert_eq!(
-            parse(words("--bench-profile a b --size 2880x1800 --frames 9")).unwrap(),
+            parse(words(
+                "--bench-profile a b --size 2880x1800 --frames 9 --hour 19"
+            ))
+            .unwrap(),
             Command::Profile {
                 only: vec!["a".into(), "b".into()],
                 size: (2880, 1800),
-                frames: 9
+                frames: 9,
+                hour: Some(19.0),
             }
         );
         assert_eq!(
@@ -304,7 +342,18 @@ mod tests {
                 wind: Some(Wind::new(8.0, 225.0).unwrap()),
                 debug: DebugView::Off,
                 passes: None,
+                hour: None,
+                camera: None,
             }
+        );
+        let mut asked = words("--bench-picture sea o.png --hour 19 --camera");
+        asked.push("view=1,2,300 tilt=40 turn=10".into());
+        let Ok(Command::Picture { hour, camera, .. }) = parse(asked) else {
+            panic!("a picture at an hour, from a camera");
+        };
+        assert_eq!(
+            (hour, camera.as_deref()),
+            (Some(19.0), Some("view=1,2,300 tilt=40 turn=10"))
         );
         let Ok(Command::Picture { debug, .. }) =
             parse(words("--bench-picture sea o.png --debug flow"))

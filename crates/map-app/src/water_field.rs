@@ -133,6 +133,10 @@ pub struct WaterField {
     /// `CurrentTides::angled` its angled parts, east and north of the first and then of the second:
     /// `CURRENT_TEXTURES` textures of four half floats. `None` where no texel has any, most chunks, which are drawn with a texel of nothing.
     currents: Option<CurrentTexels>,
+    /// How near a steep shore each texel is (`steep_shore::near_map`), a byte each, a texture of its own: the
+    /// shader looks for a steep shore only where one is near. `None` where none is, most chunks, which are drawn
+    /// with a texel of nothing (far).
+    shore: Option<Vec<u8>>,
     wet: Option<MetreRect>,
 }
 
@@ -373,6 +377,18 @@ impl WaterField {
                 ]);
             }
         }
+        let field_samples =
+            |row: usize, column: usize| filled_padded[(row + first) * side + column + first];
+        let mut depths = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
+        let mut sea = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
+        let mut outside = Vec::with_capacity(Self::ACROSS * Self::ACROSS);
+        for index in 0..Self::ACROSS * Self::ACROSS {
+            let sample = field_samples(index / Self::ACROSS, index % Self::ACROSS);
+            depths.push(f32_of_half(half_bits(sample.depth)));
+            sea.push(sample.wet && sample.sea_share > 0.0);
+            outside.push(sample.off_the_map);
+        }
+        let shore = crate::steep_shore::near_map(&depths, &sea, &outside, Self::ACROSS);
         let any = |texels: &[[u16; 4]]| texels.iter().flatten().any(|bits| bits & 0x7fff != 0);
         let currents = currents
             .iter()
@@ -382,6 +398,7 @@ impl WaterField {
             texels,
             tides,
             currents,
+            shore,
             wet,
         })
     }
@@ -407,6 +424,12 @@ impl WaterField {
         })
     }
 
+    /// How near a steep shore each texel is, a byte each (`steep_shore::near_map`), for a texture of one channel
+    /// of the same size, or `None` where none is near.
+    pub fn shore_bytes(&self) -> Option<&[u8]> {
+        self.shore.as_deref()
+    }
+
     /// The ground that has water in it that moves, or `None` if no sample has: the water
     /// there is is a pool of the drawing's that the generator gives no depth or kind.
     pub fn wet_bounds(&self) -> Option<MetreRect> {
@@ -417,6 +440,17 @@ impl WaterField {
     /// flow north and wetness.
     pub fn at(&self, column: usize, row: usize) -> [f32; CHANNELS] {
         self.texels[(row + MARGIN_METRES) * Self::ACROSS + column + MARGIN_METRES].map(f32_of_half)
+    }
+
+    /// How deep the water over the chunk's sample at `column` and `row` is when the sea stands
+    /// `tide_fall` metres below high water, as the water's shader takes the tide from it (its share of
+    /// the fall, and no more than its water falls at most), or `None` where the sample is dry then.
+    pub fn depth_at_tide(&self, column: usize, row: usize, tide_fall: f32) -> Option<f32> {
+        let index = (row + MARGIN_METRES) * Self::ACROSS + column + MARGIN_METRES;
+        let [depth, _, _, wetness] = self.texels[index].map(f32_of_half);
+        let [share, fall_at_most, _, _] = self.tides[index].map(f32_of_half);
+        let depth = depth - (tide_fall * share).min(fall_at_most);
+        (wetness > 0.5 && depth > 0.0).then_some(depth)
     }
 
     /// The same for any texel the field holds: `column` and `row` from the chunk's north west

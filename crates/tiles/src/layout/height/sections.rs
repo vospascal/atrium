@@ -7,7 +7,7 @@
 //! into a lake runs on under its water for a few metres, and cutting it off
 //! at the shore would leave a step in the bed where it ends.
 
-use crate::kinds::{Channel, Ridge};
+use crate::kinds::{rules, Channel, Ridge, Role, TileKind};
 use crate::meet::Embankment;
 use crate::point::{smoothstep, Point};
 
@@ -37,21 +37,53 @@ fn rise_at(bank: Embankment, distance: f64) -> f64 {
     }
 }
 
-/// What the sea dikes add at `point`, on the land side and the water side alike.
-pub(super) fn embankment(surface: &Surface, point: Point) -> f64 {
+/// The height at `point` with the sea dikes laid on `bare`, the height of `ground` there: on the land side and the
+/// water side alike, each adds its rise.
+///
+/// Where a land with a dike meets a cliff at the sea, the dike's end lies on the cliff's ground, and there it ends
+/// against the rising chalk or slate as a bank built up to a cliff does: up to the height of the dike's own land
+/// (its level) it adds its rise, as on any ground, and above it it fills only what lies under its crest, so the
+/// face and the scarp stand out of the bank unchanged. On the border with the dike's land, where the scarp comes
+/// down to that land's level, the two agree. Before, the bank was laid on top of the scarp and the foot, as on
+/// flat ground: a bank 3 m high stood over the chalk's foot and leaned the face out past its slope.
+pub(super) fn embankment(surface: &Surface, point: Point, ground: TileKind, bare: f64) -> f64 {
     let chains = &surface.chains;
     if chains.embankment_reach == 0.0 {
-        return 0.0;
+        return bare;
     }
-    let mut rise = 0.0_f64;
+    let has_cliff = matches!(rules(ground).role, Role::Ground(land) if land.cliff.is_some());
+    let mut raised = bare;
     chains
         .index
         .near(point, chains.embankment_reach, |segment| {
-            if let Some(bank) = chains.embankments[segment.owner] {
-                rise = rise.max(rise_at(bank, segment.distance(point)));
-            }
+            let Some(bank) = chains.embankments[segment.owner] else {
+                return;
+            };
+            let rise = rise_at(bank, segment.distance(point));
+            let laid = if has_cliff {
+                let land_level = dike_land_level(chains.grounds[segment.owner]);
+                if bare <= land_level {
+                    bare + rise
+                } else {
+                    bare.max(land_level + rise)
+                }
+            } else {
+                bare + rise
+            };
+            raised = raised.max(laid);
         });
-    rise
+    raised
+}
+
+/// The level of the land a sea dike stands on, of the two grounds of its chain: the one that is not open water.
+fn dike_land_level(grounds: (TileKind, TileKind)) -> f64 {
+    [grounds.0, grounds.1]
+        .into_iter()
+        .find_map(|kind| match rules(kind).role {
+            Role::Ground(land) => Some(land.level),
+            Role::OpenWater(_) | Role::Pool(_) | Role::Line(_) => None,
+        })
+        .unwrap_or(0.0)
 }
 
 /// How far `point` is from the middle of `pond` to its edge, along the ray from
@@ -158,10 +190,10 @@ pub(super) fn water_lines(
     // the end of a line into open water, each as what it is deeper than the bed, the deepest of them.
     let bed = (-ground).max(0.0);
     let mut excess = excess_over(bed, line_depth);
+    // A sea dike's crest that stands over the water is dug into by the end of a line as it
+    // always was and not by the strip, which fades out as the ground rises from the bed.
+    let over_a_bed = 1.0 - smoothstep(0.0, DIKE_SKIRT, ground.max(0.0));
     if in_open_water {
-        // A sea dike's crest that stands over the water is dug into by the end of a line as it
-        // always was and not by the strip, which fades out as the ground rises from the bed.
-        let over_a_bed = 1.0 - smoothstep(0.0, DIKE_SKIRT, ground.max(0.0));
         for arrival in surface
             .arrivals
             .iter()
@@ -184,7 +216,11 @@ pub(super) fn water_lines(
         }
     }
     if excess > 0.0 {
-        height = height.min(-(bed + excess));
+        // On a dike's skirt, ground over 0, the strip digs down from the ground as it fades and not
+        // from 0: from 0, where it starts it stood the ground down a skirt's height at once, a step of
+        // 0.3 m at a dike's foot where a channel comes through it to the sea.
+        let above = ground.max(0.0) * (1.0 - over_a_bed);
+        height = height.min(above - (bed + excess));
     }
     height
 }

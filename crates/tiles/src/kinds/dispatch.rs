@@ -3,8 +3,8 @@
 
 use super::definition::KindRules;
 use super::{
-    bog, bulbs, canal, carr, crop, damp, dike, ditch, hay, heath, lake, marsh, meadow, orchard,
-    pasture, pond, sand, sea, stream, willows, wood, TileKind,
+    bog, bulbs, canal, carr, chalk, crop, damp, dike, ditch, hay, heath, lake, marsh, meadow,
+    orchard, pasture, pond, sand, sea, slate, stream, willows, wood, TileKind,
 };
 
 pub(crate) fn rules(kind: TileKind) -> &'static KindRules {
@@ -30,5 +30,7 @@ pub(crate) fn rules(kind: TileKind) -> &'static KindRules {
         TileKind::Canal => &canal::RULES,
         TileKind::Dike => &dike::RULES,
         TileKind::Willows => &willows::RULES,
+        TileKind::Chalk => &chalk::RULES,
+        TileKind::Slate => &slate::RULES,
     }
 }

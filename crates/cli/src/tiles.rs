@@ -28,7 +28,8 @@ Metres, y up, the water at 0. The same map, seed and view always give the same f
                     each tile separated by spaces, odd rows half a tile to the right:
                       ground      pa pasture  me meadow  ha hay  da damp  cr crop  bu bulbs
                                   or orchard  wo wood  ca carr  he heath  bo bog  sa sand
-                                  ma marsh
+                                  ma marsh  ch chalk (raised: a down, 12 m a ring in)
+                                  sl slate (raised: a down, 10 m a ring in)
                       open water  la lake  se sea
                       pond        po pond
                       lines       st stream  di ditch  cn canal  dk dike  wi willows

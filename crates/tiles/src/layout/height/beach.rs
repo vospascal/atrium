@@ -296,7 +296,8 @@ pub(super) struct Beach {
     state: BarState,
     /// The sea's shores of land, each segment owned by its chain.
     shores: SegmentIndex,
-    /// For each chain, whether it is a shore of sand with a bar: a beach, not a small island's.
+    /// For each chain, whether it is a shore of sand with a bar: a beach, not a small island's nor a
+    /// pocket beach's (`pocket.rs`).
     sandy: Vec<bool>,
     /// The borders between the sea and a lake, a river's mouth, and where each zwin comes out.
     mouths: SegmentIndex,
@@ -320,10 +321,13 @@ pub(super) struct Beach {
 impl Beach {
     /// The beach of the sea along `chains`: each with its line, whether it is closed, its two grounds
     /// and whether it lies between two open waters (a mouth), with its bar and muis standing as they do
-    /// `days_since_storm` after a storm (`BarState::after`). `None` on a map with no sea.
+    /// `days_since_storm` after a storm (`BarState::after`). A shore that is more a pocket beach than a coast
+    /// (`pocket`, each chain's share, `None` on a map with none: `pocket::is_pocket`) has none of the long coast's bar, muis, groynes or
+    /// posts. `None` on a map with no sea.
     pub(super) fn new(
         bounds: (Point, Point),
         chains: &[(&[Point], bool, (TileKind, TileKind))],
+        pocket: Option<&[f64]>,
         outlets: &[Outlet],
         in_the_sea: &dyn Fn(Point) -> bool,
         seed: u64,
@@ -361,7 +365,8 @@ impl Beach {
                 .map(|segment| segment.start.distance(segment.end))
                 .sum();
             sandy[owner] = (*first == TileKind::Sand || *second == TileKind::Sand)
-                && !(*closed && length < ISLAND_SHORE);
+                && !(*closed && length < ISLAND_SHORE)
+                && !pocket.is_some_and(|shares| super::pocket::is_pocket(shares[owner]));
             if sandy[owner] {
                 let (placed_muis, placed_plains) = placed(&segments, seed, &state);
                 muis.extend(placed_muis);
@@ -1284,6 +1289,7 @@ mod tests {
         let mut beach = Beach::new(
             bounds,
             &[(&line[..], false, (TileKind::Sand, TileKind::Sea))],
+            None,
             &[],
             &|_| true,
             1,
@@ -1464,6 +1470,7 @@ mod tests {
                     Beach::new(
                         bounds,
                         &[(&line[..], false, (TileKind::Sand, TileKind::Sea))],
+                        None,
                         &[],
                         &|_| true,
                         seed,
@@ -1550,6 +1557,7 @@ mod tests {
                 let beach = Beach::new(
                     bounds,
                     &[(&line[..], false, (TileKind::Sand, TileKind::Sea))],
+                    None,
                     &[],
                     &|_| true,
                     seed,
@@ -1645,6 +1653,7 @@ mod tests {
         Beach::new(
             bounds,
             &[(&line[..], false, (TileKind::Sand, TileKind::Sea))],
+            None,
             &[],
             &|_| true,
             seed,
@@ -1714,8 +1723,8 @@ mod tests {
                 (&south[..], false, (TileKind::Sea, TileKind::Sand)),
                 (&north[..], false, (TileKind::Sea, TileKind::Sand)),
             ];
-            let beach =
-                Beach::new(bounds, &shores, &[], &|_| true, 1, None).expect("a beach of sand");
+            let beach = Beach::new(bounds, &shores, None, &[], &|_| true, 1, None)
+                .expect("a beach of sand");
             // and each groyne's mui with it
             let beside = beach
                 .muis
@@ -1843,6 +1852,7 @@ mod tests {
         let beach = Beach::new(
             bounds,
             &[(&islet[..], true, (TileKind::Sand, TileKind::Sea))],
+            None,
             &[],
             &|_| true,
             1,

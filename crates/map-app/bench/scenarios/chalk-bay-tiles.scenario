@@ -1,0 +1,20 @@
+shows:  A chalk bay between two raised points on real tiles, from the sea at high water: the foot follows the shore's plan, a beach of shingle 15 m wide at the head of the bay (Birling Gap's 15 to 25 m at mid tide) narrowing to none at the two points, where the sea stands against the face; the bed off the chalk a wave-cut platform at 1 in 60
+scene:  tiles
+seed:   1
+map:
+  ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+
+   ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+
+  ch+ ch+ ch+ se  se  se  ch+ ch+ ch+
+   ch+ ch+ se  se  se  se  ch+ ch+ ch+
+  se  ch+ se  se  se  se  se  ch+ se
+   se  ch+ ch+ se  se  se  ch+ se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+camera: view=125,-120,420 tilt=50 turn=0
+wind:   4,225
+hour:   14
+times:  0

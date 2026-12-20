@@ -329,6 +329,12 @@ pub struct MeshVertex {
     pub footing: f32,
     /// How far a crop's nearest tramline is, signed, taken to 0 to 1 (`Ground::tramline`).
     pub tramline: f32,
+    /// Its rock, the foot of a cliff and its slope, as the shader is given them (`Ground::rock`).
+    pub rock: [u8; 4],
+    /// How much of it is a strand of shale, shingle and weed, 0 to 1 (`Ground::strand`).
+    pub strand: f32,
+    /// How much of the sea's bed here is mud, 0 to 1 (`Ground::sea_mud`).
+    pub sea_mud: f32,
 }
 
 /// The mesh a chunk's ground is drawn as: a vertex at every sample, in rows from
@@ -499,6 +505,9 @@ impl GroundMesh {
                     grass: heights.grass(column, row),
                     footing: heights.footing(column, row),
                     tramline: heights.tramline(column, row),
+                    rock: heights.rock(column, row),
+                    strand: heights.strand(column, row),
+                    sea_mud: heights.sea_mud(column, row),
                 });
             }
         }

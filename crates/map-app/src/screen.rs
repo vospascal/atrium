@@ -17,6 +17,7 @@ use crate::debug_view::DebugView;
 use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
+use crate::ground_shadow::GroundShadows;
 use crate::hover::{self, Hover};
 use crate::land::Land;
 use crate::layers::{self, Layer};
@@ -197,6 +198,8 @@ pub struct Screen {
     waters: BTreeMap<Piece, Option<MetreRect>>,
     /// Where the sea's waves get to under the wind, from the chunks that have arrived (`shelter.rs`).
     sheltered: Sheltered,
+    /// The ground's shadow by the sun, from the chunks that have arrived (`ground_shadow.rs`).
+    ground_shadows: GroundShadows,
     /// Whether the water is painted over the drawing and moves (the `W` key).
     living: bool,
     /// Whether the small plants are drawn.
@@ -307,6 +310,7 @@ impl Screen {
             stats_picture: None,
             waters: BTreeMap::new(),
             sheltered: Sheltered::default(),
+            ground_shadows: GroundShadows::default(),
             living: true,
             plants: true,
             trees: true,
@@ -978,12 +982,15 @@ impl Screen {
         pieces: BTreeSet<Piece>,
         drawn: &[Piece],
     ) -> Option<PageChange> {
+        let on_page = pieces.clone();
         let dropped = self.shown.page_arrived(revision, extent, pieces)?;
+        self.ground_shadows.page(on_page);
         for piece in &dropped {
             self.terrain.remove(*piece);
             self.forget_what_stands_on_the_chunks();
             self.waters.remove(piece);
             self.sheltered.remove(*piece);
+            self.ground_shadows.remove(*piece);
         }
         let area = self.map_area();
         // Only the first page fits the camera. After it the camera is in metres
@@ -1026,6 +1033,7 @@ impl Screen {
             self.terrain.insert(piece, land);
             self.forget_what_stands_on_the_chunks();
             self.sheltered.insert(piece, land);
+            self.ground_shadows.insert(piece, land);
             match &land.water {
                 Some(field) => {
                     self.waters.insert(piece, field.wet_bounds());
@@ -1654,16 +1662,24 @@ impl Screen {
                     [view.position[0], view.position[1]],
                     crate::waves::sea_slope(self.wind.speed()),
                 );
+                let light = self.hour.map(Light::at);
                 passes::plan(
                     self.passes,
                     self.debug,
                     &self.frame_look,
                     &view,
                     world_size(self.window_width, self.window_height, self.world_scale),
-                    self.hour.map(Light::at).as_ref(),
+                    light.as_ref(),
                     Some(self.sky_colours().horizon),
                     lamps,
                 )
+                .map(|plan| {
+                    let towards = light.and_then(|light| light.shade.and(light.towards));
+                    plan.with_ground_shadow(towards.and_then(|towards| {
+                        self.ground_shadows
+                            .under(towards, crate::tide::fall(self.tide) as f32)
+                    }))
+                })
             }),
         })
     }

@@ -43,6 +43,17 @@ pub struct Ground {
     /// How far each sample is from a crop's nearest tramline, signed, as a share of `Grounds::TRAMLINE_TOLD`
     /// either way taken from -1 to 1 to 0 to 1: 1 for far, or no crop.
     tramline: Vec<f32>,
+    /// What each sample's rock is, as the mesh carries it to the shader (`rock.rs`): the rock's number (0 for none)
+    /// and its face's height (`rock::rock_byte`), 255 if it is the foot of a cliff, and the ground's slope east and
+    /// north (`rock::gradient_byte`). The slope is kept as the bytes the shader is given, so what the plants take for
+    /// bare is what the shader paints bare.
+    rock: Vec<[u8; 4]>,
+    /// How much of each sample is a strand of shale, shingle and weed, 0 to 1 (`Grounds::strand`), which the shader
+    /// paints over a wood's floor and under the water.
+    strand: Vec<f32>,
+    /// How much of the sea's bed at each sample is mud and not sand, 0 to 1 (`Grounds::sea_mud`), which the water's
+    /// shader paints where the tide uncovers it.
+    sea_mud: Vec<f32>,
 }
 
 /// What a sample of a bulb field's ground is (Pascal 2026-12-18, his sketch of a bulb field: the beds, a strip
@@ -99,6 +110,10 @@ impl Ground {
         let grass = vec![0.0; samples.len()];
         let footing = vec![0.0; samples.len()];
         let tramline = vec![1.0; samples.len()];
+        let level = crate::rock::gradient_byte(0.0);
+        let rock = vec![[0, 0, level, level]; samples.len()];
+        let strand = vec![0.0; samples.len()];
+        let sea_mud = vec![0.0; samples.len()];
         Ground {
             samples,
             bare_sand,
@@ -110,7 +125,157 @@ impl Ground {
             grass,
             footing,
             tramline,
+            rock,
+            strand,
+            sea_mud,
         }
+    }
+
+    /// The ground with its slope at every sample (by central differences, from the samples either side each way;
+    /// `beyond(column, row)` is the height of a sample past the chunk's side, from the chunk's north-west corner, so
+    /// a sample two chunks share has the same slope in both), with the number of its rock (`rock::rock_of`) where
+    /// `rock(column, row)` says and the height of the face it is on (`rock::rock_byte`), and the foot of a cliff where
+    /// `foot(rock, column, row, height)` says.
+    pub fn with_rock(
+        mut self,
+        rock: impl Fn(usize, usize) -> u8,
+        beyond: impl Fn(isize, isize) -> Option<f32>,
+        foot: impl Fn(u8, usize, usize, f32) -> bool,
+    ) -> Ground {
+        let across = Heights::ACROSS as isize;
+        let height = |column: isize, row: isize| {
+            if (0..across).contains(&column) && (0..across).contains(&row) {
+                Some(self.samples[(row * across + column) as usize])
+                    .filter(|height| !height.is_nan())
+            } else {
+                beyond(column, row).filter(|height| !height.is_nan())
+            }
+        };
+        let along = |before: Option<f32>, here: f32, after: Option<f32>| match (before, after) {
+            (Some(before), Some(after)) => f64::from(after - before) / 2.0,
+            (None, Some(after)) => f64::from(after - here),
+            (Some(before), None) => f64::from(here - before),
+            (None, None) => 0.0,
+        };
+        let gradient = |column: isize, row: isize| {
+            let here = height(column, row)?;
+            Some((
+                along(height(column - 1, row), here, height(column + 1, row)) / Heights::STEP,
+                -along(height(column, row - 1), here, height(column, row + 1)) / Heights::STEP,
+            ))
+        };
+        // the height of the face a sample is on, from its foot to its brow: the ground walked up its fall line until
+        // it is no longer the face, and down it the same, a metre a step to the nearest sample
+        let face_height = |column: isize, row: isize, (east, north): (f64, f64)| {
+            let slope = east.hypot(north);
+            if slope < crate::rock::FACE_SLOPE {
+                return 0.0;
+            }
+            let (east, north) = (east / slope, north / slope);
+            let end = |way: f64| {
+                let mut last = height(column, row);
+                for step in 1..=crate::rock::FACE_REACH {
+                    let metres = way * step as f64 / Heights::STEP;
+                    // rows run south
+                    let at = (
+                        column + (east * metres).round() as isize,
+                        row - (north * metres).round() as isize,
+                    );
+                    let Some((at_east, at_north)) = gradient(at.0, at.1) else {
+                        break;
+                    };
+                    last = height(at.0, at.1);
+                    if at_east.hypot(at_north) < crate::rock::FACE_SLOPE {
+                        break;
+                    }
+                }
+                last
+            };
+            match (end(1.0), end(-1.0)) {
+                (Some(top), Some(bottom)) => f64::from(top - bottom).max(0.0),
+                _ => 0.0,
+            }
+        };
+        // the slopes of the samples and of a margin round them, for the way a face looks (`FACE_WAY_REACH`)
+        let reach = crate::rock::FACE_WAY_REACH as isize;
+        let side = across + 2 * reach;
+        let slopes: Vec<Option<(f64, f64)>> = (0..side * side)
+            .map(|index| gradient(index % side - reach, index / side - reach))
+            .collect();
+        let slope_at =
+            |column: isize, row: isize| slopes[((row + reach) * side + column + reach) as usize];
+        // the way a face looks, from the slopes round the sample: a face that runs at a slant to the samples is a
+        // staircase of them, each turned to one of their ways, which the light would draw as strips down the face
+        let face_way = |column: isize, row: isize, (east, north): (f64, f64)| {
+            let (mut sum_east, mut sum_north) = (0.0, 0.0);
+            for up in -reach..=reach {
+                for across in -reach..=reach {
+                    if let Some((east, north)) = slope_at(column + across, row + up) {
+                        sum_east += east;
+                        sum_north += north;
+                    }
+                }
+            }
+            let (slope, summed) = (east.hypot(north), sum_east.hypot(sum_north));
+            if summed <= 0.0 {
+                return (east, north);
+            }
+            (sum_east / summed * slope, sum_north / summed * slope)
+        };
+        let mut cliff = Vec::with_capacity(self.rock.len());
+        for row in 0..across {
+            for column in 0..across {
+                let Some(here) = height(column, row) else {
+                    cliff.push(self.rock[(row * across + column) as usize]);
+                    continue;
+                };
+                let local = slope_at(column, row).unwrap_or((0.0, 0.0));
+                let number = rock(column as usize, row as usize);
+                // a rock's slope keeps its steepness and takes the way its face looks
+                let (east, north, face) = if number > 0 {
+                    let (east, north) = face_way(column, row, local);
+                    (east, north, face_height(column, row, (east, north)))
+                } else {
+                    (local.0, local.1, 0.0)
+                };
+                let (east, north) = (
+                    crate::rock::gradient_byte(east),
+                    crate::rock::gradient_byte(north),
+                );
+                let (column, row) = (column as usize, row as usize);
+                let foot = number > 0 && foot(number, column, row, here);
+                cliff.push([
+                    crate::rock::rock_byte(number, face),
+                    if foot { 255 } else { 0 },
+                    east,
+                    north,
+                ]);
+            }
+        }
+        self.rock = cliff;
+        self
+    }
+
+    /// The bytes of the sample at (`column`, `row`) the mesh carries of its rock (`Ground::rock`).
+    pub fn rock(&self, column: usize, row: usize) -> [u8; 4] {
+        let level = crate::rock::gradient_byte(0.0);
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.rock[row * Heights::ACROSS + column]
+        } else {
+            [0, 0, level, level]
+        }
+    }
+
+    /// How steep the ground is at the sample (`column`, `row`), rise over run, as the shader is given it
+    /// (`with_rock`); 0 before the slope is worked out.
+    pub fn slope(&self, column: usize, row: usize) -> f64 {
+        let [_, _, east, north] = self.rock(column, row);
+        crate::rock::slope_of_bytes(east, north)
+    }
+
+    /// Whether the sample at (`column`, `row`) is the foot of a cliff (`with_rock`).
+    pub fn cliff_foot(&self, column: usize, row: usize) -> bool {
+        self.rock(column, row)[1] > 0
     }
 
     /// The ground with the samples where `bare(column, row)` is true as bare dry sand.
@@ -210,6 +375,40 @@ impl Ground {
     pub fn grass(&self, column: usize, row: usize) -> f32 {
         if column < Heights::ACROSS && row < Heights::ACROSS {
             self.grass[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
+    }
+
+    /// The ground with as much of each sample a strand as `strand(column, row)` says, and as much of the sea's bed
+    /// there mud as `sea_mud(column, row)` says (`Ground::strand`, `Ground::sea_mud`).
+    pub fn with_shore(
+        mut self,
+        strand: impl Fn(usize, usize) -> f32,
+        sea_mud: impl Fn(usize, usize) -> f32,
+    ) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.strand[row * Heights::ACROSS + column] = strand(column, row);
+                self.sea_mud[row * Heights::ACROSS + column] = sea_mud(column, row);
+            }
+        }
+        self
+    }
+
+    /// How much of the sample at (`column`, `row`) is a strand of shale, shingle and weed, 0 to 1.
+    pub fn strand(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.strand[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
+    }
+
+    /// How much of the sea's bed at the sample at (`column`, `row`) is mud, 0 to 1.
+    pub fn sea_mud(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.sea_mud[row * Heights::ACROSS + column]
         } else {
             0.0
         }

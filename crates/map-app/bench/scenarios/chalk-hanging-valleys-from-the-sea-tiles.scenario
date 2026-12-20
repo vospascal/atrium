@@ -1,0 +1,19 @@
+shows:  A coast of chalk painted as a coast is, seen from the sea low down and along the coast, as the Seven Sisters are photographed: low ground at both ends; a long stretch three rings deep whose brow stays level; a slow climb to five rings; a narrow valley; a deep stretch of six; a slow descent to two; a wide valley three tiles across; a low stretch; two valleys close together; a long stretch of four with no valley; and a slow descent. Each valley runs through the down to the plain behind and is cut into the down, which runs on over it at its own height: a rounded floor at the plain's level, hanging over the beach where the cliff cuts it, and sides at 19 to 23 degrees, each valley its own, rising until they meet the down.
+scene:  tiles
+seed:   1
+map:
+  se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se
+   se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se
+  se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se
+   ch ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch ch ch+ ch+ ch+ ch ch+ ch+ ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch
+  ch ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch ch ch+ ch+ ch+ ch ch+ ch+ ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch ch
+   ch ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch ch ch ch ch ch ch ch ch+ ch+ ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch ch ch
+  ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch+ ch+ ch+ ch+ ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch ch ch ch ch ch ch ch ch ch ch ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch ch ch ch
+   ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch+ ch+ ch ch+ ch+ ch+ ch+ ch+ ch+ ch+ ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch
+  ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch+ ch+ ch+ ch+ ch+ ch+ ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch
+   ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch
+  pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+camera: view=700,-120,700 tilt=80 turn=125
+wind:   4,225
+hour:   14
+times:  0

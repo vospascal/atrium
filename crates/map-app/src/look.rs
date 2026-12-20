@@ -44,6 +44,7 @@ pub static WATER: Sheet = Sheet::new(
     &[
         ("foam_full_by", "foam_gone_by"),
         ("river_from", "river_full"),
+        ("rock_shade_below", "rock_lit_from"),
     ],
     "world.look",
     "look_",

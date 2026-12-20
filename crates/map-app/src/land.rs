@@ -5,10 +5,13 @@
 
 use std::sync::Arc;
 
-use atrium_tiles::{Grounds, Landmark, Piece, Pieces, Plant, StandingTree, TileKind};
+use atrium_tiles::{
+    Grounds, Heights, Landmark, Piece, Pieces, Plant, StandingTree, TileKind, WaterKind,
+};
 
 use crate::ground::{BulbGround, Ground};
 use crate::plants::{self, PlantField};
+use crate::rock;
 use crate::water_field::WaterField;
 
 #[derive(Debug, Clone)]
@@ -27,9 +30,28 @@ pub struct Land {
 /// eye, about where the drift's tussocks stand close.
 const MARRAM_HOLDS: f32 = 0.5;
 
-/// How much of a slufter's floor must be sand for it to be bare (`atrium_tiles::SlufterFloor::sand`): half, where
+/// How much of a slufter's floor must be sand for it to be bare (`atrium_tiles::SaltMarshFloor::sand`): half, where
 /// the drawing's sand plain is as much sand as meadow.
 const SLUFTER_SAND_FROM: f32 = 0.5;
+
+/// How much of a sample must be a strand for no plant to grow on it (`atrium_tiles::Grounds::strand`): half, where the
+/// shader's strand covers as much as the wood's floor.
+const STRAND_BARE: f32 = 0.5;
+
+/// The sample of the world at (`column`, `row`) counted from `piece`'s north-west corner, which may lie in another
+/// piece, as that piece and its own column and row: a sample on the side between two is the east or the south one's.
+fn sample_of_the_world(piece: Piece, column: isize, row: isize) -> (Piece, usize, usize) {
+    let (west, north) = piece.corner();
+    let east = west + column as f64 * Heights::STEP;
+    let north = north - row as f64 * Heights::STEP;
+    let near = Piece::at(east, north);
+    let (near_west, near_north) = near.corner();
+    (
+        near,
+        ((east - near_west) / Heights::STEP).round() as usize,
+        ((near_north - north) / Heights::STEP).round() as usize,
+    )
+}
 
 impl Land {
     /// The land of a piece, or `None` if the pieces say nothing of its ground.
@@ -135,6 +157,22 @@ impl Land {
         let dune_grass = crate::landmarks::grass_round_the_lighthouse(pieces, piece);
         // sand with no water on it, no path over it and no marram or dune grass on it is bare: the wind ripples
         // it (where they grow, they hold the sand)
+        // whether ground of a rock is in the piece or one round it, so the shore beside a cliff's foot is looked for
+        // only there
+        let rock_near = (-1..=1).any(|row_step| {
+            (-1..=1).any(|column_step| {
+                let near = Piece::new(piece.column() + column_step, piece.row() + row_step);
+                pieces.grounds(near).is_some_and(|grounds| {
+                    (0..Heights::ACROSS).any(|row| {
+                        (0..Heights::ACROSS).any(|column| {
+                            grounds
+                                .at(column, row)
+                                .is_some_and(|kind| rock::rock_of(kind).is_some())
+                        })
+                    })
+                })
+            })
+        });
         let heights = Ground::of(pieces.heights(piece)?)
             // and a dike's grass greens the ground of a field that is not grass in the drawing
             .with_grass(|column, row| {
@@ -193,22 +231,88 @@ impl Land {
             .with_stones(|column, row| {
                 grounds.map_or(0.0, |grounds| grounds.groyne_stones(column, row))
             })
+            // a strand under a wood's edge on a sheltered creek of the sea, and the creek's bed of mud
+            .with_shore(
+                |column, row| grounds.map_or(0.0, |grounds| grounds.strand(column, row)),
+                |column, row| grounds.map_or(0.0, |grounds| grounds.sea_mud(column, row)),
+            )
             // a bulb field, where it is not water or a path
             .with_bulbs(bulbs)
             .with_bare_sand(|column, row| {
-                // a slufter's sand plain by its mouth, where the tide has left it
+                // a slufter's sand plain by its mouth, under its water too: the water's shader draws the bed the
+                // tide uncovers there as the sea's sand and not as mud (`living_water`)
                 let slufter_sand = grounds
-                    .and_then(|grounds| grounds.slufter(column, row))
+                    .and_then(|grounds| grounds.salt_marsh(column, row))
                     .is_some_and(|floor| floor.sand() >= SLUFTER_SAND_FROM);
                 (slufter_sand
-                    || grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sand))
-                    && water.is_none_or(|water| water.kind(column, row).is_none())
+                    || (grounds.and_then(|grounds| grounds.at(column, row))
+                        == Some(TileKind::Sand)
+                        && water.is_none_or(|water| water.kind(column, row).is_none())))
                     && !path[row * PlantField::ACROSS + column]
                     && !reed[row * PlantField::ACROSS + column]
                     && !dune_grass.tufts[row * PlantField::ACROSS + column]
                     && marram[row * PlantField::ACROSS + column] < MARRAM_HOLDS
                     && grey_dune[row * PlantField::ACROSS + column] < MARRAM_HOLDS
-            });
+            })
+            // the bare rock of a cliff (`rock.rs`): which rock each sample's kind has, the slope of every sample, its
+            // heights past the chunk's sides read from the pieces round it, and the cliff's foot: ground of a rock
+            // that is low and near the sea (the shader paints the face over it where it is bare, so the foot runs on
+            // under the face's toe and no ground between the two shows)
+            .with_rock(
+                |column, row| {
+                    let rock_at = |column: isize, row: isize| {
+                        let (near, column, row) = sample_of_the_world(piece, column, row);
+                        pieces
+                            .grounds(near)?
+                            .at(column, row)
+                            .and_then(rock::rock_of)
+                            .map(|(number, rock)| (number, rock, near, column, row))
+                    };
+                    if let Some((number, ..)) = rock_at(column as isize, row as isize) {
+                        return number;
+                    }
+                    // the shore beside a cliff's foot is its foot too, under the sea's water: the drawing's ground
+                    // between the foot's last sample and the shore showed between the two in teeth a metre long
+                    if !rock_near {
+                        return 0;
+                    }
+                    let reach = rock::FOOT_SHORE_REACH as isize;
+                    (-reach..=reach)
+                        .flat_map(|up| (-reach..=reach).map(move |across| (across, up)))
+                        .find_map(|(across, up)| {
+                            let (number, rock, near, near_column, near_row) =
+                                rock_at(column as isize + across, row as isize + up)?;
+                            let low = rock.foot
+                                && pieces
+                                    .heights(near)?
+                                    .at(near_column, near_row)
+                                    .is_some_and(|height| height < rock::FOOT_UNDER);
+                            low.then_some(number)
+                        })
+                        .unwrap_or(0)
+                },
+                |column, row| {
+                    let (near, column, row) = sample_of_the_world(piece, column, row);
+                    pieces.heights(near)?.at(column, row)
+                },
+                |number, column, row, height| {
+                    let reach = rock::FOOT_SEA_REACH as isize;
+                    rock::ROCKS[usize::from(number) - 1].foot
+                        && height < rock::FOOT_UNDER
+                        && (-reach..=reach).any(|up| {
+                            (-reach..=reach).any(|across| {
+                                let (near, column, row) = sample_of_the_world(
+                                    piece,
+                                    column as isize + across,
+                                    row as isize + up,
+                                );
+                                pieces.water(near).is_some_and(|water| {
+                                    water.kind(column, row) == Some(WaterKind::Sea)
+                                })
+                            })
+                        })
+                },
+            );
         let plants = PlantField::of(&heights, |column, row| {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {
                 return None;
@@ -221,8 +325,12 @@ impl Land {
             if path[row * PlantField::ACROSS + column] {
                 return None;
             }
-            // a slufter's floor is bare sand by its mouth, and salt meadow beyond
-            if let Some(floor) = grounds.and_then(|grounds| grounds.slufter(column, row)) {
+            // and a strand is stones and weed the tide leaves
+            if grounds.is_some_and(|grounds| grounds.strand(column, row) >= STRAND_BARE) {
+                return None;
+            }
+            // a salt marsh's floor is salt meadow, and a slufter's is bare sand by its mouth
+            if let Some(floor) = grounds.and_then(|grounds| grounds.salt_marsh(column, row)) {
                 return (floor.sand() < SLUFTER_SAND_FROM)
                     .then(|| plants::salt_meadow(f64::from(floor.sea_lavender())));
             }
@@ -233,6 +341,16 @@ impl Land {
                 return plants::growth(TileKind::Meadow);
             }
             let kind = grounds?.at(column, row)?;
+            // where chalk or slate is steeper than turf holds it is bare: the shader paints a kind with a rock so
+            // (`rock.rs`), by the same slope it is given, and the drawing draws the others so (`Tone::Bare`); and the
+            // foot of a cliff with a rock is shingle
+            if kind
+                .bare_from()
+                .is_some_and(|bare| heights.slope(column, row) > bare)
+                || heights.cliff_foot(column, row)
+            {
+                return None;
+            }
             if kind == TileKind::Bog
                 && by_a_pool
                     .as_ref()

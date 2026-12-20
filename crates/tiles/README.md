@@ -1,7 +1,7 @@
 # atrium-tiles
 
-A hex map where each tile only has a *kind* (twenty-one of them: pasture, wood, lake, sea, ditch, dike,
-willows, marsh, ...) and, if it is land, perhaps a mark that raises or lowers it into a hill or a hollow,
+A hex map where each tile only has a *kind* (twenty-three of them: pasture, wood, lake, sea, ditch, dike,
+willows, marsh, chalk, slate, ...) and, if it is land, perhaps a mark that raises or lowers it into a hill or a hollow,
 turned into a *layout*: merged regions with organic outlines, what stands on the border
 where two kinds meet, lines of water, raised ground and planted lanes that run through the tiles and
 split them into sides, tidal creeks that a marsh grows, one walking path with bridges and gates and the paths a person draws (ways), trees, pools,
@@ -89,7 +89,7 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
 | ground, Grass | `pa` pasture, `me` meadow, `ha` hay, `da` damp |
 | ground, Arable | `cr` crop, `bu` bulbs, `or` orchard |
 | ground, Woody | `wo` wood, `ca` carr |
-| ground, Rough | `he` heath, `bo` bog, `sa` sand, `ma` marsh |
+| ground, Rough | `he` heath, `bo` bog, `sa` sand, `ma` marsh, `ch` chalk, `sl` slate |
 | open water | `la` lake, `se` sea |
 | pool | `po` pond |
 | line, water | `st` stream (winding, 3 m), `di` ditch (straight, 2 m), `cn` canal (straight, 8 m) |
@@ -205,9 +205,11 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   water has a bed that falls away from its shore (from the nearest land: a mouth is no shore, nor is the door of a line that runs into it); then the sea dike, ponds, water lines and raised
   lines are laid on in that order, each as a cross-section across its line. It is sampled on a 1 m
   grid, fixed to the world, for the contour lines, the shading and the summary. Two kinds of ground have
-  relief with a direction, both functions of the point alone: sand by the sea stands in a *foredune*
+  relief with a direction, both functions of the point alone (and chalk stands as downs with a cliff at the sea, the
+  bullet after next): sand by the sea stands in a *foredune*
   (`height/foredune.rs`: a beach rising 0.10 m per metre, a seaward face of 0.36, a crest 7 to 10 m high
-  between 28 and 42 m from the water, a lee that comes down over 30 m), and damp ground within 80 m of open
+  between 28 and 42 m from the water, a lee that comes down over 30 m; a short shore of sand held between two
+  shoulders of higher ground is a pocket beach instead, a beach up to a berm, `height/pocket.rs`), and damp ground within 80 m of open
   water lies in *swales* (`height/swales.rs`: troughs and ridges along the shore, 20 m apart, 0.2 m of
   relief). Both read the distance to the shore and the way along it, so their contours are lines along it.
 - **Hills and hollows are a second function of the world, laid on the ground field** (`height/hills.rs`).
@@ -236,8 +238,176 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   a lowered heath at 2 m a hollow at 0.6 m. Only the hills in a point's own hex and the six beside it
   can reach it, so a sample costs seven lookups and, with no marks, nothing. Open water, ponds,
   water lines, dikes and the sea dike are laid over the ground as they always were.
+- **Chalk stands as downs, comes down to other land and to inland water under a scarp, and is cut off by a cliff at
+  the sea** (`kinds/chalk.rs`, `Land::downs` and `Land::cliff`; `layout/lifts.rs`, `downs`; `height/downs.rs`,
+  `height/cliff.rs`; Pascal 2026-12-19: a new kind, "Real Dover, up to 100 m", like the four chalk sketches in
+  `docs/sketches`). Plain chalk is a level of 16 m with a wander of 4 m over 140 m (by eye: the low bluffs of the
+  ledges sketch are 15 to 25 m). A raised chalk tile is not a hill with a seeded factor but a *down*: it stands
+  `rise_per_ring` = 12 m over the level for each ring of raised chalk between it and the nearest tile on the map
+  that is neither raised chalk nor sea (the sea and the rim are no edge), at most `highest` = 85 m, so nine rings
+  in the top is 101 m, Dover's (Shakespeare Cliff 106 m, South Foreland about 100 m, OS). No random factor: the
+  ground is as high whatever the seed. The down is laid with the hills' kernel and mean (`Hills::down`), with the
+  sea's and the rim's hexes round it carrying the mean of their raised neighbours, so the down runs on at its
+  height to the cliff. Measured on a raised block nine rings deep (`tests/cliffs.rs`): 28.5 to 29.2, 39 to 42, 50
+  to 55, 62 to 67, 75 to 79, 88 to 90, 99 to 101 and 100 to 103 m at the centres of rings 1 to 8. Between rings
+  the slope is 0.41 to 0.47; a lone raised tile is a rise of 12 m whose steepest is 0.91 (42 degrees). Where chalk
+  meets other land it comes down on its own ground under a *scarp*: the height is capped by the other land's
+  level plus `scarp_slope` = 0.4 (1 in 2.5, 22 degrees, by eye: the steep side of the South Downs is 1 in 2 to
+  1 in 3) times the distance to the border, with a brow rounded over 4 m, and the border is at the other land's
+  level, so the land beside chalk is never lifted (a test compares a pasture with and without the down beside
+  it, to the bit). It comes down to inland water the same way, to 0: a lake's shore, the edge of a water line,
+  a pond's outline. The steepest ground on chalk away from the sea is 0.95 (on four maps of every kind and
+  the two bench maps, sampled a quarter metre apart). At the sea there is no border pull: the shore is exactly
+  0, then a *foot* rising 1 in 10 (`Cliff::foot`, `foot_slope`: the place of the shingle), then a *face* of 75 degrees (`face_slope` = `STEEPEST_FACE` = 3.732), then the
+  down's height with a brow rounded over 6 m (`brow`). The cliff is a cap: the smooth minimum of the down's height
+  and that profile of the distance to the nearest sea shore of a ground with a cliff (`height/cliff.rs`, the one
+  profile every kind's figures go through). Where chalk is steeper than its `Bare::slope` (1, 45 degrees) the
+  drawing draws it bare (`Tone::Bare` in `svg/shading.rs`, chalk's `Bare::tone` `#e9e3cf`, by eye from the
+  sketches' white), from 1.3 to 1.6 times it in twelve steps, and the app grows no turf there. The drawing's bare tone
+  begins over the bare slope and not under it (it began at 0.85 until 2026-12-19): the map app paints the face itself
+  from that slope with a crisp edge, and a cream that began under it showed through the app's turf as a white blur at
+  the brow and as a faint white on the steepest turf between the downs' rings (0.95). The turf is `#a8a15c`: the
+  khaki olive of the turf at Haven Brow in late summer sun (the hue of its median `#7e7a40`,
+  `docs/coast-look-references.md`, section 2; never a lawn's green) at the lightness of the map's own grounds. At
+  the photograph's own lightness the down was a dark stain beside the pasture (`#b4bb62`), whose colour is far
+  lighter than a photograph's pasture; so the lit face is about 1.4 times as light as the turf where the
+  photographs measure 2 to 3, and the face reads by its edge, its soil band and its shade instead (by eye).
+- **A chalk cliff's foot follows the shore's plan, and the sea's bed off chalk is its wave-cut platform**
+  (`height/foot.rs`, `height/platform.rs`, `Cliff::bay_foot`, `Cliff::platform`; round 2 of the chalk coast,
+  2026-12-19). On the chalk coast the beach is "missing at headlands" and "collects in bays at cut-off valley mouths"
+  (GCR28, `docs/chalk-coast-figures.md` section 6): at Beachy Head and the South Foreland the sea reaches the face, at
+  Birling Gap a strip of shingle stays dry. How far a place of the shore lies back in a bay is the share of water in
+  a disc of 60 m round it, measured on the map's own grounds every 6 m along each sea shore of a kind with a cliff
+  and read between (beyond the map's rim the ground goes on as it is at the rim): 0.48 to 0.52 along a straight shore
+  of hexes, 0.38 to 0.44 at the head of a bay three tiles wide, 0.2 to 0.3 in a sea hex set into the land, 0.75 to
+  0.85 at the tip of a tile standing out (measured; the thresholds are by eye from them). The foot is `bay_foot` =
+  15 m wholly in a bay (share 0.40 and under), the kind's `foot` = 4 m along a straight shore (0.46 to 0.54) and
+  none at a point (0.66 and over), by smoothsteps between. 15 m is Birling Gap's beach at mid tide measured on a
+  photograph (`docs/coast-look-references.md` section 3): no published width was found, in GCR28, the SMP or
+  elsewhere, so it is named by eye; 4 m is the Seven Sisters' "narrow and intermittent" beach. At 1 in 10 (a
+  gravel beach's face is "1 in 10 or steeper") the bay's foot stands 1.5 m at the face, the pocket beach's berm.
+  The face begins where the distance to a shore point less that point's foot is least, a smallest of continuous
+  functions of the point (the least along a segment of a foot that widens evenly is found in closed form,
+  `least_less_width`), so the face's line has no step where the nearest shore point changes. Off a shore of a
+  kind with a `platform` the sea's bed falls at its slope, 1 in 60 (Langdon Bay's platform at Dover, about 200 m
+  wide, Hurst 2016 and GCR28), to the sea's deepest, in the place of the Dutch shelf of 1 in 50 then 1 in 100;
+  where such a shore meets one without, the two beds are mixed by how near each kind of shore is within 15 m, so
+  the bed has no step. With the map's tide of 1.4 m the platform dries 84 m out at low water, against 70 m on the
+  sand bed: Dover's tide of 5.8 m would bare all 200 m, which the map's one tide cannot. Slate has no foot and no
+  platform: a slate cove's beach is the sand the person paints there (the pocket beach), and no slope of a Cornish
+  platform was found. A map with no shore whose foot varies, every map with no chalk, builds neither, so its
+  heights are as they were to the bit. What they read, for an edit (`prints.rs`): a foot's width reads the grounds
+  within 60 m of its shore point, so each segment of a foot is noted with its two widths over all it can move a
+  face (`FOOT`), and a change of a tile near the shore reaches every cell the changed widths reach; the platform
+  reads which shores have one, noted as the chains of those shores (`PLATFORM`).
+- **Fallen blocks lie at the foot of a chalk cliff, a heap about every 50 m under a face of 70 m**
+  (`height/blocks.rs`, `kinds::Blocks`, `LandmarkKind::ChalkBlocks`; chalk coast round 4, 2026-12-19). Figures
+  (`docs/chalk-coast-figures.md` section 7): boulders stay "commonly for many years", some 30 boulder arcs along
+  1,500 m south of St Margaret's under cliffs of 70 to 100 m. By eye: the spacing is 50 m x 70 / the face's height
+  (a bluff of 16 m has one in 220 m, a face of 100 m one in 35); none where the ground 10 m inland of the face's top
+  stands under 10 m (a valley's mouth, a cliff's end); the heap's middle 3 to 7 m seaward of where the face begins,
+  its model's cliff side to the face, turned up to 25 degrees. *Uneven on purpose*: the shore is cut into cells of
+  10 m, each with a number from the seed (`cell_unit`) deciding whether it holds a heap and where, so two lie close
+  and then none for a long way; a pitch looked like a fence. The face's height is read from the ground itself,
+  walking inland to where it stops climbing steeply, not from the kind's figures, so a cliff the downs cut low has
+  few. The shores come from `Feet` (a ground with blocks has a foot), so a map with no chalk builds none and is as
+  it was. Slate has none: its wall is worked by the sea and no model of its blocks exists. A heap on a point's bed
+  stands under water at high tide, as the photographs have the sea over the debris. Gaps: the cell length of 10 m is
+  by eye; the heaps do not age (no rounded old ones, no fresh white fan); none lies out on the platform.
+- **Where a cliff ends at the sea beside other land the chalk is lifted to that land's height and a sea dike ends
+  against it as a bank built up to it** (`land::up_to_the_land_beside`, `sections::embankment`; round 2). The
+  cliff's foot, measured from its own shore, met the other land as measured from its own: by heath, whose ground
+  stands 1.7 m over the sea a few metres in, the chalk stood at its foot's 0.1 m, so the border stood a wall down to
+  the shore, 7.1 steep (bog 5.2, sand's foredune 11.1, all on a quarter metre). Within `END_BLENDED` = 10 m of a
+  border with a land with no cliff, and within as much of its shore with open water, a ground with a cliff is lifted
+  towards that land's own height where it stands higher, wholly on the border, by a smoothstep each way (by eye: the
+  lift of a dune's 5 m then leans no more than 1 in 1.3, under the face's slope), and never higher than the face rises
+  from that shore, so the shore stays at 0; of several such lands near, the one that lifts the most. Away from the
+  water the scarp already brings the down to that land's level on the border, so nothing is lifted there. (Lifted
+  along the whole border by the nearest land alone, the random maps had the shore at 0.64 m and steps of 0.26 to
+  0.53 m where the nearest land changed and where a marsh, a wood and chalk meet inland, found by the shore and step
+  tests.) A sea dike laid its 3 m on top of whatever ground it reached round its
+  chain's end, the chalk's foot and face as well, and leaned slate's wall to 3.9 by its side slope added to the
+  face's. On a cliff's ground it now adds its rise only where the ground is under its own land's level, and above
+  that it fills only what lies under its crest, `max(ground, level + rise)`: the two agree on the border, where the
+  scarp has come down to that level. Measured beside every land with no cliff, plain and raised, on a quarter
+  metre within 60 m of the point (`tests/cliff_ends.rs`): nothing steeper than the face's 3.731 farther than 4.5 m
+  from the point where the three meet, nothing past the face steeper than turf holds, and the top of the cliff 40 m
+  in from the sea comes down along the shore to the neighbour no steeper than the scarp. Within those 4.5 m, beside
+  sand only, the foredune rises 4.3 steep on its own ground, beside chalk and slate alike (`AT_THE_POINT`).
+- **A strip of plain downs between raised ones is a dry valley cut into the down, which the cliff cuts off
+  hanging** (`valleys.rs`, `height/cuts.rs`, `lifts::downs`; round 2, reworked in round 3 after the owner rejected
+  a saw of equal humps). What the person paints is the valley: plain tiles of a kind that stands as downs with a
+  raised tile both ways along one line of hexes, at most three tiles between them, so nothing new is drawn and the
+  valley is read from the tiles every time, whatever is added round it. The down's rings are counted through a
+  valley as if it were raised, so the brow beside it stands at the down's own height and does not fall a ring to
+  each valley; the valley is then cut into the down along the middle lines of its tiles (on to the sea at its mouth
+  and on to the ground it opens onto): a rounded floor 6 to 15 m across in a valley one tile wide (by eye; along every
+  tile of a wider one), and each side rising from it at 19 to 23 degrees, the most of a chalk dry valley's steep side
+  (French, section 9), until it meets the down, into which it rounds over 4 m. Each valley takes the slope of each
+  side and its floor's width from the seed and its first tile, so valleys painted alike are siblings and not copies.
+  The cliff cuts the valley off at its floor: the plain chalk's 16 m with its wander, inside the Seven Sisters' 12 m
+  (Birling Gap) to 18 m (Crowlink) (GCR28). A valley that heads in the down (its tiles reach no ground but the down,
+  the sea and each other) has a floor that rises inland from its mouth at 1 in 25 (by eye: no gradient of a dry
+  valley's floor was found), never to within half a ring of its sides; one that opens inland onto other ground runs
+  through at that ground's level. How wide and deep a valley is follows from the painting: a narrow strip between
+  deep downs is a narrow valley 30 m deep, a strip three tiles wide between low downs a wide shallow one. Measured
+  (`tests/valleys.rs`, `tests/brow.rs`): the valleys of the seven sisters hang at 14.7 to 18.9 m on chalk, their floors
+  rise 1.18 m a row; across one the ground leans at most 20.6 degrees on chalk (18.0 on slate) and goes through flat
+  at its floor; along `brow::varied_coast`, painted as a coast is, the brow is level within two metres over 350 m of
+  its long stretch, slopes along the shore at most 0.46 (the down's own between rings is 0.41 to 0.47), and its four
+  dips are 32, 17, 12 and 10 m deep and 120, 120, 50 and 40 m wide, at gaps of 410, 120 and 90 m. What it reads, for
+  an edit (`prints.rs`): a valley's cut reads its middle lines with their floors, its sides' slopes, its floor's width
+  and the highest the downs stand, so each valley is noted with all of those over the box its sides can reach
+  (`VALLEY`).
+- **Chalk lowered at the sea has slipped: a sea cliff, grassy ledges, the high cliff** (`kinds::Slips`,
+  `height/ledges.rs`, `lifts::slipped`, `TileMap::marked`; Pascal 2026-12-19, the ledges sketch; Folkestone Warren and Cow
+  Gap, `docs/chalk-coast-figures.md` section 10). The person asks for it by lowering (`ch-`) chalk that touches the sea,
+  which `marked` now allows for a kind whose cliff has `slips` and only at the sea (beside a lake, a pond or a water
+  line it is refused still): slipped ground stands metres over the sea and cannot fill. The lowered chalk tiles
+  connected to the sea are slipped and take no hollow (a lowered chalk tile away from the sea is a hollow to the bit);
+  there the cliff's profile is the foot as it is, a sea cliff of 8 m, steps (a tread rising 1 in 20, a riser of 5 to
+  8 m) and the high cliff, all a cap on what the down stands at with no hollow. **By eye, none was found in a source:**
+  the 8 m (the Warren's is up to 15), the tread's 1 in 20, treads 18 to 30 m, risers 5 to 8 m, two steps, the
+  wobble of 2 m and the 90 m wavelength that make each step differ and bend; and the risers' slope, about 72 degrees
+  (3.0), a small face of chalk as the sketch's risers are. The Warren's High Cliff is published at 55 degrees, but as a
+  grassed slope with scars: a riser of 5 to 8 m at 55 degrees is three or four of the heights' samples across and
+  the map app drew it all soil; at 72 degrees, with the app's soil cap going with the face's height, it is a white
+  face under a line of soil. Where it meets ground that is not slipped it rises to it at 69 degrees (`join_slope`,
+  2.6) from the nearest tile's cap (`min over tiles of cap + slope * distance`, a disc round each tile), a little
+  under the riser's so that the join, which also climbs along the edge, is nowhere steeper than a riser. Measured (`tests/ledges.rs`, strips of 1 to 3 tiles under 1 to 3 rings of raised chalk): never
+  a fall inland over slipped ground, nowhere steeper than a riser behind the sea cliff, risers differ along
+  the shore. Kept across an edit by what it reads: each slipped tile is noted over what it carries out (`SLIPPED`,
+  58 m), and `kept.rs` has a landslip run, which fails with the note taken out. Known gaps: on plain chalk (16 m) the
+  steps are cut by the down at about the first riser, the ledges show in full only under raised chalk; a strip of one
+  tile has the sea cliff and the join only; a strip's end along the shore is a cone of the join slope from the nearest
+  disc, so it is faceted and a few metres long beside a 16 m cliff, where a longer blend was wanted.
+- **Slate stands as downs as chalk does, and is cut off at the sea by a wall with a slope of head over it**
+  (`kinds/slate.rs`; the Cornish hard-rock coast of the four `cornwall-*` sketches, figures in
+  `docs/cornwall-coast-figures.md`). The cliff's figures are the kind's (`kinds::Cliff`, `SlopeOverWall`) and
+  `height/cliff.rs` reads them, chalk's and slate's alike. Plain slate is a level of 24 m (the plain of 20 to 30 m
+  the figures give) with a wander of 5 m over 60 m, rougher than chalk's by eye (the sketches' tops are lumpy).
+  A raised slate tile is a down of 10 m a ring, at most 76 m over the level, so the highest is 100 m (Pentire
+  Point 80 to 100 m, the Rumps' 63 m tops) seven or eight rings in; measured on a block fourteen rings deep
+  (`tests/cliffs.rs`, seeds 1 to 3): 33 to 37, 41 to 45, 51 to 55, 62 to 65, 72 to 75, 81 to 86, 91 to 97 m at the
+  centres of rings 1 to 7 and 97 to 104 m beyond. Its step is less than chalk's 12 m and its cap the same 100 m
+  because the Cornish plateau is lower and the high points are headlands, not a long down. Its scarp is 1 in 2
+  (0.5, by eye: rough ground comes down steeper than chalk downland); the steepest up it measured is 0.500, a lone
+  raised tile's steepest 0.90. At the sea it has no foot (the shore is 0 and the face begins there), a *wall* of
+  75 degrees to 12 m (the water-worn zone at Porth Nanven, about 12 m, GCR volume 28) and over it a *slope* of
+  45 degrees (1, the slopes of head over the fault planes at Tintagel, GCR) that rounds over into the top with a
+  brow of 20 m of height (by eye: the slope bends over into the plateau, it has no edge). As built, the wall stands
+  to 11.94 m and the slope is at most 0.995 (`slate_s_cliff_is_a_wall...`). Where slate is steeper than 1.25 (51
+  degrees, by eye: the slope of head of 45 degrees keeps its turf, the wall is bare) it is drawn bare in its
+  `Bare::tone` `#6f5f52`, the Rumps' walls at mid height as measured on a photograph
+  (`docs/coast-look-references.md` section 7); its ground colour `#716d48` is the mean of four turf medians there,
+  a duller olive-brown than chalk's. The steepest turf on slate is 1.05. Where the shores on two sides are near,
+  the two slopes of head meet in a crest that is rounded as the brow is (`cliff::crest`): on a ridge three tiles
+  wide (86 m, the bench's `slate-headland-tiles`), raised from the neck, the crest is 32 to 46 m and its steepest
+  within 3 m of the top is 0.10 to 0.23; where the ridge forks at its tip, 31 to 32 m and 0.31 at most.
 - **Contours are lines you can read** (`height/contours.rs`, `svg/`). The interval follows the map: with
-  `range` the highest land sampled, 0.5 m up to 8 m, 1 m up to 20 m, 2 m above (`interval_for`; `hills.map`,
+  `range` the highest land sampled, 0.5 m up to 8 m, 1 m up to 20 m, 2 m up to 40 m, 5 m above, the interval of a
+  paper map of downs (`interval_for`; `hills.map`,
   14.4 m, is drawn every metre, a flat polder every half metre). The levels are `0.25 + i * interval` for a whole
   `i`, negative below the water. A line with `i % 4 == 0` and `i != 0` is an *index line* (`Contour::is_index`;
   `Relief` says the interval and the spacing of the index lines), and the drawing makes it heavy (0.30 wide, 0.85
@@ -253,7 +423,9 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   A number goes on an index line on land that is longer than 25 m, one per 70 m of its length (rounded, at least
   one), on the straightest stretch its section has that is 6 m or more from the rim and 2 m or more from the path
   and a metre past the crown of any tree, along the line and never upside down; no two numbers overlap, and one
-  that would is left out (`svg/contour_numbers.rs`, `svg/labels.rs`, `svg/annotations.rs`). There are *ticks*:
+  that would is left out, and none goes where the ground is steeper than 2 (63 degrees: only a cliff's face is,
+  where the lines are a metre apart on the page) (`svg/contour_numbers.rs`, `svg/labels.rs`,
+  `svg/annotations.rs`). There are *ticks*:
   strokes 1 m long at right angles to a line, about one every 8 m and at least three, on the downhill side, which
   is read from the surface a step to each side of the line and never from the way the line was traced, so they
   point out of a hilltop and into a hollow (`svg/ticks.rs`). A line has them when it is longer than 12 m, has
@@ -332,6 +504,56 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   and swells by up to 0.3 m, is never folded and stays more than three times as long as wide (`LONGEST_RATIO` 4.5, as 1.4 of
   the width is the most the outline can add). Contours, shading, trees, the path and the 3D model read the same `Surface::height`, so
   nothing else changed: the path stays off the sea because the beach is above the water (a test walks the path of every start map).
+- **A short shore of sand held between two shoulders of higher ground is a pocket beach: a beach up to a berm, no
+  foredune, no bar, no muis** (`height/pocket.rs`, 2026-12-19, for the coves of the Cornish and chalk coasts:
+  `docs/sketches/cornwall-cove-wide.png`, `chalk-cove-wide.png`). Before, sand meeting the sea always had the Dutch barrier
+  coast's profile, so a cove 100 m wide had a ridge of 7 to 10 m standing across the back of its beach, a bar and a trough off
+  it, and a longshore current solved over that bar that wrapped round the cove and out past a shoulder. No cove has that: the
+  West Penwith coves are where "small streams enter the sea through steep sided valleys", their beaches "constrained by high
+  cliffs and hard geology" and named with streams and valleys, not dunes (SMP2 PDZ9, `docs/cornwall-coast-figures.md` sections
+  5 and 6); on chalk the beach collects in bays at cut-off valley mouths (`docs/chalk-coast-figures.md` section 6).
+  - *The rule, from the shore alone.* A *run* is the sea's shores of a ground with `Land::foredune` joined end to end at their
+    nodes. It is *held* when at each of its two ends the sea's shore goes on as land of another ground that stands at least as
+    high as the berm: the ground's level, the hill of raised tiles at that node (`Hills::rise`) and a sea dike's crest. The map's
+    rim, a river's mouth, or low ground at an end (a marsh, an unraised meadow or wood) leaves it open: a coast that goes on. No
+    kind is named, so a rock or chalk kind is a shoulder when it arrives by its level alone. A held run is a pocket beach by its
+    length: wholly up to 400 m, not at all from 800 m, a smoothstep between (`FULL`, `NONE`, by eye: West Penwith's coves are a
+    few hundred metres, and bays of 2 and 6 km have dunes, "less so at Whitesand Bay", BGS Penzance memoir; a bar stretch is at
+    least 300 m). A closed shore (an island) is never one. The decision is a pure function of the chains and a height at each
+    end (`pocket::shares`), tested without a map.
+  - *The profile.* The foredune's beach of 1 in 10, whose slope falls to nothing over 4 m under the berm's crest, `BERM` 1.5 m
+    over high water at 17 m from the water, then level; where the sand reaches that far back it rises to its own level between 45
+    and 72 m, as the foredune's lee ends, so the sand beyond the reach of the sea's shore does not step. The berm's height: the
+    2 per cent run-up of Stockdon et al. (2006) on a 1 in 10 face is 0.9 m for the map's sea of a metre at 8 s and 1.6 m for
+    Penwith's one-year-in-ten sea of 2 to 2.5 m (SMP2); 1.5 m by eye between, nearer the seas that build it (the form of the
+    formula as usually quoted, the paper was not opened). The sand's own wander (2.2 m) is none on the beach and the berm and
+    comes back where the sand rises to its level. The ground behind (the valley) is met by the ordinary border pull, at the mean
+    of the two levels. The share is read at the shores within 40 m farther than the nearest (`pocket::across_from`), so where
+    sand fronts both a coast and a cove the profile goes from the ridge to the berm as a lee does: over the foredune's own 6 m
+    blend it was a wall of 1 in 1; measured, the sand there is no steeper than 0.56 where the same sand with a foredune on both
+    shores was 0.72 (a lone hill's slope).
+  - *The bed and the current.* A shore whose share is a half or more is not `sandy` to the beach (`beach.rs`): no bar, no
+    trough, no muis, no groynes, no posts, and so the sea's bed off it is the sea's own even shelf. The current's domain is
+    where there is a bar (`circulation.rs`), so a cove has none; before, the waves of the bench's wind drove a current along
+    the cove's bar, round its back and out past a shoulder, the current of a long barred beach on 130 m. A small embayed beach
+    under a large sea has at most one rip, topographically held against a headland at one or both ends, or in the middle of a
+    larger embayment (Gallop et al. 2020, reviewing Short and Masselink 1999 and Castelle and Coco 2012; the embayment scaling
+    parameter, as usually quoted `S_l^2 / (100 C_l H_b)` with cellular circulation under 8, was not read in the papers). That
+    rip is not made: it needs a channel in the bed, and the even shelf has none. A gap, not a wrong.
+  - *The plan shape, measured, not changed.* The shore's smoothing (`chains/smooth.rs`) on the bench's cove (sand four tiles
+    along the back and one up each side) gives a run 131 m long on a chord of 103 m, 30 m deep at 0.6 of the chord: an
+    indentation of 0.30, a crescent's depth, but a U, straight in at the ends and flat along the back, where a held beach is
+    an arc (a static bay is the parabolic shape of Hsu and Evans 1989 behind one headland, near a circular arc between two). A
+    row of sand along one row of sea tiles is nearly straight (5 m off its 100 m chord). Better would be to draw a pocket run's
+    chain, before the warp, as an arc through its two end nodes with the tiles' own indentation, the shoulders' shores meeting
+    it tangentially, inside the chains' rule that they cross nothing (`obstacles`, `settle`); not built.
+  - *Maps without one are the same to the last bit.* `pocket::shares` is `None` when no shore's share is above 0, and every
+    path then is the one before: the dune, the wander, the beach's `sandy`, the chains' prints (a share is mixed into a chain's
+    print only when above 0). Of the 36 start maps the tests lay out, one has a pocket beach: 44 by 36, seed 11, 72 m of sand
+    between raised heath, its sand up to 1.5 m lower over 1135 samples of a metre and the bar gone off it (4831 samples of
+    sea). The 70 by 70 start map of seed 1 (not one the tests lay out; the app opens 30 by 26, which has none) has one of 17 m between heath: the dune behind it, up to 7.8 m, is a
+    berm at 1.5 m over 3868 samples, the bar gone over 2884, and a raised sand tile there now stands its whole hill
+    (`room` is 1 where no foredune stands). Left for the owner to decide (`layout/tests/pocket.rs` pins the one).
 - **A bog's pools are lobed before the warp, and peat brown** (`PoolRules::lobes`, `ponds::lobed`, 2026-12-15, Pascal:
   "the ponds a bit more of an organic shape as well"). A pool of 2 to 5 m is about the warp's own size (3.8 m), so the
   warp alone left it a round hole; its radius towards an angle is now waves of 2, 3 and 5 to a turn at the cell's own
@@ -496,10 +718,12 @@ of sixths and the segments between them), `lines` (a plan of the raw straight po
 the lines), `curve` and `warp`, `chains` (border chains: `chains.rs` finds them and decides which are grown and which
 laid out; `smooth`, `straight`, `obstacles` and `settle` in `chains/` make their points), `index` (one bucket
 grid of segments that the warp, the height and the chains' clearance checks all ask), `patches` (the connected sixths of one ground, which the chains ask for a patch's size and the regions take their outlines round), `regions`, `ponds` (pools of pond hexes),
-`creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds, before the path), `lakes` (how the water of the lakes moves: after the surface, from the directions `flow` gave; `basin`, `stretches`, `rim`, `solve`, `field`, `build`), `lifts` (the raised and lowered tiles as plain data for the height:
+`creeks/` (what a marsh grows; one file per step: `regions`, `mouths`, `tree`, `grow`, `prune`, `reaches`, `course`, `network`), `flow` (which way each water line runs; after the creeks and ponds), `lakes` (how the water of the lakes moves: after the surface, from the directions `flow` gave; `basin`, `stretches`, `rim`, `solve`, `field`, `build`), `lifts` (the raised and lowered tiles as plain data for the height:
 a hex and an amplitude), `height` (the surface: ground field, hills and hollows, open-water bed, `arrivals` (where a line runs into water), line
 cross-sections, contours; it needs the regions, chains, lines, ponds and the hills), `path` (search, ends,
-crossings, and `drawn`, the ways a person drew; it is found right after `flow`, before the height, and does not read the surface), `scatter` (pools, trees, the rows of trees along planted lanes, reeds, drifts of heather, of marram and of dune grass). `src/meet.rs` says what stands where two grounds meet
+crossings, `walking` (what a stretch of ground costs to walk and the steepest a path takes), `measure` (that cost of every
+hex's half steps, kept across an edit), `crests` (a dike's crest, which the path walks along it), and `drawn`, the ways a person drew; it is found after the height and the lakes,
+and walks over the surface, which does not read it), `scatter` (pools, trees, the rows of trees along planted lanes, reeds, drifts of heather, of marram and of dune grass). `src/meet.rs` says what stands where two grounds meet
 and what a path needs to cross it. `src/svg/` draws. The relief (the 1 m samples and what they show)
 is taken the first time the drawing or the summary asks, not when the layout is made. `src/model/` makes a layout
 into geometry and `src/glb/` writes that as glTF; both are private, `Layout::glb` is the one method they add.
@@ -567,7 +791,9 @@ has a palette for a key, and the legend's column lies west of the map, where a m
   the water back. `marked` refuses it and says which water the tile touches; raising and levelling there are as
   anywhere. It is a rule for the hand and not for the map: the text form and the start maps may hold a lowered tile
   beside water (a dune slack by the sea is one), and in the height field a hollow never goes under water anyway
-  (`layout/height/hills.rs`). The other idea, that such a tile becomes water, is not built. The rule is here and not in
+  (`layout/height/hills.rs`). The other idea, that such a tile becomes water, is not built. The one exception is chalk
+  (a kind whose cliff has `slips`) at the sea: slipped ground stands metres over the sea and cannot fill (above, "Chalk
+  lowered at the sea has slipped"); beside a lake, a pond or a water line it is refused still. The rule is here and not in
   the app because which kinds are water is the generator's to know.
 - **Taking the mark off a tile that has none is nothing, not a refusal**, also on water: a drag with the Level tool
   across a lake should not complain.
@@ -959,12 +1185,19 @@ The text is Crockford base32 in lower case in groups of five with `-`; reading i
 | --- | --- |
 | nine numbers: format version, start version, columns, rows, seed, reach north (how many rows north of the start's first a changed tile lies), reach west and reach east (columns west of its first and east of its last), count of changes | each a *nibble varint*: groups of 3 payload bits, low group first, each with a continue bit in front (so 0..7 costs 4 bits) |
 | per change, sorted by position (row-major, `(row + reach north) * width + (column + reach west)` with `width = reach west + columns + reach east`): the gap to the previous position | a varint |
-| per change: the tile | 5 bits kind (0 no tile; 1..21 by the frozen `KINDS` table in `tile_code.rs`) and 2 bits mark (none, raised, lowered; 3 is refused) |
+| per change: the tile | 5 bits kind (0 no tile; 1..23 by the frozen `KINDS` table in `tile_code.rs`) and 2 bits mark (none, raised, lowered; 3 is refused) |
 | the paths (`way_code.rs`): whether the generated path is erased, how many ways, and per way its kind (by the frozen `WAY_KINDS`, footpath 0, track 1), its points beyond two, and its points in whole decimetres: the first as it is, the second as the step from it, every later one as how much its step differs from the one before | 1 bit, then varints; a point's two numbers folded (0, -1, 1, -2 as 0, 1, 2, 3) and in groups of 1 bit |
 | the days since a storm: 0 when the map does not say, else one more than the days | a varint |
 | zeros up to a multiple of 5 bits, then a CRC-16/CCITT (poly 0x1021, init 0xFFFF) over every bit before it, the zeros included | 16, then the group of five bits is done |
 
-This is format 4 (2026-12-18): it holds the days since a storm after the paths (`storm 5` in the text; Pascal chose
+This is format 5 (2026-12-19): it has chalk and slate, kind numbers 22 and 23, at the end of `KINDS`. The layout
+of the bits is as format 4's; the version was raised because a code with chalk in it read by format 4 would be
+refused as "no kind of tile", and the header rule of `tile_code.rs` says a new kind is a new format. It refuses
+every code made before, as each raise has. Slate came in the same round as chalk, before format 5 was ever
+released, so it joined format 5 rather than raising it to 6: no code of format 5 without slate was ever given out.
+If chalk is ever released on its own first, slate raises the format.
+
+Format 4 (2026-12-18) holds the days since a storm after the paths (`storm 5` in the text; Pascal chose
 "storm in share code", knowing that it refuses every code made before). Every code grew by 4 bits, a character at
 most: 5 days is 8 bits.
 
@@ -1129,8 +1362,82 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   row of dikes), which has the same turns and is not smoothed; held, it is the dike's line exactly. The drawings are
   2.5 to 3.2 kB longer for it: the smoothed line is written with a point a metre.
 
+- **A raised chalk tile is no hill: it is as high as its ring, and the land beside chalk is not lifted.** A hill's
+  seeded factor and a border at the mean of the two levels are right for a dune or a rise, and wrong for a down of
+  100 m: the factor made a headland's top 25 m higher or lower by the seed, and a border at the mean of 16 m and
+  0.5 m stood a pasture's ditches 8 m up the side of the down. So a down's height is its ring (`lifts::downs`, 12 m
+  a ring), the border of chalk with other land is at the other land's level, and the chalk comes down on its own
+  ground under a scarp (`height/downs.rs`), which for a down of 100 m reaches some 250 m: further than any other
+  part of the surface (`prints::REACH`, 192 m). Raising `REACH` for every map would have cost every map; the
+  scarps have indexes of their own in 64 m buckets and are noted over their whole reach (`downs::Scarps`). The
+  scarp holds at inland water too: made a hill's way (fading over 12 m) a plain down stood 16 m over a pond 2 m
+  from its edge, walls of 80 degrees the step test found as soon as chalk was on its random maps. The cliff is a cap
+  on the down and not a pull of the sea's border, as `water::distance` must stay a function of the point and the
+  hill's keep must not fade the down at its sea shore (it is asked without the sea): the sea's border of a cliff
+  ground draws nothing (`meet::overridden`, `Border::Fade` with no pull) and the shore is exactly 0. The face is
+  75 degrees and not sheer because the height is a field sampled every metre (the app's mesh, the relief, the
+  chunk's picture at a pixel a metre): at 3.7 m a metre a 100 m face is 27 samples across and drawn, a 16 m bluff
+  is 4; at 85 degrees the bluff would be one sample and a step.
+- **A cliff's figures belong to its kind, and one profile reads them all.** Chalk's foot, face and brow were
+  constants in `height/cliff.rs`; slate needed a wall and a slope over it, so the figures moved into
+  `kinds::Cliff` and the profile became the lower of the face's line and the slope's line (convex: each part no
+  steeper than the one under it). Chalk's `slope_over_wall` is `None` and its profile is its old one, to the bit:
+  its maps' drawings, models and the bench's chalk pictures were compared before and after. `face_slope` is
+  `STEEPEST_FACE` for both, the 75 degrees the 1 m sampling allows (above).
+- **A slope over a wall is rounded at a crest; two faces meeting are not.** The profile is a function of the
+  distance to the nearest shore, so where two shores are near, the two profiles meet in an edge: on a slate ridge
+  86 m wide, two slopes of 45 degrees met in a knife edge 0.4 m below where the down would be. The crest is
+  rounded by the brow (`cliff::crest`): the smooth minimum of the profiles from every two shores that lie across
+  the point from each other. The shores are told apart by the way they lie from the point, in sixteen ways, each
+  shore counting a little farther in a way the more it lies off it (`Ways`, `OFF_THE_WAY`), so a shore moves from
+  one way to the next with no jump. Two cheaper ways failed the step test: rounding from the nearest shore stepped
+  1.5 m where the nearest changed between two shores at different angles, and pairing each shore's nearest point
+  along it stepped 1.9 m where such a point vanished at a hex's corner. Chalk is left out: the Needles' ridge is a
+  knife edge of bare rock, and rounding it changed chalk's maps.
+- **Two kinds of downs meeting are blended over 30 m, and each measures its scarp and its cliff from the other's
+  borders too.** Each kind comes down under its own scarp and is cut by its own cliff, so where chalk met slate the
+  two heights stood apart on their border: 1.5 m in a tenth of a metre beside a pasture, a wall's height by the sea.
+  Blending the two near their border (`land::DOWNS_BLENDED`, half of each on it) is only continuous if both stand at
+  the same height where the border meets other land and the sea, so the scarp counts the borders of any kind of
+  downs with other land (`downs::scarped`) and the cliff the sea shore of any kind with a cliff (`cliff::capped`).
+  With one kind of downs on a map that is its own borders and shore, which is why chalk's maps did not change.
+- **How far a shore lies back in a bay is a share of water in a disc, not the curvature of the shore.** The shore of
+  hexes zigzags at every side, so its curvature says nothing until it is smoothed over a few tiles, and then a bay's
+  head and a straight stretch beside a point read alike; the share of water within 60 m reads a bay as a bay
+  whatever its outline. Two things it cost to learn: a disc of 90 or 120 m read the straight shore of a narrow sea
+  (the class tests' plateau, a strip one tile wide) as a bay, so the disc is local; and a disc that left out what
+  lay beyond the map read the head of a bay two rows from the rim as straight, its land half off the map, so beyond
+  the rim the ground goes on as it is at the rim. Rays sent out over the water were tried and read a point's tip as
+  straight, since the bay beside it stops them.
+- **A foot that varies along the shore is a smallest of the distance less the width, not the width at the nearest
+  shore point.** The face's place from the nearest point's own width steps wherever the nearest point jumps (inside
+  every bend), by as much as the two widths differ; the least over the shore of distance less width is continuous,
+  and on a shore whose foot is the kind's own everywhere it is the old profile to the bit, which `face_distance`
+  answers `None` for, so a straight coast is untouched.
+- **A cliff's ground is lifted to its neighbour's at the cliff's end, and the neighbour is left alone.** The cliff's
+  foot and the neighbour's shore are two profiles from two shores that meet at a point; one of them must give. The
+  neighbour's height is its own kind's rules (a dune's profile, a heath's wander), shared with every map without
+  chalk, so the chalk gives, and only upward and only within 10 m of the border: a lowering would cut into the down
+  away from the sea, where the scarp already meets the other land at its level.
+- **A dry valley is what the person paints, and the down runs on over it.** A drawn line or a lowered tile would
+  each be a second way to say what the tiles already say: plain between raised is a valley wherever it is, and it
+  stays one as the map grows round it. In round 2 a valley was an edge of the down: each tile beside it stood one ring
+  (12 m), every stretch between two valleys rose to its middle and fell again, and a coast painted with a valley every
+  four tiles was seven equal humps, which the owner rejected as a saw. Counted through, the down stands at its own
+  height to the valley's shoulder, and the valley is a cut of its own, so its depth and width follow from what is
+  painted on each side of it.
+- **A valley needs raised tiles on opposite sides, not merely on two sides.** Round 2 took two raised neighbours two
+  directions apart; every plain tile along the straight edge of a down has those, and once a valley was cut into the
+  down it cut the 100 m headland of `chalk-cliff-tiles` to 62 m from its plain margin.
+- **A valley's cut is the least of each stretch's own, not the one of the nearest stretch.** A valley's middle line
+  zigzags from tile to tile; the nearest stretch changes from one side of a bend to the other with a floor that is not
+  the same, and the ground stepped there by 1.5 m. The least of continuous cuts has no step.
+- **Both sides of a valley are steep, and none takes French's gentle side of 7 to 11 degrees.** That is of the
+  asymmetric valleys inland whose one side faces the sun; a side of 7 degrees under a down three rings high runs
+  300 m and took every stretch of brow between two valleys painted 120 m apart down with it. The Seven Sisters'
+  dips are alike on both sides in the photographs (by eye).
 - **A share code numbers the kinds by its own table, and the checksum covers the padding.** `share/tile_code.rs` has a frozen list of the
-  21 kinds that can be changed; the number is the place in that list, not in `TileKind::ALL`, so that adding a kind to the vocabulary
+  23 kinds that can be changed; the number is the place in that list, not in `TileKind::ALL`, so that adding a kind to the vocabulary
   (put it at the end of the list) never changes what an old code says. A test freezes the numbers. The CRC is computed over the
   zero bits that pad to a whole character as well, otherwise a code could be lengthened by zeros and still read. A tile costs 7 bits,
   more than the information needs, and ten scattered changes cost 3.3 characters each, not 3: a six-bit tile or Rice coded gaps would not
@@ -1667,6 +1974,90 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 - **A* stays exact with a dike in the map.** The heuristic is the hex distance times the cheapest step
   of any kind (0.5, the dike), not times 1: a dike makes a step cheaper than 1. The lane (0.6) is
   not cheaper than that, so it changes nothing here.
+- **The generated path walks the ground: Tobler's cost past 1 in 10 over a half step, Minetti's steepest every 2 m,
+  a dike's crest, and the line it lays measured too**
+  (2026-12-19, for the high ground that is coming: chalk cliffs to 100 m with dry valleys, Cornish coves and headlands,
+  `docs/sketches/`). The path used to be found before the heights and knew nothing of slope; it is now found after the
+  surface and the lakes (the heights never read the path, so there is no cycle), and `path/walking.rs` is the rule, a
+  pure function of points and heights:
+  - *What a stretch costs* comes from Tobler's hiking function (W. Tobler, *Three presentations on geographical
+    analysis and modeling*, NCGIA Technical Report 93-1, 1993, fitted to Imhof's walking times): `6 e^(-3.5 |s + 0.05|)`
+    km/h on a gradient `s`, 6 km/h at its fastest on a descent of 1 in 20, 5.04 on the flat, 3.55 up 1 in 10. A path is
+    walked both ways, so a stretch takes the mean of its time up and its time down over the time on the flat: 1.21
+    times the flat at 1 in 10, 2.74 at a foredune's 1 in 3, 3.46 at a dike's flank of 1 in 2.5, 4.12 at the steepest.
+  - *It is taken over a half step, and only past 1 in 10.* Each half step (the ~15 m from a hex's centre to a door) is
+    costed by its grade, its rise over its run, and adds the time Tobler gives past that of 1 in 10, the grade a trail is
+    laid at to be walked comfortably (IMBA's "ten percent average guideline", *Trail Solutions*, 2004, taken up by the
+    USDA Forest Service's trail guides): 1 in 3 adds 1.53 times its run, the steepest 2.91, 1 in 10 and less nothing. A
+    step from hex to hex costs its ground's walk cost (as before) times the two halves' factor. The factor is never under
+    1, so the search's estimate stays a lower bound and A* exact. Tobler fitted his function to whole stretches of path
+    and their mean gradients, not to the bumps under a stride. **This looks too lenient and is right**: the first version
+    costed every 2 m piece by Tobler from the flat up, and on the 70x70 start map of seed 1 the path left its dune path and
+    the river's dike and cut 900 m across the polder over eight bridges (3,321 m became 2,494 m). Measured: the polder is
+    level, so it cost what it did, and a bridge cost what it did (2 plus the ground at its door; its banks were level
+    before and are level now); the dunes are not a roll of decimetres but hills of 2 to 11 m 29 m apart (sand: a median
+    of 0.08 over 2 m, a tenth of the pieces steeper than 0.3), and that added a third to the dune walk, 330 m a
+    kilometre, where the kinds' walk costs preferred the old way by only 5 to 15 %. Costed by the grade of half steps
+    without the 1 in 10 it still went across (512 m off its old line); past 1 in 20, still (533 m); past 1 in 12 or 1 in
+    10 it keeps its dunes and dike and leaves them only where they are too steep to walk. What it gives up: a path along
+    a ridge or a valley leaves it for a traverse along its side at 1 in 10 or less where that is shorter, as a trail
+    builder would lay it (the made-up ridge's test). Also tried and not taken: the grade read from heights averaged over
+    a hex's width, as a map's contours give them, which kept the corridor too but doubled the heights asked and widened
+    what an edit must re-measure.
+  - *The steepest stretch it takes* is a gradient of **0.45** (24 degrees), up or down, measured every 2 m so a bump too
+    steep to walk is never averaged away: the steepest that walking was measured on by A. E. Minetti et al., *Energy cost
+    of walking and running at extreme uphill and downhill slopes*, Journal of Applied Physiology 93, 2002 (treadmill
+    gradients from -0.45 to +0.45). Past it there is no published measure of what walking costs. It was chosen over the
+    critical gradient of about 0.25 above which a mountain path zigzags (M. Llobera and T. J. Sluckin, *Zigzagging:
+    theoretical insights on climbing strategies*, Journal of Theoretical Biology 249, 2007, from Minetti's costs)
+    because today's ground has a dike's flank of 1 in 2.5 and a foredune of about 1 in 3 that people do walk straight
+    up, and a hex of 29 m cannot zigzag on a flank 7.5 m wide: at 0.25 the path could not get onto a dike anywhere.
+  - *Along a dike the path walks its crest* (`path/crests.rs`). It used to go through every hex's centre, but a line
+    between doors 120 degrees apart goes from door to door and passes the centre 7.4 m off, and a dike's crest is 4 m
+    wide: the path went down the dike's land side and back up at every such bend, up to 8 m off the crest and 1.5 to 2 m
+    down (on the 70x70 start map of seed 1: 1,385 m of dike walked at 1.43 times the flat, the largest single cost of
+    its old way). Now the path takes the dike line's own points from door to door, and the search measures the halves of
+    that crest. Visible on every map whose path follows a dike: it no longer zigzags.
+  - *A bridge is level.* Where the ground under the line is below the water, from 2 m before it to 2 m after (as the
+    model's ribbon lays the deck, `model/ribbon.rs`), a stretch is flat and not measured: else every ditch's bank is a
+    cliff. Measured before this, half the steep stretches of the start maps' paths were bridges.
+  - *The line laid is measured too.* The search measures the half steps; the line laid is a curve through their ends,
+    smoothed, which cuts corners and samples a sharp edge (where sand meets heath) in another place. On a 50x40 start
+    map (seed 2) a stretch of it came out at 0.479. So the made line is measured every 2 m (`walking::too_steep`), the
+    door nearest each stretch too steep is closed and the path found again (`path::found`); each round closes a door at
+    least, so it ends. (One door a round took six rounds of 4 ms each after a painted tile at 70x70.)
+  - *The ends are the kinds'.* Many pairs of rim hexes are equally far apart, and the seed picks one by its place in the
+    list of those the path can join, so a door too steep anywhere lengthened or shortened the list and moved the ends,
+    and the whole path, to the other side of the map (the 20x16 start map of seed 4, south to north). The ends are now
+    chosen on the level (`Terrain::on_the_level`), as before the ground was asked, and kept wherever the path can still
+    join them; only where it cannot are they chosen on the ground as it is.
+  - *On flat ground it is the path it was, to the bit*: on the flat the grade is 0, nothing is added (`run + 0.0` is
+    the run) and the factor is exactly 1, and 1 times a cost is that cost, so every step of the search costs what it
+    did, along a dike's crest too (`on_flat_ground_every_step_costs_what_its_ground_does_to_the_bit`).
+  - *Proved for what is coming*, on made-up heights over a map of pasture (`path/tests.rs`): a 100 m cliff whose top is
+    left by a dry valley rising 1 in 5 (the path goes down its floor; with no valley there is no path), a valley that
+    bends back on itself round a spur it could climb at 1 in 3 (it keeps to the floor), and a ridge 60 m high that bends
+    back on itself round low ground (it keeps to the ridge). Each test fails with the rule taken out.
+  - *Kept across an edit* (`path/measure.rs`, "A step is kept by what it reads"): a hex's six half steps are taken from
+    the layout before when the print of their warped points is the same and `Changed` says the surface round them is
+    (the warp is held within 6 m of what is still, so it moves only near an edit; a point costs 0.05 µs to warp and 1.5
+    µs to give a height). The run of edits in `layout/tests/kept.rs` holds them against a layout made whole; with the
+    key broken it fails at the first step.
+  - *A drawn way is not moved.* It is the person's own ("you get the place you want"); the summary says how many drawn
+    ways have a stretch steeper than a person walks (`, 1 drawn way steeper than a person walks`), and nothing else does.
+  - *What it moved* (2026-12-19, against `7743c1d8`, the 36 start maps of the fixtures and 70x70 seeds 1 and 2): no
+    path is the same hex for hex, as the dikes' crests move every path along a dike by up to 8 m and a few decimetres of
+    relief now choose between routes that cost the same. 10 move by less than a hex (30 m); 28 have stretches more than
+    30 m off their old line, 39 stretches of 7.0 km in all, and for 28 of them (6.0 km) the old line there was steeper
+    than 0.45 (up to 1 in 0.8): the path went round ground too steep to walk. The other 11 (1.0 km) went round a dune
+    hill climbed at 0.36 to 0.45 instead of over it, or are the few hexes either side of such a detour; three maps moved
+    only so (30x26 seeds 4 and 7, 44x36 seed 2). The farthest: 205 m at 70x70 seed 1 (the corner by the river's
+    mouth, where its old line went down dune faces of 0.55 to 0.72; it now crosses the wood strip and 150 m of meadow
+    to the dike, over one bridge more, 3,321 m become 2,970 m) and 177 m at 44x36 seed 4. Before, the start maps' paths
+    had stretches of up to 1 in 0.8 that were not bridges; now none past 0.45
+    (`the_path_of_every_start_map_is_nowhere_steeper_than_a_person_walks`). Cost to learn: the first measure counted
+    every ditch under a bridge as a slope of 1 in 1, the first limit tried (0.25) would have shut the path off every
+    dike, and the first cost redrew a whole map's path across its polder.
 - **A water line is never an end of the path.** The path would have to come into a rim hex of a water
   line from outside the map, and the rule for crossing needs the door it came in by. Ends are the
   rim hexes that can be entered and are not water lines, which can reach each other in the state
@@ -2165,7 +2556,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
       pasture's fill and no marsh pattern, the sand plain over it in the sand's fill and the drifts in a lilac
       at most 0.55 over the green (`Tone::Sand`, `Tone::Lavender`, in place of the land's shading in their
       cells: the floor is all but flat), its shore on the sea as a beach's and not a marsh's mud, and no reed
-      grows on it (`scatter/reeds.rs`); `Grounds::slufter` tells the map app the floor's share of sand and of
+      grows on it (`scatter/reeds.rs`); `Grounds::salt_marsh` tells the map app the floor's share of sand and of
       sea lavender. A marsh that is a slufter is found by asking the region a point is in (`Locator::region`),
       only within the box round a zwin's marsh.
     - *Why the channel is carved here and not by the water.* The river's mouth gets its channels from the water's
@@ -2176,6 +2567,147 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     every sample of its box asked again. Known gaps: the channel does not move with the storms; the slufter's water stands at high water's level
     over the whole of it at once, and comes in only by the tide's level, not along its creeks first (in a basin of
     a few hundred metres the tide's lag would be minutes; the creeks, lowest, fill first as it is).
+  - *Where the tide and the salt reach: salt meadow, oaks to the water, and the tide up a creek* (`height/tidal.rs`,
+    `height/shelter.rs`; `scatter/reeds.rs`, `scatter/trees.rs`, `scatter/water.rs`, `species.rs`, `water.rs`,
+    `grounds.rs`, `svg/layers.rs`; the coordinator's briefs of 2026-12-19 from Pascal's sketch
+    `cornwall-tidal-creek-wide.png`, a Helford creek; figures in `docs/cornwall-coast-figures.md`, sections 8 and 9).
+    **The salt decides, not the tide.** The tide rises and falls a long way up a river whose water is fresh: the
+    Dutch tidal rivers are lined with reed and willow, and common reed grows up the Fal. What keeps reed and alders
+    away, makes a marsh a salt marsh and lets an oak wood come down to the water is the sea's water. The first
+    version keyed all of it to the tide's reach (a shore where the tide fell a tenth of a metre or more): it took
+    5,170 of the 53,992 clumps of reed of the 36 start maps and the big pick, some 3,000 of them along tidal rivers
+    whose water is fresh, and made 12,973 of their 137,785 trees a low oak wood along those rivers. Keyed to the
+    salt it takes 2,190 clumps (2,144 on salt marshes, 44 up streams, 2 on the sea's shore) and changes 534 trees,
+    each lower, by a sheltered sea (233 of them in the big pick), with 6 gone and 12 new.
+    - *The tide* is as it was: a shore is tidal where the tide falls at least `TIDAL_FROM` of its range (0.07, by
+      eye): every shore of the sea, and a river's up from its mouth as far as the tide comes
+      (`bed::Mouth::tide_share`). It runs up a stream or a marsh's creek from where it ends in tidal water
+      (`Tidal::line_ends`: in it, within 3 m of a tidal shore, or at a fork of a line the tide runs up), its share
+      less the farther up along a smoothstep, to none `TIDE_REACH` (250 m) from that end, by straight distance. As
+      the tide falls the line's water falls with it to `TRICKLE` (0.1 m, by eye) over its channel's floor, and its
+      banks lie bare (`Water::fall_at_most`). A ditch and a canal take none: they meet tidal water through a sluice
+      or a lock that keeps the tide out.
+    - *The salt*: a shore of the sea is salt (`Surface::is_a_salt_shore`), a river's is not: the share of the sea's
+      water across a mouth is a half on its border and less up the river (`bed.rs`'s mix of the two beds; the map
+      app's `MOUTH_BLEND_METRES`). Up a stream or a creek the sea's water comes from where it ends in the sea or on
+      its shore, as the tide does, and the line is salt as far as that share is `SALT_FROM` (a half) or more, 125 m
+      up (`Surface::line_salt_share`).
+    - *A marsh on a salt shore is a salt marsh* (`Surface::is_a_salt_marsh`): salt meadow, no reed, mud below it at
+      low tide, as a slufter's meadow but with none of the sea's sand (`Grounds::salt_marsh`, `SaltMarshFloor`). It is
+      drawn with a pasture's fill and no marsh pattern, as a slufter is. A marsh up a tidal river is a reed marsh.
+    - *No reed and no alders in the sea's water*: no reed on a salt marsh, within a metre of a salt shore
+      (`FROM_THE_SALT`, by eye) or up a line as far as it is salt; no border of alders drawn on a salt shore. Up a
+      tidal river both stay, with mud uncovered below them at low tide.
+    - *How sheltered a shore of the sea is* (`height/shelter.rs`). A wood comes down to the water of a ria's creek and
+      keeps back from an open coast, so the generator needs a shelter of its own, of the map and not of the wind (the
+      map app's `shelter.rs` is of the wind of the moment, for the waves drawn now). The UK's Marine Nature
+      Conservation Review grades a shore's exposure by its fetch (Hiscock 1996, as the MarLIN glossary gives it):
+      "extremely sheltered" is a fully enclosed coast with a fetch of up to about 3 km, "ultra sheltered" one of tens
+      to a few hundred metres. On a map a few hundred metres across the fetch to the rim is what there is to ask, and
+      the sea goes on past the rim, so a place 2 m off the shore is asked in 32 ways round whether the water runs from
+      it to the rim or 1 km (`OPEN_FETCH`, a third of the 3 km) without meeting land; it is sheltered when fewer than
+      4 of the 32 do (`SHELTERED_BELOW`, a window of 45 degrees, by eye: "fully enclosed" with a narrow window). It is
+      asked every 10 m along each shore of the sea (`SHELTER_EVERY`), the ways from the one facing the water outwards,
+      and the asking stops at the fourth open way, so an open coast is answered after four. A ria with a narrow mouth
+      sees the open sea only through it, and its shores by the mouth are exposed.
+    - *A wood on a sheltered shore comes down to the water.* The row of the wood's cells along it is drawn to the lip
+      of the bank (`to_the_lip`), its trunk between 1 m from the high-water line (`TRUNK_CLEARANCE_AT_THE_TIDE`, by
+      eye) and half its crown further in, so its crown hangs over the water by half its radius less a metre at the
+      least; the rest keeps its crowns back as from any water, and on an exposed shore every wood keeps back, the
+      waves and the salt wind keeping it behind its beach or its cliff. The edge has no scrub: Rackham, *The Ancient
+      Woods of the Helford River* (2019), "the canopy sweeps down to high water", and the last trees at the creek
+      heads "hang horizontally for forty feet over the water". On the bench's ria crowns are over at least three in
+      five places along its sheltered wooded shores. A wood comes down only to a stretch it is on
+      (`Surface::distance_to_a_wood_s_sheltered_shore`): one behind a chalk or slate cliff, a beach or a marsh on a
+      sheltered shore keeps back as from any water (`a_wood_behind_a_cliff_on_a_sheltered_shore_...`, the ria with a
+      slate and a chalk cliff in it: no crown over the cliffs' sea shore). The cliff's shore is a sheltered salt shore
+      all the same, so the bed below it is mud.
+    - *Near a sheltered wooded shore a wood is a low oak wood* (`Species::of_a_creek_wood`): within 60 m all its trees,
+      fading to none by 120 m (`CREEK_WOOD`, by eye: four hexes), are drawn from 9 parts oak to 1 of ash, tree by tree
+      on a hash, and as tall as 0.65 of the wood's (`CREEK_WOOD_HEIGHT`, by eye: old coppice).
+    - *A strand under the wood* (`Surface::strand`, `Grounds::strand`): along a sheltered shore with a wood on it, a
+      band of shale, shingle and weed from `STRAND_DOWN` (3 m) below the high-water line to `STRAND_UP` (2 m) above
+      it, where the row of first trunks stands, softened over `STRAND_EDGE` (1 m): the photographs of the Helford's
+      creeks show a strand a few metres wide between the canopy's edge and the mud (`docs/coast-look-references.md`,
+      section 10). It lies on the wood's ground and in the water only, so where the wood's shore ends against a
+      cliff none is on the rock or at its foot. The map app paints it over the wood's floor.
+    - *The sea's bed is mud where it is sheltered* (`Surface::sea_mud`, `Grounds::sea_mud`): nearer a sheltered
+      stretch of its shore than an exposed one, out to `MUD_REACH` (300 m) from it and fading over the last half, and
+      turning to sand over `MUD_BLEND` (30 m) either side of where the two are as near: a ria's creeks dry to mud, an
+      open coast's bed is sand its waves work. A river's bed is mud too, which the map app has from the share of each
+      water across a mouth; this is the sea's only. The map app draws the mud the tide uncovers.
+    Costs: the surface step is 4.0 ms on the 30 by 26 start map and 6.5 on 44 by 36 (2.7 and 4.6 before any of this,
+    3.6 and 6.0 with the tide alone; the shelter is the rest). A shore's distance up the river is asked of the
+    border's hundred or so segments, as the index's rings out to 250 m for each of two thousand shore segments took
+    20 ms. The trees cost nothing more (1.1 and 1.7 ms). The tide's prints (`Surface::tide_prints`) carry the lines'
+    ends and the sheltered and the exposed stretches, so a piece's water is read again when the tide up a line or
+    the shelter changes; a chain's print carries which of its stretches are sheltered; the grounds are read again
+    after every edit. Known gaps: the shelter is the fetch to the rim and to 1 km, not a wave climate, so a ria wider
+    than the map is all open; the tide and the salt up a line are by straight distance, not along it; crowns are
+    round and do not lean out over the water; a carr does not come down to the water (it is alder); brackish reed
+    and sea club-rush where the sea's share is fading up a line are left out (reed stands where it is under a half);
+    a salt marsh's floor is at the height a marsh has, not raised to about high water as a slufter's is; a sea inlet
+    behind a narrow gap is sheltered whatever lies round it, so a lagoon behind dunes would have its wood come down
+    to it.
+  - *A sheltered creek's channel down its mud to low water* (`height/low_water.rs`; `Surface::low_water`, read by
+    `bed.rs` and `Surface::fall_at_most`). The sea's bed is made for high water, as deep as it is far from land, so a
+    ria's creek a few tens of metres across lies under the tide's range everywhere and dried to flat mud with nothing
+    in it; the photographs of the Helford's creeks at low water show one narrow winding channel of water a few metres
+    wide across the mud (`docs/coast-look-references.md`, section 10), and the upper Helford "runs dry ... except for
+    a narrow channel" (`docs/cornwall-coast-figures.md`, section 8). On a 4 m grid over the sheltered shores and as far
+    out as their mud reaches (`MUD_REACH`), each cell of the sea whose bed is more mud than sand (`MUDDY`, the mud's
+    share read every 16 m, `MUD_EVERY`) lets out on the ebb at its peak pi times the water it holds between high and
+    low water over the tide's period, as the sand round a river's mouth does in `drainage.rs`; each stream and marsh
+    creek that ends in the mud brings its own discharge (its channel's speed, width and depth). It runs down the bed
+    to where the sea keeps water at low tide (a cell under the tide's range by `tidal::TRICKLE` or more, as the river
+    mouth's channel or a beach's trough keeps it) or to the map's rim, flooded back up from there (a priority flood,
+    Barnes, Lehman and Mulla 2014). A run that carries a line's water, or `drainage::LEAST_FLOW` of the mud's own, is
+    a channel: as `drainage.rs`, its section is the ebb's peak at `SCOURING_SPEED` (1 m/s; Friedrichs 1995 found the
+    same in channels sheltered from waves, in mud as in sand), `WIDE_FOR_DEEP` (8) times as wide as deep, its floor as
+    deep below the mud as its water and no deeper than that below low water, shoaling at `SHOALING` (1 in 40) onto
+    the sea's bed where it comes out and rising to the bed at its head, never above the bed as it is. It winds about
+    the creek's middle line (the way down a bed as deep as it is far from land) in bends `BEND_LONG` (12) of its widths
+    long, Leopold and Wolman's meander wavelength (1960, as a zwin's), swinging half their meander's amplitude either
+    way (`swing`: 3.04 w^1.1 m), each half bend 0.7 to 1.3 times as long and swinging 0.5 to 1 times as far as that
+    (`BEND_LENGTHS`, `BEND_SWINGS`, by eye: a regular sine looked drawn), never so far that its cut comes within
+    `KEEP_OFF` (the strand's 3 m) of the shore. The bed takes the deeper of the sea's and the channel's, its sides no
+    steeper than 1 in 5 up to the shore. At low tide a channel fed by a line holds the line's trickle (0.1 m) on its
+    floor, where its floor is above low water; the map app draws it as water with no change of its own, as it draws a
+    river mouth's channel from `fall_at_most`. On the bench's creek (`tidal-creek-at-low-tide-tiles`): the stream's
+    channel carries 0.48 m³/s and is 2.0 m across its floor and 0.25 m deep, the marsh creek's 0.54 m³/s and 2.1 m, and
+    below where they join 1.2 m³/s, 3.1 m and 0.39 m; their floors lie 0.4 to 1.1 m below high water, above low water
+    everywhere, so the stream's trickle runs all the way down to the map's rim; the bends are 24 to 37 m long and
+    swing 3 to 5 m either way. The start map of 44 by 36 at seed 8 has one, 35 m from its marsh's creek to the river
+    mouth's channel; the other start maps have no sheltered shore whose mud a line ends in, and are as they were to
+    the bit (a test holds every map with no channel to `low_water` being none).
+    - *Why a channel fed by the mud alone is dry at low tide.* Its floor is above low water and nothing runs into it
+      once the ebb has run off: the blind arm of the bench's creek lets out 0.12 m³/s, under `LEAST_FLOW`, and gets
+      none, as Port Navas "dries entirely except for a pool at its entrance" (`docs/cornwall-coast-figures.md`).
+    - *Why its water stands over the whole cut and not only where it is deeper* (`drainage::Held::OverTheCut`). A
+      river mouth's channel writes its water's height only where its floor is deeper than the stand, which on a 1 m
+      grid drew the edge of a channel 2 m wide as a staircase; the creek's channel writes the stand of its deepest
+      stretch over its whole cut, so the water's edge is where the sides meet it.
+    - *Why the trickle runs over the head as a film* (`Surface::fall_at_most`). Where a line comes down to the shore
+      the channel's sides rise to the land at 1 in 5 and hold its floor up above where the cut puts it; the water
+      there is as deep as the cut holds it, not as the stand says, or the first metre or two of every channel below a
+      line's end was dry.
+    - *Why the bends do not sweep from side to side of the creek.* The photographs show bends sweeping across a creek
+      a hundred metres or more wide with a range of 4.7 m; the bench's creek is 50 to 60 m across with the Texel range
+      of 1.4 m (`TIDE_RANGE_METRES`), so its ebb is about a third and its channel about 1.8 times narrower, and twelve of
+      its widths make bends of 24 to 37 m with swings of 3 to 5 m in the middle of the creek. The size follows the
+      water; a creek's range of its own is the gap below.
+    Costs: the surface step is unchanged on a map with no sheltered shore (3.8 to 3.9 ms on the 30 by 26 start map,
+    15.6 to 15.9 on 70 by 70, which have none: the step returns at once); 6.8 to 11.9 ms on the 44 by 36 start map at
+    seed 8 and 1.5 to 4.0 ms on the bench's creek, made whole after any tile's edit as the surface is (best of five,
+    release). The grid's cells are read on every core; the mud's share is read every 16 m, as on every 4 m cell it
+    took 145 ms of thread time on the 44 by 36 map. The channel's stretches are in the tide's prints
+    (`Surface::tide_prints`, only where there is one, so a map without keeps its print) and are noted in the pieces'
+    cells (`prints.rs`, `CREEK_CHANNEL`), so a piece the channel crosses is cut again when it moves and no other.
+    Known gaps: no runnels: the smaller drainage runnels across the mud are neither carved nor drawn (a flow traced
+    over the bed's even slopes lays them out as a comb of parallel lines, and a groove under 2 m wide does not show in
+    the bed's 1 m heights; they would be the map app's, drawn on the mud); the creek has the Texel tide's range, not
+    the Helford's; the bed's crease where the channel's side meets the sea's bed follows the 1 m cells of the carved
+    bed and shades as a faint staircase along the banks.
   - *The days since a storm: the bar and the muis follow the sea of the days before* (`height/bar_state.rs`,
     `TileMap::days_since_storm`, `Beach::new`; Pascal 2026-12-18, of how many muis are open after calm or storm:
     "a setting saved with the map: days since a storm"). The map's text says it in a line after the rows,
@@ -2424,7 +2956,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
     30x26 seed 10: one for two). It keeps **8 m of water** (`MIN_CHANNEL`) from every shore, other bar and line of
     water, a creek that runs into the mouth included.
   - *What a bar is.* An island: a region of sand, a hole of the same outline in the lake's region and a closed chain with a
-    beach on it (`attach`), added after the path and before the height. So the depth (the distance to land: the shallows
+    beach on it (`attach`), added after the flow and before the height. So the depth (the distance to land: the shallows
     come free: the lake's bed, 1 in 5 down to 1.5 m), the lake's flow (a wall: the same discharge goes round it, through the
     channels, which are faster), the drawing (sand with the beach's own fill and edge, no reeds, no trees) and the
     pieces' fingerprint all follow without a line of their own. Only the height is the bar's (`Bar::height`): 0 at its
@@ -3089,6 +3621,27 @@ Measured on a 70x70 start map, 14 cores:
 Over the 178 edits of the kept test 2,271,521 of 5,883,028 cells of the plants' grids take their drifts, and
 every drift is that of the layout made whole.
 
+### The path waits for the heights, and measures them (2026-12-19)
+
+The generated path now walks the surface (decisions, "The generated path walks the ground"), so it is found after the
+lakes and the bed they shape, and its search measures every hex it may enter: six half steps from the centre to a door
+(along a dike, from the middle of its crest), cut every 2 m or less, about 46 heights a hex (223 thousand on a 70x70
+start map), each 1.5 µs on one core, on every core. Its key is "the surface near where it stands" (`Changed`) and the
+print of its warped points: after an edit a hex takes its half steps from the layout before where neither differs
+(`path/measure.rs`). A drawn way costs nothing more: the generated path is the ground's and is taken whole with it. The
+ends are chosen on the level as before (the same floods, about 12 ms at 70x70), the search is what it was, and it is run
+again when the line it lays is too steep somewhere, with every door near a too steep stretch closed at once. Measured as
+the `path` step of `Layout::timed` and of `Layout::timed_after`, start maps of seed 1, release, the minimum of 5 runs on
+14 cores while other builds ran (so read the differences, not the totals):
+
+| | before | after | of which measuring the heights |
+|---|---|---|---|
+| 30x26, laid out whole | 1.2 ms | 7.9 ms | 6.0 ms |
+| 30x26, after a painted tile in the middle | 1.2 ms | 7.4 ms | 5.5 ms (`Changed` reaches 192 m: most of a small map) |
+| 70x70, laid out whole | 11.7 ms | 37 ms | 16 ms |
+| 70x70, after a painted tile in the middle | 11.5 ms | 25 ms | 8.6 ms (six in ten hexes taken) |
+| after a drawn way | 0 | 0 | 0 |
+
 ### After an edit the heights are sampled only where the surface differs (2026-12-10)
 
 The heights sampled every metre were the largest step of an edit (350 ms of 1.2 s at 70x70), and nearly all
@@ -3132,6 +3685,60 @@ The same numbers can serve the steps that are still whole (the shading, each pie
 pools); they do not yet.
 
 ## Known gaps
+
+- Slate (round 1 of the Cornish coast, 2026-12-19). The wall and the slope are one tone and one turf: the rock's
+  zones (dark at the water, orange lichen on the ledges, pale grey crags higher up, `docs/coast-look-references.md`
+  section 7) are the look round's, and so are the outcrops through the turf of the slope that the sketches show,
+  the thrift, sea campion, heather and gorse, and the turf's winter brown. The wall is the published 12 m at every
+  height of cliff, where photographs show it a quarter to a half of the cliff's whole height: half of plain slate's
+  24 m, but an eighth of a 100 m headland. A sheltered coast's lower wall (the figures give none) is not told from
+  an exposed one. No reefs, stacks, boulder beach, sea caves or zawns; a cove is two cliffs only where the person
+  paints it so. Where slate meets chalk, the two are blended over 30 m (a map no coast has). A chalk ridge
+  rising from its neck stands at up to 1 in 1 there (the class tests leave chalk out of the ridge map), and where
+  chalk, heath and marsh meet, the scarp leans 1.06 within 3 m of the point (`AT_A_JUNCTION`).
+
+- Chalk (rounds 1 and 2 of the chalk coast, 2026-12-19). The cliff is a plain face: no ledges stepping down to the
+  shingle (the ledges sketch), fallen blocks only as the heaps at its foot (`height/blocks.rs`), no notch and no overhang; the platform is the bed's slope only, with
+  none of its channels (0.4 to 1 m deep), weed zones or boulder arcs. The map app paints the face, its soil band, its
+  splash zone and a shingle foot itself (map app README, "The face"), the foot as wide as the shore's plan makes it
+  (`rock::FOOT_UNDER`, `FOOT_SEA_REACH`). A cove's valley reaches the beach only
+  where the person paints sand at its mouth; the figures say a dry valley hangs 12 to 18 m over the beach and only a
+  river valley reaches it, so the cove sketch's valley hangs. No stack and no arch: a lone chalk tile in the sea is a
+  stack a tile wide, 16 m high plain and a 49 m pyramid raised, 644 m² at high water, with no foot; three raised tiles
+  in a row off a point stand 44 to 55 m with a sea hex between each two; a one-tile bay in a raised shore is a notch
+  29 m wide whose foot is 15 m from both sides, so it is a beach with the faces set back. A stack smaller than a hex
+  (Old Harry is a few metres across) would be a feature of its own under the tiles, placed at a point's tip and laid
+  as a pond is (a list the surface holds, a profile round each, noted in the prints), about one file and a step; not
+  built. The cliff stands only at the sea: chalk at a lake comes down under its scarp, as to a pond or a stream. Rings
+  count a pond, a lake or a water
+  line in a raised down as its edge, so a pond in a down sits in a dell of 12 m a ring; nothing makes a down's
+  stream a dry valley. A map with a down over 40 m is drawn with contours every 5 m, so its dunes and fields lose
+  their lines. Valleys closer together than their sides need (two painted four tiles apart under a down of seven
+  rings) leave the stretch between them a ridge lower than the down, which is right for the slopes but may surprise a
+  person who painted the stretch to stand high; a dry valley's width and depth were not found, so the floor's width is
+  by eye. A valley is noted in the prints over all its sides reach, up to some 200 m beyond its tiles for a down 85 m
+  high, so an edit near a valley redraws that much. The feet's shares and the valleys' cuts cost the
+  surface step 2 ms on a 30 by 26 map with a chalk coast (three valleys) and 6 ms on a 70 by 70 one (twelve), and the
+  relief step about a tenth more (best of five alternated runs: 65 to 73 ms and 303 to 341 ms).
+- The sea's still water over a slufter (format 4 above) and a channel that comes to the sea through a dike's foot:
+  the strip of a line's water past its end dug the dike's skirt (ground of 0 to 0.3 m on the sea's side) down to
+  under 0 as soon as it began, a step of 0.3 m, found by the step test once chalk changed the random maps
+  (`sections::water_lines`). It now digs from the ground as it fades; no approved picture or snapshot changed.
+- A pocket beach's cove has no rip and its plan is a U, not an arc (`height/pocket.rs`, above). Its bed is the sea's Dutch
+  shelf of 1 in 50, so at low water the whole cove and far past its mouth is bare: a Cornish cove's bed falls to several metres
+  within 100 m, which a sea of its own kind would say. Its sand is the Dutch sand's colour; Porthcurno's is "pale, biodiverse
+  shellsands" (`docs/cornwall-coast-figures.md` section 5). A colour per beach would be a colour the shore's run carries (the
+  run is already found, `pocket::shares`), drawn by the drawing's sand fill and the map app's sand tint from it; a colour per
+  map a word in the map's text, as `storm` is. Neither is built. A shore of sand a few metres long, a sixth of a hex between
+  two shoulders, is a pocket beach by the rule (the 70 by 70 start map's 17 m one); a least length was not set.
+- The generated path has no zigzag: above a gradient of about 0.25 a real path climbs a slope in switchbacks (Llobera and
+  Sluckin 2007), and here it goes straight up to 0.45 and finds another way past it; on a hex of 29 m nothing smaller can
+  turn. Tobler's cost sees only the gradient along the way, so a stretch along the contour of a steep side costs what
+  the flat does: the path takes a valley's floor or a ridge's crest where those are shorter or lower, not because a
+  side is steep across it (a cross slope has no published walking cost here). A path cut level into a cliff's slope,
+  and steps where it is steeper, are the drawing's and the model's to make, and neither does (the app drapes the path
+  over the ground). The steepest stretch is measured over 2 m; a step of the ground shorter than that (a bank's lip) is
+  averaged over it.
 
 - The relief with a direction is not everywhere it could be: the sand's own wander is not stretched along the shore
   within 150 m of the sea (the optional anisotropy was not built), and the lee of a foredune and the damp ground's swales

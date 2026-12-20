@@ -5,7 +5,8 @@
 //! records the passes after it, each a full-screen triangle:
 //!
 //! 1. the MSAA depth to a distance in metres (R32Float, the nearest of the samples), before the plants are drawn;
-//! 2. if there is a sun: the trees' shadows, a box round each tree's drawn into a mask (R8Unorm, the greatest of all);
+//! 2. if there is a sun: the trees' shadows, a box round each tree's drawn into a mask (R8Unorm, the greatest of all),
+//!    and the ground's over the whole frame into the same mask, from the field `ground_shadow.rs` makes;
 //! 3. if occlusion is on: the horizon-based occlusion at half resolution, with the depth of the pixel of its block it
 //!    stands for (Rg32Float), so the blur reads one texel where it worked out the block again;
 //! 4. if occlusion is on: its depth-aware blur at half resolution, across into a second texture and down back again;
@@ -16,6 +17,7 @@
 //! With both off none of this exists in the frame: the renderer resolves to the target as it always did, and the
 //! textures here are not made until a pass is first asked for.
 
+use crate::ground_shadow::GroundShadow;
 use crate::pass_timer::PassTimer;
 use crate::passes::{self, PassPlan, PassUniform};
 use crate::trees::TreeInstance;
@@ -45,6 +47,10 @@ pub struct PassGpu {
     blur_layout: wgpu::BindGroupLayout,
     shadow_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
+    ground_layout: wgpu::BindGroupLayout,
+    ground_pipeline: wgpu::RenderPipeline,
+    /// The field of the ground's shadow the GPU holds, and which revision of it.
+    ground: Option<GroundTexture>,
     depth_pipeline: wgpu::RenderPipeline,
     occlusion_pipeline: wgpu::RenderPipeline,
     occlusion_across_pipeline: wgpu::RenderPipeline,
@@ -59,6 +65,30 @@ pub struct PassGpu {
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+/// The ground's shadow's field: two words a texel (`GroundShadow::bytes`).
+const GROUND_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
+
+/// The field of the ground's shadow on the GPU.
+struct GroundTexture {
+    revision: u64,
+    size: (u32, u32),
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+/// A texture of words the shader loads texel by texel, for a pass's group.
+fn words_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Uint,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
 
 fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -122,6 +152,10 @@ impl PassGpu {
             ],
         );
         let shadow_layout = layout("pass shadows", &[uniform_entry(0), texture_entry(3, false)]);
+        let ground_layout = layout(
+            "pass ground's shadow",
+            &[uniform_entry(0), texture_entry(3, false), words_entry(6)],
+        );
         let blur_layout = layout(
             "pass blur",
             &[
@@ -215,6 +249,47 @@ impl PassGpu {
                 cache: None,
             })
         };
+        // the ground's over the whole frame, into the same mask by the greatest
+        let ground_pipeline = {
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("pass ground's shadow"),
+                bind_group_layouts: &[Some(&ground_layout)],
+                immediate_size: 0,
+            });
+            let greatest = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("pass ground's shadow"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_full"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_ground_shadow"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: SHADOW_FORMAT,
+                        blend: Some(wgpu::BlendState {
+                            color: greatest,
+                            alpha: greatest,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         PassGpu {
             format,
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
@@ -246,6 +321,9 @@ impl PassGpu {
             blur_pipeline: pipeline("pass blur", &blur_layout, "fs_blur", format),
             shadow_pipeline,
             shadow_layout,
+            ground_pipeline,
+            ground_layout,
+            ground: None,
             depth_layout,
             occlusion_layout,
             occlusion_blur_layout,
@@ -279,14 +357,93 @@ impl PassGpu {
         })
     }
 
-    /// What the textures of the frame's size hold, in bytes: two of colour and one of depth, four
+    /// What the textures hold, in bytes: of the frame's size two of colour and one of depth, four
     /// bytes a pixel each, the shadows', one, and the occlusion's two, eight bytes for each of a
-    /// quarter of the pixels.
+    /// quarter of the pixels; and the ground's shadow's field, eight bytes a texel.
     pub fn bytes(&self) -> u64 {
-        self.textures.as_ref().map_or(0, |held| {
+        let frame = self.textures.as_ref().map_or(0, |held| {
             let pixels = u64::from(held.size.0) * u64::from(held.size.1);
             pixels * 13 + pixels * 4
-        })
+        });
+        let ground = self.ground.as_ref().map_or(0, |held| {
+            u64::from(held.size.0) * u64::from(held.size.1) * 8
+        });
+        frame + ground
+    }
+
+    /// Makes the GPU hold `field`: nothing if it does, the texels that changed if it holds the revision before, or
+    /// the whole field in a texture of its size.
+    pub fn hold_ground(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        field: &GroundShadow,
+    ) {
+        let size = field.size();
+        let part = match &self.ground {
+            Some(held) if held.revision == field.revision() => return,
+            Some(held) if held.size == size => field.changed_since(held.revision).cloned(),
+            _ => None,
+        };
+        if part.is_none() && self.ground.as_ref().is_none_or(|held| held.size != size) {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("pass ground's shadow"),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: GROUND_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.ground = Some(GroundTexture {
+                revision: 0,
+                size,
+                texture,
+                view,
+            });
+        }
+        let held = self
+            .ground
+            .as_mut()
+            .unwrap_or_else(|| unreachable!("made just above"));
+        let (columns, rows) = match &part {
+            Some(texels) => (texels.columns.clone(), texels.rows.clone()),
+            None => (0..size.0 as usize, 0..size.1 as usize),
+        };
+        if !columns.is_empty() && !rows.is_empty() {
+            const TEXEL_BYTES: usize = 8;
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &held.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: columns.start as u32,
+                        y: rows.start as u32,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &field.bytes()[(rows.start * size.0 as usize + columns.start) * TEXEL_BYTES..],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size.0 * TEXEL_BYTES as u32),
+                    rows_per_image: Some(rows.len() as u32),
+                },
+                wgpu::Extent3d {
+                    width: columns.len() as u32,
+                    height: rows.len() as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        held.revision = field.revision();
     }
 
     /// The texture the frame's colour is resolved into for a pass to read, made (or made again) for `size`.
@@ -374,20 +531,19 @@ impl PassGpu {
         );
     }
 
-    /// Records the trees' shadows into the mask, from the depth `read_depth` took: the trees of `instances`
-    /// at the places of each of `casting` cast one.
+    /// Records the shadows into the mask, from the depth `read_depth` took: the trees of `instances` at the places of
+    /// each of `casting` cast one, and the ground casts its own when `ground` (the field `hold_ground` was given).
     pub fn draw_shadows(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        instances: &wgpu::Buffer,
-        casting: impl Iterator<Item = std::ops::Range<u32>>,
+        trees: Option<(&wgpu::Buffer, Vec<std::ops::Range<u32>>)>,
+        ground: bool,
         timer: Option<&mut PassTimer>,
     ) {
         let Some(textures) = &self.textures else {
             return;
         };
-        let bind = self.group(device, &self.shadow_layout, &[(3, &textures.view_depth)]);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("pass shadows"),
             timestamp_writes: timer.and_then(|timer| timer.writes("pass shadows")),
@@ -402,11 +558,24 @@ impl PassGpu {
             })],
             ..wgpu::RenderPassDescriptor::default()
         });
-        pass.set_pipeline(&self.shadow_pipeline);
-        pass.set_bind_group(0, &bind, &[]);
-        pass.set_vertex_buffer(0, instances.slice(..));
-        for trees in casting.filter(|trees| !trees.is_empty()) {
-            pass.draw(0..36, trees);
+        if let Some((instances, casting)) = trees {
+            let bind = self.group(device, &self.shadow_layout, &[(3, &textures.view_depth)]);
+            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.set_vertex_buffer(0, instances.slice(..));
+            for trees in casting.into_iter().filter(|trees| !trees.is_empty()) {
+                pass.draw(0..36, trees);
+            }
+        }
+        if let Some(field) = self.ground.as_ref().filter(|_| ground) {
+            let bind = self.group(
+                device,
+                &self.ground_layout,
+                &[(3, &textures.view_depth), (6, &field.view)],
+            );
+            pass.set_pipeline(&self.ground_pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.draw(0..3, 0..1);
         }
     }
 
@@ -715,6 +884,25 @@ mod tests {
 
         /// A field of tufts is its ground to a pass: what the occlusion and the depth of field are given
         /// (their own views) is the same bytes with the plants and without them, and the plants are drawn.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]
+        fn the_ground_s_shadow_lies_away_from_the_sun_on_the_sea() {
+            let Some((mut show, scenario)) = shown("chalk-cliff-tiles") else {
+                return;
+            };
+            at_hour(&mut show, 9.0);
+            let morning = draw(&mut show, &scenario, OFF, DebugView::Off);
+            at_hour(&mut show, 15.0);
+            let afternoon = draw(&mut show, &scenario, OFF, DebugView::Off);
+            // the sea west of the headland: in its shadow with the sun in the east, in the sun with it in the south
+            // west, about as high
+            let sea = (
+                mean(&morning, 180, 300, 300, 345),
+                mean(&afternoon, 180, 300, 300, 345),
+            );
+            assert!(sea.0 < sea.1 - 8.0, "the sea west of the headland: {sea:?}");
+        }
+
         #[test]
         #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]
         fn no_plant_is_in_the_depth_a_pass_reads() {

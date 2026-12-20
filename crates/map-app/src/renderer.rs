@@ -64,6 +64,14 @@ struct WorldGpuVertex {
     /// the ground round it is (`Ground::bulbs`); in blue and alpha which way across that field's beds lie
     /// (`Ground::bed_direction`), its high and its low eight bits.
     kind: [u8; 4],
+    /// The ground's rock (`Ground::rock`, `rock.rs`): in red its number (0 for none, read whole, not blended), in
+    /// green whether it is a cliff's foot, in blue and alpha its slope east and north (`rock::gradient_byte`).
+    /// Nothing but the ground has one: zero.
+    rock: [u8; 4],
+    /// What the shore is: in red how much of the ground is a strand (`Ground::strand`), in green how much of the
+    /// sea's bed is mud (`Ground::sea_mud`); blue and alpha are nothing, a vertex being a whole number of four
+    /// bytes long. Nothing but the ground has one: zero.
+    shore: [u8; 4],
 }
 
 /// What the world's vertex shader needs of the camera: `Camera::view_rows`.
@@ -168,6 +176,10 @@ struct GpuCover {
 const CURRENT_TEXTURES: usize = crate::water_field::CURRENT_TEXTURES;
 const FIRST_CURRENT_BINDING: u32 = 5;
 
+/// The binding of the map of how near a steep shore each texel of a chunk's field is (`WaterField::shore_bytes`),
+/// after the current's parts.
+const SHORE_BINDING: u32 = FIRST_CURRENT_BINDING + CURRENT_TEXTURES as u32;
+
 /// A chunk's water on the GPU (`water.wgsl`): its field, and the picture of where it is painted,
 /// the chunk's own and, once there is one, the sharper one of its detail.
 struct GpuWater {
@@ -181,6 +193,10 @@ struct GpuWater {
     /// none.
     currents: [wgpu::TextureView; CURRENT_TEXTURES],
     current_textures: Option<Vec<wgpu::Texture>>,
+    /// How near a steep shore each texel is (`WaterField::shore_bytes`); the renderer's texel of nothing (far)
+    /// where none is.
+    shore: wgpu::TextureView,
+    shore_texture: Option<wgpu::Texture>,
     base: GpuCover,
     detail: Option<GpuCover>,
 }
@@ -453,9 +469,16 @@ fn build_pipeline(
     })
 }
 
-/// The vertices of the ground in the world: east, north and up, a picture point, a colour, a kind.
-const WORLD_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4, 3 => Unorm8x4];
+/// The vertices of the ground in the world: east, north and up, a picture point, a colour, a kind, a rock, a
+/// shore.
+const WORLD_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    0 => Float32x3,
+    1 => Float32x2,
+    2 => Unorm8x4,
+    3 => Unorm8x4,
+    4 => Unorm8x4,
+    5 => Unorm8x4
+];
 
 fn world_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
@@ -879,6 +902,17 @@ impl Renderer {
                     count: None,
                 }),
             )
+            // how near a steep shore each texel is
+            .chain(std::iter::once(wgpu::BindGroupLayoutEntry {
+                binding: SHORE_BINDING,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }))
             .collect::<Vec<_>>(),
         });
         let layout = |label: &str, groups: &[Option<&wgpu::BindGroupLayout>]| {
@@ -1164,7 +1198,7 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
-        // a texture is made with nothing in it
+        // a texture is made with nothing in it: no current, and no steep shore near
         let no_current_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("no sea's current"),
             size: wgpu::Extent3d {
@@ -1466,6 +1500,13 @@ impl Renderer {
                     (vertex.bed_direction >> 8) as u8,
                     (vertex.bed_direction & 0xff) as u8,
                 ],
+                rock: vertex.rock,
+                shore: [
+                    (vertex.strand.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (vertex.sea_mud.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    0,
+                    0,
+                ],
             })
             .collect();
         let buffer = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
@@ -1618,6 +1659,8 @@ impl Renderer {
                 uv: [0.0, 0.0],
                 colour: vertex.colour,
                 kind: [0; 4],
+                rock: [0; 4],
+                shore: [0; 4],
             })
             .collect();
         self.stands.insert(
@@ -1700,7 +1743,15 @@ impl Renderer {
                 None,
             ),
         };
-        let base = self.cover(&view, &tide, &currents, cover);
+        let (shore, shore_texture) = match field.shore_bytes() {
+            Some(bytes) => {
+                let (texture, view) =
+                    self.field_texture("water shore", wgpu::TextureFormat::R8Unorm, 1, bytes);
+                (view, Some(texture))
+            }
+            None => (self.no_current.clone(), None),
+        };
+        let base = self.cover(&view, &tide, &currents, &shore, cover);
         self.waters.insert(
             key,
             GpuWater {
@@ -1710,6 +1761,8 @@ impl Renderer {
                 _tide_texture: tide_texture,
                 currents,
                 current_textures,
+                shore,
+                shore_texture,
                 base,
                 detail: None,
             },
@@ -1722,7 +1775,13 @@ impl Renderer {
         let Some(water) = self.waters.get(&key) else {
             return;
         };
-        let detail = self.cover(&water.field, &water.tide, &water.currents, cover);
+        let detail = self.cover(
+            &water.field,
+            &water.tide,
+            &water.currents,
+            &water.shore,
+            cover,
+        );
         if let Some(water) = self.waters.get_mut(&key) {
             water.detail = Some(detail);
         }
@@ -1779,6 +1838,7 @@ impl Renderer {
         field: &wgpu::TextureView,
         tide: &wgpu::TextureView,
         currents: &[wgpu::TextureView; CURRENT_TEXTURES],
+        shore: &wgpu::TextureView,
         levels: &[Image],
     ) -> GpuCover {
         let texture = self.upload_levels(levels, "water picture");
@@ -1821,6 +1881,10 @@ impl Renderer {
                             resource: wgpu::BindingResource::TextureView(view),
                         }),
                 )
+                .chain(std::iter::once(wgpu::BindGroupEntry {
+                    binding: SHORE_BINDING,
+                    resource: wgpu::BindingResource::TextureView(shore),
+                }))
                 .collect::<Vec<_>>(),
             });
         GpuCover {
@@ -1836,6 +1900,8 @@ impl Renderer {
         // the field's four half floats and the tide's two, a texel
         let field = (WaterField::ACROSS * WaterField::ACROSS * (8 + 8)) as u64;
         let current = (WaterField::ACROSS * WaterField::ACROSS * 8 * CURRENT_TEXTURES) as u64;
+        // how near a steep shore each texel is, a byte
+        let shore = (WaterField::ACROSS * WaterField::ACROSS) as u64;
         (
             self.waters
                 .values()
@@ -1844,6 +1910,11 @@ impl Renderer {
                         + field
                         + if water.current_textures.is_some() {
                             current
+                        } else {
+                            0
+                        }
+                        + if water.shore_texture.is_some() {
+                            shore
                         } else {
                             0
                         }
@@ -1949,6 +2020,8 @@ impl Renderer {
                         uv: vertex.uv,
                         colour: vertex.colour,
                         kind: [0; 4],
+                        rock: [0; 4],
+                        shore: [0; 4],
                     })
                     .collect();
                 let buffer = match of_kind {
@@ -2197,6 +2270,9 @@ impl Renderer {
                 .get_or_insert_with(|| PassGpu::new(&self.gpu.device, self.target_format));
             passes.scene(&self.gpu.device, (width, height));
             passes.write(&self.gpu.queue, plan);
+            if let Some(field) = &plan.ground_shadow {
+                passes.hold_ground(&self.gpu.device, &self.gpu.queue, field);
+            }
         }
         let samples = self
             .samples
@@ -2506,20 +2582,23 @@ impl Renderer {
                     self.timer.as_mut(),
                 );
                 if plan.shadows {
-                    // the trees whose shadows are asked for, in the frame's trees
-                    let casting = runs.iter().filter_map(|run| match run {
-                        Run::SunShadows { trees } => Some(trees.clone()),
-                        _ => None,
-                    });
-                    if let Some((buffer, _)) = &self.frame_trees {
-                        passes.draw_shadows(
-                            &self.gpu.device,
-                            &mut encoder,
-                            buffer,
-                            casting,
-                            self.timer.as_mut(),
-                        );
-                    }
+                    // the trees whose shadows are asked for, in the frame's trees, and the ground's
+                    let casting = runs
+                        .iter()
+                        .filter_map(|run| match run {
+                            Run::SunShadows { trees } => Some(trees.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    passes.draw_shadows(
+                        &self.gpu.device,
+                        &mut encoder,
+                        self.frame_trees
+                            .as_ref()
+                            .map(|(buffer, _)| (buffer, casting)),
+                        plan.ground_shadow.is_some(),
+                        self.timer.as_mut(),
+                    );
                 }
             }
         }
@@ -2628,6 +2707,8 @@ impl Renderer {
             uv: [0.0, 0.0],
             colour: vertex.colour,
             kind: [0; 4],
+            rock: [0; 4],
+            shore: [0; 4],
         };
         for (index, draw) in draws.iter().enumerate() {
             let first = screen.len() as u32;

@@ -1,0 +1,21 @@
+shows:  A landslip coast of chalk on real tiles, seen from the sea: a strip of chalk lowered at the sea (two tiles wide, `ch-`) has slipped, so from the shingle edge a sea cliff of about 8 m, then grassy steps of a gentle tread and a riser of 5 to 8 m, and over them the high cliff of raised chalk at 55 degrees; the steps differ from one to the next and bend along the shore. At the south end the chalk is not lowered and the cliff is the plain one of the other chalk scenes, for comparison. The tread and riser figures are by eye from the sketch, as no source gives them
+scene:  tiles
+seed:   1
+map:
+  se se se ch- ch- ch+ ch+ pa pa pa pa
+   se se se ch- ch- ch+ ch+ pa pa pa pa
+  se se ch- ch- ch+ ch+ pa pa pa pa pa
+   se se se ch- ch- ch+ ch+ pa pa pa pa
+  se se se ch- ch- ch+ ch+ pa pa pa pa
+   se se ch- ch- ch+ ch+ pa pa pa pa pa
+  se se se ch- ch- ch+ ch+ pa pa pa pa
+   se se se ch- ch- ch+ ch+ pa pa pa pa
+  se se se ch  ch  ch+ ch+ pa pa pa pa
+   se se se ch  ch  ch+ ch+ pa pa pa pa
+  se se ch  ch  ch+ ch+ pa pa pa pa pa
+   se se se ch  ch  ch+ ch+ pa pa pa pa
+camera: view=120,-130,260 tilt=50 turn=60
+wind:   4,225
+hour:   14
+times:  0
+sketch: docs/sketches/chalk-ledges-wide.png crop=0,0,1,1

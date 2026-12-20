@@ -1,0 +1,17 @@
+shows:  A low slate cliff on real tiles, seen from the sea along the coast: plain slate, about 24 m, meets the sea along a ragged shore in a wall of bare dark rock 12 m high, and over the wall a slope of grass at 45 degrees that rounds over into the rough turf on top; pasture and heath behind it to the east, where the slate comes down to them no steeper than 1 in 2
+scene:  tiles
+seed:   1
+map:
+  se se se sl sl sl sl sl pa pa pa
+   se se sl sl sl sl sl pa pa pa pa
+  se se se se sl sl sl sl pa pa pa
+   se se se sl sl sl sl sl pa pa pa
+  se se sl sl sl sl sl sl sl pa pa
+   se se se se sl sl sl pa pa pa pa
+  se se se se se sl sl sl he he he
+   se se se sl sl sl sl sl he he he
+camera: view=120,-95,260 tilt=55 turn=60
+wind:   4,225
+hour:   14
+times:  0
+sketch: docs/sketches/cornwall-tin-coast-wide.png crop=0,0,1,1

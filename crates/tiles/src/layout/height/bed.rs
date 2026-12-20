@@ -112,13 +112,12 @@ impl Mouth {
         if sea {
             return 1.0;
         }
-        let from_border = self.borders.nearest(point, TIDE_REACH, |_| true);
-        1.0 - smoothstep(0.0, TIDE_REACH, from_border)
+        tide_share_up(self.borders.nearest(point, TIDE_REACH, |_| true))
     }
 
     /// How much of the other bed there is at `point` in water of the sea's bed (`sea`) or the river's:
     /// 1/2 on the border, nothing from `JOIN` metres of it on at sea and from `RIVER_JOIN` up the river.
-    fn share_of_partner(&self, point: Point, sea: bool) -> f64 {
+    pub(super) fn share_of_partner(&self, point: Point, sea: bool) -> f64 {
         let join = if sea { JOIN } else { RIVER_JOIN };
         let from_border = self.borders.nearest(point, join, |_| true);
         if from_border >= join {
@@ -128,9 +127,25 @@ impl Mouth {
     }
 }
 
+/// How much of the tide's fall reaches a river `from_border` metres up from its border with the sea
+/// (`Mouth::tide_share`).
+pub(super) fn tide_share_up(from_border: f64) -> f64 {
+    1.0 - smoothstep(0.0, TIDE_REACH, from_border)
+}
+
 /// How deep a bed `from_shore` metres from the shore is.
 fn profile(bed: Bed, from_shore: f64) -> f64 {
     bed.depth_at(from_shore)
+}
+
+/// How deep the bed `bed` is at `point`, `from_shore` metres from the shore: the sea's is a wave-cut platform off
+/// the shores that have one (`platform.rs`).
+fn profile_at(surface: &Surface, point: Point, bed: Bed, from_shore: f64) -> f64 {
+    let depth = profile(bed, from_shore);
+    match &surface.platforms {
+        Some(platforms) if bed.sea => platforms.depth(point, bed, from_shore, depth),
+        _ => depth,
+    }
 }
 
 /// How deep the water is at `point`, in metres, where the ground is open water with the bed `bed`.
@@ -143,14 +158,23 @@ fn depth_of(surface: &Surface, point: Point, ground: TileKind, bed: Bed) -> f64 
         }
         _ => depth,
     };
+    // a sheltered creek's channel down its mud (`low_water.rs`), never deeper near land than the steepest sand
+    // stands, as the river's channels below
+    let with_creek = |depth: f64, from_land: f64| match &surface.low_water {
+        Some(carved) => depth.max(carved.depth_at(point).min(STEEPEST_SIDE * from_land)),
+        None => depth,
+    };
     let Some(mouth) = &surface.chains.mouth else {
         let from_shore = surface.distance_to_shore_of(point, ground, bed.reach());
-        return with_beach(profile(bed, from_shore), from_shore);
+        return with_creek(
+            with_beach(profile_at(surface, point, bed, from_shore), from_shore),
+            from_shore,
+        );
     };
     // The shores of land, whichever kind of water they are the shores of.
     let from_land = mouth.land_shores.nearest(point, mouth.reach, |_| true);
     let share = mouth.share_of_partner(point, bed.sea);
-    let own = profile(bed, from_land);
+    let own = profile_at(surface, point, bed, from_land);
     let mixed = with_beach(
         if share == 0.0 {
             own
@@ -170,7 +194,10 @@ fn depth_of(surface: &Surface, point: Point, ground: TileKind, bed: Bed) -> f64 
         .as_ref()
         .map_or(0.0, |carved| carved.depth_at(point));
     // never deeper near land than the steepest sand stands: the shore stays at the water's edge
-    shaped.max(carved).min(mixed.max(STEEPEST_SIDE * from_land))
+    with_creek(
+        shaped.max(carved).min(mixed.max(STEEPEST_SIDE * from_land)),
+        from_land,
+    )
 }
 
 pub(super) fn height(surface: &Surface, point: Point, ground: TileKind, bed: Bed) -> f64 {

@@ -3,7 +3,7 @@
 //! it goes through a fence or a hedge and a bridge where it crosses a water line.
 //!
 //! The path is a line of hexes first: it enters a hex, goes through its centre
-//! and leaves by a door. A gate belongs to a door between two grounds, found
+//! and leaves by a door; along a dike it walks the dike's crest from door to door (`crests`). A gate belongs to a door between two grounds, found
 //! by structure. A bridge over a winding line that turns at the hex's centre
 //! is found by structure too (the hex's warped centre); over a straight line,
 //! or a line that crosses between doors 120 degrees apart, it is found by
@@ -11,11 +11,16 @@
 //! hex was entered by, because a water line may only be crossed, never followed:
 //! see `terrain`.
 
+mod crests;
 pub(super) mod crossings;
 mod drawn;
 mod ends;
+mod measure;
 mod search;
 mod terrain;
+#[cfg(test)]
+mod tests;
+mod walking;
 
 use crate::hex::{door_point, most_opposite, Hex};
 use crate::kinds::{rules, Role, TileKind};
@@ -30,6 +35,11 @@ use crate::smoothing;
 use crate::way::WayKind;
 
 use terrain::Terrain;
+
+pub(crate) use measure::{Earlier, Ground, Measured};
+
+use walking::too_steep;
+pub(crate) use walking::{steepest, STEEPEST};
 
 pub(super) use drawn::drawn;
 
@@ -60,6 +70,8 @@ pub(crate) struct Path {
     /// The line: the generated path's warped line, a drawn way's points as they were given.
     pub(crate) line: Vec<Point>,
     pub(crate) crossings: Vec<Crossing>,
+    /// Whether a person drew it: it is where it was drawn, over whatever ground is there.
+    pub(crate) drawn: bool,
 }
 
 impl Path {
@@ -96,29 +108,165 @@ fn beside(line: &[Point], offset: f64) -> Vec<Point> {
         .collect()
 }
 
+/// What the generated path is laid in: the grounds, the lines and borders it crosses, and the ground
+/// it walks on.
+#[derive(Clone, Copy)]
+struct World<'a> {
+    grounds: &'a Grounds,
+    links: &'a Links,
+    lines: &'a [Line],
+    chains: &'a [Chain],
+    ground: &'a Ground<'a>,
+}
+
+/// The walking path the generator makes over `ground`, and what walking each hex was measured to
+/// cost, for the layout after an edit; no path when no two rim hexes can be joined.
 pub(crate) fn build(
     grounds: &Grounds,
     links: &Links,
     lines: &[Line],
     chains: &[Chain],
-    warp: &Warp,
+    ground: &Ground,
     seed: u64,
+) -> (Option<Path>, Measured) {
+    let (mut terrain, measured) = Terrain::new(grounds, links, lines, ground);
+    let world = World {
+        grounds,
+        links,
+        lines,
+        chains,
+        ground,
+    };
+    // The ends are those the map's kinds give it, chosen on level ground, wherever the path can still
+    // join them; else those chosen on the ground as it is. Many pairs of rim hexes are equally far
+    // apart and the seed picks one by its place in the list of those that can be joined, so a door
+    // too steep anywhere on the map lengthened or shortened that list and moved the ends, and the
+    // whole path with them, to the other side of the map (the 20x16 start map of seed 4 went from
+    // its south to its north when the dikes' crests were measured, its old ends as joinable as before).
+    let level = ends::choose(&terrain.on_the_level(), grounds, seed);
+    let path = found(&mut terrain, &world, level, |terrain| {
+        ends::choose(terrain, grounds, seed)
+    });
+    (path, measured)
+}
+
+/// The path over `terrain` between the ends `first`, when it joins them, or else between the ends
+/// `otherwise` chooses on it, kept for the rounds after while it still joins them (`build`).
+fn found(
+    terrain: &mut Terrain,
+    world: &World,
+    first: Option<(Hex, Hex)>,
+    otherwise: impl Fn(&Terrain) -> Option<(Hex, Hex)>,
 ) -> Option<Path> {
-    let terrain = Terrain::new(grounds, links);
-    let (start, end) = ends::choose(&terrain, grounds, seed)?;
-    let hexes = search::cheapest(&terrain, start, end)?;
+    let mut wanted = first;
+    // The search measures the ground along the straight lines from centre to door; the line laid is a
+    // curve through them, smoothed, and on a sharp edge (where sand meets heath) a stretch of it can be
+    // steeper. So the line laid is measured too, and the door each too steep stretch is nearest is
+    // closed and the path is found again: each round closes a door at least, so it ends. (Closing one
+    // door a round took six rounds of 4 ms after a painted tile on the 70x70 start map.)
+    loop {
+        let joined = wanted
+            .filter(|(start, end)| {
+                ends::leaves_the_map(terrain, world.grounds, *start)
+                    && ends::leaves_the_map(terrain, world.grounds, *end)
+            })
+            .and_then(|(start, end)| search::cheapest(terrain, start, end));
+        let hexes = match joined {
+            Some(hexes) => hexes,
+            None => {
+                let (start, end) = otherwise(terrain)?;
+                wanted = Some((start, end));
+                search::cheapest(terrain, start, end)?
+            }
+        };
+        let path = lay(terrain, world, hexes)?;
+        let steep = too_steep(&path.line, world.ground.height);
+        if steep.is_empty() {
+            return Some(path);
+        }
+        // every door a too steep stretch is nearest, in one round
+        let mut doors: Vec<(Hex, usize)> = steep
+            .into_iter()
+            .map(|point| nearest_door(&path, point, world.ground.warp))
+            .collect();
+        doors.sort_unstable();
+        doors.dedup();
+        for (hex, direction) in doors {
+            terrain.close(hex, direction);
+        }
+    }
+}
+
+/// The door of `path` whose stretch of the line, from the centre of a hex through the door, warped,
+/// is nearest `point`: the door between two of its hexes, or an end's door on the rim.
+fn nearest_door(path: &Path, point: Point, warp: &Warp) -> (Hex, usize) {
+    let (first, last) = (path.hexes[0], path.hexes[path.hexes.len() - 1]);
+    let rim = |hex: Hex, end: Point| {
+        (0..6)
+            .min_by(|one, other| {
+                let door = |direction: usize| warp.apply(door_point(hex.door_key(direction)));
+                door(*one)
+                    .distance(end)
+                    .total_cmp(&door(*other).distance(end))
+            })
+            .map(|direction| (hex, direction))
+            .expect("a hex has doors")
+    };
+    let mut doors = vec![rim(first, path.line[0])];
+    for pair in path.hexes.windows(2) {
+        doors.push((pair[0], toward(pair[0], pair[1])));
+    }
+    doors.push(rim(last, path.line[path.line.len() - 1]));
+    let half = |(hex, direction): (Hex, usize)| {
+        let (centre, door) = (hex.centre(), door_point(hex.door_key(direction)));
+        let points: Vec<Point> = (0..=8)
+            .map(|step| warp.apply(centre + (door - centre) * (f64::from(step) / 8.0)))
+            .collect();
+        let beyond = hex.neighbour(direction);
+        let back: Vec<Point> = (0..=8)
+            .map(|step| {
+                warp.apply(beyond.centre() + (door - beyond.centre()) * (f64::from(step) / 8.0))
+            })
+            .collect();
+        point
+            .distance_to_line(&points, false)
+            .min(point.distance_to_line(&back, false))
+    };
+    doors
+        .into_iter()
+        .min_by(|one, other| half(*one).total_cmp(&half(*other)))
+        .expect("a path has two ends")
+}
+
+/// The direction from `from` to its neighbour `to`.
+fn toward(from: Hex, to: Hex) -> usize {
+    (0..6)
+        .find(|direction| from.neighbour(*direction) == to)
+        .expect("neighbours")
+}
+
+/// The path through `hexes`, the line laid through their centres and doors, warped and smoothed,
+/// with its gates and bridges.
+fn lay(terrain: &Terrain, world: &World, hexes: Vec<Hex>) -> Option<Path> {
+    let World {
+        grounds,
+        links,
+        lines,
+        chains,
+        ground,
+    } = *world;
+    let warp = ground.warp;
+    let (start, end) = (hexes[0], hexes[hexes.len() - 1]);
     let first_next = hexes[1];
     let last_before = hexes[hexes.len() - 2];
 
+    // an end leaves the map by a door on the rim it may walk to
     let directions_to_rim = |hex: Hex| -> Vec<usize> {
         (0..6)
-            .filter(|direction| grounds.on_rim(hex, *direction))
+            .filter(|direction| {
+                grounds.on_rim(hex, *direction) && terrain.walks_to(hex, *direction)
+            })
             .collect()
-    };
-    let toward = |from: Hex, to: Hex| {
-        (0..6)
-            .find(|direction| from.neighbour(*direction) == to)
-            .expect("neighbours")
     };
     let start_door = most_opposite(&directions_to_rim(start), toward(start, first_next))?;
     let end_door = most_opposite(&directions_to_rim(end), toward(end, last_before))?;
@@ -145,11 +293,47 @@ pub(crate) fn build(
         }
     };
     let sampled = curve::sample(&control, false);
-    let line: Vec<Point> = sampled
+    let warped: Vec<Point> = sampled
         .points
-        .into_iter()
-        .map(|point| warp.apply(point))
+        .iter()
+        .map(|point| warp.apply(*point))
         .collect();
+    // along a dike the path walks on its crest: the line's own course from door to door takes the
+    // place of the curve through the hex's centre (`crests`)
+    let mut line = Vec::with_capacity(warped.len());
+    let mut at_control = Vec::with_capacity(sampled.at_control.len());
+    let mut from = 0;
+    for (index, hex) in hexes.iter().enumerate() {
+        let crest = match (
+            index.checked_sub(1).map(|before| hexes[before]),
+            hexes.get(index + 1),
+        ) {
+            (Some(before), Some(next)) => {
+                terrain.crest(*hex, toward(*hex, before), toward(*hex, *next))
+            }
+            _ => None,
+        };
+        let Some(crest) = crest else {
+            continue;
+        };
+        let (entry, exit) = (
+            sampled.at_control[2 * index],
+            sampled.at_control[2 * index + 2],
+        );
+        for control_index in at_control.len()..2 * index {
+            at_control.push(line.len() + sampled.at_control[control_index] - from);
+        }
+        line.extend_from_slice(&warped[from..entry]);
+        at_control.push(line.len());
+        line.extend_from_slice(&crest[..crest.len() - 1]);
+        // the centre stands where the crest is halfway
+        at_control.push(line.len() - (crest.len() - 1) / 2);
+        from = exit;
+    }
+    for control_index in at_control.len()..sampled.at_control.len() {
+        at_control.push(line.len() + sampled.at_control[control_index] - from);
+    }
+    line.extend_from_slice(&warped[from..]);
 
     let mut crossings = Vec::new();
     // where the smoothed line is held, in order along it: at its bridges and gates, and along every
@@ -157,10 +341,7 @@ pub(crate) fn build(
     let mut held: Vec<Vec<Point>> = Vec::new();
     for (index, hex) in hexes.iter().enumerate() {
         if grounds.kind(*hex) == Some(TileKind::Dike) {
-            let (entry, exit) = (
-                sampled.at_control[2 * index],
-                sampled.at_control[2 * index + 2],
-            );
+            let (entry, exit) = (at_control[2 * index], at_control[2 * index + 2]);
             held.push(line[entry..=exit].to_vec());
         }
         if let (true, Some(Role::Line(water))) = (
@@ -224,5 +405,6 @@ pub(crate) fn build(
         hexes,
         line,
         crossings,
+        drawn: false,
     })
 }

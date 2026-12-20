@@ -21,6 +21,11 @@ pub enum LandmarkKind {
     /// `GROYNE_SECTION_METRES` of a groyne of stones: the heap of boulders on its crest, which stands just under
     /// high water all along it (`Landmark::bed`).
     GroyneStones,
+    /// One fall's debris at the foot of a chalk cliff, some years old: 18 angular blocks of 0.5 to 3 m in a fan 12 m
+    /// across and 8 m out, its model's `-x` side to the cliff (`Landmark::turn` points its `+x` out to sea). It
+    /// stands on the foot or the sea's bed under it (`Landmark::bed`), where the generator puts one
+    /// (`layout/height/blocks.rs`).
+    ChalkBlocks,
 }
 
 /// How long the stretch of a groyne of poles is that one landmark stands for, in metres: a groyne 200 m long is
@@ -28,13 +33,14 @@ pub enum LandmarkKind {
 pub const GROYNE_SECTION_METRES: f64 = 10.0;
 
 impl LandmarkKind {
-    pub const ALL: [LandmarkKind; 6] = [
+    pub const ALL: [LandmarkKind; 7] = [
         LandmarkKind::BeachPost,
         LandmarkKind::Lighthouse,
         LandmarkKind::OffshoreLighthouse,
         LandmarkKind::RoundBale,
         LandmarkKind::GroynePoles,
         LandmarkKind::GroyneStones,
+        LandmarkKind::ChalkBlocks,
     ];
 
     /// Its name, as the tools say it.
@@ -46,6 +52,7 @@ impl LandmarkKind {
             LandmarkKind::RoundBale => "round_bale",
             LandmarkKind::GroynePoles => "groyne_poles",
             LandmarkKind::GroyneStones => "groyne_stones",
+            LandmarkKind::ChalkBlocks => "chalk_blocks",
         }
     }
 }
@@ -130,7 +137,8 @@ impl LandmarkKind {
             | LandmarkKind::Lighthouse
             | LandmarkKind::RoundBale
             | LandmarkKind::GroynePoles
-            | LandmarkKind::GroyneStones => None,
+            | LandmarkKind::GroyneStones
+            | LandmarkKind::ChalkBlocks => None,
             LandmarkKind::OffshoreLighthouse => Some(OFFSHORE_LIGHTHOUSE_MOUND),
         }
     }

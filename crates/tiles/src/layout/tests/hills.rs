@@ -166,6 +166,23 @@ fn every_land_kind_has_a_rise_and_a_raised_tile_of_it_is_at_that_rise_to_a_quart
         assert!(land.rise > 0.0, "{kind:?}");
         let code = rules(kind).code;
         let text = format!(".. {code} {code}\n {code} {code}+ {code}\n.. {code} {code}\n");
+        // A raised tile of a kind that stands as downs is no hill with a factor but a down one ring deep: it
+        // stands the rise of one ring, whatever the seed (`cliffs::a_lone_raised_tile_of_a_kind_with_a_cliff_is_no_needle`).
+        if let Some(downs) = land.downs {
+            for seed in 1..=5 {
+                let (map, marked, plain) = pair(&text, seed);
+                assert!(hills_of(&map, seed).is_empty(), "{kind:?}");
+                let down = lifts::downs(&map, 1).0;
+                assert_eq!(down.len(), 1, "{kind:?}");
+                assert_eq!(down[0].amplitude, downs.rise_per_ring);
+                let centre = middle_of(&map).centre();
+                assert!(
+                    (added(&marked, &plain, centre) - downs.rise_per_ring).abs() < 1e-9,
+                    "{kind:?}, seed {seed}"
+                );
+            }
+            continue;
+        }
         let mut factors = Vec::new();
         for seed in 1..=40 {
             let (map, marked, plain) = pair(&text, seed);

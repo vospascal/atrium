@@ -1,5 +1,8 @@
 //! Trees and water: no crown reaches over a pond, a pool, a water line or open
-//! water, and no trunk stands on the path.
+//! water, and no trunk stands on the path. A wood is the one exception: on a
+//! creek's shore (a shore of the sea sheltered from the open sea) its trunks come to a
+//! metre of the high-water line and its crowns hang over the water
+//! (`tide_reaches.rs`).
 //!
 //! The check is brute force on the layout's own lines, outlines and shores, so
 //! it does not share a line with the rule it holds the trees to. It runs over
@@ -20,10 +23,39 @@ const TRUNK_FROM_PATH: f64 = 1.5;
 /// What the distances are held to: rounding only.
 const SLACK: f64 = 1e-6;
 
+/// How far a wood's trunk keeps from a creek's shore, in metres.
+const TRUNK_FROM_THE_TIDE: f64 = 1.0;
+
+/// The shores of open water segment by segment, each with whether it is on a
+/// creek's shore (a shore of the sea sheltered from the open sea): the surface
+/// says which.
+fn shores(layout: &Layout) -> Vec<(Point, Point, bool)> {
+    let is_open_water = |ground| matches!(rules(ground).role, Role::OpenWater(_));
+    layout
+        .chains
+        .iter()
+        .filter(|chain| is_open_water(chain.grounds.0) || is_open_water(chain.grounds.1))
+        .flat_map(|chain| crate::layout::index::segments_of(&chain.line, chain.closed, 0))
+        .map(|segment| {
+            let middle = (segment.start + segment.end) * 0.5;
+            let creek = layout
+                .surface
+                .distance_to_a_wood_s_sheltered_shore(middle, SLACK)
+                < SLACK;
+            (segment.start, segment.end, creek)
+        })
+        .collect()
+}
+
 /// How far `point` is from the edge of the nearest water, negative inside
 /// water: water lines by their width, ponds and pools by their outline, and
-/// open water by its shore.
-fn from_water(layout: &Layout, point: Point) -> f64 {
+/// open water by its `shores`; with `past_the_tide`, not the creeks' shores.
+fn from_water(
+    layout: &Layout,
+    shores: &[(Point, Point, bool)],
+    point: Point,
+    past_the_tide: bool,
+) -> f64 {
     let mut nearest = f64::INFINITY;
     for line in layout.lines.iter().filter(|line| line.family.is_water()) {
         nearest = nearest.min(point.distance_to_line(&line.points, line.closed) - line.width / 2.0);
@@ -36,13 +68,10 @@ fn from_water(layout: &Layout, point: Point) -> f64 {
             outline
         });
     }
-    let is_open_water = |ground| matches!(rules(ground).role, Role::OpenWater(_));
-    for chain in layout
-        .chains
-        .iter()
-        .filter(|chain| is_open_water(chain.grounds.0) || is_open_water(chain.grounds.1))
-    {
-        nearest = nearest.min(point.distance_to_line(&chain.line, chain.closed));
+    for (start, end, creek) in shores {
+        if !(past_the_tide && *creek) {
+            nearest = nearest.min(point.distance_to_segment(*start, *end));
+        }
     }
     nearest
 }
@@ -50,8 +79,23 @@ fn from_water(layout: &Layout, point: Point) -> f64 {
 /// Every tree of `case` held to the rules: how many were checked, or the first that breaks one.
 fn trees_of_a_case_keep_off_water(case: &Case) -> Result<usize, String> {
     let layout = case.layout;
+    let shores = shores(layout);
     for tree in &layout.trees {
-        let away = from_water(layout, tree.point);
+        let wood = tree.kind == TileKind::Wood && tree.class != TreeClass::Row;
+        let away = from_water(layout, &shores, tree.point, wood);
+        if wood {
+            let from_the_tide = shores
+                .iter()
+                .filter(|(_, _, creek)| *creek)
+                .map(|(start, end, _)| tree.point.distance_to_segment(*start, *end))
+                .fold(f64::INFINITY, f64::min);
+            if from_the_tide < TRUNK_FROM_THE_TIDE - SLACK {
+                return Err(format!(
+                    "{}: a wood's trunk {from_the_tide:.2} m from a creek's shore at {:?}",
+                    case.name, tree.point
+                ));
+            }
+        }
         if tree.class == TreeClass::Row {
             // A planted row is a rule of its own: it only may not stand in water.
             if away <= 0.0 {

@@ -42,7 +42,7 @@ use crate::hex::Hex;
 use crate::kinds::{rules, Role, TileKind};
 use crate::layout::{Layout, PoolIndex, Samples};
 use crate::parallel::{in_parallel, runs};
-use crate::point::Point;
+use crate::point::{smoothstep, Point};
 
 use super::cut::Window;
 use super::drawing::Drawing;
@@ -68,6 +68,14 @@ const SAND_STEPS: u8 = 12;
 /// lilac over the green came out grey-brown).
 const SEA_LAVENDER: &str = "#8f62c4";
 const MAX_LAVENDER_OPACITY: f64 = 0.55;
+/// Bare ground, where a kind that has a slope it is bare from (`TileKind::bare`, chalk's and slate's cliffs) is
+/// steeper than that, in the kind's own tone. It shows from `BARE_FROM` times that slope and is whole from
+/// `BARE_WHOLE` times it, in as many steps as the slufter's sand. Both are over the slope it is bare from, so no
+/// turf is drawn pale: the map app paints a face itself from that slope with a crisp edge (its `rock.rs`), and a
+/// tone that began under it showed as a white blur over the turf at chalk's brow and as a faint white on the
+/// steepest turf between the downs' rings (0.95), seen through the picture's texels a metre wide.
+const BARE_FROM: f64 = 1.3;
+const BARE_WHOLE: f64 = 1.6;
 /// The most opaque an overlay of land is, and of water.
 const MAX_LAND_OPACITY: f64 = 0.30;
 const MAX_WATER_OPACITY: f64 = 0.25;
@@ -103,6 +111,11 @@ enum Tone {
     /// Sea lavender in flower over a slufter's salt meadow where it is dry, as far as it is in a drift
     /// (`slufter.rs`): purple over the green, as Pascal's photograph of De Slufter has it.
     Lavender,
+    /// The bare ground of a kind where it is too steep for turf (`TileKind::bare`): the face of a cliff, in
+    /// the kind's tone. It takes the place of the shading in its cells, as the slufter's sand does. The drawing
+    /// has the face one colour, a top view; the map app paints a kind with a rock as a face over the picture
+    /// (its `rock.rs`).
+    Bare(TileKind),
     Light,
     Dark,
     Deep,
@@ -121,6 +134,11 @@ impl Overlay {
             Tone::Sea => rules(TileKind::Sea).fill,
             Tone::Sand => rules(TileKind::Sand).fill,
             Tone::Lavender => SEA_LAVENDER,
+            Tone::Bare(kind) => {
+                kind.bare()
+                    .expect("a bare tone is of a kind that is bare")
+                    .tone
+            }
             Tone::Light => SHADE_LIGHT,
             Tone::Dark => SHADE_DARK,
             Tone::Deep => WATER_TINT,
@@ -130,7 +148,7 @@ impl Overlay {
     fn opacity(self) -> f64 {
         let (most, steps) = match self.tone {
             Tone::Sea => return 1.0,
-            Tone::Sand => (1.0, SAND_STEPS),
+            Tone::Sand | Tone::Bare(_) => (1.0, SAND_STEPS),
             Tone::Lavender => (MAX_LAVENDER_OPACITY, SAND_STEPS),
             Tone::Light | Tone::Dark => (MAX_LAND_OPACITY, LAND_STEPS),
             Tone::Deep => (MAX_WATER_OPACITY, WATER_STEPS),
@@ -453,7 +471,7 @@ impl Shading {
             }) => match overlay.tone {
                 Tone::Light => i32::from(overlay.step),
                 Tone::Dark | Tone::Deep => -i32::from(overlay.step),
-                Tone::Sea | Tone::Sand | Tone::Lavender => 0,
+                Tone::Sea | Tone::Sand | Tone::Lavender | Tone::Bare(_) => 0,
             },
             _ => 0,
         }
@@ -713,9 +731,10 @@ fn shade_cell(
                 if wet.pools.holding(&layout.pools, anchor).is_some() {
                     return None;
                 }
-                if let Some((sand, sea_lavender)) = layout.surface.slufter_floor(anchor) {
+                if let Some((sand, sea_lavender)) = layout.surface.salt_marsh_floor(anchor) {
                     let whole = inside.iter().all(|inside| *inside);
-                    if depth_of(&heights) > 0.0 {
+                    // a slufter's floor under high water is the sea's (`WaterKind::Slufter`)
+                    if depth_of(&heights) > 0.0 && layout.surface.in_a_slufter(anchor) {
                         return Some(Shaded {
                             domain: Domain::OpenWater,
                             overlay: Overlay {
@@ -740,10 +759,27 @@ fn shade_cell(
                         });
                     }
                 }
-                (
-                    Domain::Land,
-                    hill_overlay(smoothed_slope(samples, column, row))?,
-                )
+                let slope = smoothed_slope(samples, column, row);
+                // ground too steep for turf to hold shows bare, where its kind says
+                if let Some(bare) = ground.bare_from() {
+                    let share = smoothstep(
+                        bare * BARE_FROM,
+                        bare * BARE_WHOLE,
+                        slope.across.hypot(slope.up),
+                    );
+                    let step = (share * f64::from(SAND_STEPS)).round() as u8;
+                    if step > 0 {
+                        return Some(Shaded {
+                            domain: Domain::Land,
+                            overlay: Overlay {
+                                tone: Tone::Bare(ground),
+                                step,
+                            },
+                            whole: inside.iter().all(|inside| *inside),
+                        });
+                    }
+                }
+                (Domain::Land, hill_overlay(slope)?)
             }
             Role::OpenWater(bed) => (
                 Domain::OpenWater,
@@ -1209,8 +1245,10 @@ mod tests {
                         dark += 1;
                         wrong += usize::from(on_the_left);
                     }
-                    Tone::Deep | Tone::Sea | Tone::Sand | Tone::Lavender => {
-                        unreachable!("the land has no water tint, and a hill no slufter")
+                    Tone::Deep | Tone::Sea | Tone::Sand | Tone::Lavender | Tone::Bare(_) => {
+                        unreachable!(
+                            "the land has no water tint, and a hill no slufter and no bare face"
+                        )
                     }
                 }
             }

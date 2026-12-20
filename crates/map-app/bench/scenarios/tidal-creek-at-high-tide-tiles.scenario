@@ -1,0 +1,18 @@
+shows:  The same Cornish wooded tidal creek at high tide: the ria full to the high-water line under the oaks' crowns, the stream and the marsh's creek full to their banks, the salt meadow dry above it
+scene:  tiles
+seed:   1
+map:
+  he+ he+ he+ wo+ wo+ wo  wo  wo  wo  st  wo  wo+
+   he+ he+ wo+ wo+ wo  wo  wo  wo  st  wo  wo+ wo+
+  he+ he  wo+ wo  wo  wo  wo  wo  st  wo  wo  wo+
+   he  wo  wo  wo  wo  wo  wo  st  wo  wo  wo  wo+
+  wo  wo  wo  wo  wo  ma  ma  st  wo  wo  wo  wo
+   wo  wo  se  se  ma  ma  st  wo  wo  wo  wo  wo+
+  wo+ wo  se  se  se  se  se  se  wo  wo  wo  wo
+   wo+ wo  se  se  wo  wo  se  se  se  wo  wo  wo
+  he+ wo+ wo  se  wo+ wo  wo  wo  se  se  se  wo
+   he+ he+ wo+ wo  wo+ wo  wo+ wo+ wo  se  se  se
+camera: view=185,-120,300 tilt=55 turn=15
+wind:   4,225
+hour:   14
+times:  0

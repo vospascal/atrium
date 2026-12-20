@@ -21,7 +21,8 @@
 //! rise has no step anywhere.
 //!
 //! A lowered tile is the same kernel and sum with no amplitude, and
-//! `hollow(p) = s(f_lowered(p))`, between 0 and 1.
+//! `hollow(p) = s(f_lowered(p))`, between 0 and 1. Not every lowered tile is a hollow: one of a kind whose cliff can
+//! slip that is connected to the sea is slipped ground, and takes no hollow (`ledges.rs`).
 //!
 //! The ground field puts them together (`shape`):
 //!
@@ -161,14 +162,37 @@ impl<T: Copy> ByHex<T> {
 pub(crate) struct Hills {
     raised: ByHex<f64>,
     lowered: ByHex<()>,
+    /// The raised tiles of a kind that stands as downs, and the sea and the places off the map beside them,
+    /// with how high the down stands there (`layout/lifts.rs`): laid on the downs' own ground only
+    /// (`downs.rs`), and not on any other.
+    downs: ByHex<f64>,
+    /// The centres of the lowered tiles of a kind whose cliff can slip that are connected to the sea: no
+    /// hollow, but ground that has slipped (`ledges.rs`).
+    slipped: Vec<Point>,
 }
 
 impl Hills {
-    pub(crate) fn new(raised: &[Hill], lowered: &[Hex]) -> Hills {
+    pub(crate) fn new(raised: &[Hill], lowered: &[Hex], downs: &[Hill]) -> Hills {
         Hills {
             raised: ByHex::new(raised.iter().map(|hill| (hill.hex, hill.amplitude))),
             lowered: ByHex::new(lowered.iter().map(|hex| (*hex, ()))),
+            downs: ByHex::new(downs.iter().map(|hill| (hill.hex, hill.amplitude))),
+            slipped: Vec::new(),
         }
+    }
+
+    /// The same with `slipped` the tiles of slipped ground, which are not among the lowered tiles `new` was given:
+    /// they take no hollow.
+    pub(crate) fn with_slipped(self, slipped: &[Hex]) -> Hills {
+        Hills {
+            slipped: slipped.iter().map(|hex| hex.centre()).collect(),
+            ..self
+        }
+    }
+
+    /// The centres of the tiles of slipped ground.
+    pub(super) fn slipped(&self) -> &[Point] {
+        &self.slipped
     }
 
     /// Every raised tile with how high its hill stands, then every lowered one with nothing.
@@ -178,30 +202,31 @@ impl Hills {
         self.lowered.each(|hex, ()| visit(hex, None));
     }
 
+    /// Every tile of slipped ground.
+    pub(super) fn each_slipped(&self, visit: impl FnMut(Point)) {
+        self.slipped.iter().copied().for_each(visit);
+    }
+
+    /// Every place of the downs with how high the down stands there.
+    pub(super) fn each_down(&self, visit: impl FnMut(Hex, f64)) {
+        self.downs.each(visit);
+    }
+
     /// The sum of the kernels of the raised tiles at `point` and the sum of
     /// each kernel times its tile's amplitude.
     fn raised_at(&self, point: Point) -> (f64, f64) {
-        let (mut total, mut weighted) = (0.0, 0.0);
-        for hex in near(point) {
-            if let Some(amplitude) = self.raised.get(hex) {
-                let kernel = kernel(point, hex);
-                total += kernel;
-                weighted += kernel * amplitude;
-            }
-        }
-        (total, weighted)
+        summed(&self.raised, point)
     }
 
     /// What the raised tiles add at `point`, before the water makes way, in metres.
     pub(super) fn rise(&self, point: Point) -> f64 {
-        if self.raised.is_empty {
-            return 0.0;
-        }
-        let (total, weighted) = self.raised_at(point);
-        if total == 0.0 {
-            return 0.0;
-        }
-        weighted / total * saturate(total)
+        risen(&self.raised, point)
+    }
+
+    /// What the downs add at `point` on the ground of a kind that stands as downs, before it comes down to water,
+    /// in metres: the same kernels, sum and mean as a hill's (`rise`), of the downs' own amplitudes.
+    pub(super) fn down(&self, point: Point) -> f64 {
+        risen(&self.downs, point)
     }
 
     /// How much of the rise is left where the ground already stands `over`
@@ -230,6 +255,32 @@ impl Hills {
             .sum();
         saturate(total)
     }
+}
+
+/// The sum of the kernels of the hexes of `table` at `point` and the sum of each kernel times its amplitude.
+fn summed(table: &ByHex<f64>, point: Point) -> (f64, f64) {
+    let (mut total, mut weighted) = (0.0, 0.0);
+    for hex in near(point) {
+        if let Some(amplitude) = table.get(hex) {
+            let kernel = kernel(point, hex);
+            total += kernel;
+            weighted += kernel * amplitude;
+        }
+    }
+    (total, weighted)
+}
+
+/// The rise of the hexes of `table` at `point`: the mean of their amplitudes weighted by their kernels,
+/// saturated where the kernels add up to 1 or more.
+fn risen(table: &ByHex<f64>, point: Point) -> f64 {
+    if table.is_empty {
+        return 0.0;
+    }
+    let (total, weighted) = summed(table, point);
+    if total == 0.0 {
+        return 0.0;
+    }
+    weighted / total * saturate(total)
 }
 
 /// The hex `point` is in and the six beside it, in a fixed order: every tile
@@ -345,6 +396,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>(),
             &lowered,
+            &[],
         );
         let lowered_amplitudes: Vec<(Hex, f64)> = lowered.iter().map(|hex| (*hex, 0.0)).collect();
         for _ in 0..20_000 {
@@ -372,6 +424,7 @@ mod tests {
                 hex,
                 amplitude: 4.0,
             }],
+            &[],
             &[],
         );
         assert!((hills.rise(hex.centre()) - 4.0).abs() < 1e-12);
@@ -402,6 +455,7 @@ mod tests {
                 },
             ],
             &[],
+            &[],
         );
         let (from, to) = (first.centre(), second.centre());
         for step in 0..=100 {
@@ -416,7 +470,7 @@ mod tests {
     #[test]
     fn a_hollow_is_one_at_the_middle_of_a_lowered_tile_and_nothing_at_its_neighbours() {
         let hex = Hex::new(3, 3);
-        let hills = Hills::new(&[], &[hex]);
+        let hills = Hills::new(&[], &[hex], &[]);
         assert_eq!(hills.hollow(hex.centre()), 1.0);
         for direction in 0..6 {
             assert!(hills.hollow(hex.neighbour(direction).centre()) < 1e-12);
@@ -433,6 +487,7 @@ mod tests {
                 hex,
                 amplitude: 8.0,
             }],
+            &[],
             &[],
         );
         let middle = hex.centre();
@@ -461,7 +516,7 @@ mod tests {
     ) {
         let hex = Hex::new(1, 1);
         let amplitude = 8.0;
-        let hills = Hills::new(&[Hill { hex, amplitude }], &[]);
+        let hills = Hills::new(&[Hill { hex, amplitude }], &[], &[]);
         let middle = hex.centre();
         for step in 0..=70 {
             let over = f64::from(step) * 0.1;
