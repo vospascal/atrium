@@ -421,8 +421,8 @@ map-app README, "Chalk: downs and a cliff".
 
 Round 2, the face's look, built 2026-12-19: the ground's shader paints a rock's bare ground from the
 world's position and height and reads nothing of the picture there (`rock.rs`, `rock_ground` in `water.wgsl`): the
-soil cap at the brow, the warm off-white face greying low down, faint dotted flint bands in groups at the published
-spacings, rounded buttresses whose flanks take the light in three steps, the algal band over the lowest 5 m and a
+soil cap at the brow, the warm off-white face greying low down (its flint bands were taken out on
+2026-12-20, Pascal: "remove the bands"), rounded buttresses whose flanks take the light in three steps, the algal band over the lowest 5 m and a
 flint shingle foot; the chalk turf the photographs' khaki olive; a class check that the face is the same with the
 pictures magenta; a `rock` debug view. See the map-app README, "The face".
 
@@ -461,8 +461,8 @@ the two after it.
 Ledges built 2026-12-19: chalk lowered (`ch-`) at the sea is a landslip, a sea cliff, steps and the high
 cliff (tiles README, "Chalk lowered at the sea has slipped"; scenario `chalk-ledges-tiles`). The risers
 are small faces of about 72 degrees and the app's soil cap goes with the face's height (`rock_soil_whole_face`), so
-they show as white chalk under a line of soil. Open: a strip's end shaped as a cliff's, tread and riser figures from a
-source.
+they show as white chalk under a line of soil. The slipped ground ends against one rounded scarp (2026-12-20), with
+no rib between two tiles. Open: tread and riser figures from a source.
 
 Next rounds, each with its figure named in `height/cliff.rs` and the README's known gaps: points B and C above; the platform's channels and weed zones; stacks below the size of a
 hex; the lower face's plants at Dover; the ground's shadow made off the frame's thread (an hour's change makes it
@@ -470,8 +470,9 @@ whole in 20 ms at 30x26 and 100 ms at 70x70).
 
 Round 4, built 2026-12-19: **fallen blocks** at the foot of a chalk cliff (`LandmarkKind::ChalkBlocks`,
 `height/blocks.rs`, `scripts/chalk-blocks.py`): a heap about every 50 m under a face of 70 m, rarer as it is lower, none
-where the ground inland is under 10 m, uneven from the seed; scenario `chalk-blocks-close-tiles`. Open:
-the model's look judged by the owner, old rounded blocks and a fresh fan, blocks out on the platform.
+where the ground inland is under 10 m, uneven from the seed; scenario `chalk-blocks-close-tiles`. The model was
+made again on 2026-12-20: broken slabs, white over a foot of weed and algae, for boxes in the algae's cream. Open:
+old rounded blocks and a fresh fan, blocks out on the platform.
 
 ## A Cornish slate coast (2026-12-19, round 1 built)
 
@@ -487,7 +488,8 @@ and `slate-headland-tiles`. See the tiles README, "Slate stands as downs", and t
 Round 2, built 2026-12-19: **the wall is painted by the app** as chalk's face is (`rock::SLATE`, the
 `slate_*` keys, a case of `rock_palette`): black at the water, orange lichen in patches over it to 9 m, the rock's
 brown-grey going to pale grey-buff higher, paler beds dipping 55 degrees west, no shingle foot (map-app README, "The
-wall").
+wall"). The wall's toe is the wall (2026-12-20): the sea's samples beside it are its rock, so the sea no longer
+runs up it in teeth.
 
 Next rounds: the outcrops and crags through the slope's turf; the cleavage; the lichen on ledge tops; thrift, heather
 and gorse; reefs, stacks and the boulder beach at the wall's foot; a sheltered

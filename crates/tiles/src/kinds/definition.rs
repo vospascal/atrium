@@ -134,9 +134,8 @@ pub(crate) struct Slips {
     /// soil.
     pub(crate) riser_slope: f64,
     /// How steeply slipped ground rises to the ground beside it that has not slipped, metres up for each metre
-    /// across: a little under `riser_slope` so that the join, which also climbs along the edge of the slipped
-    /// ground as the ledges do, is nowhere steeper than it (a join at the riser's own slope came to a little over
-    /// it, in `layout/tests/ledges.rs`). By eye.
+    /// across: the scarp of the slip's flank, which rises from the sea cliff's height at the slipped ground's edge
+    /// (`layout/height/ledges.rs`). A little under `riser_slope`, by eye.
     pub(crate) join_slope: f64,
     /// How high a riser stands, at the lowest and the highest, in metres: 5 to 8 m, by eye.
     pub(crate) riser_height: (f64, f64),

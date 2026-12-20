@@ -231,6 +231,27 @@ impl Ground {
                 };
                 let local = slope_at(column, row).unwrap_or((0.0, 0.0));
                 let number = rock(column as usize, row as usize);
+                // the toe of a wall that stands in the water with no foot is the wall: its lowest samples and the
+                // sea's beside them take the steepest slope beside them, the wall's, so the wall is bare down into
+                // the water and its edge is the water's, not the samples' own slopes from triangle to triangle
+                let toe = number > 0
+                    && !crate::rock::ROCKS[usize::from(number) - 1].foot
+                    && here < crate::rock::FOOT_UNDER;
+                let local = if toe {
+                    let reach = crate::rock::FOOT_SHORE_REACH as isize;
+                    (-reach..=reach)
+                        .flat_map(|up| (-reach..=reach).map(move |across| (across, up)))
+                        .filter_map(|(across, up)| slope_at(column + across, row + up))
+                        .fold(local, |steepest, slope| {
+                            if slope.0.hypot(slope.1) > steepest.0.hypot(steepest.1) {
+                                slope
+                            } else {
+                                steepest
+                            }
+                        })
+                } else {
+                    local
+                };
                 // a rock's slope keeps its steepness and takes the way its face looks
                 let (east, north, face) = if number > 0 {
                     let (east, north) = face_way(column, row, local);

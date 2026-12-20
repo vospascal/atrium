@@ -165,7 +165,7 @@ impl DebugView {
                 "breaking: the swell's mean wave over the height at which it breaks there at this tide, dark blue = far from it, green half way, white = it breaks; red over it as much as a current against the waves raises them (full at half as high again); sea only"
             }
             DebugView::Rock => {
-                "rock: what the ground's shader is given of a rock, grey = none; on it green = turf, orange = the cliff's foot, brown = the brow's soil, white = the bare face, its flint bands blue and its joints red"
+                "rock: what the ground's shader is given of a rock, grey = none; on it green = turf, orange = the cliff's foot, brown = the brow's soil, white = the bare face (slate blue where the sea covers it at high tide), its bands blue and its joints red"
             }
             DebugView::Shore => {
                 "shore: what the sea's mean wave does at a steep shore (steeper than 1 in 4), green = it plunges, yellow = it collapses or surges up the face, red = it breaks against a wall, blue = a wall throws it back (it stands), grey = it spills; bright inside the band of white water, dark out to where the shore reaches (11 m), the grey darker where no steep shore is near enough to be looked for; sea only"

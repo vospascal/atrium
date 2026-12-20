@@ -481,15 +481,12 @@ ground's shader paints a rock's bare ground itself, from the world's position an
   under it to a slope of 3.3. On a face lower than 16 m (`rock_soil_whole_face`, by eye) the soil ends at a slope as
   much nearer the turf's as the face is lower, down to a fifth: a scar of 5 to 8 m on slipped ground (the tiles'
   ledges) is three or four samples across and was all soil by the slope alone, where the sketch has white risers
-  under a line of soil. **The face**: `chalk_face` greying to `chalk_lower` over its lowest 30 m; the flint
-  bands at the heights of the beds; buttresses as soft folds with rills; the splash zone's algae over its lowest 5 m. **The foot**: flint shingle with light chalk cobbles, on the samples under 1.6 m within 17 m of the sea,
+  under a line of soil. **The face**: `chalk_face` greying to `chalk_lower` over its lowest 30 m; buttresses as soft folds with rills; the splash zone's algae over its lowest 5 m. **The foot**: flint shingle with light chalk cobbles, on the samples under 1.6 m within 17 m of the sea,
   and on the shore's samples two past them.
-- **Flint bands** (`rock::chalk_bands`): in groups, 2 m or 3.7 m apart within a group (GCR23), 7 to 16 m of plain
-  chalk between groups and single bands with wider gaps in the lowest 30 m (Dover's lower chalk is poor in flint,
-  GCR23); 75, 150 or 300 mm thick (GCR23); dipping 1 degree (GCR28). Each band is a row of nodules 0.35 m long with a
-  third of it gaps, in stretches of 3 m present 60 per cent of the way (BGS: semi-continuous; the photographs: dotted
-  lines). From afar a band is its mean cover, so at 300 m a band is a line 3 to 5 per cent darker than the face, in
-  the photographs' 2 to 8 (measured as row profiles on `chalk-cliff-tiles`).
+- **No flint bands.** They were drawn (2026-12-19: rows of nodules in groups 2 m or 3.7 m apart, GCR23, a band 3 to
+  5 per cent darker than the face from 300 m, as on the photographs) and taken out on 2026-12-20: from close a band
+  read as a row of grey specks across the face (Pascal, on `chalk-blocks-close-tiles`: "remove the bands"). A rock's
+  bands are optional (`Rock::bands`); slate keeps its beds.
 - **Buttresses** are cells of 28 m over the foot of the fall line (the photographs: 0.3 to 0.6 times the cliff's
   height apart, gullies 0.15 to 0.3), each a fold like a curtain's: the face's turn about the upright is a smooth wave
   across it, nothing at its middle and at the crack, up to 45 degrees between (`rock_panel_turn`), so there is no
@@ -510,10 +507,9 @@ ground's shader paints a rock's bare ground itself, from the world's position an
 Which choices came from the photographs (`docs/coast-look-references.md`, sections 1 to 4) and which from the
 figures (`docs/chalk-coast-figures.md`) is said at each key of `water.look` (P or F) and each field of `rock::CHALK`.
 From the photographs: the face's warm off-white and its greyer lower part, the stain and the soil's colours, the
-bands' faintness and dottedness, the buttresses' spacing and their weight, the rills, the splash zone's height and
-colour, the shingle, the shade at low sun and the evening's warmth, the turf's colour. From the figures: the band
-spacings, thicknesses, groups and dip, the soil's depth. By eye: the dip's direction, the nodules' length, the
-stretches, the soil's stain below 2.1.
+buttresses' spacing and their weight, the rills, the splash zone's height and
+colour, the shingle, the shade at low sun and the evening's warmth, the turf's colour. From the figures: the dip, the soil's
+depth. By eye: the dip's direction, the soil's stain below 2.1.
 
 Decisions that look wrong and are right:
 
@@ -624,9 +620,19 @@ lichen's patches.
 
 Not built: the outcrops and crags through the slope's turf the sketches and photographs show (the generator's slope is
 smooth turf to 1.25); the slate's cleavage (the beds only); zawns, stacks and reefs; the orange lichen keyed to ledge
-tops rather than to height; heather, gorse and thrift. Where the sea meets the wall the water's edge follows the
-mesh's triangles across a wall at a slant to the samples, in teeth up to a metre or two high, which the black at the
-water shows more than the old brown did (the water's, not looked into).
+tops rather than to height; heather, gorse and thrift.
+
+**The wall's toe is the wall** (2026-12-20). Where the sea meets the wall the edge was teeth as high as the wall: a
+triangle of the mesh is one rock, its first corner's, and the sea's samples beside a wall with no foot had none, so
+every triangle from one of them up the wall was the drawing's sea. Now the sea's samples within two of a rock with no
+foot are that rock's (`land.rs`, as the shore beside chalk's foot already was), and the wall's lowest samples and
+those take the steepest slope beside them (`Ground::with_rock`), so the wall is bare down into the water and its edge
+is the water's. And the sea's water is painted on a rock's bare ground only up to 0.3 m over the sea's level at
+this tide (`rock_over_the_sea` in `water.wgsl`; by eye, the swash of a small sea): the water's cover is looked up by
+the place on the map, and on a wall a place is metres of height, so the water's edge ran up and down the wall with
+the mesh's triangles. The rock debug view shows the face the sea covers at high tide in slate blue, apart from the
+white of the face above it. Left: the brow's edge of the bare rock under the turf steps with the samples, and a
+bigger sea's swash does not climb the wall.
 
 ### Trees that stand (2026-12-10)
 
@@ -728,10 +734,12 @@ size in a file of its own).
 
 *Fallen blocks* (2026-12-19; tiles README, "Fallen blocks lie at the foot of a chalk cliff") are a landmark
 (`chalk_blocks.rs`) made in Blender by `scripts/chalk-blocks.py`: one fall's debris some years old, 18 blocks of 0.5 to
-3 m in a fan 12 m across and 8 m out, the big ones at the outer edge, slabby boxes with corners out of square and one or
-two cut off, flat shaded, tilted, some sunk up to 0.4 m, 324 triangles. Colours measured on photographs
-(`docs/coast-look-references.md`): tops white #f2f0ec, sides yellow-green algae #c0b48a, the foot dark weed #444f46,
-the picture's rows being heights so the weed's edge is level along a block. The model's cliff side is its `-x`; it
+3 m in a fan 12 m across and 8 m out, the big ones at the outer edge, broken slabs with corners well out of square, two
+to four of them knocked off and a few lumps standing out of their faces, flat shaded, tilted, some sunk up to 0.4 m,
+532 triangles. Colours measured on photographs (`docs/coast-look-references.md`): tops white #f2f0ec, the foot dark
+weed #444f46 and yellow-green algae #c0b48a for half a metre over it, the side over that the chalk (#e6e3db, by eye),
+the picture's rows being heights so the weed's edge is level along a block. The first model was boxes with one or two
+corners cut and the algae's colour over the whole side: it read as cream crates, not rock (2026-12-20). The model's cliff side is its `-x`; it
 stands on the generator's bed (`Stands::AlongTheGround`, `Landmark::bed`), in the water at high tide at the sea's edge.
 Each block casts its own shadow as an upright cylinder (`Casts::EachPiece`): one ellipsoid of the fan would shade the
 ground between them. On `chalk-blocks-close-tiles` a 3 m block under a 100 m face is small, as it is.
@@ -3451,7 +3459,7 @@ change rebuilds nothing; a debug view is drawn whether the living water is on or
 | `circle` | not the water's: the depth of field's circle of confusion, black sharp, orange in front of the focus, blue behind; the mild mode's when the mode is off |
 | `occlusion` | not the water's: the ambient occlusion's term alone, white open to black closed in (the water draws as the look) |
 | `breaking` | the swell's mean wave over the height it breaks at there at this tide, dark blue far from it, green half way, white where it breaks; red over it as much as a current against the waves raises them (full at 1.5); sea only |
-| `rock` | not the water's: the bare rock of a cliff (`rock.rs`), grey no rock, green turf, orange the cliff's foot, brown the brow's soil, white the face, blue its flint bands, red its re-entrants; turf where the face is not yet wholly bare |
+| `rock` | not the water's: the bare rock of a cliff (`rock.rs`), grey no rock, green turf, orange the cliff's foot, brown the brow's soil, white the face (slate blue where the sea covers it at high tide), blue its bands, red its re-entrants; turf where the face is not yet wholly bare |
 | `shore` | what the sea's mean wave does at a steep shore (steeper than 1 in 4; "The sea at a steep shore"): green = it plunges, yellow = it collapses or surges up the face, red = it breaks against a wall, blue = a wall throws it back, grey = it spills; bright inside the band of white water, dark out to where the shore is looked for (11 m); sea only |
 
 On the river mouth of the start map (`--picture p.png --size 900x600 --view 213,-421,330 --tilt 0 --debug <view>`)

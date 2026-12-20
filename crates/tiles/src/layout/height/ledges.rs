@@ -22,13 +22,15 @@
 //! over half of its run.
 //!
 //! Where slipped ground meets ground that is not (the high cliff behind it, plain or raised chalk, a stretch of cliff
-//! beside it) it joins it by a slope of `Slips::join_slope` and no steeper, not by a wall. The cap of the ledges is
-//! carried out from the slipped tiles as the lowest ground that rises no steeper than that from every slipped tile's
-//! cap (a Lipschitz extension, `min over the tiles of cap + slope * distance`), so it has no jump where the nearest
-//! tile changes. A tile counts as the disc round its centre that holds the hex (`RADIUS`): the edge of the slipped ground
-//! is scalloped and not the hexes' zigzag. The cap's height at the seaward edge is `sea_cliff`, never lower, so the
-//! carried-out slope does not cut into the sea cliff (which is the cliff's own profile, below it) and the cap is
-//! no steeper than the slope everywhere.
+//! beside it) it joins it by a scarp of `Slips::join_slope` and no steeper, not by a wall: the slip's flank. The
+//! staircase is that of the point's own distance from the shore, on the slipped ground and off it, and off it the cap
+//! is no lower than the scarp, which rises from the sea cliff's height at the slipped ground's edge (`cut`: the
+//! higher of the two, so nowhere steeper than the steeper of them). So the treads run on a few metres past the edge
+//! and end against one scarp, the higher treads a little farther than the lower. A tile counts as the disc round its
+//! centre that holds the hex (`RADIUS`) and the cusps between two discs are rounded (`away`): the edge of the slipped
+//! ground is one rounded line and not the hexes' zigzag. A cap carried out from each tile's own edge (`min over the
+//! tiles of cap + slope * distance`) was tried first: it stood a rib up between every two tiles and cut ground that
+//! reaches into the slipped ground into a block of as many faces as it has slipped neighbours.
 //!
 //! What it reads, for `prints.rs`: the slipped tiles' centres and how far they carry (`reach`), and the sea's shore
 //! within `REACH` of the point; both are noted, so an edit moves the ledges only near it.
@@ -170,45 +172,45 @@ fn cap_at(surface: &Surface, at: Point, cliff: Cliff, slips: Slips, reach: f64) 
     Some(staircase(surface, at, here, slips, distance))
 }
 
+/// Over how many metres the edge of the slipped ground is rounded where two tiles' discs meet (`away`): a third of a
+/// tile's radius, by eye, so the edge has no cusp between two discs and the scarp over it no rib.
+const EDGE_ROUND: f64 = RADIUS / 3.0;
+
+/// How far outside the slipped ground `point` is, in metres: 0 on it. The slipped ground is the discs of its tiles
+/// (`RADIUS`, the disc that holds the hex) with the cusps between them rounded; the tiles are taken in the map's
+/// order, and one farther than `EDGE_ROUND` past the nearest changes nothing.
+fn away(tiles: &[Point], point: Point) -> f64 {
+    let mut nearest = f64::INFINITY;
+    for centre in tiles {
+        let distance = point.distance(*centre);
+        nearest = if nearest.is_finite() {
+            smooth_min(nearest, distance, EDGE_ROUND)
+        } else {
+            distance
+        };
+    }
+    (nearest - RADIUS).max(0.0)
+}
+
 /// `height`, what the ground at `point` stands at with no hollow (the down cut by its cliff, with the hills laid on),
-/// cut by the ledges where it lies on or near slipped ground: the lower of it and the cap, which on a slipped tile is
-/// the staircase and off it is the nearest tile's cap carried out at `Slips::join_slope`. Rounded over the cliff's brow
-/// where the two cross.
+/// cut by the ledges where it lies on or near slipped ground: the lower of it and the cap. The cap is the staircase of
+/// the point's own distance from the shore, and off the slipped ground no lower than a scarp that rises at
+/// `Slips::join_slope` from the sea cliff's height at the slipped ground's edge. Rounded over the cliff's brow where
+/// the two cross.
 pub(super) fn cut(surface: &Surface, point: Point, cliff: Cliff, slips: Slips, height: f64) -> f64 {
     let tiles = surface.hills.slipped();
     if tiles.is_empty() {
         return height;
     }
     let round = cliff.brow;
-    // the distance from each tile's disc, `point` being outside it, and the nearest of the cap carried out so far
-    let outside = |centre: &Point| (point.distance(*centre) - RADIUS).max(0.0);
-    let mut carried_from_here = false;
-    let mut cap = f64::INFINITY;
-    // nearest first would end sooner; the tiles are few, and a tile is passed over by its distance alone
-    for centre in tiles {
-        let away = outside(centre);
-        // the cap is never lower than the sea cliff's height, and the carrying out only raises it
-        if slips.sea_cliff + slips.join_slope * away >= cap.min(height + round) {
-            continue;
-        }
-        let at = if away == 0.0 {
-            // inside the disc the cap is the point's own, whichever disc it is in
-            if carried_from_here {
-                continue;
-            }
-            carried_from_here = true;
-            point
-        } else {
-            *centre + (point - *centre) * (RADIUS / (point - *centre).length())
-        };
-        if let Some(there) = cap_at(surface, at, cliff, slips, REACH - away) {
-            cap = cap.min(there + slips.join_slope * away);
-        }
+    let scarp = slips.sea_cliff + slips.join_slope * away(tiles, point);
+    // the cap is never lower than the scarp, so past where the scarp stands over the ground nothing is cut
+    if scarp >= height + round {
+        return height;
     }
-    if cap.is_infinite() {
-        height
-    } else {
-        smooth_min(height, cap, round)
+    match cap_at(surface, point, cliff, slips, REACH) {
+        Some(steps) => smooth_min(height, steps.max(scarp), round),
+        None => height,
     }
 }
 

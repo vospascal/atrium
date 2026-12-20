@@ -8,14 +8,17 @@
 # degrees either way); the fan reaches 8 m out from it along x and is 12 m across at its outer edge along y,
 # narrower under the cliff. Blocks of 0.5 to 3 m, the big ones at the outer edge and the small ones near the cliff
 # (Beachy Head 1999: "boulders over 3 m at its edge", `docs/chalk-coast-figures.md` section 7). Chalk breaks along
-# beds 0.3 to 0.8 m thick and joints 0.5 to 1.5 m apart, so a block is a slabby box: its corners moved a little out of
-# square, one or two cut off, flat shaded, lying tilted, the lowest sunk into the ground to the model's 0.4 m. Ground
-# is at z = 0 (glTF's y = 0).
+# beds 0.3 to 0.8 m thick and joints 0.5 to 1.5 m apart, so a block is a slab, but a broken one: its corners moved
+# well out of square, two to four of them knocked off, and its faces broken by a few lumps that stand out of them (a
+# clean box with one corner cut read as a crate, not as rock), flat shaded, lying tilted, the lowest sunk into the
+# ground to the model's 0.4 m. Ground is at z = 0 (glTF's y = 0).
 #
 # Colours are measured on photographs (`docs/coast-look-references.md`, "Fallen blocks and fans"): tops white
-# #f2f0ec, sides wrapped in yellow-green algae #c0b48a, the lowest part dark green weed #444f46. The picture's
-# rows are heights, so the weed's edge is a level line along each block and not its faces' sawtooth, with a band at
-# the top of the picture for the faces that look up; its columns are a block's tone and how high its weed reaches.
+# #f2f0ec, the lowest part dark green weed #444f46, over it yellow-green algae #c0b48a. The algae reach half a
+# metre over the weed and fade out there (by eye: with the whole side in the algae's colour the heap was cream
+# boxes); over them a side is the chalk, a little greyer than a top. The picture's rows are heights, so the weed's
+# and the algae's edges are level lines along each block and not its faces' sawtooth, with a band at the top of the
+# picture for the faces that look up; its columns are a block's tone and how high its weed reaches.
 
 import math
 import random
@@ -36,7 +39,10 @@ BEDS = (0.3, 0.8)  # the thickness of a bed of chalk
 SUNK = 0.4  # the most a block goes into the ground
 SIDE_UP = 0.55  # a face whose normal points up by more than this is a top
 TOP = (255 * 0.949, 255 * 0.941, 255 * 0.925)  # #f2f0ec
+SIDE = (0xE6, 0xE3, 0xDB)  # the chalk of a side, a little greyer than a top; by eye
 ALGAE = (0xC0, 0xB4, 0x8A)
+ALGAE_OVER_WEED = 0.5  # how far over the weed's edge the algae reach, in metres, and
+ALGAE_FADE = 0.3  # over how many metres they fade out into the chalk; by eye
 WEED = (0x44, 0x4F, 0x46)
 # how high over the ground the weed reaches up a block, in metres: a level line over the whole fall, a little
 # different for each block
@@ -49,22 +55,30 @@ BAND = 0.9  # the share of the picture's rows that are heights; over it, the whi
 
 
 def box(length, width, thickness):
-    """A slabby box of the sides, its corners moved a little out of square and one or two cut off, as a hull."""
+    """A broken slab of the sides, as the points of a hull: its corners moved out of square, two to four knocked
+    off, and a few lumps standing out of its faces."""
     half = (length / 2.0, width / 2.0, thickness / 2.0)
     corners = [(sx, sy, sz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
-    cut = set(chance.sample(range(8), chance.choice([1, 2])))
+    cut = set(chance.sample(range(8), chance.choice([2, 3, 3, 4])))
     points = []
     for index, (sx, sy, sz) in enumerate(corners):
-        at = [s * h * (1.0 + chance.uniform(-0.12, 0.12)) for s, h in zip((sx, sy, sz), half)]
+        at = [s * h * (1.0 + chance.uniform(-0.2, 0.2)) for s, h in zip((sx, sy, sz), half)]
         if index in cut:
-            # the corner cut off by a plane through a quarter to a third of each of its three edges
-            share = chance.uniform(0.22, 0.34)
+            # the corner knocked off by a plane through a fifth to a half of each of its three edges, each its own
             for axis in range(3):
                 moved = list(at)
-                moved[axis] -= (sx, sy, sz)[axis] * share * 2.0 * half[axis]
+                moved[axis] -= (sx, sy, sz)[axis] * chance.uniform(0.2, 0.5) * 2.0 * half[axis]
                 points.append(moved)
         else:
             points.append(at)
+    # the lumps: a point on a face, off its middle, standing out of it by a tenth to a quarter of the slab's half
+    # thickness that way
+    for _ in range(chance.choice([2, 3, 4])):
+        axis = chance.randrange(3)
+        side = chance.choice([-1, 1])
+        at = [chance.uniform(-0.6, 0.6) * h for h in half]
+        at[axis] = side * half[axis] * (1.0 + chance.uniform(0.1, 0.25))
+        points.append(at)
     return points
 
 
@@ -107,7 +121,9 @@ for x, y, longest in placed:
     points = box(longest, width, thickness)
     made = [body.verts.new(point) for point in points]
     hull = bmesh.ops.convex_hull(body, input=made, use_existing_faces=False)
-    bmesh.ops.delete(body, geom=hull["geom_interior"] + hull["geom_unused"], context="VERTS")
+    # a lump that does not reach out of the hull is in both lists
+    inside = list(set(hull["geom_interior"] + hull["geom_unused"]))
+    bmesh.ops.delete(body, geom=inside, context="VERTS")
     kept = [vertex for vertex in made if vertex.is_valid]
     bmesh.ops.remove_doubles(body, verts=kept, dist=0.001)
     kept = [vertex for vertex in kept if vertex.is_valid]
@@ -149,8 +165,8 @@ body.free()
 for polygon in mesh.polygons:
     polygon.use_smooth = False
 
-# the picture: a column for each tone and reach of weed; down the rows the weed and then the algae, a level line
-# between them a little ragged; the band over the rows white
+# the picture: a column for each tone and reach of weed; up the rows the weed, the algae and then the chalk, the
+# weed's edge a level line a little ragged; the band over the rows white
 width, height = PICTURE
 image = bpy.data.images.new("chalk-blocks", width=width, height=height, alpha=False)
 pixels = []
@@ -166,7 +182,9 @@ for row in range(height):
         else:
             edge = reach + chance.uniform(-0.03, 0.03)
             weedy = max(0.0, min(1.0, (edge - z) / 0.06))
-            colour = tuple(a + (w - a) * weedy for a, w in zip(ALGAE, WEED))
+            grown = max(0.0, min(1.0, (edge + ALGAE_OVER_WEED + ALGAE_FADE - z) / ALGAE_FADE))
+            colour = tuple(s + (a - s) * grown for s, a in zip(SIDE, ALGAE))
+            colour = tuple(a + (w - a) * weedy for a, w in zip(colour, WEED))
         speckle = tone * (1.0 + chance.uniform(-0.04, 0.04))
         pixels.extend([max(0.0, min(1.0, channel / 255.0 * speckle)) for channel in colour] + [1.0])
 image.pixels = pixels

@@ -1841,8 +1841,9 @@ fn rock_palette(rock: i32) -> RockPalette {
                 look_chalk_lower_to(),
                 look_chalk_stain(),
                 look_chalk_soil(),
-                look_chalk_flint(),
-                look_chalk_flint_strength(),
+                // chalk has no bands (`rock::CHALK`)
+                vec3<f32>(0.0),
+                0.0,
                 look_chalk_splash_dark(),
                 look_chalk_splash_green(),
                 1.0,
@@ -1962,7 +1963,7 @@ fn rock_joints(world: vec2<f32>, height: f32, gradient: vec2<f32>, beds: RockBed
 const SPLASH_PATCH: f32 = 1.5;
 
 // The share of the nearest of a rock's bands that is seen, in metres of the beds, in pixels: for the size of the
-// pattern, the nearest two bands of a group, 2 m (GCR23; `rock::chalk_bands`).
+// pattern, 2 m: about the middle of how far apart the slate's beds lie (`rock::slate_bands`).
 const BAND_SEEN: f32 = 2.0;
 
 // How much of a pixel at `world` (east, north, up) the rock's bands cover: the nearest band to the point's height
@@ -1980,6 +1981,10 @@ fn rock_bands(world: vec3<f32>, beds: RockBeds, bed_pixel: f32, footprint: f32) 
     let bed = select(dot(world, up), dot(world, up) - repeat * floor(dot(world, up) / max(repeat, 1e-3)), repeat > 0.0);
     let first = i32(beds.bands.x);
     let count = i32(beds.bands.y);
+    // a rock with no bands
+    if (count <= 0) {
+        return 0.0;
+    }
     // the bands are lowest first: the first over the bed's height by halving, and the nearest of it and the one under
     var low = first;
     var high = first + count;
@@ -2117,6 +2122,22 @@ fn rock_bare(slope: f32, bare: f32, world: vec2<f32>, slope_pixel: f32, footprin
     return clamp((slope - bare + fray) / max(slope_pixel, 0.01) + 0.5, 0.0, 1.0);
 }
 
+// How far up a rock's bare wall the sea's water is painted, in metres over the sea's level: the swash of a small
+// sea, by eye. The water's cover is looked up by the place on the map, and on a wall a place is metres of height, so
+// without this the sea ran up the wall as far as the mesh's triangles took it, in teeth.
+const ROCK_WET_TO: f32 = 0.3;
+
+// How much of the ground here is a rock's bare ground standing over the sea, whose level is `level` metres over
+// high water: from 0 (not bare, or in the water) to 1.
+fn rock_over_the_sea(fragment: GroundFragment, slope_pixel: f32, footprint: f32, level: f32) -> f32 {
+    let rock = i32(fragment.rock) & 3;
+    if (rock <= 0 || rock > ROCK_COUNT) {
+        return 0.0;
+    }
+    let bare = rock_bare(length(fragment.cliff.xy), ROCKS[rock - 1].brow.x, fragment.world, slope_pixel, footprint);
+    return bare * smoothstep(level + ROCK_WET_TO, level + ROCK_WET_TO + 0.2, fragment.elevation);
+}
+
 // Down to what slope the soil caps a face `face_height` metres high whose rock's brow is `beds`: the rock's own slope
 // on a face of `rock_soil_whole_face` or higher, and as much nearer the turf's as the face is lower, down to a fifth
 // (a scar of a few metres on slipped ground has a line of soil over its rock, not a band as wide as itself).
@@ -2126,8 +2147,9 @@ fn rock_soil_until(beds: RockBeds, face_height: f32) -> f32 {
 }
 
 // The ground of a rock: `colour` (the drawing's, with what grows) where it is turf, the shingle on its cliff's foot,
-// and the face where it is bare: its chalk greyer low down and stained under the brow, its flint bands, its joints and
-// panels, the splash zone's algae at its foot and the soil that caps it at the brow, lit by the sun. `across` and
+// and the face where it is bare: its rock greyer low down and stained under the brow, its bands if it has any, its
+// joints and panels, the splash zone's algae at its foot and the soil that caps it at the brow, lit by the sun.
+// `across` and
 // `down` are the world's change (east, north, up) across a pixel each way, and `slope_pixel` the slope's, taken where
 // every pixel of a quad takes the same way.
 fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, down: vec3<f32>, slope_pixel: f32) -> vec3<f32> {
@@ -2192,8 +2214,8 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
 }
 
 // The debug view of a rock (`DebugView::Rock`): grey where there is none; on a rock green for turf, brown for the
-// brow's soil, white for the bare face and orange for its cliff's foot, with its flint bands in blue and its joints
-// (their re-entrants) in red over the face.
+// brow's soil, white for the bare face (slate blue where the sea covers it at high tide) and orange for its cliff's foot,
+// with its bands in blue and its joints (their re-entrants) in red over the face.
 fn rock_debug(drawing: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, down: vec3<f32>, slope_pixel: f32) -> vec3<f32> {
     let rock = i32(fragment.rock) & 3;
     let face_height = f32(i32(fragment.rock) >> 2u) * ROCK_FACE_UNIT;
@@ -2215,6 +2237,10 @@ fn rock_debug(drawing: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     let joints = rock_joints(fragment.world, fragment.elevation, fragment.cliff.xy, beds, face_height, footprint);
     var colour = mix(vec3<f32>(0.95), vec3<f32>(0.1, 0.2, 0.9), bands);
     colour = mix(colour, vec3<f32>(0.9, 0.1, 0.1), joints.w);
+    // the face the sea covers at high tide, with its swash: the toe of a wall that stands in the water
+    if (fragment.elevation < ROCK_WET_TO) {
+        colour = vec3<f32>(0.25, 0.35, 0.5);
+    }
     // where the face is not yet wholly bare, at the toe and along the turf's ragged edge, it is turf in part
     let bare = rock_bare(slope, beds.brow.x, fragment.world, slope_pixel, footprint);
     return mix(vec3<f32>(0.35, 0.65, 0.3), colour, bare);
@@ -2502,11 +2528,15 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     let rim = unmeasured * fragment.moss * smoothstep(0.02, 0.45, cover.a) * (1.0 - crisp);
     colour = mix(colour, look_moss_wet_colour() * POOL_RIM_DARK, 0.65 * rim);
     let water_cover = mix(cover.a, crisp, unmeasured);
-    if (water_cover > 0.004 || tide_out) {
+    // a rock's bare wall takes the sea's water only as high as the sea stands at this tide (`rock_over_the_sea`)
+    let uv_data = data_uv(fragment.uv);
+    let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
+    let in_the_water = 1.0 - rock_over_the_sea(fragment, slope_pixel, footprint, sea_level);
+    if ((water_cover > 0.004 || tide_out) && in_the_water > 0.0) {
         let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint, fragment.stones, fragment.bare_sand, fragment.shore);
         // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
         // wet sand, or the drawing's water shows through it as a band along the old waterline
-        colour = mix(colour, living.rgb, max(water_cover, living.a));
+        colour = mix(colour, living.rgb, max(water_cover, living.a) * in_the_water);
     }
     return vec4<f32>(colour, texel.a);
 }

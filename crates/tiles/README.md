@@ -373,15 +373,18 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   (3.0), a small face of chalk as the sketch's risers are. The Warren's High Cliff is published at 55 degrees, but as a
   grassed slope with scars: a riser of 5 to 8 m at 55 degrees is three or four of the heights' samples across and
   the map app drew it all soil; at 72 degrees, with the app's soil cap going with the face's height, it is a white
-  face under a line of soil. Where it meets ground that is not slipped it rises to it at 69 degrees (`join_slope`,
-  2.6) from the nearest tile's cap (`min over tiles of cap + slope * distance`, a disc round each tile), a little
-  under the riser's so that the join, which also climbs along the edge, is nowhere steeper than a riser. Measured (`tests/ledges.rs`, strips of 1 to 3 tiles under 1 to 3 rings of raised chalk): never
+  face under a line of soil. Where it meets ground that is not slipped it ends against a scarp of 69 degrees (`join_slope`,
+  2.6), the slip's flank: the staircase is that of each place's own distance from the shore, and off the slipped
+  ground the cap is no lower than the scarp, which rises from the sea cliff's height at the slipped ground's edge
+  (the tiles' discs, the cusps between two rounded). A cap carried out from each tile's own edge (`min over tiles of
+  cap + slope * distance`) was the first try: it stood a rib up between every two tiles and cut a tile of down that
+  reaches into the slipped ground into a block with a face for each slipped neighbour. Measured (`tests/ledges.rs`, strips of 1 to 3 tiles under 1 to 3 rings of raised chalk): never
   a fall inland over slipped ground, nowhere steeper than a riser behind the sea cliff, risers differ along
   the shore. Kept across an edit by what it reads: each slipped tile is noted over what it carries out (`SLIPPED`,
   58 m), and `kept.rs` has a landslip run, which fails with the note taken out. Known gaps: on plain chalk (16 m) the
   steps are cut by the down at about the first riser, the ledges show in full only under raised chalk; a strip of one
-  tile has the sea cliff and the join only; a strip's end along the shore is a cone of the join slope from the nearest
-  disc, so it is faceted and a few metres long beside a 16 m cliff, where a longer blend was wanted.
+  tile has the sea cliff and the scarp only; a tile of down that reaches into the slipped ground stands in it as a
+  rounded stack.
 - **Slate stands as downs as chalk does, and is cut off at the sea by a wall with a slope of head over it**
   (`kinds/slate.rs`; the Cornish hard-rock coast of the four `cornwall-*` sketches, figures in
   `docs/cornwall-coast-figures.md`). The cliff's figures are the kind's (`kinds::Cliff`, `SlopeOverWall`) and

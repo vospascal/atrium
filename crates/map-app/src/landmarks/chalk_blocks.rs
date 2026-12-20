@@ -1,22 +1,22 @@
 //! One fall's debris at the foot of a chalk cliff, some years old (`scripts/chalk-blocks.py`,
-//! `art/map/models/chalk-blocks.glb`): 18 angular blocks of 0.5 to 3 m, slabby boxes of chalk with their corners a
-//! little out of square and one or two cut off, flat shaded, lying tilted and some sunk into the ground, in a fan
-//! 12 m across and 8 m out from the cliff, the big ones at its outer edge and the small ones near the cliff, 324
-//! triangles. Their tops are white, their sides wrapped in yellow-green algae and their lowest part dark green weed
-//! (`docs/coast-look-references.md`, "Fallen blocks and fans"); the picture's rows are heights, so the weed's edge
-//! is a level line along a block. The model's cliff side is its `-x`: the generator turns it so its `+x` points out
+//! `art/map/models/chalk-blocks.glb`): 18 angular blocks of 0.5 to 3 m, broken slabs of chalk with their corners
+//! out of square, two to four knocked off and a few lumps standing out of their faces, flat shaded, lying tilted and
+//! some sunk into the ground, in a fan 12 m across and 8 m out from the cliff, the big ones at its outer edge and
+//! the small ones near the cliff, 532 triangles. Their tops are white, their lowest part dark green weed with
+//! yellow-green algae for half a metre over it, and the side over that the chalk (`docs/coast-look-references.md`,
+//! "Fallen blocks and fans"); the picture's rows are heights, so the weed's edge is a level line along a block. The model's cliff side is its `-x`: the generator turns it so its `+x` points out
 //! to sea, up to 25 degrees either way, and puts it on the foot or the sea's bed (`atrium_tiles`,
 //! `layout/height/blocks.rs`; `Landmark::bed`), so the sea covers what is under water at each tide by itself, as it
 //! does a groyne's stones.
 
 use super::{Casts, Form, Stands};
 
-/// The model is in metres, the ground at 0: the blocks reach 1.68 m over it and 0.40 m under it, the most a block
+/// The model is in metres, the ground at 0: the blocks reach 1.40 m over it and 0.40 m under it, the most a block
 /// sinks. Each point stands on the bed under it as a groyne's stones do (`groyne_stones.rs`), so the heap follows the
 /// foot's slope. Not shaded: the blocks shade themselves.
 pub const FORM: Form = Form {
     model: include_bytes!("../../../../art/map/models/chalk-blocks.glb"),
-    height: 1.68,
+    height: 1.40,
     width: None,
     sunk: 0.40,
     stands: Stands::AlongTheGround,

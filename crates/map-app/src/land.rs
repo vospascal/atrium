@@ -272,21 +272,35 @@ impl Land {
                         return number;
                     }
                     // the shore beside a cliff's foot is its foot too, under the sea's water: the drawing's ground
-                    // between the foot's last sample and the shore showed between the two in teeth a metre long
+                    // between the foot's last sample and the shore showed between the two in teeth a metre long.
+                    // And the shore beside a wall that stands in the water with no foot (slate's) is the wall's
+                    // rock: a triangle of the mesh is one rock, its first corner's, so the triangles from a sample
+                    // of the sea up the wall were the drawing's sea in teeth as high as the wall
                     if !rock_near {
                         return 0;
                     }
+                    let low_here = {
+                        let (near, column, row) =
+                            sample_of_the_world(piece, column as isize, row as isize);
+                        pieces
+                            .heights(near)
+                            .and_then(|heights| heights.at(column, row))
+                            .is_some_and(|height| height < rock::FOOT_UNDER)
+                    };
                     let reach = rock::FOOT_SHORE_REACH as isize;
                     (-reach..=reach)
                         .flat_map(|up| (-reach..=reach).map(move |across| (across, up)))
                         .find_map(|(across, up)| {
                             let (number, rock, near, near_column, near_row) =
                                 rock_at(column as isize + across, row as isize + up)?;
-                            let low = rock.foot
-                                && pieces
+                            let low = if rock.foot {
+                                pieces
                                     .heights(near)?
                                     .at(near_column, near_row)
-                                    .is_some_and(|height| height < rock::FOOT_UNDER);
+                                    .is_some_and(|height| height < rock::FOOT_UNDER)
+                            } else {
+                                low_here
+                            };
                             low.then_some(number)
                         })
                         .unwrap_or(0)

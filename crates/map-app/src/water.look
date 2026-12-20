@@ -390,15 +390,6 @@ chalk_stain = 0.71 0.64 0.53
 # range: 0 to 1
 chalk_soil = 0.42 0.34 0.25
 
-# A band of flint in the chalk: dark grey. A band shows 2 to 8 per cent darker than the face from a few hundred metres,
-# now and then 15 (P): `chalk_flint_strength` keeps it there.
-# range: 0 to 1
-chalk_flint = 0.36 0.36 0.35
-
-# How dark a flint band is where it covers the pixel: 1 is the flint's colour.
-# range: 0 to 1
-chalk_flint_strength = 0.5
-
 # The algal band at the foot of the face: dark low down (#4e442c, P), olive-green over it (#78725e, P).
 # range: 0 to 1
 chalk_splash_dark = 0.31 0.27 0.17

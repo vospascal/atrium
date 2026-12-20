@@ -4,10 +4,10 @@
 //! metre of mesh rises 3.7 m, and anything that changes with height has to be computed there, never sampled.
 //!
 //! What differs between one rock and another is here, one `Rock` each, and written in front of the shader as a
-//! table (`constants`): how its beds lie (their dip and the way they dip), its bands of harder stone in them (their
-//! heights and thicknesses, how they break into nodules and into stretches), its joints (how far apart), and the height
+//! table (`constants`): how its beds lie (their dip and the way they dip), its bands of harder stone in them if any are drawn
+//! (their heights and thicknesses, how they break into nodules and into stretches), its joints (how far apart), and the height
 //! of the splash zone at its foot. Its colours are choices of the eye and are keys of
-//! `water.look` under the rock's name (`chalk_face`, `chalk_flint`, ...), read by the shader's `rock_palette`. What
+//! `water.look` under the rock's name (`chalk_face`, `chalk_lower`, ...), read by the shader's `rock_palette`. What
 //! the brow is, the soil over the face and how far down its stain runs, is the generator's shape of the brow
 //! (`crates/tiles`, `layout/height/cliff.rs`) read as slopes, and checked against the cliff the generator makes
 //! (`the_chalk_cliffs_soil_spans_about_a_metre_and_a_half_and_it_has_a_foot`).
@@ -70,6 +70,22 @@ pub struct Band {
     pub thickness: f64,
 }
 
+/// The bands of harder stone in a rock's beds, as the face shows them.
+pub struct Bands {
+    /// The bands by the height of the beds, lowest first, over one repeat (`repeat`).
+    pub beds: fn() -> Vec<Band>,
+    /// How long a nodule of a band is along it, in metres, and how much of a band is gaps between them.
+    pub nodule_length: f64,
+    pub nodule_gaps: f64,
+    /// Over how many metres a band runs on and then breaks off, and how much of its length it is there: a seam is
+    /// semi-continuous.
+    pub seam_stretch: f64,
+    pub seam_present: f64,
+    /// Over how many metres of the beds the bands repeat: beds that dip steeply cross the map's whole width in their
+    /// heights, more than one list of bands can hold.
+    pub repeat: f64,
+}
+
 /// A rock whose bare ground the ground's shader draws as a face.
 pub struct Rock {
     /// The kind of ground whose bare ground it is.
@@ -78,16 +94,8 @@ pub struct Rock {
     /// counter-clockwise from east.
     pub dip_degrees: f64,
     pub dip_towards_degrees: f64,
-    /// Its bands, by the height of the beds, lowest first: from well under the sea to well over the highest cliff
-    /// so that the dip never runs the face out of them, or over one repeat (`bands_repeat`).
-    pub bands: fn() -> Vec<Band>,
-    /// How long a nodule of a band is along it, in metres, and how much of a band is gaps between them.
-    pub nodule_length: f64,
-    pub nodule_gaps: f64,
-    /// Over how many metres a band runs on and then breaks off, and how much of its length it is there: a seam is
-    /// semi-continuous.
-    pub seam_stretch: f64,
-    pub seam_present: f64,
+    /// The bands of harder stone drawn in its beds, if any are.
+    pub bands: Option<Bands>,
     /// How far apart its joints are on average, in metres: the re-entrants between its buttresses, upright.
     pub joint_spacing: f64,
     /// Down to what slope of the brow the soil caps the face, and from what slope under that the face is the face,
@@ -97,9 +105,6 @@ pub struct Rock {
     pub face_from_slope: f64,
     /// How high the splash zone's algae or lichens stain the face over the water, in metres.
     pub splash_height: f64,
-    /// Over how many metres of the beds its bands repeat, or 0 where `bands` covers every height there is: beds that
-    /// dip steeply cross the map's whole width in their heights, more than one list of bands can hold.
-    pub bands_repeat: f64,
     /// Whether its cliff has a foot of shingle at the sea (`Cliff::foot` of its kind in `crates/tiles`): chalk's
     /// has, slate's wall stands in the water.
     pub foot: bool,
@@ -119,15 +124,10 @@ const CHALK: Rock = Rock {
     // eye, as no map gives one way for the whole coast
     dip_degrees: 1.0,
     dip_towards_degrees: 45.0,
-    bands: chalk_bands,
-    // a flint nodule is a few to some tens of centimetres long, in a row with gaps (the seams are "nodular and
-    // tabular", BGS Lexicon); by eye
-    nodule_length: 0.35,
-    nodule_gaps: 0.3,
-    // "semi-continuous" seams (BGS Lexicon, Seaford Chalk), which from a few hundred metres are "thin grey dotted
-    // lines" (`docs/coast-look-references.md`, P): stretches of a few metres, by eye
-    seam_stretch: 3.0,
-    seam_present: 0.6,
+    // no bands: the flint bands of Kent and Sussex were drawn (rows of nodules at the measured spacings, 2 to 8 per
+    // cent darker than the face from afar) and taken out, as from close a band read as a row of specks on the face
+    // (Pascal 2026-12-20, on `chalk-blocks-close-tiles`: "remove the bands")
+    bands: None,
     // no spacing in metres is published (figures, section 4); on photographs the face is a row of rounded buttresses
     // 0.3 to 0.6 times the cliff's height apart, 30 to 60 m at Fan Bay's 100 m, with shallow gullies 0.15 to 0.3 times
     // it apart (P): a cell of 28 m makes both. Dover's main set is upright (205 to 210 degrees, vertical: Middlemiss
@@ -141,8 +141,6 @@ const CHALK: Rock = Rock {
     // the splash zone's orange, brown and black algae (JNCC 2008, "Intertidal Chalk"), a green-brown band standing 3
     // to 7 m over the shingle at Haven Brow, 5 to 10 per cent of the height (P): the middle
     splash_height: 5.0,
-    // its bands are nearly level, so the heights of `chalk_bands` hold every one
-    bands_repeat: 0.0,
     foot: true,
 };
 
@@ -155,12 +153,16 @@ const SLATE: Rock = Rock {
     // or Porthcurno (F)
     dip_degrees: 55.0,
     dip_towards_degrees: 180.0,
-    bands: slate_bands,
-    // a bed of harder sandstone or siltstone in the slate is a lens some metres long, nearly continuous; by eye
-    nodule_length: 6.0,
-    nodule_gaps: 0.1,
-    seam_stretch: 25.0,
-    seam_present: 0.8,
+    bands: Some(Bands {
+        beds: slate_bands,
+        // a bed of harder sandstone or siltstone in the slate is a lens some metres long, nearly continuous; by eye
+        nodule_length: 6.0,
+        nodule_gaps: 0.1,
+        seam_stretch: 25.0,
+        seam_present: 0.8,
+        // its beds dip at 55 degrees, so their heights run over the whole map
+        repeat: SLATE_BANDS_REPEAT,
+    }),
     // no spacing of joints is published for slate (F, section 3); a wall of 12 m has no buttresses (`RELIEF_FROM` in
     // `water.wgsl`), so this only sets how far apart its rills' cells are: as chalk's
     joint_spacing: 28.0,
@@ -174,8 +176,6 @@ const SLATE: Rock = Rock {
     // most of the 12 m wall, the grey over it (on photographs: dark at the water, orange flecks on the ledges, pale
     // grey higher, P). The height of each band is not published (F): by eye, three quarters of the wall
     splash_height: 9.0,
-    // its beds dip at 55 degrees, so their heights run over the whole map
-    bands_repeat: SLATE_BANDS_REPEAT,
     // "no beach foot: the rock runs into the water" (`kinds/slate.rs`)
     foot: false,
 };
@@ -188,46 +188,6 @@ pub fn rock_of(kind: TileKind) -> Option<(u8, &'static Rock)> {
         .find(|(_, rock)| rock.kind == kind)
         .map(|(index, rock)| (index as u8 + 1, rock))
 }
-
-/// The heights of the beds the chalk's bands are at, lowest first. Measured spacings within a group: 3.7 m (the
-/// Exceat and Buckle bands) and 2 m (the two Cuckmere bands over the Seven Sisters band), GCR23. No mean spacing of
-/// a formation is published, and Kent has far fewer bands than Sussex, with Dover's lower chalk poor in flint
-/// (GCR23): so the bands come in groups of up to four with plain chalk between (gaps of 7 to 16 m, by eye), and in
-/// the lowest 30 m of the beds (by eye: the lower third of Dover's 100 m) a group is one band and the gaps are wider.
-/// Thicknesses from the logs: a tabular flint about 75 mm, bands of over 150 mm and zones of 300 mm (GCR23); the
-/// share of each is by eye.
-fn chalk_bands() -> Vec<Band> {
-    const WITHIN_GROUP: [f64; 2] = [2.0, 3.7];
-    const THICKNESSES: [f64; 3] = [0.075, 0.15, 0.3];
-    const POOR_BELOW: f64 = 30.0;
-    const LOWEST: f64 = -60.0;
-    const HIGHEST: f64 = 230.0;
-    let mut random = Lcg(CHALK_SEED);
-    let mut bands = Vec::new();
-    let mut height = LOWEST;
-    while height < HIGHEST {
-        let poor = height < POOR_BELOW;
-        let in_group = if poor { 1 } else { 1 + random.below(4) };
-        let mut at = height;
-        for band in 0..in_group {
-            if band > 0 {
-                at += WITHIN_GROUP[random.below(2)];
-            }
-            // a thin tabular flint, a band, or a zone: one in four, two in four, one in four
-            let thickness = THICKNESSES[[0, 1, 1, 2][random.below(4)]];
-            bands.push(Band {
-                height: at,
-                thickness,
-            });
-        }
-        let (least, most) = if poor { (12.0, 22.0) } else { (7.0, 16.0) };
-        height = at + least + (most - least) * random.unit();
-    }
-    bands
-}
-
-/// The seed of the chalk's bands: any number, kept so the cliff is the same every time.
-const CHALK_SEED: u64 = 0x5eaf_0f1e;
 
 /// Over how many metres of the beds the slate's bands repeat: long enough that no repeat is seen on a wall (beds of a
 /// few metres each), and not a whole number of their spacings.
@@ -270,11 +230,6 @@ impl Lcg {
     fn unit(&mut self) -> f64 {
         self.next() as f64 / f64::from(1u32 << 31)
     }
-
-    /// A whole number under `count`.
-    fn below(&mut self, count: usize) -> usize {
-        (self.next() % count as u64) as usize
-    }
 }
 
 /// One way of a slope, rise over run, as the byte the mesh carries: 127 is level, and from 0 to 254 it runs over
@@ -315,7 +270,22 @@ pub fn constants() -> String {
     let mut rocks = Vec::new();
     for rock in &ROCKS {
         let first = bands.len();
-        bands.extend((rock.bands)());
+        if let Some(of_the_rock) = &rock.bands {
+            bands.extend((of_the_rock.beds)());
+        }
+        // a rock with no bands has none of the table's rows, and the shader reads nothing of the rest
+        let (nodule_length, nodule_gaps, seam_stretch, seam_present, repeat) = rock
+            .bands
+            .as_ref()
+            .map_or((0.0, 0.0, 0.0, 0.0, 0.0), |bands| {
+                (
+                    bands.nodule_length,
+                    bands.nodule_gaps,
+                    bands.seam_stretch,
+                    bands.seam_present,
+                    bands.repeat,
+                )
+            });
         let dip = rock.dip_degrees.to_radians();
         let towards = rock.dip_towards_degrees.to_radians();
         let bare = rock
@@ -329,15 +299,10 @@ pub fn constants() -> String {
             words([
                 first as f64,
                 (bands.len() - first) as f64,
-                rock.nodule_length,
-                rock.nodule_gaps
+                nodule_length,
+                nodule_gaps
             ]),
-            words([
-                rock.seam_stretch,
-                rock.seam_present,
-                rock.joint_spacing,
-                rock.bands_repeat
-            ]),
+            words([seam_stretch, seam_present, rock.joint_spacing, repeat]),
             words([
                 bare,
                 rock.soil_until_slope,
@@ -409,54 +374,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_chalk_s_bands_are_in_groups_at_the_measured_spacings_with_plain_chalk_between() {
-        let bands = chalk_bands();
-        assert!(bands.first().unwrap().height <= -50.0);
-        assert!(bands.last().unwrap().height >= 200.0);
-        for pair in bands.windows(2) {
-            let spacing = pair[1].height - pair[0].height;
-            // within a group 2 m or 3.7 m (GCR23), between groups 7 m or more
-            assert!(
-                (spacing - 2.0).abs() < 1e-9 || (spacing - 3.7).abs() < 1e-9 || spacing >= 7.0,
-                "{spacing} at {}",
-                pair[0].height
-            );
-        }
-        for band in &bands {
-            assert!([0.075, 0.15, 0.3].contains(&band.thickness));
-        }
-        // fewer bands a metre in the lower 30 m of the beds than above (Dover's lower chalk is poor in flint), and
-        // on a 100 m face groups and not an even ladder: some gaps of 7 m and more between them
-        let count = |from: f64, to: f64| {
-            bands
-                .iter()
-                .filter(|band| (from..to).contains(&band.height))
-                .count() as f64
-        };
-        let (lower, upper) = (count(0.0, 30.0) / 30.0, count(30.0, 110.0) / 80.0);
-        assert!(lower < upper, "{lower} {upper}");
-        let on_the_face: Vec<_> = bands
-            .iter()
-            .filter(|band| (0.0..100.0).contains(&band.height))
-            .collect();
-        assert!(
-            (8..=30).contains(&on_the_face.len()),
-            "{}",
-            on_the_face.len()
-        );
-        let groups = on_the_face
-            .windows(2)
-            .filter(|pair| pair[1].height - pair[0].height >= 7.0)
-            .count();
-        assert!(groups >= 5, "{groups}");
-        // and on a bluff of 16 m at least one band
-        assert!(count(0.4, 16.0) >= 1.0);
-    }
-
-    /// The brow of the chalk cliff the generator makes, as the mesh is given it: the soil band, from the turf's edge
-    /// (the bare slope) down to `soil_until_slope`, spans about the 1.5 m of downwash measured at Dover (GCR28), and
-    /// the cliff has a foot of shingle along its sea.
     #[test]
     #[ignore = "makes the chalk cliff's map, slow in a debug build: cargo test -p atrium-map --release -- --ignored"]
     fn the_chalk_cliffs_soil_spans_about_a_metre_and_a_half_and_it_has_a_foot() {
@@ -531,7 +448,11 @@ mod tests {
     #[test]
     fn the_constants_hold_every_rock_and_every_band() {
         let text = constants();
-        let bands: usize = ROCKS.iter().map(|rock| (rock.bands)().len()).sum();
+        let bands: usize = ROCKS
+            .iter()
+            .filter_map(|rock| rock.bands.as_ref())
+            .map(|bands| (bands.beds)().len())
+            .sum();
         assert!(text.contains(&format!("array<vec2<f32>, {bands}>")));
         assert!(text.contains(&format!("const ROCK_COUNT: i32 = {};", ROCKS.len())));
         // chalk's dip of a degree, as its cosine and sine
