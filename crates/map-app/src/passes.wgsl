@@ -74,6 +74,11 @@ const DIRECTIONS: i32 = 8;
 const STEPS: i32 = 6;
 const LARGEST_RADIUS_PIXELS: f32 = 96.0;
 
+// The occlusion's radius, in pixels, under which it is none and from which it is in full; between them it comes in
+// (by eye: its few samples under that are noise, which a hard edge at 2 drew across a far view as a band).
+const RADIUS_PIXELS_NONE: f32 = 2.0;
+const RADIUS_PIXELS_FULL: f32 = 4.0;
+
 @vertex
 fn vs_full(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let x = f32((index << 1u) & 2u);
@@ -194,7 +199,7 @@ fn fs_occlusion(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let normal = normal_at(at, z, point);
     let radius = frame_ao_radius();
     let radius_pixels = min(radius / (z * length(params.right.xyz)), LARGEST_RADIUS_PIXELS);
-    if (radius_pixels < 2.0) {
+    if (radius_pixels < RADIUS_PIXELS_NONE) {
         return open;
     }
     let turn = noise(vec2<f32>(at));
@@ -227,7 +232,10 @@ fn fs_occlusion(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         total = total + highest;
     }
     let term = 1.0 - clamp(total / f32(DIRECTIONS) * frame_ao_gain(), 0.0, 1.0);
-    return occlusion_texel(term, z, inside);
+    // not an edge where the radius is too few pixels to see: the term comes in over the pixels from `RADIUS_PIXELS_NONE`
+    // to `RADIUS_PIXELS_FULL`, so the ground has no band across a far view
+    let fade = smoothstep(RADIUS_PIXELS_NONE, RADIUS_PIXELS_FULL, radius_pixels);
+    return occlusion_texel(1.0 - fade * (1.0 - term), z, inside);
 }
 
 // The occlusion's blur, one direction at a time at half resolution (across, then down): the texels along `way` as far

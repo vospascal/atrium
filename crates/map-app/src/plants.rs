@@ -478,6 +478,20 @@ pub const TUFTS_PER_SQUARE_METRE: f64 = 48.0;
 /// tufts cover a fifth of the ground seen from above, the rest of the green is the drawing's.
 pub const TUFT_WIDTH_METRES: f64 = 0.035;
 
+/// The eye's height over the ground, in metres, from which no small plant is drawn or asked for: the chunk's own
+/// picture is the ground there. Pascal's rule (2026-12-20): full detail under about 250 m, grass as a ground texture
+/// from 250 to 500 m, past 500 m only the generator's picture. He said 500 might be low, so this is the one number to
+/// tune by eye; the plants thin out from half of it to it (`share_at_height`).
+pub const NONE_FROM_METRES: f64 = 500.0;
+
+/// The share of the tufts that is drawn with the eye `eye_metres` over the ground: all of them under half of
+/// `NONE_FROM_METRES`, none from it, and between them fewer, smoothly, so that the cloud has no edge to see.
+pub fn share_at_height(eye_metres: f64) -> f64 {
+    let (full, none) = (NONE_FROM_METRES / 2.0, NONE_FROM_METRES);
+    let along = ((eye_metres - full) / (none - full)).clamp(0.0, 1.0);
+    1.0 - along * along * (3.0 - 2.0 * along)
+}
+
 /// How many blocks a chunk has along a side.
 pub const BLOCKS_ACROSS: usize = 8;
 
@@ -1010,6 +1024,22 @@ mod tests {
         assert_eq!(kept(0.001, &Steps::ALL_IN_FULL), 1.0);
         assert_eq!(asked(0.1, 0.001, &Steps::ALL_IN_FULL), tufts_in_a_block());
         assert_eq!(asked(0.0, 1000.0, &Steps::ALL_IN_FULL), 0);
+    }
+
+    #[test]
+    fn the_plants_thin_out_between_half_the_height_and_the_height_and_are_none_past_it() {
+        assert_eq!(share_at_height(0.0), 1.0);
+        assert_eq!(share_at_height(NONE_FROM_METRES / 2.0), 1.0);
+        assert_eq!(share_at_height(NONE_FROM_METRES), 0.0);
+        assert_eq!(share_at_height(10.0 * NONE_FROM_METRES), 0.0);
+        assert!((share_at_height(NONE_FROM_METRES * 0.75) - 0.5).abs() < 1e-12);
+        // never more with the eye higher: no step and no rise
+        let mut before = 1.0;
+        for step in 0..=600 {
+            let share = share_at_height(f64::from(step) * 1.0);
+            assert!((0.0..=1.0).contains(&share) && share <= before, "{step}");
+            before = share;
+        }
     }
 
     #[test]

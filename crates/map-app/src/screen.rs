@@ -1669,6 +1669,9 @@ impl Screen {
                     self.frame_look.colour("surroundings_sea"),
                 );
                 self.surroundings
+            plants_share: self
+                .eye_above_ground()
+                .map_or(1.0, crate::plants::share_at_height),
                     .of((rim.to_vec(), land, sea), || {
                         crate::surroundings::triangles(rim, &self.terrain, land, sea)
                     })

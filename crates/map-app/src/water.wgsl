@@ -1506,6 +1506,23 @@ fn bed_steepness(uv_data: vec2<f32>) -> f32 {
     return length(depth_slope(uv_data));
 }
 
+// How wet the field is at its wettest within `WATER_BESIDE_METRES` of `uv_data`, east, west, north and south (a texel
+// is a metre): whether there is measured water beside a place that has none.
+const WATER_BESIDE_METRES: i32 = 8;
+
+fn water_beside(uv_data: vec2<f32>) -> f32 {
+    let texel = 1.0 / f32(DATA_ACROSS);
+    var wettest = 0.0;
+    for (var step = 2; step <= WATER_BESIDE_METRES; step = step + 2) {
+        let reach = f32(step) * texel;
+        wettest = max(wettest, max(
+            max(field_at(uv_data + vec2<f32>(reach, 0.0)).w, field_at(uv_data - vec2<f32>(reach, 0.0)).w),
+            max(field_at(uv_data + vec2<f32>(0.0, reach)).w, field_at(uv_data - vec2<f32>(0.0, reach)).w),
+        ));
+    }
+    return wettest;
+}
+
 // The water: `water` is its colour from the picture, with the generator's tint.
 // Returns the colour, and in w how much of the bed here the tide has uncovered (which is drawn whole,
 // whatever the drawing's water cover says there). `sand_floor` is how much of the ground under it is bare sand, and
@@ -1631,7 +1648,13 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // ground's bare sand, `sand_floor`); and under a wood's edge on a sheltered creek its strand, wet
     let uncovered = 1.0 - smoothstep(-0.01, 0.0, raw_depth);
     if (uncovered > 0.0) {
-        let mud = max(1.0 - sea_share, shore.y) * (1.0 - sand_floor);
+        // the sea's share is read at its largest within two metres: on the field's last metres it falls to 0 with the
+        // water, and the bed there was mud, a thin grey line along the sea's edge
+        let sea_nearby = max(sea_share, max(
+            max(share_at(uv_data + vec2<f32>(texel, 0.0)), share_at(uv_data - vec2<f32>(texel, 0.0))),
+            max(share_at(uv_data + vec2<f32>(0.0, texel)), share_at(uv_data - vec2<f32>(0.0, texel))),
+        ));
+        let mud = max(1.0 - sea_nearby, shore.y) * (1.0 - sand_floor);
         // the waves' ripples, their crests along the shore: across the way the bed slopes. Not on the upper
         // beach face, which the wash of the waves planes smooth (`smooth_beach_depth` under high water), in
         // patches below it, and not in mud
@@ -2527,7 +2550,19 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     let crisp = smoothstep(0.5 - edge, 0.5 + edge, cover.a + fray);
     let rim = unmeasured * fragment.moss * smoothstep(0.02, 0.45, cover.a) * (1.0 - crisp);
     colour = mix(colour, look_moss_wet_colour() * POOL_RIM_DARK, 0.65 * rim);
-    let water_cover = mix(cover.a, crisp, unmeasured);
+    // water the drawing has and the field has none of, with the field's water beside it, is not a pool: it is ground the
+    // drawing painted the sea over (the foot of a sea dike, a strip a few metres wide whose stair-stepped edge is the
+    // field's texels), and is the beach's wet sand, as the foreshore it is
+    var land_strip = 0.0;
+    if (cover.a > 0.002) {
+        let here = field_at(data_uv(fragment.uv));
+        let dry_here = (1.0 - smoothstep(0.3, 0.5, here.w)) * (1.0 - smoothstep(0.03, 0.12, here.x));
+        if (dry_here > 0.0) {
+            land_strip = dry_here * smoothstep(0.3, 0.5, water_beside(data_uv(fragment.uv))) * smoothstep(0.002, 0.05, cover.a);
+        }
+    }
+    let water_cover = mix(cover.a, crisp, unmeasured) * (1.0 - land_strip);
+    colour = mix(colour, wet_sand(0.0), land_strip);
     // a rock's bare wall takes the sea's water only as high as the sea stands at this tide (`rock_over_the_sea`)
     let uv_data = data_uv(fragment.uv);
     let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));

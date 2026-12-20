@@ -300,6 +300,9 @@ pub struct Frame<'a> {
     pub plants: bool,
     /// Whether the trees and their shadows are drawn.
     pub trees: bool,
+    /// The share of their tufts that is drawn at the eye's height (`plants::share_at_height`): none asked for
+    /// when it is 0, so a far view has no plants' data asked of any chunk.
+    pub plants_share: f64,
     /// The light of the sun at the hour asked for (`sun.rs`); the drawing's own light when `None`.
     pub light: Option<Light>,
     /// The walls along the sides of tiles with no tile beside them (`walls::triangles`), made again only when
@@ -492,7 +495,7 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         // the plants are the last of the world: a pass over the frame reads the depth as it is before them
         // (`Renderer::draw`), so a field of tufts is ground to the occlusion and to the depth of field, and
         // being solid they look the same drawn after the trees and the see-through things as before them
-        if frame.single_piece.is_none() && frame.plants {
+        if frame.single_piece.is_none() && frame.plants && frame.plants_share > 0.0 {
             draws.extend(
                 plants_in_sight(frame, camera)
                     .into_iter()
@@ -943,6 +946,7 @@ fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<plants::
                     })
                 })
                 .collect();
+                    let tufts = (f64::from(tufts) * frame.plants_share).ceil() as u32;
             let surface = if chunk.detailed {
                 Surface::Detail(chunk.piece)
             } else {
@@ -1152,6 +1156,7 @@ mod tests {
             surroundings: Vec::new(),
             world_scale: 1.0,
         }
+            plants_share: 1.0,
     }
 
     /// What each thing is.

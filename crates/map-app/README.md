@@ -1492,6 +1492,14 @@ faint at a dike and a bank and plain only at trees.
   above the ground is nearly as near as the ground looked at, so it stays in focus. A miniature that blurred by the
   screen's height would blur the crowns too; Pascal asked for the distance, and it is not yet seen by him.
 - **A scenario's `passes:` are its own.** A bench scenario that sets them shows them while it is shown and leaves
+**The occlusion comes in over its radius's pixels, not at one (2026-12-20).** It was none where the 4 m radius is under
+2 pixels and in full above, so from 2.4 km up (Texel, 3850 m across, tilt 35) the terrain's noise at 2 to 3 pixels, taken
+with six samples, was darker and blurred in the near half of the view and flat beyond it: a hard band across the whole
+frame, in a straight line because depth is constant along a row. It looked like the grass (the work queue said so) and
+was not: the picture is byte for byte the same with `--no-plants`, and the timings say 0 tufts; `--ao off` is what takes the
+band away. It now comes in with `smoothstep(2, 4, radius_pixels)` (`RADIUS_PIXELS_NONE`, `RADIUS_PIXELS_FULL`). 4 and not 8,
+since a close view of the start map has a radius of about 6 pixels and 8 would have weakened what Pascal approved.
+
   them to no other scenario (a first version leaked them into the next one and changed 22 approved pictures; the GPU
   test loads one after the other). What the person sets with `F`, `O` or `--dof` stays across scenarios as the water's
   settings do.
@@ -2563,6 +2571,18 @@ heath, a marsh and a bog can follow as rows.
   that are flowers. Pasture 10 cm and 1 %, a flower meadow 40 cm and 8 %, a hay field 60 cm and 3 %, damp
   grassland 45 cm and 3 %, a dike 20 cm and 4 %. The heights are the real ones (a grazed pasture is kept at
   a hand's width, hay stands knee to thigh high before it is cut); the shares of flowers are by eye. A kind
+**The plants stop by the eye's height over the ground, and thin out before they do (2026-12-20).** Pascal's rule: full
+detail under about 250 m, the grass a ground texture from 250 to 500 m, past 500 m only the generator's picture.
+`plants::NONE_FROM_METRES` (500, the one number to tune; he said it may be low) is where none are drawn, and from half of it
+the share of each block's tufts falls with a smoothstep (`plants::share_at_height`, pure and tested), so the cloud thins and
+has no edge. The height is the eye's over the ground at the point looked at (`Screen::eye_above_ground`, the same as the
+experiment `ATRIUM_WATER_BELOW_METRES` uses), a walking eye's 1.9 m is always full. At share 0 `draw_list` asks no
+`Draw::Plants` at all, so no chunk's plants are asked of the GPU. Before this the cut was per chunk, by `plants::asked` (a chunk whose
+tallest plant is under `Steps::thing` pixels at its nearest corner asks none), which is still there and is the cut by size
+at a given height. The tone beyond the cut is the chunk picture's own, which the plants' shader mixes to as a tuft gets
+small (`afar = drawing`, `detail_seen`), so there is no new pass for it; looked at on Texel at 560 and 700 m across tilt 50 (eye 349 and
+436 m) there is no step in the tone.
+
   with no row grows nothing here.
 - **A bulb field is tulips in flower, in beds** (`Form::Tulip`, 2026-12-17; Pascal: "Tulip Fields are next"): 54 cm,
   clumps of a few flowers, each a stem with a broad leaf from its foot and an egg-shaped flower in its bed's colour.
@@ -3373,7 +3393,19 @@ which the field (a sample a metre) cannot tell from 2 in 1.
   field's bed to the toe is gentle (the `slope` view never reaches a bank there), so the dike's foot keeps the
   beach's surf and its pictures are unchanged. Learned by building a scenario of the dike's foot first and finding
   nothing to draw. (The drawing paints the dike's lower water-side slope as water where the field has no depth: a
-  magenta strip in the `depth` view; the generator's, not touched here.)
+  magenta strip in the `depth` view; the generator's. Since 2026-12-20 the shader does not paint it, see "The strip of
+  drawn sea at a dike's foot" below.)
+- **The strip of drawn sea at a dike's foot is the beach (2026-12-20).** Along Texel's Wadden dikes the drawing's sea
+  reaches the foot of the dike, a strip 3 to 5 m wide on which the field has no depth and no water, with the field's water
+  beside it. It was painted as a pool of the drawing (an unmeasured water keeps the drawing's blue, which a bog's pool needs):
+  a blue band with a stair-stepped edge (the field's metre texels) along the whole shore at every tide, the sand
+  beyond it dry at low water (Pascal: "the blue lines is weird"). `living`'s caller now takes water the drawing has where the
+  field has none, with the field's water within 8 m (`water_beside`), for the foreshore's wet sand
+  (`land_strip`, `water.wgsl`): a bog's pool has no measured water beside it and keeps its blue. The 96 bench scenarios
+  are the same after it. The thin grey line that stayed along the strip's outer edge at low tide was the bed's mud, not water: the
+  sea's share falls to 0 with the water across the field's last texel, so that texel's bed was a river's mud; the bed
+  reads the sea's share at its largest within a metre (`sea_nearby`). Left: a soft step in tone, with the field's stair
+  edge, between the strip's sand and the wet sand beyond it, and the generator's drawing, which should not paint the sea there.
 - **The direction of the shore is not the slope of the field.** The slope over 6 m does not see a groyne: its
   crest is 4 m wide and its two sides cancel. The weighed taps find the nearest shallow ground instead, and the
   gentle beach a groyne stands on does not turn them, because it is deeper than twice the waterline.
